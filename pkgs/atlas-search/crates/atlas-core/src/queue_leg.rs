@@ -197,12 +197,8 @@ pub trait QueueReadSource {
     /// Every row in `queue`'s `stream` with seq newer than
     /// `after_seq` (all rows when `after_seq` is `None`),
     /// in seq order.
-    fn read_delta(
-        &self,
-        queue: &str,
-        stream: QueueStream,
-        after_seq: Option<u64>,
-    ) -> Vec<QueueRow>;
+    fn read_delta(&self, queue: &str, stream: QueueStream, after_seq: Option<u64>)
+    -> Vec<QueueRow>;
 }
 
 /// An in-memory [`QueueReadSource`] over fixture rows — the
@@ -605,7 +601,10 @@ pub fn dry_run(rows: &[QueueRow], cursors: &QueueCursors, observed_date: &str) -
         };
         lines.push(format!(
             "{verdict} {} ({} seq {}, {} bytes)",
-            facts.source_ref, row.stream.as_str(), row.seq, row.bytes
+            facts.source_ref,
+            row.stream.as_str(),
+            row.seq,
+            row.bytes
         ));
     }
     if lines.is_empty() {
@@ -633,7 +632,7 @@ pub fn recount_counts(rows: &[QueueRow]) -> BTreeMap<String, u64> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::sweep::{filter_candidate, run_once, FilterOutcome, ReasonCode};
+    use crate::sweep::{FilterOutcome, ReasonCode, filter_candidate, run_once};
     use std::collections::HashSet;
     use std::path::PathBuf;
 
@@ -664,8 +663,11 @@ mod tests {
     }
 
     fn temp_state_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("atlas-queue-leg-test-{}-{}", std::process::id(), tag));
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-queue-leg-test-{}-{}",
+            std::process::id(),
+            tag
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp state dir");
         dir
@@ -843,9 +845,12 @@ mod tests {
         let report = outcome.report.as_ref().expect("report row");
         assert_eq!(report.items_accepted, 3);
         assert_eq!(report.items_held, 2);
-        assert!(outcome.records.iter().any(|record| {
-            record.reason_code.as_deref() == Some("secret-tier-held")
-        }));
+        assert!(
+            outcome
+                .records
+                .iter()
+                .any(|record| { record.reason_code.as_deref() == Some("secret-tier-held") })
+        );
         assert!(plan.advance_after_run(&mut cursors, &outcome));
         assert_eq!(
             cursors.get("repo-health-code-pilot", QueueStream::Tasks),
@@ -906,22 +911,31 @@ mod tests {
     fn dry_run_prints_stage_and_holds_and_changes_nothing() {
         let mut cursors = QueueCursors::new();
         cursors.observe("repo-health-code-pilot", QueueStream::Events, 5);
-        let rows = vec![
-            row(QueueStream::Events, "t-1", 8),
-            {
-                let mut secret = row(QueueStream::Tasks, "t-2", 1);
-                secret.tier = Some(Tier::Secret);
-                secret
-            },
-        ];
+        let rows = vec![row(QueueStream::Events, "t-1", 8), {
+            let mut secret = row(QueueStream::Tasks, "t-2", 1);
+            secret.tier = Some(Tier::Secret);
+            secret
+        }];
         let before = cursors.clone();
         let lines = dry_run(&rows, &cursors, "2026-12-03");
         // The source's oldest available events row is seq 8
         // while the cursor sits at 5: the cut 6..8 is named
         // as a gap; the secret row is a hold line.
-        assert!(lines.iter().any(|line| line.contains("gap repo-health-code-pilot events: seq 6..8")));
-        assert!(lines.iter().any(|line| line.starts_with("stage repo-health-code-pilot:t-1#8")));
-        assert!(lines.iter().any(|line| line.starts_with("hold secret-tier-held")));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("gap repo-health-code-pilot events: seq 6..8"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("stage repo-health-code-pilot:t-1#8"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("hold secret-tier-held"))
+        );
         assert_eq!(cursors, before, "dry run must not advance cursors");
     }
 

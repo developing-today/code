@@ -28,6 +28,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
         cls.pm_stack = read(
             os.path.join(HERE, "../../nixos/services/pm-stack/default.nix")
         )
+        cls.deploy_package = read(os.path.join(HERE, "default.nix"))
 
     def target(self):
         match = re.search(r"\n  pm-aggregator = \{(.*?)\n  \};", self.services, re.S)
@@ -36,14 +37,40 @@ class PmAggregatorTargetTests(unittest.TestCase):
 
     def test_target_carries_runtime_paths_not_file_contents(self):
         block = self.target()
-        self.assertIn('package = pmAggregator;', block)
+        self.assertIn("package = pmAggregator;", block)
         self.assertIn('entryPoint = "bin/pm-aggregator";', block)
-        self.assertIn('workingDirectory = "/home/user/.local/state/pm-aggregator";', block)
+        self.assertIn(
+            'workingDirectory = "/home/user/.local/state/pm-aggregator";', block
+        )
         self.assertIn('"/home/user/.local/state/pm-aggregator/.env"', block)
         self.assertIn('"-/home/user/.local/state/opencode/mistral-api-key.env"', block)
         self.assertIn('class = "systemd";', block)
         self.assertNotIn("DATABASE_URL=", block)
         self.assertNotIn("PM_PROJECTOR_API_TOKEN=", block)
+
+    def test_target_preserves_active_prestart_and_signal_witness(self):
+        # Oracle: nixos/services/pm-stack/default.nix runs a best-effort
+        # credential refresh before start, then puts pm-aggregator under
+        # sigterm-witness so stop signals are logged before forwarding.
+        block = self.target()
+        self.assertIn(
+            'ExecStartPre = "-${home}/.local/bin/fleet-feed-oc-password.sh";',
+            self.pm_stack,
+        )
+        self.assertRegex(self.pm_stack, r"\$\{sigtermWitness\}/bin/sigterm-witness")
+        self.assertRegex(
+            block,
+            r'execStartPre\s*=\s*\[\s*\{[^}]*argv\s*=\s*\[\s*"/home/user/\.local/bin/fleet-feed-oc-password\.sh"\s*\];[^}]*ignoreFailure\s*=\s*true;',
+        )
+        self.assertIn("execStartPrefix = [", block)
+        self.assertIn('"${sigtermWitness}/bin/sigterm-witness"', block)
+        self.assertIn(
+            '"/home/user/.local/state/pm-aggregator/sigterm-witness.log"', block
+        )
+        self.assertIn(
+            "sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };",
+            self.deploy_package,
+        )
 
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
@@ -71,7 +98,9 @@ class PmAggregatorTargetTests(unittest.TestCase):
         )
 
         missing = sorted(unit_environment.keys() - target_values.keys())
-        self.assertFalse(missing, f"deploy target drops active unit environment keys: {missing}")
+        self.assertFalse(
+            missing, f"deploy target drops active unit environment keys: {missing}"
+        )
 
         # Normalize the unit module's local Nix bindings and its default
         # projector port before comparing source and target values.
@@ -88,7 +117,9 @@ class PmAggregatorTargetTests(unittest.TestCase):
                 expected = expected.replace(source, replacement)
             if target_values[key] != expected:
                 mismatched[key] = {"unit": expected, "deploy": target_values[key]}
-        self.assertEqual(mismatched, {}, f"deploy target changes active unit values: {mismatched}")
+        self.assertEqual(
+            mismatched, {}, f"deploy target changes active unit values: {mismatched}"
+        )
 
 
 if __name__ == "__main__":

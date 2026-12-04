@@ -28,6 +28,15 @@
 //! - `session_fanout` — one committed chat event delivered to K session
 //!   subscribers through the actor's broadcast channel: spawn a world,
 //!   subscribe K receivers, publish, drain all K.
+//! - `journal_replay_long` — cliff 3 of the six-cliff programme (#18847):
+//!   journal validation and replay at long history. The fixture journal
+//!   (header + issuance + N committed input events) is built ahead of the
+//!   timed phases; restore and replay are timed separately, restore is
+//!   also timed over 1% / 10% journal prefixes (the tail-length axis a
+//!   checkpoint cadence decides), and one `profile journal_replay_long`
+//!   line records the phases, the counting-guest total, and the replay
+//!   digest oracle (`hash_equal`). Sizes are parameterizable via
+//!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
 //! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
 //!   one hot world with N subscribed members under a sustained chat
 //!   input stream at a stated rate for a stated duration. Inputs rotate
@@ -47,7 +56,10 @@
 //!   identical to the acknowledged stream's hash. Sizes are
 //!   parameterizable via `ID_BENCH_HWS_MEMBERS`, `ID_BENCH_HWS_SENDERS`,
 //!   `ID_BENCH_HWS_INPUTS_PER_SECOND`, and `ID_BENCH_HWS_DURATION_SECS`;
-//!   `--quick` runs 4 members for 1 s.
+//!   `--quick` runs 4 members for 1 s. The world is journaled through a
+//!   `FileJournal` in the bench directory, in the ack mode named by
+//!   `ID_BENCH_HWS_JOURNAL_ACK_MODE` (`batched` default, `sync`,
+//!   `async`), and the mode is printed as `journal_ack_mode=`.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -58,7 +70,9 @@
 //!   the tier being run; defaults are the committed full size), and
 //!   `ID_BENCH_MW_MAX_SESSIONS` (the hub's session ceiling, sized to the
 //!   tier being run — the 100x tier holds more concurrent active leases
-//!   than the 1,024 default; see #16266). After the
+//!   than the 1,024 default; see #16266), and
+//!   `ID_BENCH_MW_GUEST_BURN_CONCURRENCY` (the guest burn bound; unset
+//!   keeps the auto-sized default; see #19350). After the
 //!   timed load it also
 //!   prints one `profile many_worlds ...` line aggregating the world
 //!   actors' own metrics (journal-append and command latency histograms,
@@ -177,8 +191,10 @@
 //! disabled (#18619). Its `ssh-exec` cell is `measured` in
 //! ssh-feature builds: the same hub is served by the world SSH server
 //! on a loopback port and dialled over an exec channel carrying the
-//! same frames (#18619). Relayed iroh remains #18619's open work. The
-//! legacy
+//! same frames (#18619). The `iroh` interface also carries a second
+//! configuration, `standard-relay-local`: the same session through an
+//! in-process local relay with IP transports cleared, so the path
+//! stays relayed (#18619). The legacy
 //! `bench` lines remain the compatibility view; the JSONL bundle is the
 //! source of truth for matrix consumers (#5897's comparator keys on the
 //! full matrix identity). The two async workloads (`many_worlds`,
@@ -193,12 +209,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode};
+use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode, parse_journal_ack_mode};
 use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
-    CapabilityBounds, JoinCapability, JournalEntry, Participant, RestoredWorld, WorldCore,
-    WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits, WorldProgram, WorldScopes,
+    CapabilityBounds, EmptyWorldProgram, JoinCapability, JournalAckMode, JournalEntry, Participant,
+    RestoredWorld, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits,
+    WorldProgram, WorldScopes,
 };
 use id::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id::world_limits::RuntimeLimits;
@@ -225,6 +242,9 @@ mod stress_output;
 #[path = "world_bench/stress.rs"]
 mod stress;
 
+#[path = "world_bench/chat_pacing.rs"]
+mod chat_pacing;
+
 /// The fixed seed of every bench run on the core: a bench run must
 /// be replayable from its spec (#5891, determinism before realism).
 const BENCH_SEED: u64 = 0x5891;
@@ -250,17 +270,16 @@ impl WorldOpener for DurableBenchOpener {
             }
 
             let blobs = self.blobs.clone();
-            let (service, _) = open_world(
-                &dir,
-                name,
-                self.limits.clone(),
-                self.runtime,
-                move |handle| {
+            let runtime = self.runtime;
+            let (service, _) =
+                open_world(&dir, name, self.limits.clone(), runtime, move |handle| {
+                    // The serve path hands the same limits to the service,
+                    // so installs run under the bench's burn bound too.
                     WorldService::new(handle, Some(MANY_WORLDS_ADMIN.to_owned()))
                         .with_blob_store(blobs)
-                },
-            )
-            .await?;
+                        .with_runtime_limits(runtime)
+                })
+                .await?;
 
             // Idle worlds need only durable headers. Active worlds run the
             // checked-in counter guest so inputs, records, checkpoints, and
@@ -311,6 +330,21 @@ struct ManyWorldsConfig {
     events_per_second: usize,
     duration_secs: u64,
     checkpoint_every: u64,
+}
+
+/// Guest burn admissions, waits and quantum yields summed over every
+/// key, for the `profile many_worlds_burn` line (#19350).
+fn burn_totals(snapshot: &id::guest_burn::GuestBurnSnapshot) -> (u64, u64, u64) {
+    snapshot
+        .keys
+        .values()
+        .fold((0, 0, 0), |(admitted, waits, yields), key| {
+            (
+                admitted + key.admitted,
+                waits + key.waits,
+                yields + key.yields,
+            )
+        })
 }
 
 /// One `ID_BENCH_MW_*` profiling override, falling back to the committed
@@ -554,7 +588,14 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     limits.journal_ack_mode = mw_journal_ack_mode();
     let ack_mode_name = journal_ack_mode_name(limits.journal_ack_mode);
     let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let runtime = RuntimeLimits::default();
+    let mut runtime = RuntimeLimits::default();
+    // Profiling override for the guest burn bound (#19350); unset keeps
+    // the production default (0, the auto-sized shared budget).
+    runtime.guest_burn_concurrency = mw_env(
+        "ID_BENCH_MW_GUEST_BURN_CONCURRENCY",
+        runtime.guest_burn_concurrency,
+    );
+    let burn_budget = GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
     let opener = Arc::new(DurableBenchOpener {
         root: root.to_owned(),
         limits,
@@ -628,6 +669,7 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     // combined percentile.
     let ticks = config.events_per_second as u64 * config.duration_secs;
     let mut pending = tokio::task::JoinSet::new();
+    let burn_before = burn_totals(&burn_budget.snapshot());
     let load_started = Instant::now();
     let interval_nanos = 1_000_000_000 / config.events_per_second as u64;
     // Per-input load progress (#13088): the load-task heartbeat alone
@@ -736,6 +778,16 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         histogram_percentile_field(&command_histogram, 0.99),
         queue_depth_max,
         checkpoints_during_load,
+    );
+    let burn = burn_budget.snapshot();
+    let burn_after = burn_totals(&burn);
+    println!(
+        "profile many_worlds_burn max_concurrent={} in_flight_max={} admitted={} waits={} yields={}",
+        burn.max_concurrent,
+        burn.in_flight_max,
+        burn_after.0.saturating_sub(burn_before.0),
+        burn_after.1.saturating_sub(burn_before.1),
+        burn_after.2.saturating_sub(burn_before.2),
     );
 
     // Force one verified checkpoint per active world after the timed load.
@@ -1573,6 +1625,31 @@ fn median(mut samples: Vec<f64>) -> f64 {
     samples[samples.len() / 2]
 }
 
+/// A refused chat is a server frame, not a transport close. Surface it
+/// immediately so a benchmark failure names the limiting policy instead
+/// of waiting for the session idle timeout.
+fn reject_roundtrip_server_error(
+    transport: &str,
+    kind: &str,
+    needle: &str,
+    frame: &serde_json::Value,
+) -> Result<()> {
+    if frame.get("type").and_then(serde_json::Value::as_str) != Some("error") {
+        return Ok(());
+    }
+    let code = frame
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unspecified");
+    let message = frame
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("server error frame omitted its message");
+    anyhow::bail!(
+        "{transport} server returned error {code:?} while waiting for {kind} frame containing {needle:?}: {message}"
+    );
+}
+
 fn report(name: &str, unit: &str, samples: Vec<f64>, cells: &mut Vec<MatrixCell>) {
     let med = median(samples.clone());
     let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
@@ -1588,6 +1665,7 @@ fn report(name: &str, unit: &str, samples: Vec<f64>, cells: &mut Vec<MatrixCell>
 struct MatrixCell {
     workload_id: String,
     interface_id: String,
+    configuration_id: &'static str,
     status: &'static str,
     reason: Option<String>,
     unit: Option<String>,
@@ -1606,12 +1684,20 @@ const MATRIX_INTERFACES: [&str; 4] = ["in_process", "iroh", "websocket", "ssh-ex
 /// on each cell as provenance; `--quick` smoke sizes are not a scale.
 const MATRIX_CONFIGURATION: &str = "standard-default";
 
+/// A second configuration for the `iroh` interface: the same session
+/// carried through an in-process local relay, with IP transports
+/// cleared on both endpoints so the path cannot upgrade to direct
+/// (#18619). Kept apart from `standard-default` so consumers never
+/// compare a relayed round trip with a direct one.
+const RELAY_CONFIGURATION: &str = "standard-relay-local";
+
 fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<MatrixCell>) {
     for interface in MATRIX_INTERFACES {
         if interface == "in_process" {
             cells.push(MatrixCell {
                 workload_id: name.to_owned(),
                 interface_id: interface.to_owned(),
+                configuration_id: MATRIX_CONFIGURATION,
                 status: "measured",
                 reason: None,
                 unit: Some(unit.to_owned()),
@@ -1621,6 +1707,7 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
             cells.push(MatrixCell {
                 workload_id: name.to_owned(),
                 interface_id: interface.to_owned(),
+                configuration_id: MATRIX_CONFIGURATION,
                 status: "unsupported",
                 reason: Some(format!(
                     "no {interface} transport adapter in the world_bench harness: \
@@ -1639,13 +1726,16 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
 /// #18619): the workload is defined over a real transport, so the
 /// `iroh` and `websocket` cells carry the measured samples and the
 /// other interfaces stay unsupported with named reasons — `in_process`
-/// is what the four loadgen workloads already measure. The
-/// `ssh-exec` cell is measured too in ssh-feature builds. Without the
+/// is what the four loadgen workloads already measure. The `iroh`
+/// interface gets a second cell under `standard-relay-local` for the
+/// relayed run. The `ssh-exec` cell is measured too in ssh-feature
+/// builds. Without the
 /// `web` (or `ssh`) feature the bench cannot serve that carrier, so its
 /// cell degrades to unsupported with that reason instead of failing
 /// the build (the bench target declares no required-features).
 fn record_roundtrip_cells(
     iroh_samples: Vec<f64>,
+    iroh_relay_samples: Vec<f64>,
     ws_samples: Option<Vec<f64>>,
     ssh_samples: Option<Vec<f64>>,
     cells: &mut Vec<MatrixCell>,
@@ -1653,6 +1743,7 @@ fn record_roundtrip_cells(
     let unsupported = |interface: &str, reason: String| MatrixCell {
         workload_id: "session_roundtrip".to_owned(),
         interface_id: interface.to_owned(),
+        configuration_id: MATRIX_CONFIGURATION,
         status: "unsupported",
         reason: Some(reason),
         unit: None,
@@ -1667,15 +1758,26 @@ fn record_roundtrip_cells(
     cells.push(MatrixCell {
         workload_id: "session_roundtrip".to_owned(),
         interface_id: "iroh".to_owned(),
+        configuration_id: MATRIX_CONFIGURATION,
         status: "measured",
         reason: None,
         unit: Some("us_per_roundtrip".to_owned()),
         samples: iroh_samples,
     });
+    cells.push(MatrixCell {
+        workload_id: "session_roundtrip".to_owned(),
+        interface_id: "iroh".to_owned(),
+        configuration_id: RELAY_CONFIGURATION,
+        status: "measured",
+        reason: None,
+        unit: Some("us_per_roundtrip".to_owned()),
+        samples: iroh_relay_samples,
+    });
     match ws_samples {
         Some(samples) => cells.push(MatrixCell {
             workload_id: "session_roundtrip".to_owned(),
             interface_id: "websocket".to_owned(),
+            configuration_id: MATRIX_CONFIGURATION,
             status: "measured",
             reason: None,
             unit: Some("us_per_roundtrip".to_owned()),
@@ -1692,6 +1794,7 @@ fn record_roundtrip_cells(
         Some(samples) => cells.push(MatrixCell {
             workload_id: "session_roundtrip".to_owned(),
             interface_id: "ssh-exec".to_owned(),
+            configuration_id: MATRIX_CONFIGURATION,
             status: "measured",
             reason: None,
             unit: Some("us_per_roundtrip".to_owned()),
@@ -1705,334 +1808,6 @@ fn record_roundtrip_cells(
                 .to_owned(),
         )),
     }
-}
-
-/// The iroh transport adapter for `session_roundtrip` (#18619): serve
-/// the same hub shape as the WebSocket adapter (the bench's durable
-/// opener, default world `lobby`) over the real `/id-world/1` protocol
-/// on a loopback iroh endpoint with relays disabled, then dial it from
-/// a second endpoint by its direct socket addresses. Per rep the
-/// client opens a session, joins with a guest capability the world
-/// issued, and per round sends one chat frame and waits for that
-/// chat's own event frame. The sample is the full carrier round trip:
-/// QUIC stream out, session driver, world journal + broadcast, QUIC
-/// stream back. Join→snapshot latency is printed as a bench line.
-/// Relayed iroh (through a local relay) is not measured here.
-async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
-    use id::world::WorldScopes;
-    use id::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
-    use iroh::endpoint::{RelayMode, presets};
-    use iroh::protocol::Router;
-    use iroh::{Endpoint, EndpointAddr, TransportAddr};
-
-    async fn loopback_endpoint() -> Result<Endpoint> {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .bind()
-            .await
-            .context("bind a loopback iroh endpoint")
-    }
-
-    /// Read frames until one of `kind` arrives whose text contains
-    /// `needle`; view frames and other classes interleave.
-    async fn await_frame(client: &mut WorldClient, kind: &str, needle: &str) -> Result<()> {
-        loop {
-            let frame = client
-                .recv_json()
-                .await?
-                .context("iroh session closed before the awaited frame")?;
-            if frame.get("type").and_then(serde_json::Value::as_str) == Some(kind)
-                && frame.to_string().contains(needle)
-            {
-                return Ok(());
-            }
-        }
-    }
-
-    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let opener = Arc::new(DurableBenchOpener {
-        root: root.to_owned(),
-        limits: WorldLimits::default(),
-        runtime: RuntimeLimits::default(),
-        blobs,
-        counter_hash: module_hash(COUNTER_WASM),
-    });
-    let hub = WorldHub::new(
-        opener,
-        Some("bench-roundtrip".to_owned()),
-        "lobby",
-        HubLimits::default(),
-    );
-    let lobby = hub.open_default().await?;
-
-    let host = loopback_endpoint().await?;
-    let router = Router::builder(host.clone())
-        .accept(WORLD_ALPN, WorldProtocol::new(hub))
-        .spawn();
-    let addr = EndpointAddr::from_parts(
-        host.id(),
-        host.bound_sockets().iter().map(|socket| {
-            let ip = if socket.ip().is_unspecified() {
-                std::net::Ipv4Addr::LOCALHOST.into()
-            } else {
-                socket.ip()
-            };
-            TransportAddr::Ip(std::net::SocketAddr::new(ip, socket.port()))
-        }),
-    );
-    let client_endpoint = loopback_endpoint().await?;
-
-    let mut samples = Vec::new();
-    for rep in 0..reps {
-        let (_, capability) = lobby
-            .world()
-            .issue(format!("bench-roundtrip-{rep}"), WorldScopes::GUEST)
-            .await
-            .context("issue a guest capability")?;
-        let mut client = WorldClient::connect(&client_endpoint, addr.clone()).await?;
-        let join_start = Instant::now();
-        client
-            .send_json(&serde_json::json!({
-                "type": "join",
-                "capability": capability.expose(),
-                "after": null,
-            }))
-            .await?;
-        await_frame(&mut client, "snapshot", "").await?;
-        if rep == 0 {
-            println!(
-                "bench session_roundtrip_join_iroh unit=us_per_join median={:.3}",
-                join_start.elapsed().as_micros() as f64
-            );
-        }
-        for round in 0..rounds {
-            let text = format!("roundtrip rep {rep} round {round}");
-            let start = Instant::now();
-            client
-                .send_json(&serde_json::json!({"type": "chat", "text": text}))
-                .await?;
-            await_frame(&mut client, "event", &text).await?;
-            samples.push(start.elapsed().as_micros() as f64);
-        }
-    }
-    client_endpoint.close().await;
-    router.shutdown().await?;
-    host.close().await;
-    Ok(samples)
-}
-
-/// The ssh-exec transport adapter for `session_roundtrip` (#18619):
-/// serve the same hub shape as the other adapters (the bench's durable
-/// opener, default world `lobby`) with the real world SSH server on an
-/// ephemeral loopback port, then open a frame session over an SSH exec
-/// channel with `connect_frames`, trusting the host key by its
-/// fingerprint. Per rep the client opens a fresh SSH connection, joins
-/// with a guest capability the world issued, and per round sends one
-/// chat frame and waits for that chat's own event frame. The sample is
-/// the full carrier round trip: SSH channel data out, session driver,
-/// world journal + broadcast, SSH channel data back. Join→snapshot
-/// latency is printed as a bench line, not a cell.
-#[cfg(feature = "ssh")]
-async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
-    use id::frames::{read_frame_from, write_frame_to};
-    use id::world_ssh::{
-        HostKeyCheck, SshTarget, connect_frames, host_key_fingerprint, load_or_create_host_key,
-    };
-
-    /// Read frames until one of `kind` arrives whose text contains
-    /// `needle`; view frames and other classes interleave, and frames
-    /// that are not JSON (binary view payloads) are skipped.
-    async fn await_frame<R: tokio::io::AsyncRead + Unpin>(
-        recv: &mut R,
-        kind: &str,
-        needle: &str,
-    ) -> Result<()> {
-        loop {
-            let body = read_frame_from(recv)
-                .await?
-                .context("ssh exec session closed before the awaited frame")?;
-            let Ok(frame) = serde_json::from_slice::<serde_json::Value>(&body) else {
-                continue;
-            };
-            if frame.get("type").and_then(serde_json::Value::as_str) == Some(kind)
-                && frame.to_string().contains(needle)
-            {
-                return Ok(());
-            }
-        }
-    }
-
-    std::fs::create_dir_all(root)?;
-    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let opener = Arc::new(DurableBenchOpener {
-        root: root.to_owned(),
-        limits: WorldLimits::default(),
-        runtime: RuntimeLimits::default(),
-        blobs: blobs.clone(),
-        counter_hash: module_hash(COUNTER_WASM),
-    });
-    let hub = WorldHub::new(
-        opener,
-        Some("bench-roundtrip".to_owned()),
-        "lobby",
-        HubLimits::default(),
-    );
-    let lobby = hub.open_default().await?;
-
-    let key_path = root.join("ssh_host_key");
-    let host_key = load_or_create_host_key(
-        key_path
-            .to_str()
-            .context("the bench directory is not valid UTF-8")?,
-    )
-    .await?;
-    let fingerprint = host_key_fingerprint(&host_key);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let port = listener.local_addr()?.port();
-    let server = tokio::spawn(id::world_ssh::serve(listener, hub, host_key, blobs));
-    let target = SshTarget {
-        user: "id".to_owned(),
-        host: "127.0.0.1".to_owned(),
-        port,
-    };
-
-    let mut samples = Vec::new();
-    for rep in 0..reps {
-        let (_, capability) = lobby
-            .world()
-            .issue(format!("bench-roundtrip-ssh-{rep}"), WorldScopes::GUEST)
-            .await
-            .context("issue a guest capability")?;
-        let (connection, stream) =
-            connect_frames(&target, HostKeyCheck::Fingerprint(fingerprint.clone())).await?;
-        let (mut recv, mut send) = tokio::io::split(stream);
-        let join_start = Instant::now();
-        let join = serde_json::json!({
-            "type": "join",
-            "capability": capability.expose(),
-            "after": null,
-        });
-        write_frame_to(&mut send, join.to_string().as_bytes()).await?;
-        await_frame(&mut recv, "snapshot", "").await?;
-        if rep == 0 {
-            println!(
-                "bench session_roundtrip_join_ssh unit=us_per_join median={:.3}",
-                join_start.elapsed().as_micros() as f64
-            );
-        }
-        for round in 0..rounds {
-            let text = format!("roundtrip rep {rep} round {round}");
-            let chat = serde_json::json!({"type": "chat", "text": text});
-            let start = Instant::now();
-            write_frame_to(&mut send, chat.to_string().as_bytes()).await?;
-            await_frame(&mut recv, "event", &text).await?;
-            samples.push(start.elapsed().as_micros() as f64);
-        }
-        drop(send);
-        drop(recv);
-        drop(connection);
-    }
-    server.abort();
-    Ok(samples)
-}
-
-/// The WebSocket transport adapter for `session_roundtrip` (#18726):
-/// serve the real world bridge (`id-web`'s `world_routes()` over a
-/// hub on the bench's durable opener) on an ephemeral loopback port,
-/// then drive it with a `tokio-tungstenite` client — join the lobby,
-/// then per round send one chat frame and wait for its own event
-/// frame back. The sample is the full carrier round trip: WS frame
-/// out, session driver, world journal + broadcast, WS frame back.
-/// Join→snapshot latency is printed as a bench line, not a cell (the
-/// matrix metric is the round trip).
-#[cfg(feature = "web")]
-async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
-    use futures_util::{SinkExt, StreamExt};
-    use id::web::world_ws::{HeldHttpsSessions, WorldWebState, world_routes};
-    use tokio_tungstenite::tungstenite::Message;
-
-    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let opener = Arc::new(DurableBenchOpener {
-        root: root.to_owned(),
-        limits: WorldLimits::default(),
-        runtime: RuntimeLimits::default(),
-        blobs,
-        counter_hash: module_hash(COUNTER_WASM),
-    });
-    let hub = WorldHub::new(
-        opener,
-        Some("bench-roundtrip".to_owned()),
-        "lobby",
-        HubLimits::default(),
-    );
-    let app = world_routes().with_state(WorldWebState {
-        hub: Some(hub),
-        cookie_secure: false,
-        https_sessions: HeldHttpsSessions::default(),
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
-    let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-
-    let mut samples = Vec::new();
-    for rep in 0..reps {
-        let (mut socket, _) =
-            tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world")).await?;
-        let join_start = Instant::now();
-        socket
-            .send(Message::Text(
-                r#"{"type":"join","display_name":"bench-roundtrip"}"#.into(),
-            ))
-            .await?;
-        // The join is answered by the session snapshot; other frame
-        // classes (view) may interleave, so read until it lands.
-        loop {
-            let message = socket
-                .next()
-                .await
-                .context("socket closed before the join snapshot")??;
-            if let Message::Text(text) = message
-                && text.contains("\"snapshot\"")
-            {
-                break;
-            }
-        }
-        if rep == 0 {
-            println!(
-                "bench session_roundtrip_join unit=us_per_join median={:.3}",
-                join_start.elapsed().as_micros() as f64
-            );
-        }
-        for round in 0..rounds {
-            let text = format!("roundtrip rep {rep} round {round}");
-            let start = Instant::now();
-            socket
-                .send(Message::Text(
-                    format!(r#"{{"type":"chat","text":"{text}"}}"#).into(),
-                ))
-                .await?;
-            // Wait for this chat's own event frame; view frames and
-            // keepalives interleave and are not the round trip.
-            loop {
-                let message = socket
-                    .next()
-                    .await
-                    .context("socket closed during a round trip")??;
-                if let Message::Text(frame) = message
-                    && frame.contains("\"event\"")
-                    && frame.contains(&text)
-                {
-                    break;
-                }
-            }
-            samples.push(start.elapsed().as_micros() as f64);
-        }
-        let _ = socket.close(None).await;
-    }
-    server.abort();
-    Ok(samples)
 }
 
 fn json_escape(value: &str) -> String {
@@ -2121,7 +1896,7 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
             json_escape(&run_id),
             json_escape(&cell.workload_id),
             json_escape(&cell.interface_id),
-            MATRIX_CONFIGURATION,
+            cell.configuration_id,
             scale,
             cell.status,
         );
@@ -2168,13 +1943,23 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
     Ok(())
 }
 
+/// The `session_roundtrip` transport adapters (split from this file).
+#[path = "world_bench/roundtrip.rs"]
+mod roundtrip;
+
+#[cfg(feature = "ssh")]
+use roundtrip::bench_session_roundtrip_ssh;
+#[cfg(feature = "web")]
+use roundtrip::bench_session_roundtrip_ws;
+use roundtrip::{bench_session_roundtrip_iroh, wan};
+
 /// Loadgen-core workloads (split from this file, #19013 S5).
 #[path = "world_bench/load_workloads.rs"]
 mod load_workloads;
 
 use load_workloads::{
     bench_compaction, bench_fanout, bench_guest_replay, bench_hot_world_sustained,
-    bench_journal_append,
+    bench_journal_append, bench_journal_replay_long,
 };
 
 fn main() -> Result<()> {
@@ -2195,13 +1980,16 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 14] = [
+    const BENCHMARKS: [&str; 17] = [
         "journal_append_fsync",
         "checkpoint_compaction",
         "guest_replay",
+        "journal_replay_long",
         "session_fanout",
         "hot_world_sustained",
         "session_roundtrip",
+        "session_roundtrip_wan_host",
+        "session_roundtrip_wan_client",
         "many_worlds",
         "fuel_spin_isolation",
         "fuel_spin_persistent",
@@ -2249,6 +2037,9 @@ fn main() -> Result<()> {
             &mut cells,
         );
     }
+    if run("journal_replay_long") {
+        bench_journal_replay_long(quick)?;
+    }
     if run("session_fanout") {
         report(
             "session_fanout",
@@ -2258,7 +2049,7 @@ fn main() -> Result<()> {
         );
     }
     if run("hot_world_sustained") {
-        bench_hot_world_sustained(quick)?;
+        bench_hot_world_sustained(&dir, quick)?;
     }
     if run("session_roundtrip") {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -2269,12 +2060,30 @@ fn main() -> Result<()> {
             &dir.join("roundtrip-iroh"),
             rounds,
             reps,
+            false,
         ))?;
         let med = median(iroh_samples.clone());
         let min = iroh_samples.iter().copied().fold(f64::INFINITY, f64::min);
         println!(
             "bench session_roundtrip_iroh unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
             iroh_samples.len()
+        );
+        // The same session through an in-process local relay, IP
+        // transports cleared (#18619): its own matrix configuration.
+        let iroh_relay_samples = runtime.block_on(bench_session_roundtrip_iroh(
+            &dir.join("roundtrip-iroh-relay"),
+            rounds,
+            reps,
+            true,
+        ))?;
+        let med = median(iroh_relay_samples.clone());
+        let min = iroh_relay_samples
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        println!(
+            "bench session_roundtrip_iroh_relay unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+            iroh_relay_samples.len()
         );
         // The WebSocket transport adapter (#18726): measured only in
         // a web-feature build; otherwise the cell records why not.
@@ -2314,7 +2123,39 @@ fn main() -> Result<()> {
         };
         #[cfg(not(feature = "ssh"))]
         let ssh_samples = None;
-        record_roundtrip_cells(iroh_samples, ws_samples, ssh_samples, &mut cells);
+        record_roundtrip_cells(
+            iroh_samples,
+            iroh_relay_samples,
+            ws_samples,
+            ssh_samples,
+            &mut cells,
+        );
+    }
+    // The two-machine run (#18619): one role per invocation, never
+    // part of a plain run, because each needs the other machine.
+    if only == Some("session_roundtrip_wan_host") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(wan::host(&dir.join("roundtrip-wan"), reps))?;
+    }
+    if only == Some("session_roundtrip_wan_client") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let samples = runtime.block_on(wan::client(rounds))?;
+        let mut sorted = samples.clone();
+        sorted.sort_by(f64::total_cmp);
+        let p95 = sorted
+            .get((sorted.len() * 95).div_ceil(100).saturating_sub(1))
+            .copied()
+            .unwrap_or(f64::NAN);
+        let med = median(samples.clone());
+        let min = sorted.first().copied().unwrap_or(f64::NAN);
+        println!(
+            "bench session_roundtrip_iroh_wan unit=us_per_roundtrip median={med:.3} min={min:.3} p95={p95:.3} reps={}",
+            samples.len()
+        );
     }
     if run("many_worlds") {
         let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);

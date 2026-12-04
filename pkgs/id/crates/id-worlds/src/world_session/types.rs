@@ -244,6 +244,15 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
 pub(crate) enum ClientFrame {
     Join {
         capability: String,
+        /// The module identity verified by the client before opening this
+        /// session. Required whenever the world currently has an active
+        /// module; the actor compares it at the snapshot/admission point.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_module_hash: Option<String>,
+        /// SHA-256 identity of the exact signed release manifest. This binds
+        /// the capability declaration and publisher to the same preflight.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_release_identity: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]

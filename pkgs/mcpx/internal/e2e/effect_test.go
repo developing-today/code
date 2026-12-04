@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,7 @@ var implementedEffectProbes = map[string]string{
 	"script.devshell":                    "TestScriptDevshellIsReachableFromTheEnvironment",
 	"script.captureConsole":              "TestScriptCaptureConsoleOffDropsConsoleOutput",
 	"script.check":                       "TestScriptTypecheckOnRefusesATypeError",
+	"script.compile":                     "TestScriptCompileAlwaysBundlesUnderWorkRoot",
 	"script.checkOnError":                "TestScriptCheckOnErrorDecidesOnACheckError",
 	"script.importsCrossProject":         "TestScriptImportsCrossProjectDecidesAForeignProjectEdge",
 	"script.importsOnMissing":            "TestScriptImportsOnMissingDecidesOnAMissingPackage",
@@ -154,6 +156,7 @@ var implementedEffectProbes = map[string]string{
 	"proto.samplingSessionPerMinute":     "TestSamplingSessionPerMinuteRefusesASessionsSecondSampling",
 	"proto.elicitationPerMinute":         "TestElicitationPerMinuteRefusesAServersSecondQuestion",
 	"sampling.answerLocally":             "TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment",
+	"elicitation.answerLocally":          "TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment",
 	"model.provider":                     "TestModelProviderSelectsTheBackendFromTheEnvironment",
 	"model.baseURL":                      "TestModelBaseURLPointsTheProviderAtAnEndpointFromTheEnvironment",
 	"model.default":                      "TestModelDefaultNamesTheModelFromTheEnvironment",
@@ -192,6 +195,7 @@ var implementedEffectProbes = map[string]string{
 	"prompt.autonomy":                    "TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment",
 	"hooks.autonomy":                     "TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment",
 	"repair.autonomy":                    "TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment",
+	"repair.model":                       "TestRepairModelOverridesGeneratedModel",
 	"policy.write":                       "TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment",
 	"elicit.confirmDestructive":          "TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment",
 	"autonomy.max":                       "TestAutonomyMaxClampsARecipeRunFromTheEnvironment",
@@ -330,6 +334,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestScriptDevshellIsReachableFromTheEnvironment":                                TestScriptDevshellIsReachableFromTheEnvironment,
 	"TestScriptPrefixIsReachableFromTheEnvironment":                                  TestScriptPrefixIsReachableFromTheEnvironment,
 	"TestScriptTypecheckOnRefusesATypeError":                                         TestScriptTypecheckOnRefusesATypeError,
+	"TestScriptCompileAlwaysBundlesUnderWorkRoot":                                    TestScriptCompileAlwaysBundlesUnderWorkRoot,
 	"TestScriptCheckOnErrorDecidesOnACheckError":                                     TestScriptCheckOnErrorDecidesOnACheckError,
 	"TestScriptCheckJsDecidesWhetherJavaScriptIsChecked":                             TestScriptCheckJsDecidesWhetherJavaScriptIsChecked,
 	"TestScriptImportsCrossProjectDecidesAForeignProjectEdge":                        TestScriptImportsCrossProjectDecidesAForeignProjectEdge,
@@ -403,6 +408,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestSamplingSessionPerMinuteRefusesASessionsSecondSampling":                     TestSamplingSessionPerMinuteRefusesASessionsSecondSampling,
 	"TestElicitationPerMinuteRefusesAServersSecondQuestion":                          TestElicitationPerMinuteRefusesAServersSecondQuestion,
 	"TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment":                   TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment,
+	"TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment":                 TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment,
 	"TestModelProviderSelectsTheBackendFromTheEnvironment":                           TestModelProviderSelectsTheBackendFromTheEnvironment,
 	"TestModelBaseURLPointsTheProviderAtAnEndpointFromTheEnvironment":                TestModelBaseURLPointsTheProviderAtAnEndpointFromTheEnvironment,
 	"TestModelDefaultNamesTheModelFromTheEnvironment":                                TestModelDefaultNamesTheModelFromTheEnvironment,
@@ -440,6 +446,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment":                       TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment,
 	"TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment":                        TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment,
 	"TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment":                     TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment,
+	"TestRepairModelOverridesGeneratedModel":                                         TestRepairModelOverridesGeneratedModel,
 	"TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment":                       TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment,
 	"TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment":            TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment,
 	"TestAutonomyMaxClampsARecipeRunFromTheEnvironment":                              TestAutonomyMaxClampsARecipeRunFromTheEnvironment,
@@ -681,6 +688,86 @@ func TestScriptCheckOnErrorDecidesOnACheckError(t *testing.T) {
 	}
 	if strings.Contains(out, "does not type check") || !strings.Contains(out, "not a number") {
 		t.Fatalf("run should stay quiet and run the script:\n%s", out)
+	}
+}
+
+// TestScriptCompileAlwaysBundlesUnderWorkRoot is the effect probe for
+// script.compile. The oracle is the emitted MCPX_ENTRY path and the file it
+// names: always must run a bundled .mjs artifact from the existing exec
+// WorkRoot, while leaving the selected Node runtime in place. Fake runtime
+// executables keep the probe deterministic on CI hosts with no Deno or Node.
+func installCompileRuntimeStubs(t *testing.T, e *env) {
+	t.Helper()
+	binDir := filepath.Join(e.dir, "compile-runtimes")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deno := "#!/bin/sh\n" +
+		"while [ $# -gt 0 ]; do\n" +
+		"  if [ \"$1\" = --output ]; then shift; out=\"$1\"; fi\n" +
+		"  shift\n" +
+		"done\n" +
+		"[ -n \"$out\" ] || exit 2\n" +
+		"printf 'export {};\\n' > \"$out\"\n"
+	node := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = -e ]; then\n" +
+		"    for last do :; done\n" +
+		"    grep -q 'enum Flavor' \"$last\" && exit 0\n" +
+		"    exit 1\n" +
+		"  fi\n" +
+		"done\n" +
+		"printf '{\"entry\":\"%s\",\"value\":\"native-ok\"}\\n' \"$MCPX_ENTRY\"\n"
+	for name, body := range map[string]string{"deno": deno, "node": node} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.setenv("PATH=" + binDir + ":" + os.Getenv("PATH"))
+}
+
+func TestScriptCompileAlwaysBundlesUnderWorkRoot(t *testing.T) {
+	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=always")
+	out, err := e.try("exec", `emit({entry: process.env.MCPX_ENTRY})`)
+	if err != nil {
+		t.Fatalf("compiled script should run under Node: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+compiled-[^"]+\.mjs)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the compiled entry path: %s", out)
+	}
+	entry := match[1]
+	if !strings.Contains(filepath.ToSlash(entry), "/exec/") {
+		t.Fatalf("compiled entry should live under the existing exec WorkRoot, got %q", entry)
+	}
+	if _, err := os.Stat(entry); err != nil {
+		t.Fatalf("compiled WorkRoot artifact should exist at %q: %v", entry, err)
+	}
+}
+
+// TestScriptCompileAutoLeavesNativeNodeTypesDirect guards the auto boundary:
+// Node's transform-types parser accepts an enum, so auto must run the source
+// directly rather than create a compiled bundle.
+func TestScriptCompileAutoLeavesNativeNodeTypesDirect(t *testing.T) {
+	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=auto")
+	out, err := e.try("exec", `enum Flavor { Vanilla = "native-ok" }; emit({entry: process.env.MCPX_ENTRY, value: Flavor.Vanilla})`)
+	if err != nil || !strings.Contains(out, "native-ok") {
+		t.Fatalf("Node should run supported non-erasable TypeScript directly: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+\.ts)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the direct TypeScript entry path: %s", out)
+	}
+	if strings.Contains(filepath.Base(match[1]), "compiled-") {
+		t.Fatalf("auto should leave supported Node TypeScript on the direct path, got %q", match[1])
 	}
 }
 
@@ -4826,6 +4913,49 @@ func newFakeModel(t *testing.T, tag string, delay time.Duration) *fakeModel {
 	return m
 }
 
+func newFakeModelWithAnswer(t *testing.T, answer string) *fakeModel {
+	t.Helper()
+	m := &fakeModel{tag: "structured"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req fakeModelRequest
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &req)
+		req.Auth = r.Header.Get("Authorization")
+		req.Size = len(raw)
+		m.mu.Lock()
+		m.reqs = append(m.reqs, req)
+		m.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "probe", "model": "structured-model",
+			"choices": []any{map[string]any{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": answer},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	m.URL = srv.URL
+	return m
+}
+
+func (m *fakeModel) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.reqs)
+}
+
+func (m *fakeModel) models() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	models := make([]string, len(m.reqs))
+	for i, req := range m.reqs {
+		models[i] = req.Model
+	}
+	return models
+}
+
 // last is the most recent request the endpoint saw; the zero value if none.
 func (m *fakeModel) last() fakeModelRequest {
 	m.mu.Lock()
@@ -4984,6 +5114,30 @@ func TestModelProfilesResolvesANamedChainFromTheEnvironment(t *testing.T) {
 	}
 }
 
+// TestRepairModelOverridesGeneratedModel is the effect probe for
+// repair.model. The fake provider returns invalid script text once, causing
+// the daemon to ask for one repair. Without the setting, the repair names the
+// generation model; with repair.model, it names the configured model.
+func TestRepairModelOverridesGeneratedModel(t *testing.T) {
+	modelsFor := func(env ...string) []string {
+		t.Helper()
+		m := newFakeModelWithAnswer(t, "await tools.demo.echo();")
+		e := newEnv(t, oneServer)
+		e.setenv(append(append(modelAt(m), "MCPX_PROMPT_SAMPLE=ask"), env...)...)
+		e.run("ls")
+		_, _ = e.try("--json", "prompt", "write a script that calls the echo tool")
+		return m.models()
+	}
+	defaultModels := modelsFor()
+	if len(defaultModels) < 2 || defaultModels[0] != "fake-model" || defaultModels[1] != "fake-model" {
+		t.Fatalf("oracle: without repair.model the repair should use the generation model, calls=%v", defaultModels)
+	}
+	overridden := modelsFor("MCPX_REPAIR_MODEL=openai/repair-model")
+	if len(overridden) < 2 || overridden[0] != "fake-model" || overridden[1] != "repair-model" {
+		t.Fatalf("with repair.model=openai/repair-model the repair should name repair-model, calls=%v", overridden)
+	}
+}
+
 // TestModelTimeoutBoundsAGenerationFromTheEnvironment is the effect probe
 // for model.timeout: an endpoint that takes 700ms still advises the hook
 // under the default bound, and is cut off at model.timeout=100ms.
@@ -5018,6 +5172,32 @@ func TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment(t *testing.T) 
 	}
 	if out := call("MCPX_SAMPLING_ANSWER_LOCALLY=true"); !strings.Contains(out, "advice from A") {
 		t.Fatalf("with sampling.answerLocally=true the model's answer should reach the tool:\n%s", out)
+	}
+}
+
+// TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment is the
+// effect probe for elicitation.answerLocally. The ask fixture raises a
+// non-consent form with a required string field. The configured provider
+// returns a matching JSON object, which reaches the upstream tool only when
+// the opt-in setting is enabled.
+func TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment(t *testing.T) {
+	a := newFakeModelWithAnswer(t, `{"repo":"acme"}`)
+	call := func(env ...string) string {
+		t.Helper()
+		e := askWith(t, `{"sharing":"shared","scope":"global","callTimeout":"10s"}`)
+		e.setenv(append(modelAt(a), env...)...)
+		e.run("refresh")
+		out, _ := e.try("call", "ask.need_repo", "{}")
+		return out
+	}
+	if out := call(); strings.Contains(out, "using acme") || a.count() != 0 {
+		t.Fatalf("oracle: the safe form is not answered by the model by default; got %s and %d model calls", out, a.count())
+	}
+	if out := call("MCPX_ELICITATION_ANSWER_LOCALLY=true"); !strings.Contains(out, "using acme") {
+		t.Fatalf("with elicitation.answerLocally=true the schema-valid model answer should reach the tool:\n%s", out)
+	}
+	if a.count() != 1 {
+		t.Fatalf("model calls = %d, want exactly one after enabling the setting", a.count())
 	}
 }
 

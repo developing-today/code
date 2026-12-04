@@ -198,8 +198,8 @@ export function evaluateStaleness(
  * seconds. Shaped to merge into the §G versions envelope
  * (alongside A4's `corpus_watermark`) without renaming.
  */
-export function stalenessVersionsFragment(
-  config: StalenessConfig = DEFAULT_STALENESS_CONFIG,
-): { staleness_window_seconds: number } {
+export function stalenessVersionsFragment(config: StalenessConfig = DEFAULT_STALENESS_CONFIG): {
+  staleness_window_seconds: number;
+} {
   return { staleness_window_seconds: config.stalenessWindowSeconds };
 }

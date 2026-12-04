@@ -1366,8 +1366,8 @@ mod tests {
     /// #8546: the active-install query reports exactly the provenance the
     /// install recorded — nothing before an install, `Artifact` for a raw
     /// upload, the bundle record for a sideloaded bundle — and an adopted
-    /// (restored) module, whose install the service never observed,
-    /// honestly reports none.
+    /// (restored) module reports the record its world journaled, or none
+    /// when the world records no install for those bytes.
     #[cfg(feature = "sandbox")]
     #[tokio::test]
     async fn active_install_query_reports_the_recorded_provenance() {
@@ -1418,18 +1418,39 @@ mod tests {
             .install_bundle(Some("admin"), &bundle.to_bytes(), 5)
             .await
             .expect("bundle install");
+        // The install records the trust decision it made on the bundle's
+        // signature (#19253), so the active record carries it.
+        let mut recorded = bundle.provenance();
+        recorded.publisher_trust = Some(crate::world::TrustDecision {
+            basis: crate::world::TrustBasis::SignatureVerified,
+            publisher: Some(recorded.program.author.clone()),
+        });
         assert_eq!(
             trusted.active_module_provenance().await,
-            Some(crate::world::ModuleProvenance::Bundle(bundle.provenance()))
+            Some(crate::world::ModuleProvenance::Bundle(recorded.clone()))
         );
         assert_eq!(
             trusted.active_bundle_provenance().await,
-            Some(bundle.provenance())
+            Some(recorded.clone())
         );
 
-        service.adopt_module(wasm).await.unwrap();
-        assert_eq!(service.active_module_provenance().await, None);
-        assert_eq!(service.active_bundle_provenance().await, None);
+        // A service that did not observe the install (as after a restart)
+        // adopts the active bytes with the record the world journaled.
+        let restarted = WorldService::new(trusted.world().clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into());
+        restarted.adopt_module(wasm.clone()).await.unwrap();
+        assert_eq!(restarted.active_bundle_provenance().await, Some(recorded));
+
+        // Bytes the world does not record as its active install carry no
+        // record at all.
+        let fresh = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("fresh", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into());
+        fresh.adopt_module(wasm).await.unwrap();
+        assert_eq!(fresh.active_module_provenance().await, None);
+        assert_eq!(fresh.active_bundle_provenance().await, None);
     }
 
     #[tokio::test]
@@ -3437,7 +3458,7 @@ mod tests {
         assert_eq!(ack["type"], "module_installed");
         assert_eq!(ack["module_hash"], hash);
 
-        let hash: Hash = hash.parse().unwrap();
+        let hash: iroh_blobs::Hash = hash.parse().unwrap();
         assert!(
             blobs.blobs().has(hash).await.unwrap(),
             "uploaded module is pinned in the blob store"
@@ -3903,6 +3924,67 @@ mod tests {
         let text = serde_json::to_string(&frames).unwrap();
         assert!(!text.contains("424242"), "{text}");
         assert!(text.contains(&"ab".repeat(32)), "the module hash is kept");
+    }
+
+    #[tokio::test]
+    async fn join_requires_the_module_identity_checked_before_connect() {
+        // Oracle: the actor's active module hash is the only accepted expected
+        // identity, and the comparison is serialized with join authorization
+        // and snapshot creation.
+        let service = service(None);
+        let world = service.world().clone();
+        let (_, guest) = world
+            .issue("guest".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let preflight_hash = "a".repeat(64);
+        world
+            .install_program(preflight_hash.clone(), 1, Box::new(NoProgram))
+            .await
+            .unwrap();
+
+        let mut current = Peer::connect(service.clone(), SessionConfig::default());
+        current
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+                "expected_module_hash": preflight_hash,
+            }))
+            .await;
+        assert_eq!(current.next().await.unwrap()["type"], "snapshot");
+        current.close().await;
+
+        // Model the preflight/join race: a successful preflight observed the
+        // previous hash, but the actor has installed a different module by the
+        // time it processes the join frame. It must refuse before snapshot.
+        world
+            .install_program("b".repeat(64), 2, Box::new(NoProgram))
+            .await
+            .unwrap();
+        let mut stale = Peer::connect(service.clone(), SessionConfig::default());
+        stale
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+                "expected_module_hash": "a".repeat(64),
+            }))
+            .await;
+        let refused = stale.next().await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        stale.close().await;
+
+        let mut missing = Peer::connect(service, SessionConfig::default());
+        missing
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+            }))
+            .await;
+        let refused = missing.next().await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        missing.close().await;
     }
 
     #[tokio::test]
@@ -4477,12 +4559,21 @@ mod tests {
             .expect("the install event records bundle provenance");
         let (module_hash, provenance, trust, entry) = recorded;
         assert_eq!(module_hash, hash);
-        assert_eq!(provenance, bundle.provenance());
+        // The record also carries the trust decision the install made
+        // (#19253); everything else is the bundle's own provenance.
+        assert_eq!(
+            crate::world::BundleProvenance {
+                publisher_trust: None,
+                ..provenance.clone()
+            },
+            bundle.provenance()
+        );
         assert_eq!(provenance.program, bundle.identity());
         assert_eq!(provenance.lineage, vec![parent.identity()]);
         assert_eq!(provenance.bundle_signature, bundle.bundle_signature());
         assert_eq!(provenance.policy, crate::world::InstallPolicy::Pinned);
         let trust = trust.expect("the trust decision rides on the install event");
+        assert_eq!(provenance.publisher_trust.as_ref(), Some(&trust));
         assert_eq!(trust.basis, crate::world::TrustBasis::SignatureVerified);
         assert_eq!(
             trust.publisher.as_deref(),
@@ -4525,6 +4616,7 @@ mod tests {
     #[cfg(feature = "sandbox")]
     async fn counted_bundle_world(
         author: &SigningKey,
+        policy: crate::world::InstallPolicy,
     ) -> (WorldService, WorldHandle, JoinCapability, String) {
         use iroh_blobs::store::mem::MemStore;
 
@@ -4534,10 +4626,11 @@ mod tests {
             .with_blob_store(MemStore::new().into())
             .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
         let (v1_hash, _) = service
-            .install_bundle(
+            .install_bundle_with_policy(
                 Some("admin"),
                 &counter_release(author, "counter", 1, wasm).to_bytes(),
                 5,
+                policy,
             )
             .await
             .expect("version 1 installs");
@@ -4578,7 +4671,8 @@ mod tests {
         use crate::program_update::BundleUpdate;
 
         let author = SigningKey::from_bytes(&[44; 32]);
-        let (service, world, guest, v1_hash) = counted_bundle_world(&author).await;
+        let (service, world, guest, v1_hash) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Pinned).await;
         let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
 
         match service
@@ -4635,15 +4729,8 @@ mod tests {
         use crate::program_update::BundleUpdate;
 
         let author = SigningKey::from_bytes(&[45; 32]);
-        let (service, world, guest, _) = counted_bundle_world(&author).await;
-        // No owner act sets the policy yet; the record is what the update
-        // flow reads.
-        {
-            let mut provenance = service.module_provenance.write().await;
-            if let Some(crate::world::ModuleProvenance::Bundle(record)) = provenance.as_mut() {
-                record.policy = crate::world::InstallPolicy::Tracking;
-            }
-        }
+        let (service, world, guest, _) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Tracking).await;
         let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
         assert!(matches!(
             service
@@ -4657,6 +4744,192 @@ mod tests {
         assert!(shows_count(&world, &guest, 2).await);
     }
 
+    /// #8546 acceptance: a tracking install discovers a later release in a
+    /// registry and applies it; the same release offered as a local file
+    /// to an identical world produces the identical outcome; and a pinned
+    /// install's discovery only reports availability.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn a_registry_update_and_a_file_update_end_the_same_way() {
+        use crate::program_registry::{AdmitAll, ListQuery, Registry};
+        use crate::program_update::{BundleUpdate, BundleUpdateError};
+        use crate::world::InstallPolicy;
+
+        let author = SigningKey::from_bytes(&[49; 32]);
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        // Version 1 is in the registry too, but it is not a later release.
+        let v1 = counter_release(
+            &author,
+            "counter",
+            1,
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+        );
+        let mut registry = Registry::in_memory(AdmitAll);
+        registry.publish(&v1.to_bytes()).unwrap();
+        registry.publish(&v2.to_bytes()).unwrap();
+        let listed = registry.list(&ListQuery::default());
+
+        // The registry path: discover, fetch the candidate, apply it.
+        let (by_registry, registry_world, registry_guest, _) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let discovery = by_registry.discover_updates(&listed).await.unwrap();
+        assert_eq!(discovery.candidates, vec![v2.identity()]);
+        assert!(discovery.unverified.is_empty());
+        let fetched = registry
+            .fetch(&discovery.candidates[0].content_hash)
+            .unwrap();
+        let from_registry = by_registry
+            .update_bundle(Some("admin"), &fetched, 5, false)
+            .await;
+        assert!(matches!(from_registry, Ok(BundleUpdate::Applied { .. })));
+
+        // The file path: the same release's bytes, straight from disk.
+        let (by_file, file_world, file_guest, _) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let from_file = by_file
+            .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+            .await;
+        assert_eq!(from_registry, from_file);
+        assert_eq!(
+            by_registry.active_bundle_provenance().await,
+            by_file.active_bundle_provenance().await
+        );
+        assert_eq!(
+            by_registry.active_module_hash().await,
+            by_file.active_module_hash().await
+        );
+        assert_eq!(
+            registry_world.view(registry_guest).await.unwrap(),
+            file_world.view(file_guest).await.unwrap()
+        );
+
+        // A pinned install sees the same candidate and stays as it was.
+        let (pinned, pinned_world, pinned_guest, v1_hash) =
+            counted_bundle_world(&author, InstallPolicy::Pinned).await;
+        let before = pinned.active_bundle_provenance().await;
+        let discovery = pinned.discover_updates(&listed).await.unwrap();
+        assert_eq!(discovery.candidates, vec![v2.identity()]);
+        assert_eq!(pinned.active_module_hash().await, Some(v1_hash));
+        assert_eq!(pinned.active_bundle_provenance().await, before);
+        assert!(shows_count(&pinned_world, &pinned_guest, 2).await);
+
+        // A world with no bundle install has no line to discover on.
+        let raw = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("raw", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        );
+        assert_eq!(
+            raw.discover_updates(&listed).await,
+            Err(BundleUpdateError::NotABundleInstall)
+        );
+    }
+
+    /// #8546: the owner changes an installed bundle's policy; the change is
+    /// journaled, so a tracked update then applies without approval, in this
+    /// service and in one that adopts the module after a restart.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn the_owner_changes_an_installed_bundle_policy() {
+        use crate::program_update::BundleUpdate;
+        use crate::world::InstallPolicy;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[48; 32]);
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let (service, world, guest, _) = counted_bundle_world(&author, InstallPolicy::Pinned).await;
+
+        assert!(
+            service
+                .set_install_policy(Some("wrong"), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+        assert!(
+            service
+                .set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !service
+                .set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+
+        let restarted = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        restarted.adopt_module(wasm.clone()).await.unwrap();
+        assert_eq!(
+            restarted
+                .active_bundle_provenance()
+                .await
+                .map(|record| record.policy),
+            Some(InstallPolicy::Tracking)
+        );
+
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // A raw upload has no update line, so it has no policy to change.
+        let raw = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("raw", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into());
+        let hash = module_hash(&wasm);
+        raw.install_wasm(Some("admin"), wasm, 1, &hash)
+            .await
+            .expect("raw install");
+        assert!(
+            raw.set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+    }
+
+    /// #8546: the owner's policy chosen at install is journaled with the
+    /// install, so a service that adopts the module after a restart still
+    /// applies a tracked update without approval.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn the_install_policy_survives_a_restart() {
+        use crate::program_update::BundleUpdate;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[47; 32]);
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let (_, world, guest, _) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Tracking).await;
+        let restarted = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        restarted.adopt_module(wasm).await.unwrap();
+        assert_eq!(
+            restarted
+                .active_bundle_provenance()
+                .await
+                .map(|record| record.policy),
+            Some(crate::world::InstallPolicy::Tracking)
+        );
+
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        assert!(matches!(
+            restarted
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert!(shows_count(&world, &guest, 2).await);
+    }
+
     /// #8546 acceptance: every refused or failed update leaves the prior
     /// install, its state and its record untouched.
     #[cfg(feature = "sandbox")]
@@ -4665,7 +4938,8 @@ mod tests {
         use crate::program_update::{BundleUpdateError, UpdateRefusal};
 
         let author = SigningKey::from_bytes(&[46; 32]);
-        let (service, world, guest, v1_hash) = counted_bundle_world(&author).await;
+        let (service, world, guest, v1_hash) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Pinned).await;
         let before = service.active_bundle_provenance().await;
         let unchanged = async || {
             assert_eq!(service.active_module_hash().await, Some(v1_hash.clone()));

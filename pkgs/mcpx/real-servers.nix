@@ -11,6 +11,9 @@
   mcp-server-git,
   mcp-server-fetch,
   mcp-server-sequential-thinking,
+  # The streamable-HTTP leg's proxy (#1990 item 5): wraps a stdio
+  # server (mcp-server-time in the leg) and serves it over HTTP.
+  mcp-proxy,
 }:
 # mcpx-real-servers: one directory of real third-party MCP servers for
 # the realsoftware test subset (pkgs/mcpx/internal/e2e/real_*_test.go).
@@ -35,6 +38,7 @@ buildEnv {
     mcp-server-git
     mcp-server-fetch
     mcp-server-sequential-thinking
+    mcp-proxy
   ];
   meta = {
     description = "Flake-pinned real MCP servers for the mcpx realsoftware test subset";

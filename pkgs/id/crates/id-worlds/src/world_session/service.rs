@@ -422,11 +422,13 @@ impl WorldService {
     }
 
     /// Mark `wasm` as the active module after a restore: pin it in the blob
-    /// store (when attached) so peers can download it again.
+    /// store (when attached) so peers can download it again, and take the
+    /// install record the world journaled for those bytes.
     ///
     /// # Errors
     ///
-    /// Fails if the blob store refuses the bytes.
+    /// Fails if the blob store refuses the bytes or the world actor is
+    /// closed.
     pub async fn adopt_module(&self, wasm: Vec<u8>) -> anyhow::Result<()> {
         let hash = module_hash(&wasm);
         if let Some(blobs) = self.blobs.as_ref() {
@@ -439,10 +441,14 @@ impl WorldService {
                 .await?;
             *self.module_pin.lock().await = Some(pin);
         }
+        // The install record is the one the world journaled for these
+        // bytes (#8546), so an update after a restart still sees the bundle
+        // line it continues. Bytes the world does not record as its active
+        // install carry no record, and the query honestly reports none.
+        let (active, provenance) = self.world.active_install().await?;
+        let provenance = provenance.filter(|_| active.as_deref() == Some(hash.as_str()));
         *self.module_hash.write().await = Some(hash);
-        // Restored bytes carry no install record the service observed, so
-        // the provenance query honestly reports none (#8546).
-        *self.module_provenance.write().await = None;
+        *self.module_provenance.write().await = provenance;
         Ok(())
     }
 
@@ -610,11 +616,42 @@ impl WorldService {
         bundle: &[u8],
         seed: u64,
     ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
+        self.install_bundle_with_policy(
+            supplied_admin,
+            bundle,
+            seed,
+            crate::world::InstallPolicy::Pinned,
+        )
+        .await
+    }
+
+    /// Sideload a program bundle as [`Self::install_bundle`] does, with the
+    /// owner's choice of how the install follows later versions (#8546).
+    ///
+    /// The policy is part of the install record the world journals, so it
+    /// survives a restart: [`crate::world::InstallPolicy::Tracking`] lets a
+    /// later in-envelope [`Self::update_bundle`] on the same version line
+    /// apply without approval, and [`crate::world::InstallPolicy::Pinned`]
+    /// keeps every update behind the owner's approval.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::install_bundle`].
+    #[cfg(feature = "sandbox")]
+    pub async fn install_bundle_with_policy(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        policy: crate::world::InstallPolicy,
+    ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
         use crate::program_bundle::{BundleInstallError, ProgramBundle};
 
         let bundle = ProgramBundle::decode(bundle).map_err(BundleInstallError::Bundle)?;
         let signature = bundle.module_signature();
-        let provenance = crate::world::ModuleProvenance::Bundle(bundle.provenance());
+        let mut record = bundle.provenance();
+        record.policy = policy;
+        let provenance = crate::world::ModuleProvenance::Bundle(record);
         let hash = bundle.manifest().content_hash.clone();
         // The bundle's signed `http.fetch` declaration (#18746) takes
         // effect with the install and is journaled (#18887).
@@ -636,6 +673,33 @@ impl WorldService {
         )
         .await
         .map_err(BundleInstallError::Install)
+    }
+
+    /// Change how the active bundle install follows later versions
+    /// (#8546), admin only. The change is journaled with the world before
+    /// the reply, so it survives a restart, and the next
+    /// [`Self::update_bundle`] decides under the new policy. Returns
+    /// whether the policy changed; the current policy journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `admin denied` for a wrong token, and with the world's
+    /// message when no bundle install is active, the world is read-only,
+    /// or storage fails.
+    pub async fn set_install_policy(
+        &self,
+        supplied_admin: Option<&str>,
+        policy: crate::world::InstallPolicy,
+    ) -> anyhow::Result<bool> {
+        self.authorize_admin(supplied_admin)
+            .map_err(|_| anyhow::anyhow!("admin denied"))?;
+        let changed = self.world.set_install_policy(policy).await?;
+        if let Some(crate::world::ModuleProvenance::Bundle(record)) =
+            self.module_provenance.write().await.as_mut()
+        {
+            record.policy = policy;
+        }
+        Ok(changed)
     }
 
     /// Apply a program bundle update to the active bundle install (#8546,
@@ -775,7 +839,7 @@ impl WorldService {
         claimed_hash: &str,
         _permit: OwnedSemaphorePermit,
         compiled_from_source: bool,
-        provenance: Option<crate::world::ModuleProvenance>,
+        mut provenance: Option<crate::world::ModuleProvenance>,
         signature: Option<&ModuleSignature>,
         http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
         act: InstallAct<'_>,
@@ -826,6 +890,9 @@ impl WorldService {
                 }
             }
         };
+        if let Some(crate::world::ModuleProvenance::Bundle(bundle)) = provenance.as_mut() {
+            bundle.publisher_trust = Some(trust_decision.clone());
+        }
         let is_native = crate::world_native::is_native_module(&wasm);
         if is_native && !self.native {
             return Err(InstallError::InvalidModule);
@@ -887,7 +954,10 @@ impl WorldService {
             let limits = runtime.sandbox;
             let compile_bytes = wasm.clone();
             let program = tokio::task::spawn_blocking(move || {
-                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+                let mut guest =
+                    crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+                crate::world_store::admit_guest_under(&mut guest, &runtime);
+                anyhow::Ok(guest)
             })
             .await
             .map_err(|_| InstallError::InvalidModule)?
@@ -1051,7 +1121,10 @@ impl WorldService {
         let limits = runtime.sandbox;
         let compile_bytes = wasm.clone();
         let program = tokio::task::spawn_blocking(move || {
-            crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+            let mut guest =
+                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+            crate::world_store::admit_guest_under(&mut guest, &runtime);
+            anyhow::Ok(guest)
         })
         .await
         .map_err(|_| InstallError::InvalidModule)?
@@ -1133,8 +1206,7 @@ impl WorldService {
             })?;
         *self.module_pin.lock().await = Some(pin);
         *self.module_hash.write().await = Some(module_hash.clone());
-        *self.module_provenance.write().await =
-            Some(crate::world::ModuleProvenance::Artifact);
+        *self.module_provenance.write().await = Some(crate::world::ModuleProvenance::Artifact);
         Ok((module_hash, installed.sequence))
     }
 
@@ -1244,5 +1316,28 @@ impl WorldService {
             Some(crate::world::ModuleProvenance::Bundle(provenance)) => Some(provenance),
             _ => None,
         }
+    }
+
+    /// Check offered bundle records for later releases of the active bundle
+    /// install's line (#8546, design v2 §4), at the owner's action.
+    ///
+    /// The records may come from any path (a registry listing, pkarr, a
+    /// local file's record) and are verified first. Discovery is the same
+    /// for both policies and changes nothing: it reports availability, and
+    /// applying a candidate is [`Self::update_bundle`]'s act.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::program_update::BundleUpdateError::NotABundleInstall`] when
+    /// the active program is not a bundle install, so it has no line.
+    pub async fn discover_updates(
+        &self,
+        offered: &[crate::program_bundle::BundleRecord],
+    ) -> Result<crate::program_update::Discovery, crate::program_update::BundleUpdateError> {
+        let installed = self
+            .active_bundle_provenance()
+            .await
+            .ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
+        Ok(crate::program_update::discover(&installed, offered))
     }
 }

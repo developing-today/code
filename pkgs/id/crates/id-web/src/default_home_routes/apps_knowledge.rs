@@ -1,15 +1,14 @@
 //! Notion workspace & importer, Obsidian vault & `#17070`/`#1369` editor,
 //! Core Graph D2 transclusion (`A1–A10` + live/snapshot), and Interchange export/import routes.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::Write as _;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{PoisonError, RwLock};
 
-use axum::{Json, Router};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Json, Router};
 use id_core::graph::link_display::{GraphData, LinkData, ObjectData, Readers};
 use id_store::note_checkpoints::NoteRole;
 use serde::Deserialize;
@@ -21,13 +20,15 @@ use crate::markdown::{ConversionError, prosemirror_to_markdown};
 use crate::templates::html_escape;
 
 use super::apps_common::{
-    blake3_hex, canonical_json, confine_temp_dir, evaluate_effective_role, evaluate_read_authority,
-    html_nosniff, json_nosniff, sha256_hex, verify_ed25519_canonical,
+    blake3_hex, evaluate_effective_role, evaluate_read_authority, html_nosniff, json_nosniff,
+    sha256_hex,
 };
-use super::apps_knowledge_io::{
-    err_resp, policy_is_restrictive, read_confined_regular_file, sanitize_interchange_body,
-    write_confined_batch,
-};
+
+mod interchange;
+mod notion;
+
+use interchange::*;
+use notion::*;
 
 const MAX_DELEGATED_GRANT_SECS: i64 = 7 * 86_400;
 
@@ -94,10 +95,88 @@ struct CoreGraphCollection {
     members: Vec<String>,
 }
 
+/// A typed link between two core-graph objects, hung off its source.
+#[derive(Debug, Clone)]
+struct CoreGraphLink {
+    id: String,
+    verb: String,
+    source: String,
+    target: String,
+    author: String,
+}
+
+/// The D3 verbs the core graph keeps as links of their own. `embed` and
+/// `nest` have their own homes (an object's inner embeds, a collection's
+/// members), so they are not taken here.
+pub(crate) const CORE_GRAPH_LINK_VERBS: [&str; 5] =
+    ["reply", "quote", "mention", "attach", "supersede"];
+
+/// What a change touched, so a reader of the journal sees only changes to
+/// what they may read now.
+#[derive(Debug, Clone)]
+enum CoreGraphChangeOf {
+    /// An object or a collection, by its own id.
+    Item,
+    /// A typed link, seen by whoever may read its source.
+    Link { source: String },
+}
+
+/// One entry of the core graph's change journal.
+#[derive(Debug, Clone)]
+struct CoreGraphChange {
+    seq: u64,
+    id: String,
+    what: &'static str,
+    of: CoreGraphChangeOf,
+}
+
+/// The most changes the journal keeps; older ones fall off the front.
+const CORE_GRAPH_JOURNAL_CAP: usize = 4096;
+
 #[derive(Debug)]
 struct CoreGraphState {
     objects: HashMap<String, CoreGraphObject>,
     collections: HashMap<String, CoreGraphCollection>,
+    links: HashMap<String, CoreGraphLink>,
+    /// Recent changes, oldest first, for "what changed" discovery.
+    journal: VecDeque<CoreGraphChange>,
+    next_seq: u64,
+}
+
+impl CoreGraphState {
+    /// Record that `id` changed. Sequence numbers start at 1 and only grow.
+    fn note_change(&mut self, id: &str, what: &'static str, of: CoreGraphChangeOf) {
+        self.next_seq += 1;
+        self.journal.push_back(CoreGraphChange {
+            seq: self.next_seq,
+            id: id.to_owned(),
+            what,
+            of,
+        });
+        while self.journal.len() > CORE_GRAPH_JOURNAL_CAP {
+            self.journal.pop_front();
+        }
+    }
+
+    /// Whether `viewer` may see a journal entry: the item as it is now, or
+    /// the link's source as it is now.
+    fn change_visible(&self, change: &CoreGraphChange, viewer: &str) -> bool {
+        match &change.of {
+            CoreGraphChangeOf::Item => self.source_readable(&change.id, viewer),
+            CoreGraphChangeOf::Link { source } => {
+                self.links.contains_key(&change.id) && self.source_readable(source, viewer)
+            }
+        }
+    }
+
+    /// Whether `viewer` may see what hangs off `id`: a readable object, or
+    /// any collection (collections are containers anyone may see).
+    fn source_readable(&self, id: &str, viewer: &str) -> bool {
+        match self.objects.get(id) {
+            Some(obj) => can_read_cg_object(obj, viewer),
+            None => self.collections.contains_key(id),
+        }
+    }
 }
 
 impl Default for CoreGraphState {
@@ -287,6 +366,9 @@ impl Default for CoreGraphState {
         Self {
             objects,
             collections,
+            links: HashMap::new(),
+            journal: VecDeque::new(),
+            next_seq: 0,
         }
     }
 }
@@ -524,6 +606,19 @@ impl KnowledgeState {
                 });
             }
         }
+        let mut typed: Vec<&CoreGraphLink> = cg.links.values().collect();
+        typed.sort_by(|a, b| a.id.cmp(&b.id));
+        for link in typed {
+            links.push(LinkData {
+                object_id: link.id.clone(),
+                verb: link.verb.clone(),
+                source: link.source.clone(),
+                target: link.target.clone(),
+                author: link.author.clone(),
+                area: area(cg.source_readable(&link.source, viewer)),
+                created_claim: String::new(),
+            });
+        }
         let areas = BTreeMap::from([
             (READABLE.to_owned(), Readers::Everyone("public".to_owned())),
             (HIDDEN.to_owned(), Readers::Only(Vec::new())),
@@ -533,6 +628,150 @@ impl KnowledgeState {
             objects,
             links,
         }
+    }
+
+    /// Take in what a D4 bundle carried as private copies owned by `actor`.
+    ///
+    /// Each object becomes a note (or a collection, for `kind: collection`)
+    /// that only `actor` may read or organise: a bundle carries what its
+    /// exporter could see, never who else may see it, so nothing imported is
+    /// shared until its new owner shares it. An id already in the core graph
+    /// is kept as it is and never overwritten. A `nest` link into an imported
+    /// collection becomes one of its members, an `embed` link from an
+    /// imported object becomes one of its live embeds, and a typed link the
+    /// core graph keeps (`reply`, `quote`, `mention`, `attach`, `supersede`)
+    /// from an imported object becomes the importer's link. Any other link,
+    /// or one hung off something not imported, is reported as not kept.
+    /// Entries must already be checked: objects have a string `object_id`,
+    /// links a string `object_id`, `verb`, `source` and `target`.
+    pub(crate) fn import_d5_entries(
+        &self,
+        actor: &str,
+        objects: &[Value],
+        links: &[Value],
+    ) -> Value {
+        const IMPORTED_AREA: &str = "area:imported";
+        let text = |v: &Value, key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut cg = self
+            .core_graph
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut imported: Vec<String> = Vec::new();
+        let mut kept_existing: Vec<String> = Vec::new();
+        let mut new_ids: HashSet<String> = HashSet::new();
+        for obj in objects {
+            let id = text(obj, "object_id");
+            if new_ids.contains(&id)
+                || cg.objects.contains_key(&id)
+                || cg.collections.contains_key(&id)
+            {
+                kept_existing.push(id);
+                continue;
+            }
+            if obj.get("kind").and_then(Value::as_str) == Some("collection") {
+                cg.collections.insert(
+                    id.clone(),
+                    CoreGraphCollection {
+                        id: id.clone(),
+                        owner: actor.to_owned(),
+                        area: IMPORTED_AREA.to_owned(),
+                        managers: vec![actor.to_owned()],
+                        members: Vec::new(),
+                    },
+                );
+            } else {
+                let body = text(obj, "body");
+                cg.objects.insert(
+                    id.clone(),
+                    CoreGraphObject {
+                        id: id.clone(),
+                        title: text(obj, "title"),
+                        body: body.clone(),
+                        owner: actor.to_owned(),
+                        area: IMPORTED_AREA.to_owned(),
+                        object_policy: Some(Value::String("private".to_owned())),
+                        managers: vec![actor.to_owned()],
+                        inner_embeds: Vec::new(),
+                        version: "v1".to_owned(),
+                        nests: Vec::new(),
+                        pinned_snapshot_body: body,
+                    },
+                );
+            }
+            cg.note_change(&id, "imported", CoreGraphChangeOf::Item);
+            new_ids.insert(id.clone());
+            imported.push(id);
+        }
+        let mut links_kept: Vec<String> = Vec::new();
+        let mut links_not_kept: Vec<Value> = Vec::new();
+        for link in links {
+            let id = text(link, "object_id");
+            let verb = text(link, "verb");
+            let source = text(link, "source");
+            let target = text(link, "target");
+            let kept = match verb.as_str() {
+                "nest" if new_ids.contains(&target) => {
+                    cg.collections.get_mut(&target).is_some_and(|col| {
+                        if !col.members.contains(&source) {
+                            col.members.push(source.clone());
+                        }
+                        true
+                    })
+                }
+                "embed" if new_ids.contains(&source) => {
+                    cg.objects.get_mut(&source).is_some_and(|o| {
+                        o.inner_embeds.push(InnerEmbedSpec {
+                            link_id: id.clone(),
+                            target_id: target.clone(),
+                            kind: "live".to_owned(),
+                        });
+                        true
+                    })
+                }
+                v if CORE_GRAPH_LINK_VERBS.contains(&v)
+                    && new_ids.contains(&source)
+                    && !cg.links.contains_key(&id)
+                    && !cg.objects.contains_key(&id)
+                    && !cg.collections.contains_key(&id) =>
+                {
+                    cg.links.insert(
+                        id.clone(),
+                        CoreGraphLink {
+                            id: id.clone(),
+                            verb: verb.clone(),
+                            source: source.clone(),
+                            target: target.clone(),
+                            author: actor.to_owned(),
+                        },
+                    );
+                    cg.note_change(
+                        &id,
+                        "linked",
+                        CoreGraphChangeOf::Link {
+                            source: source.clone(),
+                        },
+                    );
+                    true
+                }
+                _ => false,
+            };
+            if kept {
+                links_kept.push(id);
+            } else {
+                links_not_kept.push(json!({ "id": id, "verb": verb }));
+            }
+        }
+        json!({
+            "imported": imported,
+            "kept_existing": kept_existing,
+            "links_kept": links_kept,
+            "links_not_kept": links_not_kept,
+        })
     }
 
     /// Resolve D5 focus access and collect any denied inline node IDs in a single read lock.
@@ -664,13 +903,22 @@ pub(crate) fn router() -> Router<AppState> {
             get(api_core_graph_object_get).post(api_core_graph_object_post),
         )
         .route("/api/core-graph/edit", post(api_core_graph_edit))
-        .route("/api/core-graph/collection", post(api_core_graph_collection))
+        .route(
+            "/api/core-graph/collection",
+            post(api_core_graph_collection),
+        )
         .route(
             "/api/core-graph/collection/add",
             post(api_core_graph_collection_add),
         )
+        .route("/api/core-graph/link", post(api_core_graph_link))
+        .route("/api/core-graph/backlinks", get(api_core_graph_backlinks))
+        .route("/api/core-graph/changes", get(api_core_graph_changes))
         .route("/api/core-graph/direct", get(api_core_graph_direct))
-        .route("/api/core-graph/transclude", post(api_core_graph_transclude))
+        .route(
+            "/api/core-graph/transclude",
+            post(api_core_graph_transclude),
+        )
         // Interchange
         .route("/api/interchange/export", post(api_interchange_export))
         .route("/api/interchange/import", post(api_interchange_import))
@@ -685,261 +933,6 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 // =============================================================================
-// Notion Workspace & Importer (`/api/notion/*`)
-// =============================================================================
-
-async fn api_notion_page_post(State(state): State<AppState>, Json(raw): Json<Value>) -> Response {
-    let id = raw
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("page-1")
-        .to_owned();
-    let owner = raw
-        .get("owner")
-        .and_then(Value::as_str)
-        .unwrap_or("alice")
-        .to_owned();
-    let object_policy = raw.get("object_policy").cloned();
-    let owner_user_default = raw.get("owner_user_default").cloned();
-
-    let page = NotionPage {
-        owner,
-        object_policy,
-        owner_user_default,
-        raw: raw.clone(),
-    };
-    let kn = &state.default_home.routes_state().knowledge;
-    kn.notion
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .pages
-        .insert(id, page);
-
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "page": raw }))
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionPageQuery {
-    id: String,
-    actor: Option<String>,
-    server_config: Option<String>,
-}
-
-async fn api_notion_page_get(
-    State(state): State<AppState>,
-    Query(query): Query<NotionPageQuery>,
-) -> Response {
-    let actor = query.actor.as_deref().unwrap_or("anon");
-    let server_val = query.server_config.map(Value::String);
-    let kn = &state.default_home.routes_state().knowledge;
-    let notion = kn.notion.read().unwrap_or_else(PoisonError::into_inner);
-    let Some(page) = notion.pages.get(&query.id) else {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "access_denied" }),
-        );
-    };
-    let dec = evaluate_read_authority(
-        &page.owner,
-        page.object_policy.as_ref(),
-        page.owner_user_default.as_ref(),
-        server_val.as_ref(),
-        actor,
-    );
-    if !dec.allowed {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "access_denied" }),
-        );
-    }
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "level": dec.level,
-            "page": page.raw,
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionDbReq {
-    id: String,
-    rows: Option<Vec<Value>>,
-}
-
-async fn api_notion_db(State(state): State<AppState>, Json(req): Json<NotionDbReq>) -> Response {
-    let rows = req.rows.unwrap_or_default();
-    let count = rows.len();
-    let kn = &state.default_home.routes_state().knowledge;
-    kn.notion
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .databases
-        .insert(req.id.clone(), NotionDb { rows });
-    json_nosniff(
-        StatusCode::OK,
-        json!({ "ok": true, "id": req.id, "count": count }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionDbQueryReq {
-    id: String,
-    filter_status: Option<String>,
-    sort_by: Option<String>,
-}
-
-async fn api_notion_db_query(
-    State(state): State<AppState>,
-    Json(req): Json<NotionDbQueryReq>,
-) -> Response {
-    let kn = &state.default_home.routes_state().knowledge;
-    let notion = kn.notion.read().unwrap_or_else(PoisonError::into_inner);
-    let Some(db) = notion.databases.get(&req.id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-
-    let mut rows: Vec<Value> = db
-        .rows
-        .iter()
-        .filter(|row| {
-            req.filter_status
-                .as_deref()
-                .is_none_or(|st| row.get("status").and_then(Value::as_str) == Some(st))
-        })
-        .cloned()
-        .collect();
-
-    if let Some(ref field) = req.sort_by {
-        rows.sort_by(|a, b| {
-            let va = a.get(field);
-            let vb = b.get(field);
-            match (va, vb) {
-                (Some(Value::String(sa)), Some(Value::String(sb))) => sa.cmp(sb),
-                (Some(Value::Number(na)), Some(Value::Number(nb))) => na
-                    .as_f64()
-                    .unwrap_or(0.0)
-                    .total_cmp(&nb.as_f64().unwrap_or(0.0)),
-                _ => canonical_json(va.unwrap_or(&Value::Null))
-                    .cmp(&canonical_json(vb.unwrap_or(&Value::Null))),
-            }
-        });
-    }
-
-    let rollup_total: f64 = rows
-        .iter()
-        .filter_map(|r| r.get("points").and_then(Value::as_f64))
-        .sum();
-    let rollup_val = if (rollup_total.fract()).abs() < f64::EPSILON {
-        #[allow(clippy::cast_possible_truncation)]
-        let int_total = rollup_total as i64;
-        json!(int_total)
-    } else {
-        json!(rollup_total)
-    };
-
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "rows": rows,
-            "rollup_total": rollup_val,
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionImportReq {
-    notion_version: String,
-    cursors: Option<Vec<String>>,
-    pages: Option<Vec<Value>>,
-}
-
-async fn api_notion_import(
-    State(state): State<AppState>,
-    Json(req): Json<NotionImportReq>,
-) -> Response {
-    if req.notion_version != "2025-09-03" {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "ok": false,
-                "error": "unsupported_notion_api_version",
-                "expected": "2025-09-03",
-            }),
-        );
-    }
-
-    let mut seen_cursors = HashSet::new();
-    for cursor in req.cursors.unwrap_or_default() {
-        if !seen_cursors.insert(cursor) {
-            return json_nosniff(
-                StatusCode::BAD_REQUEST,
-                json!({ "ok": false, "error": "pagination_cycle_detected" }),
-            );
-        }
-    }
-
-    let kn = &state.default_home.routes_state().knowledge;
-    let mut notion = kn.notion.write().unwrap_or_else(PoisonError::into_inner);
-    let mut created = 0usize;
-    let mut updated = 0usize;
-
-    for page in req.pages.unwrap_or_default() {
-        let ext_id = page
-            .get("external_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        if ext_id.is_empty() {
-            continue;
-        }
-        let digest = sha256_hex(canonical_json(&page).as_bytes());
-        match notion.imported_by_external_id.get(&ext_id) {
-            Some((existing_digest, _)) if *existing_digest == digest => {}
-            Some(_) => {
-                notion
-                    .imported_by_external_id
-                    .insert(ext_id, (digest, page.clone()));
-                updated += 1;
-            }
-            None => {
-                notion
-                    .imported_by_external_id
-                    .insert(ext_id, (digest, page.clone()));
-                notion.items.push(page);
-                created += 1;
-            }
-        }
-    }
-
-    let total_items = notion.items.len();
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "created": created,
-            "updated": updated,
-            "total_items": total_items,
-            "manifest": {
-                "notion_version": "2025-09-03",
-                "auth_redacted": true,
-                "fidelity": [
-                    { "class": "exact", "feature": "headings_and_paragraphs" },
-                    { "class": "degrades", "feature": "notion_callouts_to_blockquotes" },
-                    { "class": "user-choice", "feature": "external_embed_handling" },
-                    { "class": "unsupported", "feature": "synced_proprietary_widgets" }
-                ],
-            },
-        }),
-    )
-}
-
-// =============================================================================
 // Obsidian Vault & `#17070` / `#1369` Editor
 // =============================================================================
 
@@ -951,7 +944,10 @@ pub(crate) fn parse_obsidian_markdown(content: &str) -> (Value, Vec<String>, Vec
     let mut nodes: Vec<Value> = Vec::new();
     let mut idx = 0usize;
 
-    if lines.first().is_some_and(|l| l.trim_end_matches('\r') == "---") {
+    if lines
+        .first()
+        .is_some_and(|l| l.trim_end_matches('\r') == "---")
+    {
         let closing = lines
             .iter()
             .enumerate()
@@ -1391,8 +1387,7 @@ async fn api_core_graph_object_post(
     let existing = cg.objects.get(&req.id).cloned();
     if let Some(ref existing) = existing {
         let caller = req.actor.as_deref().unwrap_or("outsider");
-        let is_manager =
-            existing.owner == caller || existing.managers.iter().any(|m| m == caller);
+        let is_manager = existing.owner == caller || existing.managers.iter().any(|m| m == caller);
         if !can_write_cg_object(existing, caller) {
             return json_nosniff(
                 StatusCode::FORBIDDEN,
@@ -1495,6 +1490,12 @@ async fn api_core_graph_object_post(
             pinned_snapshot_body,
         },
     );
+    let what = if existing.is_some() {
+        "edited"
+    } else {
+        "created"
+    };
+    cg.note_change(&req.id, what, CoreGraphChangeOf::Item);
 
     json_nosniff(
         StatusCode::OK,
@@ -1519,10 +1520,7 @@ async fn api_core_graph_object_get(
     let id = query.id.unwrap_or_else(|| "doc-1".to_owned());
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
     let Some(doc) = cg.objects.get(&id) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,
@@ -1593,6 +1591,7 @@ async fn api_core_graph_edit(
         }
         doc.body.clone_from(&req.body);
         doc.version.clone_from(&version);
+        cg.note_change(&id, "edited", CoreGraphChangeOf::Item);
     } else {
         cg.objects.insert(
             id.clone(),
@@ -1610,6 +1609,7 @@ async fn api_core_graph_edit(
                 pinned_snapshot_body: "Initial Cobweb source paragraph".to_owned(),
             },
         );
+        cg.note_change(&id, "created", CoreGraphChangeOf::Item);
     }
     json_nosniff(
         StatusCode::OK,
@@ -1629,6 +1629,28 @@ struct CoreGraphColReq {
     owner: Option<String>,
     area: Option<String>,
     managers: Option<Vec<String>>,
+    /// Who is asking. Replacing a collection that already exists needs its
+    /// owner or one of its managers; a missing actor is an outsider.
+    actor: Option<String>,
+    /// Only start a new collection: an id already taken by a collection,
+    /// an object or a link is refused with `id_taken` instead of being
+    /// replaced, so a page's "start a collection" can never empty one.
+    #[serde(default)]
+    create_only: bool,
+}
+
+/// Whether `actor` may organise `col`: change its members or replace it.
+/// Only the collection's owner and its managers may, whatever the actor can
+/// read inside it.
+fn can_organise_cg_collection(col: &CoreGraphCollection, actor: &str) -> bool {
+    col.owner == actor || col.managers.iter().any(|m| m == actor)
+}
+
+fn organise_forbidden() -> Response {
+    json_nosniff(
+        StatusCode::FORBIDDEN,
+        json!({ "ok": false, "error": "write_forbidden" }),
+    )
 }
 
 async fn api_core_graph_collection(
@@ -1639,20 +1661,43 @@ async fn api_core_graph_collection(
     let members = req.members.unwrap_or_default();
     let managers = req.managers.unwrap_or_else(|| vec![owner.clone()]);
     let kn = &state.default_home.routes_state().knowledge;
-    kn.core_graph
+    let mut cg = kn
+        .core_graph
         .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .collections
-        .insert(
-            req.id.clone(),
-            CoreGraphCollection {
-                id: req.id.clone(),
-                owner,
-                area: req.area.unwrap_or_else(|| "area:public".to_owned()),
-                managers,
-                members: members.clone(),
-            },
+        .unwrap_or_else(PoisonError::into_inner);
+    let replacing = cg.collections.contains_key(&req.id);
+    if req.create_only && req.id.trim().is_empty() {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "field_required" }),
         );
+    }
+    if req.create_only
+        && (replacing || cg.objects.contains_key(&req.id) || cg.links.contains_key(&req.id))
+    {
+        return json_nosniff(
+            StatusCode::CONFLICT,
+            json!({ "ok": false, "error": "id_taken" }),
+        );
+    }
+    if let Some(existing) = cg.collections.get(&req.id) {
+        let actor = req.actor.as_deref().unwrap_or("outsider");
+        if !can_organise_cg_collection(existing, actor) {
+            return organise_forbidden();
+        }
+    }
+    cg.collections.insert(
+        req.id.clone(),
+        CoreGraphCollection {
+            id: req.id.clone(),
+            owner,
+            area: req.area.unwrap_or_else(|| "area:public".to_owned()),
+            managers,
+            members: members.clone(),
+        },
+    );
+    let what = if replacing { "replaced" } else { "created" };
+    cg.note_change(&req.id, what, CoreGraphChangeOf::Item);
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "members": members }),
@@ -1663,6 +1708,8 @@ async fn api_core_graph_collection(
 struct CoreGraphColAddReq {
     id: String,
     member_id: String,
+    /// Who is asking; only the collection's owner or a manager may add.
+    actor: Option<String>,
 }
 
 async fn api_core_graph_collection_add(
@@ -1680,11 +1727,212 @@ async fn api_core_graph_collection_add(
             json!({ "ok": false, "error": "not_found" }),
         );
     };
-    col.members.push(req.member_id);
+    if !can_organise_cg_collection(col, req.actor.as_deref().unwrap_or("outsider")) {
+        return organise_forbidden();
+    }
+    // Adding a member twice changes nothing.
+    let added = !col.members.contains(&req.member_id);
+    if added {
+        col.members.push(req.member_id);
+    }
     let members = col.members.clone();
+    if added {
+        cg.note_change(&req.id, "member_added", CoreGraphChangeOf::Item);
+    }
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "members": members }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct CoreGraphLinkReq {
+    id: String,
+    verb: String,
+    source: String,
+    target: String,
+    /// Who is linking; they must be able to change the source.
+    actor: Option<String>,
+}
+
+/// Hang a typed D3 link off a core-graph object or collection.
+///
+/// The verb must be one the core graph keeps as a link (`reply`, `quote`,
+/// `mention`, `attach`, `supersede`). The source must exist and the actor
+/// must be able to change it, since a link speaks for its source; the
+/// target may be anything, including an id not here yet. A link id is
+/// taken once and never replaced.
+async fn api_core_graph_link(
+    State(state): State<AppState>,
+    Json(req): Json<CoreGraphLinkReq>,
+) -> Response {
+    let fail = |status: StatusCode, code: &str| {
+        json_nosniff(status, json!({ "ok": false, "error": code }))
+    };
+    let Some(actor) = req
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    else {
+        return fail(StatusCode::BAD_REQUEST, "actor_required");
+    };
+    if !CORE_GRAPH_LINK_VERBS.contains(&req.verb.as_str()) {
+        return fail(StatusCode::BAD_REQUEST, "verb_not_kept");
+    }
+    if [&req.id, &req.source, &req.target]
+        .iter()
+        .any(|v| v.trim().is_empty())
+    {
+        return fail(StatusCode::BAD_REQUEST, "field_required");
+    }
+    let kn = &state.default_home.routes_state().knowledge;
+    let mut cg = kn
+        .core_graph
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    let may_change_source = match cg.objects.get(&req.source) {
+        Some(obj) => can_write_cg_object(obj, actor),
+        None => match cg.collections.get(&req.source) {
+            Some(col) => can_organise_cg_collection(col, actor),
+            None => return fail(StatusCode::NOT_FOUND, "source_not_found"),
+        },
+    };
+    if !may_change_source {
+        return fail(StatusCode::FORBIDDEN, "write_forbidden");
+    }
+    if cg.links.contains_key(&req.id)
+        || cg.objects.contains_key(&req.id)
+        || cg.collections.contains_key(&req.id)
+    {
+        return fail(StatusCode::CONFLICT, "id_taken");
+    }
+    cg.links.insert(
+        req.id.clone(),
+        CoreGraphLink {
+            id: req.id.clone(),
+            verb: req.verb.clone(),
+            source: req.source.clone(),
+            target: req.target.clone(),
+            author: actor.to_owned(),
+        },
+    );
+    cg.note_change(
+        &req.id,
+        "linked",
+        CoreGraphChangeOf::Link {
+            source: req.source.clone(),
+        },
+    );
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "id": req.id, "verb": req.verb }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct CoreGraphBacklinksQuery {
+    id: String,
+    viewer: Option<String>,
+}
+
+/// What links here: every link into `id` whose source the viewer may read,
+/// across typed links, inner embeds and collection membership, in id order.
+/// A source the viewer may not read is left out without a trace, so the
+/// answer says nothing about what else points at `id`.
+async fn api_core_graph_backlinks(
+    State(state): State<AppState>,
+    Query(query): Query<CoreGraphBacklinksQuery>,
+) -> Response {
+    let viewer = query.viewer.as_deref().unwrap_or("outsider");
+    let kn = &state.default_home.routes_state().knowledge;
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
+    if !cg.source_readable(&query.id, viewer) {
+        return json_nosniff(
+            StatusCode::NOT_FOUND,
+            json!({ "ok": false, "error": "not_found" }),
+        );
+    }
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    for link in cg.links.values() {
+        if link.target == query.id && cg.source_readable(&link.source, viewer) {
+            found.push((link.id.clone(), link.verb.clone(), link.source.clone()));
+        }
+    }
+    for obj in cg.objects.values() {
+        if !can_read_cg_object(obj, viewer) {
+            continue;
+        }
+        for embed in &obj.inner_embeds {
+            if embed.target_id == query.id {
+                found.push((embed.link_id.clone(), "embed".to_owned(), obj.id.clone()));
+            }
+        }
+    }
+    if let Some(col) = cg.collections.get(&query.id) {
+        let mut seen = HashSet::new();
+        for member in &col.members {
+            if seen.insert(member.as_str()) && cg.source_readable(member, viewer) {
+                found.push((
+                    format!("{}#member:{member}", col.id),
+                    "nest".to_owned(),
+                    member.clone(),
+                ));
+            }
+        }
+    }
+    found.sort();
+    let links: Vec<Value> = found
+        .into_iter()
+        .map(|(id, verb, source)| json!({ "id": id, "verb": verb, "source": source }))
+        .collect();
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "id": query.id, "links": links }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct CoreGraphChangesQuery {
+    viewer: Option<String>,
+    /// Return only changes after this sequence number (0 for all kept).
+    since: Option<u64>,
+    /// At most this many changes (default 50, at most 200).
+    limit: Option<usize>,
+}
+
+/// What changed: the journal's entries after `since` that the viewer may
+/// read now, oldest first. `next` is the cursor to pass as `since` next
+/// time; `truncated` says older changes after `since` have fallen off the
+/// journal. An entry names the item and what happened to it, never what
+/// was added to it, so a collection's new member is not named here.
+async fn api_core_graph_changes(
+    State(state): State<AppState>,
+    Query(query): Query<CoreGraphChangesQuery>,
+) -> Response {
+    let viewer = query.viewer.as_deref().unwrap_or("outsider");
+    let since = query.since.unwrap_or(0);
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let kn = &state.default_home.routes_state().knowledge;
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
+    let truncated = cg
+        .journal
+        .front()
+        .is_some_and(|c| c.seq > since.saturating_add(1));
+    let mut changes = Vec::new();
+    let mut next = since;
+    for change in cg.journal.iter().filter(|c| c.seq > since) {
+        if changes.len() == limit {
+            break;
+        }
+        next = change.seq;
+        if cg.change_visible(change, viewer) {
+            changes.push(json!({ "seq": change.seq, "id": change.id, "what": change.what }));
+        }
+    }
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "changes": changes, "next": next, "truncated": truncated }),
     )
 }
 
@@ -1730,10 +1978,7 @@ async fn api_core_graph_direct(
     // A7: `grant_id` is ALWAYS ignored outside embed slots.
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
     let Some(obj) = cg.objects.get(&query.id) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,
@@ -1886,10 +2131,7 @@ async fn api_core_graph_transclude(
     let source_id = req.source_id.as_deref().unwrap_or("pub-post");
     let now = req.now.unwrap_or(1_700_000_000);
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
 
     let Some(source) = cg.objects.get(source_id) else {
         return json_nosniff(
@@ -2041,315 +2283,6 @@ async fn api_core_graph_transclude(
                 "uri": format!("id://{}", source.id),
             },
             "slots": slots,
-        }),
-    )
-}
-
-// =============================================================================
-// Interchange Export & Fail-Closed Native Export (`/api/interchange/*`)
-// =============================================================================
-
-
-#[derive(Debug, Deserialize)]
-struct InterchangeExportReq {
-    actor: Option<String>,
-    out_dir: String,
-    profile: Option<String>,
-}
-
-async fn api_interchange_export(
-    State(state): State<AppState>,
-    Json(req): Json<InterchangeExportReq>,
-) -> Response {
-    let out_dir = match confine_temp_dir(&req.out_dir) {
-        Ok(d) => d,
-        Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_out_dir"),
-    };
-
-    let actor = req.actor.as_deref().unwrap_or("alice");
-    let profile = req.profile.as_deref().unwrap_or("obsidian");
-    let server_deny = Value::String("deny".to_owned());
-
-    let mut exported = Vec::new();
-    let mut mapping_ledger = BTreeMap::new();
-    let mut file_writes: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut att_writes: Vec<(String, Vec<u8>)> = Vec::new();
-
-    {
-        let kn = &state.default_home.routes_state().knowledge;
-        let ic = kn
-            .interchange
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-
-        for obj in ic.objects.values() {
-            let dec = evaluate_read_authority(
-                &obj.owner,
-                Some(&obj.object_policy),
-                None,
-                Some(&server_deny),
-                actor,
-            );
-            if !dec.allowed {
-                continue;
-            }
-            let filename = format!("{}-{}.md", obj.namespace, obj.id);
-            let tags_yaml = obj.tags.join(", ");
-            let safe_body = sanitize_interchange_body(&obj.body);
-            let mut md = String::new();
-            let _ = writeln!(md, "---");
-            let _ = writeln!(md, "_id_export_id: {}", obj.id);
-            let _ = writeln!(md, "_id_revision_id: {}", obj.revision);
-            let _ = writeln!(md, "title: {}", obj.title);
-            let _ = writeln!(md, "tags: [{tags_yaml}]");
-            let _ = writeln!(md, "---");
-            let _ = writeln!(md, "{safe_body}");
-
-            file_writes.push((filename.clone(), md.into_bytes()));
-
-            let attachment_rel: Option<String> =
-                if let Some((att_name, att_body)) = &obj.attachment {
-                    let prefix = &sha256_hex(att_body.as_bytes())[..12];
-                    let att_file = format!("{prefix}-{att_name}");
-                    let rel = format!("_attachments/{att_file}");
-                    att_writes.push((att_file, att_body.as_bytes().to_vec()));
-                    Some(rel)
-                } else {
-                    None
-                };
-
-            mapping_ledger.insert(obj.id.clone(), filename.clone());
-            exported.push(json!({
-                "export_id": obj.id,
-                "namespace": obj.namespace,
-                "revision": obj.revision,
-                "title": obj.title,
-                "file": filename,
-                "attachment": attachment_rel,
-            }));
-        }
-    }
-
-    let manifest = json!({
-        "schema": "id-interchange/v1",
-        "profile": profile,
-        "exported": exported,
-        "mapping_ledger": mapping_ledger,
-    });
-    file_writes.push((
-        "manifest.json".to_owned(),
-        serde_json::to_vec_pretty(&manifest).unwrap_or_default(),
-    ));
-    if let Err((status, code)) = write_confined_batch(&out_dir, &file_writes, &att_writes) {
-        return err_resp(status, code);
-    }
-
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "manifest": manifest }))
-}
-
-#[derive(Debug, Deserialize)]
-struct InterchangeImportReq {
-    in_dir: String,
-}
-
-async fn api_interchange_import(Json(req): Json<InterchangeImportReq>) -> Response {
-    let in_dir = match confine_temp_dir(&req.in_dir) {
-        Ok(d) => d,
-        Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_in_dir"),
-    };
-    let manifest_raw = match read_confined_regular_file(&in_dir, "manifest.json") {
-        Ok(raw) => raw,
-        Err("invalid_entry_path") => return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path"),
-        Err(_) => return err_resp(StatusCode::BAD_REQUEST, "missing_manifest"),
-    };
-    let Ok(manifest) = serde_json::from_str::<Value>(&manifest_raw) else {
-        return err_resp(StatusCode::BAD_REQUEST, "invalid_manifest");
-    };
-
-    let mut imported = Vec::new();
-    for entry in manifest
-        .get("exported")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-    {
-        let file = entry.get("file").and_then(Value::as_str).unwrap_or("");
-        let md = match read_confined_regular_file(&in_dir, file) {
-            Ok(md) => md,
-            Err("invalid_entry_path") => {
-                return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path");
-            }
-            Err(_) => return err_resp(StatusCode::BAD_REQUEST, "missing_entry_file"),
-        };
-        imported.push(json!({
-            "export_id": entry.get("export_id").cloned().unwrap_or(Value::Null),
-            "title": entry.get("title").cloned().unwrap_or(Value::Null),
-            "md": md,
-        }));
-    }
-
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "schema": "id-interchange/v1",
-            "imported": imported,
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NativeExportReq {
-    actor: Option<String>,
-    out_dir: String,
-}
-
-async fn api_interchange_native_export(
-    State(state): State<AppState>,
-    Json(req): Json<NativeExportReq>,
-) -> Response {
-    let out_dir = match confine_temp_dir(&req.out_dir) {
-        Ok(d) => d,
-        Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_out_dir"),
-    };
-    let actor = req.actor.as_deref().unwrap_or("alice");
-    let server_deny = Value::String("deny".to_owned());
-
-    let archive = {
-        let kn = &state.default_home.routes_state().knowledge;
-        let ic = kn
-            .interchange
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-
-        // R11 Fail-Closed Closure Check BEFORE writing ANY file to `out_dir`!
-        for ev in &ic.signed_events {
-            let mut required_ids = vec![ev.object_id.as_str()];
-            for r in &ev.refs {
-                required_ids.push(r.as_str());
-            }
-            for oid in required_ids {
-                let Some(obj) = ic.objects.get(oid) else {
-                    return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
-                };
-                let dec = evaluate_read_authority(
-                    &obj.owner,
-                    Some(&obj.object_policy),
-                    None,
-                    Some(&server_deny),
-                    actor,
-                );
-                if !dec.allowed {
-                    return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
-                }
-            }
-        }
-
-        let objects_json: Vec<Value> = ic
-            .objects
-            .values()
-            .map(|o| {
-                json!({
-                    "id": o.id,
-                    "title": o.title,
-                    "object_policy": o.object_policy,
-                })
-            })
-            .collect();
-        json!({
-            "schema": "id-native-export/v1",
-            "objects": objects_json,
-        })
-    };
-
-    let files = [(
-        "native-archive.json".to_owned(),
-        serde_json::to_vec_pretty(&archive).unwrap_or_default(),
-    )];
-    if let Err((status, code)) = write_confined_batch(&out_dir, &files, &[]) {
-        return err_resp(status, code);
-    }
-
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "archive": archive }))
-}
-
-#[derive(Debug, Deserialize)]
-struct NativeImportReq {
-    archive: Value,
-    signature: String,
-    pubkey: String,
-}
-
-async fn api_interchange_native_import(
-    State(state): State<AppState>,
-    Json(req): Json<NativeImportReq>,
-) -> Response {
-    if !verify_ed25519_canonical(&req.archive, &req.signature, &req.pubkey) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "tampered_archive_rejected_atomically" }),
-        );
-    }
-    let objs = req
-        .archive
-        .get("objects")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let kn = &state.default_home.routes_state().knowledge;
-    let mut ic = kn
-        .interchange
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let mut seen_restrictive: HashSet<String> = objs
-        .iter()
-        .filter(|obj| obj.get("object_policy").is_none_or(policy_is_restrictive))
-        .map(|obj| {
-            obj.get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_owned()
-        })
-        .collect();
-    let mut restored = Vec::with_capacity(objs.len());
-    for obj in objs {
-        let id = obj.get("id").and_then(Value::as_str).unwrap_or("unknown");
-        let existing_restrictive = seen_restrictive.contains(id)
-            || ic
-                .objects
-                .get(id)
-                .is_some_and(|existing| policy_is_restrictive(&existing.object_policy))
-            || ic.restored.iter().any(|prev| {
-                prev.get("id").and_then(Value::as_str) == Some(id)
-                    && prev
-                        .get("effective_policy")
-                        .is_some_and(policy_is_restrictive)
-            });
-        // R10: restore NEVER widens ACLs — clamp already-private objects & defaults to private!
-        let effective_policy = if existing_restrictive {
-            "private"
-        } else {
-            match obj.get("object_policy").and_then(Value::as_str) {
-                Some("private" | "deny") | None => "private",
-                Some(other) => other,
-            }
-        };
-        if existing_restrictive || effective_policy != "public" {
-            seen_restrictive.insert(id.to_owned());
-        }
-        restored.push(json!({
-            "id": id,
-            "effective_policy": effective_policy,
-        }));
-    }
-    ic.restored.extend(restored.clone());
-
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "restored_count": restored.len(),
-            "restored": restored,
         }),
     )
 }

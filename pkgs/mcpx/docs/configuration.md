@@ -815,6 +815,12 @@ No registry install or project link is performed unless prepare is requested.
 | `elicit.pendingLimit` | int | `100` | daemon | yes | `--elicit-pending-limit` | `MCPX_ELICIT_PENDING_LIMIT` | *(plumbing)* how many unanswered questions one listing returns | `TestElicitPendingLimitBoundsTheListingFromTheEnvironment` |
 | `elicit.ttl` | duration | `120s` | daemon | no | `--elicit-ttl` | `MCPX_ELICIT_TTL` | how long a question waits for an answer, renewed by use | `TestElicitTTLSetsAnUpstreamQuestionsDeadlineFromTheEnvironment` |
 
+### elicitation
+
+| setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `elicitation.answerLocally` | bool | `false` | daemon | no | `--elicitation-answer-locally` | `MCPX_ELICITATION_ANSWER_LOCALLY` | answer upstream non-consent form elicitations with mcpx's configured model provider | `TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment` |
+
 ### embeddings
 
 | setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
@@ -1094,6 +1100,7 @@ No registry install or project link is performed unless prepare is requested.
 | `script.checkJs` | bool | `true` | client | no | `--script-check-js` | `MCPX_SCRIPT_CHECK_JS` | validate JavaScript scripts with // @ts-check and their .d.ts declarations | `TestScriptCheckJsDecidesWhetherJavaScriptIsChecked` |
 | `script.checkOnError` | enum | `fail` | client | no | `--script-check-on-error` | `MCPX_SCRIPT_CHECK_ON_ERROR` | what to do when script checking finds an error | `TestScriptCheckOnErrorDecidesOnACheckError` |
 | `script.checkOnUnsupported` | enum | `warn` | client | no | `--script-check-on-unsupported` | `MCPX_SCRIPT_CHECK_ON_UNSUPPORTED` | what to do when the selected runtime cannot check the script | `TestScriptCheckOnUnsupportedDecidesWhatANonDenoCheckDoes` |
+| `script.compile` | enum | `off` | client | no | `--script-compile` | `MCPX_SCRIPT_COMPILE` | compile a TypeScript script to JavaScript before execution: off, auto or always | `TestScriptCompileAlwaysBundlesUnderWorkRoot` |
 | `script.cwd` | enum | `caller` | client | no | `--script-cwd` | `MCPX_SCRIPT_CWD` | where a script runs: caller, script, config or workdir | `TestScriptCwdIsReachableFromTheEnvironment` |
 | `script.devshell` | string | `host` | client | no | `--script-devshell` | `MCPX_SCRIPT_DEVSHELL` | environment the script runs inside: host, or `flake:<ref>` for a Nix flake devshell | `TestScriptDevshellIsReachableFromTheEnvironment` |
 | `script.env` | list | *(empty)* | client | no | `--script-env`, `--env` | `MCPX_SCRIPT_ENV` | KEY=VALUE pairs added to the script's environment | `TestScriptEnvIsReachableFromTheEnvironment` |

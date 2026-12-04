@@ -35,7 +35,7 @@ Fail-closed contract:
     live fix gets silently reverted later.
 
 CLI:
-  override_ledger.py record --ledger-dir PATH --record PATH|- 
+  override_ledger.py record --ledger-dir PATH --record PATH|-
       Validate a JSON record and append it as a new entry file.
   override_ledger.py validate --ledger-dir PATH
       Load the whole ledger fail-closed; print the entry count.
@@ -120,8 +120,7 @@ def validate_record(record: object) -> dict:
     issue = _require_str(record, "issue")
     if not (_ISSUE_RE.match(issue) or _ISSUE_URL_RE.match(issue)):
         raise LedgerError(
-            "issue must be a '#N' reference or a GitHub issue URL, "
-            f"got {issue!r}"
+            f"issue must be a '#N' reference or a GitHub issue URL, got {issue!r}"
         )
 
     timestamp = _require_str(record, "timestamp")
@@ -204,7 +203,9 @@ def main(argv: list[str] | None = None) -> int:
     p_record.add_argument("--record", required=True, help="JSON file, or - for stdin")
 
     p_validate = sub.add_parser("validate", help="load the ledger fail-closed")
-    p_validate.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
+    p_validate.add_argument(
+        "--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR
+    )
 
     p_list = sub.add_parser("list", help="print ledger entries as JSON lines")
     p_list.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
@@ -213,7 +214,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
-            raw = sys.stdin.read() if args.record == "-" else pathlib.Path(args.record).read_text()
+            raw = (
+                sys.stdin.read()
+                if args.record == "-"
+                else pathlib.Path(args.record).read_text()
+            )
             try:
                 record = json.loads(raw)
             except json.JSONDecodeError as exc:

@@ -29,9 +29,10 @@
 //! verified candidate, then installs it carrying the running program's
 //! state, which is where the migration probe runs (the world refuses the
 //! act, and keeps the running program, when the state does not carry).
-//! Still open: the apply-time quota re-check and the per-install update
-//! history. Bundles carry no signed changelog yet, so every summary shows
-//! that none was provided. The capabilities compared are the declared
+//! The per-install update history is read from the journal
+//! ([`crate::world_store::bundle_install_history`]). Still open: the
+//! apply-time quota re-check. Bundles carry no signed changelog yet, so
+//! every summary shows that none was provided. The capabilities compared are the declared
 //! `http.fetch` sources ([`http_fetch_capabilities`]).
 
 use std::collections::BTreeSet;

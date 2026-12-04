@@ -278,9 +278,7 @@ impl QueryEmbedStore {
             ))
         })?;
         let day = ts.get(..10).unwrap_or("unknown");
-        let path = self
-            .dir
-            .join(format!("atlas-query-embeds-{day}.jsonl"));
+        let path = self.dir.join(format!("atlas-query-embeds-{day}.jsonl"));
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -393,11 +391,7 @@ mod tests {
         assert_eq!(first.embed_id, second.embed_id);
         assert_eq!(
             first.embed_id.as_deref(),
-            Some(embed_id_for(
-                &query_text_hash("how do retries work"),
-                "model-query-v1"
-            )
-            .as_str())
+            Some(embed_id_for(&query_text_hash("how do retries work"), "model-query-v1").as_str())
         );
         let records = read_records(&dir);
         assert_eq!(records.len(), 1, "one line per distinct key: {records:?}");

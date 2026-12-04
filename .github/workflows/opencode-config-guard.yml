@@ -63,3 +63,7 @@ jobs:
         run: npm ci --prefix .opencode --ignore-scripts --no-audit --no-fund
       - name: Load the mcpx adapter with OpenCode v2
         run: node --test .opencode/scripts/mcpx-v2-cli.test.mjs
+      # #730: the repo's own agents, commands and skills load under the
+      # pinned v2 CLI from the repository root (the real .opencode tree).
+      - name: Load the repo's agents, commands and skills with OpenCode v2
+        run: node --test .opencode/scripts/opencode-v2-load.test.mjs

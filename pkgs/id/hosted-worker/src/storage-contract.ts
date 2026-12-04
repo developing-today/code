@@ -602,6 +602,97 @@ export function admit(input: AdmissionInput): Checked<Admission> {
   return { ok: true, value: { step } };
 }
 
+// ----- two planes: the UserDO and the tenant D1 (#15538) ---------------
+
+/** The two stores a hosted tenant's budget is kept across once its
+ * event log lives in its own D1 database (#15538): the UserDO's
+ * SQLite (KV, metering detail, export state, the serving index) and
+ * the tenant's D1 (event log, blob-reference record). Each has its
+ * own ceiling, so a tenant can be at cap on either. */
+export const PLANES = ["do", "d1"] as const;
+export type Plane = (typeof PLANES)[number];
+
+export interface PlaneUsage {
+  used: number;
+  ceiling: number | null;
+  /** The step this plane was last in, for hysteresis. */
+  previous?: LadderStep;
+  store: string;
+  backend: BackendId;
+}
+
+export type TwoPlaneUsage = Readonly<Record<Plane, PlaneUsage>>;
+
+export interface TwoPlaneStep {
+  /** The tenant's step: the worse of the two planes (#5868 decision
+   * 7, applied to planes as it is to shards). */
+  step: LadderStep;
+  /** Each plane's own step; a caller persists these as `previous`. */
+  planes: Record<Plane, LadderStep>;
+}
+
+/** Both planes' ladder steps and the tenant's (the worse of them). */
+export function twoPlaneStep(
+  planes: TwoPlaneUsage,
+  thresholds: LadderThresholds = DEFAULT_LADDER_THRESHOLDS,
+): TwoPlaneStep {
+  const steps = {} as Record<Plane, LadderStep>;
+  for (const plane of PLANES) {
+    const u = planes[plane];
+    steps[plane] = ladderStep(u.used, u.ceiling, u.previous ?? "normal", thresholds);
+  }
+  return { step: worstStep(PLANES.map((p) => steps[p])), planes: steps };
+}
+
+export interface TwoPlaneAdmissionInput {
+  op: OpClass;
+  /** Units the operation adds to `target`; ≤ 0 for one that adds nothing. */
+  delta: number;
+  /** The plane the operation writes to (or reads from). */
+  target: Plane;
+  planes: TwoPlaneUsage;
+  thresholds?: LadderThresholds;
+  dimension?: BudgetDimension;
+}
+
+/** Admit one operation against a tenant metered on both planes.
+ *
+ *  1. Hard limit: only the plane the operation lands on can be
+ *     overrun, so the hard limit is that plane's (journal appends
+ *     included, as in `admit`).
+ *  2. Ladder: the class is ruled on at the tenant's step, the worse
+ *     of the two planes, so work is shed when either plane is
+ *     degraded. A refusal names the plane whose step shed it.
+ *
+ * Journal appends are allowed at every step; only the hard limit of
+ * the plane they land on refuses them. */
+export function admitTwoPlane(input: TwoPlaneAdmissionInput): Checked<TwoPlaneStep> {
+  const thresholds = input.thresholds ?? DEFAULT_LADDER_THRESHOLDS;
+  const steps = twoPlaneStep(input.planes, thresholds);
+  const one = (plane: Plane, delta: number) => {
+    const u = input.planes[plane];
+    return admit({
+      op: input.op,
+      delta,
+      used: u.used,
+      ceiling: u.ceiling,
+      previous: u.previous,
+      thresholds,
+      dimension: input.dimension,
+      store: u.store,
+      backend: u.backend,
+    });
+  };
+  const own = one(input.target, input.delta);
+  if (!own.ok) return own;
+  const other: Plane = input.target === "do" ? "d1" : "do";
+  if (LADDER_STEPS.indexOf(steps.planes[other]) > LADDER_STEPS.indexOf(steps.planes[input.target])) {
+    const shed = one(other, 0);
+    if (!shed.ok) return shed;
+  }
+  return { ok: true, value: steps };
+}
+
 // ----- the backend manifest (#5867 §2) ---------------------------------
 
 /** The placement fact for one unit (#5867 §2.2): which backend holds

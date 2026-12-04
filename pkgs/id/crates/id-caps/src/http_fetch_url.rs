@@ -21,10 +21,10 @@ pub const MAX_HTTP_FETCH_SOURCES: usize = 64;
 /// `:port` — so the declared set and the allowlist intersect by the
 /// same [`http_fetch_entry_admits`] rule on both sides. The optional
 /// capture lifetime (world-clock milliseconds) states how long the
-/// app means a captured response to stay valid; it is disclosure
-/// data today (the journal already records the responses
-/// themselves), carried so a reader of the declaration can see the
-/// app's intent before granting.
+/// app means a captured response to stay valid; it is disclosed on
+/// the grant notice (#18812) and enforced by `id-worlds` (#18888):
+/// a fetch of a URL whose standing capture is past its lifetime is
+/// refused with `http_fetch_capture_expired`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpFetchSource {
@@ -74,10 +74,7 @@ pub fn validate_http_fetch_entry(entry: &str) -> Result<String> {
     }
     let (host, port) = split_http_fetch_entry(entry);
     let host = normalize_http_fetch_host(host);
-    ensure!(
-        !host.is_empty(),
-        "http fetch source entry must name a host"
-    );
+    ensure!(!host.is_empty(), "http fetch source entry must name a host");
     Ok(match port {
         Some(port) => format!("{host}:{port}"),
         None => host,

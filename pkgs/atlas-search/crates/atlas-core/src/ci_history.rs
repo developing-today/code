@@ -55,7 +55,8 @@ pub const CI_HISTORY_SCHEMA: &str = "atlas-ci-history-rollup/v1";
 /// Conclusions whose runs get a failure summary linking the run.
 /// Anything else (success, cancelled, skipped, neutral) is counted
 /// in the rollup but not summarized.
-const FAILURE_CONCLUSIONS: [&str; 4] = ["failure", "timed_out", "action_required", "startup_failure"];
+const FAILURE_CONCLUSIONS: [&str; 4] =
+    ["failure", "timed_out", "action_required", "startup_failure"];
 
 /// One workflow-run record, the leg's input unit. Parsed from one
 /// JSONL line of an export file; unknown fields (including any
@@ -368,7 +369,9 @@ pub fn discover_ci_history(
             });
         }
         let period_closed = day.as_str() < today;
-        let all_final = final_records.iter().all(|record| record.status == "completed");
+        let all_final = final_records
+            .iter()
+            .all(|record| record.status == "completed");
         let text = build_rollup(&repo, &workflow, &day, &final_records);
         if period_closed && all_final {
             let address = blake3::hash(text.as_bytes()).to_hex().to_string();
@@ -561,9 +564,8 @@ fn collect_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let entries = std::fs::read_dir(path)
         .map_err(|e| Error::backend(format!("ci history: listing {}: {e}", path.display())))?;
     for entry in entries {
-        let entry = entry.map_err(|e| {
-            Error::backend(format!("ci history: listing {}: {e}", path.display()))
-        })?;
+        let entry = entry
+            .map_err(|e| Error::backend(format!("ci history: listing {}: {e}", path.display())))?;
         collect_files(&entry.path(), out)?;
     }
     Ok(())
@@ -573,9 +575,7 @@ fn collect_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 mod tests {
     use super::*;
     use crate::stage::provision_staging_db;
-    use crate::sweep::{
-        FilterOutcome, ReasonCode, filter_candidate, load_state,
-    };
+    use crate::sweep::{FilterOutcome, ReasonCode, filter_candidate, load_state};
     use crate::sweep_adapters::run_once_with_staging;
     use rusqlite::Connection;
     use std::collections::HashSet;
@@ -602,7 +602,8 @@ mod tests {
     }
 
     fn fixture_root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("atlas-ci-history-{tag}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("atlas-ci-history-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("fixture dir");
         root
@@ -617,8 +618,20 @@ mod tests {
         std::fs::write(
             root.join("runs.jsonl"),
             [
-                run_line(10, "ci", "completed", Some("success"), "2026-12-01T01:00:00Z"),
-                run_line(11, "ci", "completed", Some("failure"), "2026-12-01T02:00:00Z"),
+                run_line(
+                    10,
+                    "ci",
+                    "completed",
+                    Some("success"),
+                    "2026-12-01T01:00:00Z",
+                ),
+                run_line(
+                    11,
+                    "ci",
+                    "completed",
+                    Some("failure"),
+                    "2026-12-01T02:00:00Z",
+                ),
             ]
             .join("\n"),
         )
@@ -651,32 +664,46 @@ mod tests {
         let root = fixture_root("filter");
         std::fs::write(
             root.join("a-draft.jsonl"),
-            run_line(20, "ci", "completed", Some("success"), "2026-12-01T01:00:00Z"),
+            run_line(
+                20,
+                "ci",
+                "completed",
+                Some("success"),
+                "2026-12-01T01:00:00Z",
+            ),
         )
         .expect("draft fixture");
         std::fs::write(
             root.join("b-final.jsonl"),
             [
-                run_line(20, "ci", "completed", Some("success"), "2026-12-01T01:00:00Z"),
-                run_line(21, "ci", "completed", Some("failure"), "2026-12-01T03:00:00Z"),
+                run_line(
+                    20,
+                    "ci",
+                    "completed",
+                    Some("success"),
+                    "2026-12-01T01:00:00Z",
+                ),
+                run_line(
+                    21,
+                    "ci",
+                    "completed",
+                    Some("failure"),
+                    "2026-12-01T03:00:00Z",
+                ),
             ]
             .join("\n"),
         )
         .expect("final fixture");
         std::fs::write(root.join("secret.jsonl"), "never read").expect("secret fixture");
-        let discovery = discover_ci_history(
-            &root,
-            "2026-12-02",
-            &CiHistoryCursor::default(),
-            |path| {
+        let discovery =
+            discover_ci_history(&root, "2026-12-02", &CiHistoryCursor::default(), |path| {
                 if path.file_name().is_some_and(|name| name == "secret.jsonl") {
                     Tier::Secret
                 } else {
                     Tier::Internal
                 }
-            },
-        )
-        .expect("discover");
+            })
+            .expect("discover");
         let final_item = discovery
             .items
             .iter()
@@ -717,24 +744,41 @@ mod tests {
         std::fs::write(
             root.join("runs.jsonl"),
             [
-                run_line(30, "ci", "completed", Some("success"), "2026-12-02T01:00:00Z"),
+                run_line(
+                    30,
+                    "ci",
+                    "completed",
+                    Some("success"),
+                    "2026-12-02T01:00:00Z",
+                ),
                 run_line(31, "nightly", "in_progress", None, "2026-12-01T01:00:00Z"),
-                run_line(32, "nightly", "completed", Some("success"), "2026-12-01T02:00:00Z"),
+                run_line(
+                    32,
+                    "nightly",
+                    "completed",
+                    Some("success"),
+                    "2026-12-01T02:00:00Z",
+                ),
             ]
             .join("\n"),
         )
         .expect("export fixture");
-        let discovery = discover_ci_history(
-            &root,
-            "2026-12-02",
-            &CiHistoryCursor::default(),
-            |_| Tier::Internal,
-        )
-        .expect("discover");
+        let discovery =
+            discover_ci_history(&root, "2026-12-02", &CiHistoryCursor::default(), |_| {
+                Tier::Internal
+            })
+            .expect("discover");
         assert!(discovery.items.is_empty(), "nothing is stageable yet");
         assert_eq!(discovery.held.len(), 2);
         assert!(discovery.held.iter().all(|item| item.text.is_empty()));
-        let request = ci_history_run_request("run-1", "batch-1", "fixture-host", "2026-12-02T00:00:00Z", 1, &discovery);
+        let request = ci_history_run_request(
+            "run-1",
+            "batch-1",
+            "fixture-host",
+            "2026-12-02T00:00:00Z",
+            1,
+            &discovery,
+        );
         assert!(request.candidates.is_empty());
         assert_eq!(request.source_class, SourceClass::Statistics);
         let _ = std::fs::remove_dir_all(&root);
@@ -748,20 +792,36 @@ mod tests {
         std::fs::write(
             root.join("runs.jsonl"),
             [
-                run_line(40, "ci", "completed", Some("failure"), "2026-12-01T01:00:00Z"),
-                run_line(41, "ci", "completed", Some("success"), "2026-12-01T02:00:00Z"),
-                run_line(42, "ci", "completed", Some("cancelled"), "2026-12-01T03:00:00Z"),
+                run_line(
+                    40,
+                    "ci",
+                    "completed",
+                    Some("failure"),
+                    "2026-12-01T01:00:00Z",
+                ),
+                run_line(
+                    41,
+                    "ci",
+                    "completed",
+                    Some("success"),
+                    "2026-12-01T02:00:00Z",
+                ),
+                run_line(
+                    42,
+                    "ci",
+                    "completed",
+                    Some("cancelled"),
+                    "2026-12-01T03:00:00Z",
+                ),
             ]
             .join("\n"),
         )
         .expect("export fixture");
-        let discovery = discover_ci_history(
-            &root,
-            "2026-12-02",
-            &CiHistoryCursor::default(),
-            |_| Tier::Internal,
-        )
-        .expect("discover");
+        let discovery =
+            discover_ci_history(&root, "2026-12-02", &CiHistoryCursor::default(), |_| {
+                Tier::Internal
+            })
+            .expect("discover");
         assert_eq!(discovery.items.len(), 1);
         let text = &discovery.items[0].text;
         assert!(!text.contains("SECRET LOG TEXT"), "raw logs never stage");
@@ -787,16 +847,20 @@ mod tests {
         let _ = std::fs::remove_file(&db);
         std::fs::write(
             root.join("runs.jsonl"),
-            run_line(50, "ci", "completed", Some("failure"), "2026-12-01T01:00:00Z"),
+            run_line(
+                50,
+                "ci",
+                "completed",
+                Some("failure"),
+                "2026-12-01T01:00:00Z",
+            ),
         )
         .expect("export fixture");
-        let discovery = discover_ci_history(
-            &root,
-            "2026-12-02",
-            &CiHistoryCursor::default(),
-            |_| Tier::Internal,
-        )
-        .expect("discover");
+        let discovery =
+            discover_ci_history(&root, "2026-12-02", &CiHistoryCursor::default(), |_| {
+                Tier::Internal
+            })
+            .expect("discover");
         let dry = ci_history_dry_run(&discovery);
         assert!(dry.contains("would stage ci-history://developing-today/code/ci/2026-12-01"));
 
@@ -837,11 +901,13 @@ mod tests {
         )
         .expect("retry run");
         assert_eq!(retry.report.as_ref().expect("report").items_rejected, 1);
-        assert!(load_state(&state_dir)
-            .expect("state")
-            .manifest
-            .iter()
-            .any(|record| record.reason_code.as_deref() == Some("duplicate-content")));
+        assert!(
+            load_state(&state_dir)
+                .expect("state")
+                .manifest
+                .iter()
+                .any(|record| record.reason_code.as_deref() == Some("duplicate-content"))
+        );
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM items WHERE unit_id = 'unit-ci-history'",
@@ -872,7 +938,10 @@ mod tests {
         assert_eq!(nudge.hint, "60");
         let serialized = serde_json::to_string(&nudge).expect("serialize nudge");
         assert!(!serialized.contains("failure"), "nudge carries no content");
-        assert!(!serialized.contains("example.invalid"), "nudge carries no content");
+        assert!(
+            !serialized.contains("example.invalid"),
+            "nudge carries no content"
+        );
 
         let open = parse_ci_run_record(&serde_json::json!({
             "id": 61, "name": "ci", "status": "in_progress", "conclusion": null,
