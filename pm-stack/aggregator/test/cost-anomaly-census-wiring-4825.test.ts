@@ -266,28 +266,28 @@ describe("closure census in the store (#4825, 1852-Q slice)", () => {
     attributionVersion: "v1",
   };
 
-  test("the closure seam certifies a recorded whole-window closure census", () => {
+  test("the closure seam certifies a recorded whole-window closure census", async () => {
     const store = new CostAnomalyCensusStore();
     expect(store.recordClosures(week, [closure(3, wholeSpan)])).toBe(true);
     expect(store.closureEntries()).toHaveLength(1);
     const seams = costAnomalyCensusSeams(store);
-    const record = seams.closedChildren!(epicSpend);
+    const record = await seams.closedChildren!(epicSpend);
     expect(record).not.toBeNull();
     expect(record!.count).toBe(3);
     expect(record!.coverage).toBe("complete");
   });
 
-  test("a whole closure census is never replaced by a narrower one", () => {
+  test("a whole closure census is never replaced by a narrower one", async () => {
     const store = new CostAnomalyCensusStore();
     store.recordClosures(week, [closure(3, wholeSpan)]);
     expect(store.recordClosures(week, [closure(9, unknownSpan)])).toBe(false);
-    expect(costAnomalyCensusSeams(store).closedChildren!(epicSpend)!.count).toBe(3);
+    expect((await costAnomalyCensusSeams(store).closedChildren!(epicSpend))!.count).toBe(3);
   });
 
-  test("a partial closure census stays partial, so the detector suppresses", () => {
+  test("a partial closure census stays partial, so the detector suppresses", async () => {
     const store = new CostAnomalyCensusStore();
     store.recordClosures(week, [closure(0, unknownSpan)]);
-    const record = costAnomalyCensusSeams(store).closedChildren!(epicSpend);
+    const record = await costAnomalyCensusSeams(store).closedChildren!(epicSpend);
     expect(record).not.toBeNull();
     expect(record!.coverage).toBe("partial");
   });
@@ -303,7 +303,7 @@ describe("closure census in the store (#4825, 1852-Q slice)", () => {
 
   test("no recorded closure census stays uncertified, and the loader then certifies burn evidence", async () => {
     const empty = costAnomalyCensusSeams(new CostAnomalyCensusStore());
-    expect(empty.closedChildren!(epicSpend)).toBeNull();
+    expect(await empty.closedChildren!(epicSpend)).toBeNull();
 
     const store = new CostAnomalyCensusStore();
     store.recordClosures(week, [closure(0, wholeSpan)]);
