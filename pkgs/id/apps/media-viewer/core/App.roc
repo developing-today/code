@@ -558,14 +558,21 @@ set_stream_err = |model, err_code| {
 
 parse_webvtt : Str -> { valid : Bool, cues : List(VttCue) }
 parse_webvtt = |raw| {
-    lines = Line.split_newlines_bytes(Str.to_utf8(raw))
+    bytes = Str.to_utf8(raw)
+    # Remove only a file-leading UTF-8 BOM; it is not caption text.
+    body = if bytes_match_prefix(bytes, [239, 187, 191]) { List.drop_first(bytes, 3) } else { bytes }
+    lines = Line.split_newlines_bytes(body)
     first_idx = find_first_nonempty_line(lines, 0, List.len(lines))
     if first_idx >= List.len(lines) {
         { valid: Bool.False, cues: [] }
     } else {
         first_line = trim_ascii_ws(List.get(lines, first_idx) ?? [])
-        # Must start with `WEBVTT`
-        if !bytes_match_prefix(first_line, [87, 69, 66, 86, 84, 84]) {
+        # A header suffix must begin after a space or tab, not be part
+        # of the signature token (W3C WebVTT file structure, §4.1).
+        next = List.get(first_line, 6) ?? 0
+        signature_ok = bytes_match_prefix(first_line, [87, 69, 66, 86, 84, 84])
+            and (List.len(first_line) == 6 or next == 32 or next == 9)
+        if !signature_ok {
             { valid: Bool.False, cues: [] }
         } else {
             rest = List.sublist(lines, { start: first_idx + 1, len: List.len(lines) - first_idx - 1 })
@@ -1381,4 +1388,14 @@ expect {
     and !bad.playing
     and bad.position_ms == 0
     and List.is_empty(bad.artifacts)
+}
+
+expect {
+    imported = update(init(0), 1, "parse_vtt \u(feff)WEBVTT caption export\\n\\n00:01.000 --> 00:03.000\\nBOM caption")
+    rejected = update(imported, 1, "parse_vtt WEBVTTjunk\\n\\n00:01.000 --> 00:03.000\\nWrong track")
+    sought = update(rejected, 1, "seek 2000")
+    List.len(parse_webvtt(imported.webvtt).cues) == 1
+    and rejected.last_msg == "ERROR invalid_vtt"
+    and rejected.webvtt == imported.webvtt
+    and Str.contains(records(sought), "\"active_cue\":\"BOM caption\"")
 }
