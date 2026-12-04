@@ -128,6 +128,76 @@ impl fmt::Display for OperationId {
     }
 }
 
+/// Immutable transport and event-author claims carried by an adapter
+/// whose authentication gate is external to the signed-envelope gate.
+/// Ordinary envelope admissions use the empty value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdmissionClaims {
+    peer_id: String,
+    binding_id: String,
+    topic: String,
+    peer_key: Option<[u8; 32]>,
+    author_keys: Vec<[u8; 32]>,
+}
+
+impl AdmissionClaims {
+    /// Validated Bridge claims. Author keys are sorted and deduplicated
+    /// so hook and reauthorization inputs have a stable order.
+    pub fn bridge(
+        peer_id: impl Into<String>,
+        binding_id: impl Into<String>,
+        topic: impl Into<String>,
+        peer_key: Option<[u8; 32]>,
+        mut author_keys: Vec<[u8; 32]>,
+    ) -> Result<Self, LifecycleRejection> {
+        let peer_id = peer_id.into();
+        let binding_id = binding_id.into();
+        let topic = topic.into();
+        checked_label("bridge_peer_id", &peer_id)?;
+        checked_label("bridge_binding_id", &binding_id)?;
+        checked_label("bridge_topic", &topic)?;
+        author_keys.sort_unstable();
+        author_keys.dedup();
+        Ok(Self {
+            peer_id,
+            binding_id,
+            topic,
+            peer_key,
+            author_keys,
+        })
+    }
+
+    /// Authenticated Bridge peer identity, empty for ordinary envelope admissions.
+    #[must_use]
+    pub fn peer_id(&self) -> &str {
+        &self.peer_id
+    }
+
+    /// Tenant/binding scope the receipt was verified for.
+    #[must_use]
+    pub fn binding_id(&self) -> &str {
+        &self.binding_id
+    }
+
+    /// Verified Bridge receive leg.
+    #[must_use]
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+
+    /// Peer key when the transport peer is key-addressed.
+    #[must_use]
+    pub fn peer_key(&self) -> Option<&[u8; 32]> {
+        self.peer_key.as_ref()
+    }
+
+    /// Sorted, deduplicated event-author keys from the verified batch.
+    #[must_use]
+    pub fn author_keys(&self) -> &[[u8; 32]] {
+        &self.author_keys
+    }
+}
+
 /// A hook's stable registration ID. Hook order within a phase is
 /// (priority, registration ID), so IDs are part of the
 /// deterministic trace.
@@ -297,8 +367,9 @@ impl FollowUpSink {
 }
 
 /// The immutable input a prepare hook sees: the gate's receipt
-/// (proof the fixed checks passed), the admitted envelope, the
-/// authenticated context, and the annotations earlier hooks in
+/// (proof the configured admission gate passed), the admitted envelope
+/// or canonical transport descriptor, the authenticated context, the
+/// adapter claims when present, and the annotations earlier hooks in
 /// this run returned. Everything is a shared reference — a hook
 /// cannot mutate signed bytes, the receipt, or another hook's
 /// annotations.
@@ -311,6 +382,9 @@ pub struct PrepareInput<'a> {
     pub envelope: &'a Envelope,
     /// The authenticated tenant/scope context.
     pub context: &'a AdmissionContext,
+    /// Verified transport and event-author claims for an adapter-backed
+    /// carrier; empty for ordinary signed-envelope admissions.
+    pub claims: &'a AdmissionClaims,
     /// Annotations returned by earlier prepare hooks, in hook
     /// order (read-only).
     pub annotations: &'a [Annotation],
@@ -681,6 +755,9 @@ pub struct CommitInput<'a> {
     pub receipt: &'a AdmissionReceipt,
     /// The authenticated context.
     pub context: &'a AdmissionContext,
+    /// Verified transport and event-author claims for an adapter-backed
+    /// carrier; empty for ordinary signed-envelope admissions.
+    pub claims: &'a AdmissionClaims,
     /// The prepare phase's annotations, in hook order.
     pub annotations: &'a [Annotation],
 }
@@ -805,6 +882,78 @@ impl AdmissionPipeline {
         context: &AdmissionContext,
         commit: impl FnOnce(&CommitInput<'_>) -> Result<(), String>,
     ) -> Result<PipelineOutcome, LifecycleRejection> {
+        self.run_with_gate(
+            operation_id,
+            envelope,
+            context,
+            AdmissionClaims::default(),
+            |gate, envelope, context| gate.admit(envelope, context),
+            |_, _, _| Ok(()),
+            commit,
+        )
+    }
+
+    /// Runs a transport-verified carrier through the same replay,
+    /// ordered hooks, commit-time authorization, commit and outbox
+    /// stages as [`Self::run`]. The caller first verifies its sealed
+    /// transport proof, then supplies a canonical carrier descriptor;
+    /// the gate checks its payload, scope and domain while skipping only
+    /// the descriptor envelope's own signature verification.
+    ///
+    /// This is for trusted transport adapters such as Bridge. It must
+    /// never be called directly from an untrusted route with caller
+    /// supplied identity fields.
+    pub fn run_transport_verified(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        claims: AdmissionClaims,
+        reauthorize_claims: impl FnOnce(
+            &AdmissionReceipt,
+            &AdmissionContext,
+            &AdmissionClaims,
+        ) -> Result<(), AdmissionRejection>,
+        commit: impl FnOnce(&CommitInput<'_>) -> Result<(), String>,
+    ) -> Result<PipelineOutcome, LifecycleRejection> {
+        let gate = &self.gate;
+        self.run_with_gate(
+            operation_id,
+            envelope,
+            context,
+            claims,
+            |gate, envelope, context| gate.admit_transport_verified(envelope, context),
+            move |receipt, context, claims| {
+                let current = gate.admit_transport_verified(envelope, context)?;
+                if current.envelope_id() != receipt.envelope_id() {
+                    return Err(AdmissionRejection::Policy {
+                        problem: "the Bridge carrier identity changed before commit".to_owned(),
+                    });
+                }
+                reauthorize_claims(receipt, context, claims)
+            },
+            commit,
+        )
+    }
+
+    fn run_with_gate(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        claims: AdmissionClaims,
+        admit: impl FnOnce(
+            &AdmissionGate,
+            &Envelope,
+            &AdmissionContext,
+        ) -> Result<AdmissionReceipt, AdmissionRejection>,
+        reauthorize_claims: impl FnOnce(
+            &AdmissionReceipt,
+            &AdmissionContext,
+            &AdmissionClaims,
+        ) -> Result<(), AdmissionRejection>,
+        commit: impl FnOnce(&CommitInput<'_>) -> Result<(), String>,
+    ) -> Result<PipelineOutcome, LifecycleRejection> {
         {
             let mut in_flight = self
                 .in_flight
@@ -821,10 +970,7 @@ impl AdmissionPipeline {
 
         // Stage 1 — the fixed gate. Nothing below runs for an
         // envelope the gate refused.
-        let receipt = self
-            .gate
-            .admit(envelope, context)
-            .map_err(LifecycleRejection::Gate)?;
+        let receipt = admit(&self.gate, envelope, context).map_err(LifecycleRejection::Gate)?;
 
         // Stage 2 — replay / idempotency against the ledger.
         let mut entry = match self.ledger.entry(&operation_id) {
@@ -874,6 +1020,7 @@ impl AdmissionPipeline {
                 receipt: &receipt,
                 envelope,
                 context,
+                claims: &claims,
                 annotations: &entry.annotations,
                 follow_ups: &follow_ups,
             };
@@ -904,6 +1051,8 @@ impl AdmissionPipeline {
             self.ledger.record(operation_id.clone(), entry);
             return Err(LifecycleRejection::Reauthorization(rejection));
         }
+        reauthorize_claims(&receipt, context, &claims)
+            .map_err(LifecycleRejection::Reauthorization)?;
         let policy_epoch = self.reauthorizer.policy_epoch();
 
         // Stage 5 — the caller's commit step. A failure leaves
@@ -913,6 +1062,7 @@ impl AdmissionPipeline {
             operation_id: &operation_id,
             receipt: &receipt,
             context,
+            claims: &claims,
             annotations: &entry.annotations,
         };
         if let Err(problem) = commit(&commit_input) {

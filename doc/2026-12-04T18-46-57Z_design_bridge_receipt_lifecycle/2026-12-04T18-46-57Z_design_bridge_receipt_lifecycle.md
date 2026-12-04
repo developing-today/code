@@ -47,3 +47,13 @@ This slice does not implement a hosted JavaScript lifecycle. It will record the 
 ## Change log
 
 - 2026-12-04: Initial design for the Rust Bridge carrier lifecycle slice after PR #19699 merged its receipt gate.
+
+---
+
+## 2026-12-04T18-54-00Z Decision: preserve the signed-envelope pipeline entry point
+
+`AdmissionPipeline::run` remains the signed-envelope path and retains its full gate and signer-binding checks. The native Bridge adapter will use a separate explicit preverified-carrier entry point only after `VerifiedBridgeBatchReceipt` validates peer, tenant, topic, and exact bytes and the adapter verifies all chain authors. That entry point reuses the same replay ledger, prepare cursor, hooks, commit-time reauthorization, ordered commit closure, and outbox machinery. It does not relax `EventsAdmission` or `SyncAdmission`.
+
+The gate's carrier variant checks canonical descriptor shape, the descriptor payload digest/length, peer/context equality, tenant authorization, and the Bridge domain/size policy. The transport receipt is the peer proof for this variant; the descriptor is not presented as a peer-signed `Envelope`. The operation ID is a domain-separated digest over peer, binding, topic, and batch digest. A claims value passed to hooks and commit-time reauthorization identifies the peer, topic, binding, and decoded author-key set. The reauthorizer checks B02 for both peer and every author immediately before commit.
+
+This PR implements the Rust-native path only. The hosted Worker has no operation ledger, ordered hooks, or commit-time reauthorization implementation to reuse; its follow-up must add and test an equivalent durable lifecycle rather than labeling its current receipt check as complete. A separate hosted issue will be opened and enqueued in the same delivery pass. P-WR-02 remains `partial` until that issue and the raw compatibility scan pass.

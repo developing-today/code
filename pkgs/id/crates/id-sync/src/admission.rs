@@ -92,22 +92,30 @@
 //! [`FileOutboxJournal`]: id_store::admission::FileOutboxJournal
 //! [`FilePolicyEpochSource`]: id_store::admission::FilePolicyEpochSource
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use id_core::admission_gate::{
-    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+    ScopeBindingAuthorizer, StaticSignerDirectory,
 };
-use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_core::id_shape::HashProfile;
+use id_core::signed_envelope::{Body, Envelope, EnvelopeError, PayloadId, SUITE_ED25519};
 use id_events::event_store::{EventStore, Ingest};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
-    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+    AdmissionClaims, AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, OutboxHook, PipelineOutcome, PrepareHook, QueuedOperation,
+    Reauthorizer,
 };
 use id_store::chain::{self, Event};
 use id_store::store_traits::{EventStoreBackend, SharedEventStore};
 
+use crate::bridge::{
+    BridgeLimits, BridgeStore, VerifiedBridgeBatchReceipt, body_hash_hex, decode_batch,
+};
 use crate::federation::slices::b02_key_revocation::{Decision, DenyReason, RevocationRegistry};
+use crate::hex::{hex_encode, hex_to_array};
 
 /// Signing domain of the sync carrier envelope: the payload of an
 /// envelope in this domain is one sync event's canonical bytes.
@@ -383,6 +391,326 @@ fn check_carrier(
     Ok(event)
 }
 
+/// Admission domain for the canonical descriptor envelope the Rust
+/// Bridge adapter derives from a verifier-minted transport receipt.
+pub const BRIDGE_ADMISSION_DOMAIN: &str = "id/bridge-batch";
+
+/// Result of one Bridge batch operation after it has passed the shared
+/// admission lifecycle.
+#[derive(Debug)]
+pub struct BridgeAdmissionOutcome {
+    /// The shared replay/hooks/reauthorization/outbox outcome.
+    pub pipeline: PipelineOutcome,
+    /// The ordered EventStore decisions; exact replays read back as
+    /// duplicate decisions without re-running the commit closure.
+    pub ingest: Vec<Ingest>,
+}
+
+/// Rust Bridge receive adapter that composes a sealed transport receipt
+/// with P-WR-02's shared lifecycle and B02 peer/author revocation gate.
+pub struct BridgeBatchAdmission {
+    pipeline: AdmissionPipeline,
+    revocations: Arc<Mutex<RevocationRegistry>>,
+    binding_id: String,
+    allowed_topics: BTreeSet<String>,
+}
+
+impl BridgeBatchAdmission {
+    /// Builds an in-memory Bridge pipeline for conformance tests and
+    /// short-lived tools. Production callers should use [`Self::durable`].
+    #[must_use]
+    pub fn memory(
+        binding_id: impl Into<String>,
+        revocations: Arc<Mutex<RevocationRegistry>>,
+    ) -> Self {
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([BRIDGE_ADMISSION_DOMAIN.to_owned()]),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            Arc::new(BridgeAllowReauthorizer),
+            Arc::new(id_store::admission::MemoryOperationLedger::new()),
+            Arc::new(id_store::admission::MemoryOutboxJournal::new()),
+        );
+        Self::new(pipeline, binding_id, revocations)
+    }
+
+    /// Builds a Bridge pipeline over durable operation and outbox files
+    /// beneath `dir`. The caller supplies the shared B02 revocation
+    /// registry; the fixed gate admits only the Bridge descriptor domain
+    /// and exact binding scope.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        binding_id: impl Into<String>,
+        revocations: Arc<Mutex<RevocationRegistry>>,
+    ) -> Self {
+        let dir = dir.as_ref().join("bridge-admission");
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([BRIDGE_ADMISSION_DOMAIN.to_owned()]),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            Arc::new(BridgeAllowReauthorizer),
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline, binding_id, revocations)
+    }
+
+    /// An adapter over a configured admission pipeline, expected
+    /// binding, and shared B02 registry. Use this constructor when the
+    /// caller needs to register prepare or outbox hooks before moving
+    /// the pipeline into this adapter.
+    #[must_use]
+    pub fn new(
+        pipeline: AdmissionPipeline,
+        binding_id: impl Into<String>,
+        revocations: Arc<Mutex<RevocationRegistry>>,
+    ) -> Self {
+        Self {
+            pipeline,
+            revocations,
+            binding_id: binding_id.into(),
+            allowed_topics: ["ws", "http/pull"].into_iter().map(str::to_owned).collect(),
+        }
+    }
+
+    /// Registers a deterministic prepare hook on the shared pipeline.
+    pub fn register_prepare(&mut self, hook: Arc<dyn PrepareHook>) {
+        self.pipeline.register_prepare(hook);
+    }
+
+    /// Registers a deterministic post-commit outbox hook.
+    pub fn register_outbox(&mut self, hook: Arc<dyn OutboxHook>) {
+        self.pipeline.register_outbox(hook);
+    }
+
+    /// Admits a receipt-bound raw batch through the shared pipeline and
+    /// commits its original event bytes in order.
+    pub fn admit<S: BridgeStore>(
+        &self,
+        store: &mut S,
+        receipt: &VerifiedBridgeBatchReceipt,
+        binding_id: &str,
+        topic: &str,
+        wire_batch: &[u8],
+        now_ms: u64,
+    ) -> Result<BridgeAdmissionOutcome, LifecycleRejection> {
+        if binding_id != self.binding_id
+            || !self.allowed_topics.contains(topic)
+            || !receipt.verify_for(binding_id, topic, wire_batch)
+        {
+            return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                problem: "Bridge peer receipt, binding, or topic is not authorized".to_owned(),
+            }));
+        }
+        let raw_events = decode_batch(wire_batch, &BridgeLimits::default()).map_err(|_| {
+            LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+                field: "payload",
+                problem: "is not a canonical Bridge batch",
+            }))
+        })?;
+        let mut author_keys = Vec::with_capacity(raw_events.len());
+        let mut event_ids = Vec::with_capacity(raw_events.len());
+        for raw in &raw_events {
+            let event = chain::decode(raw).map_err(|_| {
+                LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+                    field: "payload",
+                    problem: "contains an invalid or unsigned chain event",
+                }))
+            })?;
+            author_keys.push(*event.header.verifying_key.as_bytes());
+            event_ids.push(event.id);
+        }
+        let claims = AdmissionClaims::bridge(
+            receipt.peer_id(),
+            binding_id,
+            topic,
+            hex_to_array::<32>(receipt.peer_id()),
+            author_keys.clone(),
+        )?;
+        self.check_revocations(&claims, now_ms)?;
+
+        let body = Body {
+            domain: BRIDGE_ADMISSION_DOMAIN.to_owned(),
+            context: binding_id.to_owned(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: receipt.peer_id().to_owned(),
+            // Transport identity is established by the opaque receipt;
+            // a TLS endpoint may not have an Ed25519 key.
+            key: claims
+                .peer_key()
+                .copied()
+                .unwrap_or_else(|| *blake3::hash(receipt.peer_id().as_bytes()).as_bytes()),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id: PayloadId::of(HashProfile::RawBlake3_256, wire_batch).map_err(|error| {
+                LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Id(error)))
+            })?,
+            payload_length: wire_batch.len() as u64,
+        };
+        let envelope = Envelope {
+            body,
+            payload: wire_batch.to_vec(),
+            signature: [0; 64],
+        };
+        let context = AdmissionContext::new(receipt.peer_id(), binding_id, "admission:write")
+            .map_err(LifecycleRejection::Gate)?;
+        let operation_id = bridge_operation_id(&claims, &body_hash_hex(wire_batch))?;
+        let mut ingest = None;
+        let revocations = self.revocations.clone();
+        let peer_id = receipt.peer_id().to_owned();
+        let reauth_binding = binding_id.to_owned();
+        let reauth_topic = topic.to_owned();
+        let reauth_wire_batch = wire_batch.to_vec();
+        let reauthorize = move |_receipt: &AdmissionReceipt,
+                                _context: &AdmissionContext,
+                                claims: &AdmissionClaims| {
+            if claims.peer_id() != peer_id
+                || claims.binding_id() != reauth_binding
+                || claims.topic() != reauth_topic
+                || !receipt.verify_for(&reauth_binding, &reauth_topic, &reauth_wire_batch)
+            {
+                return Err(AdmissionRejection::Policy {
+                    problem: "the Bridge transport receipt changed before commit".to_owned(),
+                });
+            }
+            check_bridge_revocations(&revocations, claims, now_ms)
+        };
+        let pipeline = self.pipeline.run_transport_verified(
+            operation_id,
+            &envelope,
+            &context,
+            claims,
+            reauthorize,
+            |_commit| {
+                let outcomes = store
+                    .bridge_ingest_verified(
+                        &raw_events,
+                        receipt,
+                        binding_id,
+                        topic,
+                        wire_batch,
+                        now_ms,
+                    )
+                    .map_err(|error| error.to_string())?;
+                ingest = Some(outcomes);
+                Ok(())
+            },
+        )?;
+        let ingest = match &pipeline {
+            PipelineOutcome::Committed { .. } => {
+                ingest
+                    .take()
+                    .ok_or_else(|| LifecycleRejection::CommitFailed {
+                        problem: "Bridge store commit did not return ordered ingest outcomes"
+                            .to_owned(),
+                    })?
+            }
+            PipelineOutcome::AlreadyCommitted { .. } => {
+                // The ledger proves this exact descriptor already
+                // committed. Return duplicate readback outcomes without
+                // entering the store's raw ingest path again.
+                event_ids
+                    .into_iter()
+                    .map(|id| id_store::event_types::Ingest::Duplicate { id })
+                    .collect()
+            }
+        };
+        Ok(BridgeAdmissionOutcome { pipeline, ingest })
+    }
+
+    fn check_revocations(
+        &self,
+        claims: &AdmissionClaims,
+        now_ms: u64,
+    ) -> Result<(), LifecycleRejection> {
+        check_bridge_revocations(&self.revocations, claims, now_ms)
+    }
+}
+
+struct BridgeAllowReauthorizer;
+
+impl Reauthorizer for BridgeAllowReauthorizer {
+    fn policy_epoch(&self) -> u64 {
+        0
+    }
+
+    fn reauthorize(
+        &self,
+        _receipt: &AdmissionReceipt,
+        _context: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
+}
+
+fn check_bridge_revocations(
+    revocations: &Arc<Mutex<RevocationRegistry>>,
+    claims: &AdmissionClaims,
+    now_ms: u64,
+) -> Result<(), LifecycleRejection> {
+    let registry = revocations
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(peer_key) = claims.peer_key() {
+        match registry.admission_decision(peer_key, claims.peer_id(), now_ms) {
+            Decision::Allow => {}
+            Decision::Deny(DenyReason::RevokedKey) => {
+                return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                    problem: "the Bridge transport peer key is revoked".to_owned(),
+                }));
+            }
+            Decision::Deny(DenyReason::DisabledPeer) => {
+                return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                    problem: "the Bridge transport peer is disabled".to_owned(),
+                }));
+            }
+        }
+    } else if registry.is_peer_blocked_at(claims.peer_id(), now_ms) {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+            problem: "the Bridge TLS peer is disabled".to_owned(),
+        }));
+    }
+    if claims
+        .author_keys()
+        .iter()
+        .any(|key| registry.is_key_blocked_at(key, now_ms))
+    {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+            problem: "a Bridge batch event author is revoked".to_owned(),
+        }));
+    }
+    Ok(())
+}
+
+fn bridge_operation_id(
+    claims: &AdmissionClaims,
+    digest: &str,
+) -> Result<OperationId, LifecycleRejection> {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"id.bridge.operation.v1\0");
+    for part in [
+        claims.peer_id(),
+        claims.binding_id(),
+        claims.topic(),
+        digest,
+    ] {
+        hasher.update(&(part.len() as u32).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    OperationId::new(format!(
+        "bridge:{}",
+        hex_encode(hasher.finalize().as_bytes())
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -390,6 +718,7 @@ mod tests {
     use super::*;
     use id_core::id_shape::HashProfile;
     use id_core::signed_envelope::{Body, PayloadId, SUITE_ED25519};
+    use id_store::admission::{HookId, PrepareDecision, PrepareHook, PrepareInput};
     use id_store::chain::{ChainExt, sign};
     use p2panda_core::SigningKey;
 
@@ -398,6 +727,38 @@ mod tests {
     };
 
     const TENANT: &str = "tenant-a";
+
+    struct RevokeAuthorDuringPrepare {
+        id: HookId,
+        revocations: Arc<Mutex<RevocationRegistry>>,
+        key: [u8; 32],
+    }
+
+    impl PrepareHook for RevokeAuthorDuringPrepare {
+        fn id(&self) -> &HookId {
+            &self.id
+        }
+
+        fn namespace(&self) -> &str {
+            "test/bridge"
+        }
+
+        fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+            self.revocations
+                .lock()
+                .unwrap()
+                .apply_revocation(RevocationRecord {
+                    record_id: "revoked-during-prepare".to_owned(),
+                    subject: RevocationSubject::Key(self.key),
+                    effective_from: 0,
+                    effective_until: None,
+                    reason: RevocationReason::KeyCompromise,
+                    recorded_at: 0,
+                })
+                .unwrap();
+            PrepareDecision::Proceed
+        }
+    }
 
     fn chain_event(seed: u8) -> Event {
         let key = SigningKey::from_bytes(&[seed; 32]);
@@ -475,6 +836,33 @@ mod tests {
             })
             .unwrap();
         registry
+    }
+
+    fn bridge_batch_admission(
+        binding: &str,
+        revocations: Arc<Mutex<RevocationRegistry>>,
+    ) -> BridgeBatchAdmission {
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([BRIDGE_ADMISSION_DOMAIN.to_owned()]),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            Arc::new(BridgeAllowReauthorizer),
+            Arc::new(id_store::admission::MemoryOperationLedger::new()),
+            Arc::new(id_store::admission::MemoryOutboxJournal::new()),
+        );
+        BridgeBatchAdmission::new(pipeline, binding.to_owned(), revocations)
+    }
+
+    fn bridge_wire_batch(events: &[Event]) -> Vec<u8> {
+        crate::bridge::encode_batch(
+            &events
+                .iter()
+                .map(|event| event.bytes.clone())
+                .collect::<Vec<_>>(),
+        )
     }
 
     #[test]
@@ -583,5 +971,135 @@ mod tests {
         let err = check_carrier(&envelope, &context(), 0, &registry).unwrap_err();
         assert_eq!(err.stage(), "gate");
         assert_eq!(err.class(), "policy");
+    }
+
+    #[test]
+    fn bridge_pipeline_commits_multi_author_batch_and_exact_replay_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let admission =
+            bridge_batch_admission(TENANT, Arc::new(Mutex::new(RevocationRegistry::new())));
+        let events = vec![chain_event(31), chain_event(32)];
+        let wire = bridge_wire_batch(&events);
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let peer_id = crate::hex::hex_encode(peer.verifying_key().as_bytes());
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            TENANT,
+            &peer_id,
+            "http/pull",
+            &wire,
+        );
+
+        let first = admission
+            .admit(&mut store, &receipt, TENANT, "http/pull", &wire, 10)
+            .unwrap();
+        assert!(matches!(first.pipeline, PipelineOutcome::Committed { .. }));
+        assert_eq!(first.ingest.len(), 2);
+        assert!(
+            first
+                .ingest
+                .iter()
+                .all(|outcome| matches!(outcome, Ingest::Accepted { .. }))
+        );
+
+        let replay = admission
+            .admit(&mut store, &receipt, TENANT, "http/pull", &wire, 11)
+            .unwrap();
+        assert!(matches!(
+            replay.pipeline,
+            PipelineOutcome::AlreadyCommitted { .. }
+        ));
+        assert!(
+            replay
+                .ingest
+                .iter()
+                .all(|outcome| matches!(outcome, Ingest::Duplicate { .. }))
+        );
+        for event in events {
+            let id = *chain::decode(&event.bytes).unwrap().id.as_bytes();
+            assert_eq!(store.bridge_event_bytes(&id).unwrap(), Some(event.bytes));
+        }
+    }
+
+    #[test]
+    fn bridge_pipeline_refuses_revoked_author_before_store_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let author = SigningKey::from_bytes(&[31; 32]);
+        let event = chain_event(31);
+        let event_id = *event.id.as_bytes();
+        let mut registry = RevocationRegistry::new();
+        registry
+            .apply_revocation(RevocationRecord {
+                record_id: "revoked-author".to_owned(),
+                subject: RevocationSubject::Key(*author.verifying_key().as_bytes()),
+                effective_from: 0,
+                effective_until: None,
+                reason: RevocationReason::KeyCompromise,
+                recorded_at: 0,
+            })
+            .unwrap();
+        let admission = bridge_batch_admission(TENANT, Arc::new(Mutex::new(registry)));
+        let wire = bridge_wire_batch(std::slice::from_ref(&event));
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let peer_id = crate::hex::hex_encode(peer.verifying_key().as_bytes());
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            TENANT,
+            &peer_id,
+            "http/pull",
+            &wire,
+        );
+
+        let rejected = admission.admit(&mut store, &receipt, TENANT, "http/pull", &wire, 10);
+        assert!(matches!(
+            rejected,
+            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
+        ));
+        assert_eq!(store.bridge_event_bytes(&event_id).unwrap(), None);
+    }
+
+    #[test]
+    fn bridge_pipeline_rechecks_author_revocation_after_prepare() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let author = SigningKey::from_bytes(&[31; 32]);
+        let event = chain_event(31);
+        let event_id = *event.id.as_bytes();
+        let revocations = Arc::new(Mutex::new(RevocationRegistry::new()));
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([BRIDGE_ADMISSION_DOMAIN.to_owned()]),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            Arc::new(BridgeAllowReauthorizer),
+            Arc::new(id_store::admission::MemoryOperationLedger::new()),
+            Arc::new(id_store::admission::MemoryOutboxJournal::new()),
+        );
+        let mut admission = BridgeBatchAdmission::new(pipeline, TENANT, revocations.clone());
+        admission.register_prepare(Arc::new(RevokeAuthorDuringPrepare {
+            id: HookId::new("revoke-during-prepare").unwrap(),
+            revocations,
+            key: *author.verifying_key().as_bytes(),
+        }));
+        let wire = bridge_wire_batch(std::slice::from_ref(&event));
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let peer_id = crate::hex::hex_encode(peer.verifying_key().as_bytes());
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            TENANT,
+            &peer_id,
+            "http/pull",
+            &wire,
+        );
+
+        let rejected = admission.admit(&mut store, &receipt, TENANT, "http/pull", &wire, 10);
+        assert!(matches!(
+            rejected,
+            Err(LifecycleRejection::Reauthorization(
+                AdmissionRejection::Policy { .. }
+            ))
+        ));
+        assert_eq!(store.bridge_event_bytes(&event_id).unwrap(), None);
     }
 }
