@@ -643,6 +643,7 @@ pub struct GuestBurnPermit {
     classify_call: bool,
     call_class: CallClass,
     turn_checks: u64,
+    max_turn_fuel_spent: u64,
     /// Fuel already settled at earlier turn boundaries
     /// ([`Self::yield_turn`]); the final settlement charges the rest.
     charged: u64,
