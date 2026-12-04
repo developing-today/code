@@ -795,8 +795,8 @@ mod tests {
     }
 
     /// Oracle: for any logical CPU count above the small-host floor,
-    /// the automatic guest pool is one quarter of the machine; the
-    /// half-core cap left isolation p99 at 1.71x under 15 spinners.
+    /// the automatic guest pool is one eighth of the machine; the
+    /// quarter-core cap left isolation p99 at 5.58x under 15 spinners.
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
 
@@ -804,7 +804,7 @@ mod tests {
         fn default_burn_pool_reserves_runtime_headroom(logical_cpus in 1usize..=1024) {
             prop_assert_eq!(
                 default_max_concurrent_for(logical_cpus),
-                (logical_cpus / 4).max(1),
+                (logical_cpus / 8).max(1),
             );
         }
     }
