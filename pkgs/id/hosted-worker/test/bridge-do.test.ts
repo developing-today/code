@@ -212,6 +212,34 @@ test("bridge HTTPS legs fail closed: no key, no proof, wrong key, replayed nonce
   );
 });
 
+test("HTTP push refuses an invalid member before mutating any event in its batch", async () => {
+  // Oracle: a rejected signed-event batch leaves the retained event
+  // snapshot unchanged, including valid members that precede the refusal.
+  const peer = await importIdKey(new Uint8Array(32).fill(61));
+  const alice = await importIdKey(new Uint8Array(32).fill(64));
+  const bob = await importIdKey(new Uint8Array(32).fill(65));
+  const { doA, sql } = makeDO();
+  const acceptedCandidate = (await chainOf(alice, 1))[0];
+  const invalidCandidate = (await chainOf(bob, 1))[0];
+  const altered = new Uint8Array(invalidCandidate.bytes);
+  altered[altered.length - 1] ^= 1;
+  const batch = encodeBatch([acceptedCandidate.bytes, altered]);
+  const nonce = await challenge(doA, peer.publicHex);
+  const headers = await proofHeaders(peer, nonce, "push", batch);
+
+  const response = await doA.fetch(
+    routed("/v1/bridge/push", peer.publicHex, { method: "POST", headers, body: batch as BodyInit }),
+  );
+
+  assert.notEqual(response.status, 200, "an invalid event refuses the whole HTTP push");
+  assert.deepEqual(new BridgeStore(sql as never).canonical(), {
+    chains: {},
+    applied: {},
+    waiting: [],
+    proofs: [],
+  });
+});
+
 test("the storage ceiling refuses a push before anything is written", async () => {
   const key = await importIdKey(new Uint8Array(32).fill(61));
   const author = await importIdKey(new Uint8Array(32).fill(64));
