@@ -112,6 +112,7 @@ describe("MOB-04 shared accessible interaction components", () => {
     });
     const iconButton = renderUi("uiButton", { label: "Open filters", icon: "☰", iconOnly: true });
     const status = renderUi("uiStatusRegion");
+    const alert = (UI.uiAlertRegion as (message?: string) => string)("Update failed");
     const result = renderUi("uiResult", {
       stages: [
         { label: "Comment", status: "delivered" },
@@ -131,6 +132,9 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(iconButton).toContain('type="submit"');
     expect(status).toContain('role="status"');
     expect(status).toContain('aria-live="polite"');
+    expect(alert).toContain('role="alert"');
+    expect(alert).toContain('aria-live="assertive"');
+    expect(alert).toContain("Update failed");
     expect(result).toContain("Delivered");
     expect(result).toContain("Pending");
     expect(result).toContain('<ol');
