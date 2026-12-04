@@ -72,6 +72,10 @@ class ExportError(Exception):
     """The export could not complete."""
 
 
+class IncompletePageError(ExportError):
+    """A pipeline page response remained truncated after transport retries."""
+
+
 class LibsqlHttp:
     """One statement per pipeline request, each retried on its own."""
 
@@ -89,6 +93,7 @@ class LibsqlHttp:
             {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
         ).encode("utf-8")
         last = None
+        last_exception = None
         for attempt in range(REQUEST_ATTEMPTS):
             if time.monotonic() >= self.deadline:
                 break
@@ -102,6 +107,7 @@ class LibsqlHttp:
                         f"HTTP {exc.code} from the pipeline API"
                     ) from None
                 last = f"HTTP {exc.code}"
+                last_exception = exc
             except (
                 urllib.error.URLError,
                 OSError,
@@ -109,13 +115,16 @@ class LibsqlHttp:
                 http.client.HTTPException,
             ) as exc:
                 last = type(exc).__name__
+                last_exception = exc
             else:
                 return _result(data, sql)
             if attempt + 1 < REQUEST_ATTEMPTS:
                 self.sleep(min(RETRY_BASE_DELAY_SECONDS * 2**attempt, 30))
-        raise ExportError(
-            f"pipeline request kept failing ({last or 'deadline reached'})"
-        )
+        if isinstance(last_exception, http.client.IncompleteRead):
+            raise IncompletePageError(
+                "pipeline page response kept truncating"
+            ) from None
+        raise ExportError(f"pipeline request kept failing ({last or 'deadline reached'})")
 
     def _post(self, body):
         request = urllib.request.Request(
@@ -233,12 +242,27 @@ def table_rows(client, name):
     if not cols:
         raise ExportError(f"table {name!r} reports no columns")
     quoted = ", ".join(f"quote({quote_ident(c)})" for c in cols)
+    page_rows = PAGE_ROWS
+
+    def fetch_page(query, args=()):
+        nonlocal page_rows
+        while True:
+            try:
+                return client.execute(query(page_rows), args)
+            except IncompletePageError:
+                if page_rows <= 1:
+                    raise
+                page_rows = max(1, page_rows // 2)
+
     by_rowid = not any(c.lower() in ("_rowid_", "rowid", "oid") for c in cols)
     if by_rowid:
         try:
-            _c, rows = client.execute(
-                f"SELECT _rowid_, {quoted} FROM {table} ORDER BY _rowid_ LIMIT {PAGE_ROWS}"
+            _c, rows = fetch_page(
+                lambda limit: f"SELECT _rowid_, {quoted} FROM {table} "
+                f"ORDER BY _rowid_ LIMIT {limit}"
             )
+        except IncompletePageError:
+            raise
         except ExportError:
             # WITHOUT ROWID: the source refuses _rowid_ outright.
             by_rowid = False
@@ -246,23 +270,24 @@ def table_rows(client, name):
         for _page in range(MAX_PAGES):
             for row in rows:
                 yield row[1:]
-            if len(rows) < PAGE_ROWS:
+            if len(rows) < page_rows:
                 return
-            _c, rows = client.execute(
-                f"SELECT _rowid_, {quoted} FROM {table} WHERE _rowid_ > ? "
-                f"ORDER BY _rowid_ LIMIT {PAGE_ROWS}",
-                (rows[-1][0],),
+            last_rowid = rows[-1][0]
+            _c, rows = fetch_page(
+                lambda limit: f"SELECT _rowid_, {quoted} FROM {table} "
+                f"WHERE _rowid_ > ? ORDER BY _rowid_ LIMIT {limit}",
+                (last_rowid,),
             )
         raise ExportError(f"table {name!r} exceeded {MAX_PAGES} pages")
     offset = 0
     for _page in range(MAX_PAGES):
-        _c, rows = client.execute(
-            f"SELECT {quoted} FROM {table} LIMIT {PAGE_ROWS} OFFSET {offset}"
+        _c, rows = fetch_page(
+            lambda limit: f"SELECT {quoted} FROM {table} LIMIT {limit} OFFSET {offset}"
         )
         yield from rows
-        if len(rows) < PAGE_ROWS:
+        if len(rows) < page_rows:
             return
-        offset += PAGE_ROWS
+        offset += len(rows)
     raise ExportError(f"table {name!r} exceeded {MAX_PAGES} pages")
 
 
