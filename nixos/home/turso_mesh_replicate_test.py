@@ -7,9 +7,11 @@ the fake runner records command direction and makes source mutation observable.
 
 import importlib.util
 import io
+import itertools
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("turso_mesh_replicate.py")
@@ -28,19 +30,26 @@ ENV = {
 
 
 class FakeRestic:
-    def __init__(self):
-        self.source = {"a", "b"}
-        self.laptop = set()
+    def __init__(self, source=("a", "b"), laptop=(), copy_returncode=0, copied=None):
+        self.source = set(source)
+        self.laptop = set(laptop)
+        self.copy_returncode = copy_returncode
+        self.copied = None if copied is None else set(copied)
         self.calls = []
 
     def __call__(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
         if argv[1] == "copy":
-            self.laptop |= self.source
-            return type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            if self.copy_returncode == 0:
+                self.laptop |= self.source if self.copied is None else self.copied
+            return type(
+                "Result",
+                (),
+                {"returncode": self.copy_returncode, "stdout": "", "stderr": ""},
+            )()
         if argv[1] == "snapshots":
             repository = argv[argv.index("--repo") + 1]
-            ids = self.source if repository == "r2" else self.laptop
+            ids = self.source if repository in ("r2", "r2-canonical") else self.laptop
             return type(
                 "Result",
                 (),
@@ -50,28 +59,118 @@ class FakeRestic:
                     "stderr": "",
                 },
             )()
-        return type("Result", (), {"returncode": 2, "stdout": "", "stderr": "unexpected command"})()
+        return type(
+            "Result", (), {"returncode": 2, "stdout": "", "stderr": "unexpected command"}
+        )()
+
+
+def run(fake, environ=None, argv=()):
+    out = io.StringIO()
+    err = io.StringIO()
+    with patch.object(MODULE.shutil, "which", return_value="/usr/bin/restic"):
+        result = MODULE.main(
+            argv=list(argv),
+            environ=ENV if environ is None else environ,
+            runner=fake,
+            out=out,
+            err=err,
+        )
+    return result, out.getvalue(), err.getvalue()
+
+
+def assert_no_maintenance(test, fake):
+    verbs = [argv[1] for argv, _kwargs in fake.calls]
+    test.assertNotIn("forget", verbs)
+    test.assertNotIn("prune", verbs)
 
 
 class ReplicationTests(unittest.TestCase):
     def test_copy_then_verify_exact_snapshot_sets(self):
         fake = FakeRestic()
-        out = io.StringIO()
-        err = io.StringIO()
-
-        result = MODULE.main(argv=[], environ=ENV, runner=fake, out=out, err=err)
-
-        self.assertEqual(result, 0, err.getvalue())
+        result, output, error = run(fake)
+        self.assertEqual(result, 0, error)
         self.assertEqual(
-            json.loads(out.getvalue()),
+            json.loads(output),
             {"status": "copied", "source": "r2", "target": "laptop", "snapshots": 2},
         )
-        copy_argv = fake.calls[0][0]
+        copy_argv = fake.calls[1][0]
         self.assertEqual(copy_argv[1:], ["copy", "--from-repo", "r2", "--repo", "laptop"])
         self.assertEqual(fake.source, {"a", "b"})
         self.assertEqual(fake.laptop, fake.source)
-        self.assertNotIn("forget", [call[0][1] for call in fake.calls])
-        self.assertNotIn("prune", [call[0][1] for call in fake.calls])
+        for _argv, kwargs in fake.calls:
+            self.assertEqual(kwargs["env"]["RESTIC_PASSWORD"], "test-password")
+            self.assertEqual(kwargs["env"]["RESTIC_FROM_PASSWORD"], "test-password")
+        self.assertNotIn("test-password", output + error)
+        assert_no_maintenance(self, fake)
+
+    def test_copy_failure_names_target_and_preserves_r2(self):
+        fake = FakeRestic(source=("a", "b"), laptop=("old",), copy_returncode=1)
+        original_source = set(fake.source)
+
+        result, output, error = run(fake)
+
+        self.assertEqual(result, 1)
+        self.assertEqual(output, "")
+        self.assertIn("laptop", error)
+        self.assertEqual(fake.source, original_source)
+        self.assertEqual([argv[1] for argv, _kwargs in fake.calls], ["snapshots", "copy"])
+        assert_no_maintenance(self, fake)
+
+    def test_copy_does_not_prune_extra_target_ids(self):
+        fake = FakeRestic(source=("a", "b"), laptop=("extra",), copied=("a", "b"))
+
+        result, output, error = run(fake)
+
+        self.assertEqual(result, 1)
+        self.assertEqual(output, "")
+        self.assertIn("laptop", error)
+        self.assertIn("extra snapshot IDs ['extra']", error)
+        self.assertEqual(fake.laptop, {"a", "b", "extra"})
+        self.assertEqual(fake.source, {"a", "b"})
+        assert_no_maintenance(self, fake)
+
+    def test_snapshot_set_oracle_for_all_small_source_and_target_sets(self):
+        universe = ("a", "b", "c")
+        subsets = [
+            {value for value, present in zip(universe, bits) if present}
+            for bits in itertools.product((False, True), repeat=len(universe))
+        ]
+        for source in subsets:
+            for target in subsets:
+                with self.subTest(source=source, target=target):
+                    fake = FakeRestic(source=source, laptop=target)
+                    result, _output, _error = run(fake)
+                    self.assertEqual(result == 0, target <= source)
+                    self.assertEqual(fake.source, source)
+                    self.assertEqual(fake.laptop, target | source)
+                    assert_no_maintenance(self, fake)
+
+    def test_environment_is_validated_before_restic_runs(self):
+        fake = FakeRestic()
+        invalid = dict(ENV)
+        invalid.pop("TURSO_MESH_LAPTOP_REPOSITORY")
+        with patch.object(MODULE.shutil, "which", side_effect=AssertionError("restic lookup")):
+            out = io.StringIO()
+            err = io.StringIO()
+            result = MODULE.main(
+                argv=[], environ=invalid, runner=fake, out=out, err=err
+            )
+
+        self.assertEqual(result, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("TURSO_MESH_LAPTOP_REPOSITORY", err.getvalue())
+        self.assertEqual(fake.calls, [])
+
+    def test_unknown_argument_is_rejected_before_restic_runs(self):
+        fake = FakeRestic()
+        with patch.object(
+            MODULE.shutil, "which", side_effect=AssertionError("restic lookup")
+        ):
+            with self.assertRaises(SystemExit) as error:
+                MODULE.main(argv=["--typo"], environ=ENV, runner=fake)
+
+        self.assertEqual(error.exception.code, 2)
+        self.assertEqual(fake.calls, [])
 
 
 if __name__ == "__main__":
