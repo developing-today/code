@@ -132,25 +132,27 @@ describe("D4 trial attempt fact projection", () => {
         assignment("child-1", "assignment-1", "candidate", "task-1", "root_inheritance"),
         assignment("root-2", "assignment-2", "control", "task-2"),
         assignment("root-3", "assignment-3", "candidate", "task-3"),
+        assignment("root-4", "assignment-4", "candidate", "task-4"),
       ],
       attempts: [
         attempt({ attemptId: 1, sessionId: "root-1", outcome: null, quotaWall: true, errorTag: "quota_wall", retryable: true, cost: { recordedUsd: null, listUsd: null, paidUsd: null, basis: "unknown", priceVersion: null } }),
         attempt({ attemptId: 2, sessionId: "root-1", outcome: "failure", errorTag: "provider_error", retryable: true }),
         attempt({ attemptId: 3, sessionId: "child-1", outcome: "success", continuationOf: 2, continuationIndex: 1, failedOverTo: "openai-main", variantKey: "deepseek-v4.1-classic", nativeVariant: "deepseek-max" }),
         attempt({ attemptId: 4, sessionId: "root-2", provider: "openai", door: "openai-main", modelId: "gpt-5.1", variantKey: "gpt-5.1", nativeVariant: "medium", cost: { recordedUsd: 0, listUsd: 0.01, paidUsd: 0, basis: "subscription-zero", priceVersion: "aa-2026-12-01" } }),
-        attempt({ attemptId: 5, sessionId: null, outcome: "timeout", errorTag: "transport_timeout" }),
+        attempt({ attemptId: 5, sessionId: "root-4", cost: { recordedUsd: null, listUsd: 0.04, paidUsd: null, basis: "derived-aa", priceVersion: "aa-2026-12-01" } }),
+        attempt({ attemptId: 6, sessionId: null, outcome: "timeout", errorTag: "transport_timeout" }),
       ],
     });
 
     expect(projected.totals).toEqual({
-      assignedRoots: 3,
-      attributedAttempts: 4,
+      assignedRoots: 4,
+      attributedAttempts: 5,
       unattributedAttempts: 1,
       wallSkips: 1,
-      conditionalResponseAttempts: 3,
-      successfulResponses: 2,
+      conditionalResponseAttempts: 4,
+      successfulResponses: 3,
     });
-    expect(projected.assignments).toHaveLength(3); // task-3 remains in the assigned denominator with no captured attempt.
+    expect(projected.assignments).toHaveLength(4); // task-3 remains in the assigned denominator with no captured attempt.
     const first = projected.assignments.find((entry) => entry.assignment.assignmentId === "assignment-1")!;
     expect(first.assignment).toMatchObject({ trialId: "trial-1", revision: 2, armId: "candidate", stratum });
     expect(first.arm).toMatchObject({ pool: "workhorse", tier: "medium", provider: "deepseek", door: "deepseek-direct", model: "deepseek-v4.1", nativeVariant: "deepseek-max" });
@@ -164,7 +166,8 @@ describe("D4 trial attempt fact projection", () => {
     expect(first.attempts[2]!.attempt.quota).toEqual({ beforePct: 20, afterPct: 21, deltaPct: 1, source: "snapshot-window-join" });
     expect(projected.assignments.find((entry) => entry.assignment.assignmentId === "assignment-3")!.attempts).toEqual([]);
     expect(projected.assignments.find((entry) => entry.assignment.assignmentId === "assignment-2")!.attempts[0]!.attempt.cost.basis).toBe("subscription-zero");
-    expect(projected.unattributedAttempts.map((entry) => entry.attemptId)).toEqual([5]);
+    expect(projected.assignments.find((entry) => entry.assignment.assignmentId === "assignment-4")!.attempts[0]!.attempt.cost).toEqual({ recordedUsd: null, listUsd: 0.04, paidUsd: null, basis: "derived-aa", priceVersion: "aa-2026-12-01" });
+    expect(projected.unattributedAttempts.map((entry) => entry.attemptId)).toEqual([6]);
   });
 
   test("oracle: generated assignment partitions reconcile without dropping a fact", () => {
