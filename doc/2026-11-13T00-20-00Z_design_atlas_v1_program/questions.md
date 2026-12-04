@@ -190,3 +190,28 @@ The unit of change is **one named channel**, not "Slack".
    scope retains all in `dry-run`; the recommended B compaction is a
    non-activated next slice that needs content-equivalence, backup/restore and
    collapse tests, and it deletes nothing.
+
+## Q10. Metadata ownership without refiling landed PM/VFS work (decided 2026-12-04)
+
+- **Options:** (A) leave remaining behavior only in #9095's design enumeration;
+  (B) one oversized reader-and-all-producers issue; (C) independently workable
+  Atlas registry/identity/reader/conformance/adoption slices, one small PM
+  parity tail, and explicit folds for already-implemented behavior.
+- **Recommendation / decision:** C, supported by the code/deduplication audit
+  and fresh Metadata judge. Filed #19497, #19502, #19503, #19505, #19506,
+  plus #19510 for only the unasserted PM projection/coercion parity tail.
+  #12405 / `classify::review_schema_change` already own changed-section
+  selection/no-restamp; #19503 owns published-version reading. No C07 planner
+  duplicate is filed. The first real v2 candidate must supply its adapter;
+  this decision does not publish a version or rewrite legacy metadata.
+- **Operational guard:** GitHub issue blockers and labels alone did not gate
+  queue claims. Exact queue hard edges were repaired by the external
+  orchestrator and independently read back; C02–C05 tasks are blocked with
+  worker null and broker observations, while C01/C06 are queued. The Summit
+  owner kept task15341 and did not claim follow-on work.
+- **Evidence:** [filing receipts](metadata-issue-receipts.json),
+  [queue readback](queue-dependency-repair.json) and
+  [accepted ticket scopes](metadata-implementation-issues.md). Eight writer
+  paths/four mutable adapters retain unchanged legacy bytes and still detect
+  genuine source changes. No production data, schedule or schema operation
+  is authorized by this decision.
