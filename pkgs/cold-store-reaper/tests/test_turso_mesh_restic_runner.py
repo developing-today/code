@@ -21,6 +21,8 @@ Run:  python3 -m pytest pkgs/cold-store-reaper/tests/test_turso_mesh_restic_runn
 """
 
 import importlib.util
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -45,6 +47,7 @@ class RunnerFixture(unittest.TestCase):
         self.repo = root / "repo"
         self.repo.mkdir()
         self.log = root / "restic-log.jsonl"
+        self.export_log = root / "export-log.txt"
         bin_dir = root / "bin"
         bin_dir.mkdir()
         self.restic = bin_dir / "restic"
@@ -75,6 +78,8 @@ class RunnerFixture(unittest.TestCase):
             "import os, sqlite3, sys\n"
             "from pathlib import Path\n"
             "db, dump, sqlite = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+            "with open(os.environ['FAKE_EXPORT_LOG'], 'a') as fh:\n"
+            "    fh.write(db + '\\n')\n"
             "if db == os.environ.get('FAKE_EXPORT_FAIL', ''):\n"
             "    sys.exit(3)\n"
             "if os.environ.get('FAKE_EXPORT_BIG'):\n"
@@ -94,6 +99,7 @@ class RunnerFixture(unittest.TestCase):
         self.work = root / "work"
         self.env = dict(os.environ)
         self.env["FAKE_RESTIC_LOG"] = str(self.log)
+        self.env["FAKE_EXPORT_LOG"] = str(self.export_log)
         self.env["RESTIC_PASSWORD"] = "fixture-only"
 
     def tearDown(self):
@@ -127,6 +133,49 @@ class RunnerFixture(unittest.TestCase):
         if not self.log.exists():
             return []
         return [json.loads(l) for l in self.log.read_text().splitlines() if l.strip()]
+
+    def run_plan(self, plan, extra_env=None):
+        plan_path = self.repo.parent / "due-plan.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        args = [
+            "run",
+            "--repo",
+            str(self.repo),
+            "--export-cmd",
+            "%s {db} {dump} {sqlite}" % self.exporter,
+            "--plan",
+            str(plan_path),
+            "--work",
+            str(self.work),
+            "--restic-bin",
+            str(self.restic),
+            "--compress-cmd",
+            "cat",
+            "--exported-at",
+            "2026-12-04T00:00:00Z",
+        ]
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        old = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    status = mod.main(args)
+                except SystemExit as exc:
+                    status = exc.code
+            return status, out.getvalue()
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def export_calls(self):
+        if not self.export_log.exists():
+            return []
+        return self.export_log.read_text().splitlines()
 
 
 class RunnerAcceptance(RunnerFixture):
@@ -231,6 +280,69 @@ class RunnerAcceptance(RunnerFixture):
         self.assertTrue(report["atlas"].startswith("failed:"))
         backups = [e for e in self.entries() if "backup" in e["argv"]]
         self.assertEqual(len(backups), 2)
+
+    def test_due_class_b_plan_exports_only_listed_databases_with_class_b_tags(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["general-a", "general-b"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 2,
+            "cohorts": 14,
+        }
+        status, output = self.run_plan(plan)
+        self.assertEqual(status, 0)
+        record = json.loads(output)
+        self.assertEqual(record["date"], "2026-12-04")
+        self.assertEqual(record["cohort"], 1)
+        self.assertEqual(record["databases"], ["general-a", "general-b"])
+        self.assertEqual(record["outcomes"], {"general-a": "ok", "general-b": "ok"})
+        self.assertEqual(self.export_calls(), ["general-a", "general-b"])
+        backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
+        self.assertEqual(len(backups), 2)
+        self.assertEqual(
+            {next(arg[3:] for arg in entry["argv"] if arg.startswith("db=")) for entry in backups},
+            {"general-a", "general-b"},
+        )
+        for entry in backups:
+            self.assertIn("class-b", entry["argv"])
+            self.assertIn("mesh=turso-mesh", entry["argv"])
+        forget = next(entry["argv"] for entry in self.entries() if "forget" in entry["argv"])
+        self.assertIn("class-b", forget)
+        self.assertNotIn("class-a", forget)
+
+    def test_class_b_failure_is_recorded_and_successful_sibling_continues(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["general-a", "general-b"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 2,
+            "cohorts": 14,
+        }
+        status, output = self.run_plan(plan, extra_env={"FAKE_EXPORT_FAIL": "general-b"})
+        self.assertEqual(status, 1)
+        record = json.loads(output)
+        self.assertEqual(record["outcomes"]["general-a"], "ok")
+        self.assertTrue(record["outcomes"]["general-b"].startswith("failed:"))
+        self.assertEqual(self.export_calls(), ["general-a", "general-b"])
+        backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
+        self.assertEqual(len(backups), 1)
+        self.assertIn("db=general-a", backups[0]["argv"])
+
+    def test_class_a_name_in_class_b_plan_is_rejected_before_external_commands(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["atlas", "general-a"],
+            "excluded_class_a": ["fleet-platform", "fleet-queue"],
+            "class_b_total": 1,
+            "cohorts": 14,
+        }
+        status, _ = self.run_plan(plan)
+        self.assertEqual(status, 2)
+        self.assertEqual(self.export_calls(), [])
+        self.assertEqual(self.entries(), [])
 
 
 if __name__ == "__main__":
