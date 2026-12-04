@@ -39,11 +39,11 @@ parse_operation = |operation| match operation {
 
 parse_operand : Str, Str -> Try(I64, Input.Failure)
 parse_operand = |raw, field| {
-    bytes = Str.to_utf8(raw)
-    length = List.len(bytes)
+    length = Str.count_utf8_bytes(raw)
     if length > 32 {
         Err({ code: "operand_too_long", field: Present(field) })
     } else {
+        bytes = Str.to_utf8(raw)
         start = trim_left(bytes, 0, length)
         end = trim_right(bytes, start, length)
         negative = start < end and byte_at(bytes, start) == 45
@@ -143,3 +143,5 @@ expect failure_is(Input.evaluate("power", "1e2", "x"), "invalid_operation", "")
 expect success_is(Input.evaluate("divide", "-1", "3"), "0")
 expect failure_is(Input.evaluate("add", "+1", "2"), "invalid_operand", "left")
 expect success_is(Input.evaluate("add", "\t2\r\n", "3"), "5")
+
+expect failure_is(Input.evaluate("add", "ééééééééééééééééé", "1"), "operand_too_long", "left")
