@@ -2057,6 +2057,10 @@ impl BoardGraph {
             return Ok(Vec::new());
         }
 
+        // Retain both admitted roots and rejected chains for this view only.
+        // Hidden and missing parents make their descendants unresolved without
+        // requiring another walk for every visible member of that branch.
+        let mut roots: BTreeMap<&ArtifactHash, Option<&ArtifactHash>> = BTreeMap::new();
         Ok(view
             .objects
             .iter()
@@ -2067,27 +2071,45 @@ impl BoardGraph {
                 if &post.board != board {
                     return None;
                 }
-                let Some(mut ancestor) = post.parent_post.as_ref() else {
+                if post.parent_post.is_none() {
+                    roots.insert(member, Some(member));
                     return Some((board.clone(), member.clone()));
-                };
-                // Insert requires parents to exist first. The cap still bounds
-                // traversal if an inconsistent graph ever reaches this helper.
+                }
+
+                let mut pending = Vec::new();
+                let mut cursor = member;
+                let mut current = post;
+                let mut root = None;
+                // Parents are already present when a signed reply is inserted.
+                // Keep a defensive cap even though accepted ancestry is acyclic.
                 for _ in 0..visible.len() {
-                    if !visible.contains(ancestor) {
-                        return None;
+                    if let Some(&cached) = roots.get(cursor) {
+                        root = cached;
+                        break;
                     }
-                    let BoardObject::Post(parent) = &self.get(ancestor)?.object else {
-                        return None;
+                    pending.push(cursor);
+                    let Some(parent_id) = current.parent_post.as_ref() else {
+                        root = Some(cursor);
+                        break;
+                    };
+                    if !visible.contains(parent_id) {
+                        break;
+                    }
+                    let Some(SignedBoardObject {
+                        object: BoardObject::Post(parent),
+                        ..
+                    }) = self.get(parent_id)
+                    else {
+                        break;
                     };
                     if &parent.board != board || parent.thread != post.thread {
-                        return None;
+                        break;
                     }
-                    match &parent.parent_post {
-                        Some(next) => ancestor = next,
-                        None => return Some((ancestor.clone(), member.clone())),
-                    }
+                    cursor = parent_id;
+                    current = parent;
                 }
-                None
+                roots.extend(pending.into_iter().map(|id| (id, root)));
+                root.map(|root| (root.clone(), member.clone()))
             })
             .collect())
     }
@@ -2665,6 +2687,58 @@ mod tests {
             }),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn board_navigation_containment_reuses_long_ancestry_without_revealing_hidden_nodes() {
+        let key = key(70);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&key)).unwrap();
+        let thread = graph
+            .insert(thread(&key, board.clone(), "long reply chain"))
+            .unwrap();
+        let root = graph
+            .insert(post(&key, board.clone(), thread.clone(), "root"))
+            .unwrap();
+        let mut parent = root.clone();
+        let mut replies = Vec::new();
+        for sequence in 0..32 {
+            parent = graph
+                .insert(reply_with_note(
+                    &key,
+                    board.clone(),
+                    thread.clone(),
+                    parent,
+                    None,
+                    None,
+                    &format!("reply {sequence}"),
+                ))
+                .unwrap();
+            replies.push(parent.clone());
+        }
+
+        let mut expected = vec![(board.clone(), root.clone())];
+        for member in &replies {
+            expected.push((root.clone(), member.clone()));
+        }
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph
+                .visible_containment(&board, &ViewLayers::default())
+                .unwrap(),
+            expected
+        );
+
+        let mut layers = ViewLayers::default();
+        layers.host_hidden.insert(replies[15].clone());
+        let last_visible_reply = replies.last().unwrap();
+        let view = graph.compose_view(&board, &layers).unwrap();
+        assert!(view.objects.contains(last_visible_reply));
+        expected.retain(|(_, member)| !replies[15..].contains(member));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            expected
+        );
     }
 
     #[test]
