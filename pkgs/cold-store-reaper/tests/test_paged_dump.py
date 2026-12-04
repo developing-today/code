@@ -189,6 +189,55 @@ class PagedDumpTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertNotIn(TOKEN, stdout + stderr)
 
+    def test_external_content_fts5_table_rebuilds_from_its_content_table(self):
+        source = self.root / "fts-source.db"
+        conn = sqlite3.connect(source)
+        try:
+            conn.executescript(
+                "CREATE TABLE chunks (id INTEGER PRIMARY KEY, text TEXT NOT NULL);"
+                "CREATE VIRTUAL TABLE chunks_fts USING fts5("
+                "text, content='chunks', content_rowid='id');"
+            )
+            conn.executemany(
+                "INSERT INTO chunks VALUES (?, ?)",
+                [(1, "alpha one"), (2, "beta two"), (3, "alpha three")],
+            )
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
+            conn.commit()
+        except sqlite3.OperationalError:
+            conn.close()
+            self.skipTest("this sqlite3 build has no fts5")
+        conn.close()
+
+        server = fake_pipeline.start({"fts": str(source)}, TOKEN)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        rc, stdout, stderr = self.run_main(base=server.base + "/fts")
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn("chunks_fts", stdout)
+        dump = self.out.read_text()
+        self.assertIn("CREATE VIRTUAL TABLE chunks_fts USING fts5", dump)
+        self.assertIn("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild');", dump)
+        self.assertNotIn("CREATE TABLE 'chunks_fts_data'", dump)
+
+        rebuilt = self.rebuild()
+        conn = sqlite3.connect(rebuilt)
+        try:
+            self.assertEqual(
+                conn.execute(
+                    "SELECT id, text FROM chunks ORDER BY id"
+                ).fetchall(),
+                [(1, "alpha one"), (2, "beta two"), (3, "alpha three")],
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'alpha' ORDER BY rowid"
+                ).fetchall(),
+                [(1,), (3,)],
+            )
+        finally:
+            conn.close()
+
     def test_refuses_to_overwrite_an_existing_output(self):
         self.out.write_text("keep me")
         rc, _out, stderr = self.run_main()
@@ -216,7 +265,14 @@ class SchemaRefusalTests(unittest.TestCase):
 
     def test_virtual_table_is_refused(self):
         client = self.Client(
-            [("table", "docs", "docs", "CREATE VIRTUAL TABLE docs USING fts5(body)")]
+            [
+                (
+                    "table",
+                    "docs",
+                    "docs",
+                    "CREATE VIRTUAL TABLE docs USING fts5(body, content='')",
+                )
+            ]
         )
         with self.assertRaises(paged_dump.Unsupported):
             paged_dump.read_schema(client)
@@ -245,7 +301,7 @@ class SchemaRefusalTests(unittest.TestCase):
             source = Path(tmp) / "fts.db"
             conn = sqlite3.connect(source)
             try:
-                conn.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
+                conn.execute("CREATE VIRTUAL TABLE docs USING fts5(body, content='')")
             except sqlite3.OperationalError:
                 conn.close()
                 self.skipTest("this sqlite3 build has no fts5")
