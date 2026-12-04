@@ -257,7 +257,7 @@ export async function decodeEntries(
   return entries;
 }
 
-export function summarizeOutcomes(outcomes: IngestOutcome[]): Record<string, number> {
+export function summarizeOutcomes(outcomes: readonly IngestOutcome[]): Record<string, number> {
   const summary: Record<string, number> = {
     received: outcomes.length,
     accepted: 0,
