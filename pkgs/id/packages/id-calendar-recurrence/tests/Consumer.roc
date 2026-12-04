@@ -1,3 +1,4 @@
+import cal.Agenda
 import cal.Journal
 import cal.Recurrence
 
@@ -48,4 +49,17 @@ journal = Journal.replay([journal_edit])
 expect match journal {
     Ok(state) => state.sequence == 1 and List.map(state.events, |event| event.title) == ["Renewal"]
     Err(_) => Bool.False
+}
+
+read_agenda : Journal.State -> Try(Agenda.Page, Agenda.Failure)
+read_agenda = |state| Agenda.between(state, { year: 2027, month: 1, day: 1 }, { year: 2027, month: 1, day: 2 }, 1)
+
+expect match journal {
+    Err(_) => Bool.False
+    Ok(state) => match read_agenda(state) {
+        Err(_) => Bool.False
+        Ok(page) =>
+            !page.truncated and List.map(page.entries, |entry| { id: entry.event_id, day: entry.date.day }) ==
+                [{ id: "renewal", day: 2 }]
+    }
 }
