@@ -130,6 +130,8 @@ pub struct GuestBurnKeySnapshot {
     /// Times a call of this key gave its permit to a waiter at a
     /// quantum boundary and queued to finish ([`GuestBurnPermit::yield_turn`]).
     pub yields: u64,
+    /// Epoch-deadline callbacks observed by this key's active permits.
+    pub turn_checks: u64,
     /// This key has completed an update that crossed the long-call
     /// fuel threshold and will keep using short scheduler turns.
     pub long_call: bool,
@@ -161,6 +163,7 @@ struct KeyCharge {
     waits: u64,
     settled_fuel: u64,
     yields: u64,
+    turn_checks: u64,
     /// Sticky classification from completed guest updates. A long
     /// update opts the key into turn slicing for later updates.
     call_class: CallClass,
@@ -414,6 +417,7 @@ impl GuestBurnBudget {
             fuel_allowance,
             classify_call,
             call_class,
+            turn_checks: 0,
             charged: 0,
             settled: false,
         }
@@ -528,12 +532,14 @@ impl GuestBurnBudget {
         account: &str,
         fuel_charged: u64,
         completed_call_fuel: Option<u64>,
+        turn_checks: u64,
     ) {
         let mut state = self.lock_state();
         state.in_flight = state.in_flight.saturating_sub(1);
         let charge = state.key_mut(key);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
+        charge.turn_checks = charge.turn_checks.saturating_add(turn_checks);
         if let Some(fuel) = completed_call_fuel {
             if fuel >= SHORT_GUEST_CALL_FUEL {
                 state.key_mut(key).call_class = CallClass::Long;
@@ -563,6 +569,7 @@ impl GuestBurnBudget {
                             waits: charge.waits,
                             settled_fuel: charge.settled_fuel,
                             yields: charge.yields,
+                            turn_checks: charge.turn_checks,
                             long_call: charge.call_class == CallClass::Long,
                         },
                     )
@@ -597,6 +604,7 @@ pub struct GuestBurnPermit {
     fuel_allowance: u64,
     classify_call: bool,
     call_class: CallClass,
+    turn_checks: u64,
     /// Fuel already settled at earlier turn boundaries
     /// ([`Self::yield_turn`]); the final settlement charges the rest.
     charged: u64,
@@ -623,6 +631,7 @@ impl GuestBurnPermit {
             &self.account,
             fuel_spent.saturating_sub(self.charged),
             self.classify_call.then_some(fuel_spent),
+            self.turn_checks,
         );
         self.settled = true;
     }
@@ -648,6 +657,7 @@ impl GuestBurnPermit {
         turn_fuel: u64,
         short_call_warmup_fuel: u64,
     ) -> bool {
+        self.turn_checks = self.turn_checks.saturating_add(1);
         let minimum_fuel = match self.call_class {
             CallClass::Short => short_call_warmup_fuel,
             CallClass::Unknown | CallClass::Long => turn_fuel,
@@ -670,6 +680,7 @@ impl Drop for GuestBurnPermit {
                 &self.account,
                 self.fuel_allowance.saturating_sub(self.charged),
                 self.classify_call.then_some(self.fuel_allowance),
+                self.turn_checks,
             );
         }
     }

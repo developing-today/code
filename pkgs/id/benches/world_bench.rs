@@ -1384,6 +1384,12 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
         .map(|(_, charge)| charge.waits)
         .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
     let spinner_long_keys = burn_snapshot
         .keys
         .iter()
@@ -1392,7 +1398,7 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         })
         .count();
     println!(
-        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_long_keys={}",
+        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1424,6 +1430,7 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         spinner_settled_fuel,
         spinner_yields,
         spinner_waits,
+        spinner_turn_checks,
         spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
@@ -1548,13 +1555,19 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
         .filter(|(key, _)| key.starts_with("fuel-spin-persistent-"))
         .map(|(_, charge)| charge.waits)
         .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-persistent-"))
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
     let spinner_long_keys = burn_snapshot
         .keys
         .iter()
         .filter(|(key, charge)| key.starts_with("fuel-spin-persistent-") && charge.long_call)
         .count();
     println!(
-        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_long_keys={}",
+        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1586,6 +1599,7 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
         spinner_settled_fuel,
         spinner_yields,
         spinner_waits,
+        spinner_turn_checks,
         spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
