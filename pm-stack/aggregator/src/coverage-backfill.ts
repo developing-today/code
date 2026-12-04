@@ -81,7 +81,11 @@ function censusCount(row: Record<string, unknown>, field: string, what: string):
   return value;
 }
 
-function parseReport(value: unknown, slot: CoverageSlot, anchorAt: string | null): { report: CoverageReportRow; repos: CoverageRepoRow[] } {
+function parseReport(
+  value: unknown,
+  slot: CoverageSlot,
+  anchorAt: string | null,
+): { report: CoverageReportRow; repos: CoverageRepoRow[] } {
   if (!isRecord(value)) throw new Error(`coverage ${slot} report must be an object or null`);
   const generatedAt = normalizedInstant(value.generatedAt, `coverage ${slot} generatedAt`);
   if (!Array.isArray(value.repos)) throw new Error(`coverage ${slot} report must have a repos array`);
@@ -92,7 +96,8 @@ function parseReport(value: unknown, slot: CoverageSlot, anchorAt: string | null
     const what = `coverage ${slot} repo at row ${index}`;
     if (!isRecord(candidate)) throw new Error(`invalid ${what}: expected an object`);
     const repo = candidate.repo;
-    if (typeof repo !== "string" || repo.trim() === "") throw new Error(`invalid ${what}: repo must be a non-empty string`);
+    if (typeof repo !== "string" || repo.trim() === "")
+      throw new Error(`invalid ${what}: repo must be a non-empty string`);
     if (seen.has(repo)) throw new Error(`duplicate coverage repo key ${JSON.stringify(`${slot}/${repo}`)}`);
     seen.add(repo);
     const openIssues = censusCount(candidate, "openIssues", what);
@@ -205,7 +210,8 @@ export interface CoverageBackfillPlan {
 export function planCoverageBackfill(source: CoverageSnapshot, existing: CoverageSnapshot): CoverageBackfillPlan {
   const existingReports = new Map<string, CoverageReportRow>();
   for (const row of existing.reports) {
-    if (existingReports.has(row.slot)) throw new Error(`duplicate remote coverage report slot ${JSON.stringify(row.slot)}`);
+    if (existingReports.has(row.slot))
+      throw new Error(`duplicate remote coverage report slot ${JSON.stringify(row.slot)}`);
     existingReports.set(row.slot, row);
   }
   const reportImports: CoverageReportRow[] = [];
@@ -213,7 +219,8 @@ export function planCoverageBackfill(source: CoverageSnapshot, existing: Coverag
   let alreadyPresent = 0;
   const seenSourceSlots = new Set<string>();
   for (const row of source.reports) {
-    if (seenSourceSlots.has(row.slot)) throw new Error(`duplicate source coverage report slot ${JSON.stringify(row.slot)}`);
+    if (seenSourceSlots.has(row.slot))
+      throw new Error(`duplicate source coverage report slot ${JSON.stringify(row.slot)}`);
     seenSourceSlots.add(row.slot);
     const current = existingReports.get(row.slot);
     if (!current) reportImports.push(row);

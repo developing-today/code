@@ -38,9 +38,7 @@
     "queue_task": 27336,
     "queue_status": "blocked",
     "attached": true,
-    "blocked_by": [
-      "C-META-01"
-    ],
+    "blocked_by": ["C-META-01"],
     "prerequisite_queue_task": 27335,
     "verified_at": "2026-12-04T06:21:50.518374+00:00",
     "verified_labels": [
@@ -52,9 +50,7 @@
       "status/waiting-dependency",
       "task/feature-slice"
     ],
-    "verified_blocked_by": [
-      19497
-    ],
+    "verified_blocked_by": [19497],
     "queue_dependencies_verified": true,
     "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
     "verified_parent": 9095,
@@ -88,10 +84,7 @@
     "queue_task": 27338,
     "queue_status": "blocked",
     "attached": true,
-    "blocked_by": [
-      "C-META-01",
-      "C-META-04"
-    ],
+    "blocked_by": ["C-META-01", "C-META-04"],
     "prerequisite_queue_task": 27336,
     "verified_at": "2026-12-04T06:21:49.285042+00:00",
     "verified_labels": [
@@ -103,10 +96,7 @@
       "status/waiting-dependency",
       "task/feature-slice"
     ],
-    "verified_blocked_by": [
-      19497,
-      19502
-    ],
+    "verified_blocked_by": [19497, 19502],
     "queue_dependencies_verified": true,
     "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
     "verified_parent": 9095,
@@ -153,10 +143,7 @@
     "queue_task": 27339,
     "queue_status": "blocked",
     "attached": true,
-    "blocked_by": [
-      "C-META-02",
-      "C-META-04"
-    ],
+    "blocked_by": ["C-META-02", "C-META-04"],
     "prerequisite_queue_task": 27338,
     "verified_at": "2026-12-04T06:21:50.352303+00:00",
     "verified_labels": [
@@ -168,10 +155,7 @@
       "status/waiting-dependency",
       "task/feature-slice"
     ],
-    "verified_blocked_by": [
-      19503,
-      19502
-    ],
+    "verified_blocked_by": [19503, 19502],
     "queue_dependencies_verified": true,
     "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
     "done_check_correction_note": 30,
@@ -219,10 +203,7 @@
       "no_payload_patch_available": true
     },
     "acceptance_contract_verified_at": "2026-12-04T06:30:54.679775+00:00",
-    "done_check_authority_notes": [
-      30,
-      35
-    ]
+    "done_check_authority_notes": [30, 35]
   },
   "C-META-05": {
     "issue": 19506,
@@ -233,10 +214,7 @@
     "queue_task": 27340,
     "queue_status": "blocked",
     "attached": true,
-    "blocked_by": [
-      "C-META-01",
-      "C-META-02"
-    ],
+    "blocked_by": ["C-META-01", "C-META-02"],
     "prerequisite_queue_task": 27338,
     "verified_at": "2026-12-04T06:21:52.922612+00:00",
     "verified_labels": [
@@ -248,10 +226,7 @@
       "status/waiting-dependency",
       "task/feature-slice"
     ],
-    "verified_blocked_by": [
-      19497,
-      19503
-    ],
+    "verified_blocked_by": [19497, 19503],
     "queue_dependencies_verified": true,
     "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
     "mutable_adapter_correction_note": 29,

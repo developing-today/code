@@ -38,11 +38,11 @@ Sources: [query-as-data §4.5/§8](../2026-12-02T22-57-34Z_design_atlas_query_as
 
 ## Q1. Archived query answers — forever, or forever with compaction? (G, #9099)
 
-| Option | What it does |
-| --- | --- |
-| A. Forever, uncompacted | Keep every execution of every query exactly as served. |
-| B. Forever with compaction **(recommended by §G)** | Keep every distinct answer; collapse *consecutive identical* executions (same served set and versions digest) to first + last + count. Lossless in content; nothing is deleted. |
-| C. Time window | Retire answers older than a set age. This defeats the archive's cross-time purpose. |
+| Option                                             | What it does                                                                                                                                                                    |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Forever, uncompacted                            | Keep every execution of every query exactly as served.                                                                                                                          |
+| B. Forever with compaction **(recommended by §G)** | Keep every distinct answer; collapse _consecutive identical_ executions (same served set and versions digest) to first + last + count. Lossless in content; nothing is deleted. |
+| C. Time window                                     | Retire answers older than a set age. This defeats the archive's cross-time purpose.                                                                                             |
 
 - **Recommendation:** B is the design's recommendation and a **non-activated next-slice feature**.
 - **Safe default in effect for this scope:** **retain all, uncompacted**, with the `query-archive` class in `dry-run`; nothing is compacted or retired.
@@ -50,10 +50,10 @@ Sources: [query-as-data §4.5/§8](../2026-12-02T22-57-34Z_design_atlas_query_as
 
 ## Q2. Delete Protection — any database that must stay deletable? (B, #9093)
 
-| Option | What it does |
-| --- | --- |
-| A. No exceptions **(decided)** | Protection stays on for every Turso database. |
-| B. Named exceptions | Each exception names the database and why it must be deletable without first turning protection off. |
+| Option                         | What it does                                                                                         |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| A. No exceptions **(decided)** | Protection stays on for every Turso database.                                                        |
+| B. Named exceptions            | Each exception names the database and why it must be deletable without first turning protection off. |
 
 - **Recommendation / decision:** A. Protection is on for all 42 databases (verified per DB 2026-11-17); the mesh design records no exceptions. This register **chooses no exceptions**.
 - **Safe default in effect:** A, unchanged.
@@ -61,10 +61,10 @@ Sources: [query-as-data §4.5/§8](../2026-12-02T22-57-34Z_design_atlas_query_as
 
 ## Q3. Turn ingestion schedules on (#7969 / E, #9097)
 
-| Option | What it does |
-| --- | --- |
+| Option                                                | What it does                                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | A. On — one timer family **(the recommended design)** | Laptop runs the 15-minute drain plus hourly and daily slots, each `atlas-sweep run-once` per leg. |
-| B. Off — keep manual/dry runs only **(in effect)** | Design and per-leg `run-once` requests exist; no timer is installed. |
+| B. Off — keep manual/dry runs only **(in effect)**    | Design and per-leg `run-once` requests exist; no timer is installed.                              |
 
 - **Recommendation:** A is the design's target. **This design-only task keeps it off.**
 - **Safe default in effect:** B — **off**. No schedule, timer, webhook or cron is enabled by this register. #7969 closing does **not** permit enabling now.
@@ -72,10 +72,10 @@ Sources: [query-as-data §4.5/§8](../2026-12-02T22-57-34Z_design_atlas_query_as
 
 ## Q4. Ingest OpenCode reasoning text (E, #9097; inventory §4c)
 
-| Option | What it does |
-| --- | --- |
+| Option                                                                | What it does                                                                                              |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | A. Yes, opt-in `reasoning` chunk kind **(recommended design target)** | Adds reasoning text as a separately classed, opt-in chunk kind after the plain-text OpenCode leg is live. |
-| B. No **(in effect)** | Reasoning text is never ingested. |
+| B. No **(in effect)**                                                 | Reasoning text is never ingested.                                                                         |
 
 - **Recommendation:** A is the design target, only as the opt-in kind and only after E5's plain-text leg runs.
 - **Safe default in effect:** B — **off** (no reasoning text ingestion).
@@ -85,36 +85,36 @@ Sources: [query-as-data §4.5/§8](../2026-12-02T22-57-34Z_design_atlas_query_as
 
 The unit of change is **one named channel**, not "Slack".
 
-| Per-channel option | What it does |
-| --- | --- |
-| A. Allowlist this channel | Ingest that channel's export delta since the landed cursor; bots and heartbeat posts excluded. |
-| B. Exclude / leave off **(in effect)** | Do not ingest that channel; it stays outside the allowlist. |
-| C. Whole workspace (not recommended) | Ingest every channel's delta; broad access. |
-| D. No Slack leg at all | Defer the whole leg; E7 stays only as a design/`run-once` slice. |
+| Per-channel option                     | What it does                                                                                   |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| A. Allowlist this channel              | Ingest that channel's export delta since the landed cursor; bots and heartbeat posts excluded. |
+| B. Exclude / leave off **(in effect)** | Do not ingest that channel; it stays outside the allowlist.                                    |
+| C. Whole workspace (not recommended)   | Ingest every channel's delta; broad access.                                                    |
+| D. No Slack leg at all                 | Defer the whole leg; E7 stays only as a design/`run-once` slice.                               |
 
 - **Recommendation:** A only for a short, explicitly configured list of channels, each with a stated lookback and exclusions; otherwise B/D.
 - **Safe default in effect:** B/D — **off**; **no channels are supplied, so the allowlist is empty and no channel is ingested**.
 - **Unlock path (E, #9097):** a future **configured named allowlist** (channel IDs + lookback + exclusions) in config, then E7 (#18765) runs for exactly those channels. This is never a whole-workspace grant.
 
-## Q6. Gmail and Drive (E, #9097; inventory §6) — *batch left this without a recommendation*
+## Q6. Gmail and Drive (E, #9097; inventory §6) — _batch left this without a recommendation_
 
-| Option | What it does |
-| --- | --- |
-| A. Remain off **(in effect)** | No leg until a bounded mailbox/Drive scope is actually specified. |
+| Option                                    | What it does                                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------- |
+| A. Remain off **(in effect)**             | No leg until a bounded mailbox/Drive scope is actually specified.                        |
 | B. Bounded leg after a scope is specified | Ingest only a named account/label/folder, lookback and exclusions, as its own leg issue. |
-| C. Broad mailbox/Drive access | Not recommended; excessive and privacy-loaded. |
+| C. Broad mailbox/Drive access             | Not recommended; excessive and privacy-loaded.                                           |
 
 - **Recommendation:** A in effect; B only after an explicit, bounded scope exists.
 - **Safe default in effect:** A — **off**; **no mailbox/Drive leg is scoped in this task**.
 - **Unlock path (E, #9097):** a future leg needs a written bound (account, label/folder, lookback, exclusions) and its own leg issue with acceptance tests. No broad access, and no invented human-approval gate.
 
-## Q7. Backfills past the #6019 bound, including first passes (E, #9097) — *batch left this without a recommendation*
+## Q7. Backfills past the #6019 bound, including first passes (E, #9097) — _batch left this without a recommendation_
 
-| Option | What it does |
-| --- | --- |
-| A. Remain off **(in effect)** | Each backfill/first pass needs its own bound before it runs. |
-| B. Bounded per-leg first pass | Allows a first pass only within a recorded per-leg bound (source, range, item cap). |
-| C. Broad pre-approval beyond the bound | Not recommended; unbounded cost and data reach. |
+| Option                                 | What it does                                                                        |
+| -------------------------------------- | ----------------------------------------------------------------------------------- |
+| A. Remain off **(in effect)**          | Each backfill/first pass needs its own bound before it runs.                        |
+| B. Bounded per-leg first pass          | Allows a first pass only within a recorded per-leg bound (source, range, item cap). |
+| C. Broad pre-approval beyond the bound | Not recommended; unbounded cost and data reach.                                     |
 
 - **Recommendation:** A in effect; B only as a separately recorded per-leg bound.
 - **Safe default in effect:** A — **off**; **no large backfill is scoped in this task** and the #6019 bounds are unchanged.
@@ -122,11 +122,11 @@ The unit of change is **one named channel**, not "Slack".
 
 ## Q8. Widen the ID leg beyond Drew's own identities (E, #9097)
 
-| Option | What it does |
-| --- | --- |
-| A. Keep the current narrow gate **(in effect)** | Ingest only Drew's own identities; no widening. |
-| B. Widen after per-reader visibility is proven | Uses the #13583 visibility model, then the same narrow, tested scope. |
-| C. Widen now | Not recommended; bypasses the unresolved visibility model. |
+| Option                                          | What it does                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------------- |
+| A. Keep the current narrow gate **(in effect)** | Ingest only Drew's own identities; no widening.                       |
+| B. Widen after per-reader visibility is proven  | Uses the #13583 visibility model, then the same narrow, tested scope. |
+| C. Widen now                                    | Not recommended; bypasses the unresolved visibility model.            |
 
 - **Recommendation:** A.
 - **Safe default in effect:** A — narrow gate, unchanged.
@@ -134,11 +134,11 @@ The unit of change is **one named channel**, not "Slack".
 
 ## Q9. Which second embedder, if two pass the oracle? (A, #9092)
 
-| Option | What it does |
-| --- | --- |
+| Option                                                                 | What it does                                                                  |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | A. Cheaper self-hostable passing candidate **(recommended / default)** | If ≥2 candidates pass the benchmark oracle, pick the cheaper self-hosted one. |
-| B. Highest-scoring candidate regardless of cost | Not recommended absent evidence it is needed. |
-| C. No second embedder yet | Keep Snowflake Arctic alone until the oracle runs. |
+| B. Highest-scoring candidate regardless of cost                        | Not recommended absent evidence it is needed.                                 |
+| C. No second embedder yet                                              | Keep Snowflake Arctic alone until the oracle runs.                            |
 
 - **Recommendation:** A, per the §A design. This is a **routine §A choice made on benchmark evidence**, recorded by dated amendment; it is not an owner question.
 - **Safe default in effect:** A — cheaper self-hostable passing candidate; the question activates only when the benchmark shows two passing.

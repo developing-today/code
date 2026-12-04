@@ -102,9 +102,7 @@ export function parseViewsBackfillFile(value: unknown): SavedViewRow[] {
     }
     const normalized = normalizedViewName(row.name);
     if (names.has(normalized)) {
-      throw new Error(
-        `duplicate view name ${JSON.stringify(row.name)} for owner ${JSON.stringify(row.owner)}`,
-      );
+      throw new Error(`duplicate view name ${JSON.stringify(row.name)} for owner ${JSON.stringify(row.owner)}`);
     }
     names.add(normalized);
     if (row.isDefault) {

@@ -9,10 +9,7 @@ import { generateReportFromStoredRecords } from "../src/report-composer.ts";
 import { loadFeed } from "../src/feed.ts";
 import { loadConfig } from "../src/config.ts";
 import { liveSource } from "../src/sources/live.ts";
-import {
-  dailyReportPeriod,
-  weeklyReportPeriod,
-} from "../src/report-periods.ts";
+import { dailyReportPeriod, weeklyReportPeriod } from "../src/report-periods.ts";
 import { SPACES, type ProjectSpace } from "../src/project-spaces-timeline.ts";
 import type { TimelineIndex, TimelineIndexEntry } from "../src/project-spaces-timeline.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
@@ -148,7 +145,13 @@ beforeAll(async () => {
         projectItem(9503, "fleet-ops", "In Progress", "Unrelated fleet work"),
         projectItem(9504, "pm-dashboard", "In Review", "Report review"),
         projectItem(9505, "pm-dashboard", "In progress", "Noncanonical status"),
-        projectItem(9506, "pm-dashboard", "In Progress", "Another project", "https://github.com/orgs/developing-today/projects/6"),
+        projectItem(
+          9506,
+          "pm-dashboard",
+          "In Progress",
+          "Another project",
+          "https://github.com/orgs/developing-today/projects/6",
+        ),
       ],
     }),
   );

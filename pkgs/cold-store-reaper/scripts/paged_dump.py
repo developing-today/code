@@ -124,7 +124,9 @@ class LibsqlHttp:
             raise IncompletePageError(
                 "pipeline page response kept truncating"
             ) from None
-        raise ExportError(f"pipeline request kept failing ({last or 'deadline reached'})")
+        raise ExportError(
+            f"pipeline request kept failing ({last or 'deadline reached'})"
+        )
 
     def _post(self, body):
         request = urllib.request.Request(
@@ -258,8 +260,10 @@ def table_rows(client, name):
     if by_rowid:
         try:
             _c, rows = fetch_page(
-                lambda limit: f"SELECT _rowid_, {quoted} FROM {table} "
-                f"ORDER BY _rowid_ LIMIT {limit}"
+                lambda limit: (
+                    f"SELECT _rowid_, {quoted} FROM {table} "
+                    f"ORDER BY _rowid_ LIMIT {limit}"
+                )
             )
         except IncompletePageError:
             raise
@@ -274,8 +278,10 @@ def table_rows(client, name):
                 return
             last_rowid = rows[-1][0]
             _c, rows = fetch_page(
-                lambda limit: f"SELECT _rowid_, {quoted} FROM {table} "
-                f"WHERE _rowid_ > ? ORDER BY _rowid_ LIMIT {limit}",
+                lambda limit: (
+                    f"SELECT _rowid_, {quoted} FROM {table} "
+                    f"WHERE _rowid_ > ? ORDER BY _rowid_ LIMIT {limit}"
+                ),
                 (last_rowid,),
             )
         raise ExportError(f"table {name!r} exceeded {MAX_PAGES} pages")

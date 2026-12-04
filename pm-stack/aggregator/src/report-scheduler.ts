@@ -73,7 +73,10 @@ export function reportSourceCursor(sourceRecordIds: readonly string[]): string {
 }
 
 function overlaps(left: ReportRecord["period"], right: ReportRecord["period"]): boolean {
-  return Date.parse(left.periodStart) < Date.parse(right.periodEnd) && Date.parse(left.periodEnd) > Date.parse(right.periodStart);
+  return (
+    Date.parse(left.periodStart) < Date.parse(right.periodEnd) &&
+    Date.parse(left.periodEnd) > Date.parse(right.periodStart)
+  );
 }
 
 /** Latest version per (period, template) among records visible at
@@ -97,7 +100,9 @@ function sourceFingerprint(records: readonly ReportRecord[], period: DailyReport
   return [...latest.values()]
     .filter(
       (record) =>
-        record.period.kind === "daily" && record.templateVersion !== REPORT_TEMPLATE_VERSION && overlaps(record.period, period),
+        record.period.kind === "daily" &&
+        record.templateVersion !== REPORT_TEMPLATE_VERSION &&
+        overlaps(record.period, period),
     )
     .map((record) => record.id)
     .sort();

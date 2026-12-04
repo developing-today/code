@@ -39,32 +39,32 @@ because even spacing / the calendar is the point). Keep is
 a disposition, not a change: no job here is altered by
 this record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `feed-pulse-00` | (not recorded) | `daily@00:00:00` | enabled | keep | Hourly slice 00 of the feed-pulse family: fires daily at 00:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-01` | (not recorded) | `daily@01:00:00` | enabled | keep | Hourly slice 01 of the feed-pulse family: fires daily at 01:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-02` | (not recorded) | `daily@02:00:00` | enabled | keep | Hourly slice 02 of the feed-pulse family: fires daily at 02:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-03` | (not recorded) | `daily@03:00:00` | enabled | keep | Hourly slice 03 of the feed-pulse family: fires daily at 03:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-04` | (not recorded) | `daily@04:00:00` | enabled | keep | Hourly slice 04 of the feed-pulse family: fires daily at 04:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-05` | (not recorded) | `daily@05:00:00` | enabled | keep | Hourly slice 05 of the feed-pulse family: fires daily at 05:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-06` | (not recorded) | `daily@06:00:00` | enabled | keep | Hourly slice 06 of the feed-pulse family: fires daily at 06:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-07` | (not recorded) | `daily@07:00:00` | enabled | keep | Hourly slice 07 of the feed-pulse family: fires daily at 07:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-08` | (not recorded) | `daily@08:00:00` | enabled | keep | Hourly slice 08 of the feed-pulse family: fires daily at 08:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-09` | (not recorded) | `daily@09:00:00` | enabled | keep | Hourly slice 09 of the feed-pulse family: fires daily at 09:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-10` | (not recorded) | `daily@10:00:00` | enabled | keep | Hourly slice 10 of the feed-pulse family: fires daily at 10:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-11` | (not recorded) | `daily@11:00:00` | enabled | keep | Hourly slice 11 of the feed-pulse family: fires daily at 11:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-12` | (not recorded) | `daily@12:00:00` | enabled | keep | Hourly slice 12 of the feed-pulse family: fires daily at 12:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-13` | (not recorded) | `daily@13:00:00` | enabled | keep | Hourly slice 13 of the feed-pulse family: fires daily at 13:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-14` | (not recorded) | `daily@14:00:00` | enabled | keep | Hourly slice 14 of the feed-pulse family: fires daily at 14:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-15` | (not recorded) | `daily@15:00:00` | enabled | keep | Hourly slice 15 of the feed-pulse family: fires daily at 15:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-16` | (not recorded) | `daily@16:00:00` | enabled | keep | Hourly slice 16 of the feed-pulse family: fires daily at 16:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-17` | (not recorded) | `daily@17:00:00` | enabled | keep | Hourly slice 17 of the feed-pulse family: fires daily at 17:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-18` | (not recorded) | `daily@18:00:00` | enabled | keep | Hourly slice 18 of the feed-pulse family: fires daily at 18:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-19` | (not recorded) | `daily@19:00:00` | enabled | keep | Hourly slice 19 of the feed-pulse family: fires daily at 19:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-20` | (not recorded) | `daily@20:00:00` | enabled | keep | Hourly slice 20 of the feed-pulse family: fires daily at 20:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-21` | (not recorded) | `daily@21:00:00` | enabled | keep | Hourly slice 21 of the feed-pulse family: fires daily at 21:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-22` | (not recorded) | `daily@22:00:00` | enabled | keep | Hourly slice 22 of the feed-pulse family: fires daily at 22:00 on the clock — time-based by nature, not event noticing (D8 keep). |
-| `feed-pulse-23` | (not recorded) | `daily@23:00:00` | enabled | keep | Hourly slice 23 of the feed-pulse family: fires daily at 23:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| id              | title (as recorded) | cadence          | state   | disposition | reason                                                                                                                            |
+| --------------- | ------------------- | ---------------- | ------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `feed-pulse-00` | (not recorded)      | `daily@00:00:00` | enabled | keep        | Hourly slice 00 of the feed-pulse family: fires daily at 00:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-01` | (not recorded)      | `daily@01:00:00` | enabled | keep        | Hourly slice 01 of the feed-pulse family: fires daily at 01:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-02` | (not recorded)      | `daily@02:00:00` | enabled | keep        | Hourly slice 02 of the feed-pulse family: fires daily at 02:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-03` | (not recorded)      | `daily@03:00:00` | enabled | keep        | Hourly slice 03 of the feed-pulse family: fires daily at 03:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-04` | (not recorded)      | `daily@04:00:00` | enabled | keep        | Hourly slice 04 of the feed-pulse family: fires daily at 04:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-05` | (not recorded)      | `daily@05:00:00` | enabled | keep        | Hourly slice 05 of the feed-pulse family: fires daily at 05:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-06` | (not recorded)      | `daily@06:00:00` | enabled | keep        | Hourly slice 06 of the feed-pulse family: fires daily at 06:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-07` | (not recorded)      | `daily@07:00:00` | enabled | keep        | Hourly slice 07 of the feed-pulse family: fires daily at 07:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-08` | (not recorded)      | `daily@08:00:00` | enabled | keep        | Hourly slice 08 of the feed-pulse family: fires daily at 08:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-09` | (not recorded)      | `daily@09:00:00` | enabled | keep        | Hourly slice 09 of the feed-pulse family: fires daily at 09:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-10` | (not recorded)      | `daily@10:00:00` | enabled | keep        | Hourly slice 10 of the feed-pulse family: fires daily at 10:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-11` | (not recorded)      | `daily@11:00:00` | enabled | keep        | Hourly slice 11 of the feed-pulse family: fires daily at 11:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-12` | (not recorded)      | `daily@12:00:00` | enabled | keep        | Hourly slice 12 of the feed-pulse family: fires daily at 12:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-13` | (not recorded)      | `daily@13:00:00` | enabled | keep        | Hourly slice 13 of the feed-pulse family: fires daily at 13:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-14` | (not recorded)      | `daily@14:00:00` | enabled | keep        | Hourly slice 14 of the feed-pulse family: fires daily at 14:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-15` | (not recorded)      | `daily@15:00:00` | enabled | keep        | Hourly slice 15 of the feed-pulse family: fires daily at 15:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-16` | (not recorded)      | `daily@16:00:00` | enabled | keep        | Hourly slice 16 of the feed-pulse family: fires daily at 16:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-17` | (not recorded)      | `daily@17:00:00` | enabled | keep        | Hourly slice 17 of the feed-pulse family: fires daily at 17:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-18` | (not recorded)      | `daily@18:00:00` | enabled | keep        | Hourly slice 18 of the feed-pulse family: fires daily at 18:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-19` | (not recorded)      | `daily@19:00:00` | enabled | keep        | Hourly slice 19 of the feed-pulse family: fires daily at 19:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-20` | (not recorded)      | `daily@20:00:00` | enabled | keep        | Hourly slice 20 of the feed-pulse family: fires daily at 20:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-21` | (not recorded)      | `daily@21:00:00` | enabled | keep        | Hourly slice 21 of the feed-pulse family: fires daily at 21:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-22` | (not recorded)      | `daily@22:00:00` | enabled | keep        | Hourly slice 22 of the feed-pulse family: fires daily at 22:00 on the clock — time-based by nature, not event noticing (D8 keep). |
+| `feed-pulse-23` | (not recorded)      | `daily@23:00:00` | enabled | keep        | Hourly slice 23 of the feed-pulse family: fires daily at 23:00 on the clock — time-based by nature, not event noticing (D8 keep). |
 
 ## Basis and limits
 
