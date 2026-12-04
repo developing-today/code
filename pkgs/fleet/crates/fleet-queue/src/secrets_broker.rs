@@ -382,7 +382,15 @@ fn bws_run(args: &[&str], token: &str) -> Result<String, String> {
         token: token.to_string(),
         timeout: BWS_CHILD_TIMEOUT,
     };
-    fleet_secrets::CommandRunner::run(&runner, "bws", args)
+    bws_run_with(&runner, args)
+}
+
+fn bws_run_with(
+    runner: &dyn fleet_secrets::CommandRunner,
+    args: &[&str],
+) -> Result<String, String> {
+    runner
+        .run("bws", args)
         .map_err(|e| format!("bws {} failed: {e}", args.join(" ")))
 }
 
@@ -1242,27 +1250,68 @@ fn apply_list_refresh(state: &Arc<State>, list: &Value, now: u64) -> Result<usiz
     Ok(install_list_refresh(state, &items, now))
 }
 
-/// One name, straight from Bitwarden: resolve the key to its id via
-/// the list, then get the value — the read-through path for a single
-/// cache miss (#6275). Ok(None) is a definite "not in the vault"; Err
-/// is a source failure (its detail carries the exit status only, per
-/// BwsRunner's discipline).
-fn fetch_one(name: &str) -> Result<Option<String>, String> {
-    let token = bws_token().ok_or("no Bitwarden access token available")?;
-    let list_raw = bws_run(&["secret", "list", "-o", "json"], &token)?;
+fn configured_bws_project_id() -> Option<String> {
+    let config = fleet_config::Config::load().unwrap_or_default();
+    let clean = |value: Option<String>| {
+        value
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    clean(std::env::var("FLEET_BWS_PROJECT_ID").ok())
+        .or_else(|| clean(config.secrets.bws_project_id))
+}
+
+fn resolve_id_from_bws_list(
+    runner: &dyn fleet_secrets::CommandRunner,
+    args: &[&str],
+    name: &str,
+) -> Result<Option<String>, String> {
+    let list_raw = bws_run_with(runner, args)?;
     let list: Value =
         serde_json::from_str(&list_raw).map_err(|e| format!("bws list not json: {e}"))?;
-    let id = resolve_list_id(&list, name)?;
+    resolve_list_id(&list, name)
+}
+
+/// Resolve the key to its id, then fetch its value for a single cache
+/// miss (#6275). The configured write project is the first probe: new
+/// secrets minted through Fleet land there, and `bws secret list
+/// <project-id>` avoids downloading every vault secret. If the name is
+/// not in that project, retain the existing cross-project behavior by
+/// checking the full list before declaring it absent. A failed targeted
+/// probe is a source failure, never evidence of absence.
+fn fetch_one_with_runner(
+    name: &str,
+    project_id: Option<&str>,
+    runner: &dyn fleet_secrets::CommandRunner,
+) -> Result<Option<String>, String> {
+    let id = if let Some(project_id) = project_id {
+        let project_args = ["secret", "list", project_id, "-o", "json"];
+        match resolve_id_from_bws_list(runner, &project_args, name)? {
+            Some(id) => Some(id),
+            None => resolve_id_from_bws_list(runner, &["secret", "list", "-o", "json"], name)?,
+        }
+    } else {
+        resolve_id_from_bws_list(runner, &["secret", "list", "-o", "json"], name)?
+    };
     let Some(id) = id else {
         return Ok(None);
     };
-    let got_raw = bws_run(&["secret", "get", &id, "-o", "json"], &token)?;
+    let got_raw = bws_run_with(runner, &["secret", "get", &id, "-o", "json"])?;
     let got: Value =
         serde_json::from_str(&got_raw).map_err(|e| format!("bws get not json: {e}"))?;
     match got.get("value").and_then(|v| v.as_str()) {
         Some(v) => Ok(Some(v.to_string())),
         None => Err("bws get response has no string value".to_string()),
     }
+}
+
+fn fetch_one(name: &str) -> Result<Option<String>, String> {
+    let token = bws_token().ok_or("no Bitwarden access token available")?;
+    let runner = BwsRunner {
+        token,
+        timeout: BWS_CHILD_TIMEOUT,
+    };
+    fetch_one_with_runner(name, configured_bws_project_id().as_deref(), &runner)
 }
 
 /// Read-through on a cache miss (#6275; Drew 2026-11-05: "broker
@@ -1605,6 +1654,26 @@ fn handle_request_with_body(
     provided_token: Option<&str>,
     body: &[u8],
 ) -> (u16, Value) {
+    handle_request_with_body_and_readthrough(
+        state,
+        token,
+        method,
+        url,
+        provided_token,
+        body,
+        &fetch_through,
+    )
+}
+
+fn handle_request_with_body_and_readthrough(
+    state: &Arc<State>,
+    token: &str,
+    method: &str,
+    url: &str,
+    provided_token: Option<&str>,
+    body: &[u8],
+    readthrough: &dyn Fn(&Arc<State>, &str) -> Result<Option<String>, String>,
+) -> (u16, Value) {
     let path = url.split('?').next().unwrap_or("").to_string();
     if method == "GET" && path == "/health" {
         let now = now_unix();
@@ -1752,7 +1821,7 @@ fn handle_request_with_body(
                     // the last refresh resolves now, not at the next
                     // TTL tick. A source failure is a loud 502, never
                     // a silent 404-as-if-absent.
-                    match fetch_through(state, &name) {
+                    match readthrough(state, &name) {
                         Ok(Some(v)) => (
                             200,
                             json!({
@@ -2195,15 +2264,54 @@ mod tests {
         CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, PersistedCache, PutWriter, State,
         WATERMARK_SKEW_S, apply_delta_refresh, apply_list_refresh, begin_refresh_progress,
         cache_snapshot, do_refresh_from_list, end_refresh_progress, entry_revision_unix,
-        fetch_through_with, handle_request, handle_request_with_body, hmac_sha256,
-        install_list_refresh, keyed_set_hash, load_watermark, note_refresh_fetch, now_unix,
-        parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
-        parse_ttl_s, persist_watermark, pre_body_refusal, refresh_with_upstream, resolve_list_id,
-        restore_cache_snapshot, secrets_list_prefix, secrets_list_project, url_decode,
-        write_cache_snapshot_file,
+        fetch_one_with_runner, fetch_through_with, handle_request, handle_request_with_body,
+        handle_request_with_body_and_readthrough, hmac_sha256, install_list_refresh,
+        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
+        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
+        pre_body_refusal, refresh_with_upstream, resolve_list_id, restore_cache_snapshot,
+        secrets_list_prefix, secrets_list_project, url_decode, write_cache_snapshot_file,
     };
     use serde_json::{Value, json};
+    use std::sync::Mutex as StdMutex;
     use std::time::Duration;
+
+    struct TargetedLookupRunner {
+        calls: StdMutex<Vec<Vec<String>>>,
+        project_listing: Result<String, String>,
+        full_listing: Result<String, String>,
+        get: Result<String, String>,
+    }
+
+    impl fleet_secrets::CommandRunner for TargetedLookupRunner {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+            assert_eq!(program, "bws");
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|arg| (*arg).to_string()).collect());
+            match args {
+                ["secret", "list", project, "-o", "json"] if project == "project-fixture" => {
+                    self.project_listing.clone()
+                }
+                ["secret", "list", "-o", "json"] => self.full_listing.clone(),
+                ["secret", "get", "id-fixture", "-o", "json"] => self.get.clone(),
+                _ => Err("unexpected fake bws command".to_string()),
+            }
+        }
+    }
+
+    fn targeted_lookup_runner(
+        project_listing: Result<String, String>,
+        full_listing: Result<String, String>,
+        get: Result<String, String>,
+    ) -> TargetedLookupRunner {
+        TargetedLookupRunner {
+            calls: StdMutex::new(Vec::new()),
+            project_listing,
+            full_listing,
+            get,
+        }
+    }
 
     #[test]
     fn pre_body_refusal_decides_from_headers_alone() {
@@ -3581,6 +3689,100 @@ mod tests {
         assert_eq!(
             body["refresh_error"],
             "bws secret list -o json failed: spawn failed: entity not found"
+        );
+    }
+
+    #[test]
+    fn targeted_project_readthrough_survives_full_list_timeout_and_reports_its_source() {
+        // Oracle: when the named secret is in the configured project,
+        // a project-scoped list plus `secret get` succeeds even though
+        // the full-vault list would time out; the HTTP result retains
+        // its read-through source and the fixture value stays test-only.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = Some(1);
+        let runner = targeted_lookup_runner(
+            Ok(json!([{"id":"id-fixture","key":"new.name"}]).to_string()),
+            Err("timed out after 60s".to_string()),
+            Ok(json!({"value":"fixture-value-not-a-secret"}).to_string()),
+        );
+        let fetch = |name: &str| fetch_one_with_runner(name, Some("project-fixture"), &runner);
+        let readthrough =
+            |state: &std::sync::Arc<State>, name: &str| fetch_through_with(state, name, &fetch);
+
+        let (status, body) = handle_request_with_body_and_readthrough(
+            &state,
+            "tok",
+            "GET",
+            "/secret/new.name",
+            Some("tok"),
+            &[],
+            &readthrough,
+        );
+
+        assert_eq!(status, 200);
+        assert_eq!(body["value"], "fixture-value-not-a-secret");
+        assert_eq!(body["source"], "bitwarden-read-through");
+        assert_eq!(
+            *runner.calls.lock().unwrap(),
+            vec![
+                vec!["secret", "list", "project-fixture", "-o", "json"],
+                vec!["secret", "get", "id-fixture", "-o", "json"],
+            ]
+        );
+    }
+
+    #[test]
+    fn targeted_lookup_absence_checks_the_global_list_before_returning_not_found() {
+        // Oracle: absence from the configured write project alone is
+        // not treated as global absence; the existing cross-project
+        // check still determines the broker's 404 path.
+        let runner = targeted_lookup_runner(
+            Ok("[]".to_string()),
+            Ok("[]".to_string()),
+            Ok("{}".to_string()),
+        );
+        assert_eq!(
+            fetch_one_with_runner("absent.name", Some("project-fixture"), &runner),
+            Ok(None)
+        );
+        assert_eq!(
+            *runner.calls.lock().unwrap(),
+            vec![
+                vec!["secret", "list", "project-fixture", "-o", "json"],
+                vec!["secret", "list", "-o", "json"],
+            ]
+        );
+    }
+
+    #[test]
+    fn targeted_lookup_failure_remains_a_source_error() {
+        // Oracle: an unavailable project-scoped lookup cannot become a
+        // false 404, and it does not silently retry through the slow
+        // full-vault listing path.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = Some(1);
+        let runner = targeted_lookup_runner(
+            Err("timed out after 60s".to_string()),
+            Ok("[]".to_string()),
+            Ok("{}".to_string()),
+        );
+        let fetch = |name: &str| fetch_one_with_runner(name, Some("project-fixture"), &runner);
+        let readthrough =
+            |state: &std::sync::Arc<State>, name: &str| fetch_through_with(state, name, &fetch);
+        let (status, body) = handle_request_with_body_and_readthrough(
+            &state,
+            "tok",
+            "GET",
+            "/secret/new.name",
+            Some("tok"),
+            &[],
+            &readthrough,
+        );
+        assert_eq!(status, 502);
+        assert_eq!(body["error"], "bitwarden read-through failed");
+        assert_eq!(
+            *runner.calls.lock().unwrap(),
+            vec![vec!["secret", "list", "project-fixture", "-o", "json"]]
         );
     }
 
