@@ -1,1 +1,1 @@
-package [Pig] {}
+package [Pig, PigText] {}
