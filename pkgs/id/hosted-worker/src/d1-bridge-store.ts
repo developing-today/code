@@ -614,12 +614,14 @@ export class D1BridgeStore {
     if (!sameBytes(encodeWireBatch(rawEvents), wireBatch)) {
       throw new Error("Bridge events do not match the receipted batch");
     }
-    const entries: (SignedEvent | { malformed: string })[] = [];
+    const entries: SignedEvent[] = [];
     for (const bytes of rawEvents) {
       try {
         entries.push(await decodeEvent(bytes));
       } catch (error) {
-        entries.push({ malformed: error instanceof Error ? error.message : String(error) });
+        throw new Error(
+          `the entire Bridge batch is refused before mutation: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
     return this.ingestBatch(entries, nowMs);
