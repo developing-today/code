@@ -248,8 +248,12 @@ stdio_update = |model, raw_line| {
             st = Line.arg(cmd, 1) ?? ""
             if key == "" or st == "" {
                 { ..model, stdio_reply: "ERR: usage move <key> <status>" }
+            } else if !List.any(model.stdio_issues, |i| i.key == key) {
+                { ..model, stdio_reply: "ERR: issue_not_found" }
+            } else if status_rank(st) == 255 {
+                { ..model, stdio_reply: "ERR: unknown_status" }
             } else {
-                updated = upsert_str_issue(model.stdio_issues, key, st)
+                updated = List.map(model.stdio_issues, |i| if i.key == key { { ..i, status: st } } else { i })
                 { ..model, stdio_issues: updated, audit_count: model.audit_count + 1, stdio_reply: "MOVED ${key} status=${st}" }
             }
         }
@@ -592,4 +596,22 @@ expect {
     m1 = update(init(1), 1, "{\"kind\":\"Create\",\"id\":1}")
     restored = restore(snapshot(m1))
     List.len(restored.issues) == 1 and restore("bad").audit_count == 0
+}
+
+expect {
+    seeded = stdio_update(stdio_init(0), "create ISS-1")
+    missing = stdio_update(seeded, "move ISS-2 review")
+    wrong_column = stdio_update(seeded, "move ISS-1 imaginary")
+    moved = stdio_update(wrong_column, "move ISS-1 review")
+    board = stdio_update(moved, "board")
+    stdio_view(missing) == "ERR: issue_not_found"
+    and missing.stdio_issues == seeded.stdio_issues
+    and missing.audit_count == seeded.audit_count
+    and stdio_view(wrong_column) == "ERR: unknown_status"
+    and wrong_column.stdio_issues == seeded.stdio_issues
+    and wrong_column.audit_count == seeded.audit_count
+    and stdio_view(moved) == "MOVED ISS-1 status=review"
+    and moved.stdio_issues == [{ key: "ISS-1", status: "review" }]
+    and moved.audit_count == seeded.audit_count + 1
+    and stdio_view(board) == "BOARD issues=1 edges=0"
 }
