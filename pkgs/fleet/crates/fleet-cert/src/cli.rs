@@ -610,6 +610,8 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
             ))
         }
         "restore" => {
+            use age::secrecy::ExposeSecret;
+
             let p = parse_args(
                 rest,
                 &["algorithm", "in", "identity-file", "out"],
