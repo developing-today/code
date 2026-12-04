@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-04T17-07-47Z_verification_sso-frontier-9086-after-h-roster-linkage/` — #19717 slice of #9086: live frontier re-verification after the 2026-12-04T03:15:54Z verdict — the H-roster native linkage is now complete (roster read 0 in the 2026-12-03 record; H1–H7 all native sub-issues today, #19658's linkage record on main), and H6 #14264's 2026-12-04T10:23:13Z recheck confirms it stays gated on H3 (live OAuth stop) + H4 (signer not wired) while #1182's retirement became decision-unblocked (follow-up #19525 / task 27357). Roster 8 children with this slice. Author: Archer lane 1037-J.
+
 - `2026-12-04T17-00-52Z_verification_cloudflare-first-frontier-14866-after-19409/` — #19716 slice of #14866: live frontier re-verification after the #19409 record — tracker unchanged, five children moved on their own records: CF-9 #14949's 2026-12-04 recheck (timer fired 05:04:11 CST, deferred a second time on the active-session guard; health still on version 7d3dcebe, edition absent; next timer 2026-12-05 05:04:03 CST) and #16850's recheck (in-window activation deferred by the same guard; task 26555 parked), plus #14946/#14951/#14950 roster movement. Roster 18 children with this slice (4 closed / 14 open). Author: Archer lane 1037-J.
 
 - `2026-12-04T15-53-21Z_verification_sso-h-roster-9086-linkage/` — #19658 slice of #9086: H1–H7 are now all native sub-issues of #9086 (H1–H4 linked by 0822-O, H5 #14263 / H6 #14264 / H7 #14265 linked by 0922-J after read-back showed only four linked); roster states H1/H2/H5/H7 closed, H3/H4/H6 open. Author: Archer lane 0922-J (takeover of 0822-O).
