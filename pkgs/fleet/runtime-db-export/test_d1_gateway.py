@@ -118,7 +118,9 @@ class RuntimeExportD1GatewayTests(unittest.TestCase):
         self.assertEqual(len(staging), 1)
         self.assertEqual(staging[0][0].count("), ("), 149)
         self.assertIn("INSERT INTO agent_mirror_history_scheduler_jobs", staging[0][0])
-        self.assertEqual(len(staging[0][1]), 150 * 2)
+        # 150 rows x (conflict key + payload_hash), plus the trailing
+        # valid_to placeholder in the archive SELECT.
+        self.assertEqual(len(staging[0][1]), 150 * 2 + 1)
         self.assertFalse(any("TEMP" in sql.upper() for sql, _args in recorder.statements))
         self.assertLess(len(recorder.statements), 20)
 
