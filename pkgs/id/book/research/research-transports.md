@@ -134,12 +134,12 @@ Two facts about the carriers matter as well. iroh starts every connection throug
 
 **Observed S1 loopback results (2026-12-03, `ci-runner`, release build, 4 CPU threads):**
 
-| Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
-| --- | ---: | ---: | ---: |
-| iroh / direct (`standard-default`) | 1,654 µs | 1,137 µs | 639 µs |
-| iroh / local relay (`standard-relay-local`) | 1,839 µs | 1,312 µs | 785 µs |
-| WebSocket / loopback (`standard-default`) | 362 µs | 1,008 µs | 521 µs |
-| SSH exec / loopback (`standard-default`) | 723 µs | 1,056 µs | 642 µs |
+| Carrier/configuration                       | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
+| ------------------------------------------- | -------------------: | -----------------------------------: | -----------------: |
+| iroh / direct (`standard-default`)          |             1,654 µs |                             1,137 µs |             639 µs |
+| iroh / local relay (`standard-relay-local`) |             1,839 µs |                             1,312 µs |             785 µs |
+| WebSocket / loopback (`standard-default`)   |               362 µs |                             1,008 µs |             521 µs |
+| SSH exec / loopback (`standard-default`)    |               723 µs |                             1,056 µs |             642 µs |
 
 These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`](../../benches/results/2026-12-03T19-31Z-world-transport-s1-ci/).
 
