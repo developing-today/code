@@ -42,8 +42,10 @@ fn capability_matrix_matches_declared_support_and_scope() {
     for action in ProviderAction::ALL {
         for declared in [false, true] {
             for permitted in [false, true] {
-                let desc = descriptor(if declared { &[action] } else { &[] });
-                let sc = scope(if permitted { &[action] } else { &[] });
+                let one = [action];
+                let none: [ProviderAction; 0] = [];
+                let desc = descriptor(if declared { &one } else { &none });
+                let sc = scope(if permitted { &one } else { &none });
                 let expected = if !declared {
                     CapabilityCheck::Unsupported { action }
                 } else if !permitted {
