@@ -1,1 +1,1 @@
-package [Breaker] {}
+package [Breaker, BreakerText] {}
