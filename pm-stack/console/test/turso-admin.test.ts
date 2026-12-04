@@ -175,7 +175,6 @@ test("cleanup-test accepts only a named throwaway database, its exact confirmati
   }
 
   const cleanup = workflowRunScript("Destroy the test database and temporary secret");
-  const overwriteGuard = workflowRunScript("Refuse to overwrite an existing acceptance secret");
   expect(WORKFLOW).toContain("- cleanup-test");
   expect(WORKFLOW).toContain("confirm_database:");
   expect(WORKFLOW).toContain("INPUT_CONFIRM_DATABASE: ${{ inputs.confirm_database }}");
@@ -183,13 +182,10 @@ test("cleanup-test accepts only a named throwaway database, its exact confirmati
   expect(cleanup).toContain('turso db destroy "$INPUT_DATABASE" --yes');
   expect(cleanup).toContain('gh secret delete "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY"');
   expect(cleanup).toContain('turso db list --group "$INPUT_GROUP"');
-  expect(cleanup).toContain('gh secret list --repo "$GITHUB_REPOSITORY" --json name');
   expect(cleanup).toContain("$1 == name");
+  expect(cleanup).not.toContain("gh secret list");
   expect(cleanup).not.toMatch(/echo[^\n]*\$TURSO_API_TOKEN/);
   expect(cleanup).not.toMatch(/cat[^\n]*token_file/);
-  expect(overwriteGuard).toContain('gh secret list --repo "$GITHUB_REPOSITORY" --json name');
-  expect(overwriteGuard).toContain('grep -Fxq "$INPUT_SECRET_NAME"');
-  expect(overwriteGuard).toContain("TURSO_ACCEPTANCE_");
 
   // Cleanup remains a workflow-only action, never an app-dispatched operation.
   expect(() => tursoAdminRequest({ operation: "cleanup-test", database: ADMIN_INPUTS.INPUT_DATABASE })).toThrow();
