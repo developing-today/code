@@ -206,7 +206,7 @@ fn read_staged_chunks(db_path: &Path, unit_id: &str) -> Result<Vec<StagedChunk>>
                 records
                     .get(idx as usize)
                     .map(|record| record.sensitivity)
-                    .unwrap_or(Sensitivity::SecretBearing),
+                    .unwrap_or(Sensitivity::Sensitive),
             ),
             // Legacy item (or item not seen above): no records.
             _ => None,
