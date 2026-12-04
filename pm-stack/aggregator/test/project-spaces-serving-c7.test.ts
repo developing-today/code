@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
 import { mkdtempSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendReportRecord, makeReportRecord, readReportRecords } from "../src/report-records.ts";
@@ -201,6 +201,9 @@ describe("project spaces serving (#12351)", () => {
   });
 
   test("the live source reads the seeded Project #4 pool", async () => {
+    const raw = JSON.parse(await readFile(feedFile, "utf8")) as { projects?: unknown[] };
+    expect(raw.projects).toHaveLength(6);
+
     const feed = await loadFeed(feedFile);
     expect(feed).not.toBeNull();
     expect(feed?.projects).toHaveLength(6);
