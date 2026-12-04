@@ -32,6 +32,10 @@ from time import perf_counter_ns
 CLASS_A_USD_PER_MILLION = 4.50
 CLASS_B_USD_PER_MILLION = 0.36
 OPERATIONS = (("get-chunk", 1), ("expand", 5), ("with-message", 5))
+SAMPLE_KINDS = {
+    "synthetic-v1",
+    "atlas-stratified-64-chunks-64-messages-v1",
+}
 
 
 class BenchmarkError(RuntimeError):
@@ -49,6 +53,12 @@ def verify_reference(expected_hash, body):
     if not isinstance(body, bytes) or hashlib.sha256(body).hexdigest() != expected_hash:
         raise BenchmarkError("reference object hash mismatch")
     return expected_hash
+
+
+def validate_sample_kind(value):
+    if value not in SAMPLE_KINDS:
+        raise BenchmarkError("fixture sample provenance is missing or unknown")
+    return value
 
 
 def live_configuration(environ):
@@ -224,7 +234,13 @@ class LiveVenue:
             if hashlib.sha256(body).hexdigest() != row["sha256"]:
                 raise BenchmarkError("Turso fixture hash mismatch")
             bodies.append(body)
-        return rows, bodies
+        metadata = self.turso(
+            "SELECT value FROM benchmark_metadata WHERE key = ?",
+            ["sample_kind"],
+        )
+        if len(metadata) != 1:
+            raise BenchmarkError("fixture sample provenance is missing")
+        return rows, bodies, validate_sample_kind(metadata[0]["value"])
 
     def measure(self, rows, bodies, runs, cache_mode):
         variants = ["cold", "hot"] if cache_mode == "both" else [cache_mode]
@@ -300,10 +316,16 @@ class LiveVenue:
 
 def live_report(config, sample_size, runs, cache_mode):
     venue = LiveVenue(config)
-    rows, bodies = venue.sample(sample_size)
+    rows, bodies, sample_kind = venue.sample(sample_size)
+    fingerprint = hashlib.sha256(
+        b"atlas-hydration-sample/v1\x00"
+        + b"".join(bytes.fromhex(row["sha256"]) for row in rows)
+    ).hexdigest()
     return {
         "format": "atlas-embed-storage-bench/v1",
-        "venue": "isolated Turso + R2 test fixture with synthetic content",
+        "venue": "isolated Turso + R2 test fixture",
+        "sample_provenance": sample_kind,
+        "sample_fingerprint_sha256": fingerprint,
         "sample_size": sample_size,
         "runs_per_operation_variant": runs,
         "cache": cache_mode,
@@ -314,7 +336,9 @@ def live_report(config, sample_size, runs, cache_mode):
         },
         "result": venue.measure(rows, bodies, runs, cache_mode),
         "limitations": [
-            "fixture is deterministic synthetic content, not an Atlas corpus sample",
+            "sample is one deterministic 64-chunk/64-message stratum, not a whole-corpus study"
+            if sample_kind == "atlas-stratified-64-chunks-64-messages-v1"
+            else "fixture is deterministic synthetic content, not an Atlas corpus sample",
             "latency includes the local client and network path from this host",
             "R2 costs are arithmetic estimates from standard rates, not billed usage",
         ],

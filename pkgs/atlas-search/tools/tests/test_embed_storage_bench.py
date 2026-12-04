@@ -103,6 +103,14 @@ class ReferenceHydrationTest(unittest.TestCase):
         )
         self.assertEqual(LIVE._hrana_value({"type": "text", "value": "sample"}), "sample")
 
+    def test_live_report_requires_declared_sample_provenance(self):
+        self.assertEqual(
+            LIVE.validate_sample_kind("atlas-stratified-64-chunks-64-messages-v1"),
+            "atlas-stratified-64-chunks-64-messages-v1",
+        )
+        with self.assertRaises(LIVE.BenchmarkError):
+            LIVE.validate_sample_kind("production-unknown")
+
 
 if __name__ == "__main__":
     unittest.main()
