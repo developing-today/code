@@ -1710,7 +1710,15 @@ export class UserDO {
         await this.admitEventLogWrite(newBytes);
         this.commitPoint();
         const receipt = mintVerifiedBridgeBatch(peer, body);
-        const outcomes = await store.ingestVerifiedBatch(entries, receipt, bindingId, "push", body, Date.now());
+        const outcomes = await store.ingestVerifiedBatch(
+          entries,
+          receipt,
+          bindingId,
+          "push",
+          body,
+          rawEvents,
+          Date.now(),
+        );
         if (outcomes.some((o) => o.kind === "accepted" || o.kind === "waiting" || o.kind === "fork")) this.commit();
         // Fork proofs remain stored as evidence and are returned as
         // durable conflict reports; this path never selects a branch.

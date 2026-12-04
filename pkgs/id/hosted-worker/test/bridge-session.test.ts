@@ -213,6 +213,28 @@ test("authenticated WebSocket BATCH passes its verified receipt to the store", a
   }
 });
 
+test("a verified receipt cannot be paired with event entries from different bytes", async () => {
+  const bound = await importIdKey(new Uint8Array(32).fill(51));
+  const alice = await importIdKey(new Uint8Array(32).fill(62));
+  const mallory = await importIdKey(new Uint8Array(32).fill(63));
+  const clientStore = makeStore();
+  const serverStore = makeStore();
+  const [expected] = await chainOf(alice, 1, clientStore);
+  const [substitute] = await chainOf(mallory, 1);
+  const mutable = serverStore as unknown as {
+    ingestVerifiedBatch: (...args: unknown[]) => unknown;
+  };
+  const original = mutable.ingestVerifiedBatch.bind(serverStore);
+  mutable.ingestVerifiedBatch = (entries, ...rest) => {
+    const altered = [...(entries as (SignedEvent | { malformed: string })[])];
+    altered[0] = substitute;
+    return original(altered, ...rest);
+  };
+
+  await assert.rejects(runSession(clientStore, serverStore, bound, bound), /do not match the receipted batch/);
+  assert.equal(serverStore.heldEvent(expected.id), null, "mismatched event bytes do not reach storage");
+});
+
 test("an equal-height fork is detected by proof exchange, not heights", async () => {
   const bound = await importIdKey(new Uint8Array(32).fill(51));
   const alice = await importIdKey(new Uint8Array(32).fill(43));

@@ -37,6 +37,8 @@ export interface VerifiedBridgePeer {
   readonly bindingId: string;
   readonly peerId: string;
   readonly topic: AuthContext;
+  /** Opaque stored capability used only to restore a hibernating WS session. */
+  readonly receiptId: string | null;
 }
 
 /** Sealed evidence for one exact authenticated Bridge batch. */
@@ -48,10 +50,35 @@ export interface VerifiedBridgeBatch {
   readonly byteLength: number;
 }
 
-export function mintVerifiedBridgePeer(bindingId: string, peerId: string, topic: AuthContext): VerifiedBridgePeer {
-  const peer = Object.freeze({ bindingId, peerId, topic });
+function mintVerifiedBridgePeer(
+  bindingId: string,
+  peerId: string,
+  topic: AuthContext,
+  receiptId: string | null,
+): VerifiedBridgePeer {
+  const peer = Object.freeze({ bindingId, peerId, topic, receiptId });
   verifiedPeers.add(peer);
   return peer;
+}
+
+/** Restores a capability persisted after successful WebSocket AUTH.
+ * The random receipt ID must already exist in the authenticated store. */
+export function restoreVerifiedBridgePeer(
+  store: BridgeStore,
+  receiptId: string,
+  bindingId: string,
+  peerId: string,
+  topic: AuthContext,
+): VerifiedBridgePeer | null {
+  const raw = store.metaGet(`bridge:verified-peer:${receiptId}`);
+  if (!raw) return null;
+  try {
+    const persisted = JSON.parse(raw) as { bindingId: string; peerId: string; topic: AuthContext };
+    if (persisted.bindingId !== bindingId || persisted.peerId !== peerId || persisted.topic !== topic) return null;
+    return mintVerifiedBridgePeer(bindingId, peerId, topic, receiptId);
+  } catch {
+    return null;
+  }
 }
 
 export function mintVerifiedBridgeBatch(peer: VerifiedBridgePeer, body: Uint8Array): VerifiedBridgeBatch {
@@ -125,6 +152,7 @@ export async function verifyProof(
     nonce: string;
     signatureHex: string;
     nowMs: number;
+    persistPeer?: boolean;
   },
 ): Promise<VerifiedBridgePeer | null> {
   const raw = store.metaGet("bridge:nonce");
@@ -147,7 +175,14 @@ export async function verifyProof(
   }
   const transcript = authTranscript(args.bindingId, args.nonce, args.context, bodyHashHex(args.body));
   if (!(await verifyEd25519(key, signature, transcript))) return null;
-  return mintVerifiedBridgePeer(args.bindingId, args.irohHex, args.context);
+  const receiptId = args.persistPeer ? randomHex(32) : null;
+  if (receiptId) {
+    store.metaSet(
+      `bridge:verified-peer:${receiptId}`,
+      JSON.stringify({ bindingId: args.bindingId, peerId: args.irohHex, topic: args.context }),
+    );
+  }
+  return mintVerifiedBridgePeer(args.bindingId, args.irohHex, args.context, receiptId);
 }
 
 /** Issues a resume token at the end of a completed session. The

@@ -44,7 +44,7 @@ import {
   issueNonce,
   issueResumeToken,
   mintVerifiedBridgeBatch,
-  mintVerifiedBridgePeer,
+  restoreVerifiedBridgePeer,
   verifyProof,
   type VerifiedBridgePeer,
 } from "./bridge-auth.ts";
@@ -397,6 +397,7 @@ export interface SyncEventStore {
     bindingId: string,
     topic: "push" | "ws",
     wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
     nowMs: number,
   ): Awaitable<IngestOutcome[]>;
   conflictReports(): Awaitable<ConflictReport[]>;
@@ -436,6 +437,7 @@ export interface ServerSessionOptions {
 export interface BridgeSessionSnapshot {
   v: 1;
   authed: boolean;
+  peerReceiptId?: string | null;
   announced: Head[];
   learned: string[];
   /** The frames of a range flight still arriving, hex-encoded. */
@@ -461,6 +463,7 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
     typeof s !== "object" ||
     s.v !== 1 ||
     typeof s.authed !== "boolean" ||
+    (s.peerReceiptId !== undefined && s.peerReceiptId !== null && typeof s.peerReceiptId !== "string") ||
     !Array.isArray(s.announced) ||
     !Array.isArray(s.learned) ||
     !s.learned.every((id) => typeof id === "string") ||
@@ -514,7 +517,21 @@ export class BridgeSessionServer {
     const resume = this.opts.resume;
     if (resume) {
       this.authed = resume.authed;
-      if (resume.authed) this.verifiedPeer = mintVerifiedBridgePeer(this.opts.bindingId, this.opts.irohHex, "ws");
+      if (resume.authed && resume.peerReceiptId) {
+        this.verifiedPeer = restoreVerifiedBridgePeer(
+          this.opts.store,
+          resume.peerReceiptId,
+          this.opts.bindingId,
+          this.opts.irohHex,
+          "ws",
+        );
+      }
+      if (resume.authed && !this.verifiedPeer) {
+        this.authed = false;
+        this.closed = true;
+        this.opts.transport.close();
+        return;
+      }
       this.announced = resume.announced;
       this.learned = new Set(resume.learned);
       this.rangeFlight = resume.rangeFlight.map(hexToBytes);
@@ -532,6 +549,7 @@ export class BridgeSessionServer {
     return {
       v: 1,
       authed: this.authed,
+      peerReceiptId: this.verifiedPeer?.receiptId ?? null,
       announced: this.announced,
       learned: [...this.learned],
       rangeFlight: this.rangeFlight.map((f) => bytesToHex(f)),
@@ -618,6 +636,7 @@ export class BridgeSessionServer {
       nonce: body.nonce,
       signatureHex: body.signature,
       nowMs: this.now(),
+      persistPeer: true,
     });
     if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
     this.verifiedPeer = peer;
@@ -726,6 +745,7 @@ export class BridgeSessionServer {
       this.opts.bindingId,
       "ws",
       payload,
+      rawEvents,
       this.now(),
     );
     this.send(

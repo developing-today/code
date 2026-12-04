@@ -323,6 +323,12 @@ pub trait BridgeTransport {
     /// Receives the next whole message, or `None` when the channel
     /// has closed.
     fn recv(&mut self) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    /// Authenticated remote identity for a secure transport. An
+    /// unauthenticated or test transport must return `None` unless its
+    /// fixture explicitly supplies a trusted peer identity.
+    fn authenticated_peer_id(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl<S> BridgeTransport for WebSocketStream<S>
@@ -356,11 +362,35 @@ where
 /// `ws://…` on a local route) address of `/v1/bridge/ws`.
 pub async fn connect(
     url: &str,
-) -> Result<WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>> {
+) -> Result<ConnectedBridgeWebSocket> {
+    let (scheme, remainder) = url.split_once("://").context("bridge WebSocket URL has no scheme")?;
+    let authority = remainder.split('/').next().unwrap_or_default();
+    let peer_id = (scheme == "wss" && !authority.is_empty()).then(|| authority.to_owned());
     let (stream, _response) = tokio_tungstenite::connect_async(url)
         .await
         .context("bridge websocket connect")?;
-    Ok(stream)
+    Ok(ConnectedBridgeWebSocket { stream, peer_id })
+}
+
+/// A WebSocket opened by [`connect`], carrying the TLS-authenticated
+/// endpoint identity alongside its ordered message channel.
+pub struct ConnectedBridgeWebSocket {
+    stream: WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    peer_id: Option<String>,
+}
+
+impl BridgeTransport for ConnectedBridgeWebSocket {
+    async fn send(&mut self, data: Vec<u8>) -> Result<()> {
+        BridgeTransport::send(&mut self.stream, data).await
+    }
+
+    async fn recv(&mut self) -> Result<Option<Vec<u8>>> {
+        BridgeTransport::recv(&mut self.stream).await
+    }
+
+    fn authenticated_peer_id(&self) -> Option<&str> {
+        self.peer_id.as_deref()
+    }
 }
 
 /// The store access one bridge session needs, one step at a time —
@@ -390,6 +420,11 @@ pub trait BridgeStore {
         ensure!(
             receipt.verifies(binding_id, topic, wire_batch),
             "Bridge batch receipt is invalid or bound to different bytes"
+        );
+        let decoded = decode_batch(wire_batch, &BridgeLimits::default())?;
+        ensure!(
+            decoded == batch,
+            "Bridge events do not match the receipted batch bytes"
         );
         self.bridge_ingest(batch, now_ms)
     }
@@ -587,6 +622,10 @@ impl BridgeDialer {
         transport: &mut T,
         now_ms: u64,
     ) -> Result<SessionResult> {
+        let peer_id = match transport.authenticated_peer_id() {
+            Some(peer_id) if !peer_id.is_empty() => peer_id.to_owned(),
+            _ => bail!("Bridge WebSocket peer identity is not authenticated"),
+        };
         // AUTH: answer the server's challenge with the ID-key proof.
         // The WebSocket leg authorizes an empty body.
         let challenge = next_tag(transport, TAG_CHALLENGE).await?;
@@ -696,7 +735,7 @@ impl BridgeDialer {
                     }
                     let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
                         &self.binding_id,
-                        &self.binding_id,
+                        &peer_id,
                         "ws",
                         &payload,
                     );
@@ -1069,6 +1108,28 @@ mod tests {
             None,
             "a batch without a verified peer receipt must leave the event store unchanged"
         );
+
+        let valid_receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            BINDING,
+            "verified-peer",
+            "ws",
+            &wire_batch,
+        );
+        let substituted = make_events(9, 1);
+        let result = store.bridge_ingest_verified(
+            &substituted,
+            &valid_receipt,
+            BINDING,
+            "ws",
+            &wire_batch,
+            NOW_MS,
+        );
+        assert!(result.is_err(), "a receipt cannot authorize a different event batch");
+        assert_eq!(
+            store.bridge_event_bytes(&event_id).unwrap(),
+            None,
+            "a mismatched batch leaves the event store unchanged"
+        );
     }
 
     // ----- the in-memory transport pair ------------------------------
@@ -1087,6 +1148,10 @@ mod tests {
 
         async fn recv(&mut self) -> Result<Option<Vec<u8>>> {
             Ok(self.rx.recv().await)
+        }
+
+        fn authenticated_peer_id(&self) -> Option<&str> {
+            Some("test-bridge-peer")
         }
     }
 

@@ -26,6 +26,25 @@ import { bytesToHex } from "./ed25519.ts";
 import { parseEvent, type SignedEvent } from "./event.ts";
 import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
 
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function encodeWireBatch(events: Uint8Array[]): Uint8Array {
+  const size = 4 + events.reduce((sum, event) => sum + 4 + event.length, 0);
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, events.length);
+  let at = 4;
+  for (const event of events) {
+    view.setUint32(at, event.length);
+    at += 4;
+    out.set(event, at);
+    at += event.length;
+  }
+  return out;
+}
+
 export interface SqlStorageLike {
   exec(
     query: string,
@@ -378,9 +397,19 @@ export class BridgeStore {
     bindingId: string,
     topic: "push" | "ws",
     wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
     nowMs: number,
   ): IngestOutcome[] {
     assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch) || entries.length !== rawEvents.length) {
+      throw new Error("Bridge entries do not match the receipted batch");
+    }
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index];
+      if (entry && !("malformed" in entry) && !sameBytes(entry.bytes, rawEvents[index])) {
+        throw new Error("Bridge event bytes do not match the receipted batch");
+      }
+    }
     return this.ingestBatch(entries, nowMs);
   }
 

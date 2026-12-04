@@ -748,10 +748,15 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         report.calls += 1;
         report.events += pulled.events.len();
         report.heads = pulled.heads;
+        let peer_id = client
+            .base
+            .strip_prefix("https://")
+            .filter(|peer| !peer.is_empty())
+            .context("Bridge HTTP pull requires a TLS-authenticated HTTPS peer")?;
         let wire_batch = encode_batch(&pulled.events);
         let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
             &client.binding_id,
-            &client.base,
+            peer_id,
             "http/pull",
             &wire_batch,
         );
@@ -806,7 +811,7 @@ mod tests {
     use crate::hex::hex_to_array;
 
     const BINDING: &str = "binding-1";
-    const BASE: &str = "http://mirror";
+    const BASE: &str = "https://mirror";
     const NOW_MS: u64 = 0;
     const NONCE_TTL_MS: u64 = 5 * 60 * 1000;
 
