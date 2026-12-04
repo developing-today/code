@@ -462,7 +462,7 @@ states on the primary seat are unverified, and this registry does
 not carry guesses. Full reconciliation:
 `doc/2026-11-26T07-50-00Z_reconciliation_repo-queue-shift-roster/`.
 
-### 2b. Laptop systemd user timers (100 listed: 84 enabled; 1 installed-but-disabled; 14 pending or retired; 1 continuous service, no timer)
+### 2b. Laptop systemd user timers (100 listed: 83 enabled; 1 installed-but-disabled; 15 pending or retired; 1 continuous service, no timer)
 
 The OS-timer half of surface 2. Cadence is the unit's own `OnCalendar`/`OnUnitActiveUSec` spec, read live from `systemctl --user show`. Specs are recorded **complete** — the full effective calendar expression, date **and** time components (e.g. `*-*-* *:*:00`); never truncate a spec to a date-only prefix, because a bare `*-*-*` normalizes to daily at midnight and misstates the cadence (issue #5313). Prompt/brief pointer is the unit file in `~/.config/systemd/user/` (or its Nix store target for linked units). Installed-but-disabled timer units ARE listed in this table and marked `(disabled)` after the unit name: the registry inventories what is installed on the laptop, not only what is currently scheduled, so a disabled unit stays visible until it is uninstalled (reconciled 2026-11-04, issue #5661).
 
@@ -480,7 +480,7 @@ The OS-timer half of surface 2. Cadence is the unit's own `OnCalendar`/`OnUnitAc
 | `cold-store-drill.timer` | `OnCalendar=*-*-01 05:12:00` | `cold-store-drill.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `cold-store-nightly.timer` | `OnCalendar=*-*-* 03:12:00` | `cold-store-nightly.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `dashboard-backup.timer` | `OnCalendar=*-*-* 04:30:00` | `dashboard-backup.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
-| `fleet-feed-collector.timer` (retirement pending deployment) | `OnUnitActiveUSec=5min,OnBootUSec=2min` | `fleet-feed-collector.service` | laptop (user systemd; source retired by #8570, live disable not verified) | not recorded | not recorded | not recorded | 2026-11-24 |
+| `fleet-feed-collector.timer` (retired; absent, verified 2026-12-04) | `OnUnitActiveUSec=5min,OnBootUSec=2min` | `fleet-feed-collector.service` | laptop (user systemd; retired by #8570 after the in-process feed schedule was deployed; `systemctl --user is-enabled` returns `not-found`) | not recorded | Do not reinstall while the aggregator's in-process feed scheduler is active | 2026-11-24 | 2026-12-04 |
 | `git-maintenance@daily.timer` | `OnCalendar=Tue..Sun *-*-* 00:56:00` | `git-maintenance@daily.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `git-maintenance@hourly.timer` | `OnCalendar=*-*-* 01..23:56:00` | `git-maintenance@hourly.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `git-maintenance@weekly.timer` | `OnCalendar=Mon *-*-* 00:56:00` | `git-maintenance@weekly.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
@@ -534,7 +534,7 @@ The OS-timer half of surface 2. Cadence is the unit's own `OnCalendar`/`OnUnitAc
 | `pm-projector-reconcile.timer` | `OnCalendar=*-*-* *:00/15:00` | `pm-projector-reconcile.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `pm-tunnel-watchdog.timer` (Nix-configured, enabled and active 2026-12-03; code#8933) | `OnUnitActiveSec=2min,OnBootSec=2min` (not live-verified) | `pm-tunnel-watchdog.service` | laptop (user systemd) | not recorded | not recorded | 2026-11-11 | 2026-12-03 |
 | `pm-watchdog-heartbeat-check.timer` (loaded, enabled; live-verified 2026-11-26) | `OnUnitActiveSec=5min,OnBootSec=2min` (active; next elapse verified 2026-11-26) | `pm-watchdog-heartbeat-check.service` | laptop (user systemd; code#14388, #14005 item 1; NixOS module `nixos/services/pm-stack`, packaged checker `pm-aggregator-check-watchdog-heartbeat` running `pm-stack/aggregator/scripts/check-watchdog-heartbeat.ts` independently of the aggregator process; checker stdout is appended to `~/.local/state/pm-aggregator/watchdog-heartbeat-report.log`, the report file the main-chat report surfaces; first timer-driven run succeeded 2026-11-26 18:21 CST and subsequent runs verified through 19:21 CST. At 19:06 CST the checker emitted a `NEEDS_ORCHESTRATOR` alert and its alert-post subprocess failed because localhost:4870 refused the connection; the failure and checker output were captured in the report log.) | not recorded | not recorded | 2026-11-26 | 2026-11-26 |
-| `quota-gatherer.timer` (enabled and active 2026-12-03; source retirement pending deployment) | `OnCalendar=*-*-* *:00/15:00` | `quota-gatherer.service` | laptop (user systemd; source retired by #8570, live disable not verified) | not recorded | not recorded | not recorded | 2026-12-03 |
+| `quota-gatherer.timer` (retired, uninstalled 2026-12-04) | `OnCalendar=*-*-* *:00/15:00` | `quota-gatherer.service` | laptop (user systemd; timer archived at `~/.local/state/pm-aggregator/retired-schedules/quota-gatherer.timer.2026-12-04`; duplicate retired after the in-process quota refresh was verified, issue #8570) | not recorded | Do not reinstall while the aggregator's in-process quota scheduler is active | 2026-11-24 | 2026-12-04 |
 | `quota-weekly-review.timer` (loaded, enabled, active/waiting; live-verified 2026-12-02) | `OnCalendar=Mon *-*-* 07:20:00` (Persistent=true, RandomizedDelaySec=60) | `quota-weekly-review.service` | laptop (user systemd; code#12701, verification record code#13591; NixOS module `services.pm-stack`, package `pkgs/pm-aggregator` — Stage-3 S7 weekly forecast-accuracy review: posts the report to epic #12694, S6 proposal PRs only, never edits config; DEPLOYED: timer loaded/enabled/active on amd, first automatic trigger Mon 2026-11-30 07:20:23 CST, next elapse Mon 2026-12-07 07:20:16 CST; but no automatic report has landed — the out-dir still holds only the 2026-11-23 manual run and the 2026-12-02 Persistent catch-up invocation exited status 1 with its journal rotated away; see code#13591 verdict comment 7367163802) | not recorded | not recorded | 2026-11-23 | 2026-12-02 |
 | `repo-archive-backup.timer` | `OnCalendar=*-*-* 05:15:00` | `repo-archive-backup.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `repo-universe-issue-check.timer` | `OnCalendar=*-*-* 00:00:00` | `repo-universe-issue-check.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
@@ -739,7 +739,7 @@ registered. The primary user's repos are maintained by git's own
 per-user launchd agents, which `git maintenance start` installs outside
 Nix; they are not recorded here until a review reads them on the Mac.
 
-## Surface 6 — PM-stack process intervals (15 entries)
+## Surface 6 — PM-stack process intervals (16 entries)
 
 Recurring loops owned by PM-stack processes (aggregator, console, dispatch, projector). These are not
 external scheduler surfaces; this inventory records timers that run only
@@ -752,8 +752,8 @@ while the service is alive.
 | Console state refresh                                  | developing-today/code | every 5 seconds                                       | live console process only                                                    | PR #12452     | `pm-stack/console/src/docs.ts` (`Docs.start`)                                                                                                                                   | not recorded | Reads only while the app was opened in the last 10 minutes; remove if state is no longer served from memory                                         | 2026-11-22   | 2026-11-22  |
 | Console notifier                                       | developing-today/code | every 60 seconds                                      | live console process only                                                    | PR #12452     | `pm-stack/console/src/notify.ts` (`Notifier.start`)                                                                                                                             | not recorded | Reads only while a device is subscribed; remove if notifications move to another sender                                                             | 2026-11-22   | 2026-11-22  |
 | Console report to the edge                             | developing-today/code | 5 to 30 seconds                                       | live console process only                                                    | PR #12505     | `pm-stack/console/src/sync.ts` (`EdgeLink.start`)                                                                                                                               | not recorded | Runs only when PM_CONSOLE_EDGE_URL is set; remove if the app is no longer served from the edge                                                      | 2026-11-22   | 2026-11-22  |
-| PM-core quota refresh (#8570)                          | developing-today/code | every 15 minutes + immediate refresh at process start | live aggregator process only                                                 | issue #8570   | `pm-stack/aggregator/src/pm-core-scheduler.ts` (`QUOTA_CADENCE_MS`); wired by `src/pm-core-wiring.ts` (`startPmCoreSchedulers`); started in `src/server.ts` live mode only      | not recorded | Remove if the in-process scheduler is retired; the legacy `quota-gatherer.timer` row (§2b) stays until its live disablement is verified             | 2026-11-24   | 2026-11-27  |
-| PM-core fleet-feed collection (#8570)                  | developing-today/code | every 5 minutes + immediate refresh at process start  | live aggregator process only                                                 | issue #8570   | `pm-stack/aggregator/src/pm-core-scheduler.ts` (`FLEET_FEED_CADENCE_MS`); wired by `src/pm-core-wiring.ts` (`startPmCoreSchedulers`); started in `src/server.ts` live mode only | not recorded | Remove if the in-process scheduler is retired; the legacy `fleet-feed-collector.timer` row (§2b) stays until its live disablement is verified       | 2026-11-24   | 2026-11-27  |
+| PM-core quota refresh (#8570)                          | developing-today/code | every 15 minutes + immediate refresh at process start | live aggregator process only                                                 | issue #8570   | `pm-stack/aggregator/src/pm-core-scheduler.ts` (`QUOTA_CADENCE_MS`); wired by `src/pm-core-wiring.ts` (`startPmCoreSchedulers`); started in `src/server.ts` live mode only      | not recorded | Retain while the in-process refresh is the quota source; duplicate systemd timer retired 2026-12-04 (§2b)                                           | 2026-11-24   | 2026-12-04  |
+| PM-core fleet-feed collection (#8570)                  | developing-today/code | every 5 minutes + immediate refresh at process start  | live aggregator process only                                                 | issue #8570   | `pm-stack/aggregator/src/pm-core-scheduler.ts` (`FLEET_FEED_CADENCE_MS`); wired by `src/pm-core-wiring.ts` (`startPmCoreSchedulers`); started in `src/server.ts` live mode only | not recorded | Retain while the in-process collector is the feed source; duplicate systemd timer retired 2026-12-02 (§2b)                                          | 2026-11-24   | 2026-12-04  |
 | Freshness reconciler (#3976)                           | developing-today/code | every 5 minutes + one pass at process start           | live aggregator process only (live mode)                                     | issue #3976   | `pm-stack/aggregator/src/freshness-reconcile.ts` (`RECONCILE_INTERVAL_MS`); started in `src/server.ts` live mode only                                                           | not recorded | Remove if the anti-entropy loop is retired; interval is unref'd and does not keep the process alive                                                 | not recorded | 2026-11-30  |
 | Snapshot ingest                                        | developing-today/code | every 5 minutes + immediate ingest at process start   | live aggregator process only                                                 | —             | `pm-stack/aggregator/src/server.ts` (`SNAPSHOT_INGEST_INTERVAL_MS`)                                                                                                             | not recorded | Remove if collector feeds stop landing snapshots through the server-owned writer tick                                                               | not recorded | 2026-11-30  |
 | GitHub hot-list sync                                   | developing-today/code | every 60 seconds + immediate sync at process start    | live aggregator process only                                                 | —             | `pm-stack/aggregator/src/server.ts` (`GITHUB_HOT_LIST_INTERVAL_MS`); the GitHub outcome sync rides the same tick                                                                | not recorded | Remove if the hot-list consumer is retired; timer is unref'd and does not keep the process alive                                                    | not recorded | 2026-11-30  |
@@ -762,6 +762,7 @@ while the service is alive.
 | Actions-exec applier (#14043 S3)                       | developing-today/code | every 60 seconds (first pass 10 seconds after start)  | live aggregator process only (live mode)                                     | issue #14043  | `pm-stack/aggregator/src/actions-exec-apply.ts` (`startActionsExecApplier`); started in `src/server.ts` live mode only                                                          | not recorded | Remove if broker answers stop being applied in-process; timer is unref'd and does not keep the process alive                                        | not recorded | 2026-11-30  |
 | Notify-relay heartbeat (#8569)                         | developing-today/code | every 60 seconds                                      | live aggregator process only; a no-op until `PM_AGG_NOTIFY_RELAY_URL` is set | issue #8569   | `pm-stack/aggregator/src/notify-relay.ts` (`NOTIFY_RELAY_HEARTBEAT_MS`); started by `startNotifyRelay` in `src/server.ts`                                                       | not recorded | Remove if the pm-notify relay mirror is retired                                                                                                     | not recorded | 2026-11-30  |
 | Projector health-snapshot refresh (#9850)              | developing-today/code | every 15 seconds + immediate refresh at process start | live projector process only                                                  | issue #9850   | `pm-stack/projector/src/server.ts` (`HEALTH_REFRESH_MS`); started by `serve()` in `src/server.ts`                                                                               | not recorded | Remove if /health stops serving the background-refreshed snapshot; timer is unref'd and does not keep the process alive                             | not recorded | 2026-11-30  |
+| C7 daily report publisher (#9575)                      | developing-today/code | every 5 minutes + immediate pass at process start     | live aggregator process only (live mode)                                     | issue #9575   | `pm-stack/aggregator/src/report-scheduler.ts` (`REPORT_SCHEDULER_INTERVAL_MS`); started in `src/server.ts` live mode only                                                       | not recorded | Remove if daily report publication moves to another scheduler; timer is unref'd and does not keep the process alive                                 | 2026-12-04   | 2026-12-04  |
 
 Surface 6 amended 2026-11-30 by lane 0900-CN for issue #17393:
 seven rows (freshness reconciler, snapshot ingest, GitHub hot-list
@@ -781,17 +782,26 @@ in `aggregator/src/prompt-ws.ts` and browser-side timers in
 `aggregator/src/render-*.ts` are not process loops), and the
 surface header now names the projector among the owning processes.
 
-PM-core coexistence note (2026-11-27, issue #16056): the two PM-core rows
-above run the quota (15m) and fleet-feed (5m) cadences in-process in the
-live aggregator, with an immediate startup refresh of both jobs
-(`startPmCoreSchedulers` calls `runNow` for each job after `start()`).
-They coexist with the legacy systemd rows `quota-gatherer.timer` and
-`fleet-feed-collector.timer` (§2b), whose source declarations were
-removed by the #8570 cutover but whose retirement stays pending until
-deployment verifies the laptop units are inactive and disabled. The
-kill-collector drill pauses the in-process feed job through its
-state-file gate and refuses to run while the legacy collector timer
-remains active.
+PM-core schedule verification (updated 2026-12-04, issue #8570): the two
+PM-core rows above run the quota (15m) and fleet-feed (5m) cadences
+in-process in the live aggregator, with an immediate startup refresh of
+both jobs (`startPmCoreSchedulers` calls `runNow` for each job after
+`start()`). The hand-written `quota-gatherer.timer` was disabled and
+uninstalled on 2026-12-04 after live aggregator logs confirmed the
+in-process quota tick; its last already-triggered run finished at
+03:17 CST, and the service is inactive. The timer file is preserved at
+`~/.local/state/pm-aggregator/retired-schedules/quota-gatherer.timer.2026-12-04`.
+`fleet-feed-collector.timer` is absent from the user manager
+(`systemctl --user is-enabled` returned `not-found`). The kill-collector
+drill can now pause the in-process feed job through its state-file gate
+without a legacy timer to race it.
+
+Surface 6 amended 2026-12-04 by lane 0252-E for issue #9575
+(C7 slice 3, queue task 27353): one row (C7 daily report publisher)
+was added — the aggregator's startup + 5-minute process interval
+that ensures the current America/Chicago daily report exists,
+refreshing from stored source evidence before the 08:00 CT soft
+close and never rewriting after it.
 
 ## Surface 7 — Cloudflare Worker cron triggers (11 entries)
 

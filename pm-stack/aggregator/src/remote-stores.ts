@@ -23,12 +23,7 @@ import type {
   QuotaCurrentSnapshot,
   QuotaCurrentWindowRow,
 } from "./quota-current-backfill.ts";
-import type {
-  CoverageRemote,
-  CoverageRepoRow,
-  CoverageReportRow,
-  CoverageSnapshot,
-} from "./coverage-backfill.ts";
+import type { CoverageRemote, CoverageRepoRow, CoverageReportRow, CoverageSnapshot } from "./coverage-backfill.ts";
 import type { FeedRemote, FeedSnapshotRow } from "./feed-backfill.ts";
 import type { IdentityRegistryRemote, IdentitySessionRow } from "./identity-registry-backfill.ts";
 import type { SavedViewRow, ViewsRemote } from "./views-backfill.ts";
@@ -628,7 +623,6 @@ export function createTursoRoadmapAnnotationsRemote(getClient: GetClient = getTu
   };
 }
 
-
 // ---------------------------------------------------------------------
 // quota-current.json -> public.agg_quota_current_entries + windows
 // ---------------------------------------------------------------------
@@ -701,9 +695,7 @@ export function quotaCurrentWindowFromRow(row: Record<string, unknown>): QuotaCu
   };
 }
 
-export function createTursoQuotaCurrentRemote(
-  getClient: GetClient = getTursoStoreClient,
-): QuotaCurrentRemote {
+export function createTursoQuotaCurrentRemote(getClient: GetClient = getTursoStoreClient): QuotaCurrentRemote {
   return {
     async loadAll(): Promise<QuotaCurrentSnapshot> {
       const db = await requireClient(getClient);
@@ -778,7 +770,6 @@ export function createTursoQuotaCurrentRemote(
     },
   };
 }
-
 
 // ---------------------------------------------------------------------
 // coverage-snapshot.json -> public.agg_coverage_reports + repos
@@ -913,7 +904,9 @@ const FEED_HASH_SHAPE = /^[0-9a-f]{64}$/;
 
 export function feedSnapshotFromRow(row: Record<string, unknown>): FeedSnapshotRow {
   if (Number(row.version) !== 1) {
-    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid version: ${JSON.stringify(row.version)}`);
+    throw new Error(
+      `agg_feed_snapshots row ${String(row.generated_at)} has an invalid version: ${JSON.stringify(row.version)}`,
+    );
   }
   if (typeof row.hash !== "string" || !FEED_HASH_SHAPE.test(row.hash)) {
     throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid hash`);
@@ -997,7 +990,12 @@ export function identitySessionFromRow(row: Record<string, unknown>): IdentitySe
     throw new Error(`agg_identity_sessions row has an invalid source: ${JSON.stringify(source)}`);
   }
   const provenance = row.provenance;
-  if (provenance !== null && provenance !== undefined && provenance !== "verified" && provenance !== "asserted-legacy") {
+  if (
+    provenance !== null &&
+    provenance !== undefined &&
+    provenance !== "verified" &&
+    provenance !== "asserted-legacy"
+  ) {
     throw new Error(
       `agg_identity_sessions row ${source}/${String(row.id)} has an invalid provenance: ${JSON.stringify(provenance)}`,
     );
@@ -1034,9 +1032,7 @@ export function identitySessionFromRow(row: Record<string, unknown>): IdentitySe
   };
 }
 
-export function createTursoIdentityRegistryRemote(
-  getClient: GetClient = getTursoStoreClient,
-): IdentityRegistryRemote {
+export function createTursoIdentityRegistryRemote(getClient: GetClient = getTursoStoreClient): IdentityRegistryRemote {
   return {
     async loadAll(): Promise<IdentitySessionRow[]> {
       const db = await requireClient(getClient);
@@ -1142,9 +1138,7 @@ export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClien
               ].join(", ")})`,
           )
           .join(",\n");
-        await db.query(
-          `insert into public.agg_views (${VIEW_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
-        );
+        await db.query(`insert into public.agg_views (${VIEW_COLUMNS}) values\n${values}\non conflict (id) do nothing`);
       }
     },
   };

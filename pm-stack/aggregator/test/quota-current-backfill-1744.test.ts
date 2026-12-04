@@ -154,11 +154,7 @@ describe("agg_quota_current backfill", () => {
   test("apply inserts entries before windows and verifies the full source on fresh readback", async () => {
     const calls: string[] = [];
     const remote = remoteWith(snapshot([provider("already")]), calls);
-    const report = await backfillQuotaCurrentToRemote(
-      snapshot([provider("already"), provider("new")]),
-      remote,
-      true,
-    );
+    const report = await backfillQuotaCurrentToRemote(snapshot([provider("already"), provider("new")]), remote, true);
 
     expect(report).toMatchObject({ mode: "apply", sourceCount: 2, alreadyPresent: 1, imported: 1, verified: true });
     expect(calls).toEqual(["entries", "windows"]);
