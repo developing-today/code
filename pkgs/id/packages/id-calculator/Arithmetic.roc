@@ -35,7 +35,7 @@ Arithmetic := {}.{
 within_range : I64 -> Bool
 within_range = |value| value >= (0 - 1000000000) and value <= 1000000000
 
-bounded : I64 -> Try(I64, ArithmeticError)
+bounded : I64 -> Try(I64, Arithmetic.ArithmeticError)
 bounded = |value| if within_range(value) { Ok(value) } else { Err(OutOfRange) }
 
 expect match Arithmetic.eval(Add, 9, 4) {
