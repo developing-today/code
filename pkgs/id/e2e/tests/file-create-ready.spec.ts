@@ -36,5 +36,6 @@ test("the Files create button waits for its handler on first load and stays usab
   await expect(page).toHaveURL(/\/files$/);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(browserDocument);
   await expect(create).toBeEnabled();
-  await expect(page.getByRole("link", { name: fileName, exact: true })).toBeVisible();
+  const createdFile = page.locator("#file-list-content").getByRole("link", { name: fileName, exact: true });
+  await expect(createdFile).toBeVisible();
 });
