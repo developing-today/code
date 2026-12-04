@@ -1,5 +1,9 @@
 # Declared but never read
 
+> The OpenCode V1 plugin findings below are historical. The V1 adapter was
+> retired by PR #19876; current integration behavior is documented in
+> [opencode-plugin-v2.md](opencode-plugin-v2.md).
+
 A knob that does nothing is worse than one that does not exist. A missing flag
 fails loudly at the prompt; a flag that parses, appears in `--help`, appears in
 `mcpx config --schema` and then changes nothing costs somebody an afternoon

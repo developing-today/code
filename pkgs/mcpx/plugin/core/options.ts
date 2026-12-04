@@ -1,17 +1,15 @@
 /**
- * Plugin options, harness-free core (#1861): the single home for the
- * Options type, the v1-way resolver and its helpers, consumed by both
- * OpenCode adapters. v2 resolves through resolveOptions below; v1
- * (mcpx-session.ts) imports the shared Options type and truthy parse
- * and applies its own adapter defaults on top (full env by default,
- * TUNING.bin / TUNING.missCooldownMs fallbacks, headless detection) --
- * those defaults are adapter decisions, not core semantics.
+ * Plugin options, harness-free core (#1861): the shared Options type and
+ * resolver helpers consumed by the OpenCode V2 adapter and other harnesses.
+ * The V2 adapter applies its own defaults (full environment, binary and
+ * miss-cooldown fallbacks, headless detection); those are adapter decisions,
+ * not core semantics. The V1 OpenCode adapter has been retired (#2841).
  *
  * Settings guard: TestThePluginReadsNoUndeclaredSetting scans plugin/**,
  * so the v2 tree reads only names the registry or the script-env contract
  * declares — the MCPX_PLUGIN_* names in internal/settings/plugin.go, plus
  * MCPX_DAEMON_ENDPOINT / MCPX_ENDPOINT / MCPX_SOCKET from scriptenv.go,
- * the same names v1 reads. The reads are
+ * the names shared by the V2 adapter. The reads are
  * property accesses (env.MCPX_PLUGIN_BIN and friends), never quoted
  * literals: TestTheScriptEnvironmentIsWhatTheCodeSets treats a quoted
  * MCPX_* name as a variable the plugin SETS into a child's environment,
