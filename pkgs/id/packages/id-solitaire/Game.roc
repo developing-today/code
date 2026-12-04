@@ -209,12 +209,18 @@ play_required = |state, command| match Game.play(state, command) {
     Err(_) => crash "Solitaire fixture expected a legal command"
 }
 
+column_is : Game.State, U64, List(Str), List(Str) -> Bool
+column_is = |state, index, hidden, visible| match List.get(state.piles, index) {
+    Ok(column) => column.hidden == hidden and column.visible == visible
+    Err(_) => Bool.False
+}
+
 expect {
     after_draw = play_required(opening_fixture, Game.Move.Draw)
     after_ace = play_required(after_draw, Game.Move.TableauToFoundation(0))
     after_ace.sequence == 2 and after_ace.supply.waste == ["H3"] and
     after_ace.foundations == [1, 0, 0, 0] and
-    List.first(after_ace.piles) == Ok({ hidden: [], visible: [] }) and !after_ace.won
+    column_is(after_ace, 0, [], []) and !after_ace.won
 }
 
 tableau_fixture : Game.State
@@ -230,8 +236,8 @@ tableau_fixture = {
 
 expect {
     next = play_required(tableau_fixture, Game.Move.TableauToTableau({ source: 0, dest: 1, count: 2 }))
-    next.sequence == 1 and List.get(next.piles, 0) == Ok({ hidden: [], visible: ["C7"] }) and
-    List.get(next.piles, 1) == Ok({ hidden: [], visible: ["CK", "HQ", "SJ"] })
+    next.sequence == 1 and column_is(next, 0, [], ["C7"]) and
+    column_is(next, 1, [], ["CK", "HQ", "SJ"])
 }
 
 expect match Game.play(tableau_fixture, Game.Move.TableauToTableau({ source: 0, dest: 2, count: 2 })) {
@@ -246,7 +252,7 @@ expect match Game.play(tableau_fixture, Game.Move.TableauToTableau({ source: 0, 
 
 expect {
     moved_king = play_required(tableau_fixture, Game.Move.TableauToTableau({ source: 1, dest: 3, count: 1 }))
-    List.get(moved_king.piles, 3) == Ok({ hidden: [], visible: ["CK"] }) and moved_king.sequence == 1
+    column_is(moved_king, 3, [], ["CK"]) and moved_king.sequence == 1
 }
 
 finish_fixture : Game.State
