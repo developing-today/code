@@ -3264,6 +3264,97 @@ mod key_ceremony_tests {
     }
 
     #[test]
+    fn key_escrow_roundtrip_uses_age_pq_and_owner_only_files() {
+        use age::secrecy::ExposeSecret;
+
+        // Oracle: after export and restore, the returned PKCS#8 bytes
+        // and algorithm-specific public-key fingerprint equal the
+        // original, while the stored age file contains no raw key bytes.
+        let dir = scratch_dir("key-escrow");
+        let key = engine::generate_key(AlgorithmId::P256).expect("generate key");
+        let original = key.serialize_der();
+        let key_path = dir.join("source.pk8");
+        write_new_file(&key_path, &original, true, "test private key").unwrap();
+
+        let identity = age::pq::Identity::generate();
+        let recipient = identity.to_public().to_string();
+        let identity_text = identity.to_secret_string();
+        let identity_path = dir.join("escrow.identity");
+        write_new_file(
+            &identity_path,
+            identity_text.expose_secret().as_bytes(),
+            true,
+            "test escrow identity",
+        )
+        .unwrap();
+
+        let escrow_path = dir.join("key.age");
+        let escrowed = key_cmd(
+            &args(&[
+                "escrow",
+                "--algorithm",
+                "p256",
+                "--in",
+                &key_path.to_string_lossy(),
+                "--out",
+                &escrow_path.to_string_lossy(),
+                "--recipient",
+                &recipient,
+            ]),
+            true,
+        );
+        assert!(escrowed.is_ok(), "escrow failed: {escrowed:?}");
+
+        let encrypted = std::fs::read(&escrow_path).expect("age escrow file");
+        assert_ne!(encrypted, original);
+        assert!(!encrypted.windows(original.len()).any(|w| w == original));
+
+        let restored_path = dir.join("restored.pk8");
+        let restored = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "p256",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &identity_path.to_string_lossy(),
+                "--out",
+                &restored_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(restored.is_ok(), "restore failed: {restored:?}");
+        let recovered = std::fs::read(&restored_path).expect("restored key");
+        assert_eq!(recovered, original);
+        assert_eq!(
+            engine::inspect_key(AlgorithmId::P256, &recovered).unwrap(),
+            engine::inspect_key(AlgorithmId::P256, &original).unwrap()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&escrow_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(&restored_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        std::fs::remove_dir_all(dir).expect("remove isolated test directory");
+    }
+
+    #[test]
     fn generate_creates_private_file_once_and_inspect_redacts_material() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
