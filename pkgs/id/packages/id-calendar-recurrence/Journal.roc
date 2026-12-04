@@ -190,3 +190,53 @@ expect match Journal.apply(Journal.empty, Journal.Edit.Add({
     Err(Journal.Failure.InvalidRule) => Bool.True
     _ => Bool.False
 }
+
+
+expect {
+    add_once = Journal.Edit.Add(once)
+    add_weekly = Journal.Edit.Add(weekly)
+    replace_once = Journal.Edit.Replace(updated)
+    delete_weekly = Journal.Edit.Delete("weekly")
+    match Journal.apply(Journal.empty, add_once) {
+        Err(_) => Bool.False
+        Ok(first) => match Journal.apply(first, add_weekly) {
+            Err(_) => Bool.False
+            Ok(second) => match Journal.apply(second, replace_once) {
+                Err(_) => Bool.False
+                Ok(third) => match Journal.apply(third, delete_weekly) {
+                    Err(_) => Bool.False
+                    Ok(direct) => match Journal.replay([add_once, add_weekly, replace_once, delete_weekly]) {
+                        Err(_) => Bool.False
+                        Ok(replayed) =>
+                            direct.sequence == 4 and replayed.sequence == direct.sequence and
+                            retained_monthly_event(direct.events) and retained_monthly_event(replayed.events)
+                    }
+                }
+            }
+        }
+    }
+}
+
+retained_monthly_event : List(Journal.Event) -> Bool
+retained_monthly_event = |events| {
+    if List.len(events) != 1 {
+        Bool.False
+    } else {
+        match List.first(events) {
+            Err(_) => Bool.False
+            Ok(event) => match event.schedule {
+                Journal.Schedule.OneOff(_) => Bool.False
+                Journal.Schedule.Repeating(repeating) => match repeating.rule {
+                    Recurrence.Rule.Weekly(_) => Bool.False
+                    Recurrence.Rule.Monthly(monthly) => match monthly.month_end {
+                        Recurrence.MonthEnd.SkipMonth => Bool.False
+                        Recurrence.MonthEnd.LastDay =>
+                            event.id == "one" and event.title == "Monthly review" and
+                            repeating.start.year == 9999 and repeating.start.month == 12 and
+                            repeating.start.day == 31 and monthly.anchor == 31
+                    }
+                }
+            }
+        }
+    }
+}
