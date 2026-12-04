@@ -29,6 +29,12 @@ Recurrence := {}.{
         }
     }
 
+    ## Zero-based civil day ordinal, with 0001-01-01 at zero.
+    day_number : Date -> Try(U64, Failure)
+    day_number = |date| {
+        if valid_date(date) { Ok(civil_day_number(date)) } else { Err(Failure.InvalidDate) }
+    }
+
     next_monthly : Date, U64, MonthEnd -> Try(Date, Failure)
     next_monthly = |after, anchor, policy| {
         if !valid_date(after) {
@@ -149,12 +155,15 @@ weekday_number = |day| match day {
 # Proleptic Gregorian 0001-01-01 was Monday. Count completed years,
 # completed months, and zero-based days of this month.
 civil_weekday : Recurrence.Date -> U64
-civil_weekday = |date| {
+civil_weekday = |date| civil_day_number(date) % 7
+
+civil_day_number : Recurrence.Date -> U64
+civil_day_number = |date| {
     years = date.year - 1
     year_days = 365 * years + years / 4 - years / 100 + years / 400
     earlier_months = List.take_first([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], date.month - 1)
     month_offset = List.fold(earlier_months, 0, |sum, month| sum + month_days(date.year, month))
-    (year_days + month_offset + date.day - 1) % 7
+    year_days + month_offset + date.day - 1
 }
 
 tomorrow : Recurrence.Date -> Try(Recurrence.Date, Recurrence.WeeklyFailure)
