@@ -22,9 +22,14 @@ import { expect, test, type Page, type WebSocket as ObservedSocket } from "@play
 // Test-local token matching the disposable signed_world_e2e example.
 const WORLD_ADMIN_TOKEN = "signed-world-e2e-local-only";
 type JoinIdentity = { expected_module_hash: string; expected_release_identity: string };
+type GuestEvent = { type?: string; width?: number; text?: string };
 
 /** Join the lobby world as a fresh guest via the page's own invite + join UI. */
-async function joinWorldAsGuest(page: Page, guestName: string): Promise<JoinIdentity> {
+async function joinWorldAsGuest(
+  page: Page,
+  guestName: string,
+  observeGuestEvent?: (event: GuestEvent) => void,
+): Promise<JoinIdentity> {
   await page.goto("/world");
   await expect(page).toHaveTitle("World - id");
   await expect(page.locator("[data-world-app]")).toBeVisible();
@@ -53,7 +58,11 @@ async function joinWorldAsGuest(page: Page, guestName: string): Promise<JoinIden
     socket.on("framesent", ({ payload }) => {
       if (typeof payload !== "string") return;
       const frame = JSON.parse(payload);
-      if (frame.type !== "join") return;
+      if (frame.type !== "join") {
+        // Do not forward tokens or arbitrary frame fields to test assertions.
+        observeGuestEvent?.({ type: frame.type, width: frame.width, text: frame.text });
+        return;
+      }
       if (typeof frame.expected_module_hash === "string") {
         observed.expected_module_hash = frame.expected_module_hash;
       }
@@ -122,20 +131,22 @@ test.describe("World surface", () => {
   });
 
   test("a paste sends a paste frame and the view updates", async ({ page }) => {
-    await joinWorldAsGuest(page, `paste-${Date.now()}`);
+    const pasted: string[] = [];
+    await joinWorldAsGuest(page, `paste-${Date.now()}`, (event) => {
+      if (event.type === "paste" && typeof event.text === "string") pasted.push(event.text);
+    });
     const surface = page.locator("[data-world-view] .id-world-screen");
     await expect(surface).toBeVisible({ timeout: 15_000 });
 
     const before = await screenCount(page);
-    // Load the OS clipboard the way a user does: type into the game input,
-    // select all, copy. No clipboard permission APIs involved.
-    const gameInput = page.locator("[data-world-input]");
-    await gameInput.fill("++");
-    await gameInput.press("ControlOrMeta+a");
-    await gameInput.press("ControlOrMeta+c");
-
-    await page.locator("[data-world-view]").focus();
-    await page.locator("[data-world-view]").press("ControlOrMeta+v");
+    // Exercise the browser's paste event and live socket, without relying on
+    // the headless worker's global OS clipboard or testing its copy shortcut.
+    await page.locator("[data-world-view]").evaluate((pane) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "++");
+      pane.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => pasted).toEqual(["++"]);
     // The pasted "++" is two "+" presses for the fixture: +2.
     await expect.poll(() => screenCount(page), { timeout: 15_000 }).toBe(before + 2);
     await expect(page.locator("[data-world-log]")).toContainText(/input #\d+ from player/, {
@@ -239,7 +250,10 @@ test.describe("World surface", () => {
   });
 
   test("viewport resize re-renders a reflowed surface", async ({ page }) => {
-    await joinWorldAsGuest(page, `resize-${Date.now()}`);
+    const widths: number[] = [];
+    await joinWorldAsGuest(page, `resize-${Date.now()}`, (event) => {
+      if (event.type === "resize" && typeof event.width === "number") widths.push(event.width);
+    });
     const view = page.locator("[data-world-view]");
     const screen = view.locator('[role="img"]');
     await expect(view.locator(".id-world-screen")).toBeVisible({ timeout: 15_000 });
@@ -252,7 +266,8 @@ test.describe("World surface", () => {
     // Narrow the browser window: the client reports a smaller viewport over
     // the live channel (#811: resize stays session-local) and the fixture
     // reflows to its 20-column layout.
-    await page.setViewportSize({ width: 320, height: 800 });
+    await page.setViewportSize({ width: 200, height: 800 });
+    await expect.poll(() => widths.at(-1) ?? Infinity).toBeLessThan(30);
     await expect(screen).toHaveAttribute("aria-label", "World screen, 20 columns by 3 rows", {
       timeout: 15_000,
     });
@@ -261,6 +276,7 @@ test.describe("World surface", () => {
 
     // Widen again: the surface re-renders back at 30 columns.
     await page.setViewportSize({ width: 1280, height: 720 });
+    await expect.poll(() => widths.at(-1) ?? 0).toBeGreaterThanOrEqual(30);
     await expect(screen).toHaveAttribute("aria-label", "World screen, 30 columns by 3 rows", {
       timeout: 15_000,
     });
