@@ -69,9 +69,7 @@ buildNpmPackage {
     '
   '';
 
-  # Placeholder — set from the first build's failure message, per the
-  # update recipe in the header.
-  npmDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  npmDepsHash = "sha256-dzMAX0KIMzc/ZJTwXCmjrZHYQl4SqsQD2EOPqyRZX+s=";
 
   npmFlags = [
     "--ignore-scripts"
