@@ -66,7 +66,7 @@ make_bin() { # $1 bin dir, $2 restic calls file
   cat >"$b/bws" <<'EOF'
 #!/bin/sh
 if [ "$1" = "secret" ] && [ "$2" = "list" ]; then
-  printf '[{"key":"restic.repo-archive-password","value":"pw"},{"key":"cloudflare.r2-backups-access-key-id","value":"id"},{"key":"cloudflare.r2-backups-secret-access-key","value":"secret"},{"key":"cloudflare.r2-endpoint","value":"https://example.r2.test"}]'
+  printf '[{"key":"restic.repo-archive-password","value":"RESTIC_PASSWORD_SENTINEL"},{"key":"cloudflare.r2-backups-access-key-id","value":"R2_ACCESS_KEY_SENTINEL"},{"key":"cloudflare.r2-backups-secret-access-key","value":"R2_SECRET_KEY_SENTINEL"},{"key":"cloudflare.r2-endpoint","value":"https://example.r2.test"}]'
   exit 0
 fi
 exit 1
@@ -88,6 +88,15 @@ EOF
 echo "\$*" >> "$calls"
 repo="\$(printf '%s\n' "\$@" | grep -A1 '^-r\$' | tail -1)"
 if [ "\$1" = "-r" ]; then shift 2; fi
+case "\$repo" in
+  s3:*restic-opencode-db*)
+    if [ "\$1" = "check" ] && [ "\${RESTIC_STUB_FAIL_R2_CHECK:-0}" = "1" ]; then
+      printf 'R2 check diagnostic sentinel: RESTIC_PASSWORD=%s AWS_ACCESS_KEY_ID=%s AWS_SECRET_ACCESS_KEY=%s https://user:%s@query.example/r2?X-Amz-Credential=%s&X-Amz-Signature=%s\n' \\
+        "\$RESTIC_PASSWORD" "\$AWS_ACCESS_KEY_ID" "\$AWS_SECRET_ACCESS_KEY" \\
+        "\$RESTIC_PASSWORD" "\$AWS_ACCESS_KEY_ID" "\$AWS_SECRET_ACCESS_KEY" >&2
+      exit 23
+    fi ;;
+esac
 case "\$repo" in
   *:* ) :;; # remote URL (s3:/rclone:) — record invocation only
   *)
@@ -133,10 +142,11 @@ EOF
   chmod +x "$b/bws" "$b/sqlite3" "$b/restic" "$b/rclone"
 }
 
-run_script() { # $1 home, $2 bin, $3 remote root, $4 run date, $5 fail copyto, $6 corrupt cat
+run_script() { # $1 home, $2 bin, $3 remote root, $4 run date, $5 fail copyto, $6 corrupt cat, $7 fail R2 check
   env HOME="$1" PATH="$2:$PATH" RCLONE_STUB_ROOT="$3" \
     OPENCODE_DB_BACKUP_DATE="${4:-}" \
     RCLONE_STUB_FAIL_COPYTO="${5:-0}" RCLONE_STUB_CORRUPT_CAT="${6:-0}" \
+    RESTIC_STUB_FAIL_R2_CHECK="${7:-0}" \
     bash "$SCRIPT"
 }
 
@@ -261,6 +271,34 @@ tmp_left="$(find "$H7/backups/opencode-db-zstd" -name '.tmp-*' 2>/dev/null)"
 [ -z "$tmp_left" ] || note_fail "temp file left behind after corrupt compression: $tmp_left"
 [ ! -f "$H7/backups/restic/.opencode-db-zstd-last-success-epoch" ] ||
   note_fail "zstd marker written despite corrupt compression"
+
+# --- R2 restic-check diagnostics + fail-fast -------------------------------
+H8="$TMP_ROOT/h8" B8="$TMP_ROOT/b8" C8="$TMP_ROOT/calls8" R8="$TMP_ROOT/r8"
+make_home "$H8"
+make_bin "$B8" "$C8"
+if out="$(run_script "$H8" "$B8" "$R8" "2026-12-04" 0 0 1 2>&1)"; then
+  note_fail "R2 restic check failure should exit non-zero"
+fi
+echo "$out" | grep -q "R2 check diagnostic sentinel" || note_fail "R2 diagnostic missing: $out"
+echo "$out" | grep -q "exit 23" || note_fail "restic check exit status missing: $out"
+echo "$out" | grep -q '\[REDACTED\]' || note_fail "credential redactions missing: $out"
+for secret in RESTIC_PASSWORD_SENTINEL R2_ACCESS_KEY_SENTINEL R2_SECRET_KEY_SENTINEL; do
+  ! echo "$out" | grep -q "$secret" || note_fail "diagnostic leaked $secret"
+done
+[ "$(grep -c ' backup ' "$C8" 2>/dev/null || true)" = "2" ] ||
+  note_fail "later Drive backup ran after failed R2 check"
+[ "$(grep -c ' check ' "$C8" 2>/dev/null || true)" = "2" ] ||
+  note_fail "unexpected check count after failed R2 check"
+[ "$(grep -c ' forget ' "$C8" 2>/dev/null || true)" = "1" ] ||
+  note_fail "R2 retention ran after failed R2 check"
+[ ! -f "$H8/backups/restic/.opencode-db-last-success-epoch" ] ||
+  note_fail "restic marker advanced after failed R2 check"
+[ ! -f "$H8/backups/restic/.opencode-db-zstd-last-success-epoch" ] ||
+  note_fail "zstd marker advanced after failed R2 check"
+[ ! -e "$R8/Cloud/backups/restic-opencode-db" ] ||
+  note_fail "Drive backup leg ran after failed R2 check"
+[ ! -e "$H8/backups/opencode-db-zstd/2026-12-04" ] ||
+  note_fail "zstd leg ran after failed R2 check"
 
 # --- missing DB ---------------------------------------------------------------
 H2="$TMP_ROOT/h2" B2="$TMP_ROOT/b2" C2="$TMP_ROOT/calls2" R2="$TMP_ROOT/r2"
