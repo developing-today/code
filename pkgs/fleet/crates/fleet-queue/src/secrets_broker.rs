@@ -3736,15 +3736,27 @@ mod tests {
         // Oracle: absence from the configured write project alone is
         // not treated as global absence; the existing cross-project
         // check still determines the broker's 404 path.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = Some(1);
         let runner = targeted_lookup_runner(
             Ok("[]".to_string()),
             Ok("[]".to_string()),
             Ok("{}".to_string()),
         );
-        assert_eq!(
-            fetch_one_with_runner("absent.name", Some("project-fixture"), &runner),
-            Ok(None)
+        let fetch = |name: &str| fetch_one_with_runner(name, Some("project-fixture"), &runner);
+        let readthrough =
+            |state: &std::sync::Arc<State>, name: &str| fetch_through_with(state, name, &fetch);
+        let (status, body) = handle_request_with_body_and_readthrough(
+            &state,
+            "tok",
+            "GET",
+            "/secret/absent.name",
+            Some("tok"),
+            &[],
+            &readthrough,
         );
+        assert_eq!(status, 404);
+        assert_eq!(body["error"], "no such secret");
         assert_eq!(
             *runner.calls.lock().unwrap(),
             vec![
