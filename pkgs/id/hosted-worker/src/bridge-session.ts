@@ -899,17 +899,7 @@ export class BridgeClient {
             authored.push({ author: entry.authorHex, id: entry.id });
           }
         }
-        if (!this.opts.bindingId) throw new Error("the client session has no authenticated binding");
-        const peer = mintVerifiedBridgePeer(this.opts.bindingId, this.opts.bindingId, "ws");
-        const receipt = mintVerifiedBridgeBatch(peer, data.subarray(1));
-        const outcomes = store.ingestVerifiedBatch(
-          entries,
-          receipt,
-          this.opts.bindingId,
-          "ws",
-          data.subarray(1),
-          this.now(),
-        );
+        const outcomes = store.ingestBatch(entries, this.now());
         acks.push(summarizeOutcomes(outcomes));
       } else if (data[0] === TAG.wantEnd) {
         break;
