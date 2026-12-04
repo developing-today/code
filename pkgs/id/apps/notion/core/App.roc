@@ -179,7 +179,11 @@ apply_line_cmd = |model, raw_line| {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage block <page_id> <kind> <text>" }
             } else {
                 m1 = add_block(model, sp1.first, { kind: normalize_block_kind(sp2.first), text: sp2.rest })
-                { ..m1, stdio_reply: "BLOCK_ADDED page=${sp1.first}" }
+                if m1.outcome == "block-added" {
+                    { ..m1, stdio_reply: "BLOCK_ADDED page=${sp1.first}" }
+                } else {
+                    { ..m1, stdio_reply: "ERR: page_not_found" }
+                }
             }
         }
         "row" => {
@@ -243,14 +247,18 @@ add_page_idempotent = |model, ext_id, title, policy, blocks| {
 
 add_block : Model, Str, Block -> Model
 add_block = |model, page_id, blk| {
-    pages = List.map(model.pages, |p| {
-        if p.id == page_id {
-            { ..p, blocks: List.append(p.blocks, blk) }
-        } else {
-            p
-        }
-    })
-    { ..model, pages: pages, outcome: "block-added" }
+    if List.any(model.pages, |p| p.id == page_id) {
+        pages = List.map(model.pages, |p| {
+            if p.id == page_id {
+                { ..p, blocks: List.append(p.blocks, blk) }
+            } else {
+                p
+            }
+        })
+        { ..model, pages: pages, outcome: "block-added" }
+    } else {
+        { ..model, outcome: "page-not-found" }
+    }
 }
 
 add_row : Model, Str, Str, U64 -> Model
@@ -543,4 +551,21 @@ expect {
     m1 = update(init(0), 1, "page Spec")
     restored = restore(snapshot(m1))
     List.len(restored.pages) == 1 and restore("broken").events == 0
+}
+
+expect {
+    empty = init(0)
+    no_active = update(empty, 1, "{\"kind\":\"AddBlock\",\"text\":\"no page yet\"}")
+    page = stdio_update(empty, "page Inbox")
+    bad_line = stdio_update(page, "block nowhere todo missing from line")
+    bad_json = update(page, 1, "{\"kind\":\"AddBlock\",\"page_id\":\"nowhere\",\"text\":\"missing from JSON\"}")
+    active = update(page, 1, "{\"kind\":\"AddBlock\",\"text\":\"saved in Inbox\"}")
+    valid_line = stdio_update(active, "block p1 todo saved in Inbox too")
+    no_active.outcome == "page-not-found" and no_active.pages == empty.pages
+    and bad_line.outcome == "page-not-found" and bad_line.pages == page.pages
+    and bad_line.stdio_reply == "ERR: page_not_found"
+    and bad_json.outcome == "page-not-found" and bad_json.pages == page.pages
+    and active.outcome == "block-added" and List.len(active.pages) == 1
+    and valid_line.stdio_reply == "BLOCK_ADDED page=p1"
+    and List.map(valid_line.pages, |p| List.map(p.blocks, |b| b.text)) == [["saved in Inbox", "saved in Inbox too"]]
 }
