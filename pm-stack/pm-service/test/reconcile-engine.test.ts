@@ -12,7 +12,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ProjectPoolItem } from "../src/collector/pool.ts";
-import { RECONCILE_ENGINE, findingRow, reconcileBoard, type ReconcileInput } from "../src/reconcile/engine.ts";
+import { findingRow, RECONCILE_ENGINE, type ReconcileInput, reconcileBoard } from "../src/reconcile/engine.ts";
 import { validateMetadataBlock } from "../src/tenant-store/schema.ts";
 import fixtures from "./fixtures/reconcile-conformance.json";
 
