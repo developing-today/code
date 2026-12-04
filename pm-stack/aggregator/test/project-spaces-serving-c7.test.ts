@@ -13,6 +13,7 @@ import {
 import { SPACES, type ProjectSpace } from "../src/project-spaces-timeline.ts";
 import type { TimelineIndex, TimelineIndexEntry } from "../src/project-spaces-timeline.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
+import type { Source } from "../src/source.ts";
 
 // C7 leaf 4 serving integration (#12351): the pure spaces/timeline
 // module (slice 1, PR #15887) read back through the aggregator's real
@@ -117,9 +118,12 @@ afterAll(() => {
 
 describe("project spaces serving (#12351)", () => {
   test("PM stack in-progress space comes from its live Project #4 area feed", async () => {
-    const { source } = await import("../src/server-wiring.ts");
-    const { handleSpacesTimelineRead } = await import("../src/server-write-routes.ts");
-    const originalProjects = source.projects;
+    const previousSource = process.env.PM_AGG_SOURCE;
+    const previousDev = process.env.PM_AGG_DEV;
+    process.env.PM_AGG_SOURCE = "fixtures";
+    process.env.PM_AGG_DEV = "1";
+    let source: Source | null = null;
+    let originalProjects: Source["projects"] | null = null;
     const projectItem = (
       number: number,
       area: string | null,
@@ -142,12 +146,15 @@ describe("project spaces serving (#12351)", () => {
       kind: "Task",
     });
 
-    source.projects = async () => [
-      projectItem(9501, "pm-dashboard", "In Progress", "Report source feed"),
-      projectItem(9502, "pm-dashboard", "Done", "Completed report source feed"),
-      projectItem(9503, "fleet-ops", "In Progress", "Unrelated fleet work"),
-    ];
     try {
+      source = (await import("../src/server-wiring.ts")).source;
+      const { handleSpacesTimelineRead } = await import("../src/server-write-routes.ts");
+      originalProjects = source.projects;
+      source.projects = async () => [
+        projectItem(9501, "pm-dashboard", "In Progress", "Report source feed"),
+        projectItem(9502, "pm-dashboard", "Done", "Completed report source feed"),
+        projectItem(9503, "fleet-ops", "In Progress", "Unrelated fleet work"),
+      ];
       const response = await handleSpacesTimelineRead(
         new Request("https://pm.example.test/api/spaces.json"),
         "/api/spaces.json",
@@ -163,7 +170,11 @@ describe("project spaces serving (#12351)", () => {
       expect(inProgress.text).not.toContain("developing-today/code#9502");
       expect(inProgress.text).not.toContain("developing-today/code#9503");
     } finally {
-      source.projects = originalProjects;
+      if (source && originalProjects) source.projects = originalProjects;
+      if (previousSource === undefined) delete process.env.PM_AGG_SOURCE;
+      else process.env.PM_AGG_SOURCE = previousSource;
+      if (previousDev === undefined) delete process.env.PM_AGG_DEV;
+      else process.env.PM_AGG_DEV = previousDev;
     }
   });
 
