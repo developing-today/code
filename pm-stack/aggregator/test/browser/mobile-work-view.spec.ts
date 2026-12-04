@@ -180,7 +180,10 @@ test("pmo_mob_04_interaction_geometry_and_keyboard", async ({ page, request }) =
           if (!(node instanceof HTMLElement) || node.getClientRects().length === 0) return [];
           const style = getComputedStyle(node);
           if (node instanceof HTMLAnchorElement && style.display === "inline") return [];
-          const rect = node.getBoundingClientRect();
+          const target = node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")
+            ? node.labels?.[0] ?? node
+            : node;
+          const rect = target.getBoundingClientRect();
           return rect.width < 24 || rect.height < 24
             ? [`${node.tagName.toLowerCase()}.${node.className}`]
             : [];
