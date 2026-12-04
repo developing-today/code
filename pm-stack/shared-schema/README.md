@@ -248,6 +248,27 @@ source IDs stop the import; the source file is never modified. The current
 the importer rejects a file containing such a row before connecting to the
 database. If the aggregator is still writing this file backend, stop it for
 the apply so the import reads a stable snapshot.
+
+For the quota gatherer's latest-state cache, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-quota-current-to-turso.ts --quota-current /path/to/quota-current.json
+bun run scripts/backfill-quota-current-to-turso.ts --quota-current /path/to/quota-current.json --apply
+```
+
+The default is read-only. Apply preserves remote-only rows, inserts only
+missing (service, provider) entries and their windows (entries first, for
+the windows' foreign key), and verifies the entire source against a fresh
+database read. A differing row under an existing key is a conflict and
+stops the import before any write — the backfill never overwrites a row a
+live writer may have produced. The current `agg_quota_current_*` contract
+has no columns for the entry's read-model provenance fields (credential
+id/label, plan label, failure class, last-success and retention stamps)
+or its raw `usage` payload, so the importer rejects a file containing
+such an entry before connecting to the database. If the gatherer is
+still writing the file, stop it for the apply so the import reads a
+stable snapshot.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
