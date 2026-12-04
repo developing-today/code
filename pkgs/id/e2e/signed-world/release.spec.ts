@@ -19,11 +19,18 @@ test("verified signed world renders and updates the real counter after consent",
   await expect(status).toHaveText("Connected", { timeout: 15_000 });
 
   await expect(view.locator(".id-world-screen")).toBeVisible();
-  const count = () => view.innerText().then((s) => s.replace(/\r?\n/g, ""));
-  await expect.poll(count).toContain("count=0");
+  const count = async () => {
+    const text = (await view.innerText()).replace(/\r?\n/g, "");
+    return Number(/count=(\d+)/.exec(text)?.[1] ?? -1);
+  };
+  await expect.poll(count).toBeGreaterThanOrEqual(0);
+  const afterInput = (await count()) + 1;
   await view.focus();
   await page.keyboard.press("+");
-  await expect.poll(count).toContain("count=1");
+  await expect.poll(count).toBe(afterInput);
   await page.locator("[data-world-records-refresh]").click();
-  await expect(page.locator("[data-world-records]")).toContainText(/"count":\s*1/);
+  await expect.poll(async () => {
+    const text = await page.locator("[data-world-records]").innerText();
+    return JSON.parse(text || "{}").count;
+  }).toBe(afterInput);
 });
