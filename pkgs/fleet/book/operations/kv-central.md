@@ -175,3 +175,17 @@ carries blobs.
 ## Not covered yet
 
 - Blobs (Phase 3, #13318).
+
+## Grant admission readiness
+
+Grant admission stays disabled until a production tenancy backend can
+answer current membership by canonical `bindingId` and normalized group
+ID, record operator-authorized membership changes in an append-only
+audit trail, and establish namespace ownership. The current fixture
+membership contract is for tests and local development only. Do not use
+`grants.upsert` through the hosted KV pipeline as an admission path: the
+door returns `kv_membership_unavailable` before forwarding it, including
+for callers with `kv-admin`. Membership removal must be checked on each
+admission and group-door authorization; existing grant rows remain
+stored until explicitly revoked, but removal must stop that member's
+group-door access once the authoritative source is connected.
