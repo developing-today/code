@@ -21,7 +21,7 @@ use std::time::Duration;
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use ed25519_dalek::SigningKey;
-use id::serve_proxy::{Frame, FrameType, MAX_DATA_PAYLOAD};
+use id::serve_proxy::{ErrorReason, Frame, FrameType, MAX_DATA_PAYLOAD};
 use id::serve_proxy_broker::{ResumeOutcome, handle_authenticated_resume};
 use id::serve_proxy_leg::{
     ByteStreamLeg, PairedLegSide, ServeProxyTransport, WebSocketLeg, establish_websocket_leg_over,
@@ -30,7 +30,7 @@ use id::serve_proxy_leg::{
 use id::serve_proxy_mux::StreamIdMap;
 use id::serve_proxy_route::LiveLeg;
 use id::serve_proxy_scheduler::StreamPriority;
-use id::serve_proxy_session::{ResumeRequest, SessionRegistry, SessionToken};
+use id::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry, SessionToken};
 use tokio::net::{TcpListener, TcpStream};
 
 /// Client-leg stream; the broker maps it to `SERVER_STREAM`.
@@ -201,6 +201,15 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window == needle)
+}
+
+fn assert_resume_refused(frame: &Frame) {
+    assert_eq!(frame.ty, FrameType::Error);
+    assert_eq!(
+        frame.error_reason().unwrap(),
+        Some(ErrorReason::BrokerRefused)
+    );
+    assert_eq!(&frame.payload[1..], b"RESUME refused");
 }
 
 #[tokio::test]
@@ -400,10 +409,7 @@ async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail(
         .unwrap(),
         ResumeOutcome::Rejected
     );
-    assert_eq!(
-        endpoint.recv_typed_frame().await.unwrap().unwrap().ty,
-        FrameType::Error
-    );
+    assert_resume_refused(&endpoint.recv_typed_frame().await.unwrap().unwrap());
 
     let mut bad_signature = ResumeRequest::sign(token, vec![(3, 1), (5, 0)], &owner)
         .unwrap()
@@ -425,10 +431,52 @@ async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail(
         .unwrap(),
         ResumeOutcome::Rejected
     );
+    assert_resume_refused(&endpoint.recv_typed_frame().await.unwrap().unwrap());
+
+    let unknown_session = ResumeRequest::sign(
+        SessionToken::from_bytes([0x6b; 32]),
+        vec![(3, 1), (5, 0)],
+        &owner,
+    )
+    .unwrap()
+    .to_frame()
+    .unwrap();
+    endpoint.send_typed_frame(&unknown_session).await.unwrap();
     assert_eq!(
-        endpoint.recv_typed_frame().await.unwrap().unwrap().ty,
-        FrameType::Error
+        handle_authenticated_resume(
+            &mut broker,
+            &mut live_leg,
+            &mut sessions,
+            &owner.verifying_key(),
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap(),
+        ResumeOutcome::Rejected
     );
+    assert_resume_refused(&endpoint.recv_typed_frame().await.unwrap().unwrap());
+
+    let acknowledgement_ahead = ResumeRequest::sign(token, vec![(3, 99), (5, 0)], &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    endpoint
+        .send_typed_frame(&acknowledgement_ahead)
+        .await
+        .unwrap();
+    assert_eq!(
+        handle_authenticated_resume(
+            &mut broker,
+            &mut live_leg,
+            &mut sessions,
+            &owner.verifying_key(),
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap(),
+        ResumeOutcome::Rejected
+    );
+    assert_resume_refused(&endpoint.recv_typed_frame().await.unwrap().unwrap());
 
     let valid = ResumeRequest::sign(token, vec![(3, 1), (5, 0)], &owner)
         .unwrap()
@@ -450,7 +498,10 @@ async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail(
 
     let ack = endpoint.recv_typed_frame().await.unwrap().unwrap();
     assert_eq!(ack.ty, FrameType::ResumeAck);
-    assert!(ack.payload.is_empty());
+    assert_eq!(
+        ResumeAck::from_frame(&ack).unwrap().replay_through(),
+        &[(3, 2), (5, 2)]
+    );
     let replayed = [
         endpoint.recv_typed_frame().await.unwrap().unwrap(),
         endpoint.recv_typed_frame().await.unwrap().unwrap(),
