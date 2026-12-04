@@ -169,11 +169,12 @@ impl id_sync::relay_ingest::RelayBoundaryGate for ServerBoundaryGate {
 
 impl id_sync::envelope_net::EnvelopeBoundaryGate for ServerBoundaryGate {
     fn check_envelope(&self, subject: &str, world: Option<&str>) -> FrameworkOutcome {
-        let gate = Self::without_hop_evidence(
+        let gate = Self::new(
             self.boundaries.clone(),
             self.server.clone(),
             world.map(str::to_owned),
             Arc::clone(&self.verifier),
+            Arc::clone(&self.claims),
         );
         <Self as BoundaryGate>::check(&gate, EnforcementPoint::BridgeFederation, subject)
     }
