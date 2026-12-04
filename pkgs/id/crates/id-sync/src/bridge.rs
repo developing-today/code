@@ -1036,13 +1036,12 @@ mod tests {
     use crate::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission};
     use crate::federation::slices::b02_key_revocation::RevocationRegistry;
     use id_core::admission_gate::{
-        AdmissionContext, AdmissionGate, AdmissionRejection, GatePolicy, ScopeBindingAuthorizer,
-        StaticSignerDirectory,
+        AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+        ScopeBindingAuthorizer, StaticSignerDirectory,
     };
     use id_core::waiting::WaitingLimits;
     use id_store::admission::{
-        AdmissionPipeline, AdmissionReceipt, MemoryOperationLedger, MemoryOutboxJournal,
-        Reauthorizer,
+        AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, Reauthorizer,
     };
     use id_store::chain::{ChainExt, sign};
 

@@ -32,6 +32,7 @@
 //! [`ReqwestHttp`]; tests speak to anything that answers.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};

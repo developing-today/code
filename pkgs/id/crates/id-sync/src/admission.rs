@@ -632,6 +632,7 @@ impl BridgeBatchAdmission {
         now_ms: u64,
     ) -> Result<(), LifecycleRejection> {
         check_bridge_revocations(&self.revocations, claims, now_ms)
+            .map_err(LifecycleRejection::Gate)
     }
 }
 
@@ -655,7 +656,7 @@ fn check_bridge_revocations(
     revocations: &Arc<Mutex<RevocationRegistry>>,
     claims: &AdmissionClaims,
     now_ms: u64,
-) -> Result<(), LifecycleRejection> {
+) -> Result<(), AdmissionRejection> {
     let registry = revocations
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -663,29 +664,29 @@ fn check_bridge_revocations(
         match registry.admission_decision(peer_key, claims.peer_id(), now_ms) {
             Decision::Allow => {}
             Decision::Deny(DenyReason::RevokedKey) => {
-                return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                return Err(AdmissionRejection::Policy {
                     problem: "the Bridge transport peer key is revoked".to_owned(),
-                }));
+                });
             }
             Decision::Deny(DenyReason::DisabledPeer) => {
-                return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                return Err(AdmissionRejection::Policy {
                     problem: "the Bridge transport peer is disabled".to_owned(),
-                }));
+                });
             }
         }
     } else if registry.is_peer_blocked_at(claims.peer_id(), now_ms) {
-        return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+        return Err(AdmissionRejection::Policy {
             problem: "the Bridge TLS peer is disabled".to_owned(),
-        }));
+        });
     }
     if claims
         .author_keys()
         .iter()
         .any(|key| registry.is_key_blocked_at(key, now_ms))
     {
-        return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+        return Err(AdmissionRejection::Policy {
             problem: "a Bridge batch event author is revoked".to_owned(),
-        }));
+        });
     }
     Ok(())
 }
@@ -718,6 +719,7 @@ mod tests {
     use super::*;
     use id_core::id_shape::HashProfile;
     use id_core::signed_envelope::{Body, PayloadId, SUITE_ED25519};
+    use id_core::waiting::WaitingLimits;
     use id_store::admission::{HookId, PrepareDecision, PrepareHook, PrepareInput};
     use id_store::chain::{ChainExt, sign};
     use p2panda_core::SigningKey;
