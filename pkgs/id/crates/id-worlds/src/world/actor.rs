@@ -973,6 +973,7 @@ impl WorldActor {
                 } else {
                     self.check_writable().and_then(|()| {
                         self.core.prepare_chat(&token, &text).and_then(|event| {
+                            self.reauthorize_event(&token, WorldScopes::CHAT, &event)?;
                             self.persist(JournalEntry::Committed {
                                 event: event.clone(),
                             })?;
@@ -1043,22 +1044,42 @@ impl WorldActor {
                                 // replayed the input, a retry executed it
                                 // again, and the author's next sequence was
                                 // refused.
-                                let committed = JournalEntry::Committed {
-                                    event: candidate.clone(),
-                                };
-                                let persisted = match &signed {
-                                    Some(signed) => self
-                                        .core
-                                        .signed_move_record(&candidate, signed)
-                                        .and_then(|record| {
-                                            self.persist_transaction(&[
-                                                committed,
-                                                JournalEntry::SignedMoveAccepted {
-                                                    record: JournalSignedMove::from_record(&record),
-                                                },
-                                            ])
-                                        }),
-                                    None => self.persist(committed),
+                                let persisted = match self.reauthorize_input(
+                                    &token,
+                                    &input,
+                                    signed_move.as_deref(),
+                                    &candidate,
+                                ) {
+                                    Err(error) => {
+                                        // Preparation has already touched the
+                                        // program. Refuse further use of that
+                                        // uncommitted state until replay rebuilds it.
+                                        self.program_healthy = false;
+                                        Err(error.context(
+                                            "world input lost admission after program preparation",
+                                        ))
+                                    }
+                                    Ok(()) => {
+                                        let committed = JournalEntry::Committed {
+                                            event: candidate.clone(),
+                                        };
+                                        match &signed {
+                                            Some(signed) => self
+                                                .core
+                                                .signed_move_record(&candidate, signed)
+                                                .and_then(|record| {
+                                                    self.persist_transaction(&[
+                                                        committed,
+                                                        JournalEntry::SignedMoveAccepted {
+                                                            record: JournalSignedMove::from_record(
+                                                                &record,
+                                                            ),
+                                                        },
+                                                    ])
+                                                }),
+                                            None => self.persist(committed),
+                                        }
+                                    }
                                 };
                                 persisted
                                     .and_then(|()| self.core.commit_prepared(candidate))
@@ -1122,14 +1143,30 @@ impl WorldActor {
                             .update(&candidate)
                             .and_then(|()| program_records(self.program.as_mut()))
                         {
-                            Ok(records) => self
-                                .persist(JournalEntry::Committed {
-                                    event: candidate.clone(),
-                                })
-                                .and_then(|()| self.core.commit_prepared(candidate))
-                                .inspect(|event| {
-                                    self.republished(records.unwrap_or_default(), event.sequence);
-                                }),
+                            Ok(records) => {
+                                if let Err(error) = self.reauthorize_entity_input(
+                                    &token,
+                                    &entity_ref,
+                                    &input,
+                                    &candidate,
+                                ) {
+                                    self.program_healthy = false;
+                                    Err(error.context(
+                                        "world entity input lost admission after program preparation",
+                                    ))
+                                } else {
+                                    self.persist(JournalEntry::Committed {
+                                        event: candidate.clone(),
+                                    })
+                                    .and_then(|()| self.core.commit_prepared(candidate))
+                                    .inspect(|event| {
+                                        self.republished(
+                                            records.unwrap_or_default(),
+                                            event.sequence,
+                                        );
+                                    })
+                                }
+                            }
                             Err(error) => {
                                 if is_fuel_rate_refusal(&error) {
                                     // Recoverable admission refusal
@@ -2441,7 +2478,9 @@ mod replication_feed_tests {
         // Model oracle: a capability that expires while program preparation
         // runs must be refused before the journal snapshot changes.
         let clock = Arc::new(crate::world::ManualClock::new(1_000));
-        let mut core = WorldCore::new_with_clock("admission-expiry", WorldLimits::default(), clock.clone()).unwrap();
+        let mut core =
+            WorldCore::new_with_clock("admission-expiry", WorldLimits::default(), clock.clone())
+                .unwrap();
         let (participant, token) = core
             .issue_capability(
                 "ann",
@@ -2454,7 +2493,7 @@ mod replication_feed_tests {
             .unwrap();
         let journal_entries = Arc::new(Mutex::new(vec![JournalEntry::Created {
             world_id: "admission-expiry".to_owned(),
-            version: JOURNAL_VERSION,
+            version: crate::world::MAX_JOURNAL_VERSION,
         }]));
         journal_entries
             .lock()
@@ -2481,12 +2520,101 @@ mod replication_feed_tests {
                 reply,
             })
             .await;
-        let error = response.await.unwrap().expect_err("expired policy must refuse commit");
+        let error = response
+            .await
+            .unwrap()
+            .expect_err("expired policy must refuse commit");
 
         assert!(format!("{error:#}").contains("expired"), "{error:#}");
-        assert_eq!(journal_entries.lock().unwrap().as_slice(), before.as_slice());
+        assert_eq!(
+            journal_entries.lock().unwrap().as_slice(),
+            before.as_slice()
+        );
         assert_eq!(actor.core.sequence, 0);
         assert!(actor.core.events.is_empty());
+        assert!(!actor.program_healthy);
+    }
+
+    #[test]
+    fn world_journal_admission_rejects_stale_sequence_before_append() {
+        let entries = Arc::new(Mutex::new(Vec::new()));
+        let mut actor = WorldActor::for_test(
+            WorldCore::new("admission-sequence", WorldLimits::default()).unwrap(),
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: entries.clone(),
+            })),
+        );
+
+        let error = actor
+            .persist(JournalEntry::Committed {
+                event: WorldEvent {
+                    sequence: 2,
+                    participant_id: 1,
+                    kind: WorldEventKind::Input(b"gap".to_vec()),
+                },
+            })
+            .expect_err("the journal must reject a skipped sequence before append");
+
+        assert!(format!("{error:#}").contains("prepared world event is stale"));
+        assert!(entries.lock().unwrap().is_empty());
+        assert_eq!(actor.core.sequence, 0);
+    }
+
+    #[tokio::test]
+    async fn world_journal_admission_commits_valid_input_once_and_reopens() {
+        let world_id = "admission-valid";
+        let entries = Arc::new(Mutex::new(vec![JournalEntry::Created {
+            world_id: world_id.to_owned(),
+            version: crate::world::MAX_JOURNAL_VERSION,
+        }]));
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (participant, token) = core
+            .issue_capability("ann", WorldScopes::GUEST, Default::default())
+            .unwrap();
+        entries
+            .lock()
+            .unwrap()
+            .push(core.issued_entry(participant.id).unwrap());
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: entries.clone(),
+            })),
+        );
+
+        let (reply, response) = oneshot::channel();
+        actor
+            .handle(WorldCommand::Input {
+                token,
+                input: b"accepted".to_vec(),
+                session_id: None,
+                caller_account: None,
+                device_input: None,
+                signed_move: None,
+                reply,
+            })
+            .await;
+        let event = response
+            .await
+            .unwrap()
+            .expect("valid admitted input commits");
+
+        assert_eq!(event.sequence, 1);
+        assert_eq!(actor.core.sequence, 1);
+        let retained = entries.lock().unwrap().clone();
+        assert_eq!(
+            retained
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::Committed { .. }))
+                .count(),
+            1
+        );
+        let restored = WorldCore::restore(world_id, WorldLimits::default(), retained)
+            .expect("the admitted journal prefix reopens");
+        assert_eq!(restored.core.sequence, 1);
+        assert_eq!(restored.replay.len(), 1);
     }
 
     #[test]
