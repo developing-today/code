@@ -2833,6 +2833,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/c8_fingerprint.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_first_observed.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_profile.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_report_sources.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_provenance.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_unpushed.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/citation_conformance.rs",
