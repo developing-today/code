@@ -38,6 +38,7 @@ async fn snapshot_tail_cuts_distinguish_writer_ack_from_replica_commit() {
         .unwrap();
     let after_ack = harness.observations().last().unwrap();
     assert_eq!(after_ack.source_ack_sequence, acknowledged);
+    assert_eq!(harness.source_ack_sequence(), acknowledged);
     assert!(after_ack.source_cursor.ordinal > initial_cursor.unwrap().ordinal);
     assert_eq!(after_ack.replicas[0].committed_cursor, initial_cursor);
     assert_eq!(
@@ -120,4 +121,25 @@ async fn snapshot_tail_cuts_distinguish_writer_ack_from_replica_commit() {
         harness.restored_state_hash(1).await.unwrap(),
         "both replicas restore the same records, participants/presence, replay result, journal, and cursor"
     );
+    let actions: Vec<_> = harness
+        .observations()
+        .iter()
+        .map(|observation| observation.action)
+        .collect();
+    for expected in [
+        "pause",
+        "partition",
+        "writer-sync-ack-and-tail-delivery",
+        "resume",
+        "withhold-terminal",
+        "restart-receiver",
+        "drop-next-frame",
+        "unpartition",
+        "reconnect-snapshot",
+    ] {
+        assert!(
+            actions.contains(&expected),
+            "missing action report {expected}"
+        );
+    }
 }
