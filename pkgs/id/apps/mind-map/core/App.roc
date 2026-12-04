@@ -307,54 +307,38 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # Restore must honor the same rooted, acyclic topology as live editing.
-# Node identity is the ID, never its display name.
+# Index parents by stable ID; display names may repeat.
 valid_parent_tree : Str, List(Node) -> Bool
 valid_parent_tree = |root_id, nodes| {
-    root_ok = match find_node(nodes, root_id) {
-        Ok(root_node) => root_id != "" and root_node.parent == ""
-        Err(_) => Bool.False
-    }
-    ids_unique = List.fold(nodes, Ok([]), |checked, node|
+    parents = Dict.from_list(List.map(nodes, |node| (node.id, node.parent)))
+    if root_id == "" or Dict.len(parents) != List.len(nodes) or Dict.contains(parents, "") or Dict.get(parents, root_id) != Ok("") {
+        Bool.False
+    } else match List.fold(nodes, Ok(Dict.single(root_id, Bool.True)), |checked, node|
         match checked {
             Err(_) => Err({})
-            Ok(ids) =>
-                if node.id == "" or List.any(ids, |id| id == node.id) {
-                    Err({})
+            Ok(confirmed) =>
+                if Dict.contains(confirmed, node.id) {
+                    Ok(confirmed)
                 } else {
-                    Ok(List.append(ids, node.id))
+                    confirm_parent_chain(parents, node.parent, List.len(nodes), [node.id], confirmed)
                 }
-        })
-    if !root_ok {
-        Bool.False
-    } else match ids_unique {
-        Err(_) => Bool.False
-        Ok(_) => match List.fold(nodes, Ok([root_id]), |checked, node|
-            match checked {
-                Err(_) => Err({})
-                Ok(confirmed) =>
-                    if List.any(confirmed, |id| id == node.id) {
-                        Ok(confirmed)
-                    } else {
-                        confirm_parent_chain(nodes, node.parent, List.len(nodes), [node.id], confirmed)
-                    }
-            }) {
-                Err(_) => Bool.False
-                Ok(_) => Bool.True
-            }
-    }
+        }) {
+            Err(_) => Bool.False
+            Ok(_) => Bool.True
+        }
 }
 
-# A successful walk memoizes the whole newly checked path. Parent lookup
-# is linear, but each edge on a valid unconfirmed chain is visited once.
-confirm_parent_chain : List(Node), Str, U64, List(Str), List(Str) -> Try(List(Str), {})
-confirm_parent_chain = |nodes, parent, fuel, path, confirmed|
-    if List.any(confirmed, |id| id == parent) {
-        Ok(List.concat(path, confirmed))
-    } else if fuel == 0 or parent == "" or List.any(path, |id| id == parent) {
+# Memoize each successful chain. Every new parent edge on a valid tree
+# is visited once; a malformed loop cannot outlast the bounded walk.
+confirm_parent_chain : Dict(Str, Str), Str, U64, List(Str), Dict(Str, Bool) -> Try(Dict(Str, Bool), {})
+confirm_parent_chain = |parents, parent, fuel, path, confirmed|
+    if Dict.contains(confirmed, parent) {
+        Ok(List.fold(path, confirmed, |acc, id| Dict.insert(acc, id, Bool.True)))
+    } else if fuel == 0 or parent == "" {
         Err({})
-    } else match find_node(nodes, parent) {
+    } else match Dict.get(parents, parent) {
         Err(_) => Err({})
-        Ok(node) => confirm_parent_chain(nodes, node.parent, fuel - 1, List.append(path, parent), confirmed)
+        Ok(next) => confirm_parent_chain(parents, next, fuel - 1, List.append(path, parent), confirmed)
     }
 
 decode_node : RocJson -> Node
