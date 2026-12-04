@@ -269,6 +269,25 @@ or its raw `usage` payload, so the importer rejects a file containing
 such an entry before connecting to the database. If the gatherer is
 still writing the file, stop it for the apply so the import reads a
 stable snapshot.
+
+For the coverage snapshot cache, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-coverage-to-turso.ts --coverage /path/to/coverage-snapshot.json
+bun run scripts/backfill-coverage-to-turso.ts --coverage /path/to/coverage-snapshot.json --apply
+```
+
+The default is read-only. Apply preserves remote-only rows, inserts only
+missing report slots and their per-repo census rows (reports first, for
+the repos' foreign key), and verifies the entire source against a fresh
+database read. A differing row under an existing slot or (slot, repo)
+key is a conflict and stops the import before any write — the backfill
+never overwrites a row a live writer may have produced. Counts are
+imported exactly as the collector emits them: a non-negative integer, or
+null when that count's query failed ("unavailable, not zero", #3992).
+If the coverage store is still writing the file, stop it for the apply
+so the import reads a stable snapshot.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
