@@ -4,7 +4,7 @@ _Track E of the ID research fan-out ([#18437](https://github.com/developing-toda
 
 ## The answer first
 
-ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. Loopback S1 measurements now exist for the shipped streaming carriers on a CI runner; there is still no fleet-laptop reference baseline or two-machine WAN run, so app authors cannot use these numbers as cross-network budgets.
+ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. Loopback S1 measurements now exist for the shipped streaming carriers on a CI runner, plus one two-machine iroh run between two CI runners over the internet (about 31 ms per chat round trip). There is still no fleet-laptop reference baseline, so app authors should treat these numbers as one observed point, not as cross-network budgets.
 
 - **WebSocket**: fully served for worlds. `/ws/world` carries JSON shell-contract frames, including the agent-facing features (`agent_profile`, `screen_subscribe`, `semantic_diff`).
 - **REST**: partial. An admin can mint a capability and read the host view. Joining and playing over plain HTTP goes through one fallback route that takes binary length-prefixed batches, runs a fresh session for every POST and keeps nothing between them. Its server-to-client SSE leg is an empty stream.
@@ -145,7 +145,15 @@ These are end-to-end loopback measurements on one CI runner, not one-way frame l
 
 Proposed guidance for app authors, once measured: a world that needs direct manipulation (pointer drags, real-time movement) should declare that it needs a persistent stream; a world that is turn-based should declare that it tolerates HTTP push or long-poll; a world that works by mail should say so and accept the store-and-forward class. The declaration belongs in the capability-requirement language Track D designs, so a client can know before joining whether its transport is good enough.
 
-**Measurement plan.** Transport adapters and S1 loopback measurements are now complete for iroh direct, local-relay iroh, WebSocket and SSH exec. The remaining acceptance is a run between two machines over a real network. A future reference-laptop run can then update the committed `benches/baseline.jsonl`; until then the CI-runner values remain separate and do not turn the proposed budgets above into fact.
+**Observed two-machine run (2026-12-04, `ci-runner`, release build, two GitHub-hosted runners, 4 CPUs each):**
+
+| Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | p95 round trip | Minimum round trip |
+| --- | ---: | ---: | ---: | ---: |
+| iroh / internet, n0 relays and discovery | 76,367 µs | 30,723 µs | 30,999 µs | 24,045 µs |
+
+The host and client ran as separate jobs on separate runners and met through iroh's default n0 relays and address discovery, so the path is whatever the network allowed; the run does not record whether it ended direct or relayed. A round trip over the internet costs about 27 times the loopback iroh figure above, and the narrow gap between median and p95 says the path was steady. This is one observed point between two cloud VMs, not a budget. Rerun it with a manual `id bench` dispatch with `transport_session_roundtrip_wan` set ([#18619](https://github.com/developing-today/code/issues/18619)); the run record is in [`benches/results/2026-12-04T00-26Z-world-transport-wan-ci/`](../../benches/results/2026-12-04T00-26Z-world-transport-wan-ci/).
+
+**Measurement plan.** Transport adapters and S1 measurements are now complete for iroh direct, local-relay iroh, WebSocket and SSH exec on loopback, and for iroh between two machines over the internet. A future reference-laptop run can then update the committed `benches/baseline.jsonl`; until then the CI-runner values remain separate and do not turn the proposed budgets above into fact.
 
 _Update (2026-12-02, [#18726](https://github.com/developing-today/code/issues/18726)): the first adapter has landed. The `session_roundtrip` workload in `world_bench` serves the real WebSocket bridge on a loopback port and measures chat-frame round trips (join→snapshot printed as its own line), so the `websocket` cell for that workload is `measured` in web-feature builds. The iroh and SSH-exec adapters and the two-machine run remain open on [#18619](https://github.com/developing-today/code/issues/18619); the snapshot findings above are unchanged._
 

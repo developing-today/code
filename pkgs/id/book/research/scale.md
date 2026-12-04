@@ -77,6 +77,25 @@ are debug-build numbers from a CI-class dispatch runner, not
 the reference laptop: they establish the curve's shape, not
 latency commitments.
 
+## Namespace resolution by namespace size (cliff 5, measured 2026-12-04)
+
+The `namespace_resolution` workload (#18847) resolves names in a
+synthetic namespace listed by three registry layers, each the declared
+winner for a third of the worlds, with every layer up and with the
+first layer unreachable. Full record:
+[results file](../../benches/results/2026-12-04T00-40Z-namespace-resolution-cliff5.md).
+
+Resolution held the precedence oracle at every size and in both modes,
+and a failed layer did not slow it. Cost is linear in namespace size:
+search scans every listed entry (about 44 ns each), so a lookup takes
+0.26 ms p99 at 10³ worlds, 1.6 ms at 10⁴ and 15 ms at 10⁵ on a
+CI-class runner. Arbitration grows more slowly (0.9 ms at 10⁵) because
+each layer's offer is found by a linear scan of its list. An index
+from world id to entry, and a name index for search, would remove
+both terms without changing the resolution rule. Opinion chains,
+upstreams that disagree on content, and network fetch of the lists are
+not measured yet.
+
 ## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
 
 The `many_worlds` workload (#18847) was swept by active world

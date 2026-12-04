@@ -205,7 +205,11 @@ pub fn bench_namespace_resolution(quick: bool) -> Result<()> {
                 "profile namespace_resolution entries={} layers={} mode={} queries={} fixture_ms={} p50_ms={:.3} p90_ms={:.3} p99_ms={:.3} search_p50_ms={:.3} search_p99_ms={:.3} arbitrate_p50_ms={:.3} arbitrate_p99_ms={:.3} oracle_ok={} requested={} attained={}",
                 entries,
                 NS_LAYERS,
-                if first_down { "first_layer_down" } else { "all_up" },
+                if first_down {
+                    "first_layer_down"
+                } else {
+                    "all_up"
+                },
                 queries,
                 fixture_ms,
                 percentile(&total, 0.50),

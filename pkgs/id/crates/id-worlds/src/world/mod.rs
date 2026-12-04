@@ -1997,6 +1997,16 @@ pub trait WorldProgram: Send + 'static {
         Ok(())
     }
 
+    /// Project the view supplied to one user's mapped function for the
+    /// next world tick. The actor asks for this only when its optional
+    /// function-tick driver has a bound (user, binding); worlds without
+    /// a function mapping receive the empty view by default. Implementors
+    /// must return only data visible to `user` and must not mutate state.
+    #[cfg(feature = "sandbox")]
+    fn function_view(&mut self, _user: &str, _binding: &str) -> Vec<u8> {
+        Vec::new()
+    }
+
     /// Purely validate and prepare one side of an application-owned entity
     /// transfer. Implementations return the complete entity snapshot and a
     /// deterministic removal event for [`EntityTransferRequest::Export`], or

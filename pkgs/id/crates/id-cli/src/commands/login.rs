@@ -85,6 +85,105 @@ pub async fn cmd_login(command: LoginCommand, json: bool) -> Result<()> {
             );
             Ok(())
         }
+        #[cfg(feature = "web")]
+        LoginCommand::Serve(args) => serve(&args).await,
+    }
+}
+
+/// File name of the login database under `id login serve --dir`.
+#[cfg(feature = "web")]
+pub const LOGIN_DATABASE_FILE: &str = "login.redb";
+
+/// File name of the OPAQUE server secrets under `id login serve --dir`.
+#[cfg(feature = "web")]
+pub const OPAQUE_SECRETS_FILE: &str = "opaque-server.key";
+
+/// Run a login authorizer until the listener fails.
+///
+/// # Errors
+///
+/// As [`open_authorizer`], or the address cannot be bound.
+#[cfg(feature = "web")]
+pub async fn serve(args: &crate::cli::login::LoginServeArgs) -> Result<()> {
+    let authorizer = open_authorizer(&args.dir, &args.audience, args.ttl).await?;
+    let listener = tokio::net::TcpListener::bind(args.bind)
+        .await
+        .with_context(|| format!("could not listen on {}", args.bind))?;
+    let address = listener.local_addr()?;
+    eprintln!(
+        "login authorizer for audience {} on http://{address}",
+        args.audience
+    );
+    if !address.ip().is_loopback() {
+        eprintln!("this listener is plain HTTP; serve it to clients through an HTTPS proxy");
+    }
+    axum::serve(
+        listener,
+        id_web::login_router(std::sync::Arc::new(authorizer)),
+    )
+    .await
+    .context("login listener failed")
+}
+
+/// The authorizer `id login serve` runs: bindings and OPAQUE accounts in
+/// `dir`'s login database, OPAQUE logins with the secrets in `dir`
+/// (created owner-only on first use), challenges for `audience`.
+///
+/// # Errors
+///
+/// The directory, database or secrets cannot be opened or created, the
+/// secrets do not decode, or `audience` or `ttl_secs` is refused.
+#[cfg(feature = "web")]
+pub async fn open_authorizer(
+    dir: &std::path::Path,
+    audience: &str,
+    ttl_secs: u64,
+) -> Result<id_store::login_authorizer::LoginAuthorizer> {
+    use id_store::login_authorizer::LoginAuthorizer;
+    use id_store::login_binding::LoginBindingStore;
+    use id_store::opaque_accounts::OpaqueAccountStore;
+
+    tokio::fs::create_dir_all(dir)
+        .await
+        .with_context(|| format!("could not create {}", dir.display()))?;
+    let server = load_or_create_opaque_server(&dir.join(OPAQUE_SECRETS_FILE)).await?;
+    let path = dir.join(LOGIN_DATABASE_FILE);
+    let database = tokio::task::spawn_blocking(move || redb::Database::create(&path))
+        .await
+        .context("login database task failed")?
+        .context("could not open the login database")?;
+    let database = std::sync::Arc::new(database);
+    let store = LoginBindingStore::new(std::sync::Arc::clone(&database))?;
+    let accounts = OpaqueAccountStore::new(database)?;
+    Ok(LoginAuthorizer::new(store, audience, ttl_secs)?.with_opaque(server, accounts))
+}
+
+/// The OPAQUE server secrets at `path`, generated and written
+/// owner-only if the file does not exist. An existing file is never
+/// replaced.
+#[cfg(feature = "web")]
+async fn load_or_create_opaque_server(
+    path: &std::path::Path,
+) -> Result<id_core::opaque_login::OpaqueServer> {
+    use id_core::opaque_login::OpaqueServer;
+
+    let text = path
+        .to_str()
+        .ok_or_else(|| anyhow!("{} is not valid UTF-8", path.display()))?;
+    match tokio::fs::read(path).await {
+        Ok(bytes) => {
+            let bytes = Zeroizing::new(bytes);
+            OpaqueServer::from_secret_bytes(&bytes)
+                .map_err(|err| anyhow!("{}: {err}", path.display()))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let server = OpaqueServer::generate();
+            write_private_file(text, &server.to_secret_bytes())
+                .await
+                .with_context(|| format!("could not write {}", path.display()))?;
+            Ok(server)
+        }
+        Err(err) => Err(anyhow!(err).context(format!("could not read {}", path.display()))),
     }
 }
 
@@ -1093,5 +1192,75 @@ mod tests {
         assert!(check_unlocked(None, &SigningKey::from_bytes(&[8; 32])).is_ok_and(|bound| !bound));
         assert!(check_unlocked(Some(&bound), &SigningKey::from_bytes(&[9; 32])).is_ok_and(|b| b));
         assert!(check_unlocked(Some(&bound), &SigningKey::from_bytes(&[8; 32])).is_err());
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn a_served_authorizer_keeps_passwords_across_restarts() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path().join("login");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let password = b"correct horse battery";
+
+        let start = |authorizer: LoginAuthorizer| async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    id_web::login_router(std::sync::Arc::new(authorizer)),
+                )
+                .await
+                .unwrap();
+            });
+            (base, task)
+        };
+
+        let (base, task) = start(open_authorizer(&dir, "id-login", 300).await.unwrap()).await;
+        register(&register_args(&base, None), password, key.clone())
+            .await
+            .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+
+        let secrets = dir.join(OPAQUE_SECRETS_FILE);
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&secrets).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "secrets must be owner-only");
+        }
+        let written = std::fs::read(&secrets).unwrap();
+
+        // A restart reuses the same secrets, so the password still opens the key.
+        // The first server's connections may still hold the database briefly.
+        let mut reopened = open_authorizer(&dir, "id-login", 300).await;
+        for _ in 0..100 {
+            if reopened.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            reopened = open_authorizer(&dir, "id-login", 300).await;
+        }
+        let (base, task) = start(reopened.unwrap()).await;
+        let unlocked = unlock(&unlock_args(&base), password).await.unwrap();
+        assert_eq!(unlocked.key.to_bytes(), key.to_bytes());
+        assert_eq!(std::fs::read(&secrets).unwrap(), written);
+        task.abort();
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn corrupt_server_secrets_are_refused_not_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join(OPAQUE_SECRETS_FILE), b"not secrets").unwrap();
+        assert!(
+            open_authorizer(directory.path(), "id-login", 300)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(directory.path().join(OPAQUE_SECRETS_FILE)).unwrap(),
+            b"not secrets"
+        );
     }
 }
