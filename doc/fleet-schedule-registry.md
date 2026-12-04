@@ -739,7 +739,7 @@ registered. The primary user's repos are maintained by git's own
 per-user launchd agents, which `git maintenance start` installs outside
 Nix; they are not recorded here until a review reads them on the Mac.
 
-## Surface 6 — PM-stack process intervals (15 entries)
+## Surface 6 — PM-stack process intervals (16 entries)
 
 Recurring loops owned by PM-stack processes (aggregator, console, dispatch, projector). These are not
 external scheduler surfaces; this inventory records timers that run only
@@ -762,6 +762,7 @@ while the service is alive.
 | Actions-exec applier (#14043 S3)                       | developing-today/code | every 60 seconds (first pass 10 seconds after start)  | live aggregator process only (live mode)                                     | issue #14043  | `pm-stack/aggregator/src/actions-exec-apply.ts` (`startActionsExecApplier`); started in `src/server.ts` live mode only                                                          | not recorded | Remove if broker answers stop being applied in-process; timer is unref'd and does not keep the process alive                                        | not recorded | 2026-11-30  |
 | Notify-relay heartbeat (#8569)                         | developing-today/code | every 60 seconds                                      | live aggregator process only; a no-op until `PM_AGG_NOTIFY_RELAY_URL` is set | issue #8569   | `pm-stack/aggregator/src/notify-relay.ts` (`NOTIFY_RELAY_HEARTBEAT_MS`); started by `startNotifyRelay` in `src/server.ts`                                                       | not recorded | Remove if the pm-notify relay mirror is retired                                                                                                     | not recorded | 2026-11-30  |
 | Projector health-snapshot refresh (#9850)              | developing-today/code | every 15 seconds + immediate refresh at process start | live projector process only                                                  | issue #9850   | `pm-stack/projector/src/server.ts` (`HEALTH_REFRESH_MS`); started by `serve()` in `src/server.ts`                                                                               | not recorded | Remove if /health stops serving the background-refreshed snapshot; timer is unref'd and does not keep the process alive                             | not recorded | 2026-11-30  |
+| C7 daily report publisher (#9575) | developing-today/code | every 5 minutes + immediate pass at process start | live aggregator process only (live mode) | issue #9575 | `pm-stack/aggregator/src/report-scheduler.ts` (`REPORT_SCHEDULER_INTERVAL_MS`); started in `src/server.ts` live mode only | not recorded | Remove if daily report publication moves to another scheduler; timer is unref'd and does not keep the process alive | 2026-12-04 | 2026-12-04 |
 
 Surface 6 amended 2026-11-30 by lane 0900-CN for issue #17393:
 seven rows (freshness reconciler, snapshot ingest, GitHub hot-list
@@ -794,6 +795,14 @@ in-process quota tick; its last already-triggered run finished at
 (`systemctl --user is-enabled` returned `not-found`). The kill-collector
 drill can now pause the in-process feed job through its state-file gate
 without a legacy timer to race it.
+
+
+Surface 6 amended 2026-12-04 by lane 0252-E for issue #9575
+(C7 slice 3, queue task 27353): one row (C7 daily report publisher)
+was added — the aggregator's startup + 5-minute process interval
+that ensures the current America/Chicago daily report exists,
+refreshing from stored source evidence before the 08:00 CT soft
+close and never rewriting after it.
 
 ## Surface 7 — Cloudflare Worker cron triggers (11 entries)
 
