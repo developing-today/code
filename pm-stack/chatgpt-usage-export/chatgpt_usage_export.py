@@ -10,6 +10,7 @@ R3 (#2072/#16909): ChatGPT owns conversation_id; the Fleet queue owns
 asg_ assigned session IDs. The importer joins only through an explicit
 mapping JSONL row and never guesses from worker names or timestamps.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -53,23 +54,34 @@ def utc_now() -> dt.datetime:
 
 
 def iso(value: dt.datetime) -> str:
-    return value.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return (
+        value.astimezone(dt.timezone.utc)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def _home(env: dict[str, str]) -> Path:
     home = env.get("HOME")
     if not home or not home.strip():
-        raise ImportFailure("export-invalid", "HOME is unset or empty; explicit input and output paths are required")
+        raise ImportFailure(
+            "export-invalid",
+            "HOME is unset or empty; explicit input and output paths are required",
+        )
     return Path(home)
 
 
-def _resolve_paths(args: argparse.Namespace, env: dict[str, str]) -> tuple[Path, Path, Path]:
+def _resolve_paths(
+    args: argparse.Namespace, env: dict[str, str]
+) -> tuple[Path, Path, Path]:
     configured = (
         args.export_root or env.get("CHATGPT_USAGE_EXPORT_ROOT"),
         args.mapping or env.get("CHATGPT_USAGE_MAPPING_FILE"),
         args.out_dir or env.get("CHATGPT_USAGE_OUT_DIR"),
     )
-    needs_home = any(value is None or str(value).startswith("~") for value in configured)
+    needs_home = any(
+        value is None or str(value).startswith("~") for value in configured
+    )
     home = _home(env) if needs_home else None
     base = (home / "atlas" / "chatgpt-usage-export") if home else None
 
@@ -77,7 +89,9 @@ def _resolve_paths(args: argparse.Namespace, env: dict[str, str]) -> tuple[Path,
         raw_value = value if value is not None else env.get(env_name)
         if raw_value is None:
             if default is None:
-                raise ImportFailure("export-invalid", f"{env_name}: no default path is available")
+                raise ImportFailure(
+                    "export-invalid", f"{env_name}: no default path is available"
+                )
             return default
         raw = str(raw_value)
         if raw == "~":
@@ -91,29 +105,55 @@ def _resolve_paths(args: argparse.Namespace, env: dict[str, str]) -> tuple[Path,
         return Path(raw)
 
     return (
-        path_arg(args.export_root, "CHATGPT_USAGE_EXPORT_ROOT", base / "inbox" if base else None),
-        path_arg(args.mapping, "CHATGPT_USAGE_MAPPING_FILE", base / "mapping.jsonl" if base else None),
+        path_arg(
+            args.export_root,
+            "CHATGPT_USAGE_EXPORT_ROOT",
+            base / "inbox" if base else None,
+        ),
+        path_arg(
+            args.mapping,
+            "CHATGPT_USAGE_MAPPING_FILE",
+            base / "mapping.jsonl" if base else None,
+        ),
         path_arg(args.out_dir, "CHATGPT_USAGE_OUT_DIR", base if base else None),
     )
 
 
 def parser() -> argparse.ArgumentParser:
-    value = argparse.ArgumentParser(description="Import ChatGPT conversation IDs linked to Fleet assigned sessions")
-    value.add_argument("--export-root", metavar="PATH", help="weekly export ZIP, unpacked export directory, or inbox directory")
-    value.add_argument("--mapping", metavar="PATH", help="JSONL map from conversation_id to an asg_ session ID")
-    value.add_argument("--out-dir", metavar="DIR", help="directory for latest.json and history.jsonl")
+    value = argparse.ArgumentParser(
+        description="Import ChatGPT conversation IDs linked to Fleet assigned sessions"
+    )
+    value.add_argument(
+        "--export-root",
+        metavar="PATH",
+        help="weekly export ZIP, unpacked export directory, or inbox directory",
+    )
+    value.add_argument(
+        "--mapping",
+        metavar="PATH",
+        help="JSONL map from conversation_id to an asg_ session ID",
+    )
+    value.add_argument(
+        "--out-dir", metavar="DIR", help="directory for latest.json and history.jsonl"
+    )
     return value
 
 
 def discover_export(root: Path) -> Path:
     if not root.exists():
-        raise ImportFailure("export-missing", f"weekly export input does not exist: {root}")
+        raise ImportFailure(
+            "export-missing", f"weekly export input does not exist: {root}"
+        )
     if root.is_file():
         if root.suffix.lower() not in {".zip", ".json"}:
-            raise ImportFailure("export-invalid", f"unsupported export file type: {root.name}")
+            raise ImportFailure(
+                "export-invalid", f"unsupported export file type: {root.name}"
+            )
         return root
     if not root.is_dir():
-        raise ImportFailure("export-invalid", f"export input is not a regular file or directory: {root}")
+        raise ImportFailure(
+            "export-invalid", f"export input is not a regular file or directory: {root}"
+        )
     archives = sorted(
         (p for p in root.glob("*.zip") if p.is_file()),
         key=lambda p: (p.stat().st_mtime_ns, p.name),
@@ -123,33 +163,50 @@ def discover_export(root: Path) -> Path:
     shards = sorted(p for p in root.glob("conversations*.json") if p.is_file())
     if shards:
         return root
-    raise ImportFailure("export-missing", f"no ChatGPT export ZIP or conversations*.json shards in {root}")
+    raise ImportFailure(
+        "export-missing",
+        f"no ChatGPT export ZIP or conversations*.json shards in {root}",
+    )
 
 
 def _decode_shard(name: str, raw: bytes) -> list[dict[str, Any]]:
     try:
         decoded = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ImportFailure("export-invalid", f"{name}: invalid JSON: {error}") from error
+        raise ImportFailure(
+            "export-invalid", f"{name}: invalid JSON: {error}"
+        ) from error
     if not isinstance(decoded, list):
-        raise ImportFailure("export-invalid", f"{name}: expected a JSON array of conversations")
+        raise ImportFailure(
+            "export-invalid", f"{name}: expected a JSON array of conversations"
+        )
     conversations: list[dict[str, Any]] = []
     for index, value in enumerate(decoded):
         if not isinstance(value, dict):
-            raise ImportFailure("export-invalid", f"{name}[{index}]: conversation is not an object")
+            raise ImportFailure(
+                "export-invalid", f"{name}[{index}]: conversation is not an object"
+            )
         conversation_id = value.get("conversation_id") or value.get("id")
         if not isinstance(conversation_id, str) or not conversation_id.strip():
-            raise ImportFailure("export-invalid", f"{name}[{index}]: missing conversation_id/id")
+            raise ImportFailure(
+                "export-invalid", f"{name}[{index}]: missing conversation_id/id"
+            )
         conversation_id = conversation_id.strip()
         mapping = value.get("mapping", {})
         if mapping is not None and not isinstance(mapping, dict):
-            raise ImportFailure("export-invalid", f"{name}[{index}].mapping: expected an object")
+            raise ImportFailure(
+                "export-invalid", f"{name}[{index}].mapping: expected an object"
+            )
         models: set[str] = set()
         message_count = 0
         last_seen: str | None = None
         current = value.get("current_node")
         seen_nodes: set[str] = set()
-        while isinstance(mapping, dict) and isinstance(current, str) and current not in seen_nodes:
+        while (
+            isinstance(mapping, dict)
+            and isinstance(current, str)
+            and current not in seen_nodes
+        ):
             seen_nodes.add(current)
             node = mapping.get(current)
             if not isinstance(node, dict):
@@ -158,7 +215,9 @@ def _decode_shard(name: str, raw: bytes) -> list[dict[str, Any]]:
             if isinstance(message, dict):
                 message_count += 1
                 metadata = message.get("metadata")
-                model = metadata.get("model_slug") if isinstance(metadata, dict) else None
+                model = (
+                    metadata.get("model_slug") if isinstance(metadata, dict) else None
+                )
                 if isinstance(model, str) and model.strip():
                     models.add(model.strip())
                 timestamp_iso = normalize_timestamp(message.get("create_time"))
@@ -167,13 +226,15 @@ def _decode_shard(name: str, raw: bytes) -> list[dict[str, Any]]:
             current = node.get("parent")
         created = normalize_timestamp(value.get("create_time"))
         updated = normalize_timestamp(value.get("update_time")) or last_seen or created
-        conversations.append({
-            "conversationId": conversation_id,
-            "createdAt": created,
-            "lastSeenAt": updated,
-            "models": sorted(models),
-            "messageCount": message_count,
-        })
+        conversations.append(
+            {
+                "conversationId": conversation_id,
+                "createdAt": created,
+                "lastSeenAt": updated,
+                "models": sorted(models),
+                "messageCount": message_count,
+            }
+        )
     return conversations
 
 
@@ -205,35 +266,52 @@ def read_conversations(root: Path) -> list[dict[str, Any]]:
         try:
             with zipfile.ZipFile(root) as archive:
                 infos = sorted(
-                    (info for info in archive.infolist()
-                     if not info.is_dir()
-                     and Path(info.filename).name.startswith("conversations")
-                     and Path(info.filename).name.endswith(".json")),
+                    (
+                        info
+                        for info in archive.infolist()
+                        if not info.is_dir()
+                        and Path(info.filename).name.startswith("conversations")
+                        and Path(info.filename).name.endswith(".json")
+                    ),
                     key=lambda info: info.filename,
                 )
                 if not infos:
-                    raise ImportFailure("export-invalid", f"{root}: no conversations*.json shards")
+                    raise ImportFailure(
+                        "export-invalid", f"{root}: no conversations*.json shards"
+                    )
                 total_bytes = 0
                 for info in infos:
                     if info.file_size > MAX_SHARD_BYTES:
-                        raise ImportFailure("export-invalid", f"{info.filename}: shard exceeds the size limit")
+                        raise ImportFailure(
+                            "export-invalid",
+                            f"{info.filename}: shard exceeds the size limit",
+                        )
                     total_bytes += info.file_size
                     if total_bytes > MAX_SHARD_BYTES * 4:
-                        raise ImportFailure("export-invalid", "export exceeds the uncompressed size limit")
+                        raise ImportFailure(
+                            "export-invalid",
+                            "export exceeds the uncompressed size limit",
+                        )
                     shards.append((f"{root.name}!{info.filename}", archive.read(info)))
         except ImportFailure:
             raise
         except (OSError, zipfile.BadZipFile, RuntimeError) as error:
-            raise ImportFailure("export-invalid", f"cannot read export ZIP {root}: {error}") from error
+            raise ImportFailure(
+                "export-invalid", f"cannot read export ZIP {root}: {error}"
+            ) from error
     elif root.is_file() and root.suffix.lower() == ".json":
         try:
             if root.stat().st_size > MAX_SHARD_BYTES:
-                raise ImportFailure("export-invalid", f"{root.name}: shard exceeds the size limit")
+                raise ImportFailure(
+                    "export-invalid", f"{root.name}: shard exceeds the size limit"
+                )
             raw = root.read_bytes()
         except ImportFailure:
             raise
         except OSError as error:
-            raise ImportFailure("export-invalid", f"cannot read {root}: {error}") from error
+            raise ImportFailure(
+                "export-invalid", f"cannot read {root}: {error}"
+            ) from error
         shards.append((root.name, raw))
     elif root.is_dir():
         files = sorted(p for p in root.glob("conversations*.json") if p.is_file())
@@ -241,9 +319,13 @@ def read_conversations(root: Path) -> list[dict[str, Any]]:
             try:
                 raw = path.read_bytes()
             except OSError as error:
-                raise ImportFailure("export-invalid", f"cannot read {path}: {error}") from error
+                raise ImportFailure(
+                    "export-invalid", f"cannot read {path}: {error}"
+                ) from error
             if len(raw) > MAX_SHARD_BYTES:
-                raise ImportFailure("export-invalid", f"{path.name}: shard exceeds the size limit")
+                raise ImportFailure(
+                    "export-invalid", f"{path.name}: shard exceeds the size limit"
+                )
             shards.append((path.name, raw))
     else:
         raise ImportFailure("export-invalid", f"unsupported export root: {root}")
@@ -253,11 +335,16 @@ def read_conversations(root: Path) -> list[dict[str, Any]]:
         for conversation in _decode_shard(name, raw):
             conversation_id = conversation["conversationId"]
             if conversation_id in seen:
-                raise ImportFailure("export-invalid", f"duplicate conversation id in export: {conversation_id}")
+                raise ImportFailure(
+                    "export-invalid",
+                    f"duplicate conversation id in export: {conversation_id}",
+                )
             seen.add(conversation_id)
             conversations.append(conversation)
     if not conversations:
-        raise ImportFailure("export-invalid", "export contains no conversations with stable IDs")
+        raise ImportFailure(
+            "export-invalid", "export contains no conversations with stable IDs"
+        )
     return conversations
 
 
@@ -266,9 +353,13 @@ def read_mapping(path: Path) -> tuple[dict[str, dict[str, str]], str]:
         mapping_bytes = path.read_bytes()
         text = mapping_bytes.decode("utf-8")
     except FileNotFoundError as error:
-        raise ImportFailure("mapping-missing", f"assignment mapping file does not exist: {path}") from error
+        raise ImportFailure(
+            "mapping-missing", f"assignment mapping file does not exist: {path}"
+        ) from error
     except (OSError, UnicodeDecodeError) as error:
-        raise ImportFailure("mapping-invalid", f"cannot read assignment mapping {path}: {error}") from error
+        raise ImportFailure(
+            "mapping-invalid", f"cannot read assignment mapping {path}: {error}"
+        ) from error
     mapping: dict[str, dict[str, str]] = {}
     for line_number, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
@@ -277,28 +368,47 @@ def read_mapping(path: Path) -> tuple[dict[str, dict[str, str]], str]:
         try:
             value = json.loads(line)
         except json.JSONDecodeError as error:
-            raise ImportFailure("mapping-invalid", f"{path}:{line_number}: invalid JSON: {error}") from error
+            raise ImportFailure(
+                "mapping-invalid", f"{path}:{line_number}: invalid JSON: {error}"
+            ) from error
         if not isinstance(value, dict):
-            raise ImportFailure("mapping-invalid", f"{path}:{line_number}: expected an object")
+            raise ImportFailure(
+                "mapping-invalid", f"{path}:{line_number}: expected an object"
+            )
         conversation_id = value.get("conversation_id")
         assigned_id = value.get("assigned_session_id")
         worker_id = value.get("worker_id")
         if not isinstance(conversation_id, str) or not conversation_id.strip():
-            raise ImportFailure("mapping-invalid", f"{path}:{line_number}: conversation_id is required")
+            raise ImportFailure(
+                "mapping-invalid", f"{path}:{line_number}: conversation_id is required"
+            )
         if not isinstance(assigned_id, str) or not ASSIGNED_ID.fullmatch(assigned_id):
-            raise ImportFailure("mapping-invalid", f"{path}:{line_number}: assigned_session_id must be an R1 asg_ id")
+            raise ImportFailure(
+                "mapping-invalid",
+                f"{path}:{line_number}: assigned_session_id must be an R1 asg_ id",
+            )
         if not isinstance(worker_id, str) or not worker_id.strip():
-            raise ImportFailure("mapping-invalid", f"{path}:{line_number}: worker_id is required")
+            raise ImportFailure(
+                "mapping-invalid", f"{path}:{line_number}: worker_id is required"
+            )
         conversation_id = conversation_id.strip()
         if conversation_id in mapping:
-            raise ImportFailure("mapping-invalid", f"{path}:{line_number}: duplicate conversation_id {conversation_id}")
-        mapping[conversation_id] = {"assignedSessionId": assigned_id, "workerId": worker_id.strip()}
+            raise ImportFailure(
+                "mapping-invalid",
+                f"{path}:{line_number}: duplicate conversation_id {conversation_id}",
+            )
+        mapping[conversation_id] = {
+            "assignedSessionId": assigned_id,
+            "workerId": worker_id.strip(),
+        }
     if not mapping:
         raise ImportFailure("mapping-missing", f"assignment mapping is empty: {path}")
     return mapping, hashlib.sha256(mapping_bytes).hexdigest()
 
 
-def match_conversations(conversations: list[dict[str, Any]], mapping: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
+def match_conversations(
+    conversations: list[dict[str, Any]], mapping: dict[str, dict[str, str]]
+) -> list[dict[str, Any]]:
     exported = {item["conversationId"] for item in conversations}
     mapped = set(mapping)
     missing = sorted(exported - mapped)
@@ -306,7 +416,9 @@ def match_conversations(conversations: list[dict[str, Any]], mapping: dict[str, 
     if missing or extra:
         details = []
         if missing:
-            details.append(f"unmapped export conversation ids: {', '.join(missing[:20])}")
+            details.append(
+                f"unmapped export conversation ids: {', '.join(missing[:20])}"
+            )
         if extra:
             details.append(f"mapping ids absent from export: {', '.join(extra[:20])}")
         raise ImportFailure("mapping-incomplete", "; ".join(details))
@@ -339,7 +451,9 @@ def file_export_time(root: Path) -> dt.datetime:
         if root.is_dir():
             files = sorted(p for p in root.glob("conversations*.json") if p.is_file())
             if not files:
-                raise ImportFailure("export-missing", f"no conversations*.json shards in {root}")
+                raise ImportFailure(
+                    "export-missing", f"no conversations*.json shards in {root}"
+                )
             modified = max(path.stat().st_mtime for path in files)
         else:
             modified = root.stat().st_mtime
@@ -347,7 +461,9 @@ def file_export_time(root: Path) -> dt.datetime:
     except ImportFailure:
         raise
     except OSError as error:
-        raise ImportFailure("export-invalid", f"cannot stat export {root}: {error}") from error
+        raise ImportFailure(
+            "export-invalid", f"cannot stat export {root}: {error}"
+        ) from error
 
 
 def atomic_write(path: Path, text: str) -> None:
@@ -372,7 +488,9 @@ def write_document(out_dir: Path, document: dict[str, Any]) -> None:
     out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     serialized = json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
     atomic_write(out_dir / "latest.json", serialized)
-    history_fd = os.open(out_dir / "history.jsonl", os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+    history_fd = os.open(
+        out_dir / "history.jsonl", os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600
+    )
     os.fchmod(history_fd, 0o600)
     with os.fdopen(history_fd, "a", encoding="utf-8") as history:
         history.write(serialized)
@@ -404,7 +522,10 @@ def run(
         exported_at = file_export_time(export_file)
         age = (now - exported_at).total_seconds()
         if age > MAX_EXPORT_AGE_SECONDS:
-            raise ImportFailure("export-stale", f"latest export is {int(age // 86400)} days old (limit {MAX_EXPORT_AGE_SECONDS // 86400} days): {export_file}")
+            raise ImportFailure(
+                "export-stale",
+                f"latest export is {int(age // 86400)} days old (limit {MAX_EXPORT_AGE_SECONDS // 86400} days): {export_file}",
+            )
         conversations = read_conversations(export_file)
         mapping, mapping_hash = read_mapping(mapping_path)
         sessions = match_conversations(conversations, mapping)
@@ -424,7 +545,9 @@ def run(
                 "conversations": len(conversations),
                 "mapped": len(sessions),
                 "messages": sum(item["messageCount"] for item in sessions),
-                "modelIds": sorted({model for item in sessions for model in item["models"]}),
+                "modelIds": sorted(
+                    {model for item in sessions for model in item["models"]}
+                ),
                 "tokenUsage": None,
             },
         }

@@ -27,8 +27,8 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;

@@ -1174,9 +1174,9 @@ impl Registry {
             .map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?;
         let mut out = Vec::new();
         for row in rows {
-            out.push(row.map_err(|e| {
-                Error::backend(format!("registry: listing census rows: {e}"))
-            })?);
+            out.push(
+                row.map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?,
+            );
         }
         Ok(out)
     }
@@ -1240,7 +1240,9 @@ impl Registry {
         })?;
         let rows = self.census_rows()?;
         let latest = rows.last();
-        if let Some(advance) = leg_advances.iter().max_by(|a, b| a.advanced_at.cmp(&b.advanced_at))
+        if let Some(advance) = leg_advances
+            .iter()
+            .max_by(|a, b| a.advanced_at.cmp(&b.advanced_at))
         {
             let advance_epoch = parse_iso8601_utc(&advance.advanced_at).ok_or_else(|| {
                 Error::fatal(format!(
@@ -1276,7 +1278,9 @@ impl Registry {
         if let Some(publish) = publish
             && publish.current == publish.previous
         {
-            let newer = rows.iter().any(|row| row.measured_at > publish.previous_published_at);
+            let newer = rows
+                .iter()
+                .any(|row| row.measured_at > publish.previous_published_at);
             if !newer {
                 return Err(Error::fatal(format!(
                     "{CENSUS_STALE_CODE}: the publish at {} repeats the previous publish's counts ({} sessions / {} messages / {} chunks, previous publish {}) with no newer census row; a repeated number with no re-measurement behind it is a frozen count — run the recount runbook",
@@ -1809,9 +1813,8 @@ pub fn open_stage_registry(path: &Path) -> Result<Connection> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            Error::backend(format!("registry: creating {}: {e}", parent.display()))
-        })?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| Error::backend(format!("registry: creating {}: {e}", parent.display())))?;
     }
     let conn = open(path)?;
     ensure_registry(&conn)?;
@@ -1868,11 +1871,13 @@ fn count_shard(db_uri: &str) -> Result<ShardCounts> {
 
 /// Sum per-shard census counts into corpus totals (#18768).
 fn census_totals(per_shard: &std::collections::BTreeMap<String, ShardCounts>) -> ShardCounts {
-    per_shard.values().fold(ShardCounts::default(), |acc, c| ShardCounts {
-        sessions: acc.sessions + c.sessions,
-        messages: acc.messages + c.messages,
-        chunks: acc.chunks + c.chunks,
-    })
+    per_shard
+        .values()
+        .fold(ShardCounts::default(), |acc, c| ShardCounts {
+            sessions: acc.sessions + c.sessions,
+            messages: acc.messages + c.messages,
+            chunks: acc.chunks + c.chunks,
+        })
 }
 
 /// Encode per-shard census counts as the JSON object the
@@ -1914,7 +1919,12 @@ fn row_to_census(row: &rusqlite::Row<'_>) -> rusqlite::Result<CensusRow> {
     let mut per_shard = std::collections::BTreeMap::new();
     if let Some(object) = parsed.as_object() {
         for (unit, counts) in object {
-            let get = |key: &str| counts.get(key).and_then(serde_json::Value::as_i64).unwrap_or(0);
+            let get = |key: &str| {
+                counts
+                    .get(key)
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0)
+            };
             per_shard.insert(
                 unit.clone(),
                 ShardCounts {
@@ -1945,7 +1955,10 @@ fn row_to_census(row: &rusqlite::Row<'_>) -> rusqlite::Result<CensusRow> {
 /// strings. Days-from-civil is Howard Hinnant's algorithm, the same
 /// one `classify.rs` uses.
 fn parse_iso8601_utc(s: &str) -> Option<i64> {
-    let s = s.strip_suffix('Z').or_else(|| s.strip_suffix("+00:00")).unwrap_or(s);
+    let s = s
+        .strip_suffix('Z')
+        .or_else(|| s.strip_suffix("+00:00"))
+        .unwrap_or(s);
     let (date, time) = s.split_once('T')?;
     let mut d = date.split('-');
     let year: i64 = d.next()?.parse().ok()?;
@@ -2072,10 +2085,8 @@ mod tests {
     /// same watermark.
     #[test]
     fn promote_increments_the_corpus_watermark_exactly_once() {
-        let dir = std::env::temp_dir().join(format!(
-            "atlas-stage-unit-{}-watermark",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-watermark", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let reg_path = dir.join("registry.db");
@@ -2171,11 +2182,19 @@ mod tests {
         assert_eq!(rows[0].measured_at, "2026-12-03T00:00:00Z");
         assert_eq!(
             rows[0].totals(),
-            ShardCounts { sessions: 1, messages: 2, chunks: 3 }
+            ShardCounts {
+                sessions: 1,
+                messages: 2,
+                chunks: 3
+            }
         );
         assert_eq!(
             rows[0].per_shard["unit-one"],
-            ShardCounts { sessions: 1, messages: 2, chunks: 3 }
+            ShardCounts {
+                sessions: 1,
+                messages: 2,
+                chunks: 3
+            }
         );
 
         stage_census_unit(&dir, &reg, "unit-two", 2, 0);
@@ -2186,7 +2205,11 @@ mod tests {
         assert_eq!(rows[1].corpus_watermark, 2);
         assert_eq!(
             rows[1].totals(),
-            ShardCounts { sessions: 3, messages: 2, chunks: 5 }
+            ShardCounts {
+                sessions: 3,
+                messages: 2,
+                chunks: 5
+            }
         );
         assert_eq!(rows[1].per_shard.len(), 2);
 
@@ -2271,7 +2294,10 @@ mod tests {
         );
         // Changed counts are not a repeat: the leg passes.
         let changed = RepeatedPublish {
-            current: ShardCounts { sessions: 9, ..totals },
+            current: ShardCounts {
+                sessions: 9,
+                ..totals
+            },
             ..publish.clone()
         };
         reg.check_census_freshness("2026-12-03T00:00:00Z", &[], Some(&changed))
@@ -2313,7 +2339,11 @@ mod tests {
         assert_eq!(manual.corpus_watermark, 1);
         assert_eq!(
             manual.totals(),
-            ShardCounts { sessions: 1, messages: 1, chunks: 2 }
+            ShardCounts {
+                sessions: 1,
+                messages: 1,
+                chunks: 2
+            }
         );
         reg.check_census_freshness("2026-12-09T02:00:00Z", &advance, None)
             .expect("manual census clears the stale leg advance");

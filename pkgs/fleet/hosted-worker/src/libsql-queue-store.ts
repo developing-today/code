@@ -276,8 +276,7 @@ export const RESOLUTION_BACKFILL_UPDATES = [
            AND twin.id <> tasks.id AND twin.status IN ('queued','claimed','parked','blocked','done')) = 1`,
 ] as const;
 
-export const RESOLUTION_CENSUS_SQL =
-  "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
+export const RESOLUTION_CENSUS_SQL = "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
 export const RESOLUTION_RESOLVED_SQL =
   "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed') AND resolution IS NOT NULL";
 export const TASK_INSERT_COLS = TASK_COLS.split(", ").filter((c) => c !== "id");
@@ -1566,7 +1565,13 @@ export class LibSQLQueueStore implements QueueStore {
     this.db.exec(
       "UPDATE merge_intents SET state = ?, pr_number = ?, conflict_detail = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND state = ?",
-      set.state, set.pr_number, set.conflict_detail, set.updated_at, stackId, position, expectedState,
+      set.state,
+      set.pr_number,
+      set.conflict_detail,
+      set.updated_at,
+      stackId,
+      position,
+      expectedState,
     );
     return this.changes() === 1;
   }
@@ -1581,7 +1586,14 @@ export class LibSQLQueueStore implements QueueStore {
     this.db.exec(
       "UPDATE merge_intents SET base_branch = ?, head_sha = ?, base_head_sha = ?, updated_at = ? " +
         "WHERE stack_id = ? AND position = ? AND base_branch = ? AND state = ?",
-      set.base_branch, set.head_sha, set.base_head_sha, set.updated_at, stackId, position, expectedBase, expectedState,
+      set.base_branch,
+      set.head_sha,
+      set.base_head_sha,
+      set.updated_at,
+      stackId,
+      position,
+      expectedBase,
+      expectedState,
     );
     return this.changes() === 1;
   }

@@ -2247,6 +2247,28 @@ pub fn world_bundle_install_history(dir: &Path) -> Result<BundleInstallHistory> 
     )?))
 }
 
+/// Put `guest` under the hub's guest burn admission (#1067): the
+/// burn budget the runtime configures, its per-account bound (the
+/// bound applies to the shared budget itself; 0 = none, the budget's
+/// own configuration point), and the account registry the serve path
+/// installed, which the guest resolves its charge account against.
+/// Every path that builds a sandboxed world program goes through
+/// here, so a freshly installed program and the same program
+/// restored on reopen are admitted alike (#19350).
+#[cfg(feature = "sandbox")]
+pub(crate) fn admit_guest_under(
+    guest: &mut crate::sandbox::WorldInstance,
+    runtime: &crate::world_limits::RuntimeLimits,
+) {
+    let burn_budget =
+        crate::guest_burn::GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
+    if runtime.guest_burn_per_account_concurrency > 0 {
+        burn_budget.set_account_bound(Some(runtime.guest_burn_per_account_concurrency));
+    }
+    guest.set_burn_budget(burn_budget);
+    guest.set_account_registry(crate::account_charge::WorldAccountRegistry::shared());
+}
+
 #[derive(Debug, Default)]
 struct EmptyProgram;
 impl WorldProgram for EmptyProgram {}
@@ -2290,13 +2312,7 @@ async fn restore_program(
                 // resolves its charge account against the registry
                 // the serve path installed.
                 guest.set_charge_key(world_id.clone());
-                let burn_budget =
-                    crate::guest_burn::GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
-                if runtime.guest_burn_per_account_concurrency > 0 {
-                    burn_budget.set_account_bound(Some(runtime.guest_burn_per_account_concurrency));
-                }
-                guest.set_burn_budget(burn_budget);
-                guest.set_account_registry(crate::account_charge::WorldAccountRegistry::shared());
+                admit_guest_under(&mut guest, &runtime);
                 if let Some(snapshot) = &spec.snapshot {
                     guest
                         .restore(snapshot.as_bytes())
@@ -6277,5 +6293,36 @@ mod offline_update_tests {
                 complete: true,
             }
         );
+    }
+}
+
+#[cfg(all(test, feature = "sandbox"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod guest_admission_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::guest_burn::GuestBurnBudget;
+    use crate::world_limits::RuntimeLimits;
+
+    const COUNTER: &[u8] = include_bytes!("../../../examples/roc-counter/counter.wasm");
+
+    /// The install and restore paths share one admission setup
+    /// (#19350): the runtime's burn budget and the shared account
+    /// registry, which a bare instance does not carry.
+    #[test]
+    fn a_guest_admitted_under_the_runtime_gets_its_budget_and_registry() {
+        let runtime = RuntimeLimits::default();
+        let mut guest = crate::sandbox::Sandbox::compile(COUNTER, runtime.sandbox)
+            .unwrap()
+            .instantiate(1)
+            .unwrap();
+        assert!(!guest.has_account_registry());
+        admit_guest_under(&mut guest, &runtime);
+        assert!(guest.has_account_registry());
+        assert!(Arc::ptr_eq(
+            guest.burn_budget(),
+            &GuestBurnBudget::shared_for(runtime.guest_burn_concurrency)
+        ));
     }
 }

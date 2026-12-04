@@ -124,10 +124,7 @@ async fn api_layout_inspect(
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     match layout::inspect_sessions(tier, cap_list, requester, &sessions) {
-        Ok(view) => (
-            StatusCode::OK,
-            Json(json!({ "ok": true, "view": view })),
-        ),
+        Ok(view) => (StatusCode::OK, Json(json!({ "ok": true, "view": view }))),
         Err(err) => (
             StatusCode::FORBIDDEN,
             Json(json!({ "ok": false, "error": err.to_string() })),
@@ -416,10 +413,7 @@ fn build_app_semantic_doc(app: &str, last_action: Option<&str>) -> SemanticDoc {
                             kind: "row".to_owned(),
                             attrs: BTreeMap::new(),
                             text: None,
-                            children: vec![
-                                make_cell(true, "Surface"),
-                                make_cell(true, "Status"),
-                            ],
+                            children: vec![make_cell(true, "Surface"), make_cell(true, "Status")],
                         },
                         SemanticDocNode::Element {
                             kind: "row".to_owned(),
@@ -678,7 +672,11 @@ fn render_compat_gemini_html(app: &str, path: &str) -> String {
             link_idx += 1;
             let mut parts = rest.splitn(2, char::is_whitespace);
             let target = parts.next().unwrap_or("/");
-            let label = parts.next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(target);
+            let label = parts
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(target);
             let safe_href = if target.starts_with('/') {
                 target.to_owned()
             } else {
@@ -739,7 +737,6 @@ async fn compat_gemini_path_handler(
 ) -> impl IntoResponse {
     Html(render_compat_gemini_html(&sanitize_app_slug(&app), &path))
 }
-
 
 // =============================================================================
 // Scoped File Explorer API (`GET /api/files/list`, `GET /api/files/read`)
@@ -998,10 +995,12 @@ async fn api_files_read(
     }
 }
 
-
 pub(super) fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/sessions", get(api_sessions_get).post(api_sessions_post))
+        .route(
+            "/api/sessions",
+            get(api_sessions_get).post(api_sessions_post),
+        )
         .route("/api/layout/inspect", get(api_layout_inspect))
         .route("/api/layout/solve", post(api_layout_solve))
         .route("/api/sandbox-config", get(api_sandbox_config))

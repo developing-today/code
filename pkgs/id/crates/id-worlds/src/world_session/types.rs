@@ -249,6 +249,10 @@ pub(crate) enum ClientFrame {
         /// module; the actor compares it at the snapshot/admission point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_module_hash: Option<String>,
+        /// SHA-256 identity of the exact signed release manifest. This binds
+        /// the capability declaration and publisher to the same preflight.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_release_identity: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]

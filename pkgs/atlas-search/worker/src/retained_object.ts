@@ -15,12 +15,7 @@
 
 export type Family = "recommendation" | "search_history" | "hot_snapshot";
 
-export type RetentionClassName =
-  | "hot-short"
-  | "recommendation"
-  | "search-history"
-  | "snapshot-audit"
-  | "query-archive";
+export type RetentionClassName = "hot-short" | "recommendation" | "search-history" | "snapshot-audit" | "query-archive";
 
 export const FAMILIES: readonly Family[] = ["recommendation", "search_history", "hot_snapshot"];
 

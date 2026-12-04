@@ -2,14 +2,13 @@
 //! Core Graph D2 transclusion (`A1–A10` + live/snapshot), and Interchange export/import routes.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
 use std::sync::{PoisonError, RwLock};
 
-use axum::{Json, Router};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Json, Router};
 use id_core::graph::link_display::{GraphData, LinkData, ObjectData, Readers};
 use id_store::note_checkpoints::NoteRole;
 use serde::Deserialize;
@@ -21,13 +20,15 @@ use crate::markdown::{ConversionError, prosemirror_to_markdown};
 use crate::templates::html_escape;
 
 use super::apps_common::{
-    blake3_hex, canonical_json, confine_temp_dir, evaluate_effective_role, evaluate_read_authority,
-    html_nosniff, json_nosniff, sha256_hex, verify_ed25519_canonical,
+    blake3_hex, evaluate_effective_role, evaluate_read_authority, html_nosniff, json_nosniff,
+    sha256_hex,
 };
-use super::apps_knowledge_io::{
-    err_resp, policy_is_restrictive, read_confined_regular_file, sanitize_interchange_body,
-    write_confined_batch,
-};
+
+mod interchange;
+mod notion;
+
+use interchange::*;
+use notion::*;
 
 const MAX_DELEGATED_GRANT_SECS: i64 = 7 * 86_400;
 
@@ -107,7 +108,8 @@ struct CoreGraphLink {
 /// The D3 verbs the core graph keeps as links of their own. `embed` and
 /// `nest` have their own homes (an object's inner embeds, a collection's
 /// members), so they are not taken here.
-const CORE_GRAPH_LINK_VERBS: [&str; 5] = ["reply", "quote", "mention", "attach", "supersede"];
+pub(crate) const CORE_GRAPH_LINK_VERBS: [&str; 5] =
+    ["reply", "quote", "mention", "attach", "supersede"];
 
 /// What a change touched, so a reader of the journal sees only changes to
 /// what they may read now.
@@ -901,7 +903,10 @@ pub(crate) fn router() -> Router<AppState> {
             get(api_core_graph_object_get).post(api_core_graph_object_post),
         )
         .route("/api/core-graph/edit", post(api_core_graph_edit))
-        .route("/api/core-graph/collection", post(api_core_graph_collection))
+        .route(
+            "/api/core-graph/collection",
+            post(api_core_graph_collection),
+        )
         .route(
             "/api/core-graph/collection/add",
             post(api_core_graph_collection_add),
@@ -910,7 +915,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/core-graph/backlinks", get(api_core_graph_backlinks))
         .route("/api/core-graph/changes", get(api_core_graph_changes))
         .route("/api/core-graph/direct", get(api_core_graph_direct))
-        .route("/api/core-graph/transclude", post(api_core_graph_transclude))
+        .route(
+            "/api/core-graph/transclude",
+            post(api_core_graph_transclude),
+        )
         // Interchange
         .route("/api/interchange/export", post(api_interchange_export))
         .route("/api/interchange/import", post(api_interchange_import))
@@ -925,261 +933,6 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 // =============================================================================
-// Notion Workspace & Importer (`/api/notion/*`)
-// =============================================================================
-
-async fn api_notion_page_post(State(state): State<AppState>, Json(raw): Json<Value>) -> Response {
-    let id = raw
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("page-1")
-        .to_owned();
-    let owner = raw
-        .get("owner")
-        .and_then(Value::as_str)
-        .unwrap_or("alice")
-        .to_owned();
-    let object_policy = raw.get("object_policy").cloned();
-    let owner_user_default = raw.get("owner_user_default").cloned();
-
-    let page = NotionPage {
-        owner,
-        object_policy,
-        owner_user_default,
-        raw: raw.clone(),
-    };
-    let kn = &state.default_home.routes_state().knowledge;
-    kn.notion
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .pages
-        .insert(id, page);
-
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "page": raw }))
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionPageQuery {
-    id: String,
-    actor: Option<String>,
-    server_config: Option<String>,
-}
-
-async fn api_notion_page_get(
-    State(state): State<AppState>,
-    Query(query): Query<NotionPageQuery>,
-) -> Response {
-    let actor = query.actor.as_deref().unwrap_or("anon");
-    let server_val = query.server_config.map(Value::String);
-    let kn = &state.default_home.routes_state().knowledge;
-    let notion = kn.notion.read().unwrap_or_else(PoisonError::into_inner);
-    let Some(page) = notion.pages.get(&query.id) else {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "access_denied" }),
-        );
-    };
-    let dec = evaluate_read_authority(
-        &page.owner,
-        page.object_policy.as_ref(),
-        page.owner_user_default.as_ref(),
-        server_val.as_ref(),
-        actor,
-    );
-    if !dec.allowed {
-        return json_nosniff(
-            StatusCode::FORBIDDEN,
-            json!({ "ok": false, "error": "access_denied" }),
-        );
-    }
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "level": dec.level,
-            "page": page.raw,
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionDbReq {
-    id: String,
-    rows: Option<Vec<Value>>,
-}
-
-async fn api_notion_db(State(state): State<AppState>, Json(req): Json<NotionDbReq>) -> Response {
-    let rows = req.rows.unwrap_or_default();
-    let count = rows.len();
-    let kn = &state.default_home.routes_state().knowledge;
-    kn.notion
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .databases
-        .insert(req.id.clone(), NotionDb { rows });
-    json_nosniff(
-        StatusCode::OK,
-        json!({ "ok": true, "id": req.id, "count": count }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionDbQueryReq {
-    id: String,
-    filter_status: Option<String>,
-    sort_by: Option<String>,
-}
-
-async fn api_notion_db_query(
-    State(state): State<AppState>,
-    Json(req): Json<NotionDbQueryReq>,
-) -> Response {
-    let kn = &state.default_home.routes_state().knowledge;
-    let notion = kn.notion.read().unwrap_or_else(PoisonError::into_inner);
-    let Some(db) = notion.databases.get(&req.id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-
-    let mut rows: Vec<Value> = db
-        .rows
-        .iter()
-        .filter(|row| {
-            req.filter_status
-                .as_deref()
-                .is_none_or(|st| row.get("status").and_then(Value::as_str) == Some(st))
-        })
-        .cloned()
-        .collect();
-
-    if let Some(ref field) = req.sort_by {
-        rows.sort_by(|a, b| {
-            let va = a.get(field);
-            let vb = b.get(field);
-            match (va, vb) {
-                (Some(Value::String(sa)), Some(Value::String(sb))) => sa.cmp(sb),
-                (Some(Value::Number(na)), Some(Value::Number(nb))) => na
-                    .as_f64()
-                    .unwrap_or(0.0)
-                    .total_cmp(&nb.as_f64().unwrap_or(0.0)),
-                _ => canonical_json(va.unwrap_or(&Value::Null))
-                    .cmp(&canonical_json(vb.unwrap_or(&Value::Null))),
-            }
-        });
-    }
-
-    let rollup_total: f64 = rows
-        .iter()
-        .filter_map(|r| r.get("points").and_then(Value::as_f64))
-        .sum();
-    let rollup_val = if (rollup_total.fract()).abs() < f64::EPSILON {
-        #[allow(clippy::cast_possible_truncation)]
-        let int_total = rollup_total as i64;
-        json!(int_total)
-    } else {
-        json!(rollup_total)
-    };
-
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "rows": rows,
-            "rollup_total": rollup_val,
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NotionImportReq {
-    notion_version: String,
-    cursors: Option<Vec<String>>,
-    pages: Option<Vec<Value>>,
-}
-
-async fn api_notion_import(
-    State(state): State<AppState>,
-    Json(req): Json<NotionImportReq>,
-) -> Response {
-    if req.notion_version != "2025-09-03" {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "ok": false,
-                "error": "unsupported_notion_api_version",
-                "expected": "2025-09-03",
-            }),
-        );
-    }
-
-    let mut seen_cursors = HashSet::new();
-    for cursor in req.cursors.unwrap_or_default() {
-        if !seen_cursors.insert(cursor) {
-            return json_nosniff(
-                StatusCode::BAD_REQUEST,
-                json!({ "ok": false, "error": "pagination_cycle_detected" }),
-            );
-        }
-    }
-
-    let kn = &state.default_home.routes_state().knowledge;
-    let mut notion = kn.notion.write().unwrap_or_else(PoisonError::into_inner);
-    let mut created = 0usize;
-    let mut updated = 0usize;
-
-    for page in req.pages.unwrap_or_default() {
-        let ext_id = page
-            .get("external_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        if ext_id.is_empty() {
-            continue;
-        }
-        let digest = sha256_hex(canonical_json(&page).as_bytes());
-        match notion.imported_by_external_id.get(&ext_id) {
-            Some((existing_digest, _)) if *existing_digest == digest => {}
-            Some(_) => {
-                notion
-                    .imported_by_external_id
-                    .insert(ext_id, (digest, page.clone()));
-                updated += 1;
-            }
-            None => {
-                notion
-                    .imported_by_external_id
-                    .insert(ext_id, (digest, page.clone()));
-                notion.items.push(page);
-                created += 1;
-            }
-        }
-    }
-
-    let total_items = notion.items.len();
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "created": created,
-            "updated": updated,
-            "total_items": total_items,
-            "manifest": {
-                "notion_version": "2025-09-03",
-                "auth_redacted": true,
-                "fidelity": [
-                    { "class": "exact", "feature": "headings_and_paragraphs" },
-                    { "class": "degrades", "feature": "notion_callouts_to_blockquotes" },
-                    { "class": "user-choice", "feature": "external_embed_handling" },
-                    { "class": "unsupported", "feature": "synced_proprietary_widgets" }
-                ],
-            },
-        }),
-    )
-}
-
-// =============================================================================
 // Obsidian Vault & `#17070` / `#1369` Editor
 // =============================================================================
 
@@ -1191,7 +944,10 @@ pub(crate) fn parse_obsidian_markdown(content: &str) -> (Value, Vec<String>, Vec
     let mut nodes: Vec<Value> = Vec::new();
     let mut idx = 0usize;
 
-    if lines.first().is_some_and(|l| l.trim_end_matches('\r') == "---") {
+    if lines
+        .first()
+        .is_some_and(|l| l.trim_end_matches('\r') == "---")
+    {
         let closing = lines
             .iter()
             .enumerate()
@@ -1631,8 +1387,7 @@ async fn api_core_graph_object_post(
     let existing = cg.objects.get(&req.id).cloned();
     if let Some(ref existing) = existing {
         let caller = req.actor.as_deref().unwrap_or("outsider");
-        let is_manager =
-            existing.owner == caller || existing.managers.iter().any(|m| m == caller);
+        let is_manager = existing.owner == caller || existing.managers.iter().any(|m| m == caller);
         if !can_write_cg_object(existing, caller) {
             return json_nosniff(
                 StatusCode::FORBIDDEN,
@@ -1765,10 +1520,7 @@ async fn api_core_graph_object_get(
     let id = query.id.unwrap_or_else(|| "doc-1".to_owned());
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
     let Some(doc) = cg.objects.get(&id) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,
@@ -1880,6 +1632,11 @@ struct CoreGraphColReq {
     /// Who is asking. Replacing a collection that already exists needs its
     /// owner or one of its managers; a missing actor is an outsider.
     actor: Option<String>,
+    /// Only start a new collection: an id already taken by a collection,
+    /// an object or a link is refused with `id_taken` instead of being
+    /// replaced, so a page's "start a collection" can never empty one.
+    #[serde(default)]
+    create_only: bool,
 }
 
 /// Whether `actor` may organise `col`: change its members or replace it.
@@ -1908,7 +1665,21 @@ async fn api_core_graph_collection(
         .core_graph
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    let replacing = cg.collections.get(&req.id).is_some();
+    let replacing = cg.collections.contains_key(&req.id);
+    if req.create_only && req.id.trim().is_empty() {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "field_required" }),
+        );
+    }
+    if req.create_only
+        && (replacing || cg.objects.contains_key(&req.id) || cg.links.contains_key(&req.id))
+    {
+        return json_nosniff(
+            StatusCode::CONFLICT,
+            json!({ "ok": false, "error": "id_taken" }),
+        );
+    }
     if let Some(existing) = cg.collections.get(&req.id) {
         let actor = req.actor.as_deref().unwrap_or("outsider");
         if !can_organise_cg_collection(existing, actor) {
@@ -2207,10 +1978,7 @@ async fn api_core_graph_direct(
     // A7: `grant_id` is ALWAYS ignored outside embed slots.
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
     let Some(obj) = cg.objects.get(&query.id) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,
@@ -2363,10 +2131,7 @@ async fn api_core_graph_transclude(
     let source_id = req.source_id.as_deref().unwrap_or("pub-post");
     let now = req.now.unwrap_or(1_700_000_000);
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
 
     let Some(source) = cg.objects.get(source_id) else {
         return json_nosniff(
@@ -2518,315 +2283,6 @@ async fn api_core_graph_transclude(
                 "uri": format!("id://{}", source.id),
             },
             "slots": slots,
-        }),
-    )
-}
-
-// =============================================================================
-// Interchange Export & Fail-Closed Native Export (`/api/interchange/*`)
-// =============================================================================
-
-
-#[derive(Debug, Deserialize)]
-struct InterchangeExportReq {
-    actor: Option<String>,
-    out_dir: String,
-    profile: Option<String>,
-}
-
-async fn api_interchange_export(
-    State(state): State<AppState>,
-    Json(req): Json<InterchangeExportReq>,
-) -> Response {
-    let out_dir = match confine_temp_dir(&req.out_dir) {
-        Ok(d) => d,
-        Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_out_dir"),
-    };
-
-    let actor = req.actor.as_deref().unwrap_or("alice");
-    let profile = req.profile.as_deref().unwrap_or("obsidian");
-    let server_deny = Value::String("deny".to_owned());
-
-    let mut exported = Vec::new();
-    let mut mapping_ledger = BTreeMap::new();
-    let mut file_writes: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut att_writes: Vec<(String, Vec<u8>)> = Vec::new();
-
-    {
-        let kn = &state.default_home.routes_state().knowledge;
-        let ic = kn
-            .interchange
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-
-        for obj in ic.objects.values() {
-            let dec = evaluate_read_authority(
-                &obj.owner,
-                Some(&obj.object_policy),
-                None,
-                Some(&server_deny),
-                actor,
-            );
-            if !dec.allowed {
-                continue;
-            }
-            let filename = format!("{}-{}.md", obj.namespace, obj.id);
-            let tags_yaml = obj.tags.join(", ");
-            let safe_body = sanitize_interchange_body(&obj.body);
-            let mut md = String::new();
-            let _ = writeln!(md, "---");
-            let _ = writeln!(md, "_id_export_id: {}", obj.id);
-            let _ = writeln!(md, "_id_revision_id: {}", obj.revision);
-            let _ = writeln!(md, "title: {}", obj.title);
-            let _ = writeln!(md, "tags: [{tags_yaml}]");
-            let _ = writeln!(md, "---");
-            let _ = writeln!(md, "{safe_body}");
-
-            file_writes.push((filename.clone(), md.into_bytes()));
-
-            let attachment_rel: Option<String> =
-                if let Some((att_name, att_body)) = &obj.attachment {
-                    let prefix = &sha256_hex(att_body.as_bytes())[..12];
-                    let att_file = format!("{prefix}-{att_name}");
-                    let rel = format!("_attachments/{att_file}");
-                    att_writes.push((att_file, att_body.as_bytes().to_vec()));
-                    Some(rel)
-                } else {
-                    None
-                };
-
-            mapping_ledger.insert(obj.id.clone(), filename.clone());
-            exported.push(json!({
-                "export_id": obj.id,
-                "namespace": obj.namespace,
-                "revision": obj.revision,
-                "title": obj.title,
-                "file": filename,
-                "attachment": attachment_rel,
-            }));
-        }
-    }
-
-    let manifest = json!({
-        "schema": "id-interchange/v1",
-        "profile": profile,
-        "exported": exported,
-        "mapping_ledger": mapping_ledger,
-    });
-    file_writes.push((
-        "manifest.json".to_owned(),
-        serde_json::to_vec_pretty(&manifest).unwrap_or_default(),
-    ));
-    if let Err((status, code)) = write_confined_batch(&out_dir, &file_writes, &att_writes) {
-        return err_resp(status, code);
-    }
-
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "manifest": manifest }))
-}
-
-#[derive(Debug, Deserialize)]
-struct InterchangeImportReq {
-    in_dir: String,
-}
-
-async fn api_interchange_import(Json(req): Json<InterchangeImportReq>) -> Response {
-    let in_dir = match confine_temp_dir(&req.in_dir) {
-        Ok(d) => d,
-        Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_in_dir"),
-    };
-    let manifest_raw = match read_confined_regular_file(&in_dir, "manifest.json") {
-        Ok(raw) => raw,
-        Err("invalid_entry_path") => return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path"),
-        Err(_) => return err_resp(StatusCode::BAD_REQUEST, "missing_manifest"),
-    };
-    let Ok(manifest) = serde_json::from_str::<Value>(&manifest_raw) else {
-        return err_resp(StatusCode::BAD_REQUEST, "invalid_manifest");
-    };
-
-    let mut imported = Vec::new();
-    for entry in manifest
-        .get("exported")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-    {
-        let file = entry.get("file").and_then(Value::as_str).unwrap_or("");
-        let md = match read_confined_regular_file(&in_dir, file) {
-            Ok(md) => md,
-            Err("invalid_entry_path") => {
-                return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path");
-            }
-            Err(_) => return err_resp(StatusCode::BAD_REQUEST, "missing_entry_file"),
-        };
-        imported.push(json!({
-            "export_id": entry.get("export_id").cloned().unwrap_or(Value::Null),
-            "title": entry.get("title").cloned().unwrap_or(Value::Null),
-            "md": md,
-        }));
-    }
-
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "schema": "id-interchange/v1",
-            "imported": imported,
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-struct NativeExportReq {
-    actor: Option<String>,
-    out_dir: String,
-}
-
-async fn api_interchange_native_export(
-    State(state): State<AppState>,
-    Json(req): Json<NativeExportReq>,
-) -> Response {
-    let out_dir = match confine_temp_dir(&req.out_dir) {
-        Ok(d) => d,
-        Err(_err) => return err_resp(StatusCode::BAD_REQUEST, "invalid_out_dir"),
-    };
-    let actor = req.actor.as_deref().unwrap_or("alice");
-    let server_deny = Value::String("deny".to_owned());
-
-    let archive = {
-        let kn = &state.default_home.routes_state().knowledge;
-        let ic = kn
-            .interchange
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-
-        // R11 Fail-Closed Closure Check BEFORE writing ANY file to `out_dir`!
-        for ev in &ic.signed_events {
-            let mut required_ids = vec![ev.object_id.as_str()];
-            for r in &ev.refs {
-                required_ids.push(r.as_str());
-            }
-            for oid in required_ids {
-                let Some(obj) = ic.objects.get(oid) else {
-                    return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
-                };
-                let dec = evaluate_read_authority(
-                    &obj.owner,
-                    Some(&obj.object_policy),
-                    None,
-                    Some(&server_deny),
-                    actor,
-                );
-                if !dec.allowed {
-                    return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");
-                }
-            }
-        }
-
-        let objects_json: Vec<Value> = ic
-            .objects
-            .values()
-            .map(|o| {
-                json!({
-                    "id": o.id,
-                    "title": o.title,
-                    "object_policy": o.object_policy,
-                })
-            })
-            .collect();
-        json!({
-            "schema": "id-native-export/v1",
-            "objects": objects_json,
-        })
-    };
-
-    let files = [(
-        "native-archive.json".to_owned(),
-        serde_json::to_vec_pretty(&archive).unwrap_or_default(),
-    )];
-    if let Err((status, code)) = write_confined_batch(&out_dir, &files, &[]) {
-        return err_resp(status, code);
-    }
-
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "archive": archive }))
-}
-
-#[derive(Debug, Deserialize)]
-struct NativeImportReq {
-    archive: Value,
-    signature: String,
-    pubkey: String,
-}
-
-async fn api_interchange_native_import(
-    State(state): State<AppState>,
-    Json(req): Json<NativeImportReq>,
-) -> Response {
-    if !verify_ed25519_canonical(&req.archive, &req.signature, &req.pubkey) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "tampered_archive_rejected_atomically" }),
-        );
-    }
-    let objs = req
-        .archive
-        .get("objects")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let kn = &state.default_home.routes_state().knowledge;
-    let mut ic = kn
-        .interchange
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let mut seen_restrictive: HashSet<String> = objs
-        .iter()
-        .filter(|obj| obj.get("object_policy").is_none_or(policy_is_restrictive))
-        .map(|obj| {
-            obj.get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_owned()
-        })
-        .collect();
-    let mut restored = Vec::with_capacity(objs.len());
-    for obj in objs {
-        let id = obj.get("id").and_then(Value::as_str).unwrap_or("unknown");
-        let existing_restrictive = seen_restrictive.contains(id)
-            || ic
-                .objects
-                .get(id)
-                .is_some_and(|existing| policy_is_restrictive(&existing.object_policy))
-            || ic.restored.iter().any(|prev| {
-                prev.get("id").and_then(Value::as_str) == Some(id)
-                    && prev
-                        .get("effective_policy")
-                        .is_some_and(policy_is_restrictive)
-            });
-        // R10: restore NEVER widens ACLs — clamp already-private objects & defaults to private!
-        let effective_policy = if existing_restrictive {
-            "private"
-        } else {
-            match obj.get("object_policy").and_then(Value::as_str) {
-                Some("private" | "deny") | None => "private",
-                Some(other) => other,
-            }
-        };
-        if existing_restrictive || effective_policy != "public" {
-            seen_restrictive.insert(id.to_owned());
-        }
-        restored.push(json!({
-            "id": id,
-            "effective_policy": effective_policy,
-        }));
-    }
-    ic.restored.extend(restored.clone());
-
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "restored_count": restored.len(),
-            "restored": restored,
         }),
     )
 }

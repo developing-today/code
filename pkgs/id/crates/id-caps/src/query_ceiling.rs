@@ -358,10 +358,7 @@ mod tests {
     /// A one-input freshness frontier: the `feed` list input at
     /// head sequence `head_seq`.
     fn frontier_at(head_seq: u64) -> FreshnessFrontier {
-        FreshnessFrontier::from_inputs([(
-            InputId::new("feed"),
-            InputFrontier::list(head_seq, 0),
-        )])
+        FreshnessFrontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
     }
 
     fn cap_with_ceiling(head_seq: u64, expires_at: u64) -> CeilingQueryCap {
@@ -428,13 +425,10 @@ mod tests {
         let cap = cap_with_ceiling(10, 1_000);
         // A frontier over a different input set cannot be compared
         // with the ceiling, so it cannot be shown to be within it.
-        let foreign = FreshnessFrontier::from_inputs([(
-            InputId::new("other"),
-            InputFrontier::relation(3),
-        )]);
-        let error =
-            serve_within_ceiling(&cap, &query, &snapshot, &foreign, &Profile::INITIAL, 500)
-                .unwrap_err();
+        let foreign =
+            FreshnessFrontier::from_inputs([(InputId::new("other"), InputFrontier::relation(3))]);
+        let error = serve_within_ceiling(&cap, &query, &snapshot, &foreign, &Profile::INITIAL, 500)
+            .unwrap_err();
         assert_eq!(error, CeilingServeError::IncomparableFrontier);
         assert_eq!(error.class(), "cap_frontier_incomparable");
     }
@@ -521,10 +515,8 @@ mod tests {
         );
 
         // An incomparable ceiling cannot be shown to narrow.
-        let foreign = FreshnessFrontier::from_inputs([(
-            InputId::new("other"),
-            InputFrontier::relation(3),
-        )]);
+        let foreign =
+            FreshnessFrontier::from_inputs([(InputId::new("other"), InputFrontier::relation(3))]);
         assert_eq!(
             cap.attenuate(600, foreign).unwrap_err(),
             CeilingAttenuateError::IncomparableCeiling

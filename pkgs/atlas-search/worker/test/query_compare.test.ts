@@ -4,12 +4,7 @@
  * `versions` field, and the report is a pure function of the archive.
  */
 import { describe, expect, it } from "vitest";
-import {
-  MemoryArchiveSink,
-  servedSetHash,
-  type ArchivedAnswer,
-  type ServedEntry,
-} from "../src/query_archive";
+import { MemoryArchiveSink, servedSetHash, type ArchivedAnswer, type ServedEntry } from "../src/query_archive";
 import {
   compareArchive,
   compareSeries,
@@ -133,7 +128,11 @@ describe("series diff (§4.3)", () => {
     await sink.append("atlas-query-archive-2026-12-02.jsonl.zst", `${JSON.stringify(other)}\n${JSON.stringify(b)}\n`);
     const loaded = await readSeriesFromSink(
       sink,
-      ["atlas-query-archive-2026-12-01.jsonl.zst", "atlas-query-archive-2026-12-02.jsonl.zst", "atlas-query-archive-2026-12-03.jsonl.zst"],
+      [
+        "atlas-query-archive-2026-12-01.jsonl.zst",
+        "atlas-query-archive-2026-12-02.jsonl.zst",
+        "atlas-query-archive-2026-12-03.jsonl.zst",
+      ],
       seriesKeyOf(a),
     );
     expect(loaded.map((x) => x.query_id)).toEqual(["q-1", "q-2"]);

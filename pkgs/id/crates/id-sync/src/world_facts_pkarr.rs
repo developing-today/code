@@ -66,9 +66,8 @@ pub fn resolve_facts(world_key: &[u8; 32], payload: &[u8]) -> Result<Option<Sign
     let Some(body) = records.pop() else {
         return Ok(None);
     };
-    let record = SignedWorldFacts::from_bytes(&body).map_err(|refusal| {
-        anyhow!("facts record does not decode: {}", refusal.code())
-    })?;
+    let record = SignedWorldFacts::from_bytes(&body)
+        .map_err(|refusal| anyhow!("facts record does not decode: {}", refusal.code()))?;
     record
         .verify_signature()
         .map_err(|refusal| anyhow!("facts record does not verify: {}", refusal.code()))?;
@@ -107,7 +106,7 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use id_caps::declaration::ProviderIdentity;
     use id_caps::world_facts::{
-        FACTS_HASH_ALGORITHM, PersistencePolicy, WorldFacts, WORLD_FACTS_FORMAT_VERSION,
+        FACTS_HASH_ALGORITHM, PersistencePolicy, WORLD_FACTS_FORMAT_VERSION, WorldFacts,
     };
 
     const ISSUED: u64 = 1_763_500_000;
@@ -253,8 +252,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let tampered =
-            PkarrItem::sign_packet(&key, item.timestamp_us, packet).unwrap();
+        let tampered = PkarrItem::sign_packet(&key, item.timestamp_us, packet).unwrap();
         assert!(resolve_facts(&world, &tampered.to_relay_payload()).is_err());
     }
 

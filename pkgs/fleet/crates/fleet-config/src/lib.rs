@@ -622,6 +622,17 @@ pub const DEFAULT_SECRETS_TOKEN_FILE: &str = "tools/secrets-broker-token";
 /// cloudflare_door_url` does not name another door.
 pub const DEFAULT_SECRETS_DOOR_URL: &str = "https://fleet-hosted.developing-today.workers.dev";
 
+/// The default per-attempt ceiling, in seconds, on one Cloudflare
+/// secrets-door exchange (#19391). Measured seat-to-Cloudflare
+/// latency ran 14-25s+ (2026-12-02), so the historical compiled-in
+/// 10s ceiling made the door leg permanently ineffective from this
+/// seat; 30s covers the measured band while still failing over to
+/// the next chain leg in bounded time. `[secrets]
+/// cloudflare_door_timeout_secs` overrides it, and the
+/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable overrides
+/// both.
+pub const DEFAULT_SECRETS_DOOR_TIMEOUT_SECS: u64 = 30;
+
 /// pm-dispatch's port on the laptop (pm-stack/dispatch: the intake
 /// service binds loopback + the tailnet address there).
 pub const PORT_DISPATCH: u16 = 4879;
@@ -774,6 +785,15 @@ pub struct SecretsConfig {
     /// Bearer token, in memory only, never logged or persisted.
     /// Setting it is what inserts the door leg into the chain.
     pub cloudflare_door_token_file: Option<String>,
+    /// Per-attempt ceiling, in seconds, on one Cloudflare
+    /// secrets-door exchange (#19391): connect + write + read for
+    /// a single lookup. Unset is
+    /// [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]; the
+    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
+    /// overrides it. `0` is rejected at load: a zero ceiling would
+    /// disable the door leg silently instead of naming the
+    /// misconfiguration.
+    pub cloudflare_door_timeout_secs: Option<u64>,
     /// Bitwarden Secrets Manager project id that secret writes
     /// (`fleet-secrets`' store path, used by `fleet bridge exchange`)
     /// create into (#14370). The `FLEET_BWS_PROJECT_ID` environment
@@ -1236,6 +1256,12 @@ impl Config {
         // and is the same misspelling class — `active < 0` is false
         // for every count, so 0 makes every execution home
         // permanently ineligible instead of meaning "no limit".
+        if self.secrets.cloudflare_door_timeout_secs == Some(0) {
+            return Err(reject(
+                "[secrets] cloudflare_door_timeout_secs",
+                DEFAULT_SECRETS_DOOR_TIMEOUT_SECS,
+            ));
+        }
         if self.dispatch_test.threshold == Some(0) {
             return Err(reject(
                 "[dispatch-test] threshold",
@@ -2252,6 +2278,28 @@ impl Config {
             .map(resolve_under_home)
     }
 
+    /// The per-attempt ceiling, in seconds, on one Cloudflare
+    /// secrets-door exchange (#19391). The
+    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
+    /// overrides `[secrets] cloudflare_door_timeout_secs`, which
+    /// overrides [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]. An env
+    /// value that does not parse as a positive integer is ignored
+    /// (the config value stands), matching how this crate treats
+    /// unparseable env overrides elsewhere; a configured `0` never
+    /// reaches here — load rejects it.
+    pub fn secrets_cloudflare_door_timeout_secs(&self) -> u64 {
+        if let Ok(raw) = std::env::var("FLEET_SECRETS_DOOR_TIMEOUT_SECS") {
+            if let Ok(secs) = raw.trim().parse::<u64>() {
+                if secs > 0 {
+                    return secs;
+                }
+            }
+        }
+        self.secrets
+            .cloudflare_door_timeout_secs
+            .unwrap_or(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
+    }
+
     /// The 1Password vault for the client-side op source (#14151),
     /// if the operator named one in `[secrets]`. Env
     /// `FLEET_OP_VAULT` beats this value; see
@@ -2348,6 +2396,26 @@ mod tests {
         assert_eq!(parse_tailnet_proxy_env("HTTP_PROXY=http://x\n"), None);
         assert_eq!(parse_tailnet_proxy_env("export HTTPS_PROXY=\n"), None);
         assert_eq!(parse_tailnet_proxy_env(""), None);
+    }
+
+    #[test]
+    fn cloudflare_door_timeout_secs_parses_validates_and_defaults() {
+        // Oracle (#19391 acceptance): the config value is the
+        // effective door timeout; unset is the documented 30s
+        // default; 0 is a load-time parse error naming the field.
+        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 45\n");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.secrets_cloudflare_door_timeout_secs(), 45);
+        let (_dir, path) = write_temp("");
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(
+            cfg.secrets_cloudflare_door_timeout_secs(),
+            DEFAULT_SECRETS_DOOR_TIMEOUT_SECS
+        );
+        assert_eq!(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS, 30);
+        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 0\n");
+        let err = Config::load_from(&path).unwrap_err().to_string();
+        assert!(err.contains("cloudflare_door_timeout_secs"), "{err}");
     }
 
     fn write_temp(contents: &str) -> (tempfile_dir::Dir, PathBuf) {

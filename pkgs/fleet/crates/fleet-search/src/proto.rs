@@ -37,6 +37,20 @@ pub enum Sensitivity {
 }
 
 impl Sensitivity {
+    /// Parse a CLI ceiling spelling. Canonical names are the public
+    /// interface; retired spellings remain aliases for compatibility.
+    /// Stored labels and wire serialization continue to use `from_name`
+    /// and `name` below.
+    pub fn from_cli_name(name: &str) -> Option<Sensitivity> {
+        match name {
+            "public" | "shareable" => Some(Sensitivity::Shareable),
+            "internal" | "personal" => Some(Sensitivity::Personal),
+            "private" | "local-only" => Some(Sensitivity::LocalOnly),
+            "sensitive" | "secret-bearing" => Some(Sensitivity::SecretBearing),
+            _ => None,
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
             "shareable" => Some(Sensitivity::Shareable),

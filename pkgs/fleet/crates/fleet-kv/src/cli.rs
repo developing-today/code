@@ -1430,15 +1430,12 @@ fn execute_central(
                 }
             }
         }
-        Command::RestoreArchive => match archive::restore_with_blobs(
-            store,
-            identity,
-            primary,
-            archive_blob_reader(),
-        ) {
-            Ok(restored) => write_restored(out, &restored),
-            Err(error) => return refuse_archive(err, &error),
-        },
+        Command::RestoreArchive => {
+            match archive::restore_with_blobs(store, identity, primary, archive_blob_reader()) {
+                Ok(restored) => write_restored(out, &restored),
+                Err(error) => return refuse_archive(err, &error),
+            }
+        }
         command @ (Command::NamespaceDefine { .. }
         | Command::NamespaceList
         | Command::GrantList { .. }
