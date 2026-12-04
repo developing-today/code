@@ -171,13 +171,17 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
   let stub: ReturnType<typeof Bun.serve>;
   let stubUrl = "";
   let requestedLimits: number[] = [];
+  let requestedCursors: (string | null)[] = [];
   let totalSessions = 0;
   beforeAll(() => {
     stub = Bun.serve({
       port: 0,
       fetch(req) {
-        const limit = Number(new URL(req.url).searchParams.get("limit"));
+        const query = new URL(req.url).searchParams;
+        const limit = Number(query.get("limit"));
+        const cursor = query.get("cursor");
         requestedLimits.push(limit);
+        requestedCursors.push(cursor);
         // Mirror the real server: `limit` is capped at 200 and a larger
         // probe is rejected outright — the pre-#13149 ladder's first probe
         // (1000) therefore threw on every call.
@@ -191,8 +195,19 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
             { status: 400 },
           );
         }
-        const count = Math.min(totalSessions, limit);
-        return Response.json({ data: Array.from({ length: count }, (_, i) => ({ id: `ses-${i}` })) });
+        const start = cursor === null ? 0 : Number(cursor.replace("cursor-", ""));
+        const count = Math.min(totalSessions - start, limit);
+        const data = Array.from({ length: count }, (_, offset) => {
+          const index = start + offset;
+          return {
+            id: `ses-${index}`,
+            directory: index === 200 ? "/worktrees/occupied" : "/worktrees/other",
+          };
+        });
+        // The server includes a next cursor on every non-empty page; a
+        // short page is nevertheless the terminal page.
+        const next = count > 0 ? `cursor-${start + count}` : undefined;
+        return Response.json({ data, cursor: { next } });
       },
     });
     stubUrl = `http://127.0.0.1:${stub.port}`;
@@ -203,19 +218,25 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
 
   test("probes at the server's 200 cap and returns a below-cap list as complete", async () => {
     requestedLimits = [];
+    requestedCursors = [];
     totalSessions = 60;
     const client = new OpenCodeClient(stubUrl, authFile("ls-complete.json", JSON.stringify({ password: "pw" })));
     const sessions = (await client.listSessions()) as unknown[];
     expect(requestedLimits).toEqual([200]);
+    expect(requestedCursors).toEqual([null]);
     expect(sessions).toHaveLength(60);
   });
 
-  test("fails closed when the response is at the cap (completeness unprovable)", async () => {
+  test("finds a live session beyond the first 200-entry page", async () => {
     requestedLimits = [];
+    requestedCursors = [];
     totalSessions = 250;
     const client = new OpenCodeClient(stubUrl, authFile("ls-full.json", JSON.stringify({ password: "pw" })));
-    await expect(client.listSessions()).rejects.toThrow(/maximum completeness limit \(200\)/);
-    expect(requestedLimits).toEqual([200]);
+    const sessions = (await client.listSessions()) as Array<{ id: string; directory: string }>;
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-200"]);
+    expect(sessions).toHaveLength(250);
+    expect(sessions[200]).toEqual({ id: "ses-200", directory: "/worktrees/occupied" });
   });
 });
 
