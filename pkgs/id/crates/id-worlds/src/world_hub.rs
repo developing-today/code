@@ -1022,6 +1022,26 @@ impl WorldHub {
             .collect()
     }
 
+    /// Host-wide capacity aggregates (#19835, C-6305-S1): the sum of
+    /// the metrics snapshots of every open world this hub serves, via
+    /// [`crate::world::aggregate_host_capacity`]. Worlds that are not
+    /// open contribute nothing; a world whose actor has closed is
+    /// skipped rather than failing the whole aggregate.
+    pub async fn host_capacity(&self) -> crate::world::HostCapacitySnapshot {
+        let mut snapshots = Vec::new();
+        for info in self.list() {
+            if !info.open {
+                continue;
+            }
+            if let Some(service) = self.open_service(&info.name) {
+                if let Ok(metrics) = service.world().metrics().await {
+                    snapshots.push(metrics);
+                }
+            }
+        }
+        crate::world::aggregate_host_capacity(&snapshots)
+    }
+
     /// Shut down durable worlds that no session has used for `idle`. They
     /// reopen from their journal when next named. Returns how many closed.
     pub async fn evict_idle(&self, idle: Duration) -> usize {

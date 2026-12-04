@@ -28,9 +28,9 @@ use tokio::sync::broadcast;
 
 use crate::directory_auth::Signed;
 use crate::world::{
-    AuditRecord, Authority, CapabilityBounds, FileScope, Isolation, JoinCapability, Participant,
-    SessionId, WorldHandle, WorldMetrics, WorldPolicy, WorldScopes, emit_audit_record,
-    next_audit_correlation_id,
+    AuditRecord, Authority, CapabilityBounds, FileScope, Isolation, JoinCapability, OutboundClass,
+    Participant, SessionCapacityMeter, SessionId, WorldEvent, WorldHandle, WorldMetrics,
+    WorldPolicy, WorldScopes, emit_audit_record, next_audit_correlation_id,
 };
 #[cfg(feature = "sandbox")]
 use crate::world_compile::CompileSpec;
@@ -951,6 +951,13 @@ async fn joined<I: SessionIo>(
         return;
     };
     io.mark_authorized();
+    // Capacity accounting (#19835): register this session's outbound
+    // meter under its ephemeral session id; released when `joined`
+    // returns, so a reconnect registers fresh and is never
+    // double-counted in the host aggregates.
+    let capacity_meter = service
+        .frame_meter()
+        .session_capacity_meter(session_id.capacity_key());
     let mut cursor = snapshot.current_sequence;
     let mut viewport = None;
     let mut view_state = ViewRevisionState::default();
@@ -1179,7 +1186,7 @@ async fn joined<I: SessionIo>(
                     let Some(shown) = projected else {
                         continue;
                     };
-                    if !send_json(service.frame_meter(), io, &ServerFrame::Event { event: &shown }).await {
+                    if !send_event_capacity(service.frame_meter(), &capacity_meter, io, &shown).await {
                         break;
                     }
                     // Agent profile (contract revision 11, #6300 section
@@ -1203,7 +1210,10 @@ async fn joined<I: SessionIo>(
                     pending_view_sequence = cursor;
                     pending_view_deadline.get_or_insert_with(|| tokio::time::Instant::now() + VIEW_COALESCE_WINDOW);
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    // The lagged events are coalesced into the fresh
+                    // snapshot resync below (#19835 accounting).
+                    capacity_meter.record_coalesced_events(skipped);
                     pending_view_deadline = None;
                     let Ok(snapshot) = world.snapshot(token.clone()).await else { break };
                     let _ = views.borrow_and_update();
@@ -1273,6 +1283,11 @@ async fn joined<I: SessionIo>(
     // with it, and any request still bound to it completes as
     // disconnected — never re-routed to another client.
     world.shared_provider_broker().remove_session(session_id);
+    // Release the capacity registration (#19835): the session gauge
+    // drops here, so a reconnect is never double-counted.
+    service
+        .frame_meter()
+        .release_session_capacity(session_id.capacity_key());
 }
 
 const USES_REFUSED: &str = "a delegation may not carry `uses`: a delegated grant has no use count, and the host's limit still applies";
@@ -2322,6 +2337,46 @@ async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl 
         }
         _ => false,
     }
+}
+
+/// Send one broadcast event frame through the session's capacity
+/// meter (#19835): the frame is accounted as queued on entry, then as
+/// delivered (with its enqueue-to-delivered latency) on a successful
+/// send, or as refused when the capacity wall or the transport
+/// refuses it. Byte metering matches [`send_json`].
+async fn send_event_capacity<I: SessionIo>(
+    meter: &WorldMetrics,
+    capacity: &SessionCapacityMeter,
+    io: &mut I,
+    event: &WorldEvent,
+) -> bool {
+    let frame = ServerFrame::Event { event };
+    let encoded = match serde_json::to_string(&frame) {
+        Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => encoded,
+        _ => {
+            capacity.record_refused();
+            return false;
+        }
+    };
+    let bytes = encoded.len() as u64;
+    let queued_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX));
+    if capacity.enqueue(OutboundClass::DurableEvent, bytes, queued_at)
+        == crate::world::EnqueueOutcome::RefusedOverflow
+    {
+        return false;
+    }
+    let started = std::time::Instant::now();
+    let sent = io.send(encoded).await;
+    if sent {
+        capacity.deliver_next(started.elapsed());
+        meter.add_frame_bytes(bytes);
+    } else {
+        capacity.discard_next();
+        capacity.record_refused();
+    }
+    sent
 }
 
 /// Send one already-encoded binary frame, metered like [`send_json`].

@@ -503,3 +503,7 @@ opt-level = 3
 [[bench]]
 name = "world_bench"
 harness = false
+
+[[bench]]
+name = "capacity_profile"
+harness = false

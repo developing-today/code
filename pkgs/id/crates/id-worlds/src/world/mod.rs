@@ -99,7 +99,10 @@ pub use journal::{
     TrustDecision, WorldJournal, journal_version_required_by,
 };
 pub use metrics::{
-    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
+    CoalesceOutcome, EnqueueOutcome, HistogramSnapshot, HostCapacitySnapshot,
+    MAX_CAPACITY_SESSIONS, MAX_QUEUED_BYTES_PER_SESSION, MAX_QUEUED_FRAMES_PER_SESSION,
+    MetricsSnapshot, OutboundClass, RegionWrites, SessionCapacityMeter, SessionCapacitySnapshot,
+    SessionCapacityTotals, WorldMetrics, WriteLocalitySnapshot, aggregate_host_capacity,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
@@ -142,6 +145,13 @@ pub(crate) struct SessionId(u64);
 impl SessionId {
     pub(crate) const fn new(value: u64) -> Self {
         Self(value)
+    }
+
+    /// The opaque key this session registers under in the world's
+    /// capacity registry (#19835): the ephemeral session id itself,
+    /// never a participant identity.
+    pub(crate) const fn capacity_key(self) -> u64 {
+        self.0
     }
 }
 

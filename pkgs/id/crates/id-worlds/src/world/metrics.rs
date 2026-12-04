@@ -14,7 +14,8 @@
 //! snapshot samples so each snapshot can carry the sustained hotness
 //! evaluation from [`super::hotness`].
 
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -208,6 +209,412 @@ pub struct MetricsSnapshot {
     /// Sustained hotness over the retained snapshot window (#2275),
     /// evaluated by [`super::hotness`] at snapshot time.
     pub hotness: super::hotness::HotnessReport,
+    /// Per-session capacity accounting (#19835, C-6305-S1): one entry
+    /// per live session registered with this world's capacity registry,
+    /// ordered by an opaque session index — never a participant id,
+    /// token, or frame content. Absent (empty) in snapshots from
+    /// binaries before #19835.
+    #[serde(default)]
+    pub capacity_sessions: Vec<SessionCapacitySnapshot>,
+    /// This world's per-session capacity counters summed over its live
+    /// sessions (#19835). Absent (zeroed) in snapshots from binaries
+    /// before #19835.
+    #[serde(default)]
+    pub capacity_totals: SessionCapacityTotals,
+}
+
+/// Class of an outbound session frame for capacity accounting
+/// (#19835). The class decides what the growth policy may do with a
+/// queued frame: only [`OutboundClass::EphemeralSnapshot`] frames (a
+/// presence snapshot a newer snapshot supersedes) may ever be counted
+/// as coalesced. Authorization and membership transitions
+/// ([`OutboundClass::Transition`]) are never coalesced, and durable
+/// events ([`OutboundClass::DurableEvent`]) are delivered or refused,
+/// never silently merged away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboundClass {
+    /// A presence/state snapshot superseded by a newer snapshot.
+    EphemeralSnapshot,
+    /// A committed world event; delivery is durable or refused.
+    DurableEvent,
+    /// An authorization or membership transition.
+    Transition,
+}
+
+/// One live session's capacity accounting at snapshot time (#19835).
+/// Identified only by `session_index`, an opaque ordinal assigned at
+/// snapshot time: the snapshot carries no participant id, capability
+/// token, or frame content, by construction — the registry never
+/// receives any of those.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCapacitySnapshot {
+    /// Opaque ordinal of the session within this snapshot.
+    pub session_index: u64,
+    /// Frames queued for the session and not yet delivered.
+    pub queued_frames: u64,
+    /// Bytes of the queued frames.
+    pub queued_bytes: u64,
+    /// Age of the oldest queued frame at snapshot time, in
+    /// milliseconds; `None` when the queue is empty.
+    pub oldest_queued_age_ms: Option<u64>,
+    /// Frames delivered to the session.
+    pub delivered_frames: u64,
+    /// Bytes delivered to the session.
+    pub delivered_bytes: u64,
+    /// Delivery latency (enqueue-to-delivered) histogram.
+    pub delivery_latency: HistogramSnapshot,
+    /// Queued ephemeral snapshots superseded before delivery.
+    pub coalesced_frames: u64,
+    /// Coalesce attempts that named a transition frame and were
+    /// refused: transitions are never counted as coalesced.
+    pub transition_coalesce_skips: u64,
+    /// Frames refused for the session (explicit refusal path).
+    pub refused_frames: u64,
+    /// Refusals because a capacity wall (queue frames/bytes, session
+    /// table) was already reached.
+    pub overflow_refusals: u64,
+}
+
+/// Per-session capacity counters summed over a set of sessions (one
+/// world's live sessions, or every world on the host) (#19835).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCapacityTotals {
+    /// Live sessions contributing to these totals.
+    pub live_sessions: u64,
+    /// Frames queued across all contributing sessions.
+    pub queued_frames: u64,
+    /// Bytes queued across all contributing sessions.
+    pub queued_bytes: u64,
+    /// Largest queued-byte backlog of any single session — the
+    /// per-session capacity wall the growth policy reads.
+    pub max_queued_bytes_per_session: u64,
+    /// Oldest queued frame age across all sessions, in milliseconds;
+    /// `None` when every queue is empty.
+    pub oldest_queued_age_ms: Option<u64>,
+    /// Frames delivered across all sessions.
+    pub delivered_frames: u64,
+    /// Bytes delivered across all sessions.
+    pub delivered_bytes: u64,
+    /// Coalesced ephemeral snapshots across all sessions.
+    pub coalesced_frames: u64,
+    /// Refused transition-coalesce attempts across all sessions.
+    pub transition_coalesce_skips: u64,
+    /// Refused frames across all sessions.
+    pub refused_frames: u64,
+    /// Capacity-wall refusals across all sessions.
+    pub overflow_refusals: u64,
+    /// Sessions that could not be registered because the session
+    /// table was full.
+    pub unregistered_sessions: u64,
+}
+
+/// Host-wide capacity aggregates (#19835): the sum of the contributing
+/// worlds' snapshots over the same interval. Session counts are live
+/// gauges summed at snapshot time, so a session that reconnects (old
+/// registration released, new one taken) is counted once, never twice.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostCapacitySnapshot {
+    /// Worlds contributing to this aggregate.
+    pub active_worlds: u64,
+    /// Actor commands handled across all worlds.
+    pub commands_total: u64,
+    /// Durable journal appends across all worlds.
+    pub journal_appends_total: u64,
+    /// Journal append latency merged across all worlds (identical
+    /// bucket bounds, so the merge is exact).
+    pub journal_append_latency: HistogramSnapshot,
+    /// Journal checkpoints across all worlds.
+    pub checkpoints_total: u64,
+    /// Session frame bytes sent across all worlds.
+    pub frame_bytes_total: u64,
+    /// Actor queue depth summed across all worlds.
+    pub actor_queue_depth: u64,
+    /// Deepest actor queue depth of any single world.
+    pub actor_queue_depth_max: u64,
+    /// Live sessions across all worlds (gauge sum).
+    pub sessions: u64,
+    /// Distinct participants across all worlds.
+    pub participants: u64,
+    /// Per-session capacity totals across all worlds.
+    pub capacity_totals: SessionCapacityTotals,
+}
+
+fn merge_histogram(into: &mut HistogramSnapshot, from: &HistogramSnapshot) {
+    into.count += from.count;
+    into.sum_us += from.sum_us;
+    if into.bucket_bounds_us.is_empty() {
+        into.bucket_bounds_us.clone_from(&from.bucket_bounds_us);
+    }
+    if into.buckets.len() < from.buckets.len() {
+        into.buckets.resize(from.buckets.len(), 0);
+    }
+    for (slot, add) in into.buckets.iter_mut().zip(from.buckets.iter()) {
+        *slot += add;
+    }
+}
+
+fn merge_capacity_totals(into: &mut SessionCapacityTotals, from: &SessionCapacityTotals) {
+    into.live_sessions += from.live_sessions;
+    into.queued_frames += from.queued_frames;
+    into.queued_bytes += from.queued_bytes;
+    into.max_queued_bytes_per_session = into
+        .max_queued_bytes_per_session
+        .max(from.max_queued_bytes_per_session);
+    into.oldest_queued_age_ms = match (into.oldest_queued_age_ms, from.oldest_queued_age_ms) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, other) => other,
+    };
+    into.delivered_frames += from.delivered_frames;
+    into.delivered_bytes += from.delivered_bytes;
+    into.coalesced_frames += from.coalesced_frames;
+    into.transition_coalesce_skips += from.transition_coalesce_skips;
+    into.refused_frames += from.refused_frames;
+    into.overflow_refusals += from.overflow_refusals;
+    into.unregistered_sessions += from.unregistered_sessions;
+}
+
+/// Aggregate per-world snapshots into the host-wide capacity view
+/// (#19835). Oracle: every summed field equals the sum of the same
+/// field over the contributing worlds; gauges (`sessions`,
+/// `participants`, queue depth) are summed at snapshot time, and
+/// per-session maxima/ages take the max, never a sum.
+#[must_use]
+pub fn aggregate_host_capacity(worlds: &[MetricsSnapshot]) -> HostCapacitySnapshot {
+    let mut host = HostCapacitySnapshot {
+        active_worlds: u64::try_from(worlds.len()).unwrap_or(u64::MAX),
+        ..HostCapacitySnapshot::default()
+    };
+    for world in worlds {
+        host.commands_total += world.commands_total;
+        host.journal_appends_total += world.journal_appends_total;
+        merge_histogram(&mut host.journal_append_latency, &world.journal_append_latency);
+        host.checkpoints_total += world.checkpoints_total;
+        host.frame_bytes_total += world.frame_bytes_total;
+        host.actor_queue_depth += world.actor_queue_depth;
+        host.actor_queue_depth_max = host.actor_queue_depth_max.max(world.actor_queue_depth_max);
+        host.sessions += world.sessions;
+        host.participants += world.participants;
+        merge_capacity_totals(&mut host.capacity_totals, &world.capacity_totals);
+    }
+    host
+}
+
+/// Most sessions one world's capacity registry tracks at once. Beyond
+/// the wall a registration is refused and counted in
+/// [`SessionCapacityTotals::unregistered_sessions`].
+pub const MAX_CAPACITY_SESSIONS: usize = 1_024;
+/// Most frames queued for one session before further enqueues are
+/// refused as overflow.
+pub const MAX_QUEUED_FRAMES_PER_SESSION: usize = 4_096;
+/// Most bytes queued for one session before further enqueues are
+/// refused as overflow (16 MiB).
+pub const MAX_QUEUED_BYTES_PER_SESSION: u64 = 16 * 1024 * 1024;
+
+/// One queued outbound frame in the capacity registry. Only its size,
+/// enqueue time, and class are kept — never its content.
+#[derive(Debug)]
+struct QueuedFrame {
+    bytes: u64,
+    at_ms: u64,
+    class: OutboundClass,
+}
+
+/// Capacity state for one registered session.
+#[derive(Debug, Default)]
+struct SessionCapacityState {
+    queue: VecDeque<QueuedFrame>,
+    queued_bytes: u64,
+    delivered_frames: u64,
+    delivered_bytes: u64,
+    delivery_latency: Histogram,
+    coalesced_frames: u64,
+    transition_coalesce_skips: u64,
+    refused_frames: u64,
+    overflow_refusals: u64,
+}
+
+/// The per-world session capacity registry (#19835). Keyed by an
+/// opaque session key the session layer allocates per connection (its
+/// ephemeral session id) — never by participant identity. Behind a
+/// mutex because only the session layer records here; the actor and
+/// journal hot paths keep their lock-free atomics above.
+#[derive(Debug, Default)]
+struct CapacityRegistry {
+    sessions: HashMap<u64, SessionCapacityState>,
+    unregistered_sessions: u64,
+}
+
+/// Outcome of a [`SessionCapacityMeter::enqueue`] attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnqueueOutcome {
+    /// The frame is queued and accounted.
+    Queued,
+    /// A capacity wall (queue frames/bytes or the session table) was
+    /// reached; the frame was refused and counted as overflow.
+    RefusedOverflow,
+}
+
+/// Outcome of a [`SessionCapacityMeter::coalesce_superseded`] attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoalesceOutcome {
+    /// A queued ephemeral snapshot was superseded and removed.
+    Coalesced,
+    /// The oldest candidate was a transition, which is never
+    /// coalesced; it stays queued and the skip is counted.
+    SkippedTransition,
+    /// No queued ephemeral snapshot exists to coalesce.
+    NothingToCoalesce,
+}
+
+/// A handle recording one session's outbound capacity accounting into
+/// its world's registry (#19835). Obtained from
+/// [`WorldMetrics::session_capacity_meter`]; the session layer calls
+/// [`WorldMetrics::release_session_capacity`] when the session ends,
+/// so a reconnect registers fresh and is never double-counted.
+#[derive(Clone, Debug)]
+pub struct SessionCapacityMeter {
+    inner: Arc<Inner>,
+    key: u64,
+}
+
+impl SessionCapacityMeter {
+    /// Queue one outbound frame of `bytes` in `class` at `now_ms`
+    /// (milliseconds since the Unix epoch). Refused, with the overflow
+    /// counters bumped, when a capacity wall is already reached.
+    pub fn enqueue(&self, class: OutboundClass, bytes: u64, now_ms: u64) -> EnqueueOutcome {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(state) = registry.sessions.get_mut(&self.key) else {
+            registry.unregistered_sessions += 1;
+            return EnqueueOutcome::RefusedOverflow;
+        };
+        if state.queue.len() >= MAX_QUEUED_FRAMES_PER_SESSION
+            || state.queued_bytes.saturating_add(bytes) > MAX_QUEUED_BYTES_PER_SESSION
+        {
+            state.refused_frames += 1;
+            state.overflow_refusals += 1;
+            return EnqueueOutcome::RefusedOverflow;
+        }
+        state.queue.push_back(QueuedFrame {
+            bytes,
+            at_ms: now_ms,
+            class,
+        });
+        state.queued_bytes += bytes;
+        EnqueueOutcome::Queued
+    }
+
+    /// Mark the oldest queued frame delivered after `latency`
+    /// (enqueue-to-delivered). Returns its byte size, or `None` when
+    /// the queue is empty. A delivered frame is never also counted as
+    /// coalesced or refused.
+    pub fn deliver_next(&self, latency: Duration) -> Option<u64> {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = registry.sessions.get_mut(&self.key)?;
+        let frame = state.queue.pop_front()?;
+        state.queued_bytes = state.queued_bytes.saturating_sub(frame.bytes);
+        state.delivered_frames += 1;
+        state.delivered_bytes += frame.bytes;
+        state.delivery_latency.observe(latency);
+        Some(frame.bytes)
+    }
+
+    /// Drop the oldest queued frame without counting it delivered
+    /// (a send that failed after enqueue, paired with
+    /// [`Self::record_refused`]). Returns its byte size.
+    pub fn discard_next(&self) -> Option<u64> {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = registry.sessions.get_mut(&self.key)?;
+        let frame = state.queue.pop_front()?;
+        state.queued_bytes = state.queued_bytes.saturating_sub(frame.bytes);
+        Some(frame.bytes)
+    }
+
+    /// Coalesce the oldest queued ephemeral snapshot (superseded by a
+    /// newer one). Transitions are never coalesced: if the oldest
+    /// non-delivered candidate is a transition the attempt is counted
+    /// as a skip and the frame stays queued.
+    pub fn coalesce_superseded(&self) -> CoalesceOutcome {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(state) = registry.sessions.get_mut(&self.key) else {
+            return CoalesceOutcome::NothingToCoalesce;
+        };
+        if let Some(position) = state
+            .queue
+            .iter()
+            .position(|frame| frame.class == OutboundClass::EphemeralSnapshot)
+        {
+            // A transition queued ahead of the snapshot is not touched
+            // either way; only the snapshot leaves the queue.
+            if let Some(frame) = state.queue.remove(position) {
+                state.queued_bytes = state.queued_bytes.saturating_sub(frame.bytes);
+                state.coalesced_frames += 1;
+                return CoalesceOutcome::Coalesced;
+            }
+        }
+        if state
+            .queue
+            .iter()
+            .any(|frame| frame.class == OutboundClass::Transition)
+        {
+            state.transition_coalesce_skips += 1;
+            return CoalesceOutcome::SkippedTransition;
+        }
+        CoalesceOutcome::NothingToCoalesce
+    }
+
+    /// Count `frames` broadcast events dropped for this session by a
+    /// lagged receiver and replaced by a fresh snapshot resync — the
+    /// session layer's one real coalescing point.
+    pub fn record_coalesced_events(&self, frames: u64) {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(state) = registry.sessions.get_mut(&self.key) {
+            state.coalesced_frames += frames;
+        }
+    }
+
+    /// Count one frame explicitly refused for this session (for
+    /// example an oversized frame on the refusal path).
+    pub fn record_refused(&self) {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(state) = registry.sessions.get_mut(&self.key) {
+            state.refused_frames += 1;
+        }
+    }
+}
+
+fn now_unix_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis()),
+    )
+    .unwrap_or(u64::MAX)
 }
 
 #[derive(Debug)]
@@ -226,6 +633,7 @@ struct Inner {
     write_locality_total: AtomicU64,
     hotness_window: [RetainedSample; HOTNESS_WINDOW],
     hotness_seq: AtomicU64,
+    capacity: Mutex<CapacityRegistry>,
 }
 
 impl Default for Inner {
@@ -245,6 +653,7 @@ impl Default for Inner {
             write_locality_total: AtomicU64::new(0),
             hotness_window: std::array::from_fn(|_| RetainedSample::default()),
             hotness_seq: AtomicU64::new(0),
+            capacity: Mutex::new(CapacityRegistry::default()),
         }
     }
 }
@@ -349,6 +758,108 @@ impl WorldMetrics {
         }
     }
 
+    /// Register one session's capacity accounting under the opaque
+    /// `session_key` (the session layer's ephemeral session id) and
+    /// return its meter (#19835). Registering the same key twice
+    /// returns a meter for the same state — a registration is a gauge
+    /// entry, not a cumulative count, so it cannot double-count.
+    /// Beyond [`MAX_CAPACITY_SESSIONS`] the registration is refused
+    /// and counted; the returned meter's enqueues then refuse as
+    /// overflow.
+    pub fn session_capacity_meter(&self, session_key: u64) -> SessionCapacityMeter {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !registry.sessions.contains_key(&session_key) {
+            if registry.sessions.len() >= MAX_CAPACITY_SESSIONS {
+                registry.unregistered_sessions += 1;
+            } else {
+                registry
+                    .sessions
+                    .insert(session_key, SessionCapacityState::default());
+            }
+        }
+        SessionCapacityMeter {
+            inner: Arc::clone(&self.inner),
+            key: session_key,
+        }
+    }
+
+    /// Release one session's capacity registration when the session
+    /// ends (#19835). A later re-registration (a reconnect) starts
+    /// from zero and replaces — never adds to — the released entry.
+    pub fn release_session_capacity(&self, session_key: u64) {
+        let mut registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        registry.sessions.remove(&session_key);
+    }
+
+    /// Per-session capacity snapshots for this world, ordered by an
+    /// opaque index assigned here (sorted by registration key, which
+    /// is never published).
+    fn capacity_sessions_snapshot(&self) -> (Vec<SessionCapacitySnapshot>, SessionCapacityTotals) {
+        let now_ms = now_unix_ms();
+        let registry = self
+            .inner
+            .capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut keys: Vec<u64> = registry.sessions.keys().copied().collect();
+        keys.sort_unstable();
+        let mut totals = SessionCapacityTotals {
+            live_sessions: u64::try_from(registry.sessions.len()).unwrap_or(u64::MAX),
+            unregistered_sessions: registry.unregistered_sessions,
+            ..SessionCapacityTotals::default()
+        };
+        let mut sessions = Vec::with_capacity(keys.len());
+        for (index, key) in keys.iter().enumerate() {
+            let Some(state) = registry.sessions.get(key) else {
+                continue;
+            };
+            let oldest_queued_age_ms = state
+                .queue
+                .front()
+                .map(|frame| now_ms.saturating_sub(frame.at_ms));
+            let snapshot = SessionCapacitySnapshot {
+                session_index: u64::try_from(index).unwrap_or(u64::MAX),
+                queued_frames: u64::try_from(state.queue.len()).unwrap_or(u64::MAX),
+                queued_bytes: state.queued_bytes,
+                oldest_queued_age_ms,
+                delivered_frames: state.delivered_frames,
+                delivered_bytes: state.delivered_bytes,
+                delivery_latency: state.delivery_latency.snapshot(),
+                coalesced_frames: state.coalesced_frames,
+                transition_coalesce_skips: state.transition_coalesce_skips,
+                refused_frames: state.refused_frames,
+                overflow_refusals: state.overflow_refusals,
+            };
+            totals.queued_frames += snapshot.queued_frames;
+            totals.queued_bytes += snapshot.queued_bytes;
+            totals.max_queued_bytes_per_session = totals
+                .max_queued_bytes_per_session
+                .max(snapshot.queued_bytes);
+            totals.oldest_queued_age_ms = match (totals.oldest_queued_age_ms, oldest_queued_age_ms)
+            {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (Some(a), None) => Some(a),
+                (None, other) => other,
+            };
+            totals.delivered_frames += snapshot.delivered_frames;
+            totals.delivered_bytes += snapshot.delivered_bytes;
+            totals.coalesced_frames += snapshot.coalesced_frames;
+            totals.transition_coalesce_skips += snapshot.transition_coalesce_skips;
+            totals.refused_frames += snapshot.refused_frames;
+            totals.overflow_refusals += snapshot.overflow_refusals;
+            sessions.push(snapshot);
+        }
+        (sessions, totals)
+    }
+
     /// Snapshot every counter. `sessions` is the live session count,
     /// which only the actor knows (its presence map), so it is supplied
     /// at snapshot time rather than kept here.
@@ -375,7 +886,12 @@ impl WorldMetrics {
             participants,
             write_locality: self.write_locality_snapshot(),
             hotness: super::hotness::HotnessReport::default(),
+            capacity_sessions: Vec::new(),
+            capacity_totals: SessionCapacityTotals::default(),
         };
+        let (capacity_sessions, capacity_totals) = self.capacity_sessions_snapshot();
+        snapshot.capacity_sessions = capacity_sessions;
+        snapshot.capacity_totals = capacity_totals;
         snapshot.hotness = self.retain_and_evaluate(&snapshot);
         snapshot
     }
@@ -538,5 +1054,187 @@ mod tests {
         assert_eq!(snapshot.hotness.samples, 3);
         let json = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(json["hotness"]["band"], "critical");
+    }
+
+    /// Oracle (#19835): a deterministic sequence of world appends and
+    /// session enqueue/deliver/coalesce/refuse events; the snapshot
+    /// must match totals counted independently here, and a refused
+    /// frame must never appear as delivered.
+    #[test]
+    fn capacity_metrics_model_fixture_matches_independent_counts() {
+        let metrics = WorldMetrics::default();
+        metrics.record_journal_append(Duration::from_micros(120));
+        metrics.record_journal_append(Duration::from_micros(80));
+        let session_a = metrics.session_capacity_meter(11);
+        let session_b = metrics.session_capacity_meter(22);
+        // Session A: queue 3 frames (100 + 200 + 300 bytes), deliver
+        // the oldest, coalesce the ephemeral snapshot, refuse one.
+        assert_eq!(
+            session_a.enqueue(OutboundClass::DurableEvent, 100, 1_000),
+            EnqueueOutcome::Queued
+        );
+        assert_eq!(
+            session_a.enqueue(OutboundClass::EphemeralSnapshot, 200, 1_010),
+            EnqueueOutcome::Queued
+        );
+        assert_eq!(
+            session_a.enqueue(OutboundClass::DurableEvent, 300, 1_020),
+            EnqueueOutcome::Queued
+        );
+        assert_eq!(
+            session_a.deliver_next(Duration::from_micros(500)),
+            Some(100)
+        );
+        assert_eq!(session_a.coalesce_superseded(), CoalesceOutcome::Coalesced);
+        session_a.record_refused();
+        // Session B: queue 1 frame, leave it queued.
+        assert_eq!(
+            session_b.enqueue(OutboundClass::DurableEvent, 50, 1_030),
+            EnqueueOutcome::Queued
+        );
+
+        let snapshot = metrics.snapshot(2);
+        assert_eq!(snapshot.journal_appends_total, 2);
+        // Independent totals: A queued = 300 (one durable left),
+        // delivered = 100, coalesced = 1, refused = 1; B queued = 50.
+        assert_eq!(snapshot.capacity_totals.live_sessions, 2);
+        assert_eq!(snapshot.capacity_totals.queued_frames, 2);
+        assert_eq!(snapshot.capacity_totals.queued_bytes, 350);
+        assert_eq!(snapshot.capacity_totals.max_queued_bytes_per_session, 300);
+        assert_eq!(snapshot.capacity_totals.delivered_frames, 1);
+        assert_eq!(snapshot.capacity_totals.delivered_bytes, 100);
+        assert_eq!(snapshot.capacity_totals.coalesced_frames, 1);
+        assert_eq!(snapshot.capacity_totals.refused_frames, 1);
+        assert_eq!(snapshot.capacity_sessions.len(), 2);
+        let a = &snapshot.capacity_sessions[0];
+        assert_eq!(a.queued_bytes, 300);
+        assert_eq!(a.delivery_latency.count, 1);
+        assert_eq!(a.delivery_latency.sum_us, 500);
+        // The refused frame was never delivered: delivering the rest
+        // of A's queue yields exactly the one remaining durable frame.
+        assert_eq!(session_a.deliver_next(Duration::from_micros(1)), Some(300));
+        assert_eq!(session_a.deliver_next(Duration::from_micros(1)), None);
+    }
+
+    /// Oracle (#19835): host aggregates equal the sum of their
+    /// contributing worlds, and a reconnecting session (release +
+    /// re-register under a fresh key) is counted once, not twice.
+    #[test]
+    fn capacity_metrics_host_aggregate_equals_sum_of_worlds() {
+        let world_a = WorldMetrics::default();
+        world_a.record_journal_append(Duration::from_micros(100));
+        world_a.record_checkpoint(Duration::from_millis(1));
+        world_a.add_frame_bytes(10);
+        let a1 = world_a.session_capacity_meter(7);
+        a1.enqueue(OutboundClass::DurableEvent, 40, 2_000);
+        // Reconnect: the old registration is released, a new one taken.
+        world_a.release_session_capacity(7);
+        let a2 = world_a.session_capacity_meter(8);
+        a2.enqueue(OutboundClass::DurableEvent, 60, 2_100);
+        a2.deliver_next(Duration::from_micros(250));
+
+        let world_b = WorldMetrics::default();
+        world_b.record_journal_append(Duration::from_micros(300));
+        world_b.record_journal_append(Duration::from_micros(300));
+        world_b.add_frame_bytes(5);
+        let b1 = world_b.session_capacity_meter(3);
+        b1.enqueue(OutboundClass::EphemeralSnapshot, 25, 2_200);
+
+        let snap_a = world_a.snapshot(1);
+        let snap_b = world_b.snapshot(1);
+        // The reconnect left exactly one live registration on world A.
+        assert_eq!(snap_a.capacity_totals.live_sessions, 1);
+        assert_eq!(snap_a.capacity_totals.queued_bytes, 0);
+        assert_eq!(snap_a.capacity_totals.delivered_bytes, 60);
+
+        let host = aggregate_host_capacity(&[snap_a, snap_b]);
+        assert_eq!(host.active_worlds, 2);
+        assert_eq!(host.journal_appends_total, 3);
+        assert_eq!(host.journal_append_latency.count, 3);
+        assert_eq!(host.journal_append_latency.sum_us, 100 + 300 + 300);
+        assert_eq!(host.checkpoints_total, 1);
+        assert_eq!(host.frame_bytes_total, 15);
+        assert_eq!(host.sessions, 2);
+        assert_eq!(host.capacity_totals.live_sessions, 2);
+        assert_eq!(host.capacity_totals.queued_bytes, 25);
+        assert_eq!(host.capacity_totals.delivered_bytes, 60);
+        let json = serde_json::to_value(&host).unwrap();
+        assert_eq!(json["active_worlds"], 2);
+        assert_eq!(json["capacity_totals"]["live_sessions"], 2);
+    }
+
+    /// Oracle (#19835): authorization and membership transitions are
+    /// never counted as coalesced snapshots.
+    #[test]
+    fn capacity_metrics_transitions_are_never_coalesced() {
+        let metrics = WorldMetrics::default();
+        let session = metrics.session_capacity_meter(5);
+        session.enqueue(OutboundClass::Transition, 10, 3_000);
+        // Only a transition is queued: the coalesce attempt skips it.
+        assert_eq!(
+            session.coalesce_superseded(),
+            CoalesceOutcome::SkippedTransition
+        );
+        session.enqueue(OutboundClass::EphemeralSnapshot, 20, 3_010);
+        session.enqueue(OutboundClass::Transition, 30, 3_020);
+        // The ephemeral snapshot coalesces; both transitions stay.
+        assert_eq!(session.coalesce_superseded(), CoalesceOutcome::Coalesced);
+        let snapshot = metrics.snapshot(1);
+        let session_snapshot = &snapshot.capacity_sessions[0];
+        assert_eq!(session_snapshot.coalesced_frames, 1);
+        assert_eq!(session_snapshot.transition_coalesce_skips, 1);
+        assert_eq!(session_snapshot.queued_frames, 2);
+        assert_eq!(session_snapshot.queued_bytes, 40);
+    }
+
+    /// Oracle (#19835): past the per-session byte wall an enqueue is
+    /// refused as overflow and never queued or delivered.
+    #[test]
+    fn capacity_metrics_overflow_wall_refuses_without_delivery() {
+        let metrics = WorldMetrics::default();
+        let session = metrics.session_capacity_meter(9);
+        assert_eq!(
+            session.enqueue(
+                OutboundClass::DurableEvent,
+                MAX_QUEUED_BYTES_PER_SESSION + 1,
+                4_000
+            ),
+            EnqueueOutcome::RefusedOverflow
+        );
+        let snapshot = metrics.snapshot(1);
+        let session_snapshot = &snapshot.capacity_sessions[0];
+        assert_eq!(session_snapshot.queued_frames, 0);
+        assert_eq!(session_snapshot.refused_frames, 1);
+        assert_eq!(session_snapshot.overflow_refusals, 1);
+        assert_eq!(session_snapshot.delivered_frames, 0);
+        assert_eq!(session.deliver_next(Duration::from_micros(1)), None);
+    }
+
+    /// Oracle (#19835): serialized capacity stats contain no
+    /// participant identity, token, or raw frame content — only the
+    /// opaque session index and counters.
+    #[test]
+    fn capacity_metrics_serialized_stats_carry_no_identity() {
+        let metrics = WorldMetrics::default();
+        let session = metrics.session_capacity_meter(42);
+        session.enqueue(OutboundClass::DurableEvent, 12, 5_000);
+        let snapshot = metrics.snapshot(1);
+        let json = serde_json::to_value(&snapshot).unwrap();
+        let entry = &json["capacity_sessions"][0];
+        let keys: Vec<&str> = entry
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(keys.contains(&"session_index"));
+        for forbidden in ["participant", "participant_id", "token", "capability", "content"] {
+            assert!(
+                !keys.iter().any(|key| key.contains(forbidden)),
+                "capacity snapshot leaks {forbidden}: {keys:?}"
+            );
+        }
+        // The registration key itself is never published.
+        assert_eq!(entry["session_index"], 0);
     }
 }
