@@ -5,6 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendReportRecord, makeReportRecord, readReportRecords } from "../src/report-records.ts";
+import { loadConfig } from "../src/config.ts";
+import { liveSource } from "../src/sources/live.ts";
 import {
   dailyReportPeriod,
   monthlyReportPeriod,
@@ -36,6 +38,7 @@ import { buildProjectSpaces } from "../src/project-spaces-serving.ts";
 let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
 let port = 0;
 let recordsFile = "";
+let feedFile = "";
 let dailyRecordId = "";
 const PROJECT_4_URL = "https://github.com/orgs/developing-today/projects/4";
 
@@ -101,7 +104,7 @@ beforeAll(async () => {
   const stored = await readReportRecords(recordsFile);
   expect(stored.map((r) => r.id)).toContain(dailyRecordId);
 
-  const feedFile = join(dir, "fleet-feed.json");
+  feedFile = join(dir, "fleet-feed.json");
   const now = new Date().toISOString();
   await writeFile(
     feedFile,
@@ -194,6 +197,14 @@ describe("project spaces serving (#12351)", () => {
     expect(inProgress.text).toContain("developing-today/code#9501");
     expect(inProgress.text).not.toContain("developing-today/code#9502");
     expect(inProgress.text).not.toContain("developing-today/code#9503");
+  });
+
+  test("the live source reads the seeded Project #4 pool", async () => {
+    const src = liveSource(
+      loadConfig({ ...Bun.env, PM_AGG_SOURCE: "live", PM_AGG_FEED_FILE: feedFile, PM_PROJECTOR_URL: "off" }),
+    );
+    expect(await src.projectsAvailable()).toBe(true);
+    expect((await src.projects()).map((item) => item.ref)).toContain("developing-today/code#9501");
   });
 
   test("the spaces API serves only active pm-dashboard items from Project #4", async () => {
