@@ -428,15 +428,16 @@ function updateBackLink(navHistory: string[], currentPath: string): void {
   }
 }
 
-/**
- * Initialize file filter: search input and show-auto checkbox.
- * Filters .file-item elements based on data-name and data-kind attributes.
- */
+// The SSR button cannot submit until its inline handler has a live app.
 function enableReadyFileCreate(): void {
   const submit = document.querySelector<HTMLButtonElement>("#new-file-form button[type='submit']");
   if (submit && typeof window.idApp?.createFile === "function") submit.disabled = false;
 }
 
+/**
+ * Initialize file filter: search input and show-auto checkbox.
+ * Filters .file-item elements based on data-name and data-kind attributes.
+ */
 function initFileFilter(): void {
   const showAutoCheckbox = document.getElementById("show-auto") as HTMLInputElement | null;
 
