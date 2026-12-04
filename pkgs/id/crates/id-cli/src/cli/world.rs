@@ -49,7 +49,7 @@ pub struct WorldRuntimeArgs {
 /// Phase 1 of the crate split (#3447): `RuntimeLimits::from_args` lives in
 /// `id-core`'s `world_limits` and validates through this trait, which the
 /// CLI argument struct implements here in its own crate.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 impl id_caps::world_limits::WorldLimitArgs for WorldRuntimeArgs {
     fn world_fuel(&self) -> u64 {
         self.world_fuel
@@ -1162,7 +1162,6 @@ pub enum WorldCommand {
     /// bundle. A program with no matching bundle is recorded in the
     /// world's `template-gaps.json` instead. Local only; no host or
     /// network is contacted.
-    #[cfg(feature = "sandbox")]
     TemplateCreate {
         /// Template file written by `id world template-export`.
         template: PathBuf,
@@ -1193,7 +1192,6 @@ pub enum WorldCommand {
     /// program whose exact bundle is given with `--bundle`, through the
     /// same verification as a sideloaded bundle. Programs still missing
     /// stay recorded. Local only; no host or network is contacted.
-    #[cfg(feature = "sandbox")]
     TemplateResume {
         /// Directory of the template-created world.
         dir: PathBuf,
@@ -1246,7 +1244,6 @@ pub enum WorldCommand {
     /// Discover, apply or follow updates to a durable world's installed
     /// program bundle (#8546). Local only: the world is opened offline
     /// for one owner act, and no host or registry is contacted.
-    #[cfg(feature = "sandbox")]
     Program(WorldProgramArgs),
     /// Publish a signed world announcement to pkarr relays (#10706).
     ///

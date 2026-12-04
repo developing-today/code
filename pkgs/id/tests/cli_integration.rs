@@ -649,7 +649,7 @@ mod cli_tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn match_audit_cli_exports_verifies_and_rejects_tampered_inputs_and_checkpoints() {
         let tmp = TempDir::new().unwrap();
@@ -4985,7 +4985,7 @@ mod serve_tests {
             assert!(body.starts_with("HTTP/1.1 200 OK\r\n"), "got: {body}");
             assert!(!body.contains("<script"));
             assert!(!body.contains("WebAssembly"));
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             assert!(body.contains("---------  plays=0 next=X"), "got: {body}");
         }
 
@@ -5115,7 +5115,7 @@ mod serve_tests {
 
             stream.write_all(b"0\r\n/quit\r\n").unwrap();
             read_until(&mut stream, &mut acc, b"ECHO:0\r\n");
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             read_until(&mut stream, &mut acc, b"X--------  plays=1 next=O\r\n");
             assert!(!acc.contains(&0x1b), "line_mode must emit zero ESC bytes");
         }

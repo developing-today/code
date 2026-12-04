@@ -211,16 +211,24 @@ impl NativeProgram {
         limits: NativeLimits,
         snapshot: Option<&str>,
     ) -> Result<Self> {
-        let worker = Worker::new(path, seed, &limits)?;
-        let mut program = Self {
-            worker: Some(worker),
-            limits,
-            dead: None,
-        };
-        if let Some(snapshot) = snapshot {
-            program.call(OP_RESTORE, snapshot.as_bytes().to_vec())?;
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            let _ = (path, seed, limits, snapshot);
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`");
         }
-        Ok(program)
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let worker = Worker::new(path, seed, &limits)?;
+            let mut program = Self {
+                worker: Some(worker),
+                limits,
+                dead: None,
+            };
+            if let Some(snapshot) = snapshot {
+                program.call(OP_RESTORE, snapshot.as_bytes().to_vec())?;
+            }
+            Ok(program)
+        }
     }
 
     /// Deliver an event as `participant`; host events arrive as 0.
@@ -772,7 +780,7 @@ fn native_seccomp_filter() -> (usize, [libc::sock_filter; 64]) {
     (len, out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
