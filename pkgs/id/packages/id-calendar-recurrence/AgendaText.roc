@@ -44,11 +44,30 @@ two_digits = |value| {
 
 plain_title : Str -> Str
 plain_title = |title| {
-    # These are all single-byte ASCII code points, never continuation
-    # bytes. Replacing them preserves every non-ASCII UTF-8 byte exactly.
-    safe = List.map(Str.to_utf8(title), |byte|
-        if byte < 32 or byte == 127 { 32 } else { byte })
-    Str.from_utf8_lossy(safe)
+    bytes = Str.to_utf8(title)
+    Str.from_utf8_lossy(sanitize(bytes, 0, List.len(bytes), []))
+}
+
+sanitize : List(U8), U64, U64, List(U8) -> List(U8)
+sanitize = |bytes, index, end, safe| {
+    if index >= end {
+        safe
+    } else {
+        first = List.get(bytes, index) ?? 0
+        second = List.get(bytes, index + 1) ?? 0
+        third = List.get(bytes, index + 2) ?? 0
+        # Replace only complete UTF-8 encodings of C0/DEL, C1 (including
+        # next-line U+0085), or U+2028/U+2029, one space per code point.
+        if first < 32 or first == 127 {
+            sanitize(bytes, index + 1, end, List.append(safe, 32))
+        } else if first == 194 and second >= 128 and second <= 159 {
+            sanitize(bytes, index + 2, end, List.append(safe, 32))
+        } else if first == 226 and second == 128 and (third == 168 or third == 169) {
+            sanitize(bytes, index + 3, end, List.append(safe, 32))
+        } else {
+            sanitize(bytes, index + 1, end, List.append(safe, first))
+        }
+    }
 }
 
 mixed : List(Journal.Edit)
@@ -61,7 +80,7 @@ mixed = [
     }),
     Journal.Edit.Add({
         id: "once",
-        title: Str.from_utf8_lossy([67, 97, 102, 195, 169, 10, 66, 13, 67, 9, 68, 27, 69, 0, 70, 127, 71]),
+        title: Str.from_utf8_lossy([67, 97, 102, 195, 169, 10, 66, 13, 67, 9, 68, 27, 69, 0, 70, 127, 71, 194, 133, 72, 226, 128, 168, 73, 226, 128, 169, 74, 194, 155, 75]),
         schedule: Journal.Schedule.OneOff({ year: 2026, month: 1, day: 9 }),
     }),
     Journal.Edit.Add({
@@ -83,7 +102,7 @@ expect match Journal.replay(mixed) {
         Err(_) => Bool.False
         Ok(page) =>
             AgendaText.render(page) ==
-                "2026-01-09\n- Renew\n- Café B C D E F G\n- Review\n2026-01-16\n- Review"
+                "2026-01-09\n- Renew\n- Café B C D E F G H I J K\n- Review\n2026-01-16\n- Review"
     }
 }
 
@@ -93,7 +112,7 @@ expect match Journal.replay(mixed) {
         Err(_) => Bool.False
         Ok(page) =>
             AgendaText.render(page) ==
-                "2026-01-09\n- Renew\n- Café B C D E F G\nMore events in this window."
+                "2026-01-09\n- Renew\n- Café B C D E F G H I J K\nMore events in this window."
     }
 }
 
