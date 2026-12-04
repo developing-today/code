@@ -1650,6 +1650,7 @@ fn d5_graph_organise_panel() -> String {
         "<section id=\"organise\" aria-label=\"organise\">\
          <h2>Selected</h2><p id=\"selected\">Nothing selected.</p>\
          <h2>What links here</h2><ul id=\"backlinks\"></ul>\
+         <h2>Composed view</h2><div id=\"composed\"></div>\
          <h2>Organise</h2>\
          <p><label>Collection <input id=\"collection-id\" autocomplete=\"off\"></label> \
          <button type=\"button\" id=\"collect\">Add to collection</button> \
