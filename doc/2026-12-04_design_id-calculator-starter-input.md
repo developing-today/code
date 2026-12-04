@@ -10,8 +10,8 @@ For a future implementation, one pure parser translates submitted strings into t
 
 ## Contract
 
-- Submission fields: `operation`, `left`, `right`. Operation tokens are exactly `add`, `subtract`, `multiply`, `divide`. Human-facing labels or symbols are presentation only.
-- Operand parser: trim ASCII whitespace at each end. Accept ASCII decimal digits with one optional leading minus and at least one digit. Reject internal whitespace, plus signs, decimals, exponent notation, Unicode digits, and expressions. Allow leading zeroes, normalizing `-0` to `0`. Cap each raw operand at 32 UTF-8 bytes before scanning. Accumulate against the numeric bound rather than parsing oversized integers into I64 and checking afterward.
+- Submission fields: `operation`, `left`, `right`. Operation tokens are exactly `add`, `subtract`, `multiply`, `divide`. Human-facing labels or symbols are presentation only. Only three strings enter the core: adapters reject missing, duplicate, or non-string transport fields before invoking it.
+- Operand parser: trim only ASCII space, tab, line feed, and carriage return (`0x20`, `0x09`, `0x0a`, `0x0d`) at each end. Accept ASCII decimal digits with one optional leading minus and at least one digit. Reject internal whitespace, plus signs, decimals, exponent notation, Unicode digits, and expressions. Allow leading zeroes, normalizing `-0` to `0`. Cap each raw operand at 32 UTF-8 bytes before scanning. Accumulate against the numeric bound rather than parsing oversized integers into I64 and checking afterward. If the magnitude exceeds the bound, stop accumulating but continue scanning for malformed syntax.
 - Evaluation: inputs and outputs are in `[-1000000000, 1000000000]`. Four operations and truncation toward zero are exactly the arithmetic package behavior. Never approximate using JavaScript numbers parsed from expressions or add fractional formatting on one surface.
 - Result: either `ok(value)` where value is a canonical ASCII signed decimal string, or `error(code, field?)`. Use `invalid_operation`, `invalid_operand`, `operand_too_long`, `operand_out_of_range`, `division_by_zero`, or `result_out_of_range`. Include `left` or `right` only for operand errors. Report one error in order: operation, left, right, arithmetic. For each operand, check length then syntax then magnitude; syntax wins over magnitude for a short malformed operand. Surfaces may translate messages but must not omit or change the error code.
 - Cache is out of scope. A future pure memoization experiment may key the normalized triple by this contract version, not by renderer, time, user, or session. A cache miss must produce exactly the same result as a hit. No cache lookup or shared storage is needed to pass this witness.
@@ -32,7 +32,10 @@ Numbers in the operand and result columns are input/output strings. A harness sh
 | add | `1000000000` | `1` | `error(result_out_of_range)` |
 | add | `-1000000001` | `1` | `error(operand_out_of_range, left)` |
 | add | `1` | `1e2` | `error(invalid_operand, right)` |
+| add | 32 ASCII zeroes | `1` | `ok("1")` |
 | add | 33 ASCII zeroes | `1` | `error(operand_too_long, left)` |
+| add | `1000000001x` | `1` | `error(invalid_operand, left)` |
+| add | `1000000001` | `1e2` | `error(operand_out_of_range, left)` |
 | power | `1e2` | `x` | `error(invalid_operation)` |
 
 ## Build and verification sequence
