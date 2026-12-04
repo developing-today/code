@@ -684,6 +684,22 @@ mod tests {
     }
 
     #[test]
+    fn sensitivity_debug_names_match_the_canonical_ladder() {
+        // Oracle: a golden map of Rust Debug output to the public
+        // identifier names. The persisted and wire spellings remain
+        // covered by the parsing and serde tests below.
+        let expected = [
+            (Sensitivity::Shareable, "Public"),
+            (Sensitivity::Personal, "Internal"),
+            (Sensitivity::LocalOnly, "Private"),
+            (Sensitivity::SecretBearing, "Sensitive"),
+        ];
+        for (sensitivity, expected) in expected {
+            assert_eq!(format!("{sensitivity:?}"), expected);
+        }
+    }
+
+    #[test]
     fn published_labels_dual_read_without_reinterpreting_staging_tiers() {
         for (legacy, canonical) in SENS_ORDER.iter().zip(CANONICAL_SENS_ORDER) {
             let rung = Sensitivity::from_name(legacy).expect("legacy spelling");
