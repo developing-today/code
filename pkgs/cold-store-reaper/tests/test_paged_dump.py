@@ -216,7 +216,7 @@ class PagedDumpTests(unittest.TestCase):
             def execute(self, sql, args=()):
                 if sql.endswith("LIMIT 0"):
                     return ["body"], []
-                limit = int(sql.rsplit("LIMIT ", 1)[1])
+                limit = int(sql.rsplit("LIMIT ", 1)[1].split()[0])
                 self.limits.append(limit)
                 if "ORDER BY _rowid_" in sql and "WHERE _rowid_" not in sql:
                     if limit == 5:
