@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-04T23-40-03Z_verification_backup-mesh-frontier-post-first-light-stall/` — #19921 slice of #9093: frontier re-verification ~6h after slice #19743 landed — frontier unmoved; #14251 (class-A first restore verification, queue task 23915) still `status/blocked`/`queue/parked`, untouched since 2026-12-04T05:14:57Z, despite the first-light wake having fired; no open leg (#13455/#13456/#13457/#13458/#13463/#14251) shows activity newer than the #19743 landing. Author: Archer lane 1722-N.
+
 - `doc/2026-12-04T20-44-18Z_verification_hosted-editions-12831-closure-readiness/` — #19821 slice of #9078: #12831 closure-readiness audit — every code-surface item landed and verified (lease primitive PR #18880, engine PR #19439, wiring + two-writer drill PR #19445, source-home import PR #19440, startup guard PR #19450); acceptance bullets 1+3 MET by the #19428 drill record, bullet 2 (live satellite-board flip + rollback) is the sole remainder, filed as #19822 (operator-gated live operation). Author: Archer lane 1407-J.
 
 - `2026-12-04T17-40-02Z_verification_backup-mesh-frontier-after-first-light/` — #19743 slice of #9093: frontier re-verification after lane 0452-J's wake fired — #13455 recorded two readable snapshots for each of fleet-queue, fleet-platform and atlas (2026-12-04T17:13:48Z) and #14250 closed as implemented; #14251 / queue task 23915 is now drawable; #13458's remainder stays a §5(b) live-production follow-on (#17640). Author: Archer lane 1122-J.
