@@ -1,1 +1,1 @@
-package [Deal, Stock, Game] {}
+package [Deal, Stock, Game, View, Checkpoint] {}
