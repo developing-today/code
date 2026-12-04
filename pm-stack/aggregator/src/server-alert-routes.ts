@@ -67,13 +67,15 @@ export async function handleAlertIntakeRoutes(
       const store = await storeGetter();
       if (!store) return json({ error: "alerts store unavailable" }, 503);
       const subscriptions = await store.listSubscriptions();
-      return json({
+      const response = json({
         key: VAPID_PUBLIC_KEY,
         devices: subscriptions.length,
         known: subscriptions.map((subscription) =>
           createHash("sha256").update(subscription.endpoint).digest("base64url").slice(0, 16),
         ),
       });
+      response.headers.set("cache-control", "no-store");
+      return response;
     } catch {
       return json({ error: "alerts store unavailable" }, 503);
     }

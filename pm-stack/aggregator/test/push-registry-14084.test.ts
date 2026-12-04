@@ -115,6 +115,7 @@ describe("AlertsStore over the registry", () => {
       async () => store,
     );
     expect(response?.status).toBe(200);
+    expect(response?.headers.get("cache-control")).toBe("no-store");
     const status = await response!.json();
     expect(status).toMatchObject({ key: VAPID_PUBLIC_KEY, devices: 1 });
     expect(status.known).toHaveLength(1);
