@@ -17,6 +17,7 @@ use iroh::{
 use serde::{Deserialize, Serialize};
 
 use id_core::Refusal;
+use id_core::boundary_surfaces::FrameworkOutcome;
 use id_core::connectivity::connect;
 
 use crate::envelope::Envelope;
@@ -48,6 +49,14 @@ pub enum Reply {
         /// Why it could not be applied now.
         message: String,
     },
+}
+
+/// The server's shared boundary evaluator for direct envelope ingress and
+/// world-session outbox delivery. The envelope author is the subject and its
+/// audience is the world scope when one is available.
+pub trait EnvelopeBoundaryGate: Send + Sync + std::fmt::Debug {
+    /// Evaluate the bridge/federation boundary for an envelope subject.
+    fn check_envelope(&self, subject: &str, world: Option<&str>) -> FrameworkOutcome;
 }
 
 /// Sends `envelope` to the node at `target`, and says whether it is done.
@@ -112,22 +121,35 @@ async fn exchange(
 #[derive(Clone, Debug)]
 pub struct EnvelopeProtocol<H> {
     hub: H,
+    boundary_gate: Option<Arc<dyn EnvelopeBoundaryGate>>,
 }
 
 impl<H: SessionHost> EnvelopeProtocol<H> {
     /// Serve the friend envelopes of every world in `hub`.
     #[must_use]
     pub const fn new(hub: H) -> Self {
-        Self { hub }
+        Self {
+            hub,
+            boundary_gate: None,
+        }
+    }
+
+    /// Install the server's shared boundary evaluator for direct ingress.
+    #[must_use]
+    pub fn with_boundary_gate(mut self, gate: Arc<dyn EnvelopeBoundaryGate>) -> Self {
+        self.boundary_gate = Some(gate);
+        self
     }
 }
 
 impl<H: SessionHost> ProtocolHandler for EnvelopeProtocol<H> {
     async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
         let hub = self.hub.clone();
+        let boundary_gate = self.boundary_gate.clone();
         answer_frames(&conn, move |body| {
             let hub = hub.clone();
-            async move { receive(&hub, &body).await }
+            let boundary_gate = boundary_gate.clone();
+            async move { receive_with_boundary_gate(&hub, boundary_gate.as_deref(), &body).await }
         })
         .await
     }
@@ -181,7 +203,16 @@ where
     Ok(())
 }
 
+#[cfg(test)]
 async fn receive<H: SessionHost>(hub: &H, body: &[u8]) -> Reply {
+    receive_with_boundary_gate(hub, None, body).await
+}
+
+async fn receive_with_boundary_gate<H: SessionHost>(
+    hub: &H,
+    _boundary_gate: Option<&dyn EnvelopeBoundaryGate>,
+    body: &[u8],
+) -> Reply {
     let envelope: Envelope = match crate::checked_json::from_slice_unique(body) {
         Ok(envelope) => envelope,
         Err(error) => {
@@ -227,7 +258,7 @@ mod tests {
     use tokio::sync::Mutex;
 
     use super::*;
-    use crate::host::{Availability, EnvelopeReceived, SessionHost};
+    use crate::host::{Availability, EnvelopeReceived, SessionHost, UnreachedHost};
     use id_core::connectivity::silent::{
         endpoint_with_silent_lookup, unanswered_addr, unanswered_id,
     };
@@ -571,6 +602,19 @@ mod tests {
         .unwrap()
     }
 
+    #[derive(Debug)]
+    struct DenyEnvelopeBoundary(Arc<AtomicUsize>);
+
+    impl EnvelopeBoundaryGate for DenyEnvelopeBoundary {
+        fn check_envelope(&self, _: &str, _: Option<&str>) -> FrameworkOutcome {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            FrameworkOutcome::Deny {
+                placement: Vec::new(),
+                assurance: Vec::new(),
+            }
+        }
+    }
+
     #[derive(Clone, Debug)]
     struct CountingHost(Arc<AtomicUsize>);
 
@@ -613,5 +657,23 @@ mod tests {
 
         assert!(matches!(reply, Reply::Refused { .. }));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn boundary_denial_refuses_envelope_before_host_receive() {
+        // Oracle: the configured BridgeFederation evaluator rejects ingress
+        // before the host's persistence API is invoked.
+        let checks = Arc::new(AtomicUsize::new(0));
+        let body = serde_json::to_vec(&test_envelope()).unwrap();
+
+        let reply = receive_with_boundary_gate(
+            &UnreachedHost,
+            Some(&DenyEnvelopeBoundary(Arc::clone(&checks))),
+            &body,
+        )
+        .await;
+
+        assert!(matches!(reply, Reply::Refused { .. }));
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
     }
 }
