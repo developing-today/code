@@ -8,6 +8,8 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::Instrument;
 
 use crate::world_caps::{CapsReport, Decision, Subscription};
+#[cfg(feature = "sandbox")]
+use crate::world_function_tick::FunctionTickDriver;
 
 mod command;
 mod execution;
@@ -131,6 +133,10 @@ pub(crate) struct WorldActor {
     pub(crate) auth: crate::directory_auth::DirectoryAuth,
     pub(crate) program: Box<dyn WorldProgram>,
     pub(crate) journal: Option<Box<dyn WorldJournal>>,
+    /// The per-user function mapper, installed by the world's host
+    /// composition when user functions are enabled.
+    #[cfg(feature = "sandbox")]
+    pub(crate) function_tick_driver: Option<FunctionTickDriver>,
     /// Cross-world schedule delivery sink (#1355 part 2), installed by
     /// the composition layer. `None` leaves cross-world schedules
     /// pending: no sink, no delivery.
@@ -888,7 +894,9 @@ impl WorldActor {
                 let result = if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
                         .and_then(|()| {
-                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
                         })
                 } else {
                     Ok(())
@@ -1230,7 +1238,9 @@ impl WorldActor {
                 let result = (if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
                         .and_then(|()| {
-                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
                         })
                 } else {
                     Ok(())
@@ -4406,6 +4416,8 @@ impl WorldActor {
             core,
             program,
             journal,
+            #[cfg(feature = "sandbox")]
+            function_tick_driver: None,
             provider_broker,
             storage_failed: false,
             read_only: false,

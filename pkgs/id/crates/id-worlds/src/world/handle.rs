@@ -297,6 +297,8 @@ impl WorldHandle {
             core,
             program,
             journal,
+            #[cfg(feature = "sandbox")]
+            function_tick_driver: None,
             metrics: metrics.clone(),
             audit: audit.clone(),
             provider_broker: provider_broker.clone(),

@@ -5784,6 +5784,130 @@ mod tests {
             .unwrap_or(0)
     }
 
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn mapped_function_intents_are_journaled_after_the_world_tick() {
+        // Oracle: design #5964's actor-integration remainder — one
+        // delivered time.tick precedes exactly one journaled Input for each
+        // mapped binding, carrying the per-user view and returned/default
+        // intent. The host-authored journal entry uses participant_id 0.
+        use crate::sandbox::SandboxLimits;
+        use crate::world_compile::FunctionBinding;
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_tick::FunctionTickDriver;
+
+        #[derive(Default)]
+        struct FunctionIntentProgram {
+            events: Arc<Mutex<Vec<WorldEvent>>>,
+            views: Arc<Mutex<Vec<(String, String)>>>,
+        }
+
+        impl WorldProgram for FunctionIntentProgram {
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                self.events.lock().unwrap().push(event.clone());
+                Ok(())
+            }
+
+            fn function_view(&mut self, user: &str, binding: &str) -> Vec<u8> {
+                self.views
+                    .lock()
+                    .unwrap()
+                    .push((user.to_owned(), binding.to_owned()));
+                if user == "alice" { vec![7] } else { Vec::new() }
+            }
+        }
+
+        let clock: Arc<ManualClock> = Arc::new(ManualClock::new(0));
+        let core =
+            WorldCore::new_with_clock("function-intents", WorldLimits::default(), clock.clone())
+                .unwrap();
+        let journal = Recorded::for_world("function-intents");
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let views = Arc::new(Mutex::new(Vec::new()));
+        let program = FunctionIntentProgram {
+            events: events.clone(),
+            views: views.clone(),
+        };
+        let mut actor =
+            WorldActor::for_test(core, Box::new(program), Some(Box::new(journal.clone())));
+
+        let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+        let interface = named_interface("move", "counter-u32");
+        driver
+            .host_mut()
+            .set_expectation("alice", FunctionBinding::expecting(&interface));
+        driver
+            .host_mut()
+            .publish(
+                "alice",
+                "move",
+                &artifact(interface, counter(0, Fault::UseInputByte)),
+                0,
+            )
+            .unwrap();
+        driver.host_mut().tick_boundary("alice", "move");
+        driver.bind("alice", "move");
+        driver.bind("bob", "move"); // no published version => default intent
+        actor.function_tick_driver = Some(driver);
+        actor.ticks.insert(20, clock.now_instant());
+
+        actor.fire_ticks().await;
+
+        assert_eq!(
+            *views.lock().unwrap(),
+            vec![
+                ("bob".to_owned(), "move".to_owned()),
+                ("alice".to_owned(), "move".to_owned()),
+            ],
+            "each binding receives its own world-projected view in tick order"
+        );
+        let delivered = events.lock().unwrap().clone();
+        assert_eq!(
+            delivered.len(),
+            3,
+            "tick plus two mapped intents: {delivered:?}"
+        );
+        assert!(matches!(
+            &delivered[0].kind,
+            WorldEventKind::System { event }
+                if serde_json::from_str::<serde_json::Value>(event).unwrap()["cap"] == "time.tick"
+        ));
+        let inputs: Vec<_> = delivered
+            .iter()
+            .filter_map(|event| match &event.kind {
+                WorldEventKind::Input(bytes) => {
+                    serde_json::from_slice::<serde_json::Value>(bytes).ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inputs.len(), 2, "each binding's intent reaches the world");
+        assert_eq!(inputs[0]["user"], "bob");
+        assert_eq!(inputs[0]["intent"]["kind"], "default");
+        assert_eq!(inputs[1]["user"], "alice");
+        assert_eq!(inputs[1]["intent"]["kind"], "returned");
+        assert_eq!(inputs[1]["intent"]["data"], serde_json::json!([7, 0, 0, 0]));
+
+        let journaled: Vec<_> = journal
+            .entries()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                JournalEntry::System { event } => Some(event),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            journaled.len(),
+            3,
+            "timer and function inputs are journaled"
+        );
+        assert!(matches!(journaled[0].kind, WorldEventKind::System { .. }));
+        assert!(matches!(journaled[1].kind, WorldEventKind::Input(_)));
+        assert!(matches!(journaled[2].kind, WorldEventKind::Input(_)));
+        assert!(journaled[1..].iter().all(|event| event.participant_id == 0));
+    }
+
     /// A program that subscribes to fixed tick intervals and counts deliveries.
     #[derive(Debug)]
     struct FixedTicks {
