@@ -236,3 +236,30 @@ fn bridge_v2_receivers_require_the_verified_batch_adapter() {
     assert_eq!(row.status, "partial", "Bridge receipt checks do not complete the full lifecycle");
     assert!(row.gate.contains("Bridge V2 batch receivers"));
 }
+
+#[test]
+fn bridge_v2_receivers_route_receipts_through_the_fixed_lifecycle() {
+    let root = manifest_dir();
+    let adapter_path = root.join("crates/id-sync/src/bridge_admission.rs");
+    let adapter = fs::read_to_string(&adapter_path).unwrap_or_else(|e| {
+        panic!(
+            "Bridge admission adapter must exist at {}: {e}",
+            adapter_path.display()
+        )
+    });
+    for symbol in [
+        "run_preverified",
+        "reauthorize_with_claims",
+        "bridge_ingest_verified",
+    ] {
+        assert!(adapter.contains(symbol), "Bridge lifecycle adapter must use {symbol}");
+    }
+
+    let inventory = parse_rows(&inventory_text());
+    let write_path = inventory
+        .into_iter()
+        .find(|row| row.id == "P-WR-02")
+        .expect("P-WR-02 remains in the retained-write inventory");
+    assert!(write_path.gate.contains("Bridge receipts run through the fixed pipeline"));
+    assert_eq!(write_path.status, "partial", "hosted and compatibility paths still remain");
+}
