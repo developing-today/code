@@ -1,1 +1,1 @@
-package [Reversi] {}
+package [Reversi, ReversiText] {}

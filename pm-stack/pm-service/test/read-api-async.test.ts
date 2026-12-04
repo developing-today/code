@@ -277,10 +277,10 @@ describe("worker entry", () => {
     }
   });
 
-  test("API routes answer an honest 503 until the tenant store is configured", async () => {
+  test("API routes fail closed until browser OAuth is configured", async () => {
     const res = await handlePmServiceFetch(new Request("https://pm.test/api/projects.json"), {});
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ error: "pm-service tenant store is not configured" });
+    expect(await res.json()).toEqual({ error: "browser login is not configured" });
   });
 });
 

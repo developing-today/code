@@ -1,6 +1,7 @@
 import cal.Agenda
 import cal.AgendaText
 import cal.Anniversary
+import cal.BatchMerge
 import cal.EditText
 import cal.Icalendar
 import cal.Journal
@@ -163,4 +164,18 @@ expect match merge_from_caller {
         _ => Bool.False
     }
     _ => Bool.False
+}
+
+merged_snapshot : Try(List(Journal.Event), BatchMerge.Failure)
+merged_snapshot = BatchMerge.reconcile(
+    [origin_event],
+    [{ ..origin_event, title: "Updated" }],
+    [origin_event, { ..origin_event, id: "additional", title: "New" }],
+)
+
+expect match merged_snapshot {
+    Ok(events) =>
+        List.map(events, |event| event.id) == ["additional", "external"] and
+        List.map(events, |event| event.title) == ["New", "Updated"]
+    Err(_) => Bool.False
 }
