@@ -1,3 +1,14 @@
+# Atlas v1 — numbered statement inventory
+
+**Reconciled 2026-12-04, task 15341 / #9091.** These are the original 34
+proto §J statements, in order and verbatim; their IDs and homes are stable.
+The owner independently compared the ordered statement cells against the
+[proto](../2026-11-12T23-59-00Z_design_atlas_v1_proto/note.md#j-statement--issue-map)
+after merging current `main` (baseline `ae115de0121`): 34 statements,
+34 numbered rows, exact match, zero unmapped. A closed home remains a valid
+mapping, not a reason to refile its work. Current design and implementation
+evidence is in the [living ledger](../living/atlas-v1-design-set-ledger.md).
+
 | ID | Statement (proto §J row, verbatim) | Proto home |
 |---|---|---|
 | J01 | Build the search subcommand out substantially | #9092 (§A) |

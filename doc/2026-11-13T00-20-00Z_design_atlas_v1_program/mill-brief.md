@@ -1,5 +1,20 @@
 # Atlas v1 program — mill brief for workstream sessions
 
+> **Historical record — header amended 2026-12-04T05:10Z (task 15341, #9091).**
+> This file is the 2026-11-13 launch spec for the design-mill sessions,
+> kept as the historical record of what those sessions were asked to do.
+> It is **not an active instruction** and **not authorization** to
+> duplicate designs, file implementation issues, enable schedules, ingest
+> personal data, or compact archives. The current state is the
+> [design-set ledger](../living/atlas-v1-design-set-ledger.md); the
+> current decision record for this run's questions is
+> [`questions.md`](questions.md). The body below is frozen and unedited;
+> the numbered statement cells in [`j-rows.md`](j-rows.md) are unchanged
+> (an intro block was added there by the task owner; the other audit owns
+> the statement comparison).
+> Where this body's procedures conflict with the current run's
+> instructions or the ledger, those govern.
+
 **Status:** working spec written by the summit session that owns starter
 issue #9091 (queue task 15341), 2026-11-13. Every workstream session of
 this design mill reads this file first and follows it. It is kept in the
