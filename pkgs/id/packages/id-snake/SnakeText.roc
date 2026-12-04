@@ -45,12 +45,15 @@ SnakeText := {}.{
         size = Str.join_with(["Snake ", state.width.to_str(), "x", state.height.to_str()], "")
         summary = Str.join_with([
             "Ticks: ", state.ticks.to_str(), " | Length: ", List.len(state.body).to_str(),
-            " | Growth: ", (List.len(state.body) - 3).to_str(),
+            " | Growth: ", (extra_segments(List.len(state.body), 3)).to_str(),
             " | Facing: ", direction_name(state.facing), " | ", status_name(state.status),
         ], "")
         Str.join_with(List.append(rows(state, 0, [size]), summary), "\n")
     }
 }
+
+extra_segments : U64, U64 -> U64
+extra_segments = |length, initial_length| length - initial_length
 
 replay_at : Snake.State, List(Str), U64 -> Try(Snake.State, SnakeText.ReplayFailure)
 replay_at = |state, commands, cursor| match List.get(commands, cursor) {
