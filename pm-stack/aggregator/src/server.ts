@@ -469,12 +469,19 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     return handleReportsRead(req, path);
   }
 
-  // C7 leaf 4 (#12351): the four project-space landings and the
-  // quarter-first reports timeline over the stored C7 records.
+  // C7 leaf 4 (#12351): the four project-space landings over the cached
+  // Project pool and the quarter-first timeline over stored C7 records.
   if (
     req.method === "GET" &&
     (path === "/spaces" || path === "/api/spaces.json" || path === "/timeline" || path === "/api/timeline.json")
   ) {
+    if (path === "/spaces" || path === "/api/spaces.json") {
+      const projectPool = await source.projects().catch(() => [] as ProjectPoolItem[]);
+      const projectPoolAvailable = source.projectsAvailable
+        ? await source.projectsAvailable().catch(() => false)
+        : projectPool.length > 0;
+      return handleSpacesTimelineRead(req, path, projectPool, projectPoolAvailable);
+    }
     return handleSpacesTimelineRead(req, path);
   }
 
