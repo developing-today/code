@@ -23,11 +23,21 @@
 //!
 //! The journal records capability digests, never the bearer secrets.
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use crate::world::{
     JOURNAL_VERSION, JournalAckMode, JournalEntry, WorldCore, WorldEventKind, WorldHandle,
@@ -2332,6 +2342,148 @@ async fn restore_program(
     })
     .await
     .context("program restore task")?
+}
+
+
+/// Signing domain of the world-journal admission carrier (P-WR-03,
+/// issue #10192): the payload is the UTF-8 JSON encoding of one
+/// [`JournalEntry`].
+pub const WORLD_JOURNAL_DOMAIN: &str = "id/worlds/journal";
+
+/// World journal append ingress routed through the fixed admission
+/// pipeline (P-WR-03, issue #10192).
+///
+/// The carrier gate enforces domain separation and JSON decoding of
+/// [`JournalEntry`] before any prepare hook runs or any replay-ledger
+/// entry is written; the commit step appends the entry to the target
+/// [`WorldJournal`] (such as [`FileJournal`]).
+pub struct WorldJournalAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for WorldJournalAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJournalAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorldJournalAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`WORLD_JOURNAL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`JournalEntry`] carrier through the fixed
+    /// pipeline and appends it to `journal` at commit time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_append<J: WorldJournal>(
+        &self,
+        journal: &mut J,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+    ) -> Result<WorldJournalAdmissionOutcome, LifecycleRejection> {
+        let entry = check_journal_carrier(envelope)?;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                journal
+                    .append(&entry)
+                    .map_err(|err| format!("world journal append failed: {err}"))
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => Ok(WorldJournalAdmissionOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+                entry,
+            }),
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(WorldJournalAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed world-journal append admission.
+#[derive(Debug)]
+pub enum WorldJournalAdmissionOutcome {
+    /// The entry was appended to the journal in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded journal entry that was appended.
+        entry: JournalEntry,
+    },
+    /// The operation was already committed earlier; no hook ran and
+    /// nothing was appended again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_journal_carrier(envelope: &Envelope) -> Result<JournalEntry, LifecycleRejection> {
+    if envelope.body.domain != WORLD_JOURNAL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the world-journal carrier domain",
+            },
+        )));
+    }
+    serde_json::from_slice::<JournalEntry>(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable world JournalEntry JSON payload",
+        }))
+    })
 }
 
 #[cfg(test)]
