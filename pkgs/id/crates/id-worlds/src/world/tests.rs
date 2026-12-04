@@ -5787,15 +5787,44 @@ mod tests {
     #[cfg(feature = "sandbox")]
     #[tokio::test]
     async fn mapped_function_intents_are_journaled_after_the_world_tick() {
-        // Oracle: design #5964's actor-integration remainder — one
-        // delivered time.tick precedes exactly one journaled Input for each
-        // mapped binding, carrying the per-user view and returned/default
-        // intent. The host-authored journal entry uses participant_id 0.
+        // Oracle: #5968 §1 and the actor-integration remainder of #5964 —
+        // after a delivered time.tick, the actor feeds the function log to
+        // IntentResolver and journals one resolved IntentTick. A valid
+        // function document wins for its delegated entity; an unpublished
+        // binding takes the configured fallback.
         use crate::sandbox::SandboxLimits;
         use crate::world_compile::FunctionBinding;
         use crate::world_function_host::FunctionHost;
-        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_host::tests::{artifact, named_interface};
         use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::{Blending, EntityConfig, IntentDoc, IntentResolver, OnMissing};
+
+        fn static_output_module(output: &[u8]) -> Vec<u8> {
+            let escaped = output
+                .iter()
+                .map(|byte| format!("\\{byte:02x}"))
+                .collect::<String>();
+            let wat = format!(
+                r#"(module
+                    (memory (export "memory") 1 1)
+                    (global $out (mut i32) (i32.const {len}))
+                    (global $heap (mut i32) (i32.const 4096))
+                    (func (export "plaza_alloc") (param $n i32) (result i32)
+                        (local $ptr i32)
+                        (local.set $ptr (global.get $heap))
+                        (global.set $heap (i32.add (global.get $heap) (local.get $n)))
+                        (local.get $ptr))
+                    (func (export "plaza_free") (param i32 i32))
+                    (func (export "plaza_init") (param i64) (result i32) (i32.const 16))
+                    (func (export "plaza_update") (param i32 i32 i32 i32) (result i32) (i32.const 16))
+                    (func (export "plaza_view") (param i32) (result i32) (i32.const 64))
+                    (func (export "plaza_out_len") (result i32) (global.get $out))
+                    (data (i32.const 64) "{escaped}")
+                )"#,
+                len = output.len(),
+            );
+            wat::parse_str(wat).unwrap()
+        }
 
         #[derive(Default)]
         struct FunctionIntentProgram {
@@ -5843,7 +5872,16 @@ mod tests {
             WorldActor::for_test(core, Box::new(program), Some(Box::new(journal.clone())));
 
         let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
-        let interface = named_interface("move", "counter-u32");
+        let interface = named_interface("move", "intent-doc-v1");
+        let action = serde_json::json!({"move": {"dx": 1, "dy": 0}});
+        let intent = IntentDoc {
+            intent_version: crate::world_intent::INTENT_VERSION,
+            tick: 1,
+            entity: "tails".to_owned(),
+            action: action.clone(),
+            expires_tick: 1,
+        };
+        let intent_bytes = serde_json::to_vec(&intent).unwrap();
         driver
             .host_mut()
             .set_expectation("alice", FunctionBinding::expecting(&interface));
@@ -5852,16 +5890,37 @@ mod tests {
             .publish(
                 "alice",
                 "move",
-                &artifact(interface, counter(0, Fault::UseInputByte)),
+                &artifact(interface, static_output_module(&intent_bytes)),
                 0,
             )
             .unwrap();
-        driver.host_mut().tick_boundary("alice", "move");
+        let _ = driver.host_mut().tick_boundary("alice", "move");
         driver.bind("alice", "move");
-        driver.bind("bob", "move"); // no published version => default intent
+        driver.bind("bob", "move"); // no published version => fallback
+        let mut resolver = IntentResolver::new(1);
+        resolver.configure(
+            "tails",
+            EntityConfig {
+                owner: "alice".to_owned(),
+                blending: Blending::DelegateWins,
+                on_missing: OnMissing::Hold,
+            },
+        );
+        resolver.configure(
+            "sonic",
+            EntityConfig {
+                owner: "bob".to_owned(),
+                blending: Blending::HumanWins,
+                on_missing: OnMissing::Repeat,
+            },
+        );
         let (reply, response) = tokio::sync::oneshot::channel();
         actor
-            .handle(WorldCommand::InstallFunctionTickDriver { driver, reply })
+            .handle(WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            })
             .await;
         response.await.unwrap().unwrap();
         actor.ticks.insert(20, clock.now_instant());
@@ -5879,29 +5938,28 @@ mod tests {
         let delivered = events.lock().unwrap().clone();
         assert_eq!(
             delivered.len(),
-            3,
-            "tick plus two mapped intents: {delivered:?}"
+            2,
+            "tick plus resolved intent record: {delivered:?}"
         );
         assert!(matches!(
             &delivered[0].kind,
             WorldEventKind::System { event }
                 if serde_json::from_str::<serde_json::Value>(event).unwrap()["cap"] == "time.tick"
         ));
-        let inputs: Vec<_> = delivered
-            .iter()
-            .filter_map(|event| match &event.kind {
-                WorldEventKind::Input(bytes) => {
-                    serde_json::from_slice::<serde_json::Value>(bytes).ok()
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(inputs.len(), 2, "each binding's intent reaches the world");
-        assert_eq!(inputs[0]["user"], "bob");
-        assert_eq!(inputs[0]["intent"]["kind"], "default");
-        assert_eq!(inputs[1]["user"], "alice");
-        assert_eq!(inputs[1]["intent"]["kind"], "returned");
-        assert_eq!(inputs[1]["intent"]["data"], serde_json::json!([7, 0, 0, 0]));
+        let WorldEventKind::System { event } = &delivered[1].kind else {
+            panic!("resolved function intents must be delivered as a host event: {delivered:?}");
+        };
+        let event: serde_json::Value = serde_json::from_str(event).unwrap();
+        assert_eq!(event["cap"], "world.intent.tick");
+        assert_eq!(event["intent_tick"]["tick_id"], 1);
+        assert_eq!(event["intent_tick"]["effective"][0]["entity"], "sonic");
+        assert_eq!(
+            event["intent_tick"]["effective"][0]["source"],
+            "fallback:none"
+        );
+        assert_eq!(event["intent_tick"]["effective"][1]["entity"], "tails");
+        assert_eq!(event["intent_tick"]["effective"][1]["source"], "function");
+        assert_eq!(event["intent_tick"]["effective"][1]["action"], action);
 
         let journaled: Vec<_> = journal
             .0
@@ -5916,12 +5974,11 @@ mod tests {
             .collect();
         assert_eq!(
             journaled.len(),
-            3,
-            "timer and function inputs are journaled"
+            2,
+            "timer and resolved intent tick are journaled"
         );
         assert!(matches!(journaled[0].kind, WorldEventKind::System { .. }));
-        assert!(matches!(journaled[1].kind, WorldEventKind::Input(_)));
-        assert!(matches!(journaled[2].kind, WorldEventKind::Input(_)));
+        assert!(matches!(journaled[1].kind, WorldEventKind::System { .. }));
         assert!(journaled[1..].iter().all(|event| event.participant_id == 0));
     }
 

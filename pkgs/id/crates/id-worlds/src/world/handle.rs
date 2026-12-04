@@ -38,6 +38,8 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use crate::world_caps::{CapsReport, DeviceManifest};
 #[cfg(feature = "sandbox")]
 use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox")]
+use crate::world_intent::IntentResolver;
 
 impl WorldHandle {
     /// Spawn a world actor on the current Tokio runtime.
@@ -301,6 +303,8 @@ impl WorldHandle {
             journal,
             #[cfg(feature = "sandbox")]
             function_tick_driver: None,
+            #[cfg(feature = "sandbox")]
+            intent_resolver: None,
             metrics: metrics.clone(),
             audit: audit.clone(),
             provider_broker: provider_broker.clone(),
@@ -947,20 +951,27 @@ impl WorldHandle {
             .context("world actor dropped delivery-install response")
     }
 
-    /// Install the host-owned per-user function mapper for this live world.
-    /// The actor then runs it after successfully delivered `time.tick`
-    /// events and journals each returned/default intent as an Input. This
-    /// installation is in-memory; actor restart persistence is a separate
-    /// integration step.
+    /// Install the host-owned per-user function mapper and its configured
+    /// intent resolver for this live world. The actor runs them after each
+    /// successfully delivered `time.tick` event. The installation is
+    /// in-memory; actor restart persistence is a separate integration step.
     ///
     /// # Errors
     ///
     /// Fails if the actor is closed or the world is not writable.
     #[cfg(feature = "sandbox")]
-    pub async fn install_function_tick_driver(&self, driver: FunctionTickDriver) -> Result<()> {
+    pub async fn install_function_tick_runtime(
+        &self,
+        driver: FunctionTickDriver,
+        resolver: IntentResolver,
+    ) -> Result<()> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::InstallFunctionTickDriver { driver, reply })
+            .send(WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
