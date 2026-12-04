@@ -198,6 +198,27 @@ class PagedDumpTests(unittest.TestCase):
         self.assertEqual(rows, [(42,)])
         self.assertEqual(post.call_count, 2)
 
+    def test_page_row_limit_can_be_lowered_for_large_responses(self):
+        with mock.patch.dict(os.environ, {"TURSO_PAGED_PAGE_ROWS": "2"}):
+            rc, _stdout, stderr = self.run_main()
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(paged_dump.PAGE_ROWS, 2)
+        self.assertEqual(table_contents(self.rebuild()), table_contents(self.source))
+
+    def test_invalid_page_row_limit_fails_before_network_or_output(self):
+        with (
+            mock.patch.dict(os.environ, {"TURSO_PAGED_PAGE_ROWS": "0"}),
+            mock.patch.object(sys, "stderr", io.StringIO()) as err,
+        ):
+            rc = paged_dump.main(
+                ["--base", self.base, "--out", str(self.out)],
+                stdin=io.StringIO(TOKEN + "\n"),
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("TURSO_PAGED_PAGE_ROWS must be a positive integer", err.getvalue())
+        self.assertEqual(self.server.requests, 0)
+        self.assertFalse(self.out.exists())
+
     def test_a_page_that_keeps_failing_leaves_no_output(self):
         self.server.fail = lambda n: 502 if n > 8 else None
         rc, _out, stderr = self.run_main()
