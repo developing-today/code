@@ -972,6 +972,25 @@ mod tests {
         (dir, store)
     }
 
+    #[test]
+    fn bridge_receive_refuses_raw_batch_without_a_verified_peer_receipt() {
+        let (_dir, mut store) = open_store();
+        let events = make_events(8, 1);
+        let event_id = *id_store::chain::decode(&events[0]).unwrap().id.as_bytes();
+
+        let result = store.bridge_ingest(&events, NOW_MS);
+
+        assert!(
+            result.is_err(),
+            "raw Bridge batch receive must not bypass peer-authenticated admission"
+        );
+        assert_eq!(
+            store.bridge_event_bytes(&event_id).unwrap(),
+            None,
+            "a batch without a verified peer receipt must leave the event store unchanged"
+        );
+    }
+
     // ----- the in-memory transport pair ------------------------------
 
     struct PairTransport {
