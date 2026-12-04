@@ -820,7 +820,9 @@ pub fn from_gh(
         let state = p.get("state").and_then(|x| x.as_str()).unwrap_or("");
         merged_at.is_null() && state != "closed"
     });
-    let verdict = if merged {
+    let verdict = if state == "open" && unfinished {
+        "open_draft_with_followup"
+    } else if merged {
         "merged_verified"
     } else if state == "closed" && !unfinished {
         "closed_verified"
