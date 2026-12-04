@@ -17,7 +17,7 @@ import { esc, fmtDate, freshnessChips, layout, pct } from "./render-core.ts";
  * Written without template literals on purpose — it lives inside one.
  */
 const AA_EXPLORER_SCRIPT = `<script type="module">
-import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, mergeScoreBands, normalizeBandFractions, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, splitScoreBand, uniformBandFractions, unpricedScoredPoints, zoomChartView } from "/assets/aa-explorer-computations.js";
+import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, mergeScoreBands, normalizeBandFractions, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, splitScoreBand, toggleCompareSelection, uniformBandFractions, unpricedScoredPoints, zoomChartView } from "/assets/aa-explorer-computations.js";
 (function () {
   var dataEl = document.getElementById("xpl-data");
   if (!dataEl) return;
@@ -122,6 +122,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     measuredOnly: false,
     hideDisabled: false,
     sel: null,
+    compareModels: [],
     hidden: [],
     sizeBy: {},
     labelBy: {},
@@ -1521,6 +1522,68 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   function project(e) {
     return projectTask(e, S.pj, AA_POINTS, CAI_POINTS);
   }
+  function renderCompareTray() {
+    var count = document.getElementById("xpl-compare-count");
+    var content = document.getElementById("xpl-compare-content");
+    if (!count || !content || !CATALOG) return;
+    if (!CATALOG.length) {
+      count.textContent = "0 of 6 selected";
+      content.innerHTML = '<p class="muted">No catalog models are available to compare.</p>';
+      return;
+    }
+    var catalogIds = Object.create(null);
+    CATALOG.forEach(function (e) { catalogIds[e.id] = true; });
+    var selected = [];
+    var seen = Object.create(null);
+    (Array.isArray(S.compareModels) ? S.compareModels : []).forEach(function (id) {
+      if (typeof id !== "string" || !catalogIds[id] || seen[id] || selected.length >= 6) return;
+      seen[id] = true;
+      selected.push(id);
+    });
+    S.compareModels = selected;
+    var entries = selected.map(function (id) {
+      return CATALOG.find(function (e) { return e.id === id; });
+    }).filter(Boolean);
+    count.textContent = entries.length + " of 6 selected";
+    if (!entries.length) {
+      content.innerHTML = '<p class="muted">Compare up to six catalog models side by side. Add models with the buttons in the catalog below.</p>';
+      return;
+    }
+    var metrics = [
+      ["Provider / plan", function (e) { return esc(e.providerName) + (e.plan ? " · " + esc(e.plan) : ""); }],
+      ["Context", function (e) { return fmtCtx(e.contextLimit); }],
+      ["Variants", function (e) { return e.variants.length ? esc(e.variants.join(", ")) : "—"; }],
+      ["Pool seats", function (e) { return e.routes.length ? e.routes.map(esc).join(", ") : "—"; }],
+      ["AA score", function (e) { return fmtN(e.aaScore, 1); }],
+      ["AA cost / task", function (e) { return fmt$(e.aaCostPerTask); }],
+      ["Effective cost / task", function (e) { var cost = effCost(e); return cost == null ? "—" : fmt$(cost); }],
+      ["AA time / task", function (e) { return fmtT(e.aaTimePerTask); }],
+      ["Projected cost / task", function (e) { var p = project(e); return p.cost == null ? "—" : "~" + fmt$(p.cost); }],
+      ["Projected time / task", function (e) { var p = project(e); return p.time == null ? "—" : "~" + fmtT(p.time); }],
+      ["Catalog status", function (e) { return e.configured === false ? "AA-only · non-routable" : e.disabled ? "Configured · disabled" : "Configured"; }],
+    ];
+    var headers = entries.map(function (e) {
+      return '<th scope="col"><strong>' + esc(e.name) + '</strong><br><code>' + esc(e.id) +
+        '</code><br><button type="button" class="xpl-ctl-btn" data-compare-remove="' + esc(e.id) +
+        '" aria-label="Remove ' + esc(e.name) + ' from comparison">Remove</button></th>';
+    }).join("");
+    var rows = metrics.map(function (metric) {
+      return '<tr><th scope="row">' + metric[0] + "</th>" + entries.map(function (e) {
+        return "<td>" + metric[1](e) + "</td>";
+      }).join("") + "</tr>";
+    }).join("");
+    content.innerHTML = '<div class="tblwrap"><table class="xpl-table"><caption>Side-by-side model comparison, in selected order</caption><thead><tr><th scope="col">Fact</th>' +
+      headers + "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      (entries.length >= 6 ? '<p class="muted">The tray is full. Remove a model to add another.</p>' : "");
+    content.querySelectorAll("[data-compare-remove]").forEach(function (button) {
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        S.compareModels = toggleCompareSelection(S.compareModels, button.getAttribute("data-compare-remove"), 6);
+        renderModels();
+      });
+    });
+  }
   function renderModels() {
     var tb = document.getElementById("xpl-mrows");
     if (!tb) return;
@@ -1532,17 +1595,29 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     tb.innerHTML = rows.map(function (e) {
       var ec = effCost(e);
       var proj = project(e);
+      var compared = S.compareModels.indexOf(e.id) >= 0;
+      var compareFull = S.compareModels.length >= 6;
       return '<tr data-sel="' + esc(e.id) + '" data-mid="' + esc(e.id) + '"><td><strong>' + esc(e.name) + '</strong><br><span class="muted"><code>' + esc(e.id) + "</code></span>" + (e.configured === false ? '<br><span class="badge stale">Unconfigured · non-routable · AA ' + (e.estimated ? 'estimated' : 'measured') + '</span>' : '') + '</td>' +
         "<td>" + esc(e.providerName) + (e.plan ? '<br><span class="badge src">' + esc(e.plan) + "</span>" : "") + (e.disabled ? ' <span class="badge stale">disabled</span>' : "") + '</td>' +
         '<td class="num">' + fmtCtx(e.contextLimit) + "</td>" +
         "<td>" + (e.variants.length ? esc(e.variants.join(", ")) : "—") + "</td>" +
         "<td>" + (e.routes.length ? e.routes.map(function (r) { return '<span class="badge open">' + esc(r) + "</span>"; }).join(" ") : '<span class="muted">—</span>') + "</td>" +
         '<td class="num">' + fmtN(e.aaScore, 1) + '</td><td class="num xpl-costcol">' + fmt$(e.aaCostPerTask) + '</td><td class="num xpl-costcol">' + (ec != null ? fmt$(ec) : "—") + '</td><td class="num">' + fmtT(e.aaTimePerTask) + '</td>' +
-        '<td class="num xpl-costcol">' + (proj.cost != null ? "~" + fmt$(proj.cost) : "—") + '</td><td class="num">' + (proj.time != null ? "~" + fmtT(proj.time) : "—") + '</td><td class="num xpl-costcol">' + (e.aaScore != null && proj.cost ? fmtN(e.aaScore / proj.cost, 1) : "—") + "</td></tr>";
+        '<td class="num xpl-costcol">' + (proj.cost != null ? "~" + fmt$(proj.cost) : "—") + '</td><td class="num">' + (proj.time != null ? "~" + fmtT(proj.time) : "—") + '</td><td class="num xpl-costcol">' + (e.aaScore != null && proj.cost ? fmtN(e.aaScore / proj.cost, 1) : "—") + "</td>" +
+        '<td><button type="button" class="xpl-ctl-btn" data-compare-model="' + esc(e.id) + '" aria-pressed="' + compared + '"' + (!compared && compareFull ? ' disabled title="The tray is full; remove a model to add another"' : "") + ">" + (compared ? "Remove" : "Add to compare") + "</button></td></tr>";
     }).join("");
     tb.querySelectorAll("tr").forEach(function (tr) {
       tr.addEventListener("click", function () { selectCatalog(tr.getAttribute("data-mid")); });
     });
+    tb.querySelectorAll("[data-compare-model]").forEach(function (button) {
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        S.compareModels = toggleCompareSelection(S.compareModels, button.getAttribute("data-compare-model"), 6);
+        renderModels();
+      });
+    });
+    renderCompareTray();
     markSelectedRow();
   }
   function buildFilterOptions() {
@@ -2147,6 +2222,9 @@ export function renderAa(section: AaFeedSection | null, provenance: Provenance, 
 <div class="card"><strong>${catalog.filter((e) => e.configured !== false && e.routes.length > 0).length} pooled</strong> · ${catalog.filter((e) => e.aaScore !== null).length} AA-measured/estimated<br><span class="muted">Pooled = at least one route sends it work; ranking-only rows are explicitly non-routable</span></div>
 </div>`
     : `<div class="banner">The collector has not carried the fleet catalog yet — it is built from the same <code>.opencode/opencode.jsonc</code> read as the coverage section and appears once a collector build that knows it has run. No catalog is shown rather than a stale one.</div>`;
+  const modelCompareTray = catalog
+    ? `<div class="card" id="xpl-compare-tray" aria-live="polite"><h3>Compare tray <span id="xpl-compare-count">0 of 6 selected</span></h3><div id="xpl-compare-content"><p class="muted">Compare up to six catalog models side by side. Add models with the buttons in the catalog below.</p></div></div>`
+    : "";
   const explorerJson = jsonForScript(
     JSON.stringify({
       batch: s.batch,
@@ -2281,6 +2359,7 @@ ${catalogTabAge}
 <h2>The fleet's model universe</h2>
 <p class="muted">Configured models from the fleet provider catalogs plus AA-ranked families without a provider definition. Ranking-only rows are data-only, explicitly unconfigured/non-routable, and preserve measured versus estimated status. Click a row for details.</p>
 ${modelCards}
+${modelCompareTray}
 <h3>Task projection — estimated, not measured</h3>
 <p class="muted">The task-assumptions projection from the ChatGPT coding explorer: set the shape of a task and every model with a recorded token rate gets an estimated cost and time, marked ~. Prices come only from the ainventory price event log joined onto this catalog (the band your per-turn input falls in); a model with no recorded rate — or missing a rate the assumptions need — shows —, never a guess. Time borrows the family's measured TTFT and throughput. Cache-storage hours are not modelled: the price log carries no storage rate.</p>
 <div class="card xpl-filters">
@@ -2299,7 +2378,7 @@ ${modelCards}
 <span class="muted">The window applies to scheduled rates only (DeepSeek halves every token rate off-peak).</span>
 </div>
 <p class="muted" id="xpl-mcount"></p>
-<div class="tblwrap"><table class="xpl-table"><caption>Model catalog — providers, plans, and projected costs</caption><thead><tr><th scope="col">Model</th><th scope="col">Provider / plan</th><th scope="col" class="num">Context</th><th scope="col">Variants</th><th scope="col">Pool seats</th><th scope="col" class="num">AA score</th><th scope="col" class="num xpl-costcol">AA $/task</th><th scope="col" class="num xpl-costcol">Eff. $/task</th><th scope="col" class="num">AA time/task</th><th scope="col" class="num xpl-costcol">Proj. $/task ~</th><th scope="col" class="num">Proj. time/task ~</th><th scope="col" class="num xpl-costcol">AA score / proj. $</th></tr></thead><tbody id="xpl-mrows"></tbody></table></div>
+<div class="tblwrap"><table class="xpl-table"><caption>Model catalog — providers, plans, and projected costs</caption><thead><tr><th scope="col">Model</th><th scope="col">Provider / plan</th><th scope="col" class="num">Context</th><th scope="col">Variants</th><th scope="col">Pool seats</th><th scope="col" class="num">AA score</th><th scope="col" class="num xpl-costcol">AA $/task</th><th scope="col" class="num xpl-costcol">Eff. $/task</th><th scope="col" class="num">AA time/task</th><th scope="col" class="num xpl-costcol">Proj. $/task ~</th><th scope="col" class="num">Proj. time/task ~</th><th scope="col" class="num xpl-costcol">AA score / proj. $</th><th scope="col">Compare</th></tr></thead><tbody id="xpl-mrows"></tbody></table></div>
 </section>
 ${coverageHtml}
 <script type="application/json" id="xpl-data">${explorerJson}</script>`;
