@@ -64,10 +64,10 @@ load-bearing corrections today (not retire). Keep as
 backstop is a disposition, not a change: no job here is
 altered by this record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `closure-watchdog` | watchdog: reopen issues the bot wrongly closes on merges | `interval@15m` | enabled | keep as backstop | A 15m catch-up sweep over closure state, reopening issues the merge automation closed wrongly — it corrects the primary flow's own errors from accumulated state, independent of the event path (D8 keep as backstop, the `pm-projector-reconcile` shape). |
-| `dropped-thread-catcher` | Dropped-thread catcher — dropped problems + blocked-claim checks (hourly) | `interval@1h` | live | keep as backstop | An hourly coverage sweep catching dropped problems and blocked claims — the items the normal pick missed, by construction a gap filler over queue state (D8 keep as backstop, the `queue-coverage-reconcile` shape). |
+| id                       | title (as recorded)                                                       | cadence        | state   | disposition      | reason                                                                                                                                                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------- | -------------- | ------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `closure-watchdog`       | watchdog: reopen issues the bot wrongly closes on merges                  | `interval@15m` | enabled | keep as backstop | A 15m catch-up sweep over closure state, reopening issues the merge automation closed wrongly — it corrects the primary flow's own errors from accumulated state, independent of the event path (D8 keep as backstop, the `pm-projector-reconcile` shape). |
+| `dropped-thread-catcher` | Dropped-thread catcher — dropped problems + blocked-claim checks (hourly) | `interval@1h`  | live    | keep as backstop | An hourly coverage sweep catching dropped problems and blocked claims — the items the normal pick missed, by construction a gap filler over queue state (D8 keep as backstop, the `queue-coverage-reconcile` shape).                                       |
 
 ## Basis and limits
 

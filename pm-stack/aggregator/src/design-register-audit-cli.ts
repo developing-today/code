@@ -9,9 +9,7 @@ export type DesignRegisterAuditCliArgs = {
   jsonPath?: string;
 };
 
-export type DesignRegisterAuditParse =
-  | { ok: true; args: DesignRegisterAuditCliArgs }
-  | { ok: false; error: string };
+export type DesignRegisterAuditParse = { ok: true; args: DesignRegisterAuditCliArgs } | { ok: false; error: string };
 
 const VALUE_OPTIONS = new Set(["--feed", "--repo-root", "--out", "--out-dir", "--json"]);
 

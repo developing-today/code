@@ -474,7 +474,10 @@ in
         design-register-audit = {
           Unit = {
             Description = "Read-only design-register audit (#8986, slice 5)";
-            After = [ "network-online.target" "pm-aggregator.service" ];
+            After = [
+              "network-online.target"
+              "pm-aggregator.service"
+            ];
           };
           Service = {
             Type = "oneshot";

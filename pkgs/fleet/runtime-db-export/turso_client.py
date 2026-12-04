@@ -401,7 +401,9 @@ class Turso:
             detail = error.read().decode(errors="replace")[:300]
             if error.code in (401, 404) and "auth" in detail.lower():
                 raise AuthError(f"HTTP {error.code}: {detail}") from error
-            raise RuntimeError(f"D1 Gateway batch HTTP {error.code}: {detail}") from error
+            raise RuntimeError(
+                f"D1 Gateway batch HTTP {error.code}: {detail}"
+            ) from error
         for item in data.get("results", []):
             if item.get("type") == "error":
                 raise RuntimeError(f"D1 Gateway pipeline error: {item.get('error')}")
@@ -409,7 +411,9 @@ class Turso:
             if response.get("type") != "batch":
                 continue
             result = response.get("result", {})
-            error = next((entry for entry in result.get("step_errors", []) if entry), None)
+            error = next(
+                (entry for entry in result.get("step_errors", []) if entry), None
+            )
             if error:
                 raise RuntimeError(
                     f"D1 Gateway batch statement failed: {error.get('message', error)}"

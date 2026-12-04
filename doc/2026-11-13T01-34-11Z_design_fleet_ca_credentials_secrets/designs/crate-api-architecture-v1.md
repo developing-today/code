@@ -19,14 +19,14 @@ These defaults are reversible. They preserve the existing multicall and size bou
 
 The following are current-main facts, not proposals:
 
-| Existing component | Current responsibility and architecture consequence |
-| --- | --- |
-| `fleet-registry` | Registry for domains, aliases, descriptions, and build capability reporting. Keep it available in every binary variant and free of provider I/O. |
-| `fleet-config` | Shared configuration surface. Keep policy parsing separate from provider-specific credentials and runtime effects. |
-| `fleet-secrets` | Existing name-only secret resolution, with redaction and no secret-value persistence. Preserve `fleet secrets get/list` behavior while extending the library behind it. |
-| `fleet-cert` | Existing reusable certificate/PKI library. Keep chain, trust, and X.509 policy here rather than moving it into the CLI. |
-| `fleet` package | Existing multicall CLI and feature matrix, including `cert`, `generate`, `secrets`, `serve`, and `full`. Its current lib target is narrow; keep CLI parsing here and grow reusable facades only through deliberate API slices. |
-| `fleet-queue` | Contains separable client and broker roles. Keep the secrets broker service distinct from a future credential provider or certificate authority. |
+| Existing component | Current responsibility and architecture consequence                                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fleet-registry`   | Registry for domains, aliases, descriptions, and build capability reporting. Keep it available in every binary variant and free of provider I/O.                                                                               |
+| `fleet-config`     | Shared configuration surface. Keep policy parsing separate from provider-specific credentials and runtime effects.                                                                                                             |
+| `fleet-secrets`    | Existing name-only secret resolution, with redaction and no secret-value persistence. Preserve `fleet secrets get/list` behavior while extending the library behind it.                                                        |
+| `fleet-cert`       | Existing reusable certificate/PKI library. Keep chain, trust, and X.509 policy here rather than moving it into the CLI.                                                                                                        |
+| `fleet` package    | Existing multicall CLI and feature matrix, including `cert`, `generate`, `secrets`, `serve`, and `full`. Its current lib target is narrow; keep CLI parsing here and grow reusable facades only through deliberate API slices. |
+| `fleet-queue`      | Contains separable client and broker roles. Keep the secrets broker service distinct from a future credential provider or certificate authority.                                                                               |
 
 The workspace already separates domain crates from the binary. The current CLI manifest makes `full` the default developer/client build, `serve` the daemon composition, and `cert` and `generate` optional domains. The current multicall design sets a 1.5 MiB target and a 2 MiB hard cap for the stripped `fleet-connect` artifact. Those constraints are architecture contracts.
 
@@ -68,27 +68,27 @@ Each domain operation has one Rust request/response API. CLI commands parse argu
 
 ## 6. Build profiles and expected impact
 
-| Profile | Composition | Expected size/dependency impact | Requirement and source |
-| --- | --- | --- | --- |
-| `fleet-connect` (existing) | `--no-default-features`; proxy-connect and the minimal registry/config surface. | Must not link provider clients, PKI, generator, SSH, or iroh dependencies. Preserve the 1.5 MiB target and 2 MiB hard cap. | `PKI-060`; v0.3 spec §1 and multicall design §2. |
-| `fleet-serve` (existing) | `serve`: proxy/queue/secrets broker roles and search serve as currently defined. | Daemon dependencies only. Do not add interactive client generation or PKI administration merely because the daemon uses the same binary. | `PKI-060`; multicall design §2. |
-| `secrets-consumer` (proposed profile, not a new artifact yet) | `--no-default-features` plus the secret runtime and only the provider adapters selected for the application. Provider-specific feature names follow verified adapter boundaries. | Smaller than `full`; no archive, PKI, generation, shell, or broker features unless the consumer explicitly needs them. Measure linked dependencies and stripped size before publishing a Nix output. | `PKI-060`, `V3-S14`; v0.3 spec §§9, 48.2 and addendum §9. |
-| `fleet` / full admin client (existing) | Current `full` feature composition, including working-seat domains, `cert`, and `generate`. | Largest user-facing artifact. Optional cryptographic algorithms and provider adapters remain selectable so the default does not acquire every integration. | `PKI-060`, `V3-S14`; v0.3 spec §§9, 48.1–48.2 and addendum §9. |
+| Profile                                                       | Composition                                                                                                                                                                      | Expected size/dependency impact                                                                                                                                                                      | Requirement and source                                         |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `fleet-connect` (existing)                                    | `--no-default-features`; proxy-connect and the minimal registry/config surface.                                                                                                  | Must not link provider clients, PKI, generator, SSH, or iroh dependencies. Preserve the 1.5 MiB target and 2 MiB hard cap.                                                                           | `PKI-060`; v0.3 spec §1 and multicall design §2.               |
+| `fleet-serve` (existing)                                      | `serve`: proxy/queue/secrets broker roles and search serve as currently defined.                                                                                                 | Daemon dependencies only. Do not add interactive client generation or PKI administration merely because the daemon uses the same binary.                                                             | `PKI-060`; multicall design §2.                                |
+| `secrets-consumer` (proposed profile, not a new artifact yet) | `--no-default-features` plus the secret runtime and only the provider adapters selected for the application. Provider-specific feature names follow verified adapter boundaries. | Smaller than `full`; no archive, PKI, generation, shell, or broker features unless the consumer explicitly needs them. Measure linked dependencies and stripped size before publishing a Nix output. | `PKI-060`, `V3-S14`; v0.3 spec §§9, 48.2 and addendum §9.      |
+| `fleet` / full admin client (existing)                        | Current `full` feature composition, including working-seat domains, `cert`, and `generate`.                                                                                      | Largest user-facing artifact. Optional cryptographic algorithms and provider adapters remain selectable so the default does not acquire every integration.                                           | `PKI-060`, `V3-S14`; v0.3 spec §§9, 48.1–48.2 and addendum §9. |
 
 No new byte estimate is asserted for the proposed profile. Record stripped size, build features, dependency tree, and a representative startup/memory measurement when the composition is implemented. A regression in the `fleet-connect` budget is a release failure, not an acceptable tradeoff for convenience.
 
 ## 7. Requirement traceability
 
-| Requirement | Architecture response | Source |
-| --- | --- | --- |
-| `PKI-060` — integrate with current registry, config, Nix, and domains | Preserve `fleet-registry`, `fleet-config`, the existing `fleet` package, and the three current build contracts; additions stay feature-gated. | v0.3 spec §1; Fleet multicall design §§1–2 |
-| `PKI-052` — composable Rust library for high-level operations and low-level streams | Public Rust APIs own domain work; CLI is a thin adapter and does not require a terminal. | v0.3 spec §26 |
-| `PKI-048` — archive and in-memory bundle APIs | Keep serialization and output planning in reusable libraries; preserve in-memory sinks as an API contract. | v0.3 spec §§25.3, 26 |
-| `PKI-049` — unattended scripts and structured input/output | Parse CLI forms into typed requests; share JSON/YAML result and error types with library calls. | v0.3 spec §§25.1–25.4 |
-| `V3-S02` — exact provider capabilities and limits | Provider capability reports are scoped to a provider/vault and distinguish unsupported operations from success. | v0.3 spec §48.2 |
-| `V3-S13` — typed errors | APIs distinguish absent provider, insufficient scope, unsupported operation, conflict, corrupt data, and throttling. | v0.3 spec §48.2 |
-| `V3-S14` — optional integrations | OpenBao, Cloudflare, fnox, SecureStore, and optional crypto providers do not enter baseline consumer builds. | v0.3 spec §§38, 48.2 |
-| `PKI-063` — conditional and strict-negative tests | Each feature profile has a test/size gate for present, unavailable, unauthorized, and unsupported capabilities. | v0.3 spec §28 and §48.2 |
+| Requirement                                                                         | Architecture response                                                                                                                         | Source                                     |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `PKI-060` — integrate with current registry, config, Nix, and domains               | Preserve `fleet-registry`, `fleet-config`, the existing `fleet` package, and the three current build contracts; additions stay feature-gated. | v0.3 spec §1; Fleet multicall design §§1–2 |
+| `PKI-052` — composable Rust library for high-level operations and low-level streams | Public Rust APIs own domain work; CLI is a thin adapter and does not require a terminal.                                                      | v0.3 spec §26                              |
+| `PKI-048` — archive and in-memory bundle APIs                                       | Keep serialization and output planning in reusable libraries; preserve in-memory sinks as an API contract.                                    | v0.3 spec §§25.3, 26                       |
+| `PKI-049` — unattended scripts and structured input/output                          | Parse CLI forms into typed requests; share JSON/YAML result and error types with library calls.                                               | v0.3 spec §§25.1–25.4                      |
+| `V3-S02` — exact provider capabilities and limits                                   | Provider capability reports are scoped to a provider/vault and distinguish unsupported operations from success.                               | v0.3 spec §48.2                            |
+| `V3-S13` — typed errors                                                             | APIs distinguish absent provider, insufficient scope, unsupported operation, conflict, corrupt data, and throttling.                          | v0.3 spec §48.2                            |
+| `V3-S14` — optional integrations                                                    | OpenBao, Cloudflare, fnox, SecureStore, and optional crypto providers do not enter baseline consumer builds.                                  | v0.3 spec §§38, 48.2                       |
+| `PKI-063` — conditional and strict-negative tests                                   | Each feature profile has a test/size gate for present, unavailable, unauthorized, and unsupported capabilities.                               | v0.3 spec §28 and §48.2                    |
 
 ## 8. Chosen defaults and open questions
 

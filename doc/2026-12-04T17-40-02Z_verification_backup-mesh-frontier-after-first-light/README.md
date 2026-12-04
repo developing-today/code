@@ -9,7 +9,7 @@
 
 ## What changed since the last frontier verdict
 
-Lane 0452-J's frontier verdict on #9093 (2026-12-04T11:20:50Z) named a machine-checkable wake: *#14250 records the atlas snapshot and #13455 records all three first-light listings → #14251's queue task 23915 becomes drawable, and #13457/#13461/#13463 re-check against the same listings.*
+Lane 0452-J's frontier verdict on #9093 (2026-12-04T11:20:50Z) named a machine-checkable wake: _#14250 records the atlas snapshot and #13455 records all three first-light listings → #14251's queue task 23915 becomes drawable, and #13457/#13461/#13463 re-check against the same listings._
 
 **The wake fired today, after that verdict:**
 
