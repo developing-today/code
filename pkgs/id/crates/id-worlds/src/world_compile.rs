@@ -2192,6 +2192,22 @@ init = |seed| {
 	{ session: session, request: encoded }
 }
 
+#[cfg(all(test, feature = "world-state", not(feature = "sandbox-exec")))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod state_only_tests {
+    use super::*;
+
+    #[test]
+    fn compiler_entry_points_report_execution_unavailable() {
+        let error = Compiler::new(PathBuf::from("missing-world-platform"), "roc".to_owned())
+            .unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
+
+        let error = locate_roc().unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |model, _pid, _ev| model
 

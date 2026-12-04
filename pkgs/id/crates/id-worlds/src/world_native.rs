@@ -936,6 +936,24 @@ int main() {
     (void)s;
     return fd >= 0 ? 1 : 0;
 }
+
+#[cfg(all(test, feature = "world-state", not(feature = "sandbox-exec")))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod state_only_tests {
+    use super::*;
+
+    #[test]
+    fn native_program_constructor_reports_execution_unavailable_before_spawn() {
+        let error = NativeProgram::new(
+            Path::new("missing-native-worker"),
+            7,
+            NativeLimits::default(),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
+    }
+}
 "#,
         )
         .unwrap();
