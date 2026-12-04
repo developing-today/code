@@ -123,3 +123,22 @@ expect match calendar_file {
         Str.contains(result, "DTSTAMP:20270101T000000Z\r\nDTSTART;VALUE=DATE:20270102\r\nDTEND;VALUE=DATE:20270104\r\n") and
         Str.ends_with(result, "END:VCALENDAR\r\n")
 }
+
+read_calendar : Str -> Try(Icalendar.Imported, Icalendar.ImportFailure)
+read_calendar = |text| Icalendar.parse(text)
+
+expect match calendar_file {
+    Err(_) => Bool.False
+    Ok(text) => match read_calendar(text) {
+        Err(_) => Bool.False
+        Ok(parsed) => match List.first(parsed.events) {
+            Err(_) => Bool.False
+            Ok(event) => match event.end {
+                Icalendar.End.NoEnd => Bool.False
+                Icalendar.End.Exclusive(ending) =>
+                    List.len(parsed.events) == 1 and event.uid == "renewal-2027" and event.title == "Renewal" and
+                    event.start.day == 2 and ending.day == 4 and parsed.stamp.date.year == 2027
+            }
+        }
+    }
+}
