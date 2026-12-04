@@ -14,7 +14,8 @@ import { costAnomalyCensusSeams } from "../src/cost-anomaly-activation.ts";
 import { CostAnomalyCensusStore, coversWindow } from "../src/cost-anomaly-census-store.ts";
 import type { CensusWindow } from "../src/cost-anomaly-census-producers.ts";
 import { loadCostAnomalyEvidence } from "../src/cost-anomaly-producer.ts";
-import type { RootSessionCensusEntry } from "../src/cost-anomaly-rollup-sources.ts";
+import type { ClosureCensusEntry, RootSessionCensusEntry } from "../src/cost-anomaly-rollup-sources.ts";
+import type { SpendRollup } from "../src/spend-rollups.ts";
 import { ingestSpendRollupsOnce, type SpendIngestionConfig } from "../src/spend-ingestion.ts";
 import { SpendRollupStore } from "../src/spend-rollups.ts";
 
@@ -237,5 +238,83 @@ describe("ingestion records the censuses (#4825)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("closure census in the store (#4825, 1852-Q slice)", () => {
+  const wholeSpan = [{ from: "2026-11-29T00:00:00Z", to: "2026-12-08T00:00:00Z", status: "ok" as const }];
+  const unknownSpan = [{ from: week.windowStart, to: week.windowEnd, status: "unknown" as const }];
+  const closure = (count: number, coverage: typeof wholeSpan | typeof unknownSpan): ClosureCensusEntry => ({
+    scopeKind: "epic",
+    scopeId: EPIC,
+    ...week,
+    closedChildren: count,
+    coverage,
+  });
+  const epicSpend: SpendRollup = {
+    kind: "spend-rollup/v1",
+    windowKind: "week",
+    windowStart: week.windowStart,
+    windowEnd: week.windowEnd,
+    scopeKind: "epic",
+    scopeId: EPIC,
+    unit: "tokens",
+    pool: "meta",
+    value: 490,
+    coverage: "complete",
+    coverageStart: "2026-11-30",
+    attributionVersion: "v1",
+  };
+
+  test("the closure seam certifies a recorded whole-window closure census", () => {
+    const store = new CostAnomalyCensusStore();
+    expect(store.recordClosures(week, [closure(3, wholeSpan)])).toBe(true);
+    expect(store.closureEntries()).toHaveLength(1);
+    const seams = costAnomalyCensusSeams(store);
+    const record = seams.closedChildren!(epicSpend);
+    expect(record).not.toBeNull();
+    expect(record!.count).toBe(3);
+    expect(record!.coverage).toBe("complete");
+  });
+
+  test("a whole closure census is never replaced by a narrower one", () => {
+    const store = new CostAnomalyCensusStore();
+    store.recordClosures(week, [closure(3, wholeSpan)]);
+    expect(store.recordClosures(week, [closure(9, unknownSpan)])).toBe(false);
+    expect(costAnomalyCensusSeams(store).closedChildren!(epicSpend)!.count).toBe(3);
+  });
+
+  test("a partial closure census stays partial, so the detector suppresses", () => {
+    const store = new CostAnomalyCensusStore();
+    store.recordClosures(week, [closure(0, unknownSpan)]);
+    const record = costAnomalyCensusSeams(store).closedChildren!(epicSpend);
+    expect(record).not.toBeNull();
+    expect(record!.coverage).toBe("partial");
+  });
+
+  test("a root/population re-record preserves the window's closure census", () => {
+    const store = new CostAnomalyCensusStore();
+    store.recordClosures(week, [closure(2, wholeSpan)]);
+    store.record(week, wholeSpan, [root(350)], []);
+    expect(store.closureEntries()).toHaveLength(1);
+    expect(store.rootEntries()).toHaveLength(1);
+    expect(store.size).toBe(1);
+  });
+
+  test("no recorded closure census stays uncertified, and the loader then certifies burn evidence", async () => {
+    const empty = costAnomalyCensusSeams(new CostAnomalyCensusStore());
+    expect(empty.closedChildren!(epicSpend)).toBeNull();
+
+    const store = new CostAnomalyCensusStore();
+    store.recordClosures(week, [closure(0, wholeSpan)]);
+    const evidence = await loadCostAnomalyEvidence({
+      readRollups: async () => [epicSpend],
+      ...costAnomalyCensusSeams(store),
+    });
+    const burn = evidence.flatMap((e) => (e.kind === "burn-without-progress" ? [e] : []));
+    expect(burn).toHaveLength(1);
+    expect(burn[0]!.closedChildren).not.toBeNull();
+    expect(burn[0]!.closedChildren!.count).toBe(0);
+    expect(burn[0]!.closedChildren!.coverage).toBe("complete");
   });
 });
