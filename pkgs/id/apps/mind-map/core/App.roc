@@ -314,11 +314,48 @@ valid_parent_tree = |root_id, nodes| {
         Ok(root_node) => root_id != "" and root_node.parent == ""
         Err(_) => Bool.False
     }
-    root_ok and List.all(nodes, |node|
-        node.id != ""
-        and List.count_if(nodes, |other| other.id == node.id) == 1
-        and reaches(nodes, node.id, root_id, List.len(nodes)))
+    ids_unique = List.fold(nodes, Ok([]), |checked, node|
+        match checked {
+            Err(_) => Err({})
+            Ok(ids) =>
+                if node.id == "" or List.any(ids, |id| id == node.id) {
+                    Err({})
+                } else {
+                    Ok(List.append(ids, node.id))
+                }
+        })
+    if !root_ok {
+        Bool.False
+    } else match ids_unique {
+        Err(_) => Bool.False
+        Ok(_) => match List.fold(nodes, Ok([root_id]), |checked, node|
+            match checked {
+                Err(_) => Err({})
+                Ok(confirmed) =>
+                    if List.any(confirmed, |id| id == node.id) {
+                        Ok(confirmed)
+                    } else {
+                        confirm_parent_chain(nodes, node.parent, List.len(nodes), [node.id], confirmed)
+                    }
+            }) {
+                Err(_) => Bool.False
+                Ok(_) => Bool.True
+            }
+    }
 }
+
+# A successful walk memoizes the whole newly checked path. Parent lookup
+# is linear, but each edge on a valid unconfirmed chain is visited once.
+confirm_parent_chain : List(Node), Str, U64, List(Str), List(Str) -> Try(List(Str), {})
+confirm_parent_chain = |nodes, parent, fuel, path, confirmed|
+    if List.any(confirmed, |id| id == parent) {
+        Ok(List.concat(path, confirmed))
+    } else if fuel == 0 or parent == "" or List.any(path, |id| id == parent) {
+        Err({})
+    } else match find_node(nodes, parent) {
+        Err(_) => Err({})
+        Ok(node) => confirm_parent_chain(nodes, node.parent, fuel - 1, List.append(path, parent), confirmed)
+    }
 
 decode_node : RocJson -> Node
 decode_node = |item| {
@@ -459,4 +496,21 @@ expect {
     and restore(snapshot({ ..moved, nodes: orphan_nodes })) == initial
     and restore(snapshot({ ..moved, nodes: duplicate_nodes })) == initial
     and restore(snapshot({ ..moved, root: "missing" })) == initial
+}
+
+# Ordinary edits can build much deeper trees than the clipped outline.
+# Assert the full serialized tree restores, independently of node order.
+expect {
+    descendants = List.map_with_index(List.repeat("branch", 512), |name, idx| {
+        id: "D${U64.to_str(idx + 1)}",
+        name: name,
+        parent: if idx == 0 { "R" } else { "D${U64.to_str(idx)}" },
+        x: 0,
+        y: idx + 1,
+    })
+    root = { id: "R", name: "Root", parent: "", x: 0, y: 0 }
+    root_first = { ..initial, nodes: List.concat([root], descendants) }
+    leaf_first = { ..initial, nodes: List.reverse(root_first.nodes) }
+    restore(snapshot(root_first)).nodes == root_first.nodes
+    and restore(snapshot(leaf_first)).nodes == leaf_first.nodes
 }
