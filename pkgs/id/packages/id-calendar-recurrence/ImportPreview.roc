@@ -127,7 +127,7 @@ date_conflict = |local_date, remote_title, expected| match Journal.apply(Journal
     }
 }
 expect date_conflict(day, "same", ImportPreview.Conflict.DifferentDate)
-expect date_conflict("changed", ImportPreview.Conflict.DifferentTitleAndDate)
+expect date_conflict(day, "changed", ImportPreview.Conflict.DifferentTitleAndDate)
 
 expect match ImportPreview.preview(Journal.empty, "bad frame") {
     Err(Portable.ImportFailure.Profile(_)) => Bool.True
