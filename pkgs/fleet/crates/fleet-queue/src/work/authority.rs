@@ -256,6 +256,12 @@ pub fn plan_update(
     if current.section != baseline.section {
         return Err(Refusal::ConcurrentEdit);
     }
+    // Replacement text must not introduce a second managed boundary.
+    // Otherwise a successful plan would produce a body that cannot be
+    // parsed or reconciled on the next update.
+    if new_section.contains(SECTION_START) || new_section.contains(SECTION_END) {
+        return Err(Refusal::MalformedMarkers(MalformedMarkers::DuplicateMarkers));
+    }
     Ok(PlannedUpdate {
         body: current.with_section(new_section),
         guarantee,
