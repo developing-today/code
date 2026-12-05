@@ -17,9 +17,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_currency_registry::{
-    AccountKind, AllocError, Allocator, CURRENCY_RANGE_START, CurrencyStatus, InMemoryStore,
-    IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP, RegisterAccount, RegisterCurrency,
-    Registry, RegistryError, SYSTEM_RANGE_END, Store as _, StoreError, SupplyPolicy,
+    AccountKind, AllocError, Allocation, Allocator, CURRENCY_RANGE_START, CurrencyRecord,
+    CurrencyStatus, InMemoryStore, IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP,
+    RegisterAccount, RegisterCurrency, Registry, RegistryError, SYSTEM_RANGE_END, Store as _,
+    StoreError, SupplyPolicy,
 };
 
 fn register_input(currency_id: &str, issuer_id: &str, symbol: &str) -> RegisterCurrency {
@@ -134,6 +135,79 @@ fn duplicate_currency_id_is_rejected() {
     assert_eq!(
         err,
         RegistryError::Store(StoreError::DuplicateCurrencyId("abc".to_owned()))
+    );
+}
+
+#[test]
+fn duplicate_currency_ledger_is_rejected_without_corrupting_freeze_target() {
+    // Oracle: the migration's currency.ledger_id primary key admits one
+    // currency per ledger; rejecting B must preserve every index for A.
+    let ledger_id = CURRENCY_RANGE_START;
+    let mut store = InMemoryStore::new();
+    store
+        .insert_allocation(Allocation {
+            ledger_id,
+            kind: LedgerKind::Currency,
+            owner_ref: "currency-a".to_owned(),
+        })
+        .unwrap();
+    let record = |currency_id: &str, issuer_id: &str, symbol: &str| CurrencyRecord {
+        ledger_id,
+        currency_id: currency_id.to_owned(),
+        name: format!("{symbol} token"),
+        symbol: symbol.to_owned(),
+        scale: 2,
+        issuer_id: issuer_id.to_owned(),
+        supply_policy: SupplyPolicy {
+            mintable: true,
+            cap: None,
+            policy_uri: None,
+        },
+        status: CurrencyStatus::Active,
+        graph_object_id: Some(format!("graph-{currency_id}")),
+    };
+    store
+        .insert_currency(record("currency-a", "alice", "AAA"))
+        .unwrap();
+
+    // The duplicate ledger must be rejected, rather than accepted and
+    // overwriting the ledger-to-currency index.
+    assert!(
+        store
+            .insert_currency(record("currency-b", "bob", "BBB"))
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .currency_by_id("currency-a")
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+    assert!(store.currency_by_id("currency-b").is_none());
+    assert_eq!(
+        store
+            .currency_by_ledger(ledger_id)
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+
+    let mut registry = Registry::new(store);
+    let frozen = registry.freeze_currency("currency-a", "alice").unwrap();
+    assert_eq!(frozen.status, CurrencyStatus::Frozen);
+    assert_eq!(
+        registry
+            .store()
+            .currency_by_id("currency-a")
+            .map(|c| c.status),
+        Some(CurrencyStatus::Frozen)
+    );
+    assert!(registry.store().currency_by_id("currency-b").is_none());
+    assert_eq!(
+        registry
+            .store()
+            .currency_by_ledger(ledger_id)
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
     );
 }
 
