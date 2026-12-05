@@ -1464,12 +1464,12 @@ impl WorldRunLimits {
         hard: RuntimeLimits,
     ) -> Result<Self> {
         let resolved = profile.unwrap_or_default().resolve(hard)?;
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         let (wasm_fuel, wasm_memory_bytes) = (
             Some(resolved.sandbox.fuel),
             Some(u64::try_from(resolved.sandbox.memory_bytes)?),
         );
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         let (wasm_fuel, wasm_memory_bytes) = (None, None);
         Ok(Self {
             wasm_fuel,

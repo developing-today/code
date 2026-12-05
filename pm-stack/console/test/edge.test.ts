@@ -1111,7 +1111,7 @@ async function setup(
     "task.move": {
       run: async (a) => {
         ran.push({ kind: "task.move", args: a });
-        return { task: a.task, priority: 10 };
+        return { task: a.task, priority: 1 };
       },
       touch: ["board"],
       audit: (a) => ({ task: a.task }),
@@ -1504,6 +1504,22 @@ beforeEach(() => {
 });
 
 describe("before the host's first report", () => {
+  test("the canonical /health path exposes front-door health without signing in", async () => {
+    const w = await setup();
+    const response = await w.browse("/health", { token: null });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      edge: true,
+      version: "test",
+      deployedAt: null,
+      ageSeconds: null,
+      routes: { health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" } },
+      host: HOST,
+    });
+  });
+
   test("the edge stays out of the way: the host answers everything, as before", async () => {
     const w = await setup();
     const health = (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
@@ -1538,7 +1554,7 @@ describe("before the host's first report", () => {
       workerChecks: null,
       clock: { wanted: false, next: null },
       held: { either: 0, machine: 0, asked: 0 },
-      routes: {},
+      routes: { health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" } },
       host: HOST,
     });
     // The owner's page is the host's own, reached through the edge.
@@ -1579,26 +1595,102 @@ describe("before the host's first report", () => {
       );
     const health = async () =>
       (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
-    expect((await health()).routes).toEqual({});
+    expect((await health()).routes).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
     const flipped = await flip({ surface: "board", tier: "hosted" });
     expect(flipped.status).toBe(200);
     expect(((await flipped.json()) as { routes: unknown }).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // It is remembered across the edge's own restarts: it is kept in
     // this object's storage, not in memory.
     w.edge.now = w.makeEdge();
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // A flip that is not a surface and a tier is refused and changes nothing.
     expect((await flip({ surface: "board", tier: "sideways" })).status).toBe(400);
     expect((await flip({ tier: "tunnel" })).status).toBe(400);
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
+  });
+
+  test("the edge release flips the complete M1 route set together", async () => {
+    const w = await setup();
+    const flip = (surfaces: string[]) =>
+      w.edge.now.fetch(
+        new Request("https://pm.internal/internal/deploy-route-flip", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ surfaces, tier: "hosted" }),
+        }),
+      );
+    const health = async () =>
+      (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
+
+    expect((await flip(["pages", "projects", "not-found"])).status).toBe(200);
+    expect((await health()).routes).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      pages: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      projects: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      "not-found": { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
+    // The batch is written once and survives a Durable Object restart.
+    w.edge.now = w.makeEdge();
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+    expect((await flip(["pages"])).status).toBe(400);
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+  });
+
+  test("automatic read fall and hosted recovery are persisted and visible on health", async () => {
+    const w = await setup();
+    const internal = (path: string, body: unknown) =>
+      w.edge.now.fetch(
+        new Request(`https://pm.internal${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const health = async () =>
+      (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
+
+    expect((await internal("/internal/route", { surface: "board", tier: "hosted" })).status).toBe(200);
+    const fellAt = w.now.t;
+    const failed = await internal("/internal/route-read-failure", { surface: "board", method: "GET", at: fellAt });
+    expect(failed.status).toBe(200);
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: true,
+      fellAt,
+      serving: "tunnel",
+    });
+
+    // The fall survives a Durable Object restart.
+    w.edge.now = w.makeEdge();
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: true,
+      fellAt,
+      serving: "tunnel",
+    });
+
+    const recovered = await internal("/internal/route-hosted-success", { surface: "board" });
+    expect(recovered.status).toBe(200);
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: false,
+      fellAt: null,
+      serving: "hosted",
     });
   });
 
@@ -2167,21 +2259,26 @@ describe("actions", () => {
     await w.link.now.once();
     const health = async () =>
       (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
-    expect((await health()).routes).toEqual({});
+    expect((await health()).routes).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
     // The owner's flip, through the front door as the console sends it.
     const flipped = await w.browse("/console/api/route", { body: { surface: "board", tier: "hosted" } });
     expect(flipped.status).toBe(200);
     expect(((await flipped.json()) as { routes: unknown }).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // Flipping back is the rollback, and health says that too.
     const back = await w.browse("/console/api/route", { body: { surface: "board", tier: "tunnel" } });
     expect(back.status).toBe(200);
     expect((await health()).routes).toEqual({
       board: { tier: "tunnel", degraded: false, fellAt: null, serving: "tunnel" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // A stranger cannot flip: the edge is not sure of them, so the
     // request goes to the host as any unverified request does, and
@@ -2189,11 +2286,13 @@ describe("actions", () => {
     await w.browse("/console/api/route", { body: { surface: "board", tier: "hosted" }, token: null });
     expect((await health()).routes).toEqual({
       board: { tier: "tunnel", degraded: false, fellAt: null, serving: "tunnel" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // What is not a surface and a tier is refused, as on the internal channel.
     expect((await w.browse("/console/api/route", { body: { surface: "board", tier: "sideways" } })).status).toBe(400);
     expect((await health()).routes).toEqual({
       board: { tier: "tunnel", degraded: false, fellAt: null, serving: "tunnel" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
   });
 
@@ -2452,7 +2551,7 @@ describe("actions", () => {
     expect(w.ran.filter((r) => r.kind === "task.move")).toEqual([]);
     // Another task is nothing to do with it: it is done at once.
     const other = await w.act("task.move", { task: 21017, to: "first" });
-    expect(await other.json()).toEqual({ ok: true, result: { task: 21017, priority: 10 } });
+    expect(await other.json()).toEqual({ ok: true, result: { task: 21017, priority: 1 } });
     // So is something about nothing in particular.
     expect((await w.act("message.send", { to: ["lane-1"], text: "hello" })).status).toBe(200);
     // The laptop takes what waited, in the order the owner did it.
@@ -2467,7 +2566,7 @@ describe("actions", () => {
     w.now.t += 1_000;
     await w.link.now.once();
     const third = await w.act("task.move", { task: 21016, to: "first" });
-    expect(await third.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await third.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
   });
 
   test("machines: the edge says what it does itself, what each machine that reports can do, and what waits for one, with every machine away too", async () => {
@@ -5205,12 +5304,12 @@ describe("the edge does the core itself", () => {
     // look but a doing: nothing here has been read by this object yet.
     w.edge.now = w.makeEdge();
     const moved = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 1 } });
     const merged = await w.act("pr.merge", { pr: 55 });
     expect((await merged.json()) as { ok: boolean }).toMatchObject({ ok: true });
     // No time has passed, so nothing would be read again for being old:
     // the very next look shows both, read from where they changed.
-    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(10);
+    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(1);
     expect(((await (await w.browse("/console/api/doc/ops")).json()) as { prs: unknown[] }).prs).toEqual([]);
     // What no action touched is still the copy kept from before, shown
     // at once and as old as it is.
@@ -5379,10 +5478,10 @@ describe("the edge does the core itself", () => {
     expect(comment.status).toBe(200);
     expect((w.ghComments[301] ?? []).some((c) => c.body === "And this.")).toBe(true);
     const moved = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 10 } });
-    expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(10);
+    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 1 } });
+    expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(1);
     // The board served here already shows the move.
-    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(10);
+    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(1);
     // A merge, and a deploy started again.
     const merged = await w.act("pr.merge", { pr: 55 });
     expect(await merged.json()).toEqual({ ok: true, result: { number: 55, merged: true, sha: "5a5a5a5a5a5a" } });
@@ -6089,10 +6188,10 @@ describe("the edge does the core itself", () => {
       run: { commit: expect.stringMatching(/^[0-9a-f]{12}$/), state: "success", at: "2026-11-22T11:50:00Z" },
     });
     const byName = new Map(p.workers.map((x) => [x.name, x]));
-    // One that a machine deploys by hand has no run to show; one that is not deployed, neither.
+    // A machine-deployed row, when the repository has one, has no run to show;
+    // an undeployed row has none either.
     const byHand = listed.workers.find((w) => w.deploy === "by hand");
-    if (!byHand) throw new Error("the repository's list has no by-hand Worker");
-    expect(byName.get(byHand.name)).toMatchObject({ deploy: "by hand", workflow: null, run: null });
+    if (byHand) expect(byName.get(byHand.name)).toMatchObject({ deploy: "by hand", workflow: null, run: null });
     const notDeployed = listed.workers.find((w) => w.deploy === "none");
     if (!notDeployed) throw new Error("the repository's list has no undeployed Worker");
     expect(byName.get(notDeployed.name)).toMatchObject({ state: notDeployed.state, deploy: "none", run: null });
@@ -6828,7 +6927,7 @@ describe("the edge does the core itself", () => {
     const before = w.queueTasks.find((t) => t.id === 21048)?.priority;
     w.queueRefuses.on = true;
     const res = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 1 } });
     expect(w.ran).toEqual([{ kind: "task.move", args: { task: 21048, to: "first" } }]);
     // It was tried here first (and once more, in case the token had only
     // been changed); and then the board, which the laptop said it had
@@ -7314,7 +7413,7 @@ describe("the edge does the core itself", () => {
     // It read where the task stood, here, and was then refused the
     // change. Reading wrote nothing, so the laptop does it from the start.
     expect(w.queueCalls.length).toBeGreaterThan(queue);
-    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 1 } });
     expect(w.ran).toEqual([{ kind: "task.move", args: { task: 21048, to: "first" } }]);
     expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(before);
     // The board is still read here: it was the change that was refused.

@@ -82,16 +82,22 @@ fn vault_notes_stage_with_the_design_provenance_set() {
 
     let meta: serde_json::Value =
         serde_json::from_str(items[0].meta.as_deref().expect("meta recorded")).unwrap();
-    assert_eq!(meta["corpus"], "zettelkasten");
-    assert!(meta["agent"].is_null(), "the vault records no author");
-    assert_eq!(meta["source_ref"], "note:habits/recovery.md");
+    assert_eq!(meta["schema_version"], 1);
+    assert_eq!(meta["fields"]["kind"], "prose");
+    assert_eq!(meta["fields"]["sensitivity"], "personal");
+    assert_eq!(meta["extras"]["corpus"], "zettelkasten");
+    assert!(
+        meta["extras"]["agent"].is_null(),
+        "the vault records no author"
+    );
+    assert_eq!(meta["extras"]["source_ref"], "note:habits/recovery.md");
     assert_eq!(
-        meta["updated_at"],
+        meta["extras"]["updated_at"],
         scanned[0].updated_at.as_deref().expect("mtime recorded"),
         "updated_at is the file's mtime"
     );
-    assert_eq!(meta["sensitivity"], "internal");
-    assert_eq!(meta["zone"], "fleet");
+    assert_eq!(meta["extras"]["sensitivity"], "internal");
+    assert_eq!(meta["extras"]["zone"], "fleet");
 
     // The note text stages whole, wikilinks included.
     let sleep = items

@@ -32,7 +32,7 @@ use crate::world::{
     SessionId, WorldHandle, WorldMetrics, WorldPolicy, WorldScopes, emit_audit_record,
     next_audit_correlation_id,
 };
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_compile::CompileSpec;
 use crate::world_hub::{WorldHub, WorldLease};
 pub(crate) use id_core::json_unique::parse_json_without_duplicate_keys;
@@ -133,6 +133,7 @@ struct SendDeadlineIo<'a, I> {
     timeout: Duration,
     idle_timeout: Duration,
     closed: bool,
+    outbound: std::sync::Arc<crate::world::SessionQueueMetrics>,
 }
 
 impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
@@ -168,6 +169,10 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
 
     fn supports_bytes(&self) -> bool {
         self.inner.supports_bytes()
+    }
+
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        Some(self.outbound.clone())
     }
 
     fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
@@ -233,6 +238,7 @@ async fn run_session_with_send_deadline<I: SessionIo>(
         timeout: send_timeout,
         idle_timeout: config.idle_timeout,
         closed: false,
+        outbound: std::sync::Arc::new(crate::world::SessionQueueMetrics::default()),
     };
     run_session_inner(hub, &mut io, config).await;
 }
@@ -425,6 +431,12 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
             return;
         }
     };
+    if let Some(outbound) = io.outbound_metrics() {
+        lease
+            .service()
+            .frame_meter()
+            .register_session_outbound(&outbound);
+    }
     if admin.is_some_and(|token| lease.service().authorize_admin(Some(token)).is_ok()) {
         io.mark_authorized();
     }
@@ -487,6 +499,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         // never delivers it to the world.
         let mut io = ReadOnlyIo { inner: io };
         run_world_session(
+            hub,
             lease.service(),
             &mut io,
             frame,
@@ -497,6 +510,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
     } else {
         run_world_session(
+            hub,
             lease.service(),
             io,
             frame,
@@ -905,6 +919,7 @@ async fn send_module_bytes<I: SessionIo>(
 }
 
 async fn joined<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     world_name: &str,
@@ -1104,6 +1119,7 @@ async fn joined<I: SessionIo>(
             inbound = io.recv() => match inbound {
                 Inbound::Text(text) => {
                     if !handle_client_frame(
+                        hub,
                         service,
                         io,
                         &token,
@@ -1338,8 +1354,23 @@ fn semantic_event_change(
     }
 }
 
+/// Required scope for a guest operation that may dispatch user code.
+fn guest_work_scope(frame: &ClientFrame) -> Option<WorldScopes> {
+    match frame {
+        ClientFrame::Chat { .. } => Some(WorldScopes::CHAT),
+        ClientFrame::Input { .. } | ClientFrame::Paste { .. } | ClientFrame::Pointer { .. } => {
+            Some(WorldScopes::INPUT)
+        }
+        // Form results have an additional live effect grant checked inside
+        // the actor; they remain on that existing boundary until it has a
+        // side-effect-free preflight for the grant as well as JOIN.
+        _ => None,
+    }
+}
+
 /// Handle one frame from a joined participant. Returns `false` to end the session.
 async fn handle_client_frame<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     token: &JoinCapability,
@@ -1404,6 +1435,7 @@ async fn handle_client_frame<I: SessionIo>(
                 &ServerFrame::Error {
                     message: &message,
                     code: Some("stale_decision"),
+                    retryable: None,
                 },
             )
             .await
@@ -1419,6 +1451,24 @@ async fn handle_client_frame<I: SessionIo>(
                 view_state,
                 screen_patches,
                 caller_account,
+            )
+            .await;
+        }
+    }
+    if let Some(required) = guest_work_scope(&frame) {
+        if world.authorize(token.clone(), required).await.is_err() {
+            return send_error(service.frame_meter(), io, "join denied").await;
+        }
+        let _ = hub.capacity_metrics();
+        if hub.overload_report().actions.refuse_new_guest_work {
+            return send_json(
+                service.frame_meter(),
+                io,
+                &ServerFrame::Error {
+                    message: "host capacity is temporarily saturated; retry this guest operation",
+                    code: Some("capacity_overload"),
+                    retryable: Some(true),
+                },
             )
             .await;
         }
@@ -2009,7 +2059,9 @@ async fn handle_client_frame<I: SessionIo>(
                 return send_error(service.frame_meter(), io, "join denied").await;
             }
             match world.metrics().await {
-                Ok(metrics) => {
+                Ok(mut metrics) => {
+                    metrics.host_capacity = Some(hub.capacity_metrics());
+                    metrics.overload = Some(hub.overload_report());
                     return send_json(service.frame_meter(), io, &ServerFrame::Metrics { metrics })
                         .await;
                 }
@@ -2314,9 +2366,22 @@ async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl 
     match serde_json::to_string(frame) {
         Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => {
             let bytes = encoded.len() as u64;
+            let session_queue = io.outbound_metrics();
+            let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
+            let world_queue = meter.outbound_metrics();
+            let world_ticket = world_queue.enqueue(bytes);
             let sent = io.send(encoded).await;
             if sent {
                 meter.add_frame_bytes(bytes);
+                world_queue.deliver(world_ticket);
+                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+                    metrics.deliver(ticket);
+                }
+            } else {
+                world_queue.refuse(world_ticket);
+                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+                    metrics.refuse(ticket);
+                }
             }
             sent
         }
@@ -2330,9 +2395,22 @@ async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<
         return false;
     }
     let bytes = frame.len() as u64;
+    let session_queue = io.outbound_metrics();
+    let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
+    let world_queue = meter.outbound_metrics();
+    let world_ticket = world_queue.enqueue(bytes);
     let sent = io.send_bytes(frame).await;
     if sent {
         meter.add_frame_bytes(bytes);
+        world_queue.deliver(world_ticket);
+        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+            metrics.deliver(ticket);
+        }
+    } else {
+        world_queue.refuse(world_ticket);
+        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+            metrics.refuse(ticket);
+        }
     }
     sent
 }
@@ -2349,7 +2427,16 @@ async fn send_error_with_code<I: SessionIo>(
     code: Option<&str>,
     message: &str,
 ) -> bool {
-    send_json(meter, io, &ServerFrame::Error { message, code }).await
+    send_json(
+        meter,
+        io,
+        &ServerFrame::Error {
+            message,
+            code,
+            retryable: None,
+        },
+    )
+    .await
 }
 
 async fn send_delegation<I: SessionIo>(

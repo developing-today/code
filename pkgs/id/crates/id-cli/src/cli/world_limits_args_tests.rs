@@ -34,7 +34,7 @@ fn flag_defaults_match_the_built_in_limits() {
         limits.total_memory_bytes, defaults.total_memory_bytes,
         "--world-total-memory-mib default must match the built-in budget"
     );
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     {
         assert_eq!(limits.sandbox.fuel, defaults.sandbox.fuel);
         assert_eq!(limits.sandbox.memory_bytes, defaults.sandbox.memory_bytes);
@@ -66,7 +66,7 @@ fn flags_override_each_bound() {
     assert_eq!(limits.native.cpu_seconds, 3);
     assert_eq!(limits.native.call_deadline, Duration::from_millis(250));
     assert_eq!(limits.total_memory_bytes, 128 * MIB);
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     {
         assert_eq!(limits.sandbox.fuel, 5000);
         assert_eq!(

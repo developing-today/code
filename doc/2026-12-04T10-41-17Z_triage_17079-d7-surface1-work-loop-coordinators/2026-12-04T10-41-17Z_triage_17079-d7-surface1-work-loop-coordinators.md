@@ -49,13 +49,13 @@ checks over state, not event noticing": keep). Keep is a
 disposition, not a change: no job here is altered by this
 record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `agent-work-loop-alpha` | Agent work loop — alpha DRIVE (hourly :37) | `interval@1h` | enabled | keep | The DRIVE pass of the standing work loop: landings first, on its hourly :37 cadence. The cadence is the schedule — scheduled coordination work, not event noticing (D8 keep). |
-| `agent-work-loop-bravo` | Agent work loop — bravo SUSTAIN (hourly :52) | `interval@1h` | enabled | keep | The SUSTAIN pass: queue truth first, hourly :52. Same family, same reasoning — the pass itself is the product (D8 keep). |
-| `agent-work-loop-charlie` | Agent work loop — charlie ADVANCE (hourly :07) | `interval@1h` | enabled | keep | The ADVANCE pass: fallback list first, hourly :07. A staggered coordinator of the standing loop (D8 keep). |
-| `agent-work-loop-delta` | Agent work loop — delta PRESS (hourly :22) | `interval@1h` | enabled | keep | The PRESS pass: stalls and discovery first, hourly :22 — the run under which this record's own lane was dispatched. A staggered coordinator of the standing loop (D8 keep). |
-| `work-loop-self-check` | Work loop self-check — hourly verification (hourly :47) | `interval@1h` | enabled | keep | Hourly verification that the work loop itself is live and honest — an invariant check over the loop's own state, run on the clock (D8 keep; the design's invariant-sweeper precedent). |
+| id                        | title (as recorded)                                     | cadence       | state   | disposition | reason                                                                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------- | ------------- | ------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent-work-loop-alpha`   | Agent work loop — alpha DRIVE (hourly :37)              | `interval@1h` | enabled | keep        | The DRIVE pass of the standing work loop: landings first, on its hourly :37 cadence. The cadence is the schedule — scheduled coordination work, not event noticing (D8 keep).          |
+| `agent-work-loop-bravo`   | Agent work loop — bravo SUSTAIN (hourly :52)            | `interval@1h` | enabled | keep        | The SUSTAIN pass: queue truth first, hourly :52. Same family, same reasoning — the pass itself is the product (D8 keep).                                                               |
+| `agent-work-loop-charlie` | Agent work loop — charlie ADVANCE (hourly :07)          | `interval@1h` | enabled | keep        | The ADVANCE pass: fallback list first, hourly :07. A staggered coordinator of the standing loop (D8 keep).                                                                             |
+| `agent-work-loop-delta`   | Agent work loop — delta PRESS (hourly :22)              | `interval@1h` | enabled | keep        | The PRESS pass: stalls and discovery first, hourly :22 — the run under which this record's own lane was dispatched. A staggered coordinator of the standing loop (D8 keep).            |
+| `work-loop-self-check`    | Work loop self-check — hourly verification (hourly :47) | `interval@1h` | enabled | keep        | Hourly verification that the work loop itself is live and honest — an invariant check over the loop's own state, run on the clock (D8 keep; the design's invariant-sweeper precedent). |
 
 ## Basis and limits
 

@@ -146,10 +146,11 @@ pub fn render_file_list(page: &FileListPage) -> String {
     html.push_str("<form id=\"new-file-form\" onsubmit=\"window.idApp?.createFile?.(event); return false;\" class=\"contents\">");
     html.push_str("<input type=\"text\" id=\"new-file-name\" name=\"name\" aria-label=\"New file name\" placeholder=\"filename.md\" required class=\"input input-bordered input-xs flex-1 bg-base-100\" />");
     html.push_str(
-        "<button type=\"submit\" class=\"btn btn-ghost btn-xs font-mono\">create</button>",
+        "<button type=\"submit\" disabled class=\"btn btn-ghost btn-xs font-mono\">create</button>",
     );
     html.push_str("</form>");
     html.push_str("</div>");
+    html.push_str("<p id=\"new-file-status\" role=\"status\" class=\"px-3 text-xs text-error\"></p>");
     html.push_str("</div>");
 
     // File list card
@@ -933,8 +934,8 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
     <button data-world-grant-page-refresh class="btn btn-ghost btn-sm self-start" type="button">Refresh</button>
   </details>
 
-  <section class="grid gap-4 md:grid-cols-2">
-    <div class="card border border-base-300 bg-base-100 p-4 space-y-3">
+  <section class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div class="card min-w-0 border border-base-300 bg-base-100 p-4 space-y-3">
       <h2 class="font-bold">World view</h2>
       <div data-world-view tabindex="0" aria-label="World screen. Focus here to send keyboard input." class="min-h-32 max-h-[70vh] overflow-auto whitespace-pre-wrap rounded bg-base-200 p-4 font-mono text-lg leading-none" aria-live="polite">Waiting for a world view…</div>
       <p class="text-xs opacity-60">Rendered by the host's world program; clients do not decide authoritative state.</p>
@@ -954,7 +955,7 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
       <p class="text-xs opacity-60">Structured data the program publishes. Mirrors peer-to-peer with
         <code>id world mirror</code>.</p>
     </div>
-    <div class="card border border-base-300 bg-base-100 p-4 space-y-3">
+    <div class="card min-w-0 border border-base-300 bg-base-100 p-4 space-y-3">
       <h2 class="font-bold">Participants</h2>
       <div data-world-participants class="min-h-8" aria-live="polite"></div>
       <h2 class="font-bold">Chat &amp; events</h2>
