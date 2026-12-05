@@ -633,7 +633,9 @@ render_semantic = |model, _w, _h| {
         []
     } else {
         hit_items = List.map(hits, |h| {
-            Ui.item_text("Page ${U64.to_str(h.page)} [${h.section_title}]: ${h.snippet}")
+            page_number = U64.to_str(h.page)
+            label = "Page ${page_number} [${h.section_title}]: ${h.snippet}"
+            Ui.item([Ui.link_action("#page-${page_number}", label, "page ${page_number}")])
         })
         [
             Ui.section(
@@ -1179,4 +1181,20 @@ expect {
     and Str.contains(stdio_view(shown), "TOC:")
     and shown.page == resumed.page
     and bare.show_toc
+}
+
+expect {
+    loaded = update(init(0), 1, "load # Opening\\nIntroduction only.\\n# Recipes\\nNeedle in the recipe.\\n# Notes\\nThe other needle.")
+    hidden = update(loaded, 1, "toc off")
+    searched = update(hidden, 1, "search needle")
+    hits = view(searched)
+    opened = update(searched, 1, "page 3")
+    opened_doc = parse_markdown(opened.markdown)
+    opened_section = current_section(opened_doc, opened.page)
+    !Str.contains(hits, "Table of Contents")
+    and Str.contains(hits, "\"kind\":\"link\",\"attrs\":{\"to\":\"#page-2\",\"label\":\"Page 2 [Recipes]: Needle in the recipe.\",\"action\":\"page 2\"}")
+    and Str.contains(hits, "\"kind\":\"link\",\"attrs\":{\"to\":\"#page-3\",\"label\":\"Page 3 [Notes]: The other needle.\",\"action\":\"page 3\"}")
+    and opened.page == 3 and opened_section.title == "Notes"
+    and opened.search_query == "needle" and !opened.show_toc
+    and Str.contains(view(opened), "\"action\":\"page 2\"")
 }
