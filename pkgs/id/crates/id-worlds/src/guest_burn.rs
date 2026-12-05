@@ -189,11 +189,18 @@ struct KeyCharge {
     /// Decayed attained service (fuel) as of `attained_at`.
     attained: f64,
     attained_at: Option<Instant>,
+    /// Test-only oracle: score evaluation should happen once per
+    /// distinct key/account in one waiter selection.
+    #[cfg(test)]
+    score_evaluations: std::cell::Cell<usize>,
 }
 
 impl KeyCharge {
     /// Attained service at `now`, with decay applied.
     fn attained_at(&self, now: Instant) -> f64 {
+        #[cfg(test)]
+        self.score_evaluations
+            .set(self.score_evaluations.get().saturating_add(1));
         let Some(at) = self.attained_at else {
             return self.attained;
         };
@@ -854,6 +861,55 @@ mod tests {
         );
         state.waiters[0].enqueued_at = now - MAX_FAIR_WAIT_AGE;
         assert_eq!(state.next_grant(now), Some(1), "aged long call gets a turn");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn waiter_selection_scores_each_distinct_account_and_key_once(
+            waiter_count in 2usize..=64,
+            account_group_count in 1usize..=8,
+            key_group_count in 1usize..=8,
+        ) {
+            let now = Instant::now();
+            let mut state = BudgetState::default();
+            let account_groups = account_group_count.min(waiter_count / 2);
+            let key_groups = key_group_count.min(waiter_count / 2);
+
+            for index in 0..waiter_count {
+                let account = format!("account-{}", index % account_groups);
+                let key = format!("key-{}", index % key_groups);
+                state.keys.entry(key.clone()).or_default();
+                state.accounts.entry(account.clone()).or_default();
+                state.waiters.push_back(Waiter {
+                    ticket: index as u64,
+                    key,
+                    account,
+                    wake: Arc::new(Condvar::new()),
+                    enqueued_at: now,
+                });
+            }
+
+            let accounts = state.accounts.keys().cloned().collect::<Vec<_>>();
+            let keys = state.keys.keys().cloned().collect::<Vec<_>>();
+            prop_assert!(state.next_waiter(now).is_some());
+
+            for account in accounts {
+                prop_assert_eq!(
+                    state.accounts[&account].score_evaluations.get(),
+                    1,
+                    "account score should be reused for every waiter in that account",
+                );
+            }
+            for key in keys {
+                prop_assert_eq!(
+                    state.keys[&key].score_evaluations.get(),
+                    1,
+                    "key score should be reused for every waiter with that key",
+                );
+            }
+        }
     }
 
     #[test]
