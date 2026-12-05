@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-52-01Z_verification_backup-mesh-frontier-9093-after-19999/` — #20046 slice of #9093: frontier re-verification after slice #19999 (PR #20004) — frontier MOVED: mesh legs #13456 (2026-12-05T03:55:04Z) + #13457 (2026-12-05T04:07:40Z) updated after #19999 closed; wake WAKE-2207N-9093 recorded. Author: Archer lane 2207-N.
+
 - `2026-12-05T04-00-42Z_verification_mcpx-maintenance-frontier-after-19988/` — #20003 slice of #12459: frontier re-verification after slice #19988 — strict wake still not fired (#10471 open, upd 2026-12-04T21:46:40Z, no new sub-issue); current-main `basic: test` timing verdict still outstanding on queue task 23683's parked dispatch path. Author: Archer lane 2107-I.
 
 - `2026-12-05T03-55-17Z_verification_pool-effort-frontier-after-19980-d4-complete/` — #19997 slice of #9399: frontier re-verification after PR #19980 (D4 reconciliation, merged 2026-12-05T02:19:40Z) — D4 track exhausted, children #19789–#19793 all closed with merged PRs (#19858, #19939, follow-on #19940 via #19941); programme stays open under its epic guard, frontier is the post-D4 design-mill tracks. Wake WAKE-2107O-9399. Author: Archer lane 2107-O.
