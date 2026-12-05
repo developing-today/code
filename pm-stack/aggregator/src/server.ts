@@ -2135,9 +2135,7 @@ interface PromptWsData {
 // standalone service remains the deployment default until the next slice.
 const pmCoreProjectorServer = await startPmCoreProjectorListener(process.env, [cfg.port, cfg.freshnessPort]);
 if (pmCoreProjectorServer) {
-  console.log(
-    `pm-core projector listening on http://${pmCoreProjectorServer.hostname}:${pmCoreProjectorServer.port}`,
-  );
+  console.log(`pm-core projector listening on http://${pmCoreProjectorServer.hostname}:${pmCoreProjectorServer.port}`);
 }
 
 /**

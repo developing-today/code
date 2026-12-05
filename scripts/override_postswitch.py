@@ -151,9 +151,13 @@ def validate_manifest(manifest: object) -> dict:
         _validate_probe(result.get("probe"), where)
         outcome = result.get("outcome")
         if outcome not in OUTCOMES:
-            raise ProbeError(f"{where}: outcome must be one of {OUTCOMES}, got {outcome!r}")
+            raise ProbeError(
+                f"{where}: outcome must be one of {OUTCOMES}, got {outcome!r}"
+            )
         observed = result.get("observed")
-        if outcome == "pass" and (not isinstance(observed, str) or not observed.strip()):
+        if outcome == "pass" and (
+            not isinstance(observed, str) or not observed.strip()
+        ):
             raise ProbeError(f"{where}: a passing probe must record what it observed")
         if observed is not None and not isinstance(observed, str):
             raise ProbeError(f"{where}: observed must be a string when present")
@@ -198,7 +202,11 @@ def decide(records: list[dict], manifest: dict) -> dict:
             decisions.append(entry)
             continue
         result = results.get(key)
-        if result is not None and result["outcome"] == "pass" and result["probe"] == record["probe"]:
+        if (
+            result is not None
+            and result["outcome"] == "pass"
+            and result["probe"] == record["probe"]
+        ):
             entry["decision"] = "close"
             entry["reason"] = (
                 f"probe passed on generation {manifest['generation']}: "
@@ -259,18 +267,20 @@ def _load_entries(ledger_dir: pathlib.Path) -> list[tuple[pathlib.Path, dict]]:
         try:
             record = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError) as exc:
-            raise ledger.LedgerError(f"unparseable ledger entry {path.name}: {exc}") from exc
+            raise ledger.LedgerError(
+                f"unparseable ledger entry {path.name}: {exc}"
+            ) from exc
         try:
             ledger.validate_record(record)
         except ledger.LedgerError as exc:
-            raise ledger.LedgerError(f"invalid ledger entry {path.name}: {exc}") from exc
+            raise ledger.LedgerError(
+                f"invalid ledger entry {path.name}: {exc}"
+            ) from exc
         entries.append((path, record))
     return entries
 
 
-def apply_decisions(
-    entries: list[tuple[pathlib.Path, dict]], report: dict
-) -> None:
+def apply_decisions(entries: list[tuple[pathlib.Path, dict]], report: dict) -> None:
     """Write close / cycle-advance decisions back to the entry files."""
     by_key = {}
     for decision in report["decisions"]:
@@ -314,11 +324,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_verify = sub.add_parser("verify", help="decide open entries against probe results")
-    p_verify.add_argument("--ledger-dir", type=pathlib.Path, default=ledger.DEFAULT_LEDGER_DIR)
+    p_verify = sub.add_parser(
+        "verify", help="decide open entries against probe results"
+    )
+    p_verify.add_argument(
+        "--ledger-dir", type=pathlib.Path, default=ledger.DEFAULT_LEDGER_DIR
+    )
     p_verify.add_argument("--manifest", type=pathlib.Path, required=True)
-    p_verify.add_argument("--apply", action="store_true", help="write decisions back to the ledger")
-    p_verify.add_argument("--report", type=pathlib.Path, help="also write the JSON report here")
+    p_verify.add_argument(
+        "--apply", action="store_true", help="write decisions back to the ledger"
+    )
+    p_verify.add_argument(
+        "--report", type=pathlib.Path, help="also write the JSON report here"
+    )
 
     args = parser.parse_args(argv)
     try:
