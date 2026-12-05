@@ -322,7 +322,7 @@ describe("saved views backend switch (#1744 slice 2)", () => {
       ],
     });
 
-    const fetchFailure = (async () =>
+    const fetchFailure = (async (_input: Parameters<typeof fetch>[0], _init: Parameters<typeof fetch>[1]) =>
       Response.json({
         results: [
           {
