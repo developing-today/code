@@ -1096,7 +1096,7 @@ mod tests {
         ) {
             let before = bytes.clone();
             let projection = project_metadata(&bytes);
-            prop_assert_eq!(bytes, before);
+            prop_assert_eq!(bytes.as_slice(), before.as_slice());
             prop_assert_eq!(projection.artifact_id, reference_id(&bytes));
         }
 
