@@ -32,8 +32,9 @@ use tokio::task::JoinHandle;
 
 use crate::account_charge::{AccountStorageQuota, AccountStorageRefusal, AccountWorldQuota};
 use crate::world::{
-    HostCapacitySnapshot, Isolation, PortalDelivery, PortalDeliveryFuture, PortalGrants,
-    PortalSendError, ScheduleDelivery, ScheduleDeliveryFuture,
+    FiredSignal, HostCapacitySnapshot, HotnessBand, HotnessReport, Isolation, OverloadController,
+    OverloadReport, PortalDelivery, PortalDeliveryFuture, PortalGrants, PortalSendError,
+    ScheduleDelivery, ScheduleDeliveryFuture,
 };
 use crate::world_session::WorldService;
 
@@ -276,6 +277,8 @@ struct HubInner {
     /// `0` max means unbounded, so an unconfigured hub behaves
     /// exactly as before.
     account_storage: StdMutex<AccountStorageQuota>,
+    /// One sustained pressure controller for this host's shared capacity.
+    overload: StdMutex<OverloadController>,
 }
 
 /// Registry of worlds. Cheap to clone.
@@ -541,6 +544,7 @@ impl WorldHub {
                 account_storage: StdMutex::new(AccountStorageQuota::new(
                     limits.max_storage_bytes_per_account,
                 )),
+                overload: StdMutex::new(OverloadController::default()),
             }),
         }
     }
@@ -651,7 +655,38 @@ impl WorldHub {
             .into_iter()
             .map(|(metrics, sessions)| metrics.snapshot(sessions))
             .collect::<Vec<_>>();
-        HostCapacitySnapshot::aggregate(&snapshots)
+        let host = HostCapacitySnapshot::aggregate(&snapshots);
+        let mut hotness = HotnessReport {
+            samples: snapshots
+                .iter()
+                .map(|snapshot| snapshot.hotness.samples)
+                .min()
+                .unwrap_or_default(),
+            ..HotnessReport::default()
+        };
+        for snapshot in &snapshots {
+            if snapshot.hotness.band > hotness.band {
+                hotness.band = snapshot.hotness.band;
+            }
+            hotness.fired.extend(snapshot.hotness.fired.iter().map(|fired| FiredSignal {
+                signal: fired.signal,
+                band: fired.band,
+            }));
+        }
+        if let Ok(mut controller) = self.inner.overload.lock() {
+            controller.observe(&hotness, &host);
+        }
+        host
+    }
+
+    /// Return the most recent host pressure decision. `capacity_metrics`
+    /// refreshes it from the current shared metrics before this is read.
+    #[must_use]
+    pub fn overload_report(&self) -> OverloadReport {
+        self.inner
+            .overload
+            .lock()
+            .map_or_else(|_| OverloadReport::default(), |controller| controller.report())
     }
 
     /// Claim `name` (default world when `None`) for a session.
