@@ -4087,20 +4087,18 @@ mod tests {
     fn compile_cache_corrupt_entry_falls_back_to_fresh_compile() {
         // Oracle (#15334): a cache entry that fails its integrity
         // check is a miss, never an error — the compile succeeds
-        // fresh and repairs the entry.
-        let example = examples()
-            .into_iter()
-            .find(|example| example.name == "tic-tac-toe")
-            .unwrap();
+        // fresh, returns the expected view, and repairs the entry.
+        let wasm = echo_showing("first");
         let dir = tempfile::tempdir().unwrap();
-        Sandbox::compile_with_cache(example.wasm, SandboxLimits::default(), Some(dir.path()))
-            .unwrap();
+        Sandbox::compile_with_cache(&wasm, SandboxLimits::default(), Some(dir.path())).unwrap();
         let entry = only_cache_entry(dir.path());
         std::fs::write(&entry, b"not a precompiled module").unwrap();
-        Sandbox::compile_with_cache(example.wasm, SandboxLimits::default(), Some(dir.path()))
-            .unwrap()
-            .instantiate(3)
-            .unwrap();
+        let mut world =
+            Sandbox::compile_with_cache(&wasm, SandboxLimits::default(), Some(dir.path()))
+                .unwrap()
+                .instantiate(3)
+                .unwrap();
+        assert_eq!(world.view().unwrap(), b"first");
         assert_ne!(
             std::fs::read(&entry).unwrap(),
             b"not a precompiled module".as_slice()
