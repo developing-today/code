@@ -3801,7 +3801,7 @@ mod tests {
     /// (#1067, Codex review on #12557): exhausting the budget must not
     /// mark the program unhealthy, so the same input succeeds once the
     /// window rolls instead of requiring a program replacement.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_fuel_rate_refusal_keeps_the_actor_healthy() {
         use crate::sandbox::{Sandbox, SandboxLimits};
@@ -5784,7 +5784,7 @@ mod tests {
             .unwrap_or(0)
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn mapped_function_intents_are_journaled_after_the_world_tick() {
         // Oracle: #5968 §1 and the actor-integration remainder of #5964 —

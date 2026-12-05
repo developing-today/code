@@ -2002,7 +2002,7 @@ pub trait WorldProgram: Send + 'static {
     /// function-tick driver has a bound (user, binding); worlds without
     /// a function mapping receive the empty view by default. Implementors
     /// must return only data visible to `user` and must not mutate state.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn function_view(&mut self, _user: &str, _binding: &str) -> Vec<u8> {
         Vec::new()
     }

@@ -251,7 +251,7 @@ Each `fanout.remotes[]` entry names a peer that fan-out may ask:
 
 ## On-disk configuration: the server-config TOML
 
-`id serve --server-config <FILE>` loads an operator server-config file (`ServerConfig::load`, in `crates/id-cli/src/server_config/`). Every table is optional; an empty file is valid. A malformed file fails startup, naming the parse error. Loading the file needs a build with the `world` feature; see [serve and publications](cli-serve.md).
+`id serve --server-config <FILE>` loads an operator server-config file (`ServerConfig::load`, in `crates/id-cli/src/server_config/`). Every table is optional; an empty file is valid. A malformed file fails startup, naming the parse error. Loading the file needs `world-state` (legacy Cargo alias `world`); see [serve and publications](cli-serve.md).
 
 The file has **23 named keys**, including 5 `[budgets]` keys.
 
