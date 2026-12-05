@@ -246,8 +246,9 @@ func TestNoUndeclaredEnvRead(t *testing.T) {
 // do without anybody reading TypeScript. A variable the plugin honours and
 // the registry has never heard of breaks that promise silently: it works, so
 // nobody notices, and the inventory is quietly incomplete. Four were found
-// this way, and two more (MCPX_PLUGIN_HEADLESS, MCPX_PLUGIN_DAEMON_TOOLS)
-// sat on an allowlist until they were declared with an "auto" default.
+// this way, and MCPX_PLUGIN_DAEMON_TOOLS sat on an allowlist until it was
+// declared with an "auto" default. The V1-only headless setting has since
+// been removed with that adapter.
 //
 // The only other thing the plugin may read is a ScriptEnv variable -- the
 // endpoint or socket mcpx gives a script -- which the contract documents.

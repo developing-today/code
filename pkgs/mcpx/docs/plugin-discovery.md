@@ -160,7 +160,8 @@ listening, so it cannot be asked. The process shape can: `opencode tui` runs the
 server in a `Worker` and the interface on the main thread, while `opencode run`,
 `opencode serve` and every CI invocation run the server on the main thread with
 nothing attached. So `isMainThread` from `node:worker_threads` is, in v1,
-exactly "no TUI attached". `MCPX_PLUGIN_HEADLESS` overrides it.
+exactly "no TUI attached". The V1-only `MCPX_PLUGIN_HEADLESS` override was
+removed when the V1 adapter was retired; the V2 adapter has no toast channel.
 
 Being wrong in the safe direction costs a toast nobody sees. Being wrong the
 other way would hang a headless run on a question — which is why no automatic

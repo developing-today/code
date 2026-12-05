@@ -23,3 +23,29 @@ From `pkgs/mcpx`, the V2 adapter and shared core tests are:
 ```sh
 bun test plugin/opencode/v2/ plugin/core/
 ```
+
+## Configuration
+
+Read in this order: **plugin option, then environment variable, then default.**
+
+This generated table lists options consumed by the supported V2 adapter.
+
+<!-- BEGIN GENERATED: settings.Registry() plugin.*, plus the two daemon options; `go test ./internal/settings -run TestThePluginReadmeListsEveryOption -update` -->
+
+| option | variable | default | effect |
+| --- | --- | --- | --- |
+| `endpoint` | `MCPX_DAEMON_ENDPOINT`, `MCPX_ENDPOINT` | — | a daemon named outright: `http://host:port` or `unix:///path`. Stops the ladder. |
+| `socket` | `MCPX_SOCKET` | — | a socket named outright. Stops the ladder. |
+| `bin` | `MCPX_PLUGIN_BIN` | `mcpx` | the executable the plugin invokes. |
+| `binArgs` | `MCPX_PLUGIN_BIN_ARGS` | — | arguments put in front of every plugin invocation of mcpx. |
+| `backend` | `MCPX_PLUGIN_BACKEND` | `auto` | whether the plugin talks to the daemon or spawns the binary. |
+| `discoveryRetry` | `MCPX_PLUGIN_DISCOVERY_RETRY` | `1m0s` | how long the plugin waits before looking for mcpx again. |
+| `toolTiming` | `MCPX_PLUGIN_TOOL_TIMING` | `false` | write every tool outcome into mcpx's log. |
+| `instructions` | `MCPX_PLUGIN_INSTRUCTIONS` | `false` | add mcpx usage guidance to the system prompt. |
+| `tools` | `MCPX_PLUGIN_TOOLS` | `false` | expose mcpx itself as tools the model can call. |
+| `remember` | `MCPX_PLUGIN_REMEMBER` | `session` | how long a chosen daemon stays chosen. |
+| `annotate` | `MCPX_PLUGIN_ANNOTATE` | `true` | add mcpx's own notes to a tool result. |
+| `daemonTools` | `MCPX_PLUGIN_DAEMON_TOOLS` | `auto` | offer the tools that list and choose between daemons. |
+| `disabledTools` | `MCPX_PLUGIN_DISABLED_TOOLS` | — | model-facing mcpx tools hidden from every session. |
+
+<!-- END GENERATED -->

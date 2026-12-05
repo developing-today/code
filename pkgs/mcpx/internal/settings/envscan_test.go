@@ -322,6 +322,8 @@ var (
 	// environment -- put(e, "MCPX_SESSION_ID", ...) -- unless it indexes
 	// something, in which case it is a lookup.
 	tsQuotedRE = regexp.MustCompile("\"(MCPX_[A-Z0-9_]+)\"|'(MCPX_[A-Z0-9_]+)'|`(MCPX_[A-Z0-9_]+)`")
+	// V2 session environment keys are written as unquoted object properties.
+	tsPropertySetRE = regexp.MustCompile(`\b(MCPX_[A-Z0-9_]+)\s*(?::|=)`)
 	// env.MCPX_FOO, process.env.MCPX_FOO, opts.env?.MCPX_FOO.
 	tsPropertyReadRE = regexp.MustCompile(`\benv\??\.(MCPX_[A-Z0-9_]+)`)
 )
@@ -363,6 +365,9 @@ func scanPluginEnv(t *testing.T, root string) (sets, reads []envSite) {
 			}
 			for _, m := range tsPropertyReadRE.FindAllStringSubmatch(line, -1) {
 				reads = append(reads, envSite{name: m[1], file: rel, line: i + 1, how: "property"})
+			}
+			for _, m := range tsPropertySetRE.FindAllStringSubmatch(line, -1) {
+				sets = append(sets, envSite{name: m[1], file: rel, line: i + 1, how: "property set"})
 			}
 			for _, m := range tsQuotedRE.FindAllStringSubmatchIndex(line, -1) {
 				var n string
