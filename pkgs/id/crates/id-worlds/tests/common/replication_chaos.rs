@@ -315,19 +315,29 @@ impl ChaosHarness {
         Ok(event.sequence)
     }
 
-    /// Commit writer updates without polling the bounded feed subscriber.
-    /// Used to reproduce a sender whose replication session is slower than
-    /// durable writes; the next receive reports the skipped update count.
-    pub async fn advance_without_consuming(&mut self, count: usize) -> Result<()> {
-        for index in 0..count {
-            let event = self
-                .writer
-                .world()
-                .chat(self.token.clone(), format!("unconsumed-{index}"))
-                .await?;
-            self.source_ack_sequence = event.sequence;
+    /// Give one session its own idle broadcast subscriber while the normal
+    /// subscriber keeps feeding healthy peers. A skipped-update error aborts
+    /// only the slow session, including any uncommitted transfer.
+    pub async fn overrun_receiver(&mut self, index: usize, count: usize) -> Result<()> {
+        let mut slow = self.updates.resubscribe();
+        self.partition(index)?;
+        for update in 0..count {
+            self.append_chat(&format!("unconsumed-{update}")).await?;
         }
-        Ok(())
+        match slow.recv().await {
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                let link = self.link_mut(index)?;
+                link.receiver.abort_session();
+                link.staged_frames = 0;
+                link.staged_bytes = 0;
+                link.queued.clear();
+                self.record("lagged-session-aborted")?;
+                bail!(
+                    "replication feed lagged by {skipped} durable updates; snapshot reset required"
+                )
+            }
+            result => bail!("expected bounded feed lag, received {result:?}"),
+        }
     }
 
     /// Start a new session from the writer's current durable image. Reconnect

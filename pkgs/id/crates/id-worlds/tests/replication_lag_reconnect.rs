@@ -6,10 +6,11 @@
 mod common;
 
 use common::ChaosHarness;
+use std::time::Instant;
 
-/// Oracle: Tokio's bounded broadcast reports skipped durable updates; the
-/// current replica cursor and bytes remain unchanged until a fresh snapshot
-/// reaches terminal commit, after which both replicas equal the source.
+/// Oracle: Tokio's bounded broadcast reports skipped durable updates; the slow
+/// receiver exposes only its last terminal commit while a healthy peer advances.
+/// A fresh snapshot terminal restores exact source bytes, cursor and state hash.
 #[tokio::test]
 async fn lagged_receiver_terminates_and_snapshot_reconnect_catches_up() {
     let mut harness = ChaosHarness::new("replication-lag-reconnect")
@@ -18,44 +19,76 @@ async fn lagged_receiver_terminates_and_snapshot_reconnect_catches_up() {
     let initial = harness.observations().last().unwrap().clone();
     let committed_cursor = initial.replicas[0].committed_cursor;
     let committed_journal = initial.replicas[0].committed_journal.clone();
-    assert_eq!(committed_cursor, initial.replicas[1].committed_cursor);
 
-    // Hold the source subscriber idle beyond the bounded feed capacity. The
-    // append call is the sender/session's next receive and must fail with the
-    // exact skipped-update count instead of continuing with a silent gap.
-    harness.advance_without_consuming(300).await.unwrap();
-    let error = harness.append_chat("detect-overrun").await.unwrap_err();
+    // First leave an uncommitted tail: lag must discard it, not expose it.
+    harness.withhold_terminal(0, true).unwrap();
+    harness.append_chat("staged-before-lag").await.unwrap();
+    let staged = harness.observations().last().unwrap();
+    assert!(staged.replicas[0].staged_bytes > 0);
+    assert_eq!(staged.replicas[0].committed_journal, committed_journal);
+
+    let error = harness.overrun_receiver(0, 300).await.unwrap_err();
     let error = format!("{error:#}");
-    assert!(
-        error.contains("replication feed lagged by")
-            && error.contains("durable updates; snapshot reset required"),
-        "lag must terminate the session with a named skipped-update result: {error}"
-    );
-
+    let skipped: u64 = error
+        .strip_prefix("replication feed lagged by ")
+        .and_then(|s| s.strip_suffix(" durable updates; snapshot reset required"))
+        .expect("explicit skipped-update error")
+        .parse()
+        .unwrap();
+    assert!(skipped > 0);
     let lagged = harness.observations().last().unwrap();
+    assert_eq!(lagged.action, "lagged-session-aborted");
     assert_eq!(lagged.replicas[0].committed_cursor, committed_cursor);
     assert_eq!(lagged.replicas[0].committed_journal, committed_journal);
-    assert_eq!(lagged.replicas[1].committed_cursor, committed_cursor);
-    assert_eq!(lagged.replicas[1].committed_journal, committed_journal);
+    assert!(!lagged.replicas[0].session_active);
+    assert_eq!(lagged.replicas[0].staged_bytes, 0);
+    assert_eq!(lagged.replicas[0].staged_frames, 0);
+    assert_ne!(lagged.replicas[1].committed_cursor, committed_cursor);
+    assert_eq!(
+        lagged.replicas[1].committed_cursor,
+        Some(lagged.source_cursor)
+    );
+    assert_eq!(lagged.replicas[1].committed_journal, lagged.source_journal);
+    let source_state_hash = harness.restored_state_hash(1).await.unwrap();
 
+    // Queue snapshot + terminal separately from delivery. Until terminal is
+    // delivered, the old committed bytes/cursor remain externally visible.
+    let catch_up_started = Instant::now();
+    harness.unpartition(0).unwrap();
+    harness.withhold_terminal(0, false).unwrap();
+    harness.pause(0).unwrap();
     harness.resync_snapshot(0).await.unwrap();
-    harness.resync_snapshot(1).await.unwrap();
+    let pending = harness.observations().last().unwrap();
+    assert_eq!(pending.replicas[0].committed_cursor, committed_cursor);
+    assert_eq!(pending.replicas[0].committed_journal, committed_journal);
+    assert_eq!(pending.replicas[0].queued_frames, 2);
+    harness.resume(0).unwrap();
+    let catch_up_elapsed = catch_up_started.elapsed();
     let caught_up = harness.observations().last().unwrap();
-    assert_eq!(
-        caught_up.replicas[0].committed_cursor,
-        caught_up.replicas[1].committed_cursor
-    );
-    assert_eq!(
-        caught_up.replicas[0].committed_journal,
-        caught_up.source_journal
-    );
-    assert_eq!(
-        caught_up.replicas[1].committed_journal,
-        caught_up.source_journal
-    );
+    for replica in &caught_up.replicas {
+        assert_eq!(replica.committed_cursor, Some(caught_up.source_cursor));
+        assert_eq!(replica.committed_journal, caught_up.source_journal);
+    }
     assert_eq!(
         harness.restored_state_hash(0).await.unwrap(),
-        harness.restored_state_hash(1).await.unwrap(),
-        "fresh terminal snapshots restore replicas to the same source state"
+        source_state_hash
+    );
+
+    // Existing harness/production limits remain in force; elapsed is diagnostic,
+    // deliberately not a production duration/throughput SLO.
+    for observation in harness.observations() {
+        for replica in &observation.replicas {
+            assert!(replica.queued_frames <= 16);
+            assert!(replica.staged_bytes <= 64 * 1024 * 1024);
+        }
+    }
+    eprintln!(
+        "skipped_updates={skipped} reconnect_count=1 catch_up_elapsed={catch_up_elapsed:?} source_cursor={:?} replica_cursors={:?} state_hash={source_state_hash:?}",
+        caught_up.source_cursor,
+        caught_up
+            .replicas
+            .iter()
+            .map(|r| r.committed_cursor)
+            .collect::<Vec<_>>()
     );
 }
