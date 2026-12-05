@@ -9,7 +9,7 @@
 // nothing.
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
-import { route } from "./entry.ts";
+import { route, stripTailscaleIdentity } from "./entry.ts";
 import { targetRouteForPath } from "./route-manifest.ts";
 import { routeState } from "./route-state.ts";
 import { handleDeployRouteFlip } from "./deploy-route-flip.ts";
@@ -309,7 +309,7 @@ async function ask(request: Request, ms: number, origin?: string): Promise<Respo
     // On the hostname's own route, fetching the request is asking the host.
     const url = new URL(request.url);
     const target = origin ? new Request(`${origin}${url.pathname}${url.search}`, request) : request;
-    const res = await fetch(new Request(target, { redirect: "manual", signal: abort.signal }));
+    const res = await fetch(new Request(stripTailscaleIdentity(target), { redirect: "manual", signal: abort.signal }));
     if (fromHost(res)) return res;
     const never = neverReached(res);
     // Not the host's, and not read: let go of, so nothing is left open.
@@ -327,11 +327,7 @@ async function host(request: Request, ms: number, origin?: string): Promise<Resp
   return answer === "unreached" ? null : answer;
 }
 
-async function hosted(
-  request: Request,
-  env: Env,
-  ms: number,
-): Promise<Response | null> {
+async function hosted(request: Request, env: Env, ms: number): Promise<Response | null> {
   const target = targetRouteForPath(new URL(request.url).pathname);
   const binding =
     target?.home === "pm-service" || target?.home === "Sibling Worker or pm-service"

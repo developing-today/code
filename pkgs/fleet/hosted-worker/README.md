@@ -251,7 +251,7 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   Group grant admission also requires the namespace owner to be the
   authenticated caller. Group grant admission and group-door requests
   require the separate authoritative `TENANCY_D1` binding. `POST
-  /v1/kv/memberships` appends kv-admin membership add/remove events;
+/v1/kv/memberships` appends kv-admin membership add/remove events;
   `POST /v1/kv/namespace-owners` appends namespace-owner assignments
   and revocations. Both require `mutation_id` and `expected_revision`;
   records retain the actor binding, target, operation, revision, and

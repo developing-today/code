@@ -65,13 +65,21 @@ class ReferenceHydrationTest(unittest.TestCase):
     def test_live_reference_oracle_fails_closed_for_absent_and_corrupt_objects(self):
         body = b"SYNTHETIC_BENCH_BODY"
         digest = hashlib.sha256(body).hexdigest()
-        for candidate, expected in ((None, "reference object unavailable"), (b"bad", "reference object hash mismatch")):
-            with self.subTest(expected=expected), self.assertRaises(LIVE.BenchmarkError) as raised:
+        for candidate, expected in (
+            (None, "reference object unavailable"),
+            (b"bad", "reference object hash mismatch"),
+        ):
+            with (
+                self.subTest(expected=expected),
+                self.assertRaises(LIVE.BenchmarkError) as raised,
+            ):
                 LIVE.verify_reference(digest, candidate)
             self.assertEqual(str(raised.exception), expected)
             self.assertNotIn("SYNTHETIC", str(raised.exception))
 
-    def test_live_configuration_rejects_production_venue_names_without_echoing_secrets(self):
+    def test_live_configuration_rejects_production_venue_names_without_echoing_secrets(
+        self,
+    ):
         secret_value = "synthetic-secret-value"
         environ = {
             "ATLAS_BENCH_TURSO_URL": "https://atlas-dezren39.aws-us-east-1.turso.io",
@@ -96,12 +104,16 @@ class ReferenceHydrationTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
     def test_live_hrana_decodes_blob_base64_without_exposing_bytes(self):
-        encoded = __import__("base64").b64encode(b"SYNTHETIC_BENCH_BODY").decode().rstrip("=")
+        encoded = (
+            __import__("base64").b64encode(b"SYNTHETIC_BENCH_BODY").decode().rstrip("=")
+        )
         self.assertEqual(
             LIVE._hrana_value({"type": "blob", "base64": encoded}),
             b"SYNTHETIC_BENCH_BODY",
         )
-        self.assertEqual(LIVE._hrana_value({"type": "text", "value": "sample"}), "sample")
+        self.assertEqual(
+            LIVE._hrana_value({"type": "text", "value": "sample"}), "sample"
+        )
 
     def test_live_report_requires_declared_sample_provenance(self):
         self.assertEqual(

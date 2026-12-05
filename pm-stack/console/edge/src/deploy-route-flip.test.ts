@@ -90,7 +90,9 @@ test("only an exact-SHA OIDC release on workers.dev can invoke the route flip", 
   expect(flips).toHaveLength(1);
   expect(flips[0]).toEqual({ surfaces: ["pages", "projects", "not-found"], tier: "hosted" });
   expect((await handleDeployRouteFlip(request("pm.security.cab"), deps))?.status).toBe(404);
-  expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "POST", "b".repeat(40)), deps))?.status).toBe(409);
+  expect(
+    (await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "POST", "b".repeat(40)), deps))?.status,
+  ).toBe(409);
   expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "GET"), deps))?.status).toBe(404);
   expect(flips).toHaveLength(1);
 });

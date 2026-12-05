@@ -4,11 +4,7 @@
 import type { AuthDeps, CallerContext } from "./auth.ts";
 import { readBodyText } from "./body.ts";
 import { FailClosed } from "./errors.ts";
-import {
-  MembershipMutationError,
-  type MembershipAuditEvent,
-  type NamespaceOwnershipAuditEvent,
-} from "./membership.ts";
+import { MembershipMutationError, type MembershipAuditEvent, type NamespaceOwnershipAuditEvent } from "./membership.ts";
 import { BINDING_ID_RE, normalizeGroupId } from "./tenancy.ts";
 import { isKvAdmin } from "./kv-door.ts";
 
@@ -39,7 +35,11 @@ function exactKeys(body: JsonRecord, keys: string[]): void {
 function requiredText(body: JsonRecord, key: string, max = 128): string {
   const value = body[key];
   if (typeof value !== "string" || value.length === 0 || value.length > max) {
-    throw new FailClosed(400, "kv_membership_malformed", `${key} must be a non-empty string of at most ${max} characters`);
+    throw new FailClosed(
+      400,
+      "kv_membership_malformed",
+      `${key} must be a non-empty string of at most ${max} characters`,
+    );
   }
   return value;
 }
@@ -70,7 +70,11 @@ function eventTime(deps: AuthDeps): string {
 function mutationFailure(error: unknown): never {
   if (error instanceof MembershipMutationError) {
     if (error.code === "invalid_event") throw new FailClosed(400, "kv_membership_malformed", error.message);
-    throw new FailClosed(409, error.code === "stale_revision" ? "kv_membership_stale" : "kv_membership_conflict", error.message);
+    throw new FailClosed(
+      409,
+      error.code === "stale_revision" ? "kv_membership_stale" : "kv_membership_conflict",
+      error.message,
+    );
   }
   throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is unavailable");
 }
@@ -110,18 +114,25 @@ export async function handleMembershipMutation(req: Request, ctx: CallerContext,
   } catch (error) {
     mutationFailure(error);
   }
-  return Response.json({
-    mutation_id: saved.mutationId,
-    actor_binding_id: saved.actorBindingId,
-    binding_id: saved.subjectBindingId,
-    group_id: saved.groupId,
-    operation: saved.operation,
-    revision: saved.revision,
-    recorded_at: saved.recordedAt,
-  }, { status: 200 });
+  return Response.json(
+    {
+      mutation_id: saved.mutationId,
+      actor_binding_id: saved.actorBindingId,
+      binding_id: saved.subjectBindingId,
+      group_id: saved.groupId,
+      operation: saved.operation,
+      revision: saved.revision,
+      recorded_at: saved.recordedAt,
+    },
+    { status: 200 },
+  );
 }
 
-export async function handleNamespaceOwnershipMutation(req: Request, ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+export async function handleNamespaceOwnershipMutation(
+  req: Request,
+  ctx: CallerContext,
+  deps: AuthDeps,
+): Promise<Response> {
   const store = authority(deps);
   admin(ctx);
   const body = await jsonBody(req);
@@ -151,14 +162,17 @@ export async function handleNamespaceOwnershipMutation(req: Request, ctx: Caller
   } catch (error) {
     mutationFailure(error);
   }
-  return Response.json({
-    mutation_id: saved.mutationId,
-    actor_binding_id: saved.actorBindingId,
-    registry: saved.registry,
-    namespace: saved.namespace,
-    owner_binding_id: saved.ownerBindingId,
-    operation: saved.operation,
-    revision: saved.revision,
-    recorded_at: saved.recordedAt,
-  }, { status: 200 });
+  return Response.json(
+    {
+      mutation_id: saved.mutationId,
+      actor_binding_id: saved.actorBindingId,
+      registry: saved.registry,
+      namespace: saved.namespace,
+      owner_binding_id: saved.ownerBindingId,
+      operation: saved.operation,
+      revision: saved.revision,
+      recorded_at: saved.recordedAt,
+    },
+    { status: 200 },
+  );
 }

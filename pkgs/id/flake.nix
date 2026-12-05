@@ -1021,6 +1021,9 @@
 
                   # Build the binary with web feature
                   cargo build --features web
+                  # Pure test-only fixture CLI contract, independent of browser availability.
+                  rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o "$TMPDIR/signed-world-args-tests"
+                  "$TMPDIR/signed-world-args-tests"
                   cargo build --locked -p id-web --example signed_world_e2e
                   export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
                   test -x "$ID_SIGNED_WORLD_E2E_BIN"

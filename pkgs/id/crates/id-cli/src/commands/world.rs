@@ -2239,20 +2239,25 @@ mod tests {
             render_view_frame(&mut screen_presenter, &screen_frame),
             screen.render_ansi()
         );
-        assert_eq!(render_view_frame(&mut screen_presenter, &screen_frame), Some(String::new()));
+        assert_eq!(
+            render_view_frame(&mut screen_presenter, &screen_frame),
+            Some(String::new())
+        );
 
         let text_frame = serde_json::to_vec(&serde_json::json!({
             "type": "view",
             "surface": {"kind": "text", "version": 1, "width": 80, "lines": ["hello", "world"]}
         }))
         .unwrap();
-        let mut text_presenter =
-            id_worlds::world_terminal::TierPresenter::new(Default::default());
+        let mut text_presenter = id_worlds::world_terminal::TierPresenter::new(Default::default());
         assert_eq!(
             render_view_frame(&mut text_presenter, &text_frame),
             Some("hello\r\nworld\r\n".to_owned())
         );
-        assert_eq!(render_view_frame(&mut text_presenter, &text_frame), Some(String::new()));
+        assert_eq!(
+            render_view_frame(&mut text_presenter, &text_frame),
+            Some(String::new())
+        );
 
         let widget_frame = serde_json::to_vec(&serde_json::json!({
             "type": "view",
@@ -2260,7 +2265,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(render_view_frame(&mut text_presenter, &widget_frame), None);
-        assert_eq!(render_view_frame(&mut text_presenter, br#"{"type":"event"}"#), None);
+        assert_eq!(
+            render_view_frame(&mut text_presenter, br#"{"type":"event"}"#),
+            None
+        );
         assert_eq!(render_view_frame(&mut text_presenter, b"not json"), None);
     }
 

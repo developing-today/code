@@ -2881,8 +2881,9 @@ const runSingleShotJson = async (
   }
 };
 
-// Audio passthrough walk: the client's bytes forward untouched and
-// the leaf's answer (status + content-type + bytes) relays back.
+// Audio walk: only the client's model field changes per leaf; audio
+// bytes and other fields are preserved. The leaf's answer (status +
+// content-type + bytes) relays back.
 // No per-leaf first-response timeout: audio legs stream their
 // answer late by nature; the overall deadline still bounds the run.
 const runAudioPassthrough = async (
@@ -2935,7 +2936,11 @@ const runAudioPassthrough = async (
       const failedOverTo = next ? `${next.providerId}/${next.modelKey}` : null;
       let built;
       try {
-        built = buildLeafRequest(cfg, leaf, purpose, rawBody, sessionLabel);
+        const leafModel = providerDef(cfg, leaf.providerId)?.models?.[leaf.modelKey]?.id || leaf.modelKey;
+        const payload = purpose === "transcribe"
+          ? rewriteMultipartModel(rawBody, contentType, leafModel)
+          : rawBody;
+        built = buildLeafRequest(cfg, leaf, purpose, payload, sessionLabel);
       } catch (err) {
         lastErr = err;
         continue;
@@ -3672,24 +3677,101 @@ const handleRerank = async (req, res, body) => {
   }
 };
 
-// Extract the `model` form field from a multipart body without a
-// dependency: enough to route the transcription request.
-const multipartModelField = (buf, contentType) => {
-  const m = /boundary=([^;]+)/i.exec(contentType || "");
-  if (!m) return null;
-  const boundary = m[1].trim().replace(/^"|"$/g, "");
-  const text = buf.toString("latin1");
-  const re = new RegExp(
-    `--${boundary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?name="model"[\\s\\S]*?\r\n\r\n([^\r\n]+)`,
-  );
-  const hit = re.exec(text);
-  return hit ? hit[1].trim() : null;
+// Parse parameters without mistaking semicolons inside quoted values for
+// new parameters. Ambiguous names/dispositions must not select a form field.
+const mimeParameters = (value, kind) => {
+  const parts = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < value.length; i++) {
+    if (quoted && value[i] === "\\") { i++; continue; }
+    if (value[i] === '"') quoted = !quoted;
+    if (!quoted && value[i] === ";") { parts.push(value.slice(start, i)); start = i + 1; }
+  }
+  if (quoted) return null;
+  parts.push(value.slice(start));
+  if (parts.shift().trim().toLowerCase() !== kind) return null;
+  const params = new Map();
+  for (const part of parts) {
+    const match = /^\s*([^=\s]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^"\s;]+))\s*$/.exec(part);
+    if (!match) return null;
+    const key = match[1].toLowerCase();
+    if (params.has(key)) return null;
+    params.set(key, match[2] !== undefined ? match[2].replace(/\\(.)/g, "$1") : match[3]);
+  }
+  return params;
+};
+
+const formDisposition = (headers) => {
+  const lines = headers.split("\r\n").filter((line) => /^content-disposition:/i.test(line));
+  if (lines.length !== 1) return null;
+  return mimeParameters(lines[0].slice(lines[0].indexOf(":") + 1), "form-data");
+};
+
+// Locate only a real, non-file model part and the closing delimiter. Offsets
+// stay in bytes: decoding the file as UTF-8 or replacing strings corrupts audio.
+const multipartModelForm = (buf, contentType) => {
+  const boundaryValue = mimeParameters(contentType || "", "multipart/form-data")?.get("boundary");
+  if (!boundaryValue || /[\r\n]/.test(boundaryValue)) return null;
+  const marker = Buffer.from(`--${boundaryValue}`);
+  const nextBoundary = (from) => {
+    let at = from;
+    while ((at = buf.indexOf(marker, at)) !== -1) {
+      const end = at + marker.length;
+      const lineStart = at === 0 || (buf[at - 2] === 13 && buf[at - 1] === 10);
+      const open = buf[end] === 13 && buf[end + 1] === 10;
+      const closed = buf[end] === 45 && buf[end + 1] === 45 &&
+        (end + 2 === buf.length || (buf[end + 2] === 13 && buf[end + 3] === 10));
+      if (lineStart && (open || closed)) return { at, end, closed };
+      at = end;
+    }
+    return null;
+  };
+  let boundary = nextBoundary(0);
+  let model = null;
+  while (boundary && !boundary.closed) {
+    const headerStart = boundary.end + 2;
+    const next = nextBoundary(headerStart);
+    if (!next) return null;
+    const headerEnd = buf.indexOf("\r\n\r\n", headerStart);
+    if (headerEnd < 0 || headerEnd >= next.at - 2) return null;
+    const headers = buf.subarray(headerStart, headerEnd).toString("latin1");
+    const disposition = formDisposition(headers);
+    if (!disposition) return null;
+    if (disposition.get("name") === "model" &&
+        !disposition.has("filename") && !disposition.has("filename*")) {
+      if (model) return null; // duplicate model fields are ambiguous
+      model = { start: headerEnd + 4, end: next.at - 2 };
+    }
+    boundary = next;
+  }
+  return boundary?.closed ? { part: model, closing: boundary.at, marker } : null;
+};
+
+const rewriteMultipartModel = (buf, contentType, model) => {
+  const form = multipartModelForm(buf, contentType);
+  if (!form) {
+    throw new LeafError("multipart model field must be unambiguous in a valid form", {
+      tag: "InvalidRequest", retryable: 0,
+    });
+  }
+  if (form.part) {
+    return Buffer.concat([buf.subarray(0, form.part.start), Buffer.from(model), buf.subarray(form.part.end)]);
+  }
+  // A query-only model selects the pool; providers still need a form field.
+  return Buffer.concat([
+    buf.subarray(0, form.closing), form.marker,
+    Buffer.from(`\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`),
+    buf.subarray(form.closing),
+  ]);
 };
 
 const handleTranscriptions = async (req, res, raw, contentType) => {
-  const modelRaw =
-    multipartModelField(raw, contentType) ||
-    new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get("model");
+  const form = multipartModelForm(raw, contentType);
+  if (!form) return sendError(res, 400, "malformed or ambiguous multipart form");
+  const modelRaw = form.part
+    ? raw.subarray(form.part.start, form.part.end).toString("utf8").trim()
+    : new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get("model");
   if (!modelRaw) return sendError(res, 400, "multipart model field is required");
   const { routeId, variant: reqVariant } = parseRouteModel(modelRaw);
   const clientCtl = new AbortController();
@@ -3728,7 +3810,7 @@ const handleSpeech = async (req, res, body) => {
     const out = await runAudioPassthrough(
       routeId,
       "speak",
-      Buffer.from(JSON.stringify({ ...body, model: body.model }), "utf8"),
+      body,
       "application/json",
       clientCtl.signal,
       reqVariant,

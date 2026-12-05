@@ -49,7 +49,7 @@ async fn lagged_receiver_terminates_and_snapshot_reconnect_catches_up() {
         Some(lagged.source_cursor)
     );
     assert_eq!(lagged.replicas[1].committed_journal, lagged.source_journal);
-    let source_state_hash = harness.restored_state_hash(1).await.unwrap();
+    let source_state_hash = harness.durable_state_hash(1).unwrap();
 
     // Queue snapshot + terminal separately from delivery. Until terminal is
     // delivered, the old committed bytes/cursor remain externally visible.
@@ -69,10 +69,7 @@ async fn lagged_receiver_terminates_and_snapshot_reconnect_catches_up() {
         assert_eq!(replica.committed_cursor, Some(caught_up.source_cursor));
         assert_eq!(replica.committed_journal, caught_up.source_journal);
     }
-    assert_eq!(
-        harness.restored_state_hash(0).await.unwrap(),
-        source_state_hash
-    );
+    assert_eq!(harness.durable_state_hash(0).unwrap(), source_state_hash);
 
     // Existing harness/production limits remain in force; elapsed is diagnostic,
     // deliberately not a production duration/throughput SLO.

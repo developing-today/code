@@ -43,7 +43,11 @@ fn signing_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn sample_export(user_seed: u8, export_id: &str, keyed: bool) -> (HostedBindingService, HostedExport) {
+fn sample_export(
+    user_seed: u8,
+    export_id: &str,
+    keyed: bool,
+) -> (HostedBindingService, HostedExport) {
     let mut svc = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
     let root = signing_key(user_seed);
     svc.signup_account(SUB, None, "free").unwrap();
@@ -253,15 +257,25 @@ fn gate_refusals_never_reach_hooks_or_commit() {
     let mallory_bytes = serde_json::to_vec(&mallory_export).unwrap();
     let unkeyed_bytes = serde_json::to_vec(&unkeyed_export).unwrap();
 
-    let mut forged_outer =
-        carrier_envelope(HOSTED_IMPORT_DOMAIN, "alice", &alice, TENANT_A, bytes1.clone());
+    let mut forged_outer = carrier_envelope(
+        HOSTED_IMPORT_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        bytes1.clone(),
+    );
     forged_outer.signature[0] ^= 0xff;
 
     // Swapping payload to a second valid export by the same author
     // passes the carrier check and is caught by the outer gate's
     // payload digest check (`class() == "payload"`).
-    let mut tampered_payload =
-        carrier_envelope(HOSTED_IMPORT_DOMAIN, "alice", &alice, TENANT_A, bytes1.clone());
+    let mut tampered_payload = carrier_envelope(
+        HOSTED_IMPORT_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        bytes1.clone(),
+    );
     tampered_payload.payload = bytes2;
 
     let unknown_signer = carrier_envelope(
@@ -271,8 +285,13 @@ fn gate_refusals_never_reach_hooks_or_commit() {
         TENANT_A,
         mallory_bytes,
     );
-    let wrong_tenant =
-        carrier_envelope(HOSTED_IMPORT_DOMAIN, "alice", &alice, TENANT_B, bytes1.clone());
+    let wrong_tenant = carrier_envelope(
+        HOSTED_IMPORT_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_B,
+        bytes1.clone(),
+    );
     let wrong_domain = carrier_envelope("id/other", "alice", &alice, TENANT_A, bytes1.clone());
     let undecodable = carrier_envelope(
         HOSTED_IMPORT_DOMAIN,
@@ -281,8 +300,7 @@ fn gate_refusals_never_reach_hooks_or_commit() {
         TENANT_A,
         b"not-json".to_vec(),
     );
-    let authority_mismatch =
-        carrier_envelope(HOSTED_IMPORT_DOMAIN, "bob", &bob, TENANT_A, bytes1);
+    let authority_mismatch = carrier_envelope(HOSTED_IMPORT_DOMAIN, "bob", &bob, TENANT_A, bytes1);
 
     let mut bad_manifest_sig_export = export1;
     bad_manifest_sig_export.manifest.signature = "00".repeat(64);
@@ -303,9 +321,24 @@ fn gate_refusals_never_reach_hooks_or_commit() {
     );
 
     let cases: [(&str, Envelope, &str, &'static str); 9] = [
-        ("forged outer signature", forged_outer, "alice", "bad_signature"),
-        ("tampered outer payload", tampered_payload, "alice", "payload"),
-        ("unknown signer", unknown_signer, "mallory", "signer_binding"),
+        (
+            "forged outer signature",
+            forged_outer,
+            "alice",
+            "bad_signature",
+        ),
+        (
+            "tampered outer payload",
+            tampered_payload,
+            "alice",
+            "payload",
+        ),
+        (
+            "unknown signer",
+            unknown_signer,
+            "mallory",
+            "signer_binding",
+        ),
         ("wrong tenant", wrong_tenant, "alice", "unauthorized"),
         ("wrong carrier domain", wrong_domain, "alice", "malformed"),
         ("undecodable payload", undecodable, "alice", "malformed"),
@@ -348,7 +381,11 @@ fn gate_refusals_never_reach_hooks_or_commit() {
         assert_eq!(err.stage(), "gate", "{name}");
         assert_eq!(err.class(), expected_class, "{name}");
         assert!(rig.trace.lock().unwrap().is_empty(), "{name}: no hook ran");
-        assert_eq!(commits.load(Ordering::SeqCst), 0, "{name}: commit did not run");
+        assert_eq!(
+            commits.load(Ordering::SeqCst),
+            0,
+            "{name}: commit did not run"
+        );
         assert!(
             rig.ledger.entry(&op("op-import-refused")).is_none(),
             "{name}: no ledger entry"

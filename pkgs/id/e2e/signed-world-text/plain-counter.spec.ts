@@ -22,8 +22,10 @@ test("signed plain counter keeps browser text and records in sync", async ({ pag
       if (typeof payload !== "string") return;
       const frame = JSON.parse(payload);
       if (
-        frame.type === "records" && frame.next_after == null &&
-        typeof frame.sequence === "number" && typeof frame.records?.count === "number"
+        frame.type === "records" &&
+        frame.next_after == null &&
+        typeof frame.sequence === "number" &&
+        typeof frame.records?.count === "number"
       ) {
         replies.push({ sequence: frame.sequence, count: frame.records.count });
       }

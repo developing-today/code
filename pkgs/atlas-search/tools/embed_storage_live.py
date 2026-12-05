@@ -90,7 +90,9 @@ def live_configuration(environ):
         or any(marker in bucket for marker in ("prod", "backup", "ledger"))
         or not prefix.startswith("atlas-hydration-bench-")
     ):
-        raise BenchmarkError("venue must be the isolated benchmark database and R2 test path")
+        raise BenchmarkError(
+            "venue must be the isolated benchmark database and R2 test path"
+        )
     config["prefix"] = prefix
     return config
 
@@ -183,16 +185,19 @@ class LiveVenue:
         payload_hash = hashlib.sha256(b"").hexdigest()
         signed_headers = "host;x-amz-content-sha256;x-amz-date"
         canonical_headers = (
-            f"host:{host}\n"
-            f"x-amz-content-sha256:{payload_hash}\n"
-            f"x-amz-date:{amz_date}\n"
+            f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
         )
         canonical = "\n".join(
             ["GET", path, "", canonical_headers, signed_headers, payload_hash]
         )
         scope = f"{date_stamp}/auto/s3/aws4_request"
         string_to_sign = "\n".join(
-            ["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()]
+            [
+                "AWS4-HMAC-SHA256",
+                amz_date,
+                scope,
+                hashlib.sha256(canonical.encode()).hexdigest(),
+            ]
         )
         signature = hmac.new(
             self._signing_key(self.config["secret"], date_stamp),
