@@ -2,6 +2,7 @@
 // doc/2026-11-24T06-06-29Z_design_pm-cloudflare-migration. This is the
 // front door's target manifest: pages and route selection read the same
 // rows, so the directory cannot describe a stale deployed app build.
+import { manifestRouteFor } from "../../../aggregator/src/pages.ts";
 
 export interface TargetRoute {
   /** Stable route-table id, also exposed to the directory page. */
@@ -84,6 +85,32 @@ export const TARGET_ROUTE_MANIFEST: readonly TargetRoute[] = [
   { id: "ready-for-agent", surface: "ready-for-agent", path: null, home: "Tunnel-tier", wave: "M8" },
 ] as const;
 
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function routePatternMatches(pattern: string, pathname: string): boolean {
+  if (pattern === "/") return pathname === "/";
+  if (!pattern.startsWith("/")) return false;
+  const pieces = pattern.split(/(<[^/<>]+>)/g).map((piece) =>
+    /^<[^/<>]+>$/.test(piece) ? "[^/]+" : escapeRegExp(piece),
+  );
+  return new RegExp(`^${pieces.join("")}/?$`).test(pathname);
+}
+
+/** Whether a canonical-host HTML navigation belongs to a known page.
+ * Current dashboard aliases remain reachable through the existing
+ * manifest while target routes are added in migration waves. */
+export function isKnownPagePath(pathname: string): boolean {
+  if (
+    pathname === "/console" ||
+    pathname.startsWith("/console/") ||
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/.well-known/")
+  )
+    return true;
+  if (manifestRouteFor(pathname) !== null) return true;
+  return TARGET_ROUTE_MANIFEST.some((route) => route.path !== null && routePatternMatches(route.path, pathname));
+}
+
 const escapeHtml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
@@ -117,6 +144,36 @@ export function targetPagesDocument(): string {
     </section>
   </main>
   <nav class="tabs" aria-label="Primary"><a href="/">Overview</a><a href="/health">Health</a><a href="/pages" aria-current="page">Pages</a></nav>
+</body>
+</html>`;
+}
+
+/** The edge's unknown-page response uses the current console style and
+ * names the tier that served the 404. It contains no guessed page data. */
+export function notFoundDocument(): string {
+  return `<!doctype html>
+<html lang="en" data-theme="slate">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#11161d">
+  <title>PM · Page not found</title>
+  <link rel="stylesheet" href="/console/app.css">
+  <link rel="stylesheet" href="/console/themes.css">
+  <link rel="stylesheet" href="/console/look.css">
+  <script src="/console/look.js"></script>
+</head>
+<body>
+  <header class="top"><a href="/console/">PM</a><h1>Page not found</h1><span class="grow"></span><a href="/health">Health</a></header>
+  <main id="view" tabindex="-1">
+    <section class="card">
+      <h2>404 · Page not found</h2>
+      <p>No PM page is registered at this address.</p>
+      <p>Serving tier: <strong>Hosted front door</strong> at <code>pm.security.cab</code>.</p>
+      <p><a href="/">Overview</a> · <a href="/pages">All pages</a> · <a href="/health">Serving health</a></p>
+    </section>
+  </main>
+  <nav class="tabs" aria-label="Primary"><a href="/">Overview</a><a href="/pages">Pages</a><a href="/health">Health</a></nav>
 </body>
 </html>`;
 }
