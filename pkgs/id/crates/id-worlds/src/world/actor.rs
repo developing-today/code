@@ -2062,6 +2062,35 @@ impl WorldActor {
                 let result = self.accept_portal_delivery(&source, message).await;
                 let _ = reply.send(result);
             }
+            WorldCommand::TrustedBootstrapGovernance {
+                authority,
+                target,
+                scopes,
+                reply,
+            } => {
+                let result = self.trusted_bootstrap_governance(&authority, &target, scopes);
+                let _ = reply.send(result);
+            }
+            WorldCommand::DelegateGovernance {
+                token,
+                target,
+                scopes,
+                reply,
+            } => {
+                let result = self.delegate_governance(&token, &target, scopes);
+                let _ = reply.send(result);
+            }
+            WorldCommand::AuthorizeGovernance {
+                token,
+                required,
+                reply,
+            } => {
+                let result = self
+                    .core
+                    .authorize_governance(&token, required)
+                    .and_then(|id| self.check_admission(id).map(|()| id));
+                let _ = reply.send(result);
+            }
             WorldCommand::Expel {
                 authority,
                 subject,
