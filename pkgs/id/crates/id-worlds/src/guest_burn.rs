@@ -259,40 +259,61 @@ impl BudgetState {
     }
 
     fn next_waiter(&self, now: Instant) -> Option<&Waiter> {
-        self.waiters
-            .iter()
-            .filter(|waiter| self.account_has_room(&waiter.account))
-            .min_by(|a, b| {
-                let age_a = now.saturating_duration_since(a.enqueued_at);
-                let age_b = now.saturating_duration_since(b.enqueued_at);
-                let aged_a = age_a >= MAX_FAIR_WAIT_AGE;
-                let aged_b = age_b >= MAX_FAIR_WAIT_AGE;
-                let call_class = |key: &str| {
-                    self.keys
-                        .get(key)
-                        .map_or(CallClass::Unknown, |charge| charge.call_class)
-                };
-                let priority = match (aged_a, aged_b) {
-                    (true, false) => std::cmp::Ordering::Less,
-                    (false, true) => std::cmp::Ordering::Greater,
-                    (true, true) => age_b.cmp(&age_a),
-                    (false, false) => call_class(&a.key)
-                        .priority()
-                        .cmp(&call_class(&b.key).priority()),
-                };
-                let attained = |charges: &BTreeMap<String, KeyCharge>, name: &str| {
-                    charges
-                        .get(name)
-                        .map_or(0.0, |charge| charge.attained_at(now))
-                };
-                priority
-                    .then(
-                        attained(&self.accounts, &a.account)
-                            .total_cmp(&attained(&self.accounts, &b.account)),
-                    )
-                    .then(attained(&self.keys, &a.key).total_cmp(&attained(&self.keys, &b.key)))
-                    .then(a.ticket.cmp(&b.ticket))
-            })
+        // Compute each waiter's score once while this state lock is held.
+        // The comparator previously recomputed decayed service (including a
+        // powf) for both sides of every pairwise comparison, extending the
+        // critical section as the queue grew.
+        type Order = (bool, Duration, u8, f64, f64, u64);
+        let order = |waiter: &Waiter| {
+            let age = now.saturating_duration_since(waiter.enqueued_at);
+            let call_class = self
+                .keys
+                .get(&waiter.key)
+                .map_or(CallClass::Unknown, |charge| charge.call_class);
+            let account_attained = self
+                .accounts
+                .get(&waiter.account)
+                .map_or(0.0, |charge| charge.attained_at(now));
+            let key_attained = self
+                .keys
+                .get(&waiter.key)
+                .map_or(0.0, |charge| charge.attained_at(now));
+            (
+                age >= MAX_FAIR_WAIT_AGE,
+                age,
+                call_class.priority(),
+                account_attained,
+                key_attained,
+                waiter.ticket,
+            )
+        };
+        let compare = |a: &Order, b: &Order| {
+            let priority = match (a.0, b.0) {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                (true, true) => b.1.cmp(&a.1),
+                (false, false) => a.2.cmp(&b.2),
+            };
+            priority
+                .then(a.3.total_cmp(&b.3))
+                .then(a.4.total_cmp(&b.4))
+                .then(a.5.cmp(&b.5))
+        };
+
+        let mut best: Option<(&Waiter, Order)> = None;
+        for waiter in &self.waiters {
+            if !self.account_has_room(&waiter.account) {
+                continue;
+            }
+            let candidate = order(waiter);
+            if best
+                .as_ref()
+                .map_or(true, |(_, current)| compare(&candidate, current).is_lt())
+            {
+                best = Some((waiter, candidate));
+            }
+        }
+        best.map(|(waiter, _)| waiter)
     }
 }
 
