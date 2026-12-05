@@ -19,6 +19,8 @@
 
 use std::future::Future;
 
+use futures_util::{StreamExt, stream::FuturesUnordered};
+
 use crate::swarm::{ByteRange, SchedEvent, Scheduler};
 
 /// Size of one bao chunk in bytes: [`CHUNK_GROUP_BYTES`](crate::swarm::CHUNK_GROUP_BYTES)
@@ -101,23 +103,33 @@ where
             break;
         }
         stats.waves += 1;
-        for a in &assignments {
-            for r in &a.ranges {
-                let (outcome, delivered) = fetch(a.holder, *r).await;
+        // The scheduler caps assignments at MAX_SOURCES. Drive one future
+        // per holder concurrently, while keeping that holder's own ranges
+        // ordered. This gives independent sources a chance to make progress
+        // in the same wave without spawning an unbounded task per range.
+        let mut in_flight = FuturesUnordered::new();
+        for assignment in assignments {
+            let holder = assignment.holder;
+            let requests = assignment
+                .ranges
+                .into_iter()
+                .map(|range| (range, fetch(holder, range)))
+                .collect::<Vec<_>>();
+            in_flight.push(async move {
+                let mut completed = Vec::with_capacity(requests.len());
+                for (range, future) in requests {
+                    completed.push((range, future.await));
+                }
+                (holder, completed)
+            });
+        }
+        while let Some((holder, completed)) = in_flight.next().await {
+            for (range, (outcome, delivered)) in completed {
                 seen_bytes += delivered;
                 let event = match outcome {
-                    FetchOutcome::Verified => SchedEvent::Verified {
-                        holder: a.holder,
-                        range: *r,
-                    },
-                    FetchOutcome::BadGroup => SchedEvent::BadGroup {
-                        holder: a.holder,
-                        range: *r,
-                    },
-                    FetchOutcome::Unavailable => SchedEvent::Missing {
-                        holder: a.holder,
-                        range: *r,
-                    },
+                    FetchOutcome::Verified => SchedEvent::Verified { holder, range },
+                    FetchOutcome::BadGroup => SchedEvent::BadGroup { holder, range },
+                    FetchOutcome::Unavailable => SchedEvent::Missing { holder, range },
                 };
                 sched.apply(event);
             }
@@ -148,6 +160,13 @@ pub fn byte_range_to_chunks(range: ByteRange) -> (u64, u64) {
 mod tests {
     use super::*;
     use crate::holders::HeldRanges;
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
 
     fn two_complete(blob_size: u64) -> Scheduler {
         Scheduler::new(
@@ -157,6 +176,52 @@ mod tests {
                 ("b".to_string(), HeldRanges::Complete),
             ],
         )
+    }
+
+    #[tokio::test]
+    async fn assigned_holders_are_fetched_concurrently_within_source_cap() {
+        // Oracle: an independent per-holder counter must observe overlap
+        // between at least two sources, and never more than MAX_SOURCES.
+        // The barrier makes a sequential driver time out instead of passing
+        // from a lucky fast fetch.
+        let blob_size = 16 * crate::swarm::CHUNK_GROUP_BYTES;
+        let holders = (0..8)
+            .map(|i| (format!("holder-{i}"), HeldRanges::Complete))
+            .collect();
+        let mut sched = Scheduler::new(blob_size, holders);
+        let seen = Arc::new((0..8).map(|_| AtomicBool::new(false)).collect::<Vec<_>>());
+        let active_sources = Arc::new(AtomicUsize::new(0));
+        let peak_sources = Arc::new(AtomicUsize::new(0));
+        let start_gate = Arc::new(tokio::sync::Barrier::new(2));
+
+        let driven = tokio::time::timeout(
+            Duration::from_secs(2),
+            drive_with_accounting(&mut sched, blob_size, |holder, range| {
+                let first = !seen[holder].swap(true, Ordering::SeqCst);
+                let active_sources = active_sources.clone();
+                let peak_sources = peak_sources.clone();
+                let start_gate = start_gate.clone();
+                async move {
+                    if first {
+                        let active = active_sources.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak_sources.fetch_max(active, Ordering::SeqCst);
+                        start_gate.wait().await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    if first {
+                        active_sources.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    (FetchOutcome::Verified, range.end - range.start)
+                }
+            }),
+        )
+        .await
+        .expect("the scheduler must start multiple source fetches in one wave");
+
+        assert!(driven.0.complete);
+        let peak = peak_sources.load(Ordering::SeqCst);
+        assert!(peak >= 2, "only {peak} source was active at a time");
+        assert!(peak <= crate::swarm::MAX_SOURCES, "source cap exceeded: {peak}");
     }
 
     #[tokio::test]
