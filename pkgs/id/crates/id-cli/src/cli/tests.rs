@@ -995,18 +995,25 @@ fn test_cli_parse_peers_rpc_with_depth() {
 }
 
 #[test]
-fn test_cli_peers_depth_rejects_negative_and_preserves_non_negative_values() {
-    for argv in [
-        vec!["id", "peers", "--depth=-1"],
-        vec!["id", "peers", "--depth", "-1"],
-    ] {
-        let err = Cli::try_parse_from(argv).unwrap_err();
-        assert!(
-            err.to_string().contains("depth"),
-            "error should name depth: {err}"
-        );
-    }
+fn test_cli_peers_depth_rejects_negative_inline_value() {
+    let err = Cli::try_parse_from(["id", "peers", "--depth=-1"]).unwrap_err();
+    assert!(
+        err.to_string().contains("depth"),
+        "error should name depth: {err}"
+    );
+}
 
+#[test]
+fn test_cli_peers_depth_rejects_negative_separate_value() {
+    let err = Cli::try_parse_from(["id", "peers", "--depth", "-1"]).unwrap_err();
+    assert!(
+        err.to_string().contains("depth"),
+        "error should name depth: {err}"
+    );
+}
+
+#[test]
+fn test_cli_peers_depth_preserves_non_negative_values() {
     for depth in ["0", "1", "2"] {
         let cli = Cli::try_parse_from(["id", "peers", "--depth", depth]).unwrap();
         match cli.command {
