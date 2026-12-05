@@ -9,6 +9,7 @@ export function isolateShellSession(event) {
       ...event.input.env,
       FLEET_SESSION_ID: event.sessionID,
       OPENCODE_SESSION_ID: event.sessionID,
+      FLEET_SESSION_EPHEMERAL: "1",
     },
   };
 }
