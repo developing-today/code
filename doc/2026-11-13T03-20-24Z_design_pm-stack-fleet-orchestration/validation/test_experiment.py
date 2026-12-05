@@ -272,6 +272,44 @@ class CycleRaceTest(unittest.TestCase):
 
 
 class CompletionModelTest(unittest.TestCase):
+    def test_experiment_detects_missing_completion_hold_guard(self):
+        # Oracle: component #9209 §5.1 forbids finalization under a newer
+        # hold even when every required remote effect is already verified.
+        # Removing just that guard must make the experiment fail, not leave
+        # a green report because a different precondition masks the defect.
+        source = EXPERIMENT.read_text()
+        guard = "            or self.hold\n"
+        self.assertEqual(source.count(guard), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            mutant = Path(directory) / "experiment.py"
+            mutant.write_text(source.replace(guard, "", 1))
+            shutil.copyfile(FIXTURES, mutant.parent / "fixtures.json")
+            result = _run_cli(mutant, "--cases", "25", "--draws", "200")
+        self.assertNotEqual(result.returncode, 0, result.stdout.decode())
+        self.assertIn(b"completion_hold_prevents_finalize", result.stdout)
+
+    def test_verified_completion_hold_survives_restart_without_mutation(self):
+        # Oracle: §5.1/§8 hold veto, with all other finalize conditions met.
+        model = runner.CompletionModel()
+        self.assertTrue(model.prepare(
+            "worker-A", 1, authorized=True, deps_clear=True, operation="held-op"
+        ))
+        self.assertTrue(model.send("worker-A", 1))
+        model.apply_remote("held-op")
+        self.assertTrue(model.readback("held-op"))
+        model.hold = True
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                if restart:
+                    model = runner.CompletionModel.reload(model.serialize())
+                before = model.serialize()
+                self.assertFalse(model.finalize("held-op"))
+                self.assertEqual(model.serialize(), before)
+        model.hold = False
+        self.assertTrue(model.finalize("held-op"))
+        self.assertEqual(model.state, "completed")
+        self.assertEqual(model.remote, {"held-op"})
+
     def test_cursor_crash_recovery_at_every_cut(self):
         model = runner.CompletionModel()
 
