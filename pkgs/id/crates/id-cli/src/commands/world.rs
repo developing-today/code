@@ -2225,8 +2225,13 @@ mod tests {
             "surface": screen_surface.clone()
         }))
         .unwrap();
-        let screen: id_worlds::world_presentation::ScreenSurface =
-            serde_json::from_value(screen_surface).unwrap();
+        // The wire discriminator belongs to WorldSurface, not ScreenSurface.
+        // Oracle: the screen's full ANSI rendering, followed by an empty diff.
+        let id_worlds::world_presentation::WorldSurface::Screen(screen) =
+            serde_json::from_value(screen_surface).unwrap()
+        else {
+            panic!("expected a screen surface");
+        };
         let mut screen_presenter = id_worlds::world_terminal::TierPresenter::new(
             id_worlds::world_terminal::TerminalProfile {
                 cursor_position_report: true,
