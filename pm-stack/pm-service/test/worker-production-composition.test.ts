@@ -59,7 +59,9 @@ function readOnlyD1(counter: { prepares: number }): D1DatabaseLike {
 function seedCentralTenancy(db: Database, jurisdiction = "eu") {
   db.exec("PRAGMA foreign_keys = ON");
   const migrations = join(import.meta.dir, "../../../pkgs/id/hosted-worker/tenancy/migrations");
-  for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(migrations)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(migrations, file), "utf8"));
   }
   db.prepare("INSERT INTO account (account_id, sub, created_at, state, tier) VALUES (?, ?, ?, 'active', 'free')").run(
@@ -67,23 +69,20 @@ function seedCentralTenancy(db: Database, jurisdiction = "eu") {
     "account-subject-1",
     "2026-01-01T00:00:00Z",
   );
-  db.prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, ?, ?, 'active', ?)").run(
-    "binding-1",
-    "account-1",
-    "a".repeat(64),
-    "2026-01-01T00:00:00Z",
-  );
   db.prepare(
-    "INSERT INTO identity_link (link_id, account_id, door, provider_sub, linked_at, linked_by) VALUES (?, ?, 'devtoday', ?, ?, ?)"
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, ?, ?, 'active', ?)",
+  ).run("binding-1", "account-1", "a".repeat(64), "2026-01-01T00:00:00Z");
+  db.prepare(
+    "INSERT INTO identity_link (link_id, account_id, door, provider_sub, linked_at, linked_by) VALUES (?, ?, 'devtoday', ?, ?, ?)",
   ).run("link-1", "account-1", "provider-sub-1", "2026-01-01T00:00:00Z", "binding-1");
   db.prepare(
-    "INSERT INTO role_grant (binding_id, role, scope, granted_at, granted_by) VALUES (?, 'owner', ?, ?, ?)"
+    "INSERT INTO role_grant (binding_id, role, scope, granted_at, granted_by) VALUES (?, 'owner', ?, ?, ?)",
   ).run("binding-1", "binding-1", "2026-01-01T00:00:00Z", "binding-1");
   db.prepare(
     `INSERT INTO tenant_db (
       tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction,
       backend, state, schema_version, created_at, database_id
-    ) VALUES (?, 'user_hosted', NULL, NULL, ?, 'd1', 'active', 3, ?, ?)`
+    ) VALUES (?, 'user_hosted', NULL, NULL, ?, 'd1', 'active', 3, ?, ?)`,
   ).run("binding-1", jurisdiction, "2026-01-01T00:00:00Z", `d1-${jurisdiction}`);
 }
 
@@ -165,15 +164,18 @@ describe("pm-service production OAuth composition and jurisdiction routing", () 
         { ...OAUTH_ENV, TENANCY_DB: d1Oracle(central), PM_AUTH_DB: d1Oracle(auth) },
         {
           now: () => NOW,
-          fetchImpl: async () => Response.json({ keys: [{ kty: "RSA", kid: "test", alg: "RS256", n: "AQ", e: "AQAB" }] }),
+          fetchImpl: async () =>
+            Response.json({ keys: [{ kty: "RSA", kid: "test", alg: "RS256", n: "AQ", e: "AQAB" }] }),
         },
       );
       expect(composition).not.toBeNull();
       if (!composition) throw new Error("OAuth composition did not build");
-      const response = await handlePmServiceFetch(
-        new Request("https://pm.example.test/login"),
-        { ...OAUTH_ENV, TENANCY_DB: d1Oracle(central), PM_AUTH_DB: d1Oracle(auth), BROWSER_OAUTH: composition },
-      );
+      const response = await handlePmServiceFetch(new Request("https://pm.example.test/login"), {
+        ...OAUTH_ENV,
+        TENANCY_DB: d1Oracle(central),
+        PM_AUTH_DB: d1Oracle(auth),
+        BROWSER_OAUTH: composition,
+      });
       expect(response.status).toBe(302);
       expect(response.headers.get("location")).toContain("https://identity.example.test/authorize?");
       expect(response.headers.get("location")).toContain("code_challenge_method=S256");
@@ -188,10 +190,9 @@ describe("pm-service production OAuth composition and jurisdiction routing", () 
 
   test("missing production OAuth bindings fail closed before any tenant store read", async () => {
     const counter = { prepares: 0 };
-    const response = await handlePmServiceFetch(
-      new Request("https://pm.example.test/api/projects.json"),
-      { PM_TENANT_US_D1: readOnlyD1(counter) },
-    );
+    const response = await handlePmServiceFetch(new Request("https://pm.example.test/api/projects.json"), {
+      PM_TENANT_US_D1: readOnlyD1(counter),
+    });
     expect(response.status).toBe(503);
     expect(counter.prepares).toBe(0);
   });
@@ -227,7 +228,8 @@ describe("pm-service production OAuth composition and jurisdiction routing", () 
         env,
         {
           now: () => NOW,
-          fetchImpl: async () => Response.json({ keys: [{ kty: "RSA", kid: "test", alg: "RS256", n: "AQ", e: "AQAB" }] }),
+          fetchImpl: async () =>
+            Response.json({ keys: [{ kty: "RSA", kid: "test", alg: "RS256", n: "AQ", e: "AQAB" }] }),
         },
       );
       expect(response.status).toBe(200);
