@@ -347,9 +347,17 @@ def compare_results(go_result, rust_result):
 
 
 def contract_check(go_endpoint, rust_endpoint):
+    cases = 0
+    for transport in ("stdio", "http", "mixed"):
+        go_endpoint.schedule = rust_endpoint.schedule = transport
+        cases += contract_transport_check(go_endpoint, rust_endpoint)
+    go_endpoint.schedule = rust_endpoint.schedule = "mixed"
+    return cases
+
+
+def contract_transport_check(go_endpoint, rust_endpoint):
+    # Reference oracle: all success/error classes on EACH client transport.
     corpus_size = 20
-    go_endpoint = go_endpoint if isinstance(go_endpoint, Endpoint) else Endpoint(go_endpoint, None, "http")
-    rust_endpoint = rust_endpoint if isinstance(rust_endpoint, Endpoint) else Endpoint(rust_endpoint, None, "http")
     go_conn, go_session, go_initialize = initialize(go_endpoint, "full")
     rust_conn, rust_session, rust_initialize = initialize(rust_endpoint, "full")
     try:
@@ -365,8 +373,12 @@ def contract_check(go_endpoint, rust_endpoint):
                 right = response_digest(rust_result)
                 raise RuntimeError(f"response mismatch in {kind}: Go {left}, Rust {right}")
     finally:
-        go_conn.close()
-        rust_conn.close()
+        # Never close the shared stdio pipe: only HTTP clients own their connection.
+        for conn in (go_conn, rust_conn):
+            if hasattr(conn, "http"):
+                conn.http.close()
+            elif isinstance(conn, http.client.HTTPConnection):
+                conn.close()
     return corpus_size
 
 
@@ -458,7 +470,9 @@ def benchmark_point(endpoint, process, clients, warmup, requests):
     per_warmup = warmup // clients
     per_request = requests // clients
     before_rss, before_cpu = proc_stats(process)
-    measured_barrier = threading.Barrier(clients)
+    # Barrier action samples CPU only after ALL warmup requests finish.
+    measured_start = []
+    measured_barrier = threading.Barrier(clients, action=lambda: measured_start.append(proc_stats(process)[1]))
     with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as executor:
         futures = [
             executor.submit(client_run, end, ("limited" if i % 5 == 4 else "full"), i * (per_warmup + per_request), per_request, per_warmup, measured_barrier)
@@ -467,6 +481,8 @@ def benchmark_point(endpoint, process, clients, warmup, requests):
         results = [future.result() for future in futures]
     elapsed = measured_window(results)
     rss, cpu = proc_stats(process)
+    cpu_start = measured_start[0] if measured_start else before_cpu
+    cpu_seconds = max(0, cpu - cpu_start)
     latencies = {}
     hashes = []
     errors = 0
@@ -482,7 +498,7 @@ def benchmark_point(endpoint, process, clients, warmup, requests):
         "measured_requests": per_request * clients,
         "wall_seconds": round(elapsed, 6),
         "throughput_rps": round(requests / elapsed, 3),
-        "cpu_seconds": round(max(0, cpu - before_cpu), 6),
+        "cpu_seconds": round(cpu_seconds, 6),
         "peak_rss_bytes": max(before_rss, rss),
         "errors": errors,
         "tool_call_p99_ms": round(pooled_tool_p99, 6) if pooled_tool_p99 is not None else None,
@@ -687,7 +703,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--stdio-stub"]:
+    if len(sys.argv) == 2 and sys.argv[1] == "--stdio-stub":
         for line in sys.stdin:
             frame = json.loads(line)
             if "id" in frame:
