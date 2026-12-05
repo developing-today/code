@@ -102,10 +102,10 @@ impl WorldPartitionKey {
     /// jurisdiction and the catalog's world identity; a request hint is not
     /// an authority source.
     pub fn storage_dir(&self, root: &Path) -> PathBuf {
-        // Compatibility baseline: the old host layout stores worlds directly
-        // below the root. The partition-aware layout is introduced by the
-        // follow-on implementation after the failing path oracle is recorded.
-        root.join(self.name())
+        root.join("partitions")
+            .join(self.jurisdiction())
+            .join("worlds")
+            .join(self.name())
     }
 }
 
