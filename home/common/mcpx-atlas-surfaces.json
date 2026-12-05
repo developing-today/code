@@ -1,4 +1,5 @@
 {
+  "enabled": false,
   "opencode": {
     "port": 34006,
     "endpoint": "http://127.0.0.1:34006",
@@ -10,5 +11,17 @@
     "endpoint": "http://127.0.0.1:34007",
     "token_env": "ATLAS_SEARCH_OPENCHAMBER_TOKEN",
     "secret_name": "atlas.mcp.openchamber-token"
+  },
+  "openclaw": {
+    "port": 34008,
+    "endpoint": "http://127.0.0.1:34008",
+    "token_env": "ATLAS_SEARCH_OPENCLAW_TOKEN",
+    "secret_name": "atlas.mcp.openclaw-token"
+  },
+  "muse": {
+    "port": 34009,
+    "endpoint": "http://127.0.0.1:34009",
+    "token_env": "ATLAS_SEARCH_MUSE_TOKEN",
+    "secret_name": "atlas.mcp.muse-token"
   }
 }

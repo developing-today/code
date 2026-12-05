@@ -1,6 +1,7 @@
 """Class-A restore verification writes watchdog receipts only after manifest matches."""
 
 import importlib.util
+import itertools
 import json
 import sqlite3
 import subprocess
@@ -14,6 +15,16 @@ SCRIPT = (
 SPEC = importlib.util.spec_from_file_location("turso_mesh_restore_verify", SCRIPT)
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
+
+
+def matching_snapshots(argv, snapshots):
+    """Oracle: Restic ORs repeated filters; tags within one filter are ANDed."""
+    groups = [set(argv[i + 1].split(",")) for i, arg in enumerate(argv) if arg == "--tag"]
+    return [
+        snapshot
+        for snapshot in snapshots
+        if not groups or any(group <= set(snapshot["tags"]) for group in groups)
+    ]
 
 
 class FakeRestic:
@@ -46,9 +57,15 @@ class FakeRestic:
     def __call__(self, argv, **kwargs):
         self.commands.append(argv)
         if "snapshots" in argv:
-            db = next(arg.removeprefix("db=") for arg in argv if arg.startswith("db="))
+            snapshots = [
+                {
+                    "id": snapshot,
+                    "tags": ["class-a", "mesh=turso-mesh", f"db={db}"],
+                }
+                for snapshot, db in self.snapshot_db.items()
+            ]
             return subprocess.CompletedProcess(
-                argv, 0, json.dumps([{"id": f"snapshot-{db}"}]), ""
+                argv, 0, json.dumps(matching_snapshots(argv, snapshots)), ""
             )
         if "restore" in argv:
             snapshot = argv[argv.index("restore") + 1]
@@ -84,6 +101,29 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             runner=fake,
             now="2026-12-05T01:00:00Z",
         )
+
+    def test_snapshot_selection_requires_every_identity_tag(self):
+        # Exhaustive subset model: no proper subset of a DB's identity tags
+        # may qualify, even when it contains unrelated tags from another DB.
+        for db in VERIFY.CLASS_A_DATABASES:
+            required = ("class-a", "mesh=turso-mesh", f"db={db}")
+            snapshots = [
+                {"id": f"partial-{size}-{index}", "tags": [*subset, "db=unrelated"]}
+                for size in range(len(required))
+                for index, subset in enumerate(itertools.combinations(required, size))
+            ]
+            snapshots.append({"id": "expected", "tags": [*required, "extra=allowed"]})
+
+            def runner(argv, **kwargs):
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps(matching_snapshots(argv, snapshots)), ""
+                )
+
+            with self.subTest(database=db):
+                self.assertEqual(
+                    VERIFY._latest_snapshot(db, "fixture-repo", "restic", {}, runner),
+                    "expected",
+                )
 
     def test_all_class_a_manifests_match_before_success_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
