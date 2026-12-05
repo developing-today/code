@@ -2,7 +2,7 @@
   "schema": "design-implementation-slices/v1",
   "program_issue": "developing-today/code#9399",
   "design": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D4-trials-coverage.md",
-  "status": "issue-ready; implementation-active; child work remains under the #9399 epic guard",
+  "status": "D4 implementation children complete; broader D1-D6 work remains under the #9399 epic guard",
   "version_gates": {
     "V2": "pre-registered fixed-arm trial records and a human-readable technical report; no config promotion",
     "V3": "measured low/high recommendations only after at least 14 days of D3 events and D6 outcome labels",
@@ -153,7 +153,7 @@
     "invalid_slice_references": 0
   },
   "implementation_graph": {
-    "checked_at": "2026-12-04T19:52:33Z",
+    "checked_at": "2026-12-05T02:16:15Z",
     "parent_issue": 9399,
     "parent_state": "open",
     "parent_guard": "Keep #9399 open until the broader D1-D6 program is complete.",
@@ -161,48 +161,85 @@
       {
         "slice_id": "D4-S1",
         "issue_number": 19789,
-        "issue_state": "open",
+        "issue_state": "closed",
         "queue_task_id": 27493,
-        "task_status": "claimed",
+        "task_status": "done",
         "worker_id": "agent-next-20-local",
-        "blocked_by": []
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-04T20:50:54Z",
+          "merged_prs": [{"number": 19815, "merged_at": "2026-12-04T20:50:52Z", "merge_commit": "3c5f45a328346d2a7a4f465643ff62d621883b1d"}],
+          "evidence_url": "https://github.com/developing-today/code/issues/19789#issuecomment-7424887042",
+          "note": "Issue closeout reports six focused assignment tests and the focused typecheck passed; the workspace typecheck also found two existing errors in unrelated test files."
+        }
       },
       {
         "slice_id": "D4-S2",
         "issue_number": 19791,
-        "issue_state": "open",
+        "issue_state": "closed",
         "queue_task_id": 27495,
-        "task_status": "blocked",
-        "worker_id": null,
-        "blocked_by": ["D4-S1 / #19789 / task 27493"]
+        "task_status": "done",
+        "worker_id": "agent-next-22-local",
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-04T21:21:31Z",
+          "merged_prs": [{"number": 19839, "merged_at": "2026-12-04T21:20:08Z"}],
+          "closed_unmerged_attempts": [{"number": 19838, "state": "closed", "merged_at": null}],
+          "evidence_url": "https://github.com/developing-today/code/pull/19839#issuecomment-7424538474",
+          "note": "PR #19839 records 9 passing attempt-facts tests on its exact head via Fleet run 47426414192. Live issue/PR readback identifies #19839 as the merged implementation; #19838 is a closed unmerged attempt and the queue task's old progress still references it."
+        }
       },
       {
         "slice_id": "D4-S3",
         "issue_number": 19792,
-        "issue_state": "open",
+        "issue_state": "closed",
         "queue_task_id": 27496,
-        "task_status": "blocked",
-        "worker_id": null,
-        "blocked_by": ["D4-S2 / #19791 / task 27495"],
-        "quality_gate": "Technical-only until D6 outcome labels are available; no quality equivalence or replacement claim."
+        "task_status": "done",
+        "worker_id": "agent-next-23-local",
+        "blocked_by": [],
+        "quality_gate": "Technical-only until D6 outcome labels are available; no quality equivalence or replacement claim.",
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-04T23:47:06Z",
+          "merged_prs": [{"number": 19858, "merged_at": "2026-12-04T23:36:30Z"}],
+          "evidence_url": "https://github.com/developing-today/code/issues/19792#issuecomment-7427470315",
+          "note": "Issue closeout reports 13/0 trial-analysis tests locally. Fleet handle fp_b070b4e24d956c2cd67290d73010090c remains queued without a run ID; no Fleet pass is claimed. The D6 technical-only quality gate remains."
+        }
       },
       {
         "slice_id": "D4-S4",
         "issue_number": 19790,
-        "issue_state": "open",
+        "issue_state": "closed",
         "queue_task_id": 27494,
-        "task_status": "claimed",
-        "worker_id": "agent-next-23-local",
-        "blocked_by": []
+        "task_status": "done",
+        "worker_id": "agent-next-25-local",
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-05T00:02:39Z",
+          "merged_prs": [{"number": 19807, "merged_at": "2026-12-05T00:02:37Z", "merge_commit": "9f0f556de8ccfe6b1471e51f28c38005bcdbd4cc"}],
+          "evidence_url": "https://github.com/developing-today/code/issues/19790#issuecomment-7427798419",
+          "note": "The issue closeout reports the test moved from 3/5 to 5/5 and was reverified from pushed branch bytes before merge. Fleet handle fp_8749502232cb2d328b1c3bcb4dc28390 remains queued without a run ID; no Fleet pass is claimed."
+        }
       },
       {
         "slice_id": "D4-S5",
         "issue_number": 19793,
-        "issue_state": "open",
+        "issue_state": "closed",
         "queue_task_id": 27497,
-        "task_status": "blocked",
-        "worker_id": null,
-        "blocked_by": ["D4-S3 / #19792 / task 27496", "D4-S4 / #19790 / task 27494"]
+        "task_status": "done",
+        "worker_id": "agent-next-20-local",
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-05T00:01:39Z",
+          "merged_prs": [{"number": 19939, "merged_at": "2026-12-05T00:01:37Z"}],
+          "evidence_url": "https://github.com/developing-today/code/pull/19939",
+          "follow_up_issues": [{"issue_number": 19940, "state": "closed", "closed_at": "2026-12-05T00:06:08Z", "closing_pr": {"number": 19941, "state": "merged", "merged_at": "2026-12-05T00:06:06Z"}, "evidence_url": "https://github.com/developing-today/code/issues/19940#issuecomment-7427870878"}],
+          "note": "PR #19939 reports 13 passing report tests. Follow-on issue #19940 (not a PR) closed via PR #19941, whose issue record reports 16 passing coverage-report tests. A prior wake note mislabeled #19940 as a PR; live readback confirms #19939 closes D4-S5 and #19941 closes follow-on issue #19940."
+        }
       }
     ]
   }

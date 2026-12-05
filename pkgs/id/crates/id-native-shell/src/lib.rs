@@ -52,8 +52,8 @@ pub use providers::{
     LocalAuditEntry, LocalBounds, NotifyExecutor, ProviderAdapter, notify_needs_resync,
 };
 pub use session::{
-    ServerUpdate, SessionState, SessionView, join_frame, run_session, run_session_with_providers,
-    semantic_diff_text,
+    ServerUpdate, SessionState, SessionView, join_frame, join_frame_with_module_identity,
+    run_session, run_session_with_module_identity, run_session_with_providers, semantic_diff_text,
 };
 
 use id::world_presentation::WorldSurface;
