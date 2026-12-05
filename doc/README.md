@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T02-59-36Z_verification_backup-mesh-frontier-after-19921/` — #19985 slice of #9093: frontier re-verification after slice #19921 — frontier unmoved ~3h on; #14251 (class-A first restore verification, queue task 23915) still `status/blocked`/`queue/parked`, untouched since 2026-12-04T05:14:57Z, its own latest note stale on #14250 (closed 2026-12-04T17:14:47Z); newest open-leg activity #13456 at 2026-12-04T22:52:10Z (parked on queued Fleet handle `fp_4a04c49db07d47a1ce8e5a70c9fdeb09`). Author: Archer lane 2037-I.
+
 - `2026-12-05T00-46-44Z_verification_hosted-editions-frontier-9078-after-12831-audit/` — #19959 slice of #9078: Native roster re-read live: 12 sub-issues; open are exactly #9079 (PM service Workers edition, upd 2026-12-03T06:42:19Z, status/in-review) and #9086 (SSO relying-party, upd 2026-12-04T17:13:20Z). All other components and all prior slices (#19340, #19431, #1982
 
 - `2026-12-05T00-41-55Z_verification_sso-frontier-9086-after-h-roster-linkage-2/` — #19956 slice of #9086: Native roster re-read live: exactly the seven H children plus the closed slice #19717 — H1 #14259 CLOSED, H2 #14260 CLOSED, H5 #14263 CLOSED, H7 #14265 CLOSED; open: H3 #14261 (status/blocked, upd 2026-12-03T22:40:59Z), H4 #14262 (status/blocked, upd 2026-12-0
