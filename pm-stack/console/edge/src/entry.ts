@@ -9,6 +9,7 @@
 // be done late is handed back to the state to hold.
 import { SECURITY, sameEntity } from "../../src/http.ts";
 import { ACT_MS } from "./timings.ts";
+import { targetPagesDocument } from "./route-manifest.ts";
 
 export { ACT_MS } from "./timings.ts";
 
@@ -116,6 +117,17 @@ export async function route(request: Request, io: Io): Promise<Response> {
     const ageSeconds = deployedAt === null ? null : Math.floor((nowMs - deployedAtMs) / 1_000);
     return new Response(JSON.stringify({ ...body, version: io.version, deployedAt, ageSeconds, host: io.publicHost }), {
       headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY },
+    });
+  }
+
+  if (url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
+    return new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY,
+      },
     });
   }
 
