@@ -213,6 +213,7 @@ pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
         // phase 3); only a supplied one is an admin credential.
         ClientFrame::InstallBegin { admin_token, .. } => admin_token.as_deref(),
         ClientFrame::EventHistoryAdmin { admin_token } => Some(admin_token),
+        ClientFrame::DiscoverUpdates { admin_token, .. } => admin_token.as_deref(),
         ClientFrame::SetExecutionProfile { admin_token, .. } => Some(admin_token),
         ClientFrame::SetPresentationPolicy { admin_token, .. } => Some(admin_token),
         _ => None,
@@ -400,12 +401,15 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         _ => {}
     }
-    if let ClientFrame::EventHistoryAdmin { admin_token } = &frame
-        && (admin_token.len() > MAX_ADMIN_TOKEN_BYTES || !hub.admin_ok(admin_token))
+    if matches!(
+        &frame,
+        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
+    ) && !frame_admin_token(&frame)
+        .is_some_and(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES && hub.admin_ok(token))
     {
         audit_admin_frame(
             world.as_deref().unwrap_or("hub"),
-            "EventHistoryAdmin",
+            admin_frame_name(&frame),
             "refused",
             serde_json::json!({}),
         );
@@ -413,7 +417,10 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         return;
     }
     let admin = frame_admin_token(&frame).filter(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES);
-    let create_token = if matches!(&frame, ClientFrame::EventHistoryAdmin { .. }) {
+    let create_token = if matches!(
+        &frame,
+        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
+    ) {
         None
     } else {
         admin
@@ -2330,7 +2337,8 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::Compile { .. }
         | ClientFrame::DownloadModule { .. }
         | ClientFrame::DownloadModuleAdmin { .. }
-        | ClientFrame::EventHistoryAdmin { .. } => {
+        | ClientFrame::EventHistoryAdmin { .. }
+        | ClientFrame::DiscoverUpdates { .. } => {
             if frame_admin_token(&frame).is_some() {
                 audit_admin_frame(
                     world_name,

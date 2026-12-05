@@ -55,11 +55,9 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
             // Record the wake (or the create) before opening, and take it
             // back if the open fails, so the host file never shows a
             // world live that is not.
-            let admission = if create {
-                self.host.admit_create(name)?
-            } else {
-                self.host.admit_wake(name)?
-            };
+            let admission = self
+                .host
+                .admit_open(name, create, self.storage.partition())?;
             let opened = self.storage.open(name, create).await;
             if !matches!(opened, Ok(Some(_)))
                 && let Err(undo) = self.host.undo_wake(name, admission)
