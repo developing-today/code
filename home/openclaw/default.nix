@@ -170,7 +170,7 @@ in
         "mcpx.service"
         "opencode.service"
       ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
-      Wants = [ "mcpx.service" ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
+      Wants = [ "mcpx.service" ];
       # #18289: the embedding server is a hard dependency, not a
       # want: memory-lancedb points at its fixed loopback endpoint,
       # so a gateway running without it has silently lost vector
@@ -183,7 +183,7 @@ in
       # (#18289): dropping the Requires or the gate fails CI.
       Requires = [
         "openclaw-embedding.service"
-      ];
+      ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
       # The 2026-11-04 death: a restart raced the OpenCode server's
       # service record, ExecStartPre failed five times inside the
       # default 10s start-limit window, and systemd parked the unit as
