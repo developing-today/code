@@ -36,9 +36,9 @@ use anyhow::Result;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::world_caps::{CapsReport, DeviceManifest};
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_function_tick::FunctionTickDriver;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
 impl WorldHandle {
@@ -301,9 +301,9 @@ impl WorldHandle {
             core,
             program,
             journal,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             function_tick_driver: None,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             intent_resolver: None,
             metrics: metrics.clone(),
             audit: audit.clone(),
@@ -959,7 +959,7 @@ impl WorldHandle {
     /// # Errors
     ///
     /// Fails if the actor is closed or the world is not writable.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_function_tick_runtime(
         &self,
         driver: FunctionTickDriver,

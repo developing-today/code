@@ -46,6 +46,9 @@
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::error::{Error, Result};
+use crate::shards::Tier;
+
 /// The schema version this reader projects.
 pub const CURRENT_SCHEMA_VERSION: u64 = 1;
 /// Initial profile input budget: 1 MiB.
@@ -55,10 +58,138 @@ pub const MAX_DEPTH: usize = 32;
 /// The most restrictive V1 sensitivity ladder value: the fail-closed
 /// resolution for missing, ill-typed or unknown sensitivity.
 pub const MOST_RESTRICTIVE_SENSITIVITY: &str = "secret-bearing";
+const ITEM_KIND_VALUES: [&str; 3] = ["prose", "code", "config"];
+
+/// Typed inputs shared by every producer of an Atlas staged item
+/// envelope. Producer-specific legacy values are kept in `extras`;
+/// only fields registered by the item profile are written to
+/// `fields`.
+#[derive(Debug, Clone, Copy)]
+pub struct ItemMetadataV1Input<'a> {
+    /// Stable identity inputs; the writer combines these with a
+    /// versioned domain separator before hashing.
+    pub unit_id: &'a str,
+    pub source: &'a str,
+    /// The exact text stored in the staged item row.
+    pub text: &'a str,
+    /// Closed V1 item kind (`prose`, `code`, or `config`).
+    pub kind: &'a str,
+    /// Closed V1 sensitivity rung.
+    pub sensitivity: &'a str,
+    /// Descriptive chunker name. V1 deliberately leaves this string
+    /// open so chunking implementations can evolve additively.
+    pub chunking_strategy: &'a str,
+    pub chunk_count: usize,
+    pub producer: &'a str,
+    pub staged_at: &'a str,
+}
+
+/// Map the legacy physical staging tier onto the canonical V1
+/// disclosure ladder. Staging continues to store the legacy tier
+/// spelling in its dedicated column.
+pub fn canonical_sensitivity_for_tier(tier: Tier) -> &'static str {
+    match tier {
+        Tier::Public => "shareable",
+        Tier::Internal => "personal",
+        Tier::Secret => "secret-bearing",
+    }
+}
+
+/// Write one registered V1 item envelope while preserving the
+/// producer's prior metadata bag unchanged in `extras`.
+pub fn write_item_metadata_v1(
+    input: ItemMetadataV1Input<'_>,
+    legacy_metadata: &Value,
+) -> Result<String> {
+    if input.unit_id.is_empty() || input.source.is_empty() {
+        return Err(Error::fatal(
+            "metadata writer: item identity and source must be non-empty",
+        ));
+    }
+    if !ITEM_KIND_VALUES.contains(&input.kind) {
+        return Err(Error::fatal(format!(
+            "metadata writer: unknown V1 item kind {:?}",
+            input.kind
+        )));
+    }
+    if !SENSITIVITY_VALUES.contains(&input.sensitivity) {
+        return Err(Error::fatal(format!(
+            "metadata writer: unknown V1 sensitivity {:?}",
+            input.sensitivity
+        )));
+    }
+    let Value::Object(extras) = legacy_metadata else {
+        return Err(Error::fatal(
+            "metadata writer: producer legacy metadata must be an object",
+        ));
+    };
+
+    let stable_identity = format!("atlas-item-id/v1\n{}\n{}", input.unit_id, input.source);
+    let mut chunking = Map::new();
+    chunking.insert(
+        "strategy".to_string(),
+        Value::String(input.chunking_strategy.to_string()),
+    );
+    chunking.insert(
+        "chunk_count".to_string(),
+        Value::from(input.chunk_count as u64),
+    );
+    let mut provenance = Map::new();
+    provenance.insert(
+        "producer".to_string(),
+        Value::String(input.producer.to_string()),
+    );
+    provenance.insert(
+        "staged_at".to_string(),
+        Value::String(input.staged_at.to_string()),
+    );
+    let mut fields = Map::new();
+    fields.insert(
+        "identity".to_string(),
+        Value::String(exact_byte_id(stable_identity.as_bytes())),
+    );
+    fields.insert(
+        "content_hash".to_string(),
+        Value::String(exact_byte_id(input.text.as_bytes())),
+    );
+    fields.insert(
+        "source".to_string(),
+        Value::String(input.source.to_string()),
+    );
+    fields.insert("kind".to_string(), Value::String(input.kind.to_string()));
+    fields.insert(
+        "sensitivity".to_string(),
+        Value::String(input.sensitivity.to_string()),
+    );
+    fields.insert("chunking".to_string(), Value::Object(chunking));
+    fields.insert("provenance".to_string(), Value::Object(provenance));
+
+    Ok(serde_json::json!({
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "fields": fields,
+        "extras": extras,
+    })
+    .to_string())
+}
+
+/// Return the preserved producer bag for a clean V1 envelope or a
+/// legacy unversioned row. Malformed, unsupported, or lossy metadata
+/// is never treated as an unchanged source record.
+pub fn compatibility_extras(exact_bytes: &[u8]) -> Option<Map<String, Value>> {
+    let projection = project_metadata(exact_bytes);
+    match projection.status {
+        Compatibility::LegacyUnversioned => Some(projection.extras),
+        Compatibility::Current if projection.reports.is_empty() => Some(projection.extras),
+        Compatibility::Current
+        | Compatibility::UnsupportedVersion
+        | Compatibility::MalformedVersion
+        | Compatibility::BudgetExceeded
+        | Compatibility::MalformedDocument => None,
+    }
+}
 
 const KIND_VALUES: [&str; 3] = ["prose", "code", "config"];
-const SENSITIVITY_VALUES: [&str; 4] =
-    ["shareable", "personal", "local-only", "secret-bearing"];
+const SENSITIVITY_VALUES: [&str; 4] = ["shareable", "personal", "local-only", "secret-bearing"];
 const AREA_REGISTERED: [&str; 1] = ["atlas"];
 const GROUP_REGISTERED: [&str; 1] = ["ingest"];
 
@@ -249,10 +380,7 @@ fn relocate(
                 "value": value,
                 "reason": reason.as_str(),
             });
-            let has_array = matches!(
-                extras.get("$relocated"),
-                Some(Value::Array(_))
-            );
+            let has_array = matches!(extras.get("$relocated"), Some(Value::Array(_)));
             if !has_array {
                 // No reserved array yet. A non-array already sitting
                 // at the reserved key is preserved as its first
@@ -265,13 +393,9 @@ fn relocate(
                         "reason": ReportReason::UnknownField.as_str(),
                     }));
                 }
-                extras.insert(
-                    "$relocated".to_string(),
-                    Value::Array(items),
-                );
+                extras.insert("$relocated".to_string(), Value::Array(items));
             }
-            if let Some(Value::Array(items)) = extras.get_mut("$relocated")
-            {
+            if let Some(Value::Array(items)) = extras.get_mut("$relocated") {
                 items.push(entry);
             }
         }
@@ -381,9 +505,7 @@ fn project_field(
             let ok = value.as_object().is_some_and(|obj| {
                 obj.get("index")
                     .is_some_and(|v| as_nonnegative_int(v).is_some())
-                    && obj
-                        .get("of")
-                        .is_some_and(|v| as_positive_int(v).is_some())
+                    && obj.get("of").is_some_and(|v| as_positive_int(v).is_some())
             });
             if ok {
                 Some(value)
@@ -421,9 +543,9 @@ fn project_field(
         }
         "classifications" => {
             let ok = value.as_array().is_some_and(|items| {
-                items.iter().all(|item| {
-                    string_object_ok(item, &["scheme", "label"])
-                })
+                items
+                    .iter()
+                    .all(|item| string_object_ok(item, &["scheme", "label"]))
             });
             if ok {
                 Some(value)
@@ -510,18 +632,17 @@ fn project_field(
 pub fn project_metadata(exact_bytes: &[u8]) -> MetadataProjection {
     let artifact_id = exact_byte_id(exact_bytes);
     let mut reports = Vec::new();
-    let bare = |status: Compatibility,
-                schema_version: Option<u64>,
-                reports: Vec<ProjectionReport>| {
-        MetadataProjection {
-            artifact_id: artifact_id.clone(),
-            status,
-            schema_version,
-            fields: None,
-            extras: Map::new(),
-            reports,
-        }
-    };
+    let bare =
+        |status: Compatibility, schema_version: Option<u64>, reports: Vec<ProjectionReport>| {
+            MetadataProjection {
+                artifact_id: artifact_id.clone(),
+                status,
+                schema_version,
+                fields: None,
+                extras: Map::new(),
+                reports,
+            }
+        };
 
     if exact_bytes.len() > MAX_INPUT_BYTES {
         reports.push(ProjectionReport {
@@ -571,12 +692,7 @@ pub fn project_metadata(exact_bytes: &[u8]) -> MetadataProjection {
     let Some(version) = version_value
         .as_u64()
         .filter(|&v| v >= 1)
-        .or_else(|| {
-            version_value
-                .as_i64()
-                .filter(|&v| v >= 1)
-                .map(|v| v as u64)
-        })
+        .or_else(|| version_value.as_i64().filter(|&v| v >= 1).map(|v| v as u64))
     else {
         reports.push(ProjectionReport {
             path: "schema_version".to_string(),
@@ -660,9 +776,7 @@ pub fn project_metadata(exact_bytes: &[u8]) -> MetadataProjection {
             sensitivity = Some(value.clone());
             continue;
         }
-        if let Some(projected) =
-            project_field(name, value.clone(), &mut extras, &mut reports)
-        {
+        if let Some(projected) = project_field(name, value.clone(), &mut extras, &mut reports) {
             typed.insert(name.clone(), projected);
         }
     }
@@ -738,8 +852,7 @@ mod tests {
         let mut hex = String::with_capacity(64);
         for byte in digest {
             use std::fmt::Write as _;
-            write!(&mut hex, "{byte:02x}")
-                .expect("writing to String cannot fail");
+            write!(&mut hex, "{byte:02x}").expect("writing to String cannot fail");
         }
         format!("sha256:{hex}")
     }
@@ -802,12 +915,7 @@ mod tests {
                 assert_eq!(projection.status, Compatibility::LegacyUnversioned);
                 assert!(projection.fields.is_none());
             } else {
-                assert_eq!(
-                    projection.status,
-                    Compatibility::Current,
-                    "{}",
-                    case["id"]
-                );
+                assert_eq!(projection.status, Compatibility::Current, "{}", case["id"]);
             }
         }
     }
@@ -825,7 +933,10 @@ mod tests {
         let meta = case["stage_row"]["meta"].as_str().unwrap();
         let projection = project_metadata(meta.as_bytes());
         let fields = projection.fields.unwrap();
-        assert_eq!(fields["sensitivity"], Value::String("secret-bearing".into()));
+        assert_eq!(
+            fields["sensitivity"],
+            Value::String("secret-bearing".into())
+        );
         assert_eq!(
             projection.extras["sensitivity"],
             Value::String("internal".into())
@@ -860,10 +971,7 @@ mod tests {
         assert_eq!(projection.status, Compatibility::LegacyUnversioned);
         assert_eq!(projection.schema_version, None);
         assert!(projection.fields.is_none());
-        assert_eq!(
-            projection.extras["kind"],
-            Value::String("prose".into())
-        );
+        assert_eq!(projection.extras["kind"], Value::String("prose".into()));
     }
 
     #[test]
@@ -871,12 +979,17 @@ mod tests {
         let projection =
             project_metadata(br#"{"schema_version":1,"fields":{"kind":"prose"},"extras":{}}"#);
         let fields = projection.fields.unwrap();
-        assert_eq!(fields["sensitivity"], Value::String("secret-bearing".into()));
+        assert_eq!(
+            fields["sensitivity"],
+            Value::String("secret-bearing".into())
+        );
         assert!(!projection.extras.contains_key("sensitivity"));
-        assert!(projection
-            .reports
-            .iter()
-            .any(|r| r.reason == ReportReason::MissingSensitivity));
+        assert!(
+            projection
+                .reports
+                .iter()
+                .any(|r| r.reason == ReportReason::MissingSensitivity)
+        );
     }
 
     #[test]
@@ -893,19 +1006,13 @@ mod tests {
         assert_eq!(relocated.len(), 1);
         assert_eq!(relocated[0]["value"], Value::String("hologram".into()));
         assert_eq!(relocated[0]["path"], Value::String("fields.kind".into()));
-        assert_eq!(
-            relocated[0]["reason"],
-            Value::String("unknown-enum".into())
-        );
+        assert_eq!(relocated[0]["reason"], Value::String("unknown-enum".into()));
     }
 
     #[test]
     fn oversized_and_deep_inputs_are_budget_rejected() {
         let big = vec![b' '; MAX_INPUT_BYTES + 1];
-        assert_eq!(
-            project_metadata(&big).status,
-            Compatibility::BudgetExceeded
-        );
+        assert_eq!(project_metadata(&big).status, Compatibility::BudgetExceeded);
         let mut deep = String::new();
         for _ in 0..(MAX_DEPTH + 4) {
             deep.push('[');
@@ -989,7 +1096,7 @@ mod tests {
         ) {
             let before = bytes.clone();
             let projection = project_metadata(&bytes);
-            prop_assert_eq!(bytes, before);
+            prop_assert_eq!(bytes.as_slice(), before.as_slice());
             prop_assert_eq!(projection.artifact_id, reference_id(&bytes));
         }
 

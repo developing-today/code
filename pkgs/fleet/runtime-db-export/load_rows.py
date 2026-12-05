@@ -145,12 +145,8 @@ def main(argv=None):
         # archive works inside one D1 batch as well as a Turso pipeline.
         incoming_cols = conflict + ["payload_hash"]
         incoming_ph = ", ".join("?" for _ in incoming_cols)
-        incoming_values_sql = ", ".join(
-            f"({incoming_ph})" for _ in prepared
-        )
-        incoming_values_args = [
-            vals.get(c) for vals in prepared for c in incoming_cols
-        ]
+        incoming_values_sql = ", ".join(f"({incoming_ph})" for _ in prepared)
+        incoming_values_args = [vals.get(c) for vals in prepared for c in incoming_cols]
         on = " AND ".join(f"m.{k} = i.{k}" for k in conflict)
         stmts.append(
             (

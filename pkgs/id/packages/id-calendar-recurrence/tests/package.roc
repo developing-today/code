@@ -1,1 +1,1 @@
-package [Consumer] { cal: "../package.roc" }
+package [Consumer, AcceptConsumer] { cal: "../package.roc" }

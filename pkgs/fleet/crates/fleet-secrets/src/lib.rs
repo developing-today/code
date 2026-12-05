@@ -2206,6 +2206,7 @@ impl BwsStore {
     }
 }
 
+pub mod capabilities;
 pub mod model;
 mod op;
 pub mod provider;

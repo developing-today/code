@@ -10,17 +10,17 @@ taken over and completed by lane 0922-J under the 0822-O wake.
 #9078 has 11 native sub-issues. Components A–H + self-hosted tier are
 #9079–#9087:
 
-| Component | Issue | State |
-|-----------|-------|-------|
-| A — PM service, Workers edition | #9079 | OPEN |
-| B — ID service, Workers edition | #9080 | CLOSED |
+| Component                                     | Issue | State  |
+| --------------------------------------------- | ----- | ------ |
+| A — PM service, Workers edition               | #9079 | OPEN   |
+| B — ID service, Workers edition               | #9080 | CLOSED |
 | C — Fleet tool, Workers/TypeScript equivalent | #9081 | CLOSED |
-| D — ID store abstraction | #9082 | CLOSED |
-| E — Tenancy architecture | #9083 | CLOSED |
-| F — Content-addressed media/data plane | #9084 | CLOSED |
-| G — Fleet second version in TypeScript | #9085 | CLOSED |
-| H — SSO relying-party integration | #9086 | OPEN |
-| Self-hosted tier | #9087 | CLOSED |
+| D — ID store abstraction                      | #9082 | CLOSED |
+| E — Tenancy architecture                      | #9083 | CLOSED |
+| F — Content-addressed media/data plane        | #9084 | CLOSED |
+| G — Fleet second version in TypeScript        | #9085 | CLOSED |
+| H — SSO relying-party integration             | #9086 | OPEN   |
+| Self-hosted tier                              | #9087 | CLOSED |
 
 Two later slice sub-issues are also closed: #19340 and #19431.
 

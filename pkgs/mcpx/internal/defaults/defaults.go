@@ -935,12 +935,10 @@ var (
 	PluginBackend        = builtin.Plugin.Backend
 	PluginDiscoveryRetry = mustDur(builtin.Plugin.DiscoveryRetry, "plugin.discoveryRetry")
 	PluginToolTiming     = builtin.Plugin.ToolTiming
-	PluginEnv            = builtin.Plugin.Env
 	PluginInstructions   = builtin.Plugin.Instructions
 	PluginTools          = builtin.Plugin.Tools
 	PluginRemember       = builtin.Plugin.Remember
 	PluginAnnotate       = builtin.Plugin.Annotate
-	PluginHeadless       = builtin.Plugin.Headless
 	PluginDaemonTools    = builtin.Plugin.DaemonTools
 )
 

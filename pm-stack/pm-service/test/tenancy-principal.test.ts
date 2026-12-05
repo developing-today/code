@@ -73,7 +73,9 @@ function d1ReferenceOracle(db: Database): D1DatabaseLike {
 function loadReferenceTenancySchema(db: Database): void {
   db.exec("PRAGMA foreign_keys = ON");
   const migrations = join(import.meta.dir, "../../../pkgs/id/hosted-worker/tenancy/migrations");
-  for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(migrations)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(migrations, file), "utf8"));
   }
   for (const accountId of ["account-a", "account-b", "account-c"]) {
@@ -82,9 +84,13 @@ function loadReferenceTenancySchema(db: Database): void {
     ).run(accountId, `account-sub-${accountId}`, "2026-01-01T00:00:00Z");
   }
   for (const binding of bindings) {
-    db.prepare(
-      "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, ?, ?, ?, ?)",
-    ).run(binding.bindingId, binding.accountId, "a".repeat(64), binding.status, "2026-01-01T00:00:00Z");
+    db.prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, ?, ?, ?, ?)").run(
+      binding.bindingId,
+      binding.accountId,
+      "a".repeat(64),
+      binding.status,
+      "2026-01-01T00:00:00Z",
+    );
   }
   for (const [index, link] of links.entries()) {
     db.prepare(
@@ -108,25 +114,25 @@ function loadReferenceTenancySchema(db: Database): void {
 
 /** Independent row model for the D1 join and current-scope filter. */
 function referencePrincipal(door: IdentityDoor, providerSub: string, bindingId: string) {
-  const link = links.find(
-    (row) => row.door === door && row.providerSub === providerSub && row.unlinkedAt === null,
-  );
+  const link = links.find((row) => row.door === door && row.providerSub === providerSub && row.unlinkedAt === null);
   if (!link) return { accountId: null, roles: [] as Role[] };
   const binding = bindings.find(
     (row) => row.bindingId === bindingId && row.accountId === link.accountId && row.status === "active",
   );
   if (!binding) return { accountId: link.accountId, roles: [] as Role[] };
-  const roles = [...new Set(
-    grants
-      .filter(
-        (row) =>
-          row.bindingId === bindingId &&
-          row.revokedAt === null &&
-          (row.scope === bindingId || row.scope === "*") &&
-          ROLES.has(row.role),
-      )
-      .map((row) => row.role as Role),
-  )].sort();
+  const roles = [
+    ...new Set(
+      grants
+        .filter(
+          (row) =>
+            row.bindingId === bindingId &&
+            row.revokedAt === null &&
+            (row.scope === bindingId || row.scope === "*") &&
+            ROLES.has(row.role),
+        )
+        .map((row) => row.role as Role),
+    ),
+  ].sort();
   return { accountId: link.accountId, roles };
 }
 

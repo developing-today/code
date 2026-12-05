@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod attestation;
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use id_worlds::sandbox::{Sandbox, SandboxLimits};
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 use id_worlds::world::signed::MoveChain;
 
 const HEADER_DOMAIN: &[u8] = b"id.match-audit.v0/header\0";
@@ -544,7 +544,7 @@ impl MatchLogV0 {
 
         let mut previous = header_digest;
         let mut previous_tick = self.header.start_tick;
-        #[cfg(feature = "world")]
+        #[cfg(feature = "world-state")]
         let mut move_chains = vec![MoveChain::new(); self.header.players.len()];
         for entry in &self.entries {
             if entry.previous_hash != previous {
@@ -566,12 +566,12 @@ impl MatchLogV0 {
                     let Some(player) = self.header.players.get(slot) else {
                         return Err(AuditErrorV0::PlayerSlot);
                     };
-                    #[cfg(not(feature = "world"))]
+                    #[cfg(not(feature = "world-state"))]
                     {
                         let _ = player;
                         return Err(AuditErrorV0::Integrity(IntegrityFailureV0::SignedInput));
                     }
-                    #[cfg(feature = "world")]
+                    #[cfg(feature = "world-state")]
                     move_chains[slot]
                         .verify_and_accept(
                             &input.signed_move,
@@ -621,7 +621,7 @@ impl MatchLogV0 {
 ///
 /// Returns an encoding or signing error, or a reference-runtime error if the
 /// bundled Wasm cannot run or does not expose the expected snapshot/records.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub fn export_tic_tac_toe_reference(
     player_keys: [&IdSigningKey; 2],
     match_id: impl Into<String>,
@@ -761,7 +761,7 @@ pub fn export_tic_tac_toe_reference(
 /// `Inconclusive`. Successful L2 results are always scoped to the pinned
 /// runtime. The independent `actual` field remains inconclusive unless a
 /// separate L3 screening implementation is added.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub fn verify_tic_tac_toe_v0(bytes: &[u8]) -> AuditReportV0 {
     let log = match MatchLogV0::decode(bytes) {
         Ok(log) => log,
@@ -787,7 +787,7 @@ pub fn verify_tic_tac_toe_v0(bytes: &[u8]) -> AuditReportV0 {
     AuditReportV0 { technical, actual }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn replay_tic_tac_toe(log: &MatchLogV0) -> TechnicalVerdictV0 {
     let inconclusive = |reason| TechnicalVerdictV0::Inconclusive { reason };
     if log.header.program_id != TIC_TAC_TOE_REFERENCE_ID
@@ -876,12 +876,12 @@ fn replay_tic_tac_toe(log: &MatchLogV0) -> TechnicalVerdictV0 {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn snapshot(world: &mut id_worlds::sandbox::WorldInstance) -> Option<Vec<u8>> {
     world.snapshot().ok().flatten()
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn diverges(start_tick: u64, end_tick: u64) -> TechnicalVerdictV0 {
     TechnicalVerdictV0::ReplayDiverges {
         first_mismatching_interval: CheckpointIntervalV0 {
@@ -891,7 +891,7 @@ fn diverges(start_tick: u64, end_tick: u64) -> TechnicalVerdictV0 {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn report(technical: TechnicalVerdictV0, metadata: Option<&MetadataV0>) -> AuditReportV0 {
     AuditReportV0 {
         technical,
@@ -902,7 +902,7 @@ fn report(technical: TechnicalVerdictV0, metadata: Option<&MetadataV0>) -> Audit
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn actual_validity(_metadata: &MetadataV0) -> ActualValidityV0 {
     // V0 records provenance labels but has no observer countersignature yet.
     // Treating a participant-signed label as an independent observation would
@@ -910,7 +910,7 @@ fn actual_validity(_metadata: &MetadataV0) -> ActualValidityV0 {
     ActualValidityV0::InconclusiveNoObservedMetadata
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn integrity_reason(error: &AuditErrorV0) -> IntegrityFailureV0 {
     match error {
         AuditErrorV0::Wire(_) | AuditErrorV0::TrailingBytes(_) => {
@@ -1019,7 +1019,7 @@ fn footer_message(
     .concat())
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -1294,7 +1294,7 @@ mod tests {
         assert_eq!(MatchLogV0::decode(&bytes).unwrap(), log);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn suffixed_reference_log_is_an_invalid_record() {
         let players = [key(1), key(2)];
@@ -1376,7 +1376,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn reference_export_replays_and_keeps_actual_validity_inconclusive() {
         let players = [key(1), key(2)];
@@ -1406,7 +1406,7 @@ mod tests {
         )));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn replayed_checkpoint_tampering_uses_the_divergence_verdict() {
         let players = [key(1), key(2)];
