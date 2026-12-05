@@ -196,7 +196,7 @@ export async function route(request: Request, io: Io): Promise<Response> {
     if (declared?.tier === "hosted") {
       let hosted: Response | null = null;
       try {
-        hosted = await io.hosted(request.clone(), READ_MS);
+        hosted = await io.hosted(request.clone() as Request, READ_MS);
       } catch {
         hosted = null;
       }
@@ -211,7 +211,7 @@ export async function route(request: Request, io: Io): Promise<Response> {
         if (io.recordReadFailure) {
           await io.recordReadFailure(targetRoute.id, request.method, io.now()).catch(() => {});
         }
-        const tunnel = await io.host(request, READ_MS);
+        const tunnel = await io.host(request.clone() as Request, READ_MS);
         return tunnel ?? (acceptsHtml ? unreachablePage() : offline(`The hosted ${targetRoute.surface} read and tunnel fallback are unavailable.`));
       }
       // Writes stay on their declared authority and are never replayed
