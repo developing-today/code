@@ -210,7 +210,7 @@ mod tests {
     use p2panda_core::SigningKey;
 
     use super::*;
-    use crate::boards::{Board, NoteRef, Post, SignedBoardObject, Thread};
+    use crate::boards::{Board, NoteRef, Post, SignedBoardObject, Supersede, Thread};
 
     fn id(hash: &ArtifactHash) -> NodeId {
         NodeId::new(hash.as_str())
@@ -326,6 +326,50 @@ mod tests {
                 }),
             ))
             .unwrap();
+        let superseded_post = board_graph
+            .insert(signed(
+                &key,
+                BoardObject::Post(Post {
+                    board: board.clone(),
+                    thread: thread_for_posts.clone(),
+                    parent_post: None,
+                    body: "superseded post".to_owned(),
+                    attachments: Vec::new(),
+                    embed_ref: None,
+                    note_ref: None,
+                    note_anchor: None,
+                    note_view: None,
+                    theme_ref: None,
+                }),
+            ))
+            .unwrap();
+        let replacement_post = board_graph
+            .insert(signed(
+                &key,
+                BoardObject::Post(Post {
+                    board: board.clone(),
+                    thread: thread_for_posts.clone(),
+                    parent_post: None,
+                    body: "replacement post".to_owned(),
+                    attachments: Vec::new(),
+                    embed_ref: None,
+                    note_ref: None,
+                    note_anchor: None,
+                    note_view: None,
+                    theme_ref: None,
+                }),
+            ))
+            .unwrap();
+        let supersede = board_graph
+            .insert(signed(
+                &key,
+                BoardObject::Supersede(Supersede {
+                    board: board.clone(),
+                    previous: superseded_post.clone(),
+                    replacement: replacement_post.clone(),
+                }),
+            ))
+            .unwrap();
         let visible_reply = board_graph
             .insert(signed(
                 &key,
@@ -356,6 +400,9 @@ mod tests {
             (&post, 20),
             (&hidden_post, 25),
             (&unreadable_share, 27),
+            (&superseded_post, 28),
+            (&replacement_post, 29),
+            (&supersede, 29),
             (&visible_reply, 30),
         ] {
             receipts.ingest(board_graph.get(hash).unwrap(), at).unwrap();
@@ -388,9 +435,14 @@ mod tests {
             result.node(&id(&unreadable_share)).unwrap().kind,
             NodeKind::Post
         );
+        assert!(result.node(&id(&superseded_post)).is_none());
+        assert_eq!(
+            result.node(&id(&replacement_post)).unwrap().kind,
+            NodeKind::Post
+        );
         assert!(result.node(&id(&hidden_note)).is_none());
-        assert_eq!(result.node_count(), 6); // note, board, posts, reply, shared author
-        assert_eq!(result.edge_count(), 7); // denied share and hidden ancestry add no edge
+        assert_eq!(result.node_count(), 7); // note, board, visible posts, reply, actor
+        assert_eq!(result.edge_count(), 9); // denied share and hidden ancestry add no edge
     }
 
     #[test]
