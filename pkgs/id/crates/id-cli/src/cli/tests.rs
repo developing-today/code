@@ -1013,6 +1013,24 @@ fn test_cli_peers_depth_rejects_negative_separate_value() {
 }
 
 #[test]
+fn test_cli_peers_depth_repeated_parse_sequence() {
+    for argv in [
+        vec!["id", "peers", "--depth=-1"],
+        vec!["id", "peers", "--depth", "-1"],
+    ] {
+        let err = Cli::try_parse_from(argv).unwrap_err();
+        assert!(
+            err.to_string().contains("depth"),
+            "error should name depth: {err}"
+        );
+    }
+
+    assert_peers_depth("0", 0);
+    assert_peers_depth("1", 1);
+    assert_peers_depth("2", 2);
+}
+
+#[test]
 fn test_cli_peers_depth_accepts_zero() {
     assert_peers_depth("0", 0);
 }
