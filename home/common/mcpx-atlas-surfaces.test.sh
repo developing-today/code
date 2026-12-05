@@ -48,7 +48,7 @@ for fragment in (
     "mcpx-atlas-surfaces.json",
     "mcpx-atlas-surface-settings.nix",
     "MCPX_PLUGIN_PINNED_ENDPOINT",
-    "OPENCODE_BINARY = \"\${opencodeWrapped}/bin/opencode\";",
+    'OPENCODE_BINARY = "${opencodeWrapped}/bin/opencode";',
     "OPENCODE_CONFIG = \"%h/.local/state/opencode/opencode-runtime.jsonc\";",
     "atlasSurfaceIsolationEnabled",
     "opencode.attach = false",
