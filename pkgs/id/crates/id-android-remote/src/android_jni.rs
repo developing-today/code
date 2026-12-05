@@ -18,7 +18,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
-use crate::{RemoteView, bind_public_client_endpoint, join_world_session, parse_endpoint_addr};
+use crate::{
+    RemoteSessionUpdate, RemoteView, bind_public_client_endpoint, join_world_session,
+    parse_endpoint_addr,
+};
 
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
 static SESSIONS: LazyLock<Mutex<HashMap<jlong, Arc<SessionControl>>>> =
@@ -205,8 +208,15 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                                     }
                                 }
                             }
-                            next = session.next_view() => match next {
-                                Ok(view) => update(&session_control, "connected", Some(view), None),
+                            next = session.next_update() => match next {
+                                Ok(RemoteSessionUpdate::View(view)) => {
+                                    update(&session_control, "connected", Some(view), None);
+                                }
+                                Ok(RemoteSessionUpdate::InputRefused(refusal)) => {
+                                    if let Ok(mut snapshot) = session_control.snapshot.lock() {
+                                        snapshot.notice = Some(refusal.to_string());
+                                    }
+                                }
                                 Err(error) => {
                                     result = Err(error);
                                     break;
