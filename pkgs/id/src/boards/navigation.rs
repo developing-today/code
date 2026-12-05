@@ -283,7 +283,7 @@ mod tests {
                 &key,
                 BoardObject::Post(Post {
                     board: board.clone(),
-                    thread: thread_for_posts,
+                    thread: thread_for_posts.clone(),
                     parent_post: None,
                     body: "hidden post".to_owned(),
                     attachments: Vec::new(),
@@ -301,8 +301,31 @@ mod tests {
                 }),
             ))
             .unwrap();
+        let visible_reply = board_graph
+            .insert(signed(
+                &key,
+                BoardObject::Post(Post {
+                    board: board.clone(),
+                    thread: thread_for_posts,
+                    parent_post: Some(hidden_post.clone()),
+                    body: "visible reply with hidden parent".to_owned(),
+                    attachments: Vec::new(),
+                    embed_ref: None,
+                    note_ref: None,
+                    note_anchor: None,
+                    note_view: None,
+                    theme_ref: None,
+                }),
+            ))
+            .unwrap();
         let mut receipts = BoardReceiptStore::open_in_memory().unwrap();
-        for (hash, at) in [(&board, 10), (&thread, 15), (&post, 20), (&hidden_post, 25)] {
+        for (hash, at) in [
+            (&board, 10),
+            (&thread, 15),
+            (&post, 20),
+            (&hidden_post, 25),
+            (&visible_reply, 30),
+        ] {
             receipts.ingest(board_graph.get(hash).unwrap(), at).unwrap();
         }
 
@@ -324,9 +347,13 @@ mod tests {
 
         assert_eq!(result.node(&id(&board)).unwrap().kind, NodeKind::Board);
         assert_eq!(result.node(&id(&post)).unwrap().kind, NodeKind::Post);
+        assert_eq!(
+            result.node(&id(&visible_reply)).unwrap().kind,
+            NodeKind::Reply
+        );
         assert!(result.node(&id(&hidden_post)).is_none());
-        assert_eq!(result.node_count(), 4); // note, board, post, shared author
-        assert_eq!(result.edge_count(), 4); // authored-by, containment, and shared-as
+        assert_eq!(result.node_count(), 5); // note, board, post, reply, shared author
+        assert_eq!(result.edge_count(), 5); // no containment edge crosses the hidden parent
     }
 
     #[test]
