@@ -90,9 +90,10 @@ const MAX_FAIR_WAIT_AGE: Duration = Duration::from_millis(100);
 /// keep slicing that key's later calls.
 pub(crate) const SHORT_GUEST_CALL_FUEL: u64 = 3_000_000;
 
-/// Yield threshold used at the sandbox's 125us epoch boundary. The AMD
-/// reference profile observed at most 4,890 fuel per turn; this lower
-/// bound lets unknown/long calls offer their permit before that turn ends.
+/// Fuel delta used by the direct adaptive-yield tests. Production timeslicing
+/// uses the sandbox's epoch boundary because Wasmtime's in-callback fuel read
+/// is not a reliable cumulative counter.
+#[cfg(test)]
 pub(crate) const GUEST_YIELD_FUEL_PER_TURN: u64 = 2_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -529,13 +530,22 @@ impl GuestBurnBudget {
     /// take it back under the grant rule. Returns whether another
     /// call ran in between. With no waiter ahead, the call keeps its
     /// permit without waiting.
-    fn yield_turn(&self, key: &str, account: &str, fuel: u64) -> bool {
+    fn yield_turn(
+        &self,
+        key: &str,
+        account: &str,
+        fuel: u64,
+        call_class: Option<CallClass>,
+    ) -> bool {
         let mut state = self.lock_state();
         let now = Instant::now();
         state.in_flight = state.in_flight.saturating_sub(1);
         let charge = state.key_mut(key);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
+        if let Some(call_class) = call_class {
+            state.key_mut(key).call_class = call_class;
+        }
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
@@ -690,7 +700,31 @@ impl GuestBurnPermit {
     pub fn yield_turn(&mut self, fuel_spent: u64) -> bool {
         let fuel = fuel_spent.saturating_sub(self.charged);
         self.charged = self.charged.max(fuel_spent);
-        self.budget.yield_turn(&self.key, &self.account, fuel)
+        self.budget.yield_turn(
+            &self.key,
+            &self.account,
+            fuel,
+            self.classify_call.then_some(self.call_class),
+        )
+    }
+
+    /// Offer an active call's permit at an epoch boundary. Epoch callbacks
+    /// are the runtime's fixed time slice; they must drive yielding directly
+    /// because the fuel counter read inside Wasmtime callbacks is not
+    /// cumulative. Exact fuel is still charged when the call settles.
+    pub fn yield_turn_at_epoch(&mut self, observed_fuel_spent: u64) -> bool {
+        self.turn_checks = self.turn_checks.saturating_add(1);
+        let observed_turn_fuel = observed_fuel_spent.saturating_sub(self.charged);
+        self.max_turn_fuel_spent = self.max_turn_fuel_spent.max(observed_turn_fuel);
+        if self.classify_call {
+            self.call_class = CallClass::Long;
+        }
+        self.budget.yield_turn(
+            &self.key,
+            &self.account,
+            0,
+            self.classify_call.then_some(self.call_class),
+        )
     }
 
     /// Apply the observed per-key policy at a quantum boundary. A

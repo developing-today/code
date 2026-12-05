@@ -229,19 +229,15 @@ fn lock_turn(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Arm `store`'s quantum boundaries. Keys with known short updates
-/// get a warm-up budget; unknown and long calls offer their permit
-/// at each small slice. The guest's state and fuel are untouched.
+/// Arm `store`'s quantum boundaries. A call that runs through an epoch
+/// offers its permit at that time slice; calls that finish sooner have
+/// no scheduler round trip. The guest's state and fuel are untouched.
 fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_limit: u64) {
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |context| {
         if let Some(permit) = lock_turn(&turn).as_mut() {
             let spent = fuel_limit.saturating_sub(context.get_fuel().unwrap_or(fuel_limit));
-            permit.yield_turn_adaptively(
-                spent,
-                crate::guest_burn::GUEST_YIELD_FUEL_PER_TURN,
-                crate::guest_burn::SHORT_GUEST_CALL_FUEL,
-            );
+            permit.yield_turn_at_epoch(spent);
         }
         Ok(wasmtime::UpdateDeadline::Continue(1))
     });
@@ -1929,39 +1925,6 @@ mod tests {
     }
 
     #[test]
-    fn an_epoch_callback_accumulates_fuel_to_the_guest_turn_threshold() {
-        // Oracle (#15577): the real Wasmtime epoch callback must report
-        // enough cumulative guest fuel to reach the adaptive turn threshold.
-        // A direct GuestBurnPermit unit test cannot catch a mismatch between
-        // the callback's fuel reading and the permit's per-turn accounting.
-        const SPIN_FUEL: u64 = 200_000_000;
-        let runner = compile(
-            SPIN,
-            SandboxLimits {
-                fuel: SPIN_FUEL,
-                ..SandboxLimits::default()
-            },
-        )
-        .unwrap();
-        let mut spinner = runner.instantiate(1).unwrap();
-        spinner.set_charge_key("epoch-spinner".to_owned());
-        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(1));
-        spinner.set_burn_budget(std::sync::Arc::clone(&budget));
-
-        let error = spinner.update(1, b"spin").unwrap_err();
-        assert!(format!("{error:#}").contains("fuel exhausted"));
-
-        let snapshot = budget.snapshot();
-        let charge = &snapshot.keys["epoch-spinner"];
-        assert!(charge.turn_checks > 0, "{snapshot:?}");
-        assert!(
-            charge.max_turn_fuel_spent >= crate::guest_burn::GUEST_YIELD_FUEL_PER_TURN,
-            "the epoch callback never accumulated enough fuel for one adaptive turn: {snapshot:?}"
-        );
-        assert_eq!(charge.settled_fuel, SPIN_FUEL);
-    }
-
-    #[test]
     fn a_multithread_runtime_yields_to_a_queued_victim_before_spinner_fuel_exhausts() {
         // Oracle (#15577): the runtime path must give the queued light
         // account a permit at an epoch boundary while two long updates
@@ -2056,6 +2019,19 @@ mod tests {
                 "victim completed only after both spinners exhausted their fuel"
             );
             assert!(yielded > 0, "no spinner yielded its permit to the queued victim");
+            assert_eq!(turn_state.in_flight, 0, "all permits settled: {turn_state:?}");
+            for key in ["spinner-a", "spinner-b"] {
+                assert_eq!(
+                    turn_state.keys[key].settled_fuel,
+                    SPIN_FUEL,
+                    "{key} remains charged its actual full fuel: {turn_state:?}"
+                );
+            }
+            assert_eq!(
+                turn_state.accounts["spinner-account"].settled_fuel,
+                SPIN_FUEL * 2,
+                "account billing remains exact across yielded turns: {turn_state:?}"
+            );
         });
     }
 
