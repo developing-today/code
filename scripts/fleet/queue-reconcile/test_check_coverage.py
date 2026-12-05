@@ -387,6 +387,8 @@ class CoverageReconcileTest(unittest.TestCase):
             "", "enqueued task", "{broken", "[]", '{"ok": true}',
             json.dumps({"id": 8}),
             json.dumps({"id": 8, "status": "unknown"}),
+            json.dumps({"id": 8, "status": []}),
+            json.dumps({"dedupe_match": "malformed"}),
         ]
         invalid += [
             json.dumps({"id": task_id, "status": "queued"})
