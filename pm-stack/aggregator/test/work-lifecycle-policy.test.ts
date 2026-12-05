@@ -115,9 +115,9 @@ describe("MOB-02 source observation provenance", () => {
   const cases = [
     { name: "fresh", observed_at: OBS, now: NOW, fresh: true },
     { name: "stale", observed_at: STALE_OBS, now: NOW, fresh: false },
-    { name: "missing", observed_at: undefined, now: NOW, fresh: false },
-    { name: "invalid", observed_at: "not-a-timestamp", now: NOW, fresh: false },
-    { name: "empty", observed_at: "", now: NOW, fresh: false },
+    { name: "missing", observed_at: undefined, now: NOW, fresh: false, invalid: true },
+    { name: "invalid", observed_at: "not-a-timestamp", now: NOW, fresh: false, invalid: true },
+    { name: "empty", observed_at: "", now: NOW, fresh: false, invalid: true },
     { name: "delayed projection", observed_at: OBS, now: "2026-11-25T12:10:00Z", fresh: false },
     { name: "boundary", observed_at: "2026-11-25T11:55:00.000Z", now: NOW, fresh: true },
     { name: "boundary minus 1 ms", observed_at: "2026-11-25T11:55:00.001Z", now: NOW, fresh: true },
@@ -141,11 +141,17 @@ describe("MOB-02 source observation provenance", () => {
         if (evidence.broker.state !== "present") throw new Error("broker evidence missing");
         expect(evidence.broker.observed_at).toBe(row.observed_at ?? "");
         const view = projectWorkView(input);
+        // Invalid read time also makes the compatibility lease unprovable;
+        // the existing policy checks lease liveness before source freshness.
+        const staleColumn = hasClaim && !row.invalid ? "Inbox/Triage" : "Backlog";
         expect(view.projection.column).toBe(row.fresh
           ? (hasClaim ? "In Progress" : "Ready")
-          : (hasClaim ? "Inbox/Triage" : "Backlog"));
+          : staleColumn);
         if (!row.fresh) {
-          expect(view.projection.reason_codes).toContain(hasClaim ? "claim_read_stale" : "eligibility_stale");
+          expect(view.projection.reason_codes).toContain(hasClaim && !row.invalid ? "claim_read_stale" : "eligibility_stale");
+          if (hasClaim && row.invalid) {
+            expect(view.projection.reason_codes).toContain("claim_lease_expired_awaiting_reclaim");
+          }
         }
         if (hasClaim) {
           expect(view.facts.claim).toMatchObject({
@@ -158,7 +164,7 @@ describe("MOB-02 source observation provenance", () => {
         // observation nor the compatibility lease encoding may move forward.
         const later = { ...input, generated_at: "2026-11-25T12:20:00Z" };
         expect(buildLifecycleEvidence(later).broker).toEqual(evidence.broker);
-        expect(projectWorkView(later).projection.column).toBe(hasClaim ? "Inbox/Triage" : "Backlog");
+        expect(projectWorkView(later).projection.column).toBe(staleColumn);
       }
     });
   }
