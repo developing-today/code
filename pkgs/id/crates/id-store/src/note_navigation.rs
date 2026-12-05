@@ -602,6 +602,52 @@ mod tests {
     }
 
     #[test]
+    fn nested_branch_stops_the_prior_fork_lineage() {
+        // Oracle: #5833 §3.3 partitions at every branching parent, even when
+        // another child is a merge; merge revisions themselves are not forks.
+        let mut merge = revise(4, 1, 4, 2);
+        if let NoteOp::Revise { parents, .. } = &mut merge.op {
+            *parents = vec![hash(2), hash(3)];
+        }
+        let notes = fold_notes(&[
+            create(1, 1),
+            revise(9, 1, 2, 1),
+            revise(3, 1, 3, 1),
+            revise(2, 1, 2, 9),
+            revise(6, 1, 3, 2),
+            revise(7, 1, 4, 2),
+            merge,
+        ])
+        .unwrap();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(7), &|_| true).unwrap();
+        let lineage = history_for_object(
+            &graph,
+            &Request::new(expected_fork(1, 9), 20),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(lineage.items.len(), 2);
+        let forks = history_for_object(
+            &graph,
+            &Request::new(version_id(hash(2)), 20),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            forks
+                .items
+                .iter()
+                .map(|step| step.node.id.clone())
+                .collect::<Vec<_>>(),
+            vec![expected_fork(1, 6), expected_fork(1, 7)]
+        );
+        assert!(graph.node(&expected_fork(1, 4)).is_none());
+    }
+
+    #[test]
     fn unreadable_forks_need_no_receipts_and_reveal_no_identifiers() {
         // Oracle: #5831 visibility invariant: filter before deriving anything.
         let notes = fork_fixture();
@@ -619,14 +665,14 @@ mod tests {
             notes[0].revisions.rotate_left(shift);
             if seed & 1 == 1 { notes[0].revisions.reverse(); }
             let links = project_links(&notes, &[]).unwrap();
-            let graph = project_note_subgraph(&notes, &links, &|id| Some(u64::from(id.to_hex().as_bytes()[0]) ^ seed), &|_| true).unwrap();
+            let graph = project_note_subgraph(&notes, &links, &|id| Some(u64::from(id.to_hex().as_bytes()[1]) ^ seed), &|_| true).unwrap();
             for start in [3, 9] {
                 prop_assert_eq!(graph.node(&expected_fork(1, start)).unwrap().kind, NodeKind::Fork);
             }
             prop_assert!(graph.node(&expected_fork(1, 4)).is_none());
             prop_assert_eq!(fork_id(hash(1), hash(9)), expected_fork(1, 9));
             prop_assert_ne!(fork_id(hash(1), hash(9)), fork_id(hash(10), hash(9)));
-            let baseline = project_note_subgraph(&fork_fixture(), &links, &|id| Some(u64::from(id.to_hex().as_bytes()[0]) ^ seed), &|_| true).unwrap();
+            let baseline = project_note_subgraph(&fork_fixture(), &links, &|id| Some(u64::from(id.to_hex().as_bytes()[1]) ^ seed), &|_| true).unwrap();
             for target in [note_id(hash(1)), version_id(hash(1)), expected_fork(1, 3), expected_fork(1, 9)] {
                 let request = Request::new(target, 20);
                 prop_assert_eq!(
