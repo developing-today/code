@@ -4,8 +4,12 @@
 import type { AuthDeps, CallerContext } from "./auth.ts";
 import { readBodyText } from "./body.ts";
 import { FailClosed } from "./errors.ts";
-import { MembershipMutationError, normalizeGroupId, type MembershipAuditEvent, type NamespaceOwnershipAuditEvent } from "./membership.ts";
-import { BINDING_ID_RE } from "./tenancy.ts";
+import {
+  MembershipMutationError,
+  type MembershipAuditEvent,
+  type NamespaceOwnershipAuditEvent,
+} from "./membership.ts";
+import { BINDING_ID_RE, normalizeGroupId } from "./tenancy.ts";
 import { isKvAdmin } from "./kv-door.ts";
 
 type JsonRecord = Record<string, unknown>;
