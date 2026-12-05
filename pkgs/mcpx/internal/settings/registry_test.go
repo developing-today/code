@@ -389,6 +389,7 @@ func TestPluginEnvironmentNamesAreTheContractWithTheTypeScript(t *testing.T) {
 		"plugin.remember":       "MCPX_PLUGIN_REMEMBER",
 		"plugin.annotate":       "MCPX_PLUGIN_ANNOTATE",
 		"plugin.daemonTools":    "MCPX_PLUGIN_DAEMON_TOOLS",
+		"plugin.pinnedEndpoint": "MCPX_PLUGIN_PINNED_ENDPOINT",
 		"plugin.disabledTools":  "MCPX_PLUGIN_DISABLED_TOOLS",
 	} {
 		set, ok := s.Lookup(path)
