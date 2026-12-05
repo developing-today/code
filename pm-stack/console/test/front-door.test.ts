@@ -1,0 +1,42 @@
+// M1 front-door paths.
+//
+// Oracle: the existing dashboard redirect in aggregator/src/server.ts —
+// /projects lands on the Program pool section and preserves its supported
+// pool filters.
+import { expect, test } from "bun:test";
+import { route, type Io } from "../edge/src/entry.ts";
+
+function io(): Io {
+  return {
+    state: async () => new Response("state response"),
+    asset: async () => new Response("asset"),
+    host: async () => new Response("host response"),
+    act: async () => new Response("action response"),
+    publicHost: "pm.security.cab",
+    version: "test-version",
+    deployedAt: null,
+    later: () => {},
+    now: () => Date.parse("2026-12-05T00:00:00Z"),
+  };
+}
+
+test("the front door redirects /projects to the Program pool and preserves supported filters", async () => {
+  const response = await route(
+    new Request(
+      "https://pm.security.cab/projects?area=lab-cluster&status=in_progress&kind=project&view=grid&viewer=compact&vf.owner=drew&drop=ignored",
+    ),
+    io(),
+  );
+
+  expect(response.status).toBe(302);
+  expect(response.headers.get("Location")).toBe(
+    "/program?area=lab-cluster&status=in_progress&kind=project&view=grid&viewer=compact&vf.owner=drew#projects-pool",
+  );
+});
+
+test("an unfiltered /projects request redirects directly to the pool section", async () => {
+  const response = await route(new Request("https://pm.security.cab/projects"), io());
+
+  expect(response.status).toBe(302);
+  expect(response.headers.get("Location")).toBe("/program#projects-pool");
+});
