@@ -40,7 +40,9 @@ func TestRealEverythingTools(t *testing.T) {
 		t.Fatalf("namespace missing from ls:\n%s", out)
 	}
 	out = e.run("types", "everything")
-	for _, want := range []string{"echo", "get-sum", "get-tiny-image"} {
+	// `types` emits TypeScript identifiers, so the real MCP names
+	// `get-sum` and `get-tiny-image` are rendered with underscores.
+	for _, want := range []string{"echo", "get_sum", "get_tiny_image"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("types output missing real tool %q:\n%s", want, out)
 		}
@@ -92,10 +94,10 @@ func TestRealEverythingResources(t *testing.T) {
 	e := everythingEnv(t)
 
 	out := e.run("resources")
-	if !strings.Contains(out, "demo://resource/collection") {
+	if !strings.Contains(out, "demo://resource/collection/summer-specials") {
 		t.Fatalf("resources output missing the collection resource:\n%s", out)
 	}
-	out = e.run("resources", "everything/demo://resource/collection")
+	out = e.run("resources", "everything/demo://resource/collection/summer-specials")
 	if out == "" {
 		t.Fatal("reading the collection resource returned nothing")
 	}
@@ -103,7 +105,7 @@ func TestRealEverythingResources(t *testing.T) {
 
 	// Templates: the parameterised half of the resources surface.
 	out = e.run("resources", "--templates")
-	if !strings.Contains(out, "demo://resource/dynamic/text/{resourceId}") {
+	if !strings.Contains(out, "demo://resource/dynamic/text/{index}") {
 		t.Fatalf("templates output missing the dynamic text template:\n%s", out)
 	}
 	// Reading through a filled template exercises resources/read against
@@ -188,7 +190,7 @@ func TestRealEverythingServerInitiatedFlows(t *testing.T) {
 			t.Logf("realsoftware everything: %s NOT offered — mcpx did not declare the matching client capability", tool)
 			continue
 		}
-		realTriggerCall(t, e, tool, `{"confirm":true}`)
+		realTriggerCall(t, e, tool, `{"name":"Lane test"}`)
 	}
 
 	// list_changed, observed from the client side: whatever the trigger
