@@ -1,7 +1,15 @@
-//! Managed body section capability policy — AUTH-04
-//! (developing-today/code#9431; design parent #9208, program #9196).
+//! Field-ownership preflight — AUTH-01 (developing-today/code#9429);
+//! managed body section capability policy — AUTH-04
+//! (developing-today/code#9431). Design parent #9208, program #9196.
 //!
-//! A Fleet-managed section inside a GitHub issue/PR body may be
+//! AUTH-01 first: [`check_field_ownership`] is a pure stage-1–4 preflight.
+//! It authenticates the principal, requires an operation ID, classifies the
+//! field over the closed matrix, and either refuses, routes to an existing
+//! authority, or reports that the remaining authorization checks must run.
+//! There is deliberately no `Allowed` outcome: passing preflight is never a
+//! permission to write.
+//!
+//! AUTH-04: a Fleet-managed section inside a GitHub issue/PR body may be
 //! mirrored only under an honest write guarantee. The GitHub body
 //! update contract documents PATCH with a replacement body, but no
 //! conditional compare-and-swap: a read/compare/PATCH sequence
