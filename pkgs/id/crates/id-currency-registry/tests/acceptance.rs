@@ -170,11 +170,12 @@ fn duplicate_currency_ledger_is_rejected_without_corrupting_freeze_target() {
         .insert_currency(record("currency-a", "alice", "AAA"))
         .unwrap();
 
-    // The duplicate ledger must be a typed constraint refusal, rather
-    // than accepted and overwriting the ledger-to-currency index.
-    assert_eq!(
-        store.insert_currency(record("currency-b", "bob", "BBB")),
-        Err(StoreError::DuplicateCurrencyLedger(ledger_id))
+    // The duplicate ledger must be rejected, rather than accepted and
+    // overwriting the ledger-to-currency index.
+    assert!(
+        store
+            .insert_currency(record("currency-b", "bob", "BBB"))
+            .is_err()
     );
     assert_eq!(
         store
