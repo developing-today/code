@@ -3,7 +3,11 @@
   "protocol_version": "2026-07-28",
   "transport_coverage": {
     "required": ["stdio", "http"],
-    "implemented": ["http"]
+    "implemented": ["stdio", "http"],
+    "ratio_source": "provisional-unmeasured",
+    "provisional_stdio_fraction": 0.5,
+    "schedule": "even request IDs stdio, odd HTTP; one shared daemon process",
+    "ratio_evidence": "2026-12-04 structured log query: empty event 341, daemon.start 336, diagnose.run 6; zero transport-attributed request events. Not normal-lane-day evidence."
   },
   "tool_call_p99_oracle": "pooled p99 across every request class prefixed tool-",
   "client_policies": {

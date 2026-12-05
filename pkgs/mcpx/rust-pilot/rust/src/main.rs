@@ -15,7 +15,12 @@ use axum::{
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::Mutex;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout, Command},
+    sync::Mutex,
+};
+use std::{process::Stdio, time::Duration};
 
 #[derive(Clone, Deserialize)]
 struct PilotConfig {
@@ -26,7 +31,36 @@ struct PilotConfig {
 
 #[derive(Clone, Deserialize)]
 struct UpstreamConfig {
-    url: String,
+    url: Option<String>,
+    command: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+struct StdioUpstream {
+    _child: Child,
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+}
+
+impl StdioUpstream {
+    async fn exchange(&mut self, request: &Value) -> Result<Value, String> {
+        let mut frame = serde_json::to_vec(request).map_err(|e| e.to_string())?;
+        frame.push(b'\n');
+        self.input.write_all(&frame).await.map_err(|e| e.to_string())?;
+        self.input.flush().await.map_err(|e| e.to_string())?;
+        if request.get("id").is_none() {
+            return Ok(Value::Null);
+        }
+        loop {
+            let line = self.output.next_line().await.map_err(|e| e.to_string())?
+                .ok_or("stdio upstream EOF")?;
+            let value: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            if value.get("id") == request.get("id") {
+                return Ok(value);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -40,6 +74,7 @@ struct AppState {
     contract: Arc<Value>,
     client: Client,
     initialized: Arc<Mutex<HashSet<String>>>,
+    stdio: Arc<Mutex<HashMap<String, StdioUpstream>>>,
 }
 
 #[tokio::main]
@@ -65,7 +100,16 @@ async fn main() {
             .build()
             .expect("build HTTP client"),
         initialized: Arc::new(Mutex::new(HashSet::new())),
+        stdio: Arc::new(Mutex::new(HashMap::new())),
     };
+    if args.transport != "http" {
+        let stdio_state = state.clone();
+        let stdio = tokio::spawn(async move { serve_stdio(stdio_state).await });
+        if args.transport == "stdio" {
+            stdio.await.expect("stdio task").expect("serve stdio");
+            return;
+        }
+    }
     let app = Router::new()
         .route("/_pilot/health", get(|| async { StatusCode::NO_CONTENT }))
         .route("/mcp", post(handle_mcp))
@@ -79,19 +123,21 @@ async fn main() {
 }
 
 struct Args {
+    transport: String,
     addr: SocketAddr,
     config: String,
     contract: String,
 }
 
 fn parse_args(args: Vec<String>) -> Result<Args, String> {
+    let mut transport = "http".to_string();
     let mut addr = None;
     let mut config = None;
     let mut contract = None;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
-        if !matches!(flag, "--addr" | "--config" | "--contract") {
+        if !matches!(flag, "--addr" | "--config" | "--contract" | "--transport") {
             return Err(format!("unknown argument: {flag}"));
         }
         let value = args
@@ -101,6 +147,12 @@ fn parse_args(args: Vec<String>) -> Result<Args, String> {
             return Err(format!("missing value for {flag}"));
         }
         match flag {
+            "--transport" => {
+                if !matches!(value.as_str(), "http" | "stdio" | "mixed") {
+                    return Err("--transport must be http, stdio or mixed".into());
+                }
+                transport = value.clone();
+            }
             "--addr" => {
                 addr = Some(
                     value
@@ -115,6 +167,7 @@ fn parse_args(args: Vec<String>) -> Result<Args, String> {
         i += 2;
     }
     Ok(Args {
+        transport,
         addr: addr.ok_or_else(|| {
             "usage: mcpx-rust-pilot --addr ADDR --config PATH --contract PATH".to_string()
         })?,
@@ -128,10 +181,38 @@ fn parse_args(args: Vec<String>) -> Result<Args, String> {
 }
 
 async fn handle_mcp(State(state): State<AppState>, Json(request): Json<Value>) -> Response {
-    let id = match request.get("id") {
-        Some(id) => id.clone(),
-        None => return StatusCode::ACCEPTED.into_response(),
-    };
+    match dispatch(&state, request).await {
+        Some(value) => Json(value).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+// One daemon, many logical clients: concurrent requests, one atomic frame writer.
+async fn serve_stdio(state: AppState) -> Result<(), String> {
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let output = Arc::new(Mutex::new(tokio::io::stdout()));
+    let mut tasks = tokio::task::JoinSet::new();
+    while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+        let request: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        let state = state.clone();
+        let output = output.clone();
+        tasks.spawn(async move {
+            if let Some(value) = dispatch(&state, request).await {
+                let mut frame = serde_json::to_vec(&value).expect("encode frame");
+                frame.push(b'\n');
+                let mut output = output.lock().await;
+                output.write_all(&frame).await.expect("write frame");
+                output.flush().await.expect("flush frame");
+            }
+        });
+        while tasks.try_join_next().is_some() {}
+    }
+    while tasks.join_next().await.is_some() {}
+    Ok(())
+}
+
+async fn dispatch(state: &AppState, request: Value) -> Option<Value> {
+    let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
     let value = match method {
@@ -157,7 +238,7 @@ async fn handle_mcp(State(state): State<AppState>, Json(request): Json<Value>) -
         "ping" => modern_success(id.clone(), json!({})),
         other => failure(id.clone(), -32601, format!("no method {other}")),
     };
-    Json(value).into_response()
+    Some(value)
 }
 
 // modern_success mirrors the Go reference's 2026-07-28 result envelope:
@@ -305,60 +386,53 @@ async fn get_prompt(state: &AppState, params: &Value) -> Result<Value, String> {
     Ok(json!({"messages":[{"role":"user","content":{"type":"text","text":text}}]}))
 }
 
-async fn upstream(
-    state: &AppState,
-    upstream: &str,
-    method: &str,
-    params: Value,
-) -> Result<Value, reqwest::Error> {
-    ensure_upstream(state, upstream).await?;
-    let response = state
-        .client
-        .post(
-            &state
-                .config
-                .mcp_servers
-                .get(upstream)
-                .expect("known pilot upstream")
-                .url,
-        )
-        .header("accept", "application/json, text/event-stream")
-        .header("MCP-Protocol-Version", "2026-07-28")
-        .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
-        .send()
-        .await?
-        .error_for_status()?;
-    let envelope: Value = response.json().await?;
-    Ok(envelope.get("result").cloned().unwrap_or_else(|| json!({})))
+async fn upstream(state: &AppState, name: &str, method: &str, params: Value) -> Result<Value, String> {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let config = state.config.mcp_servers.get(name).ok_or("unknown upstream")?;
+        let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"mcpx","version":"rust-pilot"}}});
+        let notification = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+        let envelope = if let Some(url) = &config.url {
+            let mut initialized = state.initialized.lock().await;
+            if !initialized.contains(name) {
+                http_exchange(state, url, &init).await?;
+                http_exchange(state, url, &notification).await?;
+                initialized.insert(name.to_owned());
+            }
+            drop(initialized);
+            http_exchange(state, url, &request).await?
+        } else {
+            let mut upstreams = state.stdio.lock().await;
+            if !upstreams.contains_key(name) {
+                let mut child = Command::new(config.command.as_ref().ok_or("missing command")?)
+                    .args(&config.args).stdin(Stdio::piped()).stdout(Stdio::piped())
+                    .stderr(Stdio::inherit()).kill_on_drop(true).spawn().map_err(|e| e.to_string())?;
+                let mut upstream = StdioUpstream {
+                    input: child.stdin.take().ok_or("missing stdin")?,
+                    output: BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines(),
+                    _child: child,
+                };
+                upstream.exchange(&init).await?;
+                upstream.exchange(&notification).await?;
+                upstreams.insert(name.to_owned(), upstream);
+            }
+            upstreams.get_mut(name).expect("inserted upstream").exchange(&request).await?
+        };
+        if envelope.get("error").is_some() {
+            return Err("upstream JSON-RPC error".into());
+        }
+        envelope.get("result").cloned().ok_or("missing upstream result".into())
+    }).await.map_err(|_| "upstream timeout".to_string())?
 }
 
-async fn ensure_upstream(state: &AppState, name: &str) -> Result<(), reqwest::Error> {
-    let mut initialized = state.initialized.lock().await;
-    if initialized.contains(name) {
-        return Ok(());
-    }
-    let url = &state
-        .config
-        .mcp_servers
-        .get(name)
-        .expect("known pilot upstream")
-        .url;
-    let init = state.client.post(url)
+async fn http_exchange(state: &AppState, url: &str, request: &Value) -> Result<Value, String> {
+    let response = state.client.post(url)
         .header("accept", "application/json, text/event-stream")
-        .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"mcpx","version":"rust-pilot"}}}))
-        .send().await?.error_for_status()?;
-    let _: Value = init.json().await?;
-    let _ = state
-        .client
-        .post(url)
-        .header("accept", "application/json, text/event-stream")
-        .header("MCP-Protocol-Version", "2026-07-28")
-        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-        .send()
-        .await?
-        .error_for_status()?;
-    initialized.insert(name.to_string());
-    Ok(())
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .json(request).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?;
+    if request.get("id").is_none() { return Ok(Value::Null); }
+    response.json().await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -408,6 +482,7 @@ mod tests {
             contract: Arc::new(json!({})),
             client: Client::new(),
             initialized: Arc::new(Mutex::new(HashSet::new())),
+        stdio: Arc::new(Mutex::new(HashMap::new())),
         };
         let full = json!({"_meta":{"dev.mcpx/session":"full"}});
         let limited = json!({"_meta":{"dev.mcpx/session":"limited"}});
