@@ -664,8 +664,8 @@ mod tests {
                 proptest::prop_assert_eq!(grant.scopes, scopes);
                 proptest::prop_assert_eq!(grant.expires_at, NOW + lifetime);
             }
-            proptest::prop_assert_eq!(direct, audited);
-            proptest::prop_assert_eq!(audited, hosted);
+            proptest::prop_assert_eq!(&direct, &audited);
+            proptest::prop_assert_eq!(&audited, &hosted);
             proptest::prop_assert_eq!(event.outcome, "granted");
         }
     }
