@@ -120,7 +120,7 @@ export async function route(request: Request, io: Io): Promise<Response> {
     });
   }
 
-  if (url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
+  if (routed && url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
     return new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
       status: 200,
       headers: {
@@ -134,7 +134,7 @@ export async function route(request: Request, io: Io): Promise<Response> {
   // Projects is the Program page's pool section now (#1497). Keep its
   // dashboard query contract at the front door so the redirect applies
   // even when the laptop tunnel is unavailable.
-  if (url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
+  if (routed && url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
     const keep = new URLSearchParams();
     const area = url.searchParams.get("area");
     if (area) keep.set("area", area);
