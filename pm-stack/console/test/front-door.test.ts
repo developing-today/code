@@ -52,6 +52,17 @@ test("a write to /projects remains on the existing request path", async () => {
   expect(calls.state).toBe(1);
 });
 
+test("workers.dev does not expose the /projects front-door redirect", async () => {
+  const calls = { state: 0 };
+  const response = await route(
+    new Request("https://pm-console-edge.developing-today.workers.dev/projects"),
+    io(calls),
+  );
+
+  expect(response.status).toBe(200);
+  expect(calls.state).toBe(1);
+});
+
 test("/pages renders the target route manifest at the front door", async () => {
   const calls = { state: 0 };
   const response = await route(new Request("https://pm.security.cab/pages"), io(calls));
@@ -65,4 +76,12 @@ test("/pages renders the target route manifest at the front door", async () => {
   expect(page).toContain("/health");
   expect(page).toContain("/projects");
   expect(page).toContain("Tunnel-tier");
+});
+
+test("workers.dev does not expose the /pages target manifest", async () => {
+  const calls = { state: 0 };
+  const response = await route(new Request("https://pm-console-edge.developing-today.workers.dev/pages"), io(calls));
+
+  expect(response.status).toBe(200);
+  expect(calls.state).toBe(1);
 });
