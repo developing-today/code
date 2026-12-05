@@ -171,6 +171,13 @@ fn chat_navigation_rechecks_the_current_group_roster() {
         .ingest(&group_event.bytes, Some(&body), 0)
         .unwrap();
     let note_id = alice.create_note("text/plain", b"visible note").unwrap();
+    assert!(
+        alice
+            .note_navigation()
+            .unwrap()
+            .node(&chat_thread_id(group))
+            .is_some()
+    );
     alice
         .send_anchor(
             group,

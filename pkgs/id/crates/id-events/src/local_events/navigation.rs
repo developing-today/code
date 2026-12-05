@@ -226,9 +226,14 @@ impl LocalEvents {
         let reader = self.author();
         self.read_store(|store| {
             let mut groups = BTreeSet::new();
+            let mut group_creates = BTreeMap::new();
             for (author, _) in store.chains()? {
                 for event in store.applied_events(&author, None, None, usize::MAX)? {
                     let ext = &event.header.extensions;
+                    if ext.kind == "group.op" && ext.group.is_none() {
+                        groups.insert(event.id);
+                        group_creates.insert(event.id, event.id);
+                    }
                     if matches!(ext.kind.as_str(), CHAT_MESSAGE_KIND | CHAT_ANCHOR_KIND)
                         && let Some(group) = ext.group
                     {
@@ -245,7 +250,9 @@ impl LocalEvents {
                 }
                 let messages = store.chat_timeline(&group, &reader)?;
                 let anchors = store.anchor_records(&group, &reader)?;
-                let mut event_ids: Vec<Hash> = messages.iter().map(|message| message.id).collect();
+                let mut event_ids: Vec<Hash> =
+                    group_creates.get(&group).copied().into_iter().collect();
+                event_ids.extend(messages.iter().map(|message| message.id));
                 event_ids.extend(anchors.iter().map(|anchor| anchor.id));
                 if event_ids.is_empty() {
                     continue;
