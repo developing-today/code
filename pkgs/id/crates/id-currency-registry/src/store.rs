@@ -35,6 +35,9 @@ pub enum StoreError {
     /// A `currency_id` is already registered (globally unique,
     /// decision 3 on issue #2317).
     DuplicateCurrencyId(String),
+    /// A currency is already registered for this ledger; each ledger
+    /// can identify at most one currency.
+    DuplicateCurrencyLedger(u32),
     /// The `(issuer_id, symbol)` pair is already registered; symbol
     /// is unique per issuer, not globally (design section 2.3).
     DuplicateSymbol {
@@ -71,6 +74,9 @@ impl fmt::Display for StoreError {
             Self::DuplicateCurrencyId(id) => {
                 write!(f, "currency_id {id} is already registered")
             }
+            Self::DuplicateCurrencyLedger(id) => {
+                write!(f, "ledger {id} already has a registered currency")
+            }
             Self::DuplicateSymbol { issuer_id, symbol } => {
                 write!(f, "issuer {issuer_id} already registers symbol {symbol}")
             }
@@ -99,7 +105,7 @@ impl std::error::Error for StoreError {}
 ///
 /// Implementations must enforce the migration's constraints, not
 /// just record rows: a store that accepts a duplicate `currency_id`
-/// is not a registry store.
+/// or more than one currency for a ledger is not a registry store.
 pub trait Store {
     /// Record a new allocation. Fails with
     /// [`StoreError::AlreadyAllocated`] if the id is taken — this is
@@ -196,6 +202,9 @@ impl InMemoryStore {
         }
         if self.currencies_by_id.contains_key(&record.currency_id) {
             return Err(StoreError::DuplicateCurrencyId(record.currency_id.clone()));
+        }
+        if self.currencies_by_ledger.contains_key(&record.ledger_id) {
+            return Err(StoreError::DuplicateCurrencyLedger(record.ledger_id));
         }
         if self.symbol_taken(&record.issuer_id, &record.symbol) {
             return Err(StoreError::DuplicateSymbol {
