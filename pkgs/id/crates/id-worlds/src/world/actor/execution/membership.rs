@@ -14,6 +14,63 @@ fn recorded_by(authority: &Authority) -> Option<String> {
 }
 
 impl WorldActor {
+    /// Trusted host root provisioning, deliberately separate from the legacy
+    /// Authority scope mapping. No transport exposes this operation implicitly.
+    pub(in crate::world::actor) fn trusted_bootstrap_governance(
+        &mut self,
+        authority: &Authority,
+        target: &JoinCapability,
+        scopes: GovernanceScopes,
+    ) -> Result<u64> {
+        self.check_writable()?;
+        ensure!(
+            matches!(authority, Authority::Admin),
+            "trusted governance bootstrap requires process admin"
+        );
+        self.assign_governance(target, scopes, None)
+    }
+
+    pub(in crate::world::actor) fn delegate_governance(
+        &mut self,
+        token: &JoinCapability,
+        target: &JoinCapability,
+        scopes: GovernanceScopes,
+    ) -> Result<u64> {
+        self.check_writable()?;
+        let issuer = self
+            .core
+            .authorize_governance(token, GovernanceScopes::DELEGATE)?;
+        self.check_admission(issuer)?;
+        ensure!(
+            self.core
+                .effective_governance_scopes(issuer)?
+                .attenuate(scopes)
+                .is_some(),
+            "governance delegation must attenuate"
+        );
+        self.assign_governance(target, scopes, Some(issuer))
+    }
+
+    fn assign_governance(
+        &mut self,
+        target: &JoinCapability,
+        scopes: GovernanceScopes,
+        delegated_by: Option<u64>,
+    ) -> Result<u64> {
+        let participant_id = self.core.authorize(target, WorldScopes::EMPTY)?;
+        self.check_admission(participant_id)?;
+        self.core
+            .validate_governance_assignment(participant_id, scopes, delegated_by)?;
+        self.persist(JournalEntry::GovernanceGranted {
+            participant_id,
+            scopes,
+            delegated_by,
+        })?;
+        self.core
+            .apply_governance_assignment(participant_id, scopes, delegated_by);
+        Ok(participant_id)
+    }
+
     /// Expel `subject` (#18842, the governance action **expel**): revoke
     /// every live capability acting for the account, with everything
     /// delegated from each, and refuse to mint it another until it is
