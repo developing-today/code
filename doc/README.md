@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-59-00Z_verification_fork-upkeep-frontier-10395-after-19995/` — #20050 slice of #10395: frontier re-verification after slice #19995 — tracker-level movement: queue triage recheck (task 27575, 2026-12-05T04:02:23Z) re-verified the upstream-synchronization/build acceptance still incomplete; wake WAKE-2207N-10395 recorded. Author: Archer lane 2207-N.
+
 - `2026-12-05T04-57-15Z_verification_mcpx-epic-frontier-8993-after-20001/` — #20049 slice of #8993: frontier re-verification after slice #20001 (PR #20017) — frontier UNMOVED; epic still reduces to #12459 (live slice by lane 2107-I, PR #20022, recorded not touched); wake WAKE-2207N-8993 recorded. Author: Archer lane 2207-N.
 
 - `2026-12-05T04-54-51Z_verification_workers-programme-frontier-14866-after-20000/` — #20047 slice of #14866: frontier re-verification after slice #20000 (PR #20009) — frontier UNMOVED since 2026-12-05T03:57:55Z; live roster of 20 sub-issues re-read; wake WAKE-2207N-14866 recorded. Author: Archer lane 2207-N.
