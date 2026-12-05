@@ -649,7 +649,7 @@ mod cli_tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn match_audit_cli_exports_verifies_and_rejects_tampered_inputs_and_checkpoints() {
         let tmp = TempDir::new().unwrap();
@@ -2488,8 +2488,29 @@ mod serve_tests {
             String::from_utf8_lossy(&installed.stderr)
         );
 
+        // Program installation changes the world state; mint the join
+        // capability after that transition so this test exercises the
+        // retained event log with a capability for the installed world.
+        let refreshed_invite = world.output(&[
+            "invite",
+            &world.node,
+            "--admin-token",
+            "adm",
+            "--name",
+            "guest",
+        ]);
+        assert!(
+            refreshed_invite.status.success(),
+            "invite after install failed: {}",
+            String::from_utf8_lossy(&refreshed_invite.stderr)
+        );
+        let capability = String::from_utf8(refreshed_invite.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
+
         let mut joined = world
-            .command(&["join", &world.node, "--capability", &world.capability])
+            .command(&["join", &world.node, "--capability", &capability])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2515,7 +2536,7 @@ mod serve_tests {
             "logs",
             &world.node,
             "--capability",
-            &world.capability,
+            &capability,
             "--seconds",
             "1",
         ]);
@@ -4985,7 +5006,7 @@ mod serve_tests {
             assert!(body.starts_with("HTTP/1.1 200 OK\r\n"), "got: {body}");
             assert!(!body.contains("<script"));
             assert!(!body.contains("WebAssembly"));
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             assert!(body.contains("---------  plays=0 next=X"), "got: {body}");
         }
 
@@ -5115,7 +5136,7 @@ mod serve_tests {
 
             stream.write_all(b"0\r\n/quit\r\n").unwrap();
             read_until(&mut stream, &mut acc, b"ECHO:0\r\n");
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             read_until(&mut stream, &mut acc, b"X--------  plays=1 next=O\r\n");
             assert!(!acc.contains(&0x1b), "line_mode must emit zero ESC bytes");
         }

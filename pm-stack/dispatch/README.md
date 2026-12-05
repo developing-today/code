@@ -53,7 +53,7 @@ Body:
   // inside it — anything else is rejected (400) before any side effect
   // (issues #2903, #2664).
   // Bearer callers are scoped by the same containment rule (issue #2664).
-  "priority": "high", // optional: integer 10-90 (number or decimal string), or critical|high|normal|low → 10/20/40/70
+  "priority": "high", // optional: integer 1..=999 (number or decimal string), or critical|high|normal|low → customary anchors 10/20/40/70
   "issue": true, // optional; default true
   "wait": true, // optional; default true
 }

@@ -1,7 +1,7 @@
 import { ROLES, type Role } from "./front-door.ts";
 import type { D1DatabaseLike } from "./tenant-store/d1.ts";
 
-export type IdentityDoor = 'github' | 'google' | 'microsoft' | 'devtoday';
+export type IdentityDoor = "github" | "google" | "microsoft" | "devtoday";
 
 export interface LivePrincipalResolvers {
   resolveAccountId(providerSub: string): Promise<string | null>;
@@ -16,10 +16,7 @@ interface RoleGrantRow {
   role: string;
 }
 
-export function createD1LivePrincipalResolver(
-  database: D1DatabaseLike,
-  door: IdentityDoor,
-): LivePrincipalResolvers {
+export function createD1LivePrincipalResolver(database: D1DatabaseLike, door: IdentityDoor): LivePrincipalResolvers {
   return {
     async resolveAccountId(providerSub) {
       const statement = database.prepare(
@@ -44,17 +41,18 @@ export function createD1LivePrincipalResolver(
              WHERE binding.binding_id = role_grant.binding_id
                AND binding.account_id = ?
                AND binding.status = 'active'
+               AND EXISTS (
+                 SELECT 1 FROM account
+                 WHERE account.account_id = binding.account_id
+                   AND account.state = 'active'
+               )
            )`,
       );
       const result = await statement.bind(bindingId, bindingId, accountId).all<RoleGrantRow>();
       if (result.success !== true || !Array.isArray(result.results)) {
         throw new Error("D1 live-role lookup failed or returned malformed results");
       }
-      return [...new Set(
-        result.results
-          .map((row) => row.role)
-          .filter((role): role is Role => ROLES.has(role)),
-      )].sort();
+      return [...new Set(result.results.map((row) => row.role).filter((role): role is Role => ROLES.has(role)))].sort();
     },
   };
 }

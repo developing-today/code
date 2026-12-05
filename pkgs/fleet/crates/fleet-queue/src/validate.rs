@@ -28,7 +28,9 @@
 //!                               copy is a mirror, never compared (#10648)
 //!   not_before (packet + park/revive flags)
 //!                               RFC 3339 string, at most 366 days in the future
-//!   priority                    one of 10, 20, 30, 40, 50, 70, 90
+//!   priority                    integer 1..=999 (#19177: every
+//!                               in-range integer is accepted and
+//!                               preserved without renumbering)
 //!   list --limit                1..=500 (default 20)
 //!   --lease-seconds             1..=86400 (default 2700)
 //!   --extend-seconds            1..=86400 (default 900)
@@ -54,8 +56,7 @@
 //! One row-level selection sits downstream of this contract:
 //! task_from_packet derives the stored priority from the payload's
 //! labels when Drew's #7030 labels are present (expedite ⇒ 15,
-//! next-up ⇒ 25 — the ratified stored bands, deliberately off the
-//! stated-value scale above). The packet's stated priority is
+//! next-up ⇒ 25). The packet's stated priority is
 //! validated here exactly as before, and stands whenever neither
 //! label is present. The labels themselves are carried by the
 //! broker, not left to producer discipline (#12744): at enqueue,
@@ -67,31 +68,25 @@
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const PRIORITY_SCALE: [i64; 7] = [10, 20, 30, 40, 50, 70, 90];
-/// The full `fleet.queue` v1 profile step set (#16857): the design
-/// scale plus Drew's ratified #7030 bands 15 (expedite) and 25
-/// (next-up), exactly as `work::priority::PriorityProfile::queue_v1`
-/// states them. Packets still state values from PRIORITY_SCALE (the
-/// bands are derived from labels at enqueue), but a reprioritize
-/// target resolves against this profile: 15 and 25 are legitimate
-/// stored values, and a verb that cannot set them — while its label
-/// write-back re-projects them — silently destroys the expedite /
-/// next-up signal.
-pub const PRIORITY_PROFILE: [i64; 9] = [10, 15, 20, 25, 30, 40, 50, 70, 90];
-/// The numeric→category mapping for #14100 (from the issue spec's
-/// table, derived from the scale, the label descriptions, and the
-/// 2026-11-12 census bands): 10 → critical; 20/30 (and stored
-/// 15/25 from #7030) → high; 40/50 → normal; 70/90 → low.
-/// Defined over ranges so any stored value resolves
-/// deterministically: ≤10 critical · 11–30 high · 31–50 normal ·
-/// ≥51 low. `expedite` and `next-up` are separate labels with
-/// their own enqueue-time derivations, never priority categories.
+pub const PRIORITY_MIN: i64 = 1;
+pub const PRIORITY_MAX: i64 = 999;
+/// Accepted queue priority range, retained under its historical name
+/// for callers that use `.contains` to check a stored value.
+pub const PRIORITY_SCALE: std::ops::RangeInclusive<i64> = PRIORITY_MIN..=PRIORITY_MAX;
+/// Numeric category projection for #14100. The category vocabulary
+/// is a label projection; it does not restrict valid queue values.
 pub fn category_for_priority(n: i64) -> Option<&'static str> {
-    if n <= 10 {
+    // Project numeric values onto the four named anchors (10/20/40/70)
+    // at their midpoints. This classifies a value for labels without
+    // changing the stored integer. Ratified 15/25 labels are handled by
+    // `band_label_for_priority` before the category label is applied.
+    if !(PRIORITY_MIN..=PRIORITY_MAX).contains(&n) {
+        None
+    } else if n <= 15 {
         Some("critical")
     } else if n <= 30 {
         Some("high")
-    } else if n <= 50 {
+    } else if n <= 55 {
         Some("normal")
     } else {
         Some("low")
@@ -100,8 +95,7 @@ pub fn category_for_priority(n: i64) -> Option<&'static str> {
 
 /// GitHub label for a queue priority number (#14100): the mapped
 /// category rendered as `priority/<slug>`. Total over the same
-/// range domain as `category_for_priority`, so stored off-scale
-/// values (15/25) resolve to their band label.
+/// range domain as `category_for_priority`.
 pub fn label_for_priority(n: i64) -> Option<&'static str> {
     match category_for_priority(n) {
         Some("critical") => Some("priority/critical"),
@@ -113,15 +107,14 @@ pub fn label_for_priority(n: i64) -> Option<&'static str> {
 }
 
 /// The band label a stored queue priority projects to on GitHub
-/// (#16857; canonical mapping in `doc/agents/priority-model.md`):
-/// the ratified bands project to their own labels — 15 →
-/// `expedite`, 25 → `next-up` — and every other profile step
-/// projects by category (10/20/40/70 → critical/high/normal/low;
-/// the unnamed steps 30/50/90 → high/normal/low by the same ranges
-/// as `category_for_priority`). This is the projection the
-/// reprioritize write-back must use: projecting 15/25 through
-/// `label_for_priority` rewrites an expedite task's GitHub record
-/// to `priority/high` and erases the band Drew ratified (#7030).
+/// (#16857; canonical mapping in `doc/agents/priority-model.md`,
+/// updated by #19177): the ratified bands project to their own
+/// labels when the value came from the band derivation; every other
+/// value projects by category. This is the projection the
+/// reprioritize write-back must use: projecting the band values
+/// through `label_for_priority` alone rewrites an expedite task's
+/// GitHub record to `priority/critical` and erases the band Drew
+/// ratified (#7030).
 pub fn band_label_for_priority(n: i64) -> Option<&'static str> {
     match n {
         EXPEDITE_PRIORITY => Some("expedite"),
@@ -144,12 +137,10 @@ pub const BAND_LABELS: [&str; 6] = [
     "next-up",
 ];
 
-/// Resolve a user-supplied reprioritize target (#14100, #16857):
-/// an integer on the `fleet.queue` v1 profile (PRIORITY_PROFILE —
-/// the design scale plus the ratified 15/25 bands; numeric strings
-/// are accepted and parsed). Off-profile is rejected with the
-/// profile error; category names are not accepted — the CLI takes
-/// a number, and the category is derived from it.
+/// Resolve a user-supplied reprioritize target (#14100, #16857,
+/// #19177): any integer in the free-integer queue range. Numeric
+/// strings are accepted and parsed. Values are returned unchanged;
+/// out-of-range input is rejected at the boundary.
 pub fn resolve_priority(input: &serde_json::Value, field: &str) -> Result<i64, String> {
     let n = match input {
         serde_json::Value::Number(n) => n.as_i64(),
@@ -157,24 +148,20 @@ pub fn resolve_priority(input: &serde_json::Value, field: &str) -> Result<i64, S
         _ => None,
     };
     match n {
-        Some(v) if PRIORITY_PROFILE.contains(&v) => Ok(v),
+        Some(v) if (PRIORITY_MIN..=PRIORITY_MAX).contains(&v) => Ok(v),
         Some(v) => Err(format!(
-            "{field}: {v} is not on the fleet.queue v1 profile {:?}",
-            PRIORITY_PROFILE
+            "{field}: {v} is out of range (priority must be an integer between {PRIORITY_MIN} and {PRIORITY_MAX})"
         )),
         None => Err(format!(
-            "{field}: must be an integer on the fleet.queue v1 profile {:?} (10, 15, 20, 25, 30, 40, 50, 70, 90)",
-            PRIORITY_PROFILE
+            "{field}: must be an integer between {PRIORITY_MIN} and {PRIORITY_MAX}"
         )),
     }
 }
 /// #7030: Drew's ratified label bands (ratified 2026-11-07): an issue
-/// carrying the `expedite` label queues at priority 15 (the 10–20
-/// band) and one carrying `next-up` at 25 (the 20–30 band). These are
-/// the ratified *stored* values — deliberately not on PRIORITY_SCALE,
-/// which constrains what a packet may state; the broker claims by
-/// the stored row (priority ASC), and stored expedite rows already
-/// read back at 15/25. task_from_packet performs the selection.
+/// carrying the `expedite` label queues at priority 15, and one
+/// carrying `next-up` at priority 25. Both are valid stored integer
+/// priorities. The broker claims by the stored row
+/// (priority ASC). task_from_packet performs the selection.
 pub const EXPEDITE_PRIORITY: i64 = 15;
 pub const NEXT_UP_PRIORITY: i64 = 25;
 /// The dedupe-stamp defect (#5444): the one validate_packet error
@@ -1682,16 +1669,14 @@ pub fn validate_packet(packet: &Value) -> (Vec<String>, Vec<String>) {
         _ => errors.push("packet.title: required non-empty string".to_string()),
     }
     match obj.get("priority") {
-        None => errors.push(
-            "packet.priority: required (numeric priority from the design scale: 10, 20, 30, 40, 50, 70, 90)"
-                .to_string(),
-        ),
+        None => errors.push(format!(
+            "packet.priority: required (integer {PRIORITY_MIN}..={PRIORITY_MAX})"
+        )),
         Some(Value::Number(n)) if n.is_i64() => {
             let v = n.as_i64().unwrap();
-            if !PRIORITY_SCALE.contains(&v) {
+            if !(PRIORITY_MIN..=PRIORITY_MAX).contains(&v) {
                 errors.push(format!(
-                    "packet.priority: {v} is not on the design scale {:?}",
-                    PRIORITY_SCALE
+                    "packet.priority: {v} is out of range (integer {PRIORITY_MIN}..={PRIORITY_MAX})"
                 ));
             }
         }
@@ -1958,64 +1943,86 @@ mod tests {
     }
 
     #[test]
-    fn reprioritize_scale_and_category_mapping() {
-        // #14100: the design scale is exactly these seven numbers.
-        assert_eq!(PRIORITY_SCALE, [10, 20, 30, 40, 50, 70, 90]);
-        // Spec table: 10 critical; 20/30 high; 40/50 normal; 70/90 low.
-        assert_eq!(category_for_priority(10), Some("critical"));
-        assert_eq!(label_for_priority(10), Some("priority/critical"));
-        for n in [20, 30] {
-            assert_eq!(category_for_priority(n), Some("high"), "{n}");
-            assert_eq!(label_for_priority(n), Some("priority/high"), "{n}");
-        }
-        for n in [40, 50] {
-            assert_eq!(category_for_priority(n), Some("normal"), "{n}");
-            assert_eq!(label_for_priority(n), Some("priority/normal"), "{n}");
-        }
-        for n in [70, 90] {
-            assert_eq!(category_for_priority(n), Some("low"), "{n}");
-            assert_eq!(label_for_priority(n), Some("priority/low"), "{n}");
-        }
-        // The ratified bands keep their category (high) for range
-        // consumers, but they project to their own band labels and —
-        // since #16857 — they are valid reprioritize targets: the
-        // profile, not the packet scale, governs the verb.
-        for n in [15, 25] {
-            assert_eq!(category_for_priority(n), Some("high"), "{n}");
-            assert_eq!(label_for_priority(n), Some("priority/high"), "{n}");
+    fn reprioritize_accepts_any_in_range_priority_and_rejects_out_of_range() {
+        for n in PRIORITY_MIN..=PRIORITY_MAX {
             assert_eq!(resolve_priority(&json!(n), "priority").unwrap(), n);
             assert_eq!(
                 resolve_priority(&json!(n.to_string()), "priority").unwrap(),
                 n
+            );
+        }
+        for bad in [i64::MIN, -1, 0, 1000, i64::MAX] {
+            let error = resolve_priority(&json!(bad), "priority").unwrap_err();
+            assert!(error.contains("out of range"), "{bad}: {error}");
+            assert!(
+                error.contains("1") && error.contains("999"),
+                "{bad}: {error}"
+            );
+        }
+        assert!(resolve_priority(&json!("high"), "priority").is_err());
+        assert_eq!(EXPEDITE_PRIORITY, 15);
+        assert_eq!(NEXT_UP_PRIORITY, 25);
+    }
+
+    #[test]
+    fn priority_labels_project_anchors_without_renumbering_values() {
+        for (priority, category) in [
+            (10, "critical"),
+            (15, "critical"),
+            (20, "high"),
+            (25, "high"),
+            (40, "normal"),
+            (70, "low"),
+        ] {
+            assert_eq!(
+                category_for_priority(priority),
+                Some(category),
+                "{priority}"
             );
         }
         assert_eq!(band_label_for_priority(15), Some("expedite"));
         assert_eq!(band_label_for_priority(25), Some("next-up"));
-        // Named steps and the unnamed steps project by category.
-        assert_eq!(band_label_for_priority(10), Some("priority/critical"));
-        assert_eq!(band_label_for_priority(20), Some("priority/high"));
-        assert_eq!(band_label_for_priority(30), Some("priority/high"));
-        assert_eq!(band_label_for_priority(40), Some("priority/normal"));
-        assert_eq!(band_label_for_priority(50), Some("priority/normal"));
-        assert_eq!(band_label_for_priority(70), Some("priority/low"));
-        assert_eq!(band_label_for_priority(90), Some("priority/low"));
-        // The profile the verb resolves against is exactly the
-        // queue_v1 profile's step set.
-        assert_eq!(PRIORITY_PROFILE, [10, 15, 20, 25, 30, 40, 50, 70, 90]);
-        // Every scale number resolves; off-profile numbers are
-        // refused with the profile error; non-numeric input refused.
-        for n in PRIORITY_SCALE {
-            assert_eq!(resolve_priority(&json!(n), "priority").unwrap(), n);
-            assert_eq!(
-                resolve_priority(&json!(n.to_string()), "priority").unwrap(),
-                n
+        assert_eq!(band_label_for_priority(42), Some("priority/normal"));
+        assert_eq!(category_for_priority(0), None);
+        assert_eq!(category_for_priority(1000), None);
+    }
+
+    #[test]
+    fn accepts_any_in_range_priority_and_rejects_out_of_range() {
+        // Oracle: all 999 integer priorities in range validate; 0 and
+        // 1000 are rejected before an enqueue row can be created.
+        for n in PRIORITY_MIN..=PRIORITY_MAX {
+            let packet = json!({
+                "title": "t",
+                "priority": n,
+                "kind": "triage",
+                "repo": "developing-today/code",
+                "payload": {}
+            });
+            let (errors, _) = validate_packet(&packet);
+            assert!(
+                !errors.iter().any(|e| e.starts_with("packet.priority")),
+                "priority {n} must be valid, got {errors:?}"
             );
         }
-        for bad in [5, 60, 80, 100] {
-            assert!(resolve_priority(&json!(bad), "priority").is_err(), "{bad}");
+        for bad in [0, 1000] {
+            let packet = json!({
+                "title": "t",
+                "priority": bad,
+                "kind": "triage",
+                "repo": "developing-today/code",
+                "payload": {}
+            });
+            let (errors, _) = validate_packet(&packet);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains("packet.priority") && e.contains("out of range")),
+                "priority {bad} must be rejected with a clear error, got {errors:?}"
+            );
         }
-        assert!(resolve_priority(&json!("high"), "priority").is_err());
     }
+
     /// #13177: the published packet schema (pkgs/fleet/repo-task-v1.schema.json)
     /// and this validator must agree on the kind and repo enums. The
     /// validator is canonical: KINDS carries second_pass/feature_slice
@@ -2293,26 +2300,25 @@ mod tests {
         // task_from_packet builds is what the store reads back, so
         // the oracle is decided here. Drew ratified the exact stored
         // values on 2026-11-07: expedite = 15 (10–20 band),
-        // next-up = 25 (20–30 band).
+        // next-up = 25 (20–30 band). Both values remain unchanged.
         let payload = payload_with(json!({"issue": {"number": 7030}}));
-        // The stated 90 is the inverted mapping's expedite value:
-        // valid on the design scale, and exactly what the label must
-        // supersede.
+        // The stated 90 is the old inverted mapping's expedite value;
+        // it remains valid but the label derives the ratified value.
         let base = json!({"title": "test", "priority": 90, "payload": payload});
 
         // Expedite: the band is selected over the stated priority
-        // and reads back inside 10..=20.
+        // and reads back at the expedite value 15.
         let mut packet = base.clone();
         packet["payload"]["labels"] = json!(["expedite"]);
         let row = task_from_packet(&packet, "q");
         assert_eq!(row["priority"], EXPEDITE_PRIORITY);
-        assert!((10..=20).contains(&row["priority"].as_i64().unwrap()));
+        assert!(row["priority"].as_i64().unwrap() == 15);
 
-        // Next-up: the 20..=30 band, ratified stored value 25.
+        // Next-up: ratified stored value 25.
         packet["payload"]["labels"] = json!(["next-up"]);
         let row = task_from_packet(&packet, "q");
         assert_eq!(row["priority"], NEXT_UP_PRIORITY);
-        assert!((20..=30).contains(&row["priority"].as_i64().unwrap()));
+        assert!(row["priority"].as_i64().unwrap() == 25);
 
         // Both labels present: expedite outranks next-up.
         packet["payload"]["labels"] = json!(["next-up", "expedite"]);
