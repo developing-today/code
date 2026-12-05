@@ -60,6 +60,13 @@
 //!   `FileJournal` in the bench directory, in the ack mode named by
 //!   `ID_BENCH_HWS_JOURNAL_ACK_MODE` (`batched` default, `sync`,
 //!   `async`), and the mode is printed as `journal_ack_mode=`.
+//! - `capacity_profile` — repeats the sustained in-process fan-out at 32,
+//!   256 and 320 recipients. Each profile line includes the host class,
+//!   p50/p95/p99 delivery latency, per-session and total backlog high-water
+//!   bytes, queue age, and an explicit observed capacity wall. Set
+//!   `ID_BENCH_MACHINE_CLASS` to name the runner class; each line explicitly
+//!   labels the measurement as `in_process_broadcast` and the backlog model
+//!   as encoded event bytes multiplied by recipient count.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -214,8 +221,8 @@ use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
     CapabilityBounds, EmptyWorldProgram, JoinCapability, JournalAckMode, JournalEntry, Participant,
-    RestoredWorld, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits,
-    WorldProgram, WorldScopes,
+    RestoredWorld, SessionQueueMetrics, WorldCore, WorldEvent, WorldEventKind, WorldHandle,
+    WorldJournal, WorldLimits, WorldProgram, WorldScopes,
 };
 use id::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id::world_limits::RuntimeLimits;
@@ -1958,8 +1965,8 @@ use roundtrip::{bench_session_roundtrip_iroh, wan};
 mod load_workloads;
 
 use load_workloads::{
-    bench_compaction, bench_fanout, bench_guest_replay, bench_hot_world_sustained,
-    bench_journal_append, bench_journal_replay_long,
+    bench_capacity_profile, bench_compaction, bench_fanout, bench_guest_replay,
+    bench_hot_world_sustained, bench_journal_append, bench_journal_replay_long,
 };
 
 fn main() -> Result<()> {
@@ -1980,13 +1987,14 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 17] = [
+    const BENCHMARKS: [&str; 18] = [
         "journal_append_fsync",
         "checkpoint_compaction",
         "guest_replay",
         "journal_replay_long",
         "session_fanout",
         "hot_world_sustained",
+        "capacity_profile",
         "session_roundtrip",
         "session_roundtrip_wan_host",
         "session_roundtrip_wan_client",
@@ -2050,6 +2058,9 @@ fn main() -> Result<()> {
     }
     if run("hot_world_sustained") {
         bench_hot_world_sustained(&dir, quick)?;
+    }
+    if run("capacity_profile") {
+        bench_capacity_profile(&dir, quick)?;
     }
     if run("session_roundtrip") {
         let runtime = tokio::runtime::Builder::new_multi_thread()

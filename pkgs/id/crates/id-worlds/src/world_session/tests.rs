@@ -1059,7 +1059,8 @@ mod tests {
         // the `metrics` frame reads back every host metric `id world
         // stats` surfaces.
         let svc = service(Some("admin"));
-        let mut host = Peer::connect(svc.clone(), SessionConfig::default());
+        let hub = WorldHub::single(svc.clone());
+        let mut host = Peer::connect_hub(hub.clone(), SessionConfig::default());
         host.say(serde_json::json!({
             "type": "invite",
             "admin_token": "admin",
@@ -1073,13 +1074,13 @@ mod tests {
             .to_owned();
 
         // A capability that does not join is refused, like `info`.
-        let mut stranger = Peer::connect(svc.clone(), SessionConfig::default());
+        let mut stranger = Peer::connect_hub(hub.clone(), SessionConfig::default());
         stranger
             .say(serde_json::json!({"type":"metrics","capability":"bogus"}))
             .await;
         assert_eq!(stranger.next().await.unwrap()["type"], "error");
 
-        let mut player = Peer::connect(svc.clone(), SessionConfig::default());
+        let mut player = Peer::connect_hub(hub.clone(), SessionConfig::default());
         player
             .say(serde_json::json!({"type":"join","capability":capability}))
             .await;
@@ -1089,7 +1090,7 @@ mod tests {
             .await;
         let _ = player.next().await;
 
-        let mut reader = Peer::connect(svc.clone(), SessionConfig::default());
+        let mut reader = Peer::connect_hub(hub.clone(), SessionConfig::default());
         reader
             .say(serde_json::json!({"type":"metrics","capability":capability}))
             .await;
@@ -1125,6 +1126,13 @@ mod tests {
             "world stats must include the hub's host-wide snapshot: {metrics}"
         );
         assert_eq!(metrics["host_capacity"]["active_worlds"], 1, "{metrics}");
+        assert_eq!(metrics["host_capacity"]["sessions"], 3, "{metrics}");
+        assert!(
+            metrics["host_capacity"]["outbound"]["delivered_frames"]
+                .as_u64()
+                .is_some_and(|frames| frames > 0),
+            "hub aggregate includes delivered frame totals: {metrics}"
+        );
         assert!(
             metrics["host_capacity"]["durable_append_latency"]["count"].is_u64(),
             "host durable-write histogram is present: {metrics}"
@@ -1145,6 +1153,11 @@ mod tests {
                     && session.get("session_id").is_none()
             }),
             "per-session metrics are bounded numeric snapshots without identities: {metrics}"
+        );
+        assert_eq!(
+            metrics["host_capacity"]["outbound_sessions_count"],
+            session_metrics.len(),
+            "the host aggregate counts the per-session snapshots: {metrics}"
         );
     }
 

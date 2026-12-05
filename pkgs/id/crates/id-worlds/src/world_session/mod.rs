@@ -431,6 +431,12 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
             return;
         }
     };
+    if let Some(outbound) = io.outbound_metrics() {
+        lease
+            .service()
+            .frame_meter()
+            .register_session_outbound(&outbound);
+    }
     if admin.is_some_and(|token| lease.service().authorize_admin(Some(token)).is_ok()) {
         io.mark_authorized();
     }
@@ -493,6 +499,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         // never delivers it to the world.
         let mut io = ReadOnlyIo { inner: io };
         run_world_session(
+            hub,
             lease.service(),
             &mut io,
             frame,
@@ -503,6 +510,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
     } else {
         run_world_session(
+            hub,
             lease.service(),
             io,
             frame,
@@ -911,6 +919,7 @@ async fn send_module_bytes<I: SessionIo>(
 }
 
 async fn joined<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     world_name: &str,
@@ -2015,7 +2024,8 @@ async fn handle_client_frame<I: SessionIo>(
                 return send_error(service.frame_meter(), io, "join denied").await;
             }
             match world.metrics().await {
-                Ok(metrics) => {
+                Ok(mut metrics) => {
+                    metrics.host_capacity = Some(hub.capacity_metrics());
                     return send_json(service.frame_meter(), io, &ServerFrame::Metrics { metrics })
                         .await;
                 }
