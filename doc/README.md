@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T03-01-17Z_verification_cloudflare-first-frontier-after-19928/` — #19986 slice of #14866: frontier re-verification after slice #19928 — CF-5b #14968 moved materially: PR #19916 merged 2026-12-05T01:31:06Z (open in the #19928 record), PRs #19975/#19981 merged, versions deploy succeeded; live route verification blocked on an authenticated PM Access browser context / laptop route (live lane agent-next-24-local, task 27568, recorded not disturbed). Author: Archer lane 2037-I.
+
 - `2026-12-05T02-59-36Z_verification_backup-mesh-frontier-after-19921/` — #19985 slice of #9093: frontier re-verification after slice #19921 — frontier unmoved ~3h on; #14251 (class-A first restore verification, queue task 23915) still `status/blocked`/`queue/parked`, untouched since 2026-12-04T05:14:57Z, its own latest note stale on #14250 (closed 2026-12-04T17:14:47Z); newest open-leg activity #13456 at 2026-12-04T22:52:10Z (parked on queued Fleet handle `fp_4a04c49db07d47a1ce8e5a70c9fdeb09`). Author: Archer lane 2037-I.
 
 - `2026-12-05T00-46-44Z_verification_hosted-editions-frontier-9078-after-12831-audit/` — #19959 slice of #9078: Native roster re-read live: 12 sub-issues; open are exactly #9079 (PM service Workers edition, upd 2026-12-03T06:42:19Z, status/in-review) and #9086 (SSO relying-party, upd 2026-12-04T17:13:20Z). All other components and all prior slices (#19340, #19431, #1982
