@@ -36,7 +36,7 @@
 //! remaining steps recorded on the issue; nothing here is the permanent
 //! retrieval path until that review round decides.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::holders::HeldRanges;
 
@@ -112,6 +112,9 @@ enum GroupState {
 struct HolderState {
     name: String,
     held: HeldRanges,
+    /// Negative knowledge for optimistic holders. The remaining groups
+    /// stay unknown, not promoted to known claims by a missing report.
+    missing_groups: BTreeSet<u64>,
     /// Deprioritisation score: bad groups subtract, verified groups add.
     /// Holders at or below `DEPRIORITISE_AT` are skipped while any
     /// better-scored holder can serve a group.
@@ -153,6 +156,7 @@ impl Scheduler {
                 .map(|(name, held)| HolderState {
                     name,
                     held,
+                    missing_groups: BTreeSet::new(),
                     score: 0,
                     in_flight: 0,
                 })
@@ -172,7 +176,7 @@ impl Scheduler {
         let r = self.group_range(g);
         match &self.holders[h].held {
             HeldRanges::Complete => true,
-            HeldRanges::Unknown => true,
+            HeldRanges::Unknown => !self.holders[h].missing_groups.contains(&g),
             HeldRanges::Ranges(rs) => rs.iter().any(|&(s, e)| s <= r.start && r.end <= e),
         }
     }
@@ -337,8 +341,9 @@ impl Scheduler {
                 // that claimed `Complete` but reports a gap is downgraded
                 // to explicit ranges (full blob minus the gap); without
                 // this a dead `Complete` holder would be retried forever.
-                // An optimistic (`Unknown`) holder stays optimistic but
-                // loses score so known holders are preferred next.
+                // An optimistic (`Unknown`) holder learns only exclusions:
+                // the unreported remainder must not become a known claim.
+                let missing_groups = self.groups_in(range);
                 match &mut self.holders[holder].held {
                     HeldRanges::Ranges(rs) => {
                         let mut out = Vec::new();
@@ -367,10 +372,13 @@ impl Scheduler {
                         self.holders[holder].held = HeldRanges::Ranges(out);
                     }
                     HeldRanges::Unknown => {
+                        self.holders[holder]
+                            .missing_groups
+                            .extend(missing_groups.iter().copied());
                         self.holders[holder].score -= 1;
                     }
                 }
-                for g in self.groups_in(range) {
+                for g in missing_groups {
                     if let GroupState::InFlight(h) = self.state[g as usize] {
                         if h == holder {
                             self.state[g as usize] = GroupState::Wanted;
@@ -619,6 +627,60 @@ mod tests {
         }
         assert!(s.is_complete());
         assert!(s.uncovered().is_none());
+    }
+
+    #[test]
+    fn optimistic_remainder_does_not_outrank_known_claims() {
+        // Oracle: negative knowledge is not a positive claim. Even with a
+        // better score, the unknown remainder loses to an explicit holder.
+        let mut s = Scheduler::new(
+            blob(5),
+            vec![
+                ("optimistic".into(), HeldRanges::Unknown),
+                ranges("known", vec![(blob(3), blob(5))]),
+            ],
+        );
+        s.apply(SchedEvent::Verified {
+            holder: 0,
+            range: ByteRange::new(0, blob(2)),
+        });
+        s.apply(SchedEvent::Missing {
+            holder: 0,
+            range: ByteRange::new(blob(2), blob(3)),
+        });
+        let assigned = s.assignments();
+        assert_eq!(
+            assigned,
+            vec![Assignment {
+                holder: 1,
+                ranges: vec![ByteRange::new(blob(3), blob(5))],
+            }]
+        );
+    }
+
+    #[test]
+    fn all_optimistic_holders_missing_exhausts_coverage() {
+        // Oracle: each holder is tried once, then nobody-home is explicit.
+        let range = ByteRange::new(0, blob(1));
+        let mut s = Scheduler::new(
+            blob(1),
+            vec![
+                ("a".into(), HeldRanges::Unknown),
+                ("b".into(), HeldRanges::Unknown),
+            ],
+        );
+        for holder in 0..2 {
+            assert_eq!(
+                s.assignments(),
+                vec![Assignment {
+                    holder,
+                    ranges: vec![range]
+                }]
+            );
+            s.apply(SchedEvent::Missing { holder, range });
+        }
+        assert!(s.assignments().is_empty());
+        assert_eq!(s.uncovered(), Some(range));
     }
 
     proptest::proptest! {
