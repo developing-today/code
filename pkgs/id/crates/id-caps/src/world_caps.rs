@@ -2132,10 +2132,10 @@ mod tests {
 
     #[test]
     fn http_fetch_declared_sources_validate_and_admit_like_allowlist_entries() {
-        // Oracle (#18746): a declared entry canonicalizes to the
-        // normalized host (plus its port when named), refuses
-        // URL-shaped or wildcard spellings, and admits exactly the
-        // URLs the same spelling would admit as an allowlist entry.
+        // Oracle: the declaration grammar accepts a host with an
+        // optional numeric port, canonicalizes valid entries, and
+        // refuses malformed or URL-shaped spellings before the same
+        // entry is used by the allowlist matcher.
         assert_eq!(
             validate_http_fetch_entry("EXAMPLE.com.").unwrap(),
             "example.com"
@@ -2154,6 +2154,9 @@ mod tests {
             "example.com/path",
             "user@example.com",
             "*.example.com",
+            "example.com:",
+            "example.com:abc",
+            "example.com:80x",
             "example.com:99999",
             "exa mple.com",
         ] {
