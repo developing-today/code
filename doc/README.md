@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T10-55-18Z_verification_quota-plane-frontier-1149-after-triage-20261204/` — #20074 slice of #1149: frontier re-verification after the 2026-12-04 triage refresh (task 27082) — frontier UNMOVED: roster fully closed, acceptance remainder in non-roster children #1173/#2490 unchanged; wake WAKE-2307N-1149 recorded. Author: Archer lane 2307-N.
+
 - `2026-12-05T10-52-52Z_verification_fleet-orchestration-frontier-12950-after-20023/` — #20073 slice of #12950: frontier re-verification after slice #20023 (PR #20037) — frontier UNMOVED: newest open-sub update #1334 2026-12-05T00:27:00Z predates the slice; wake WAKE-2307N-12950 recorded. Author: Archer lane 2307-N.
 
 - `2026-12-05T03-49-54Z_verification_override-ledger-frontier-after-19951/` — #19996 slice of #18342: frontier re-verification after slice 3 (PR #19951, merged 2026-12-05T00:37:49Z) — all three standalone units on main (#18883 ledger, #19930 pre-switch gate, #19951 post-switch probe closure); remaining frontier is the rebuild/switch wiring leg sequenced after U2 #18338 (OPEN). Wake WAKE-2107O-18342. Author: Archer lane 2107-O.
