@@ -1050,6 +1050,13 @@ fn test_cli_peers_depth_accepts_two() {
     assert_peers_depth("2", 2);
 }
 
+#[test]
+fn test_cli_peers_depth_repeated_positive_parses() {
+    for (input, expected) in [("0", 0), ("1", 1), ("2", 2)] {
+        assert_peers_depth(input, expected);
+    }
+}
+
 fn assert_peers_depth(input: &str, expected: i32) {
     let cli = Cli::try_parse_from(["id", "peers", "--depth", input]).unwrap();
     match cli.command {
