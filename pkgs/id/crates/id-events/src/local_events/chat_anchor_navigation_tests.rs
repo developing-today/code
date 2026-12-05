@@ -87,8 +87,18 @@ fn project(
     threads: &BTreeMap<Hash, u64>,
     anchors: &[AnchorRecord],
 ) -> NavGraph {
+    let readable: BTreeSet<Hash> = notes.iter().map(|note| note.id).collect();
+    project_with_readable(notes, &readable, threads, anchors)
+}
+
+fn project_with_readable(
+    notes: &[NoteRecord],
+    readable: &BTreeSet<Hash>,
+    threads: &BTreeMap<Hash, u64>,
+    anchors: &[AnchorRecord],
+) -> NavGraph {
     let mut graph = NavGraph::new();
-    for note in notes {
+    for note in notes.iter().filter(|note| readable.contains(&note.id)) {
         graph
             .insert_node(Node {
                 id: NodeId::new(note.id.to_hex()),
@@ -98,7 +108,6 @@ fn project(
             })
             .unwrap();
     }
-    let readable: BTreeSet<Hash> = notes.iter().map(|note| note.id).collect();
     let can_read = |id: &Hash| readable.contains(id);
     let receipts: BTreeMap<Hash, u64> = anchors
         .iter()
@@ -374,4 +383,38 @@ fn nonmembers_and_revoked_cursor_pages_receive_no_thread_results() {
     )
     .unwrap();
     assert!(resumed.items.is_empty());
+}
+
+#[test]
+fn unreadable_object_endpoints_do_not_enter_chat_anchor_edges() {
+    let author = [2; 32];
+    let note = note(hash(50), author);
+    let group = hash(51);
+    let threads = BTreeMap::from([(group, 1)]);
+    let anchors = vec![bind(
+        52,
+        group,
+        ObjectRef::new(note.id, author),
+        AnchorRelation::About,
+        None,
+        &[],
+    )];
+    let graph = project_with_readable(
+        std::slice::from_ref(&note),
+        &BTreeSet::new(),
+        &threads,
+        &anchors,
+    );
+    assert!(graph.node(&chat_thread_id(group)).is_some());
+    assert!(graph.node(&NodeId::new(note.id.to_hex())).is_none());
+    assert_eq!(graph.edge_count(), 0);
+    assert!(
+        threads_for_object(
+            &graph,
+            &Request::new(NodeId::new(note.id.to_hex()), 20),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .is_err()
+    );
 }
