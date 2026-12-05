@@ -126,6 +126,55 @@ fleet kv blob gc eu/standard
   through the door. It exits 0 when the door, the credential and the
   primary all work.
 
+## Validate the KV bindings before deployment (#19872)
+
+The authoritative deployment shape is `pkgs/fleet/hosted-worker/wrangler.toml`,
+released through `.github/workflows/cf-worker-versions-release.yml` (the
+staged, exact-commit Cloudflare versions gate). The four KV settings map
+to their sources as follows — the same split as the "Wire the door"
+table above:
+
+| Setting | Source |
+| ------- | ------ |
+| `KV_LIBSQL_URL` | `[vars]` in `wrangler.toml` (per environment) |
+| `KV_LIBSQL_AUTH_TOKEN` | Worker secret, installed by name at deployment (`wrangler versions secret put`); the value is minted when the primary is provisioned and never lives in a file |
+| `KV_GROUP_LIBSQL_URLS` | `[vars]` in `wrangler.toml` (per environment) |
+| `KV_GROUP_LIBSQL_AUTH_TOKENS` | Worker secret, installed by name at deployment; one entry per provisioned group database |
+
+Before pointing traffic at an environment, run the preflight against
+that environment's exported vars and secrets:
+
+```sh
+cd pkgs/fleet/hosted-worker
+npm run kv-preflight
+```
+
+It prints a JSON assessment (primary configured or not, group
+databases counted and named, problems as stable codes) and exits 1
+when the bindings are not ready — an absent primary reports
+`kv_primary_not_configured`, the door's own refusal code, and
+malformed group maps are named per entry instead of being silently
+dropped the way the door's runtime parse drops them. The output never
+contains a configured value, so it is safe to paste into an issue or
+a deploy log.
+
+Non-production verification, in an isolated environment (a wrangler
+`--env` target or a preview version — never production):
+
+1. With the four settings absent, `GET /health` reports
+   `kv.primary_configured` false and `kv.groups_configured` 0, and
+   the kv door answers 503 `kv_primary_not_configured` — the
+   documented fail-closed response.
+2. Set the four settings for that environment only, redeploy that
+   environment, and re-check: the preflight exits 0, `/health`
+   reports `kv.primary_configured` true and `kv.groups_configured`
+   equal to the wired group count, and `fleet kv sync` from a wired
+   host exits 0.
+3. Rollback is removing only these four settings from that
+   environment and redeploying; no other door's configuration is
+   touched. Production deployment remains a separate hands action
+   after this verification is on record.
+
 ## What the door refuses
 
 The door forwards only the statements in
