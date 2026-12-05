@@ -73,6 +73,37 @@ class FakeRestic:
         raise AssertionError(f"unexpected command: {argv}")
 
 
+class ExactSnapshotSelectionTests(unittest.TestCase):
+    """Oracle: the selected snapshot carries every required database tag."""
+
+    def test_latest_snapshot_requires_the_requested_database_tag(self):
+        snapshots = [
+            {
+                "id": "newer-fleet-queue",
+                "time": "2026-12-05T12:00:00Z",
+                "tags": ["class-a", "mesh=turso-mesh", "db=fleet-queue"],
+            },
+            {
+                "id": "older-atlas",
+                "time": "2026-12-04T12:00:00Z",
+                "tags": ["class-a", "mesh=turso-mesh", "db=atlas"],
+            },
+        ]
+
+        def restic_runner(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, json.dumps(snapshots), "")
+
+        selected = VERIFY._latest_snapshot(
+            "atlas",
+            "fixture-repo",
+            "restic",
+            {"RESTIC_PASSWORD": "fixture"},
+            restic_runner,
+        )
+
+        self.assertEqual(selected, "older-atlas")
+
+
 class TursoMeshRestoreVerifyTests(unittest.TestCase):
     def run_verify(self, root, fake):
         return VERIFY.run_verify(
