@@ -47,7 +47,7 @@ use crate::world_export::{
 use crate::world_limits::RuntimeLimits;
 use crate::world_session::WorldService;
 use crate::world_storage::{JOURNAL_FILE, WalkLimits, inventory};
-use crate::world_store::{OpenReport, open_world};
+use crate::world_store::{OpenReport, open_world, open_world_in_partition};
 
 /// Version of the [`HostFile`] schema written by this module.
 pub const HOST_FILE_VERSION: u32 = 1;
@@ -1601,21 +1601,52 @@ fn host_limits() -> (WorldLimits, RuntimeLimits) {
 /// # Errors
 ///
 /// Fails for a name that cannot be a world directory, a missing world
-/// directory, and a replay failure.
+/// directory, a corrupt existing host file, a catalog/journal partition
+/// mismatch, and a replay failure. An absent catalog remains unassigned;
+/// a journal's binding never supplies authority missing from the catalog.
 pub async fn open_in_root(root: &Path, name: &str) -> Result<(WorldService, OpenReport)> {
+    validate_name(name)?;
+    let file = if HostFile::path_for(root).try_exists()? {
+        Some(HostFile::load(root)?)
+    } else {
+        None
+    };
+    let jurisdiction = file
+        .as_ref()
+        .and_then(|file| file.worlds.get(name))
+        .and_then(WorldRecord::jurisdiction);
+    open_in_root_with_jurisdiction(root, name, jurisdiction).await
+}
+
+// Both standalone replay and supervisor transitions use the catalog's label,
+// never a request or the journal sidecar. The journal rechecks under its lock
+// before reading/recovering bytes or opening ancillary world stores.
+async fn open_in_root_with_jurisdiction(
+    root: &Path,
+    name: &str,
+    jurisdiction: Option<&str>,
+) -> Result<(WorldService, OpenReport)> {
     validate_name(name)?;
     let dir = root.join(name);
     anyhow::ensure!(dir.is_dir(), "no world named {name:?} in this data root");
     let (world_limits, runtime_limits) = host_limits();
-    open_world(
-        &dir,
-        name,
-        world_limits,
-        runtime_limits,
-        |handle: WorldHandle| WorldService::new(handle, None),
-    )
-    .await
-    .with_context(|| format!("replaying world {name:?}"))
+    let service = |handle: WorldHandle| WorldService::new(handle, None);
+    let opened = match jurisdiction {
+        Some(jurisdiction) => {
+            open_world_in_partition(
+                &dir,
+                name,
+                jurisdiction,
+                world_limits,
+                runtime_limits,
+                None,
+                service,
+            )
+            .await
+        }
+        None => open_world(&dir, name, world_limits, runtime_limits, service).await,
+    };
+    opened.with_context(|| format!("replaying world {name:?}"))
 }
 
 /// Inspect `name` in the data root `root` that `file` describes, reading
@@ -2424,7 +2455,12 @@ impl Supervisor {
     /// already have validated (and, on success, recorded) the transition.
     /// Replay `name` from its journal without recording or holding it.
     async fn open_unrecorded(&self, name: &str) -> Result<(WorldService, OpenReport)> {
-        open_in_root(&self.root, name).await
+        let record = self
+            .file
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this data root"))?;
+        open_in_root_with_jurisdiction(&self.root, name, record.jurisdiction()).await
     }
 
     async fn replay_live(&mut self, name: &str) -> Result<OpenReport> {
