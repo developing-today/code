@@ -183,10 +183,6 @@ fn sandbox_engine() -> Result<Engine> {
 /// calls reach the fuel-slice check at least this often; short calls
 /// below `SHORT_GUEST_CALL_FUEL` finish without a permit queue round trip.
 const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(125);
-// The Ryzen 7 7840U isolation profile measured at most 4,890 fuel
-// between 125us epoch checks for the victim. Keep the threshold below
-// that observed turn size so unknown/long calls can offer their permit.
-pub(crate) const GUEST_YIELD_FUEL_PER_TURN: u64 = 2_000;
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread
@@ -243,7 +239,7 @@ fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_lim
             let spent = fuel_limit.saturating_sub(context.get_fuel().unwrap_or(fuel_limit));
             permit.yield_turn_adaptively(
                 spent,
-                GUEST_YIELD_FUEL_PER_TURN,
+                crate::guest_burn::GUEST_YIELD_FUEL_PER_TURN,
                 crate::guest_burn::SHORT_GUEST_CALL_FUEL,
             );
         }

@@ -90,6 +90,11 @@ const MAX_FAIR_WAIT_AGE: Duration = Duration::from_millis(100);
 /// keep slicing that key's later calls.
 pub(crate) const SHORT_GUEST_CALL_FUEL: u64 = 3_000_000;
 
+/// Yield threshold used at the sandbox's 125us epoch boundary. The AMD
+/// reference profile observed at most 4,890 fuel per turn; this lower
+/// bound lets unknown/long calls offer their permit before that turn ends.
+pub(crate) const GUEST_YIELD_FUEL_PER_TURN: u64 = 2_000;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum CallClass {
     #[default]
@@ -996,7 +1001,7 @@ mod tests {
         let spinner = thread::spawn(move || {
             let gave_way = spinner.yield_turn_adaptively(
                 4_890,
-                crate::sandbox::GUEST_YIELD_FUEL_PER_TURN,
+                GUEST_YIELD_FUEL_PER_TURN,
                 SHORT_GUEST_CALL_FUEL,
             );
             spinner.settle(4_890);
