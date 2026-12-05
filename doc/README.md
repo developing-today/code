@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-24-16Z_verification_hosted-editions-frontier-9078-after-20012/` — #20127 slice of #9078: frontier re-verification after slice #20012 — frontier MOVED at programme level (eight hosted PM surface PRs landed after the last record: #20043, #20087, #20090, #20093, #20099, #20101, #20107, #20112), component roster unmoved (open #9079/#9086 only); wake WAKE-0437C-9078 recorded. Author: Archer lane 0437-C.
+
 - `2026-12-05T11-13-34Z_verification_pool-effort-frontier-9399-after-19997/` — #20122 slice of #9399: frontier re-verification after slice #19997 — frontier MOVED: D1-S1 #20058 closed via merged OpenCode PR #3017, map reconciliations PR #20100 + PR #20113 merged while #20096 stays open, D1/D5 fanout queued with D1-S2 #20059 as critical-path blocker; wake WAKE-0437C-9399 recorded. Author: Archer lane 0437-C.
 
 - `2026-12-05T10-58-49Z_verification_override-ledger-frontier-18342-after-19951/` — #20076 slice of #18342: frontier re-verification after slice 3 (PR #19951) — frontier UNMOVED since 2026-12-05T00:38:23Z; sole remainder = scheduled-switch wiring with #18338; wake WAKE-2307N-18342 recorded. Author: Archer lane 2307-N.
