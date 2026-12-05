@@ -32,6 +32,107 @@
 //! capability (proven against the real API contract, recorded as
 //! evidence) changes the default.
 
+/// Version of the AUTH-01 ownership matrix (not an enforcement flag).
+pub const FIELD_AUTHORITY_SCHEMA_VERSION: &str = "fleet.field-authority/v1";
+
+/// Closed field classes from AUTH-01 §3. Adapters must classify concrete
+/// fields explicitly; unknown names must be passed as `None`, never guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldClass {
+    FleetDescriptive,
+    FleetLifecycle,
+    FleetPriority,
+    FleetRelation,
+    FleetNote,
+    PublicStatusReason,
+    CreationProvenance,
+    GitHubResource,
+    GitHubManagedSection,
+    GitHubManagedComment,
+    ProjectField,
+}
+
+/// Existing authority that must perform its own checks. Routing is not a grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldOwner {
+    Lifecycle,
+    Priority,
+    Relations,
+    ManagedSection,
+    ManagedComment,
+}
+
+/// First-failure refusals for the ownership stage, AUTH-01 §5 steps 1–4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnershipRefusal {
+    Unauthenticated,
+    OperationIdRequired,
+    FieldUnclassified,
+    ProvenanceWriteOnce,
+    ProjectSoleWriter,
+}
+
+impl OwnershipRefusal {
+    /// Stable, non-sensitive refusal code; never carries field/note contents.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Unauthenticated => "UNAUTHENTICATED",
+            Self::OperationIdRequired => "OPERATION_ID_REQUIRED",
+            Self::FieldUnclassified => "FIELD_UNCLASSIFIED",
+            Self::ProvenanceWriteOnce => "PROVENANCE_WRITE_ONCE",
+            Self::ProjectSoleWriter => "PROJECT_SOLE_WRITER",
+        }
+    }
+}
+
+/// Preflight result only: there is intentionally no `Allowed` variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnershipDisposition {
+    Refused(OwnershipRefusal),
+    Routed(FieldOwner),
+    /// Ownership checks passed, but grant, scope, source floor, resource,
+    /// baseline, reason, visibility and confirmation MUST still be checked.
+    /// This is not an effect plan and must never authorize a transaction.
+    RequiresAuthorization,
+}
+
+/// Every outcome records which ownership matrix was used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnershipDecision {
+    pub matrix_version: &'static str,
+    pub disposition: OwnershipDisposition,
+}
+
+/// Trusted configuration supplied by the policy owner, not request payload.
+/// The census names the PM orchestrator as logical sole writer, not a token
+/// or delivery class. `None`/blank fails closed for Project mutations.
+pub struct FieldOwnershipPolicy<'a> {
+    pub project_writer_principal_ref: Option<&'a str>,
+}
+
+/// Inputs needed only for ownership preflight. Principal comes from the auth
+/// layer; no actor/role claim is accepted here. Creation phase and field class
+/// are derived by the trusted command adapter, not client authority fields.
+pub struct FieldOwnershipRequest<'a> {
+    pub principal: Option<&'a super::contracts::AuthenticatedPrincipal>,
+    pub operation_id: Option<&'a str>,
+    pub field_class: Option<FieldClass>,
+    pub at_creation: bool,
+    pub dry_run: bool,
+}
+
+/// Pure ownership preflight, deliberately stopping before AUTH-01 §5 step 5.
+/// Does not fetch policy, check grants, plan writes, or enforce adapters.
+pub fn check_field_ownership(
+    _policy: &FieldOwnershipPolicy<'_>,
+    _request: &FieldOwnershipRequest<'_>,
+) -> OwnershipDecision {
+    OwnershipDecision {
+        matrix_version: FIELD_AUTHORITY_SCHEMA_VERSION,
+        disposition: OwnershipDisposition::RequiresAuthorization,
+    }
+}
+
 /// The exact start marker of a Fleet-managed body section.
 pub const SECTION_START: &str = "<!-- fleet:managed-section:start -->";
 /// The exact end marker of a Fleet-managed body section.
@@ -316,6 +417,172 @@ pub fn reconcile_after_patch_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn agent() -> super::super::contracts::AuthenticatedPrincipal {
+        super::super::contracts::AuthenticatedPrincipal {
+            principal_ref: "agent".into(),
+            capabilities: vec!["*".into(), "priority.write".into()],
+        }
+    }
+
+    fn request(
+        principal: &super::super::contracts::AuthenticatedPrincipal,
+    ) -> FieldOwnershipRequest<'_> {
+        FieldOwnershipRequest {
+            principal: Some(principal),
+            operation_id: Some("op-1"),
+            field_class: Some(FieldClass::ProjectField),
+            at_creation: false,
+            dry_run: false,
+        }
+    }
+
+    /// Oracle: AUTH-01 §6: a full capability list cannot replace the
+    /// configured sole-writer identity; missing policy fails closed too.
+    #[test]
+    fn pmo_auth_rejects_unscoped_project_write() {
+        let agent = agent();
+        for writer in [None, Some(""), Some("   "), Some("pm-orchestrator")] {
+            let decision = check_field_ownership(
+                &FieldOwnershipPolicy {
+                    project_writer_principal_ref: writer,
+                },
+                &request(&agent),
+            );
+            assert_eq!(decision.matrix_version, FIELD_AUTHORITY_SCHEMA_VERSION);
+            assert_eq!(
+                decision.disposition,
+                OwnershipDisposition::Refused(OwnershipRefusal::ProjectSoleWriter)
+            );
+        }
+        let decision = check_field_ownership(
+            &FieldOwnershipPolicy {
+                project_writer_principal_ref: Some("agent"),
+            },
+            &request(&agent),
+        );
+        assert_eq!(
+            decision.disposition,
+            OwnershipDisposition::RequiresAuthorization
+        );
+    }
+
+    /// Oracle: AUTH-01 §3 routes, never authorizes, priority writes;
+    /// PRI-01 must still fail closed without a current owner policy.
+    #[test]
+    fn pmo_auth_protected_priority_requires_owner_policy() {
+        use super::super::contracts::WorkRef;
+        use super::super::priority::{
+            PriorityError, PriorityField, PriorityWrite, WriteSource, check_priority_write,
+        };
+        let agent = agent();
+        let mut req = request(&agent);
+        req.field_class = Some(FieldClass::FleetPriority);
+        let policy = FieldOwnershipPolicy {
+            project_writer_principal_ref: None,
+        };
+        assert_eq!(
+            check_field_ownership(&policy, &req).disposition,
+            OwnershipDisposition::Routed(FieldOwner::Priority)
+        );
+        // Even a claimed owner source is not a policy or authenticated owner.
+        for source in [WriteSource::ManualWrite, WriteSource::OwnerAction] {
+            let write = PriorityWrite {
+                work: WorkRef {
+                    authority_id: "fleet".into(),
+                    work_id: "1".into(),
+                },
+                owner_policy_ref: None,
+                source,
+                field: PriorityField::Membership,
+            };
+            assert_eq!(
+                check_priority_write(&write, None, None, Some(&agent)),
+                Err(PriorityError::OwnerPolicyUnavailable)
+            );
+        }
+    }
+
+    /// Oracle: AUTH-01 §5 first failure wins. Exhaust the finite model
+    /// across authentication, operation ID, classification and dry-run.
+    #[test]
+    fn pmo_auth_ownership_refusal_order_model() {
+        let agent = agent();
+        let policy = FieldOwnershipPolicy {
+            project_writer_principal_ref: None,
+        };
+        for authenticated in [false, true] {
+            for operation_id in [None, Some(""), Some("  "), Some("op")] {
+                for field_class in [None, Some(FieldClass::ProjectField)] {
+                    for dry_run in [false, true] {
+                        let req = FieldOwnershipRequest {
+                            principal: authenticated.then_some(&agent),
+                            operation_id,
+                            field_class,
+                            at_creation: false,
+                            dry_run,
+                        };
+                        let expected = if !authenticated {
+                            OwnershipRefusal::Unauthenticated
+                        } else if !dry_run && operation_id.unwrap_or("").trim().is_empty() {
+                            OwnershipRefusal::OperationIdRequired
+                        } else if field_class.is_none() {
+                            OwnershipRefusal::FieldUnclassified
+                        } else {
+                            OwnershipRefusal::ProjectSoleWriter
+                        };
+                        assert_eq!(
+                            check_field_ownership(&policy, &req).disposition,
+                            OwnershipDisposition::Refused(expected)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Oracle: AUTH-01 §3 ownership table. Every class is represented;
+    /// neither routing nor passing preflight yields a mutation permit.
+    #[test]
+    fn pmo_auth_ownership_closed_matrix() {
+        use FieldClass::*;
+        use OwnershipDisposition::*;
+        let rows = [
+            (FleetDescriptive, RequiresAuthorization),
+            (FleetLifecycle, Routed(FieldOwner::Lifecycle)),
+            (FleetPriority, Routed(FieldOwner::Priority)),
+            (FleetRelation, Routed(FieldOwner::Relations)),
+            (FleetNote, RequiresAuthorization),
+            (PublicStatusReason, RequiresAuthorization),
+            (
+                CreationProvenance,
+                Refused(OwnershipRefusal::ProvenanceWriteOnce),
+            ),
+            (GitHubResource, RequiresAuthorization),
+            (GitHubManagedSection, Routed(FieldOwner::ManagedSection)),
+            (GitHubManagedComment, Routed(FieldOwner::ManagedComment)),
+            (ProjectField, Refused(OwnershipRefusal::ProjectSoleWriter)),
+        ];
+        let agent = agent();
+        let policy = FieldOwnershipPolicy {
+            project_writer_principal_ref: None,
+        };
+        for (field, expected) in rows {
+            for dry_run in [false, true] {
+                let mut req = request(&agent);
+                req.field_class = Some(field);
+                req.dry_run = dry_run;
+                assert_eq!(check_field_ownership(&policy, &req).disposition, expected);
+            }
+        }
+        let mut req = request(&agent);
+        req.field_class = Some(CreationProvenance);
+        req.at_creation = true;
+        assert_eq!(
+            check_field_ownership(&policy, &req).disposition,
+            RequiresAuthorization
+        );
+    }
 
     fn baseline_body() -> String {
         format!("human intro\n{SECTION_START}\nmanaged v1\n{SECTION_END}\nhuman outro\n")
