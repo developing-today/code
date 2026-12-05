@@ -1054,7 +1054,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metrics_frame_reports_each_host_metric_after_a_scripted_session() {
+    async fn capacity_metrics_frame_reports_host_and_identity_free_session_metrics() {
         // F11.7 slice 1: after a scripted session (invite, join, input),
         // the `metrics` frame reads back every host metric `id world
         // stats` surfaces.
@@ -1120,6 +1120,32 @@ mod tests {
         );
         assert!(metrics["actor_queue_depth"].is_u64(), "{metrics}");
         assert!(metrics["actor_queue_depth_max"].is_u64(), "{metrics}");
+        assert!(
+            metrics["host_capacity"].is_object(),
+            "world stats must include the hub's host-wide snapshot: {metrics}"
+        );
+        assert_eq!(metrics["host_capacity"]["active_worlds"], 1, "{metrics}");
+        assert!(
+            metrics["host_capacity"]["durable_append_latency"]["count"].is_u64(),
+            "host durable-write histogram is present: {metrics}"
+        );
+        let session_metrics = metrics["outbound_sessions"]
+            .as_array()
+            .expect("world stats includes bounded per-session outbound metrics");
+        assert!(
+            !session_metrics.is_empty(),
+            "the live stats reader contributes a session snapshot: {metrics}"
+        );
+        assert!(
+            session_metrics.iter().all(|session| {
+                session["queued_bytes"].is_u64()
+                    && session["oldest_queued_age_ms"].is_u64()
+                    && session["delivered_frames"].is_u64()
+                    && session.get("participant_id").is_none()
+                    && session.get("session_id").is_none()
+            }),
+            "per-session metrics are bounded numeric snapshots without identities: {metrics}"
+        );
     }
 
     /// Read frames until a non-snapshot/non-view reply arrives.
