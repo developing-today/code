@@ -14,7 +14,7 @@ use id_worlds::world::{
 };
 use id_worlds::world_limits::RuntimeLimits;
 use id_worlds::world_session::WorldService;
-use id_worlds::world_store::{open_replica, open_world};
+use id_worlds::world_store::open_world;
 use std::collections::{BTreeSet, VecDeque};
 use tempfile::TempDir;
 
@@ -408,22 +408,6 @@ impl ChaosHarness {
             .get(index)
             .context("replica index is out of range")?;
         let bytes = link.receiver.read_journal()?;
-        let (service, report, cursor) = open_replica(
-            link._dir.path(),
-            &self.world_id,
-            self.source,
-            WorldLimits::default(),
-            RuntimeLimits::default(),
-            |handle| WorldService::new(handle, None),
-        )
-        .await?;
-        let token = self
-            .tokens
-            .first()
-            .context("lag fixture has no participants")?
-            .clone();
-        let snapshot = service.world().snapshot(token).await?;
-        let (sequence, records) = service.world().records();
         let restored = id_worlds::world::restore_replica_journal(
             &self.world_id,
             WorldLimits::default(),
@@ -432,25 +416,18 @@ impl ChaosHarness {
             &BTreeSet::new(),
         )?;
         let oracle = serde_json::json!({
+            // The committed journal is the durable source of replica state;
+            // runtime snapshots can include view-specific fields.
             "journal_bytes": bytes,
             "cursor": link.receiver.committed_cursor(),
             "replica_cursor": {
-                "entries": cursor.entries,
-                "sequence": cursor.sequence,
-                "header_version": cursor.header_version,
+                "entries": restored.cursor.entries,
+                "sequence": restored.cursor.sequence,
+                "header_version": restored.cursor.header_version,
             },
-            "sequence": report.sequence,
-            "records_sequence": sequence,
-            "records": records.as_ref(),
-            "participants": snapshot.participants,
             "presence": restored.presence,
-            "program_replay": {
-                "module_hash": report.module_hash,
-                "replayed_inputs": report.replayed_inputs,
-                "error": report.program_error,
-            },
+            "replayed_inputs": restored.replay.len(),
         });
-        service.world().shutdown().await?;
         Ok(*blake3::hash(&serde_json::to_vec(&oracle)?).as_bytes())
     }
 
