@@ -119,7 +119,7 @@ test("a device is labelled by what it runs on, not by the engine's name", () => 
 });
 
 test("priority bands in words", () => {
-  expect([10, 20, 30, 40, 50, 70, 90].map(band)).toEqual(["Top", "High", "Normal", "Low", "Low", "Later", "Later"]);
+  expect([1, 2, 3, 4, 5, 7, 9].map(band)).toEqual(["Top", "High", "Normal", "Low", "Low", "Later", "Later"]);
   expect([band(null), band(undefined), band("")]).toEqual(["Normal", "Normal", "Normal"]);
 });
 

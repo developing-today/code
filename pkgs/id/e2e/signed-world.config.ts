@@ -9,8 +9,12 @@ if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("In
 const baseURL = `http://127.0.0.1:${port}`;
 const quoted = "'" + executable.replaceAll("'", "'\\''") + "'";
 
+// The default signed-world suite remains the structured screen fixture.
+const fixture = process.env.ID_SIGNED_WORLD_E2E_PROGRAM ?? "screen";
+if (fixture !== "screen" && fixture !== "text-counter") throw new Error("Unknown signed world fixture");
+
 export default defineConfig({
-  testDir: "./signed-world",
+  testDir: fixture === "text-counter" ? "./signed-world-text" : "./signed-world",
   workers: 1,
   retries: 0,
   reporter: "list",
@@ -23,7 +27,7 @@ export default defineConfig({
     { name: "firefox", use: { ...devices["Desktop Firefox"], baseURL } },
   ],
   webServer: {
-    command: `${quoted} ${port}`,
+    command: `${quoted} ${port} ${fixture}`,
     url: `${baseURL}/world`,
     reuseExistingServer: false,
     timeout: 60_000,

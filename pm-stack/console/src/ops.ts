@@ -68,12 +68,12 @@ function fromStore(cell: { type?: string; value?: string | number | null } | und
 export const QUEUE_ASK_MS = 20_000;
 /** How long one store has to answer the Platform screen's asking. */
 export const STORE_ASK_MS = 10_000;
-/** Queue priorities, most urgent first: the steps of the `fleet.queue`
- * v1 profile (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`),
- * including the ratified #7030 bands 15 (expedite) and 25 (next-up).
- * The bands are profile steps like any other: they are never snapped
- * to a neighbouring scale value (#16858). */
+/** Named queue-priority anchors, most urgent first. Every integer in
+ * `PRIORITY_MIN..=PRIORITY_MAX` is valid; these values only give the
+ * category and band labels a shared orientation. */
 export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
+export const PRIORITY_MIN = 1;
+export const PRIORITY_MAX = 999;
 
 export { OpError };
 
@@ -499,8 +499,13 @@ export class Ops {
    */
   async setTaskPriority(task: unknown, priority: unknown) {
     const t = id(task, "task");
-    if (!PRIORITY_SCALE.includes(priority as (typeof PRIORITY_SCALE)[number])) {
-      throw new OpError(400, `priority: one of ${PRIORITY_SCALE.join(", ")}`);
+    if (
+      typeof priority !== "number" ||
+      !Number.isSafeInteger(priority) ||
+      priority < PRIORITY_MIN ||
+      priority > PRIORITY_MAX
+    ) {
+      throw new OpError(400, `priority: an integer from ${PRIORITY_MIN} through ${PRIORITY_MAX}`);
     }
     const [result] = await this.pipeline([
       {
