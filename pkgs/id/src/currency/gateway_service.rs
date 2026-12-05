@@ -1016,61 +1016,23 @@ fn registry_startup_mode<S: Store>(
         )));
     }
 
-    // A custom Store can keep source compatibility by relying on the
-    // default no-snapshot method. For those stores, compare every row the
-    // intent log can name. Implementations with additional rows should
-    // override `currency_registry_snapshot` so unreferenced rows are also
-    // included in the fail-closed comparison.
-    let has_known_rows = expected.allocations.iter().any(|allocation| {
-        store.allocation(allocation.ledger_id).is_some()
-            || store.currency_by_ledger(allocation.ledger_id).is_some()
-    }) || expected.currencies.iter().any(|currency| {
-        store.currency_by_id(&currency.currency_id).is_some()
-            || store.currency_by_ledger(currency.ledger_id).is_some()
-    });
-    if !has_known_rows {
+    // A Store that cannot expose a complete snapshot can only be replayed
+    // when it is demonstrably empty. If it already owns any allocation,
+    // comparing just the rows named by the intent log cannot prove there
+    // are no unlogged currencies elsewhere in the store.
+    let has_allocations = [
+        id_currency_registry::LedgerKind::Currency,
+        id_currency_registry::LedgerKind::System,
+        id_currency_registry::LedgerKind::Tenancy,
+    ]
+    .into_iter()
+    .any(|kind| store.highest_in_range(kind).is_some());
+    if !has_allocations {
         return Ok(RegistryStartupMode::ReplayIntents);
     }
-
-    for allocation in &expected.allocations {
-        if store.allocation(allocation.ledger_id) != Some(allocation) {
-            return Err(ServiceError::RegistryMismatch(format!(
-                "allocation {} differs from the posted register intent",
-                allocation.ledger_id
-            )));
-        }
-    }
-    for currency in &expected.currencies {
-        if store.currency_by_id(&currency.currency_id) != Some(currency)
-            || store.currency_by_ledger(currency.ledger_id) != Some(currency)
-        {
-            return Err(ServiceError::RegistryMismatch(format!(
-                "currency {} differs from the posted register intent",
-                currency.currency_id
-            )));
-        }
-        let expected_grants: Vec<IssuerGrant> = expected
-            .grants
-            .iter()
-            .filter(|grant| grant.ledger_id == currency.ledger_id)
-            .cloned()
-            .collect();
-        let actual_grants = store.grants_for_ledger(currency.ledger_id);
-        if normalize_registry_snapshot(CurrencyRegistrySnapshot {
-            allocations: Vec::new(),
-            currencies: Vec::new(),
-            grants: actual_grants,
-        })
-        .grants
-            != expected_grants
-        {
-            return Err(ServiceError::RegistryMismatch(format!(
-                "grants for currency {} differ from the posted grant intents",
-                currency.currency_id
-            )));
-        }
-    }
-    Ok(RegistryStartupMode::AlreadyReplayed)
+    Err(ServiceError::RegistryMismatch(
+        "store contains allocated rows but does not expose a complete registry snapshot; refusing startup because unlogged rows cannot be ruled out".to_owned(),
+    ))
 }
 
 fn replay_registry<S: Store>(
