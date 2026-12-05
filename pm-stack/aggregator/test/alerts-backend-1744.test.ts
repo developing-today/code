@@ -153,7 +153,7 @@ describe("alerts ledger backend selection (#1744 slice 3)", () => {
   });
 
   test("rollback importer parses its complete CLI strictly before file or remote access", () => {
-    expect(parseRestoreArgs(["--help"])).toEqual({ apply: false, help: true });
+    expect(parseRestoreArgs(["--help"])).toEqual({ apply: false, replace: false, help: true });
     expect(parseRestoreArgs(["--alerts", "shared-alerts.json", "--apply"])).toEqual({
       alerts: "shared-alerts.json",
       apply: true,
