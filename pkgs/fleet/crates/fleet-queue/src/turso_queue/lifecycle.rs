@@ -2701,10 +2701,7 @@ mod reprioritize_tests {
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
             assert!(
-                out["error"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("priority"),
+                out["error"].as_str().unwrap_or("").contains("priority"),
                 "{bad}: {out}"
             );
         }
