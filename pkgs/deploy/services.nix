@@ -28,7 +28,10 @@
   webhookGatewaySinkDeploy,
   pmAggregator,
   pmProjector,
+  bash,
+  coreutils,
   sigtermWitness,
+  pmAggregatorBackendReady,
   pmTunnel,
   irohRelay,
   irohDnsServer,
@@ -505,6 +508,21 @@
       "${sigtermWitness}/bin/sigterm-witness"
       "--log"
       "/home/user/.local/state/pm-aggregator/sigterm-witness.log"
+      "${coreutils}/bin/env"
+      "PM_AGG_HOSTS=127.0.0.1"
+      "PM_AGG_PORT=14870"
+      "PM_AGG_FRESHNESS_PORT=14871"
+    ];
+    execStartPost = [
+      {
+        argv = [
+          "${bash}/bin/bash"
+          "${pmAggregatorBackendReady}"
+          "14870"
+          "30"
+        ];
+        ignoreFailure = false;
+      }
     ];
     # File contents stay on the laptop; the generation carries only
     # their paths. The BWS token is read by the app from its existing
