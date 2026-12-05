@@ -57,6 +57,7 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::Revoked { .. } => "revoked",
         ServerFrame::ProgramChanged { .. } => "program_changed",
         ServerFrame::EventHistoryBegin { .. } => "event_history_begin",
+        ServerFrame::UpdatesDiscovered { .. } => "updates_discovered",
         ServerFrame::EventHistoryEvent { .. } => "event_history_event",
         ServerFrame::Error { .. } => "error",
         ServerFrame::ProviderRequest { .. } => "provider_request",
@@ -96,6 +97,7 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "module_installed",
     "revoked",
     "program_changed",
+    "updates_discovered",
     "event_history_begin",
     "event_history_event",
     "error",
@@ -166,6 +168,10 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         kind: crate::world::WorldEventKind::Chat("x".to_owned()),
     };
     for frame in [
+        ServerFrame::UpdatesDiscovered {
+            candidates: vec![],
+            unverified: vec![],
+        },
         ServerFrame::FormResultStatus {
             form_id: "form-1",
             ok: false,
