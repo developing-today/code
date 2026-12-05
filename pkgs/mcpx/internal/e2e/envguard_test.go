@@ -211,8 +211,6 @@ var safeMCPX = map[string]struct{}{
 	"MCPX_PLUGIN_DAEMON_TOOLS":                  {},
 	"MCPX_PLUGIN_DISABLED_TOOLS":                {},
 	"MCPX_PLUGIN_DISCOVERY_RETRY":               {},
-	"MCPX_PLUGIN_ENV":                           {},
-	"MCPX_PLUGIN_HEADLESS":                      {},
 	"MCPX_PLUGIN_INSTRUCTIONS":                  {},
 	"MCPX_PLUGIN_REMEMBER":                      {},
 	"MCPX_PLUGIN_TOOLS":                         {},

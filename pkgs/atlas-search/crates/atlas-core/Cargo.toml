@@ -23,7 +23,9 @@ tokio = { version = "1", features = ["rt", "time", "net"], optional = true }
 # (scripts/atlas-replica-stage1). Optional for the same reason `lance`
 # is: fleet-search consumes atlas-core by path, so a default-on heavy
 # tree would pollute the fleet workspace lockfile and nix build.
-turso = { version = "=0.8.4", default-features = false, features = ["sync"], optional = true }
+turso = { version = "=0.8.4", default-features = false, features = [
+  "sync",
+], optional = true }
 unicode-normalization = "0.1"
 zstd = "0.14"
 thiserror = "2"

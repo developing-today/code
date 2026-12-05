@@ -98,11 +98,11 @@ pub mod world_key_status;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_forgeries;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod petname;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod screen_codec;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod world_presentation;
 
 #[cfg(feature = "web")]

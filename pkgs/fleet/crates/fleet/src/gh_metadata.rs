@@ -73,7 +73,7 @@
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use fleet_config::Config;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -900,7 +900,6 @@ pub fn extract(metadata: &Value) -> Extracted {
     out
 }
 
-
 // ---------------------------------------------------------------------
 // Canonical projection (design §3.2 / §7 slice 2; #19510): the mirror of
 // the aggregator's `projectPmMetadata` (pm-stack/aggregator/src/
@@ -1099,7 +1098,10 @@ pub fn project_metadata(
     if version != Some(1) {
         return Err(format!(
             "unsupported PM Metadata schema version: {}",
-            block.get("pm_meta").map(Value::to_string).unwrap_or_else(|| "undefined".to_string())
+            block
+                .get("pm_meta")
+                .map(Value::to_string)
+                .unwrap_or_else(|| "undefined".to_string())
         ));
     }
     let mut projector = Projector {
@@ -1277,14 +1279,24 @@ pub fn project_metadata(
     }
 
     // 6. Unknown top-level keys relocate by name.
-    const REGISTERED: [&str; 6] = ["pm_meta", "direct_parent", "links", "lineage", "provenance", "extras"];
+    const REGISTERED: [&str; 6] = [
+        "pm_meta",
+        "direct_parent",
+        "links",
+        "lineage",
+        "provenance",
+        "extras",
+    ];
     for (key, value) in block {
         if !REGISTERED.contains(&key.as_str()) {
             projector.relocate(key, value, "unknown-field");
         }
     }
 
-    projected.insert("extras".to_string(), Value::Object(projector.extras.clone()));
+    projected.insert(
+        "extras".to_string(),
+        Value::Object(projector.extras.clone()),
+    );
     Ok(ProjectedMetadata {
         metadata: Value::Object(projected),
         extras: projector.extras,
@@ -2962,10 +2974,15 @@ mod tests {
             let body = case["body"].as_str().expect("case body");
             let parsed = parse_metadata_block(body)
                 .unwrap_or_else(|e| panic!("{id}: expected parse success, got: {e}"));
-            let block = parsed.block.unwrap_or_else(|| panic!("{id}: expected a block"));
+            let block = parsed
+                .block
+                .unwrap_or_else(|| panic!("{id}: expected a block"));
             let projected = project_metadata(&block, &bindings)
                 .unwrap_or_else(|e| panic!("{id}: expected projection success, got: {e}"));
-            assert_eq!(projected.metadata, expected["metadata"], "{id}: projected metadata");
+            assert_eq!(
+                projected.metadata, expected["metadata"],
+                "{id}: projected metadata"
+            );
             assert_eq!(
                 Value::Object(projected.extras.clone()),
                 expected["extras"],
@@ -2990,9 +3007,15 @@ mod tests {
             actual.sort();
             wanted.sort();
             assert_eq!(actual, wanted, "{id}: relocations");
-            assert!(projected.coercions.is_empty(), "{id}: no profile, no coercions");
+            assert!(
+                projected.coercions.is_empty(),
+                "{id}: no profile, no coercions"
+            );
         }
-        assert_eq!(asserted, 2, "both doctrine_projection cases must carry expected_projection");
+        assert_eq!(
+            asserted, 2,
+            "both doctrine_projection cases must carry expected_projection"
+        );
     }
 
     #[test]
@@ -3012,11 +3035,19 @@ mod tests {
         // Pre-existing extras entries win their keys (§3.2).
         assert_eq!(projected.extras["legacy_tool"], json!("metadata-sweeper"));
         assert_eq!(projected.extras["links"], json!("already-relocated"));
-        let relocated = projected.extras["$relocated"].as_array().expect("$relocated array");
+        let relocated = projected.extras["$relocated"]
+            .as_array()
+            .expect("$relocated array");
         assert_eq!(relocated.len(), 3);
-        assert!(relocated.contains(&json!({"path": "links", "value": {"relation": "parent"}, "reason": "type-mismatch"})));
-        assert!(relocated.contains(&json!({"path": "legacy_tool", "value": "other-writer", "reason": "unknown-field"})));
-        assert!(relocated.contains(&json!({"path": "$custom", "value": 1, "reason": "unknown-field"})));
+        assert!(relocated.contains(
+            &json!({"path": "links", "value": {"relation": "parent"}, "reason": "type-mismatch"})
+        ));
+        assert!(relocated.contains(
+            &json!({"path": "legacy_tool", "value": "other-writer", "reason": "unknown-field"})
+        ));
+        assert!(
+            relocated.contains(&json!({"path": "$custom", "value": 1, "reason": "unknown-field"}))
+        );
         assert_eq!(projected.metadata["links"], json!([]));
     }
 
@@ -3032,7 +3063,10 @@ mod tests {
         let source = json!({"pm_meta": 1, "provenance": {"lane_start_issues": [9060, 9073]}});
         let before = source.to_string();
         let projected = project_metadata(&source, &bindings).expect("projection succeeds");
-        assert_eq!(projected.metadata["provenance"]["lane_start_issues"], json!(["9060", "9073"]));
+        assert_eq!(
+            projected.metadata["provenance"]["lane_start_issues"],
+            json!(["9060", "9073"])
+        );
         assert_eq!(
             projected.coercions,
             vec![PmCoercionApplication {
@@ -3040,14 +3074,22 @@ mod tests {
                 coercion: "int-array-to-string-array".to_string(),
             }]
         );
-        assert_eq!(source.to_string(), before, "projection never mutates the source");
+        assert_eq!(
+            source.to_string(),
+            before,
+            "projection never mutates the source"
+        );
 
         let mut bindings = std::collections::BTreeMap::new();
         bindings.insert(
             "provenance.lane_start_issues".to_string(),
             "string-array-to-int-array".to_string(),
         );
-        for bad in [json!(["12", "x7"]), json!(["12", "07"]), json!(["9007199254740993"])] {
+        for bad in [
+            json!(["12", "x7"]),
+            json!(["12", "07"]),
+            json!(["9007199254740993"]),
+        ] {
             let projected = project_metadata(
                 &json!({"pm_meta": 1, "provenance": {"lane_start_issues": bad}}),
                 &bindings,
@@ -3064,7 +3106,10 @@ mod tests {
             &bindings,
         )
         .expect("projection succeeds");
-        assert_eq!(projected.metadata["provenance"]["lane_start_issues"], json!([12, -3, 0]));
+        assert_eq!(
+            projected.metadata["provenance"]["lane_start_issues"],
+            json!([12, -3, 0])
+        );
     }
 
     #[test]

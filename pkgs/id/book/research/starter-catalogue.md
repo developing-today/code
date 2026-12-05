@@ -29,7 +29,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | asteroids      | Real-time input at rendering rate                                                                                             |
 | space-invaders | Real-time input at rendering rate                                                                                             |
 | pacifism       | Real-time input at rendering rate                                                                                             |
-| decks          | Card/deck substrate the card games build on                                                                                   |
+| decks          | Markdown slide parsing and bounded navigation; not a playing-card engine                                                                                   |
 | cells          | Simulation at cellular scale                                                                                                  |
 | colony         | Simulation at cellular scale                                                                                                  |
 | orbit          | Simulation at orbital scale                                                                                                   |
@@ -58,6 +58,7 @@ tree, and it is a security property, not a gameplay one.
 | snake                                        | Real-time input at rendering rate                                                |
 | breakout                                     | Real-time input at rendering rate                                                |
 | pong                                         | Real-time input at rendering rate                                                |
+| playing-card substrate                       | Deck representation and operations for card-game starters; the slide viewer is not this substrate |
 | war                                          | The smallest two-player card proof                                               |
 | personal calendar                            | Journal-pure state; recurrence rules as pure functions                           |
 | shared world calendar                        | Multi-writer scheduling: concurrent edits to one object set                      |

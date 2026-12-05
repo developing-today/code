@@ -103,7 +103,11 @@ Request:
 { "query": "queue broker lease expiry", "k": 10 }
 ```
 
-`k` is optional and clamped by `clampK` (below). Success is 200 with the search envelope:
+`k` is optional and clamped by `clampK` (below).
+
+Two more body fields steer the cache itself, both booleans defaulting to `false`, both part of the shared versioned query-parameter contract, and both accepted on this route since #18629: `no_cache` skips every cache read — the search runs, and its fresh result refreshes the cache entry — and `realtime` serves only a fresh cache entry, so a stale (or unproven-fresh) entry is never served and the search runs and refreshes it. Neither flag is cache-key material: they change whether the cache is used, never what a correct answer is, so the cache key is identical with and without them. The MCP `search` tool takes the same two arguments (see [The Atlas MCP server](mcp.md)); the service-side meaning of both fields is in [The service HTTP API](service-api.md).
+
+Success is 200 with the search envelope:
 
 ```json
 {

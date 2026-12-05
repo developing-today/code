@@ -2206,6 +2206,7 @@ impl BwsStore {
     }
 }
 
+pub mod capabilities;
 pub mod model;
 mod op;
 pub mod provider;
@@ -3003,8 +3004,7 @@ mod tests {
         // 30s, not the historical 10s that measured latency
         // (14-25s+) made unreachable.
         let mut config = fleet_config::Config::default();
-        config.secrets.cloudflare_door_token_file =
-            Some("tools/door-token".to_string());
+        config.secrets.cloudflare_door_token_file = Some("tools/door-token".to_string());
         let door = CloudflareDoorSource::from_config(&config).unwrap();
         assert_eq!(
             door.timeout,
