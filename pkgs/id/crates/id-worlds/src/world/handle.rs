@@ -1023,12 +1023,14 @@ impl WorldHandle {
 
     /// Install the host-owned per-user function mapper and its configured
     /// intent resolver for this live world. The actor runs them after each
-    /// successfully delivered `time.tick` event. The installation is
-    /// in-memory; actor restart persistence is a separate integration step.
+    /// successfully delivered `time.tick` event. Journal-backed worlds save
+    /// the runtime and its module artifacts in a host-private sidecar before
+    /// acknowledging installation, then restore it before the next tick.
     ///
     /// # Errors
     ///
-    /// Fails if the actor is closed or the world is not writable.
+    /// Fails if the actor is closed, the world is not writable, or the
+    /// host-private checkpoint cannot be persisted.
     #[cfg(feature = "sandbox-exec")]
     pub async fn install_function_tick_runtime(
         &self,
