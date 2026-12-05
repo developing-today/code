@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-40-47Z_verification_issue-graph-frontier-14863/` — #20132 slice of #14863: frontier re-verification — open pool 683 vs audit baseline 777; zero legacy bands in the 546-issue priority scan; audit chain stalled at N23 since 2026-11-30; wake WAKE-0452L-14863 recorded. Author: Archer lane 0452-L.
+
 - `2026-12-05T11-33-35Z_verification_ready-pr-frontier-12280/` — #20131 slice of #12280: frontier re-verification — live roster 52 open PRs (46 draft / 6 ready); ready predicate effectively empty after holds + pkgs/id exclusions; #19485 merged mid-pass 2026-12-05T11:04:43Z; wake WAKE-0452L-12280 recorded. Author: Archer lane 0452-L.
 
 - `2026-12-05T11-30-05Z_verification_fork-upkeep-frontier-10395-after-20050/` — #20130 slice of #10395: frontier re-verification after slice #20050 — frontier UNMOVED except PR #20088 (OpenChamber hash pin refresh, merged 2026-12-05T08:10Z); upstream-merge/build leg remains per task 27575 recheck; wake WAKE-0437C-10395 recorded. Author: Archer lane 0437-C.
