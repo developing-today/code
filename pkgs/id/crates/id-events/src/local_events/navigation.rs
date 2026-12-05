@@ -260,7 +260,7 @@ impl LocalEvents {
                 let receipts = store.first_receipts(&event_ids)?;
                 let created_at = event_ids
                     .iter()
-                    .map(|id| receipts.get(id).copied().unwrap_or(LEGACY_RECEIPT))
+                    .map(|id| receipts.get(id).unwrap_or(LEGACY_RECEIPT))
                     .min()
                     .unwrap_or(LEGACY_RECEIPT);
                 threads.insert(group, created_at);
