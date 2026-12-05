@@ -3384,7 +3384,7 @@
       "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-events --lib chat_anchor_navigation_tests",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-sandbox workspace members)",
+        "job_step": "full-flake-check / Run full nix flake check",
         "state": "active",
         "dispatchable": true
       },
