@@ -1643,6 +1643,7 @@
       "paths": [
         "pm-stack/aggregator/test/*.test.ts",
         "pm-stack/aggregator/src/*.test.ts",
+        "pm-stack/aggregator/tests/*.test.ts",
         "pm-stack/aggregator/src/sources/repo-roadmap.test.ts"
       ],
       "invocation": "cd pm-stack/aggregator && bun test",
@@ -3953,6 +3954,20 @@
       "status": "mapped",
       "related_issues": [17760, 17963],
       "notes": "Registered by #17963: the turso mesh snapshot verification suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.turso-mesh-replicate-drive",
+      "paths": ["nixos/home/turso_mesh_replicate_drive_test.py"],
+      "invocation": "python3 -m unittest discover -s nixos/home -p 'turso_mesh_replicate_drive_test.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run turso mesh R2 to Drive replication tests (#13457 slice 3)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [13457, 17963],
+      "notes": "Adds the failing-first oracle for the one-shot R2-to-Drive replication slice; the test verifies exact snapshot-set equality, Drive-specific failures, secret-name runtime configuration, and strict no-argument CLI parsing."
     },
     {
       "id": "nixos.lab-tunnel.watchdog",

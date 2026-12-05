@@ -18,15 +18,15 @@ implementation issues filed under it. The H issues were linked by text only.
 `GET /issues/9086/sub_issues` = #14259, #14260, #14261, #14262 only, then
 added the missing three (each had no existing parent):
 
-| H | Issue | State at verification | Linkage |
-|---|-------|----------------------|---------|
-| H1 | #14259 | CLOSED | linked by 0822-O |
-| H2 | #14260 | CLOSED | linked by 0822-O |
-| H3 | #14261 | OPEN | linked by 0822-O |
-| H4 | #14262 | OPEN | linked by 0822-O |
-| H5 | #14263 | CLOSED | linked by 0922-J (this slice) |
-| H6 | #14264 | OPEN | linked by 0922-J (this slice) |
-| H7 | #14265 | CLOSED | linked by 0922-J (this slice) |
+| H   | Issue  | State at verification | Linkage                       |
+| --- | ------ | --------------------- | ----------------------------- |
+| H1  | #14259 | CLOSED                | linked by 0822-O              |
+| H2  | #14260 | CLOSED                | linked by 0822-O              |
+| H3  | #14261 | OPEN                  | linked by 0822-O              |
+| H4  | #14262 | OPEN                  | linked by 0822-O              |
+| H5  | #14263 | CLOSED                | linked by 0922-J (this slice) |
+| H6  | #14264 | OPEN                  | linked by 0922-J (this slice) |
+| H7  | #14265 | CLOSED                | linked by 0922-J (this slice) |
 
 Final read-back: `GET /issues/9086/sub_issues` returns all seven —
 14259, 14260, 14261, 14262, 14263, 14264, 14265. Acceptance item

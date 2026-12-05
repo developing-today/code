@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::SigningKey;
@@ -42,8 +43,10 @@ use id_core::waiting::WaitingLimits;
 use id_events::event_store::EventStore;
 use id_store::chain::{ChainExt, decode, sign};
 use id_store::range::Id;
+use id_sync::admission::BridgeBatchAdmission;
 use id_sync::bridge::{BridgeDialer, BridgeStore, BridgeTransport, connect};
-use id_sync::bridge_http::{BridgeHttpClient, PushOutcome, ReqwestHttp};
+use id_sync::bridge_http::{BridgeHttpClient, PushOutcome, ReqwestHttp, pull_all};
+use id_sync::federation::slices::b02_key_revocation::RevocationRegistry;
 
 const NOW_MS_FALLBACK: u64 = 0;
 const READY_TIMEOUT_SECS: u64 = 120;
@@ -374,15 +377,16 @@ async fn live_native_against_hosted_bridge_converges_both_directions() {
     all.extend(b_events.iter().cloned());
     let expected = originals(&all);
     let (_dir_e, mut store_e) = open_store(now);
-    let pulled = client_a.pull(&mut http, &[], None).await.unwrap();
-    assert!(!pulled.more);
-    assert_eq!(pulled.events.len(), 6);
-    let pulled_originals = originals(&pulled.events);
-    assert_eq!(
-        pulled_originals, expected,
-        "the live pull did not return exactly the signed originals"
-    );
-    store_e.bridge_ingest(&pulled.events, now).unwrap();
+    let pull_admission = Arc::new(BridgeBatchAdmission::durable(
+        _dir_e.path(),
+        binding.clone(),
+        Arc::new(Mutex::new(RevocationRegistry::new())),
+    ));
+    let client_pull = client_a.clone().with_admission(pull_admission);
+    let pulled = pull_all(&client_pull, &mut http, &mut store_e, now)
+        .await
+        .unwrap();
+    assert_eq!((pulled.events, pulled.accepted), (6, 6));
     assert_eq!(store_e.bridge_sync_entries().unwrap().len(), 6);
     assert_byte_identical(&store_e, &expected);
 
@@ -395,7 +399,12 @@ async fn live_native_against_hosted_bridge_converges_both_directions() {
     let mut expected_after = expected.clone();
     expected_after.extend(originals(&a_extra));
 
-    let mut dialer = BridgeDialer::new(binding.clone(), id_key.clone());
+    let admission = Arc::new(BridgeBatchAdmission::durable(
+        _dir_a.path(),
+        binding.clone(),
+        Arc::new(Mutex::new(RevocationRegistry::new())),
+    ));
+    let mut dialer = BridgeDialer::new(binding.clone(), id_key.clone()).with_admission(admission);
     // The connect error carries its cause chain: an upgrade
     // refusal (the harness or the DO answering 4xx) reads very
     // differently from a dropped connection, and the next failure

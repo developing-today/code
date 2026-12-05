@@ -13,10 +13,10 @@ The standing wake for this tracker ("#10471 closes or a new native sub-issue app
 - **New firsthand fact this lane:** run 47324615500, read live after completion, ended **status=completed, conclusion=cancelled** (created 2026-12-04T11:22:20Z, updated 2026-12-04T12:27:39Z). It therefore produced **no timing or test verdict**: the recheck the progress note dispatched cannot satisfy or refute #10471.
 - Criterion 1 of #10471 thus still stands on the last completed measurement (lane 1811-B-AG, 2026-12-03T01:32:24Z): median longest leg 3407s over the last 5 completed `mcpx.yml` runs — ~8× the 420s budget, with the `stress: nightly full suite (race/shuffle/repeat)` legs failing, owned by the #18294 lane (oc-code-03). No budget or coverage change is proposed by this slice.
 
-| Child | State | updated_at | Verdict |
-| --- | --- | --- | --- |
-| #10471 mcpx CI over budget (rolling) | OPEN | 2026-12-04T11:23:26Z | **Moved, not closed.** Recheck run 47324615500 cancelled without a verdict (this lane's live read). Criterion 1 unmet on last completed measurement. Not drawn — its stress-leg failure is owned by #18294's live lane. |
-| #18285 mcpx maintenance roster linkage slice | CLOSED | 2026-12-01T19:56:23Z | Unchanged. |
+| Child                                        | State  | updated_at           | Verdict                                                                                                                                                                                                                 |
+| -------------------------------------------- | ------ | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #10471 mcpx CI over budget (rolling)         | OPEN   | 2026-12-04T11:23:26Z | **Moved, not closed.** Recheck run 47324615500 cancelled without a verdict (this lane's live read). Criterion 1 unmet on last completed measurement. Not drawn — its stress-leg failure is owned by #18294's live lane. |
+| #18285 mcpx maintenance roster linkage slice | CLOSED | 2026-12-01T19:56:23Z | Unchanged.                                                                                                                                                                                                              |
 
 Roster: 3 native children with this slice added (1 closed / 2 open at filing). This tracker remains the standing per-project mcpx maintenance home under programme #8993, open by design; it closes only when #8993 ends.
 

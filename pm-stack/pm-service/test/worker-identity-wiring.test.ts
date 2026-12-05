@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { handlePmServiceFetch, type PmServiceEnv } from "../src/worker.ts";
+import { boardDoName } from "../src/board-do.ts";
 import type { BrowserOAuthDeps, PendingLogin, PendingLoginStore } from "../src/oauth-pkce.ts";
 import type { BrowserSession, BrowserSessionStore } from "../src/session.ts";
 import type { ResolvedPrincipal } from "../src/front-door.ts";
@@ -60,10 +61,29 @@ class CountingD1 implements D1DatabaseLike {
   }
 }
 
+class TenantMappingD1 implements D1DatabaseLike {
+  prepares = 0;
+  prepare(sql: string): D1PreparedStatementLike {
+    this.prepares += 1;
+    const statement: D1PreparedStatementLike = {
+      bind: () => statement,
+      all: async <T>() => ({
+        success: true,
+        results: sql.includes("FROM tenant_db") ? ([{ jurisdiction: "us" }] as T[]) : ([] as T[]),
+      }),
+    };
+    return statement;
+  }
+}
+
 class CountingBoardDo {
   fetches = 0;
+  ids: string[] = [];
   namespace = {
-    idFromName: (name: string) => name,
+    idFromName: (name: string) => {
+      this.ids.push(name);
+      return name;
+    },
     get: (_id: string) => ({
       fetch: async (_req: Request) => {
         this.fetches += 1;
@@ -111,49 +131,53 @@ async function seededEnv(live: ResolvedPrincipal | null) {
   const sessions = new Sessions();
   await sessions.put({ id: "sess-1", principal: PRINCIPAL, createdAt: NOW, lastSeenAt: NOW });
   const d1 = new CountingD1();
+  const tenancy = new TenantMappingD1();
   const boardDo = new CountingBoardDo();
   const env: PmServiceEnv = {
     BROWSER_OAUTH: deps(sessions, live),
-    PM_TENANT_D1: d1,
+    TENANCY_DB: tenancy,
+    PM_TENANT_US_D1: d1,
     BOARD_DO: boardDo.namespace as unknown as DurableObjectNamespace,
   };
-  return { env, d1, boardDo };
+  return { env, d1, tenancy, boardDo };
 }
 
-const authed = (path: string) =>
-  new Request(`${BASE}${path}`, { headers: { cookie: "__Host-pm_session=sess-1" } });
+const authed = (path: string) => new Request(`${BASE}${path}`, { headers: { cookie: "__Host-pm_session=sess-1" } });
 
 const DATA_PATHS = ["/", "/api/projects.json", "/api/boards/board-1/subscribe", "/agent-credentials"];
 
 describe("pm-service identity wiring (#12832 slice 7a)", () => {
   test("unauthenticated requests receive no PM data on any data route", async () => {
-    const { env, d1, boardDo } = await seededEnv(PRINCIPAL);
+    const { env, d1, tenancy, boardDo } = await seededEnv(PRINCIPAL);
     for (const path of DATA_PATHS) {
       const response = await handlePmServiceFetch(new Request(`${BASE}${path}`), env);
       expect(response.status).toBe(401);
       expect(await response.json()).toEqual({ error: "unauthenticated" });
     }
     expect(d1.prepares).toBe(0);
+    expect(tenancy.prepares).toBe(0);
     expect(boardDo.fetches).toBe(0);
   });
 
   test("a principal with no live roles is denied before any store is reached", async () => {
-    const { env, d1, boardDo } = await seededEnv({ ...PRINCIPAL, roles: [] });
+    const { env, d1, tenancy, boardDo } = await seededEnv({ ...PRINCIPAL, roles: [] });
     for (const path of DATA_PATHS) {
       const response = await handlePmServiceFetch(authed(path), env);
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({ error: "forbidden" });
     }
     expect(d1.prepares).toBe(0);
+    expect(tenancy.prepares).toBe(0);
     expect(boardDo.fetches).toBe(0);
   });
 
   test("a principal with no binding is denied before any store is reached", async () => {
-    const { env, d1, boardDo } = await seededEnv({ ...PRINCIPAL, bindingId: "" });
+    const { env, d1, tenancy, boardDo } = await seededEnv({ ...PRINCIPAL, bindingId: "" });
     const response = await handlePmServiceFetch(authed("/api/projects.json"), env);
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "forbidden" });
     expect(d1.prepares).toBe(0);
+    expect(tenancy.prepares).toBe(0);
     expect(boardDo.fetches).toBe(0);
   });
 
@@ -179,6 +203,7 @@ describe("pm-service identity wiring (#12832 slice 7a)", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("board-live");
     expect(boardDo.fetches).toBe(1);
+    expect(boardDo.ids).toEqual([boardDoName({ bindingId: PRINCIPAL.bindingId, jurisdiction: "us", boardId: "board-1" })]);
     expect(response.headers.get("set-cookie")).toContain("__Host-pm_session=sess-1");
   });
 });
