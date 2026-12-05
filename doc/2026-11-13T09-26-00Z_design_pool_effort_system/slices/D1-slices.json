@@ -141,10 +141,11 @@
         "issue": 20058,
         "issue_url": "https://github.com/developing-today/code/issues/20058",
         "queue_task": 27591,
-        "queue_status": "queued",
+        "queue_status": "claimed",
         "implementation_repo": "developing-today-forks/opencode",
         "blocked_by_issues": [],
-        "blocked_by_tasks": []
+        "blocked_by_tasks": [],
+        "last_checked_at": "2026-12-05T05:32:35Z"
       }
     },
     {
@@ -367,5 +368,6 @@
       "issue_url": "https://github.com/developing-today/code/issues/20058"
     }
   ],
-  "accepted_interface_decision": "https://github.com/developing-today/code/issues/9399#issuecomment-7432239284"
+  "accepted_interface_decision": "https://github.com/developing-today/code/issues/9399#issuecomment-7432239284",
+  "state_checked_at": "2026-12-05T05:32:35Z"
 }
