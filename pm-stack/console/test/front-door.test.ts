@@ -57,8 +57,8 @@ test("/pages renders the target route manifest at the front door", async () => {
   const response = await route(new Request("https://pm.security.cab/pages"), io(calls));
 
   expect(response.status).toBe(200);
-  expect(response.headers.get("Content-Type")).toContain("text/html");
   expect(calls.state).toBe(0);
+  expect(response.headers.get("Content-Type") ?? "").toContain("text/html");
   const page = await response.text();
   expect(page).toContain("Target route manifest");
   expect(page).toContain("/decisions/&lt;set&gt;");
