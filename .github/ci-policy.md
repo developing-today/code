@@ -195,20 +195,22 @@ judged by trigger class (verified against the workflow files on main,
 build`, `go modules build`, `identity build`, `map build`, `id bench`):
   an exact-SHA push run when one exists, else the latest push-to-main
   run — a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`nix ci`, schedule/workflow_dispatch only): the
+- Non-push workflows (`nix ci`, `pm-console nightly`, schedule/workflow_dispatch only): the
   latest completed run on main, of any event, whose head SHA is the
   release SHA or an ancestor of it (decision on #1782, 2026-11-13,
   option (b) of issue note 6782949534). The judged code is always
   contained in the release; these workflows have no push runs, so a
   push-only rule would refuse every tag release permanently.
 
-The script checks that `WATCHED_WORKFLOWS` exactly matches
-`main-broken.yml`'s `workflow_run.workflows` list and fails closed when
-they drift. The `workflow-lint.yml` `main-broken-contracts` job runs
-`release-gate.sh --self-test`, so list drift fails CI. The script also
-keeps its trigger-class lists explicit; if a watched workflow is renamed
-or its trigger class changes, update the corresponding list in the same
-change. A failed, cancelled, skipped, or in-progress verdict — or
+The script keeps its watched-workflow lists in sync with
+`main-broken.yml` and the workflow triggers explicitly; its
+`--self-test` compares `WATCHED_WORKFLOWS` against
+`main-broken.yml`'s `workflow_run.workflows` list (when that file is
+present in the checkout) and fails when the two disagree; if a watched
+workflow is renamed or its trigger class changes, update both in the
+same change. The `workflow-lint.yml` `main-broken-contracts` job runs
+`release-gate.sh --self-test`, so list drift fails CI. A failed,
+cancelled, skipped, or in-progress verdict — or
 a workflow with no qualifying runs at all — refuses the release. A tag
 on a stale commit is refused even if its older runs were green. The
 checks use the Actions API and require `actions: read` permission.
