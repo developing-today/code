@@ -6,11 +6,19 @@ rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 
 [features]
-default = ["sandbox", "world"]
-world = ["id-core/world"]
-sandbox = ["world", "id-core/sandbox", "id-caps/sandbox", "id-worlds/sandbox"]
-ssh = ["world", "id-worlds/ssh"]
-web = ["world", "id-core/web", "dep:id-web", "dep:axum", "dep:redb"]
+default = ["world-state", "sandbox-exec"]
+world-state = ["id-core/world-state", "id-worlds/world-state"]
+sandbox-exec = [
+  "world-state",
+  "id-core/sandbox-exec",
+  "id-caps/sandbox",
+  "id-worlds/sandbox-exec",
+]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
+ssh = ["world-state", "id-worlds/ssh"]
+web = ["world-state", "id-core/web", "dep:id-web", "dep:axum", "dep:redb"]
 dht = ["id-sync/dht"]
 
 [dependencies]
