@@ -129,7 +129,11 @@ async fn native_loop_and_terminal_client_reach_the_same_durable_outcome() {
         .await
         .unwrap();
     let snapshot = terminal.recv_json().await.unwrap().unwrap();
-    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(
+        snapshot["type"],
+        "snapshot",
+        "initial terminal join response: {snapshot}"
+    );
 
     // Native side: the session loop under test. Outbound frames go in
     // over the channel the binary's UI layer will own; views come out
