@@ -73,7 +73,6 @@ for fragment in (
     "mcpxAtlasSurfaceBindings.openchamber.endpoint",
     "mcpx-atlas-opencode",
     "mcpx-atlas-openchamber",
-    "mcpxAtlasSurfaceBindings.openclaw.endpoint",
     "mcpxAtlasSurfaceBindings.muse.endpoint",
     "mcpx-atlas-openclaw",
     "mcpx-atlas-muse",
