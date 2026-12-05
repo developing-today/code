@@ -25,12 +25,16 @@ def _world_surface_kinds() -> set[str]:
         re.MULTILINE | re.DOTALL,
     )
     if enum_match is None:
-        raise AssertionError("WorldSurface serde enum is the presentation-contract oracle")
+        raise AssertionError(
+            "WorldSurface serde enum is the presentation-contract oracle"
+        )
     variants = re.findall(
         r"^\s*([A-Z][A-Za-z0-9]*)\(", enum_match.group("body"), re.MULTILINE
     )
     if not variants:
-        raise AssertionError("WorldSurface oracle must expose at least one tagged variant")
+        raise AssertionError(
+            "WorldSurface oracle must expose at least one tagged variant"
+        )
     return {re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower() for name in variants}
 
 

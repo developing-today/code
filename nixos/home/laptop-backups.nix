@@ -117,7 +117,9 @@ let
     builtins.readFile ./pm-dashboard-backup.sh
   );
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
-  atlasPkg = pkgs.writeShellScriptBin "atlas-backup" (builtins.readFile ./atlas-backup.sh);
+  # The atlas job runs the fleet binary's `fleet search backup` verb
+  # (code#14129); atlas-backup.sh stays in the tree as the rollback script
+  # (run it by hand) rather than as a packaged ExecStart.
   # The same root-flake Fleet output that serves the laptop CLI and
   # brokers (U3 of #14134). Runtime NixOS switches must not create a
   # second Fleet derivation from the host's unrelated nixpkgs pin.
@@ -374,12 +376,12 @@ in
             # fleet-search/src/backup.rs) — same destinations, sha256
             # verification, dedupe, rotation, verdict lines and exit
             # codes, so the watchdog and the backup log see the same
-            # contract. The vendored shell package (atlasPkg, above)
-            # stays in the tree as the rollback path until one nightly
-            # cycle has run on the verb; the verb reads its Bitwarden
-            # token from ~/.config/bws/access-token itself and finds
-            # bws via ~/tools/bin in the PATH below, exactly as the
-            # shell original did.
+            # contract. The vendored shell script (atlas-backup.sh in
+            # this directory) stays in the tree as the rollback path
+            # until one nightly cycle has run on the verb; the verb reads
+            # its Bitwarden token from ~/.config/bws/access-token itself
+            # and finds bws via ~/tools/bin in the PATH below, exactly as
+            # the shell original did.
             ExecStart = "${fleetPackage}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";

@@ -7,12 +7,13 @@ use super::*;
 
 use anyhow::Result;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::world_caps::CapsReport;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_function_tick::FunctionTickDriver;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
 impl WorldCommand {
@@ -65,7 +66,7 @@ impl WorldCommand {
             Self::AdminSetScheduleGrant { .. } => "AdminSetScheduleGrant",
             Self::DeliverSchedule { .. } => "DeliverSchedule",
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
@@ -119,6 +120,9 @@ pub(crate) enum WorldCommand {
         action: crate::directory_view::DirectoryAction,
         /// Whether this server has an outbox to queue what the action sends.
         outbox: bool,
+        /// The shared bridge/federation policy to check before an action
+        /// changes directory state for an outbound delivery.
+        envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
         reply: oneshot::Sender<Result<crate::directory_view::DirectoryOutcome>>,
     },
     ApplyDirectory {
@@ -441,7 +445,7 @@ pub(crate) enum WorldCommand {
     },
     /// Install the host-owned per-user function mapper and resolver for the
     /// next tick.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     InstallFunctionTickRuntime {
         driver: FunctionTickDriver,
         resolver: IntentResolver,

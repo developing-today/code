@@ -8,7 +8,7 @@ id:           the-opencode-plugin
 since:        pre-release
 created:      2026-09-29T17:00:00-05:00
 last-updated: 2026-09-29T17:00:00-05:00
-status:       proposed
+status:       historical V1 design; the V1 adapter was retired by PR #19876
 note:         findings + design sketch
 ```
 
@@ -17,6 +17,9 @@ v1 and v2 (§1–2), sketches the v1 design that follows from it (§3), and
 separates the parts that are about opencode from the parts that are about
 connecting _any_ agent harness to mcpx (§5), because the same plugin is
 wanted for codex, claude, pi and manus.
+
+> Historical record only: the V1 adapter described here is no longer shipped.
+> The supported native integration is the [OpenCode V2 plugin](opencode-plugin-v2.md).
 
 ---
 
@@ -163,6 +166,13 @@ This answers a question from the sampling design directly: **in v2 the plugin
 can answer an MCP `sampling/createMessage` cheaply**, with
 `ctx.generate.text`. In v1 the only way is a full agent turn, which is far
 too heavy for what sampling is.
+
+The complementary mcpx script path is explicit: `model.provider=plugin`
+opens one plugin-labelled broker question scoped to the calling script
+session. A server plugin can answer that request with its one-shot
+`ctx.generate.text` API. The daemon settles the question on caller
+cancellation or deadline and never uses the plugin answerer as an implicit
+fallback for `auto`, `none`, direct providers, or profiles routed elsewhere.
 
 ### 2.6 opencode's own MCP client
 

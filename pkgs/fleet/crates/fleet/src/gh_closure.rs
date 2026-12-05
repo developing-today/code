@@ -7,7 +7,10 @@
 //! into the close comment, and every successful close or reopen
 //! appends one closure record (JSON line) to the closure log, which
 //! lives in the fleet state directory so it is backed up with it.
-//! `fleet gh closures [<item>]` reads the log back.
+//! `fleet gh closures [<item>]` reads the log back. Every record
+//! carries a non-null `run_id` (#19493): the inherited `FLEET_RUN_ID`
+//! when a Fleet execution supplies one, otherwise an ID minted for
+//! that closure operation.
 //!
 //! The close comment's free text comes from `--reason-text`. gh's
 //! native `--comment`/`-c` is accepted as an alias of `--reason-text`
@@ -30,6 +33,7 @@
 use fleet_config::Config;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const POLICY_ERROR: &str = "Please give a reason. This is required by policy.";
@@ -283,7 +287,7 @@ impl Intent {
             "successor": self.successor,
             "at_unix": at_unix,
             "binding": {
-                "run_id": null,
+                "run_id": resolve_run_id(binding.run_id.as_deref(), at_unix),
                 "worker": binding.worker,
                 "lane": binding.lane,
                 "task_id": binding.task_id,
@@ -294,11 +298,35 @@ impl Intent {
     }
 }
 
+/// The run ID a closure record carries (#19493, the narrowed
+/// FDR-0005 decision on #9178): the inherited `FLEET_RUN_ID` when a
+/// Fleet execution already supplies one, otherwise a freshly minted
+/// unique opaque ID for this closure operation. Never empty: every
+/// Fleet-mediated close/reopen is attributable to exactly one run.
+pub fn resolve_run_id(inherited: Option<&str>, at_unix: u64) -> String {
+    match inherited.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(id) => id.to_string(),
+        None => mint_run_id(at_unix),
+    }
+}
+
+static MINT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Mint a unique opaque run ID for one closure operation. The
+/// process id plus a per-process sequence keep separately invoked
+/// closes distinct even within the same second.
+pub fn mint_run_id(at_unix: u64) -> String {
+    let seq = MINT_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("run-{at_unix:x}-{}-{seq}", std::process::id())
+}
+
 /// Who is acting, as far as the environment says. Every field is
-/// optional; `run_id` stays null until the fleet-init stamp (#9178)
-/// lands and is then filled by that stamp rather than here.
+/// optional in the binding itself; the record's `run_id` is not —
+/// `Intent::record` resolves it through `resolve_run_id`, inheriting
+/// `FLEET_RUN_ID` or minting one (#19493).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Binding {
+    pub run_id: Option<String>,
     pub worker: Option<String>,
     pub lane: Option<String>,
     pub task_id: Option<String>,
@@ -328,6 +356,10 @@ impl Binding {
                 .filter(|value| !value.is_empty())
         };
         Binding {
+            // The inherited run stamp is execution context, not a
+            // session value: it is read even when session resolution
+            // failed, so a closure never loses its run attribution.
+            run_id: get("FLEET_RUN_ID"),
             worker: get("FLEET_WORKER"),
             lane: get("FLEET_LANE"),
             task_id: get("FLEET_TASK_ID"),
@@ -653,6 +685,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let b = Binding {
+            run_id: None,
             worker: Some("repo-worker-code".into()),
             lane: Some("code-f".into()),
             task_id: Some("20372".into()),
@@ -667,7 +700,66 @@ mod tests {
         assert_eq!(r["reason"], "implemented");
         assert_eq!(r["at_unix"], 1700000000u64);
         assert_eq!(r["binding"]["task_id"], "20372");
-        assert!(r["binding"]["run_id"].is_null());
+        // #19493: no inherited run stamp — the record still carries a
+        // generated, non-null run ID.
+        let generated = r["binding"]["run_id"].as_str().expect("run_id is a string");
+        assert!(!generated.is_empty());
+    }
+
+    // oracle: #19493 acceptance — an inherited FLEET_RUN_ID is
+    // preserved verbatim in the closure record.
+    #[test]
+    fn inherited_run_id_is_preserved_in_the_record() {
+        let i = parse(&s(&["pr", "close", "12", "--reason", "cancelled"]))
+            .unwrap()
+            .unwrap();
+        let b = Binding {
+            run_id: Some("fp_9ad77d55fe2cc367455b14d89e57b4e9".into()),
+            ..Binding::default()
+        };
+        let r = i.record(&b, 1700000000);
+        assert_eq!(
+            r["binding"]["run_id"],
+            "fp_9ad77d55fe2cc367455b14d89e57b4e9"
+        );
+        assert_eq!(
+            resolve_run_id(Some("  fp_x  "), 1700000000),
+            "fp_x",
+            "an inherited ID is trimmed, never replaced"
+        );
+    }
+
+    // oracle: #19493 acceptance — a missing ID is generated, on
+    // reopens as well as closes.
+    #[test]
+    fn missing_run_id_is_generated_for_close_and_reopen() {
+        for args in [
+            s(&["issue", "close", "5", "--reason", "implemented"]),
+            s(&["issue", "reopen", "5"]),
+        ] {
+            let i = parse(&args).unwrap().unwrap();
+            let r = i.record(&Binding::default(), 1700000000);
+            let id = r["binding"]["run_id"].as_str().expect("run_id is a string");
+            assert!(id.starts_with("run-"), "{id}");
+        }
+        // Blank inherited values count as missing.
+        assert!(resolve_run_id(Some("   "), 1700000000).starts_with("run-"));
+        assert!(resolve_run_id(None, 1700000000).starts_with("run-"));
+    }
+
+    // oracle: #19493 acceptance — separately invoked closes without
+    // inherited context receive distinct IDs, even at the same
+    // timestamp.
+    #[test]
+    fn separately_invoked_closes_receive_distinct_run_ids() {
+        let i = parse(&s(&["issue", "close", "5", "--reason", "implemented"]))
+            .unwrap()
+            .unwrap();
+        let b = Binding::default();
+        let first = i.record(&b, 1700000000)["binding"]["run_id"].clone();
+        let second = i.record(&b, 1700000000)["binding"]["run_id"].clone();
+        assert_ne!(first, second);
+        assert_ne!(mint_run_id(1700000000), mint_run_id(1700000000));
     }
 
     #[test]
