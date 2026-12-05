@@ -458,6 +458,81 @@ mod tests {
         );
     }
 
+    // oracle: #9178 — a PR close/reopen without an explicit selector must
+    // fail closed, even when inherited repo options precede the command.
+    #[test]
+    fn pr_closures_require_an_explicit_selector() {
+        for prefix in [
+            s(&[]),
+            s(&["--repo", "a/b"]),
+            s(&["--repo=a/b"]),
+            s(&["-Ra/b"]),
+        ] {
+            for action in ["close", "reopen"] {
+                for flags in [
+                    s(&[]),
+                    s(&["--repo", "a/b"]),
+                    s(&["--comment", "42"]),
+                    s(&["--reason", "cancelled", "--delete-branch"]),
+                ] {
+                    let mut args = prefix.clone();
+                    args.extend(s(&["pr", action]));
+                    args.extend(flags);
+                    assert!(parse(&args).is_err(), "selector-less call: {args:?}");
+                }
+                let args = s(&["pr", "--repo", "a/b", action]);
+                assert!(parse(&args).is_err(), "selector-less call: {args:?}");
+            }
+        }
+    }
+
+    // oracle: #9178 — recognizing inherited options must preserve explicit
+    // number/URL selectors, composed reasons and untouched non-closure calls.
+    #[test]
+    fn inherited_repo_options_do_not_bypass_pr_closure_policy() {
+        for args in [
+            s(&["--repo", "a/b", "pr", "close", "42"]),
+            s(&["pr", "-R", "a/b", "close", "42"]),
+        ] {
+            assert_eq!(parse(&args), Err(POLICY_ERROR.to_string()));
+        }
+        for selector in ["42", "https://github.com/a/b/pull/42"] {
+            let args = s(&["-Ra/b", "pr", "reopen", selector]);
+            let intent = parse(&args).unwrap().unwrap();
+            assert_eq!(intent.item, "42");
+            assert_eq!(intent.repo.as_deref(), Some("a/b"));
+            assert_eq!(intent.gh_args_with_reason(), s(&["-R", "a/b", "pr", "reopen", selector]));
+        }
+        for args in [
+            s(&[]), s(&["pr"]), s(&["pr", "view"]),
+            s(&["--repo", "a/b", "pr", "view", "42"]),
+            s(&["api", "graphql"]),
+        ] {
+            assert_eq!(parse(&args), Ok(None), "non-closure: {args:?}");
+        }
+    }
+
+    proptest::proptest! {
+        // oracle: removing the only positional selector always refuses a PR
+        // closure; option values (including numeric comments) are not selectors.
+        #[test]
+        fn pr_option_values_are_never_implicit_selectors(
+            reopen in proptest::bool::ANY,
+            comment in "[0-9]{1,10}",
+            repo in "[a-z]{1,8}/[a-z]{1,8}",
+            placement in 0usize..3,
+            inline in proptest::bool::ANY,
+        ) {
+            let action = if reopen { "reopen" } else { "close" };
+            let option = if inline { vec![format!("--repo={repo}")] }
+                else { vec!["--repo".into(), repo] };
+            let mut args = s(&["pr", action]);
+            args.splice(placement..placement, option);
+            args.extend(s(&["--comment", &comment, "--reason", "cancelled"]));
+            proptest::prop_assert!(parse(&args).is_err(), "{:?}", args);
+        }
+    }
+
     // oracle: the four taxonomy values from #9221 each close and keep their value.
     #[test]
     fn each_taxonomy_value_is_accepted() {
