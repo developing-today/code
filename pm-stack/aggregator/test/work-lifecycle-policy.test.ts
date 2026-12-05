@@ -681,6 +681,42 @@ describe("pm_work_lifecycle_policy/v1", () => {
     }
   });
 
+  test("work_lifecycle_invalid_clock_never_promotes", () => {
+    // Oracle: MOB-02 governing clock-uncertainty rule and D4: uncertain
+    // freshness cannot promote work, but stale holds remain restrictive.
+    const active = ev({ broker: p(bound("ses_a"), "fleet_broker"), sessions: p([ses("ses_a")], "session_adapter") });
+    const cases: [string, LifecycleEvidence, string][] = [
+      ["active", active, "In Progress"],
+      ["ready", ev({ policy: high }), "Ready"],
+      ["parked", ev({ broker: p(task({ status: "parked" }), "fleet_broker"), policy: high }), "Parked"],
+      ["blocked", ev({ broker: p(task({ status: "blocked" }), "fleet_broker"), policy: high }), "Blocked"],
+    ];
+    const invalidClocks = ["", "not-a-date", "2026-13-25T12:00:00Z", "2026-11-25T25:00:00Z"];
+    for (const [name, evidence, validColumn] of cases) {
+      expect(projectLifecycleColumn(evidence, OPTS).column, `${name}: valid clock control`).toBe(validColumn);
+      for (const now of invalidClocks) {
+        expect(Number.isFinite(Date.parse(now))).toBe(false);
+        const opts = { ...OPTS, now };
+        const result = projectLifecycleColumn(evidence, opts);
+        const label = `${name}: invalid clock ${JSON.stringify(now)}`;
+        expect(result.stale_facets, label).toContain("broker");
+        if (name === "parked" || name === "blocked") {
+          expect(result.column, label).toBe(validColumn);
+          expect(result.reason_codes, label).toContain("held_state_stale");
+        } else {
+          expect(result.column, label).not.toBe("Ready");
+          expect(result.column, label).not.toBe("In Progress");
+        }
+        if (name === "active") {
+          expect(evaluateClaimBinding(evidence, opts), label).toMatchObject({
+            fresh: false,
+            session_binding: "unknown",
+          });
+        }
+      }
+    }
+  });
+
   test("work_lifecycle_lease_expiry_uses_read_time_not_wall_clock", () => {
     const sessions = p([ses("ses_a")], "session_adapter");
     // Client clock behind the broker cannot revive a lease the read saw lapse.
