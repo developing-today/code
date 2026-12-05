@@ -3599,7 +3599,8 @@
         "pkgs/id/crates/id-store/tests/related_links.rs",
         "pkgs/id/crates/id-store/tests/talk_page.rs",
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
-        "pkgs/id/crates/id-worlds/tests/kitty_golden.rs"
+        "pkgs/id/crates/id-worlds/tests/kitty_golden.rs",
+        "pkgs/id/crates/id-worlds/tests/replication_chaos_harness.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest run --all-features for default workspace members, which includes every crate listed here)",
       "venue": {
@@ -3610,7 +3611,7 @@
       },
       "status": "mapped",
       "related_issues": [17808],
-      "notes": "Registered by #17808: these 26 member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged all 25 as unwired. Registry-truthing only; no venue change."
+      "notes": "Registered by #17808: these member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged them as unwired. The deterministic replication chaos harness added in #19878 is included in that same invocation; no venue change."
     },
     {
       "id": "id.rust.hw-shell-tests",
