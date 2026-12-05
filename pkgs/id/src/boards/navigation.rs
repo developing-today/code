@@ -29,8 +29,8 @@ use super::{
 ///
 /// # Errors
 ///
-/// Returns an error when the supplied view is stale, the receipt store and board
-/// graph disagree, or a typed navigation insertion fails.
+/// Returns an error when the supplied view is stale, a visible board record has
+/// no matching durable receipt, or a typed navigation insertion fails.
 pub fn project_board_navigation(
     graph: &BoardGraph,
     receipts: &BoardReceiptStore,
@@ -45,31 +45,21 @@ pub fn project_board_navigation(
         bail!("board navigation view is stale or does not match its layers");
     }
 
-    let ordered = receipts
-        .records_in_receipt_order()
-        .context("read durable board records and receipts")?;
-    let mut first_receipts = BTreeMap::new();
-    for (record, at) in ordered {
-        let hash = record.hash().context("hash durable board record")?;
-        let Some(accepted) = graph.get(&hash) else {
-            bail!("receipt store contains a record absent from the verified board graph");
-        };
-        if accepted != &record {
-            bail!("receipt store and verified board graph disagree for {hash}");
-        }
-        first_receipts.insert(hash, at);
-    }
-
     let mut visible = BTreeMap::<ArtifactHash, (&SignedBoardObject, u64)>::new();
     for hash in &view.objects {
         let Some(record) = graph.get(hash) else {
             bail!("composed board view contains an object absent from the verified graph");
         };
         if matches!(&record.object, BoardObject::Board(_) | BoardObject::Post(_)) {
-            let at = first_receipts
+            let Some((stored, at)) = receipts
                 .get(hash)
-                .copied()
-                .with_context(|| format!("visible board record {hash} has no durable receipt"))?;
+                .with_context(|| format!("read durable receipt for visible board record {hash}"))?
+            else {
+                bail!("visible board record {hash} has no durable receipt");
+            };
+            if &stored != record {
+                bail!("receipt store and verified board graph disagree for {hash}");
+            }
             visible.insert(hash.clone(), (record, at));
         }
     }
