@@ -76,9 +76,9 @@ func Boundaries() []Boundary {
 		},
 		{
 			Name: "autonomy.max",
-			Declares: "mcpx does no more on its own than the daemon's autonomy.max allows " +
-				"a prompt, a recipe run by name or a configured hook asked for above it " +
-				"is lowered to it and the answer says so through /v1, the CLI and MCP. " +
+			Declares: "mcpx limits autonomous work to the daemon's autonomy.max: " +
+				"prompts, named recipe runs and configured hooks requested above the " +
+				"ceiling are lowered to it and reported through /v1, the CLI and MCP. " +
 				"It does not govern code a caller sends to /v1/exec itself",
 			State: Enforced,
 			Refusals: []string{
