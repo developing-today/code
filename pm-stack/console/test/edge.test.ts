@@ -1618,6 +1618,33 @@ describe("before the host's first report", () => {
     });
   });
 
+  test("the edge release flips the complete M1 route set together", async () => {
+    const w = await setup();
+    const flip = (surfaces: string[]) =>
+      w.edge.now.fetch(
+        new Request("https://pm.internal/internal/deploy-route-flip", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ surfaces, tier: "hosted" }),
+        }),
+      );
+    const health = async () =>
+      (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
+
+    expect((await flip(["health", "pages", "projects", "not-found"])).status).toBe(200);
+    expect((await health()).routes).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      pages: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      projects: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      "not-found": { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
+    // The batch is written once and survives a Durable Object restart.
+    w.edge.now = w.makeEdge();
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+    expect((await flip(["health", "pages"])).status).toBe(400);
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+  });
+
   test("automatic read fall and hosted recovery are persisted and visible on health", async () => {
     const w = await setup();
     const internal = (path: string, body: unknown) =>

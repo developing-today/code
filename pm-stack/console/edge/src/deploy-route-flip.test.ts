@@ -1,6 +1,6 @@
 // Failing-first contract for the edge's OIDC-authenticated route flip.
 import { describe, expect, test } from "bun:test";
-import { verifyRouteFlipToken } from "./deploy-route-flip.ts";
+import { handleDeployRouteFlip, verifyRouteFlipToken } from "./deploy-route-flip.ts";
 import { flipRoutes } from "./route-state.ts";
 import { signer } from "../../test/support.ts";
 
@@ -57,5 +57,33 @@ test("one route flip commits exactly the requested M1 surfaces", () => {
   const next = flipRoutes({}, ["health", "pages", "projects", "not-found"], "hosted");
   expect(Object.keys(next).sort()).toEqual(["health", "not-found", "pages", "projects"]);
   expect(Object.values(next).every((entry) => entry.tier === "hosted" && !entry.degraded)).toBe(true);
-  expect(() => flipRoutes(next, ["not-a-surface"], "hosted")).toThrow();
+  expect(() => flipRoutes(next, ["bad/path"], "hosted")).toThrow();
+});
+
+test("only an exact-SHA OIDC release on workers.dev can invoke the route flip", async () => {
+  const { key, token } = await makeClaims();
+  const flips: unknown[] = [];
+  const deps = {
+    publicHost: "pm.security.cab",
+    version: sha,
+    jwksSource: async () => ({ keys: [key.jwk] }),
+    flip: async (surfaces: readonly string[], tier: string) => {
+      flips.push({ surfaces, tier });
+      return { ok: true };
+    },
+  };
+  const request = (host: string, method = "POST", bodySha = sha) =>
+    new Request(`https://${host}/internal/deploy-route-flip`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: method === "POST" ? JSON.stringify({ sha: bodySha }) : undefined,
+    });
+
+  expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev"), deps))?.status).toBe(200);
+  expect(flips).toHaveLength(1);
+  expect(flips[0]).toEqual({ surfaces: ["health", "pages", "projects", "not-found"], tier: "hosted" });
+  expect((await handleDeployRouteFlip(request("pm.security.cab"), deps))?.status).toBe(404);
+  expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "POST", "b".repeat(40)), deps))?.status).toBe(409);
+  expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "GET"), deps))?.status).toBe(404);
+  expect(flips).toHaveLength(1);
 });

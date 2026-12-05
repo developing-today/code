@@ -46,6 +46,9 @@ export interface SurfaceRoute {
 /** Route state for every surface that has one, by surface name. */
 export type RouteState = Record<string, SurfaceRoute>;
 
+/** M1 routes enabled only after the console edge's exact-SHA health gate. */
+export const M1_FRONT_DOOR_SURFACES = ["health", "pages", "projects", "not-found"] as const;
+
 /** A surface name: a short identifier with no whitespace. Names are
  * the surface identifiers of the design's route table (for example
  * `board`, `health`, `pages`); they are data, not paths. */
@@ -92,6 +95,17 @@ export function flipRoute(state: RouteState, surface: string, tier: RouteTier): 
     throw new Error(`route state: ${JSON.stringify(surface)} is not a surface name`);
   if (!isTier(tier)) throw new Error(`route state: ${JSON.stringify(tier)} is not a tier`);
   return { ...state, [surface]: { tier, degraded: false, fellAt: null } };
+}
+
+/** Apply an all-or-nothing release flip for the reviewed M1 surface set. */
+export function flipRoutes(state: RouteState, surfaces: readonly string[], tier: RouteTier): RouteState {
+  if (surfaces.length === 0 || new Set(surfaces).size !== surfaces.length) {
+    throw new Error("route state: surfaces must be a non-empty unique list");
+  }
+  if (surfaces.some((surface) => !M1_FRONT_DOOR_SURFACES.includes(surface as (typeof M1_FRONT_DOOR_SURFACES)[number]))) {
+    throw new Error("route state: release flip includes an unapproved M1 surface");
+  }
+  return surfaces.reduce((next, surface) => flipRoute(next, surface, tier), state);
 }
 
 /** Whether a request of this method may fall automatically: reads
