@@ -15,9 +15,10 @@ SPEC.loader.exec_module(VERIFY)
 
 
 class FakeRestic:
-    def __init__(self, root, corrupt_db=None):
+    def __init__(self, root, corrupt_db=None, corrupt_dump_db=None):
         self.root = Path(root)
         self.corrupt_db = corrupt_db
+        self.corrupt_dump_db = corrupt_dump_db
         self.commands = []
         self.fixtures = {}
         self.snapshot_db = {}
@@ -49,7 +50,10 @@ class FakeRestic:
             target = Path(argv[argv.index("--target") + 1]) / "restored" / db
             target.mkdir(parents=True)
             dump, manifest = self.fixtures[db]
-            (target / f"{db}.sql.zst").write_bytes(dump.read_bytes())
+            restored_dump = dump.read_bytes()
+            if db == self.corrupt_dump_db:
+                restored_dump += b"-- corrupted after restore\n"
+            (target / f"{db}.sql.zst").write_bytes(restored_dump)
             (target / "manifest.json").write_bytes(manifest.read_bytes())
             return subprocess.CompletedProcess(argv, 0, "", "")
         if "zstd" in argv:
@@ -102,6 +106,16 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             self.assertIn("row-count mismatch", receipt["detail"])
             stored = json.loads((Path(tmp) / "records" / "class-a.r2.json").read_text())
             self.assertEqual(stored["result"], "failed")
+
+    def test_corrupted_restored_snapshot_is_named_in_failed_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeRestic(tmp, corrupt_dump_db="atlas")
+            code, receipt = self.run_verify(tmp, fake)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(receipt["result"], "failed")
+            self.assertIn("atlas", receipt["detail"])
+            self.assertIn("dump SHA-256 mismatch", receipt["detail"])
 
 
 if __name__ == "__main__":
