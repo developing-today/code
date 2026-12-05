@@ -4909,7 +4909,7 @@ mod tests {
         server.abort();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_shell_plays_the_world_with_incremental_ansi_views() {
         use iroh_blobs::store::mem::MemStore;
@@ -5026,7 +5026,7 @@ mod tests {
         server.abort();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_shell_plays_the_world_in_command_mode_using_input_command() {
         use iroh_blobs::store::mem::MemStore;
