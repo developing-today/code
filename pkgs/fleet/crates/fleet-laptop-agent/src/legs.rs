@@ -307,11 +307,12 @@ fn direct_target_is_local(host: &str, port: u16) -> bool {
 }
 
 fn local_tailscale_enabled(config: &fleet_config::Config) -> bool {
-    is_laptop_location(
+    let location_is_laptop = is_laptop_location(
         std::env::var("FLEET_LOCATION").ok().as_deref(),
         config.host.location.as_deref(),
     )
-    .unwrap_or_else(|| direct_target_is_local(TARGET_HOST, TARGET_PORT))
+    .unwrap_or(false);
+    location_is_laptop || direct_target_is_local(TARGET_HOST, TARGET_PORT)
 }
 
 /// SSH: the daemon's request surface re-implemented over
