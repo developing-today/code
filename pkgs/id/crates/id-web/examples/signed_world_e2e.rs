@@ -19,6 +19,9 @@ use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
 use tokio::net::TcpListener;
 
+#[path = "support/signed_world_args.rs"]
+mod signed_world_args;
+
 const ADMIN: &str = "signed-world-e2e-local-only";
 const SCREEN_WASM: &[u8] = include_bytes!("../../../e2e/fixtures/roc-screen.wasm");
 const TEXT_COUNTER_WASM: &[u8] =
@@ -26,19 +29,16 @@ const TEXT_COUNTER_WASM: &[u8] =
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut args = std::env::args().skip(1);
-    let port: u16 = args
-        .next()
-        .context("usage: signed_world_e2e <loopback-port> [screen|text-counter]")?
-        .parse()
-        .context("parse loopback port")?;
-    let fixture = args.next();
-    let (program_name, wasm) = match fixture.as_deref().unwrap_or("screen") {
+    // Parse the entire declared command line before any network or filesystem effects.
+    let args = signed_world_args::parse(std::env::args().skip(1))
+        .map_err(anyhow::Error::msg)
+        .context("usage: signed_world_e2e PORT [screen|text-counter] [--bind IPV4 --allowed-host HOST]; isolated test networks only")?;
+    let (program_name, wasm) = match args.program.as_str() {
         "screen" => ("roc-screen-e2e", SCREEN_WASM),
         "text-counter" => ("text-counter-e2e", TEXT_COUNTER_WASM),
         _ => anyhow::bail!("unknown signed world test fixture"),
     };
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let listener = TcpListener::bind((args.bind, args.port)).await?;
     let temp = tempfile::tempdir()?;
     let endpoint = Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
@@ -90,7 +90,7 @@ async fn main() -> Result<()> {
         temp.path().join("identity.redb"),
         WebSecurity {
             token: None,
-            allowed_hosts: vec!["127.0.0.1".to_owned()],
+            allowed_hosts: vec![args.allowed_host],
             cookie_secure: false,
         },
         Some(WorldHub::single(service)),
