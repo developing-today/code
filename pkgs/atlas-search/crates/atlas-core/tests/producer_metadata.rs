@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use atlas_core::boundary::ClassificationSegment;
 use atlas_core::filters::Sensitivity;
-use atlas_core::memory::MemoryEntry;
+use atlas_core::memory::{MemoryEntry, MemoryFile};
 use atlas_core::metadata::{Compatibility, project_metadata};
 use atlas_core::notes::{NoteFile, stage_note_file};
 use atlas_core::repo_docs::{RepoRoot, ingest_repo_docs};
@@ -116,7 +116,57 @@ fn assert_v1_item(
 }
 
 #[test]
-fn all_eight_producer_paths_write_v1_envelopes_and_preserve_legacy_extras() {
+fn unchanged_legacy_note_metadata_is_read_and_left_byte_exact() {
+    let conn = staging_db();
+    let file = NoteFile {
+        rel_path: "legacy.md".to_string(),
+        text: "A legacy note.\n".to_string(),
+        updated_at: Some(NOW.to_string()),
+        sensitivity: Tier::Internal,
+    };
+    let source = "note:legacy.md";
+    let legacy_meta = serde_json::json!({
+        "corpus": "zettelkasten",
+        "agent": null,
+        "source_ref": source,
+        "updated_at": NOW,
+        "sensitivity": "internal",
+        "zone": "fleet",
+        "rel_path": "legacy.md",
+        "staged_at": NOW,
+        "chunks": 1,
+    })
+    .to_string();
+    conn.execute(
+        "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
+         VALUES (?1, 'note', ?2, ?3, 'internal', ?4, ?5)",
+        rusqlite::params![
+            notes::ZETTELKASTEN_UNIT,
+            source,
+            file.text,
+            NOW,
+            legacy_meta
+        ],
+    )
+    .expect("insert pre-envelope row");
+
+    let item_id = stage_note_file(&conn, notes::ZETTELKASTEN_UNIT, &file, "later")
+        .expect("unchanged legacy note is accepted");
+    let stored_meta: Option<String> = conn
+        .query_row("SELECT meta FROM items WHERE id = ?1", [item_id], |row| {
+            row.get(0)
+        })
+        .expect("read unchanged metadata");
+    assert_eq!(stored_meta.as_deref(), Some(legacy_meta.as_str()));
+
+    let projection = project_metadata(legacy_meta.as_bytes());
+    assert_eq!(projection.status, Compatibility::LegacyUnversioned);
+    assert_eq!(projection.extras["source_ref"], source);
+    assert_eq!(projection.extras["updated_at"], NOW);
+}
+
+#[test]
+fn all_producer_paths_write_v1_envelopes_and_preserve_legacy_extras() {
     let mut conn = staging_db();
 
     let artifact = ArtifactEntry {
@@ -204,6 +254,15 @@ fn all_eight_producer_paths_write_v1_envelopes_and_preserve_legacy_extras() {
     memory::stage_memory_entry(&conn, memory::AGENT_MEMORY_UNIT, &entry, NOW)
         .expect("stage memory");
 
+    let memory_file = MemoryFile {
+        rel_path: "MEMORY.md".to_string(),
+        text: "A short fleet memory file.".to_string(),
+        updated_at: Some(NOW.to_string()),
+        sensitivity: Tier::Internal,
+    };
+    memory::stage_memory_file(&conn, "producer-memory-file", &memory_file, NOW)
+        .expect("stage fleet memory file");
+
     let report = ResearchReport {
         rel_path: "designs/example.md".to_string(),
         text: "A short research report.".to_string(),
@@ -214,11 +273,7 @@ fn all_eight_producer_paths_write_v1_envelopes_and_preserve_legacy_extras() {
         .expect("stage research report");
 
     let items = list_staged_items(&conn, None).expect("list producer rows");
-    assert_eq!(
-        items.len(),
-        8,
-        "one row from each of the eight writer paths"
-    );
+    assert_eq!(items.len(), 9, "one row from each producer writer path");
     let by_unit: std::collections::BTreeMap<_, _> = items
         .iter()
         .map(|item| (item.unit_id.as_str(), item))
@@ -334,6 +389,22 @@ fn all_eight_producer_paths_write_v1_envelopes_and_preserve_legacy_extras() {
             "category",
             "importance",
             "lancedb_id",
+            "staged_at",
+            "chunks",
+        ],
+    );
+    assert_v1_item(
+        by_unit["producer-memory-file"],
+        "memory_file",
+        "prose",
+        &[
+            "corpus",
+            "agent",
+            "source_ref",
+            "updated_at",
+            "sensitivity",
+            "zone",
+            "rel_path",
             "staged_at",
             "chunks",
         ],
