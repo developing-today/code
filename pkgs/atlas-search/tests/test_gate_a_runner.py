@@ -30,6 +30,8 @@ class GateARunnerTests(unittest.TestCase):
 
     def test_runtime_must_match_fixture_provenance(self):
         # Oracle: version-matched Gate A contract (#6663), not ambient ORT.
+        with self.assertRaises(RuntimeError):
+            runner.require_runtime(None, "1.31.1")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name, accepted in (("libonnxruntime.so.1.31.1", True),
