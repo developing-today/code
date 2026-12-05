@@ -315,12 +315,29 @@ impl ChaosHarness {
         Ok(event.sequence)
     }
 
+    /// Commit writer updates without polling the bounded feed subscriber.
+    /// Used to reproduce a sender whose replication session is slower than
+    /// durable writes; the next receive reports the skipped update count.
+    pub async fn advance_without_consuming(&mut self, count: usize) -> Result<()> {
+        for index in 0..count {
+            let event = self
+                .writer
+                .world()
+                .chat(self.token.clone(), format!("unconsumed-{index}"))
+                .await?;
+            self.source_ack_sequence = event.sequence;
+        }
+        Ok(())
+    }
+
     /// Start a new session from the writer's current durable image. Reconnect
     /// always begins with a snapshot, then a terminal commit.
     pub async fn resync_snapshot(&mut self, index: usize) -> Result<()> {
         let (_, source, updates) = self.writer.world().replication_feed().await?;
         let snapshot = source.read()?;
         self.header_version = snapshot.header_version;
+        let base = chain_base_cursor(&self.world_id, &self.source, snapshot.header_version);
+        self.source_cursor = chain_payload(base, &snapshot.bytes)?;
         self.updates = updates;
         let link = self
             .replicas
