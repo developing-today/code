@@ -6,13 +6,18 @@
 
 use std::path::{Path, PathBuf};
 
-use atlas_core::aggregate::{embed_unit_into_shard, tier_sensitivity_name};
+use atlas_core::aggregate::{
+    embed_unit_into_shard, tier_sensitivity_name, unclassified_sensitivity_name,
+};
+use atlas_core::boundary::ClassificationSegment;
 use atlas_core::embed::DocEmbedder;
 use atlas_core::error::Result;
-use atlas_core::filters::Filters;
+use atlas_core::filters::{Filters, Sensitivity};
 use atlas_core::shards::scan::{FanoutQuery, fanout_scan};
 use atlas_core::shards::{Tier, TierCeiling, open_from_spec};
-use atlas_core::stage::{ArtifactEntry, Registry, UnitState, stage_artifact_in_db};
+use atlas_core::stage::{
+    ArtifactEntry, Registry, UnitState, stage_artifact_in_db, stage_classified_artifact_in_db,
+};
 use proptest::prelude::*;
 
 const NOW: &str = "2026-11-16T00:00:00Z";
@@ -113,7 +118,30 @@ fn promotion_embeds_the_unit_into_a_searchable_shard_and_merges_it() {
     .unwrap();
     assert_eq!(set.shards().len(), 1);
     assert_eq!(set.shards()[0].chunks, 2);
-    let filters = Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+    // #20041: both chunks were staged without classification
+    // records, so promotion stamps them with the internal tier's
+    // fail-closed rung (`local-only`): the default `personal`
+    // ceiling must not receive them.
+    let personal = Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+    let personal_hits = fanout_scan(
+        &set,
+        &FanoutQuery {
+            qvec: &[1.0, 0.0, 0.0],
+            shard_top_k: 10,
+            global_top_k: 10,
+            filters: &personal,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+        },
+    )
+    .unwrap()
+    .hits;
+    assert_eq!(
+        personal_hits.len(),
+        0,
+        "unclassified internal chunks fail closed at a personal ceiling"
+    );
+    let filters = Filters::new(vec![], vec![], vec![], vec![], "local-only", None, None).unwrap();
     let hits = fanout_scan(
         &set,
         &FanoutQuery {
@@ -186,6 +214,139 @@ fn tier_sensitivity_names_match_the_scan_ladder() {
     assert_eq!(tier_sensitivity_name(Tier::Public), "shareable");
     assert_eq!(tier_sensitivity_name(Tier::Internal), "personal");
     assert_eq!(tier_sensitivity_name(Tier::Secret), "secret-bearing");
+}
+
+#[test]
+fn unclassified_sensitivity_names_are_the_fail_closed_rungs() {
+    // #20041: the most restrictive rung of each tier — an
+    // unclassified internal chunk is `local-only`, never the tier
+    // representative `personal`.
+    assert_eq!(unclassified_sensitivity_name(Tier::Public), "shareable");
+    assert_eq!(unclassified_sensitivity_name(Tier::Internal), "local-only");
+    assert_eq!(
+        unclassified_sensitivity_name(Tier::Secret),
+        "secret-bearing"
+    );
+}
+
+/// #20041 oracle: in one internal-tier unit, a classified item's
+/// chunks keep their per-rung visibility at every ceiling, while an
+/// unclassified item's chunk — stamped `local-only` at promotion —
+/// is withheld from a `personal` reader and served only from the
+/// `local-only` ceiling up. Oracle: the hand-written rung sets
+/// below, derived from the ladder, not from the code under test.
+#[test]
+fn promotion_serves_classified_rungs_and_fails_unclassified_closed() {
+    let dir = temp_dir("fail-closed");
+    let registry = Registry::open(&dir.join("registry.db")).unwrap();
+    let db = dir.join("unit.db");
+    registry
+        .provision(&db, "task-20041", "repo-worker-code", Tier::Internal, NOW)
+        .unwrap();
+
+    // One classified item: four chunks, one per ladder rung, cut
+    // on declared boundaries (#12628 records persist per chunk).
+    let public = "dns public chunk\n";
+    let personal = "dns personal chunk\n";
+    let local = "dns local chunk\n";
+    let secret = "dns secret chunk\n";
+    let text = format!("{public}{personal}{local}{secret}");
+    let b1 = public.len();
+    let b2 = b1 + personal.len();
+    let b3 = b2 + local.len();
+    let segments = [
+        ClassificationSegment::certain(0, b1, Sensitivity::Shareable),
+        ClassificationSegment::certain(b1, b2, Sensitivity::Personal),
+        ClassificationSegment::certain(b2, b3, Sensitivity::LocalOnly),
+        ClassificationSegment::certain(b3, text.len(), Sensitivity::SecretBearing),
+    ];
+    let classified = ArtifactEntry {
+        kind: "prose".into(),
+        repo: "developing-today/code".into(),
+        path: "doc/classified.md".into(),
+        commit_sha: "d85bd4ff1f3b73700f881aa99357adeae997e1bd".into(),
+        language: "md".into(),
+        sensitivity: Tier::Internal,
+        text,
+    };
+    stage_classified_artifact_in_db(&db, "task-20041", &classified, &segments, NOW).unwrap();
+
+    // One unclassified item in the same unit: no records at all.
+    let plain = ArtifactEntry {
+        kind: "prose".into(),
+        repo: "developing-today/code".into(),
+        path: "doc/plain.md".into(),
+        commit_sha: "d85bd4ff1f3b73700f881aa99357adeae997e1bd".into(),
+        language: "md".into(),
+        sensitivity: Tier::Internal,
+        text: "dns unclassified chunk".into(),
+    };
+    stage_artifact_in_db(&db, "task-20041", &plain, NOW).unwrap();
+
+    let shard_dir = dir.join("shards");
+    let report = embed_unit_into_shard(
+        &registry,
+        "task-20041",
+        &shard_dir,
+        "codeconfig",
+        &KeywordEmbedder,
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(report.chunks, 5);
+
+    // The shard stamps: classified chunks keep their own rungs;
+    // the unclassified chunk (id 5) is stamped `local-only`, not
+    // the tier representative `personal`.
+    let conn = rusqlite::Connection::open(&report.shard_path).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT sensitivity FROM chunks ORDER BY id")
+        .unwrap();
+    let stamps = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        stamps,
+        vec!["shareable", "personal", "local-only", "secret-bearing", "local-only"]
+    );
+
+    // Fan-out visibility per ceiling (chunk ids in staging order:
+    // 1 shareable, 2 personal, 3 local-only, 4 secret-bearing,
+    // 5 unclassified).
+    let set = open_from_spec(
+        &format!("dir:{}", shard_dir.display()),
+        TierCeiling(Tier::Internal),
+        atlas_core::DEFAULT_VEC_TABLE,
+    )
+    .unwrap();
+    let served = |ceiling: &str| {
+        let filters =
+            Filters::new(vec![], vec![], vec![], vec![], ceiling, None, None).unwrap();
+        let mut ids: Vec<i64> = fanout_scan(
+            &set,
+            &FanoutQuery {
+                qvec: &[1.0, 0.0, 0.0],
+                shard_top_k: 10,
+                global_top_k: 10,
+                filters: &filters,
+                topics: None,
+                ceiling: TierCeiling(Tier::Internal),
+            },
+        )
+        .unwrap()
+        .hits
+        .iter()
+        .map(|h| h.chunk_id)
+        .collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(served("shareable"), vec![1]);
+    assert_eq!(served("personal"), vec![1, 2]);
+    assert_eq!(served("local-only"), vec![1, 2, 3, 5]);
+    assert_eq!(served("secret-bearing"), vec![1, 2, 3, 4, 5]);
 }
 
 /// A document embedder whose token is a word, with a tiny context:
