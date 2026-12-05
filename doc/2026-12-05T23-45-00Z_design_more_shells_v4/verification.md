@@ -11,7 +11,7 @@
 | Concrete native-linked follow-ups | #20318, #20319, #20320; native parent #6299 on all three, #20320 blocked_by #20318. |
 | Sibling relationships | Main record: v1 #6296, v2 #6297, v3 #6298; no blanket implementation gate from their open containers. |
 | Phase 14 constraints | Main record and each child: local-first, anyone-hostable, p2p parity, hosted public backstop only. |
-| Live coverage | Pilot tasks 27698 (claimed at readback), 27699 and 27700 (queued at readback); all three queued when filed. |
+| Live coverage | Pilot tasks 27698, 27699 and 27700: all queued when filed, all claimed by other lanes at the reviewer's 23:45Z readback. |
 
 ## Live external readback
 
@@ -25,13 +25,13 @@ fleet gh api repos/developing-today/code/issues/6299/sub_issues
 fleet gh api repos/developing-today/code/issues/20320/dependencies/blocked_by
   => 20318 OPEN
 fleet queue show 27698 --json => queue repo-health-code-pilot, status claimed, issue 20318
-fleet queue show 27699 --json => queue repo-health-code-pilot, status queued, issue 20319
-fleet queue show 27700 --json => queue repo-health-code-pilot, status queued, issue 20320
+fleet queue show 27699 --json => queue repo-health-code-pilot, initially queued; claimed by 23:45Z review, issue 20319
+fleet queue show 27700 --json => queue repo-health-code-pilot, initially queued; claimed by 23:45Z review, issue 20320
 ```
 
 Native issue IDs: 20318 = 6819285397; 20319 = 6819286224; 20320 = 6819286980. Queue enqueue validated all three `repo-task/v1` packets; only advisory body-length warnings (282–306 words), no validation errors.
 
-The registry queue task remains queued. An attempted `fleet queue block 27700` was refused because only a claim holder may block; this worker did not claim it or change task 27696. Native dependency and issue/packet scope require the public-kit schema first. This is not reported as queue-blocked evidence.
+Historically, an attempted `fleet queue block 27700` was refused while the task was still queued because only a claim holder may block; this worker did not claim it or change task 27696. By the reviewer's 23:45Z readback all three tasks were claimed: 27698 by `agent-next-20-local` at 23:41:41Z; 27699 by `agent-next-26-local` at 23:41:54Z; 27700 by `agent-next-19-local` at 23:42:03Z. Native dependency and issue/packet scope require the public-kit schema first. This is not reported as queue-blocked evidence.
 
 ## Source reconciliation
 

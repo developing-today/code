@@ -86,10 +86,10 @@ The linked children below are the implementation deliverable, not prerequisites 
 | Child | Native relationship | Live pilot task at filing | Bounded done check |
 | --- | --- | --- | --- |
 | [#20318 public conformance kit](https://github.com/developing-today/code/issues/20318) | Parent #6299 | **27698**, queued at filing; claimed at readback | External golden plus negative profile fixtures, machine report, independently assessed workflow evidence; no hosted dependency. |
-| [#20319 capability-provider author guide](https://github.com/developing-today/code/issues/20319) | Parent #6299; independent of kit | **27699**, queued | Current-API local walkthrough plus ceiling/revocation refusal evidence, no invented SDK seam. |
-| [#20320 portable shell-listing profile](https://github.com/developing-today/code/issues/20320) | Parent #6299; **blocked_by #20318** | **27700**, queued | Pinned report/listing positive and negative fixtures, same semantic result locally and on two independent registries. |
+| [#20319 capability-provider author guide](https://github.com/developing-today/code/issues/20319) | Parent #6299; independent of kit | **27699**, queued at filing; claimed by 23:45Z review | Current-API local walkthrough plus ceiling/revocation refusal evidence, no invented SDK seam. |
+| [#20320 portable shell-listing profile](https://github.com/developing-today/code/issues/20320) | Parent #6299; **blocked_by #20318** | **27700**, queued at filing; claimed by 23:45Z review | Pinned report/listing positive and negative fixtures, same semantic result locally and on two independent registries. |
 
-All three were enqueued in `repo-health-code-pilot` with urgency 70 in the filing pass; native relations were read back via GitHub. The registry task is live **queued**, not claimed or queue-blocked: `fleet queue block` refuses an unclaimed task, and this worker is not authorized to claim new work. Its native dependency and packet scope explicitly require #20318 first. No parent claim state was changed. See `verification.md` for the acceptance mapping and readback snapshot.
+All three were enqueued in `repo-health-code-pilot` with urgency 70 in the filing pass; native relations were read back via GitHub. By the reviewer's 23:45Z readback all three tasks were **claimed by other lanes** (27698 at 23:41:41Z, 27699 at 23:41:54Z, 27700 at 23:42:03Z). Before that readback, `fleet queue block` refused the then-unclaimed registry task; this worker never claimed it or reported it as queue-blocked. Its native dependency and packet scope explicitly require #20318 first. No parent claim state was changed. See `verification.md` for the acceptance mapping and readback snapshot.
 
 ## Evidence and search provenance
 
