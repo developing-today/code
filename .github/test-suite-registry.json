@@ -3600,7 +3600,8 @@
         "pkgs/id/crates/id-store/tests/talk_page.rs",
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
         "pkgs/id/crates/id-worlds/tests/kitty_golden.rs",
-        "pkgs/id/crates/id-worlds/tests/replication_chaos_harness.rs"
+        "pkgs/id/crates/id-worlds/tests/replication_chaos_harness.rs",
+        "pkgs/id/crates/id-worlds/tests/replication_partition_heal.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest run --all-features for default workspace members, which includes every crate listed here)",
       "venue": {
