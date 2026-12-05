@@ -175,6 +175,12 @@ type Server struct {
 	// completeLimiter holds the completion/complete admission windows
 	// (#2387). The zero value is ready; every Server gets its own.
 	completeLimiter rateLimiter
+	// scriptAnswerInFlight holds the callers (session + run) with a
+	// script-side generate answer question open (#1925): one per
+	// caller, so the answer path cannot stack or recurse. Guarded by
+	// scriptAnswerMu; the zero value is ready.
+	scriptAnswerMu       sync.Mutex
+	scriptAnswerInFlight map[string]struct{}
 	// pluginSessions is the plugin-session registry (#1873): the
 	// sessions the daemon has issued to connecting plugins, and
 	// everything those sessions own. The zero value is ready;

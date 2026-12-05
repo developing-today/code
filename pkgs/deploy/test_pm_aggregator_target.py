@@ -38,9 +38,11 @@ class PmAggregatorTargetTests(unittest.TestCase):
 
     def test_target_carries_runtime_paths_not_file_contents(self):
         block = self.target()
-        self.assertIn('package = pmAggregator;', block)
+        self.assertIn("package = pmAggregator;", block)
         self.assertIn('entryPoint = "bin/pm-aggregator";', block)
-        self.assertIn('workingDirectory = "/home/user/.local/state/pm-aggregator";', block)
+        self.assertIn(
+            'workingDirectory = "/home/user/.local/state/pm-aggregator";', block
+        )
         self.assertIn('"/home/user/.local/state/pm-aggregator/.env"', block)
         self.assertIn('"-/home/user/.local/state/opencode/mistral-api-key.env"', block)
         self.assertIn('class = "systemd";', block)
@@ -63,7 +65,9 @@ class PmAggregatorTargetTests(unittest.TestCase):
         )
         self.assertIn("execStartPrefix = [", block)
         self.assertIn('"${sigtermWitness}/bin/sigterm-witness"', block)
-        self.assertIn('"/home/user/.local/state/pm-aggregator/sigterm-witness.log"', block)
+        self.assertIn(
+            '"/home/user/.local/state/pm-aggregator/sigterm-witness.log"', block
+        )
         self.assertIn(
             "sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };",
             self.deploy_package,
@@ -147,7 +151,9 @@ class PmAggregatorTargetTests(unittest.TestCase):
         )
 
         missing = sorted(unit_environment.keys() - target_values.keys())
-        self.assertFalse(missing, f"deploy target drops active unit environment keys: {missing}")
+        self.assertFalse(
+            missing, f"deploy target drops active unit environment keys: {missing}"
+        )
 
         # Normalize the unit module's local Nix bindings and its default
         # projector port before comparing source and target values.
@@ -156,6 +162,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
             "${aggState}": "/home/user/.local/state/pm-aggregator",
             "${projState}": "/home/user/.local/state/pm-projector",
             "${toString cfg.projectorPort}": "7801",
+            "${toString cfg.coreProjectorPort}": "7802",
         }
         mismatched = {}
         for key, value in unit_environment.items():
@@ -164,7 +171,70 @@ class PmAggregatorTargetTests(unittest.TestCase):
                 expected = expected.replace(source, replacement)
             if target_values[key] != expected:
                 mismatched[key] = {"unit": expected, "deploy": target_values[key]}
-        self.assertEqual(mismatched, {}, f"deploy target changes active unit values: {mismatched}")
+        self.assertEqual(
+            mismatched, {}, f"deploy target changes active unit values: {mismatched}"
+        )
+
+    def test_embedded_projector_listener_matches_the_deploy_target(self):
+        # Oracle: the embedded listener from #19852 binds a distinct
+        # private loopback port and reads the same projector database as
+        # the standalone service. The deploy target must carry the exact
+        # listener settings while retaining the standalone fallback.
+        start = self.pm_stack.index("systemd.user.services")
+        unit_start = self.pm_stack.index("\n        pm-aggregator = {", start)
+        environment_start = self.pm_stack.index("Environment = [", unit_start)
+        environment_end = self.pm_stack.index("];", environment_start)
+        unit_environment = dict(
+            re.findall(
+                r'"([A-Z][A-Z0-9_]*)=([^"\\]*)"',
+                self.pm_stack[environment_start:environment_end],
+            )
+        )
+
+        target_environment = re.search(
+            r"environment = \{(.*?)\n    \};", self.target(), re.S
+        )
+        self.assertIsNotNone(target_environment, "deploy target has no environment map")
+        target_values = dict(
+            re.findall(
+                r'^\s*([A-Z][A-Z0-9_]*)\s*=\s*"([^\"]*)"',
+                target_environment.group(1),
+                re.M,
+            )
+        )
+
+        unit_port = unit_environment.get("PM_CORE_PROJECTOR_PORT")
+        self.assertIsNotNone(
+            unit_port, "pm-aggregator unit must enable the embedded listener"
+        )
+        unit_port = unit_port.replace("${toString cfg.coreProjectorPort}", "7802")
+        self.assertEqual(
+            unit_port, "7802", "embedded listener must use its private loopback port"
+        )
+        self.assertEqual(target_values.get("PM_CORE_PROJECTOR_PORT"), unit_port)
+
+        database_url = "file:/home/user/.local/state/pm-projector/projector.db"
+        self.assertEqual(
+            unit_environment.get("PM_CORE_PROJECTOR_DATABASE_URL"),
+            "file:${projState}/projector.db",
+        )
+        self.assertEqual(target_values.get("PM_CORE_PROJECTOR_DATABASE_URL"), database_url)
+        self.assertEqual(
+            target_values.get("PM_PROJECTOR_URL"), "http://127.0.0.1:7801"
+        )
+
+        # Keep the rollback deployment available in this slice.
+        self.assertRegex(
+            self.pm_stack,
+            r"(?s)systemd\.user\.services\s*=\s*\{.*?\n\s*pm-projector\s*=\s*\{",
+        )
+        projector_target = re.search(
+            r"\n  pm-projector = \{(.*?)\n  \};", self.services, re.S
+        )
+        self.assertIsNotNone(
+            projector_target, "standalone projector deploy target is required"
+        )
+        self.assertIn('PORT = "7801";', projector_target.group(1))
 
 
 if __name__ == "__main__":

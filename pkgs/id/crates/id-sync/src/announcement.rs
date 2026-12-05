@@ -524,7 +524,7 @@ mod tests {
             issued_at: ISSUED,
             expires_at: ISSUED + 3 * 24 * 60 * 60,
             seq: 41,
-        facts_hash: None,
+            facts_hash: None,
         };
         (key, announcement)
     }
@@ -544,7 +544,7 @@ mod tests {
             issued_at: ISSUED,
             expires_at: ISSUED + 24 * 60 * 60,
             seq: 1,
-        facts_hash: None,
+            facts_hash: None,
         };
         (key, announcement)
     }

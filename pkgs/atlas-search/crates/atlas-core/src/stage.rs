@@ -55,6 +55,10 @@ use crate::boundary::{ClassificationSegment, split_by_boundaries};
 use crate::classification::{ClassificationProvenance, ClassificationRecord};
 use crate::error::{Error, Result};
 use crate::filters::Sensitivity;
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
+    write_item_metadata_v1,
+};
 use crate::shards::{EMBEDDING_MODEL_ID, Tier};
 
 /// The staging schema version this build knows how to provision and
@@ -488,7 +492,8 @@ pub fn stage_artifact(
     } else {
         "declaration"
     };
-    let meta = serde_json::json!({
+    let source = artifact_source(entry);
+    let legacy_metadata = serde_json::json!({
         "repo": entry.repo,
         "path": entry.path,
         "commit_sha": entry.commit_sha,
@@ -497,15 +502,28 @@ pub fn stage_artifact(
         "unit": unit,
         "embedded_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: &entry.kind,
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: unit,
+            chunk_count: chunks.len(),
+            producer: "stage_artifact",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     conn.execute(
         "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             unit_id,
             entry.kind,
-            artifact_source(entry),
+            source,
             entry.text,
             entry.sensitivity.name(),
             now,
@@ -572,13 +590,26 @@ pub fn stage_sweep_item(
             return Ok(false);
         }
         let chunks = chunk_artifact_text(text);
-        let meta = serde_json::json!({
+        let legacy_metadata = serde_json::json!({
             "source_class": source_class,
             "source_ref": source_ref,
             "content_address": content_address,
             "chunks": chunks.len(),
-        })
-        .to_string();
+        });
+        let meta = write_item_metadata_v1(
+            ItemMetadataV1Input {
+                unit_id,
+                source: source_ref,
+                text,
+                kind: "prose",
+                sensitivity: canonical_sensitivity_for_tier(sensitivity),
+                chunking_strategy: "boundary-safe",
+                chunk_count: chunks.len(),
+                producer: "stage_sweep_item",
+                staged_at: now,
+            },
+            &legacy_metadata,
+        )?;
         conn.execute(
             "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -758,9 +789,12 @@ pub fn chunk_classifications(
     let Some(meta) = meta else {
         return Ok(None);
     };
-    let meta: serde_json::Value = serde_json::from_str(&meta)
-        .map_err(|e| Error::backend(format!("staging: item {item_id} meta is not JSON: {e}")))?;
-    let Some(records) = meta.get("classification").and_then(|v| v.as_array()) else {
+    let Some(extras) = compatibility_extras(meta.as_bytes()) else {
+        return Err(Error::fatal(format!(
+            "staging: item {item_id} metadata cannot be safely projected"
+        )));
+    };
+    let Some(records) = extras.get("classification").and_then(|v| v.as_array()) else {
         return Ok(None);
     };
     Ok(Some(
@@ -836,7 +870,7 @@ pub fn stage_classified_artifact(
             classification_record_json(&source, idx, start, end, sensitivity, uncertain, now)
         })
         .collect();
-    let meta = serde_json::json!({
+    let legacy_metadata = serde_json::json!({
         "repo": entry.repo,
         "path": entry.path,
         "commit_sha": entry.commit_sha,
@@ -846,8 +880,21 @@ pub fn stage_classified_artifact(
         "embedded_at": now,
         "chunks": ranges.len(),
         "classification": records,
-    })
-    .to_string();
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: &entry.kind,
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: "classification-boundary",
+            chunk_count: ranges.len(),
+            producer: "stage_classified_artifact",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     conn.execute(
         "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -1174,9 +1221,9 @@ impl Registry {
             .map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?;
         let mut out = Vec::new();
         for row in rows {
-            out.push(row.map_err(|e| {
-                Error::backend(format!("registry: listing census rows: {e}"))
-            })?);
+            out.push(
+                row.map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?,
+            );
         }
         Ok(out)
     }
@@ -1240,7 +1287,9 @@ impl Registry {
         })?;
         let rows = self.census_rows()?;
         let latest = rows.last();
-        if let Some(advance) = leg_advances.iter().max_by(|a, b| a.advanced_at.cmp(&b.advanced_at))
+        if let Some(advance) = leg_advances
+            .iter()
+            .max_by(|a, b| a.advanced_at.cmp(&b.advanced_at))
         {
             let advance_epoch = parse_iso8601_utc(&advance.advanced_at).ok_or_else(|| {
                 Error::fatal(format!(
@@ -1276,7 +1325,9 @@ impl Registry {
         if let Some(publish) = publish
             && publish.current == publish.previous
         {
-            let newer = rows.iter().any(|row| row.measured_at > publish.previous_published_at);
+            let newer = rows
+                .iter()
+                .any(|row| row.measured_at > publish.previous_published_at);
             if !newer {
                 return Err(Error::fatal(format!(
                     "{CENSUS_STALE_CODE}: the publish at {} repeats the previous publish's counts ({} sessions / {} messages / {} chunks, previous publish {}) with no newer census row; a repeated number with no re-measurement behind it is a frozen count — run the recount runbook",
@@ -1809,9 +1860,8 @@ pub fn open_stage_registry(path: &Path) -> Result<Connection> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            Error::backend(format!("registry: creating {}: {e}", parent.display()))
-        })?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| Error::backend(format!("registry: creating {}: {e}", parent.display())))?;
     }
     let conn = open(path)?;
     ensure_registry(&conn)?;
@@ -1868,11 +1918,13 @@ fn count_shard(db_uri: &str) -> Result<ShardCounts> {
 
 /// Sum per-shard census counts into corpus totals (#18768).
 fn census_totals(per_shard: &std::collections::BTreeMap<String, ShardCounts>) -> ShardCounts {
-    per_shard.values().fold(ShardCounts::default(), |acc, c| ShardCounts {
-        sessions: acc.sessions + c.sessions,
-        messages: acc.messages + c.messages,
-        chunks: acc.chunks + c.chunks,
-    })
+    per_shard
+        .values()
+        .fold(ShardCounts::default(), |acc, c| ShardCounts {
+            sessions: acc.sessions + c.sessions,
+            messages: acc.messages + c.messages,
+            chunks: acc.chunks + c.chunks,
+        })
 }
 
 /// Encode per-shard census counts as the JSON object the
@@ -1914,7 +1966,12 @@ fn row_to_census(row: &rusqlite::Row<'_>) -> rusqlite::Result<CensusRow> {
     let mut per_shard = std::collections::BTreeMap::new();
     if let Some(object) = parsed.as_object() {
         for (unit, counts) in object {
-            let get = |key: &str| counts.get(key).and_then(serde_json::Value::as_i64).unwrap_or(0);
+            let get = |key: &str| {
+                counts
+                    .get(key)
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0)
+            };
             per_shard.insert(
                 unit.clone(),
                 ShardCounts {
@@ -1945,7 +2002,10 @@ fn row_to_census(row: &rusqlite::Row<'_>) -> rusqlite::Result<CensusRow> {
 /// strings. Days-from-civil is Howard Hinnant's algorithm, the same
 /// one `classify.rs` uses.
 fn parse_iso8601_utc(s: &str) -> Option<i64> {
-    let s = s.strip_suffix('Z').or_else(|| s.strip_suffix("+00:00")).unwrap_or(s);
+    let s = s
+        .strip_suffix('Z')
+        .or_else(|| s.strip_suffix("+00:00"))
+        .unwrap_or(s);
     let (date, time) = s.split_once('T')?;
     let mut d = date.split('-');
     let year: i64 = d.next()?.parse().ok()?;
@@ -2072,10 +2132,8 @@ mod tests {
     /// same watermark.
     #[test]
     fn promote_increments_the_corpus_watermark_exactly_once() {
-        let dir = std::env::temp_dir().join(format!(
-            "atlas-stage-unit-{}-watermark",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-watermark", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let reg_path = dir.join("registry.db");
@@ -2171,11 +2229,19 @@ mod tests {
         assert_eq!(rows[0].measured_at, "2026-12-03T00:00:00Z");
         assert_eq!(
             rows[0].totals(),
-            ShardCounts { sessions: 1, messages: 2, chunks: 3 }
+            ShardCounts {
+                sessions: 1,
+                messages: 2,
+                chunks: 3
+            }
         );
         assert_eq!(
             rows[0].per_shard["unit-one"],
-            ShardCounts { sessions: 1, messages: 2, chunks: 3 }
+            ShardCounts {
+                sessions: 1,
+                messages: 2,
+                chunks: 3
+            }
         );
 
         stage_census_unit(&dir, &reg, "unit-two", 2, 0);
@@ -2186,7 +2252,11 @@ mod tests {
         assert_eq!(rows[1].corpus_watermark, 2);
         assert_eq!(
             rows[1].totals(),
-            ShardCounts { sessions: 3, messages: 2, chunks: 5 }
+            ShardCounts {
+                sessions: 3,
+                messages: 2,
+                chunks: 5
+            }
         );
         assert_eq!(rows[1].per_shard.len(), 2);
 
@@ -2271,7 +2341,10 @@ mod tests {
         );
         // Changed counts are not a repeat: the leg passes.
         let changed = RepeatedPublish {
-            current: ShardCounts { sessions: 9, ..totals },
+            current: ShardCounts {
+                sessions: 9,
+                ..totals
+            },
             ..publish.clone()
         };
         reg.check_census_freshness("2026-12-03T00:00:00Z", &[], Some(&changed))
@@ -2313,7 +2386,11 @@ mod tests {
         assert_eq!(manual.corpus_watermark, 1);
         assert_eq!(
             manual.totals(),
-            ShardCounts { sessions: 1, messages: 1, chunks: 2 }
+            ShardCounts {
+                sessions: 1,
+                messages: 1,
+                chunks: 2
+            }
         );
         reg.check_census_freshness("2026-12-09T02:00:00Z", &advance, None)
             .expect("manual census clears the stale leg advance");
@@ -2735,12 +2812,15 @@ mod tests {
         assert_eq!(item.chunk_count, 1);
         let meta: serde_json::Value =
             serde_json::from_str(item.meta.as_deref().expect("meta")).expect("meta json");
-        assert_eq!(meta["repo"], "developing-today/code");
-        assert_eq!(meta["path"], "infra/dns/dns_config.yaml");
-        assert_eq!(meta["commit_sha"], "abc1234");
-        assert_eq!(meta["kind"], "config");
-        assert_eq!(meta["language"], "yaml");
-        assert_eq!(meta["unit"], "whole-file");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["fields"]["kind"], "config");
+        assert_eq!(meta["fields"]["source"], item.source.as_deref().unwrap());
+        assert_eq!(meta["extras"]["repo"], "developing-today/code");
+        assert_eq!(meta["extras"]["path"], "infra/dns/dns_config.yaml");
+        assert_eq!(meta["extras"]["commit_sha"], "abc1234");
+        assert_eq!(meta["extras"]["kind"], "config");
+        assert_eq!(meta["extras"]["language"], "yaml");
+        assert_eq!(meta["extras"]["unit"], "whole-file");
         // The single chunk is the whole text, hash-verified.
         let (chunk_text, chunk_hash): (String, String) = conn
             .query_row(
@@ -2786,7 +2866,8 @@ mod tests {
         assert_eq!(items[0].chunk_count, 200, "one chunk per top-level record");
         let meta: serde_json::Value =
             serde_json::from_str(items[0].meta.as_deref().expect("meta")).expect("meta json");
-        assert_eq!(meta["unit"], "declaration");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["extras"]["unit"], "declaration");
         // Lossless partition oracle: chunks in idx order rejoin to
         // the exact artifact bytes, and each chunk opens at a
         // top-level record line.

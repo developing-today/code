@@ -110,18 +110,11 @@ pub fn discover_slack_delta(
     mut classify_sensitivity: impl FnMut(&Path) -> Tier,
 ) -> Result<SlackDiscovery> {
     let root = std::fs::canonicalize(root).map_err(|e| {
-        Error::backend(format!(
-            "slack leg: resolving root {}: {e}",
-            root.display()
-        ))
+        Error::backend(format!("slack leg: resolving root {}: {e}", root.display()))
     })?;
     let mut channel_dirs: Vec<PathBuf> = Vec::new();
-    let entries = std::fs::read_dir(&root).map_err(|e| {
-        Error::backend(format!(
-            "slack leg: listing root {}: {e}",
-            root.display()
-        ))
-    })?;
+    let entries = std::fs::read_dir(&root)
+        .map_err(|e| Error::backend(format!("slack leg: listing root {}: {e}", root.display())))?;
     for entry in entries {
         let entry = entry.map_err(|e| Error::backend(format!("slack leg: listing: {e}")))?;
         let path = entry.path();
@@ -167,9 +160,8 @@ pub fn discover_slack_delta(
         let mut channel_max: Option<String> = cursor.clone();
         let mut channel_blocked = false;
         for path in files {
-            let metadata = std::fs::symlink_metadata(&path).map_err(|e| {
-                Error::backend(format!("slack leg: stat {}: {e}", path.display()))
-            })?;
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|e| Error::backend(format!("slack leg: stat {}: {e}", path.display())))?;
             if !metadata.is_file() || metadata.file_type().is_symlink() {
                 continue;
             }
@@ -208,10 +200,7 @@ pub fn discover_slack_delta(
                 {
                     continue;
                 }
-                if channel_max
-                    .as_deref()
-                    .is_none_or(|max| ts_after(ts, max))
-                {
+                if channel_max.as_deref().is_none_or(|max| ts_after(ts, max)) {
                     channel_max = Some(ts.to_owned());
                 }
                 let body = message.to_string();

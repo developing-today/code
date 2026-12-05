@@ -702,8 +702,7 @@ class CheckBooksTests(unittest.TestCase):
             note.write_text(
                 "# Design\n\nThe marker is:\n\n```\n<!-- atlas-search-section r1 -->\n```\n\n"
                 "- Every surface carries the text between the marker and `<!-- /atlas-search-section -->` **verbatim**.\n\n"
-                "The section itself:\n\n"
-                + _ATLAS_SECTION_FIXTURE,
+                "The section itself:\n\n" + _ATLAS_SECTION_FIXTURE,
                 encoding="utf-8",
             )
             rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])

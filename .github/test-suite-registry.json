@@ -705,21 +705,6 @@
       "reason": "The active scripts-test PR workflow explicitly checks for this file before running the selector regressions; mcpx-test includes a separate dispatch-only step too."
     },
     {
-      "id": "mcpx.plugin.v1",
-      "paths": ["pkgs/mcpx/plugin/opencode/mcpx/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/",
-      "venue": {
-        "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "plugin / bun test",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "uncovered-in-fact",
-      "phase3_issue": 6187,
-      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898).",
-      "notes": "Five files; live-daemon ops cases require OPS_LIVE_SOCKET. Root .opencode mirror is diff-checked, not a separate suite."
-    },
-    {
       "id": "mcpx.plugin.v2",
       "paths": [
         "pkgs/mcpx/plugin/opencode/v2/permission.test.ts",
@@ -1643,6 +1628,7 @@
       "paths": [
         "pm-stack/aggregator/test/*.test.ts",
         "pm-stack/aggregator/src/*.test.ts",
+        "pm-stack/aggregator/tests/*.test.ts",
         "pm-stack/aggregator/src/sources/repo-roadmap.test.ts"
       ],
       "invocation": "cd pm-stack/aggregator && bun test",
@@ -2833,6 +2819,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/c8_fingerprint.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_first_observed.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_profile.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_report_sources.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_provenance.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_unpushed.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/citation_conformance.rs",
@@ -2854,6 +2841,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/memory.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/memory_files.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/producer_metadata.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/notes.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/occurrences.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/permission_model.rs",
@@ -3276,15 +3264,15 @@
     {
       "id": "mcpx.plugin.core",
       "paths": ["pkgs/mcpx/plugin/core/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/ plugin/core/",
+      "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "Plugin tests (bun)",
+        "job_step": "bun test",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Registered 2026-11-14 (#6188 ratchet): the mcpx.yml Plugin tests step already runs plugin/core alongside the v1 plugin suite; the registry named only v1/v2 until now."
+      "notes": "Shared daemon client tests remain active after the v1 OpenCode adapter retirement; the V2 adapter imports this packaged core directly."
     },
     {
       "id": "mcpx.worker",
@@ -3953,6 +3941,20 @@
       "notes": "Registered by #17963: the turso mesh snapshot verification suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "nixos.turso-mesh-replicate-drive",
+      "paths": ["nixos/home/turso_mesh_replicate_drive_test.py"],
+      "invocation": "python3 -m unittest discover -s nixos/home -p 'turso_mesh_replicate_drive_test.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run turso mesh R2 to Drive replication tests (#13457 slice 3)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [13457, 17963],
+      "notes": "Adds the failing-first oracle for the one-shot R2-to-Drive replication slice; the test verifies exact snapshot-set equality, Drive-specific failures, secret-name runtime configuration, and strict no-argument CLI parsing."
+    },
+    {
       "id": "nixos.lab-tunnel.watchdog",
       "paths": ["nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh"],
       "invocation": "bash nixos/services/lab-tunnel/lab-tunnel-watchdog.test.sh",
@@ -4481,7 +4483,8 @@
         "pkgs/identity/web/auth_logging_test.go",
         "pkgs/identity/cmd/ssh/layout_test.go",
         "pkgs/identity/cmd/ssh/metrics_test.go",
-        "pkgs/identity/cmd/ssh/ssh_logging_test.go"
+        "pkgs/identity/cmd/ssh/ssh_logging_test.go",
+        "pkgs/identity/cmd/charm/wish_v1_graph_test.go"
       ],
       "invocation": "go test -tags ${{ matrix.tags }} ./... (working-directory pkgs/identity; both tag variants, sqlite and libsql)",
       "venue": {
@@ -4492,7 +4495,25 @@
       },
       "status": "mapped",
       "related_issues": [17783, 18027],
-      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all five suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all six suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "identity.charm-server.go",
+      "paths": [
+        "pkgs/identity/charm/server/auth_test.go",
+        "pkgs/identity/charm/server/http_test.go",
+        "pkgs/identity/charm/server/ssh_jwt_test.go"
+      ],
+      "invocation": "go test -tags ${{ matrix.tags }} ./server (working-directory pkgs/identity/charm; both tag variants, sqlite and libsql)",
+      "venue": {
+        "workflow": ".github/workflows/identity-build.yml",
+        "job_step": "build / Test identity-local Charm server",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [19047, 18273],
+      "notes": "Nested identity-local copy of the pinned Charm server; the explicit nested-module test step runs the existing SSH/JWT auth and HTTP access tests under both storage variants after the Wish v2 port."
     },
     {
       "id": "note-submission.rust",
@@ -4715,6 +4736,27 @@
       },
       "status": "mapped",
       "notes": "The test starts pinned @opencode/cli 2.1.4 with OPENCODE_CONFIG_DIR set to .opencode/v2-profile from an isolated temporary project; the mcpx v2 registration suite verifies the registered tool names."
+    },
+    {
+      "id": "opencode.v2-load.repo-tree",
+      "paths": [
+        ".opencode/scripts/opencode-v2-load.test.mjs",
+        ".opencode/opencode.jsonc",
+        ".opencode/agents/**",
+        ".opencode/command/**",
+        ".opencode/commands/**",
+        ".opencode/skills/**"
+      ],
+      "invocation": "node --test .opencode/scripts/opencode-v2-load.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/opencode-config-guard.yml",
+        "job_step": "Load the repo's agents, commands and skills with OpenCode v2",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [730],
+      "notes": "Starts pinned @opencode/cli 2.1.4 in the repository root and polls /api/agent, /api/command and /api/skill until every .opencode agent file, opencode.jsonc agent, command file and skill directory is listed; 2.1.4 discovers them asynchronously after /api/info is ready."
     }
   ],
   "waivers": []

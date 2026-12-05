@@ -678,7 +678,9 @@ impl SearchParametersV1 {
             self.rrf_k,
             self.planner_enabled,
             self.spell_enabled,
-            self.query_class_hint.map(|hint| hint.as_str()).unwrap_or(""),
+            self.query_class_hint
+                .map(|hint| hint.as_str())
+                .unwrap_or(""),
             self.variant,
             self.raw,
             self.no_cache,
@@ -1308,10 +1310,11 @@ mod tests {
             let wire_value = serde_json::to_value(&req).unwrap();
             assert_eq!(wire_value["query_class_hint"], wire);
             // A set hint is key material under its enum spelling.
-            assert!(req
-                .parameters
-                .canonical_key_material(0, false, false)
-                .contains(&format!("hint={wire}")));
+            assert!(
+                req.parameters
+                    .canonical_key_material(0, false, false)
+                    .contains(&format!("hint={wire}"))
+            );
             // The consuming stage is not implemented yet.
             assert_eq!(
                 req.parameters.validate(0).unwrap_err(),

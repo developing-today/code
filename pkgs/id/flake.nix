@@ -523,6 +523,45 @@
               platforms = pkgs.lib.platforms.linux;
             };
           };
+
+          # TUI shell (phase-14, #12819 slice 4): a separate terminal
+          # client package. Keep it outside the default id package, just
+          # like the native Bevy shell; its own gate runs test-tui-shell.
+          id-tui-shell = pkgs.rustPlatform.buildRustPackage {
+            pname = "id-tui-shell";
+            version = "0.1.0";
+            src = ./.;
+
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              outputHashes = {
+                "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+              };
+            };
+
+            cargoBuildFlags = [
+              "-p"
+              "id-tui-shell"
+            ];
+            doCheck = false;
+            dontUseCmakeConfigure = true;
+            inherit buildInputs;
+            nativeBuildInputs = [
+              pkgs.pkg-config
+              pkgs.cmake
+              rustToolchain
+            ];
+
+            inherit (opensslEnv) OPENSSL_DIR;
+            inherit (opensslEnv) OPENSSL_LIB_DIR;
+            inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
+
+            meta = commonMeta // {
+              description = "Terminal UI reference shell for id, packaged separately from the server";
+              mainProgram = "id-tui-shell";
+              platforms = pkgs.lib.platforms.linux;
+            };
+          };
         };
 
         # ─── Dynamic app generation from justfile ──────────────────────────
@@ -982,6 +1021,9 @@
 
                   # Build the binary with web feature
                   cargo build --features web
+                  cargo build --locked -p id-web --example signed_world_e2e
+                  export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
+                  test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
                   # Install e2e deps from pre-fetched cache (separate from web deps)
                   E2E_CACHE_DIR=$(mktemp -d)
@@ -1019,6 +1061,19 @@
                       echo "=== test-e2e isolated per-spec run: $spec ==="
                       node node_modules/@playwright/test/cli.js test "$spec" || e2e_status=1
                     done
+                    # Use the existing scheduled build and Firefox, just as
+                    # the default Nix suite does. Each signed spec has its
+                    # own loopback fixture (Chromium and VM gaps: #19744).
+                    for spec in signed-world/*.spec.ts; do
+                      echo "=== test-e2e signed screen firefox: $spec ==="
+                      ID_SIGNED_WORLD_E2E_PROGRAM=screen node node_modules/@playwright/test/cli.js test \
+                        --config=signed-world.config.ts --project=firefox "$spec" || e2e_status=1
+                    done
+                    # Use the same compiled example and runner, with a fresh
+                    # signed server for the shipped plain-text guest.
+                    echo "=== test-e2e signed plain counter firefox ==="
+                    ID_SIGNED_WORLD_E2E_PROGRAM=text-counter node node_modules/@playwright/test/cli.js test \
+                      --config=signed-world.config.ts --project=firefox signed-world-text/plain-counter.spec.ts || e2e_status=1
                     exit $e2e_status
                   )
                 '';
@@ -1039,7 +1094,7 @@
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*')
+                      -not -path '*/dist/*' -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out
@@ -1164,7 +1219,13 @@
                   import ./nix/tests/serve-test.nix { idPackage = self.packages.${system}.id-web; }
                 );
                 nixos-world-host = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/world-host-test.nix { idPackage = self.packages.${system}.id-web; }
+                  # The VM oracle is the test itself; don't rerun the package's
+                  # full Cargo suite as a prerequisite. Named Cargo checks cover
+                  # that suite independently, and a failing unrelated test must
+                  # not prevent this deployment scenario from executing.
+                  import ./nix/tests/world-host-test.nix {
+                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: { doCheck = false; });
+                  }
                 );
                 nixos-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/e2e-test.nix { idPackage = self.packages.${system}.id-web; }
@@ -1327,6 +1388,18 @@
                   # certificates and panics; rustls-native-certs honours
                   # SSL_CERT_FILE.
                   export SSL_CERT_FILE="${testSslCertFile}"
+
+                  # The D5 graph tests read golden JSON files through
+                  # pkgs/id/doc, which dangles in this package-only source.
+                  # Materialize the canonical fixtures before cargo test.
+                  if [ -L doc ]; then rm doc; fi
+                  mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
                 '';
 
                 meta = commonMeta // {

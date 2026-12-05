@@ -2914,7 +2914,7 @@ fn test_cli_parse_world_new_and_stats() {
         },
         other => panic!("unexpected: {other:?}"),
     }
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     {
         let cli = Cli::parse_from([
             "id", "world", "measure", "--module", "a.wasm", "--input", "ff", "--input", "00",
@@ -3059,7 +3059,7 @@ fn test_cli_parse_world_record() {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn test_cli_parse_world_replay() {
     let cli = Cli::parse_from([
@@ -3108,7 +3108,7 @@ fn test_cli_parse_world_replay() {
     );
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn test_cli_parse_world_verify() {
     let cli = Cli::parse_from([
@@ -3432,6 +3432,69 @@ fn world_journal_subcommands_parse() {
         },
         other => panic!("unexpected: {other:?}"),
     }
+}
+
+/// #8546: `id world program updates|update|policy` parse through the CLI
+/// surface, with `update` changing nothing unless `--approve` is given.
+#[cfg(feature = "sandbox-exec")]
+#[test]
+fn world_program_subcommands_parse() {
+    let program = |argv: &[&str]| {
+        let mut full = vec!["id", "world", "program"];
+        full.extend_from_slice(argv);
+        match Cli::parse_from(full).command {
+            Some(Command::World(cmd)) => match *cmd {
+                WorldCommand::Program(args) => args.action,
+                other => panic!("unexpected: {other:?}"),
+            },
+            other => panic!("unexpected: {other:?}"),
+        }
+    };
+    match program(&[
+        "updates", "/tmp/w", "--bundle", "a.bundle", "--bundle", "b.bundle",
+    ]) {
+        ProgramCommand::Updates { dir, bundles, json } => {
+            assert_eq!(dir, std::path::PathBuf::from("/tmp/w"));
+            assert_eq!(bundles.len(), 2);
+            assert!(!json);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["update", "/tmp/w", "--bundle", "v2.bundle"]) {
+        ProgramCommand::Update {
+            bundle,
+            trust_keys,
+            seed,
+            approve,
+            ..
+        } => {
+            assert_eq!(bundle, std::path::PathBuf::from("v2.bundle"));
+            assert!(trust_keys.is_empty());
+            assert_eq!(seed, 1);
+            assert!(!approve, "an update is not approved unless asked");
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["update", "/tmp/w", "--bundle", "v2.bundle", "--approve"]) {
+        ProgramCommand::Update { approve, .. } => assert!(approve),
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["policy", "/tmp/w", "tracking", "--json"]) {
+        ProgramCommand::Policy { policy, json, .. } => {
+            assert_eq!(policy, ProgramPolicyArg::Tracking);
+            assert!(json);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["history", "/tmp/w"]) {
+        ProgramCommand::History { dir, json } => {
+            assert_eq!(dir, std::path::PathBuf::from("/tmp/w"));
+            assert!(!json);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert!(Cli::try_parse_from(["id", "world", "program", "policy", "/tmp/w", "loose"]).is_err());
+    assert!(Cli::try_parse_from(["id", "world", "program", "update", "/tmp/w"]).is_err());
 }
 
 /// #8341 (proving #796 item 9-8): full verb coverage. The existing

@@ -23,11 +23,21 @@
 //!
 //! The journal records capability digests, never the bearer secrets.
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use crate::world::{
     JOURNAL_VERSION, JournalAckMode, JournalEntry, WorldCore, WorldEventKind, WorldHandle,
@@ -1684,7 +1694,7 @@ pub const TEMPLATE_GAPS_FILE: &str = "template-gaps.json";
 /// `program_registry::write_atomically`. A bare `fs::write` reports
 /// success for a record a crash can tear or lose, and the only reader
 /// hard-fails on a torn or absent gaps file.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
     write_template_gaps_with_dir_sync(path, bytes, &sync_directory)
 }
@@ -1692,7 +1702,7 @@ fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
 /// [`write_template_gaps`] with the directory-sync step supplied, so a
 /// test can inject the post-rename sync failure that must be reported
 /// instead of acknowledged as durable.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn write_template_gaps_with_dir_sync(
     path: &Path,
     bytes: &[u8],
@@ -1726,14 +1736,14 @@ fn write_template_gaps_with_dir_sync(
 /// Remove the template-gaps file at `path` and sync its parent
 /// directory (#16274): without the directory sync a crash can
 /// resurrect an already-cleared gaps file.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn remove_template_gaps(path: &Path) -> Result<()> {
     remove_template_gaps_with_dir_sync(path, &sync_directory)
 }
 
 /// [`remove_template_gaps`] with the directory-sync step supplied, for
 /// fault injection in tests.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn remove_template_gaps_with_dir_sync(
     path: &Path,
     sync_dir: &dyn Fn(&Path) -> Result<()>,
@@ -1784,7 +1794,7 @@ pub struct TemplateWorld {
 /// A non-empty `dir`, a template naming more than one program (a world
 /// runs one program), template state the world store refuses, a bundle
 /// the install path refuses, and I/O failures.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn create_world_from_template(
     dir: &Path,
     import: &crate::world_template::TemplateImport,
@@ -1815,7 +1825,7 @@ pub async fn create_world_from_template(
     result
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 async fn populate_template_world(
     dir: &Path,
     import: &crate::world_template::TemplateImport,
@@ -1924,7 +1934,7 @@ pub struct TemplateResume {
 /// A directory with no recorded gaps, a world that already runs a
 /// program, a provenance violation, a bundle the install path refuses,
 /// and I/O failures.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn resume_template_world(
     dir: &Path,
     held: &[crate::program_bundle::ProgramBundle],
@@ -2014,6 +2024,261 @@ pub async fn resume_template_world(
     })
 }
 
+/// A durable world opened offline for one owner act on its program
+/// install (#8546): the service and the one-off admin secret it accepts.
+#[cfg(feature = "sandbox-exec")]
+struct OfflineWorld {
+    service: WorldService,
+    admin: String,
+}
+
+#[cfg(feature = "sandbox-exec")]
+impl OfflineWorld {
+    /// Open the world in `dir` with a fresh admin secret, trusting
+    /// `trusted_keys` for bundle installs. A world that a running host
+    /// holds is refused by the journal lock.
+    async fn open(dir: &Path, trusted_keys: Vec<[u8; 32]>) -> Result<Self> {
+        let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
+        let Some(JournalEntry::Created { world_id, .. }) = entries.first() else {
+            bail!("{} has no Created header", dir.display());
+        };
+        let admin = {
+            use rand::RngExt as _;
+            format!("{:032x}", rand::rng().random::<u128>())
+        };
+        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+        let service_admin = admin.clone();
+        let (service, _) = open_world(
+            dir,
+            world_id,
+            WorldLimits::default(),
+            crate::world_limits::RuntimeLimits::default(),
+            move |handle| {
+                WorldService::new(handle, Some(service_admin))
+                    .with_blob_store(blobs)
+                    .with_module_trust_keys(trusted_keys)
+            },
+        )
+        .await
+        .context("open the world")?;
+        Ok(Self { service, admin })
+    }
+
+    /// Stop the actor rather than only dropping the service, so its
+    /// journal lock is released and the world can be opened again.
+    async fn close(self) -> Result<()> {
+        self.service
+            .world()
+            .shutdown()
+            .await
+            .context("close the world")
+    }
+}
+
+/// Apply a program bundle update to a durable world on disk (#8546),
+/// offline: the same verification, envelope decision and carried-state
+/// upgrade as [`WorldService::update_bundle`]. Without `approved`, a
+/// pinned install or an out-of-envelope candidate returns
+/// [`crate::program_update::BundleUpdate::ApprovalRequired`] and changes
+/// nothing.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, or the update is refused or
+/// rolled back ([`crate::program_update::BundleUpdateError`]); every
+/// refusal leaves the running program and its install record as they
+/// were.
+#[cfg(feature = "sandbox-exec")]
+pub async fn update_world_program(
+    dir: &Path,
+    bundle: &[u8],
+    trusted_keys: Vec<[u8; 32]>,
+    seed: u64,
+    approved: bool,
+) -> Result<crate::program_update::BundleUpdate> {
+    let world = OfflineWorld::open(dir, trusted_keys).await?;
+    let result = world
+        .service
+        .update_bundle(Some(&world.admin), bundle, seed, approved)
+        .await;
+    world.close().await?;
+    Ok(result?)
+}
+
+/// Change how a durable world's bundle install follows later versions
+/// (#8546), offline and journaled. Returns whether the policy changed.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, runs no bundle install, or the
+/// journal write fails.
+#[cfg(feature = "sandbox-exec")]
+pub async fn set_world_install_policy(
+    dir: &Path,
+    policy: crate::world::InstallPolicy,
+) -> Result<bool> {
+    let world = OfflineWorld::open(dir, Vec::new()).await?;
+    let result = world
+        .service
+        .set_install_policy(Some(&world.admin), policy)
+        .await;
+    world.close().await?;
+    result
+}
+
+/// What a durable world's bundle install is and which offered records
+/// are later releases of its line (#8546), offline. Changes nothing.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, or runs no bundle install.
+#[cfg(feature = "sandbox-exec")]
+pub async fn discover_world_updates(
+    dir: &Path,
+    offered: &[crate::program_bundle::BundleRecord],
+) -> Result<(
+    crate::world::BundleProvenance,
+    crate::program_update::Discovery,
+)> {
+    let world = OfflineWorld::open(dir, Vec::new()).await?;
+    let installed = world.service.active_bundle_provenance().await;
+    let discovery = world.service.discover_updates(offered).await;
+    world.close().await?;
+    let discovery = discovery?;
+    let installed = installed.ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
+    Ok((installed, discovery))
+}
+
+/// One bundle install a world's journal records (#8546).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleInstallRecord {
+    /// The install event's journal sequence, or `None` for the active
+    /// install a checkpoint names when its install event was compacted
+    /// away.
+    pub sequence: Option<u64>,
+    /// The install record as written: identity, ABI, lineage, signature
+    /// and the policy chosen at that install.
+    pub provenance: crate::world::BundleProvenance,
+}
+
+/// A world's bundle install history as its journal still holds it (#8546).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BundleInstallHistory {
+    /// Bundle installs, oldest first.
+    pub installs: Vec<BundleInstallRecord>,
+    /// Whether the history reaches back to the world's creation. A
+    /// checkpoint keeps only a bounded window of earlier events, so after
+    /// compaction older installs may be missing.
+    pub complete: bool,
+}
+
+/// The bundle installs, oldest first, that a journal's entries record.
+///
+/// Live install events are read in order. A checkpoint replaces what came
+/// before it with its retained admin-history window; when that window
+/// holds no record of the checkpoint's active bundle install, the active
+/// install is listed without a sequence. Reads only.
+#[must_use]
+pub fn bundle_install_history(entries: &[JournalEntry]) -> BundleInstallHistory {
+    use crate::world::{ModuleProvenance, WorldEvent};
+
+    fn bundle_install(event: &WorldEvent) -> Option<BundleInstallRecord> {
+        match &event.kind {
+            WorldEventKind::ProgramInstalled {
+                provenance: Some(ModuleProvenance::Bundle(provenance)),
+                ..
+            } => Some(BundleInstallRecord {
+                sequence: Some(event.sequence),
+                provenance: provenance.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    let mut history = BundleInstallHistory {
+        installs: Vec::new(),
+        complete: true,
+    };
+    for entry in entries {
+        match entry {
+            JournalEntry::Committed { event } | JournalEntry::System { event } => {
+                if let Some(record) = bundle_install(event) {
+                    history.installs.push(record);
+                }
+            }
+            JournalEntry::Checkpoint {
+                sequence,
+                provenance,
+                admin_history,
+                ..
+            } => {
+                history.installs = admin_history
+                    .as_ref()
+                    .map(|window| {
+                        window
+                            .events()
+                            .iter()
+                            .filter(|event| event.sequence <= *sequence)
+                            .filter_map(bundle_install)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                history.complete = admin_history
+                    .as_ref()
+                    .is_some_and(crate::world::JournalAdminHistory::is_complete);
+                if let Some(ModuleProvenance::Bundle(active)) = provenance {
+                    let recorded = history
+                        .installs
+                        .last()
+                        .is_some_and(|last| last.provenance.program == active.program);
+                    if !recorded {
+                        history.installs.push(BundleInstallRecord {
+                            sequence: None,
+                            provenance: active.clone(),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    history
+}
+
+/// The bundle install history of the durable world in `dir` (#8546),
+/// read from its journal without opening the world.
+///
+/// # Errors
+///
+/// The journal cannot be read or does not parse.
+pub fn world_bundle_install_history(dir: &Path) -> Result<BundleInstallHistory> {
+    Ok(bundle_install_history(&read_journal_entries(
+        &dir.join("journal.jsonl"),
+    )?))
+}
+
+/// Put `guest` under the hub's guest burn admission (#1067): the
+/// burn budget the runtime configures, its per-account bound (the
+/// bound applies to the shared budget itself; 0 = none, the budget's
+/// own configuration point), and the account registry the serve path
+/// installed, which the guest resolves its charge account against.
+/// Every path that builds a sandboxed world program goes through
+/// here, so a freshly installed program and the same program
+/// restored on reopen are admitted alike (#19350).
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn admit_guest_under(
+    guest: &mut crate::sandbox::WorldInstance,
+    runtime: &crate::world_limits::RuntimeLimits,
+) {
+    let burn_budget =
+        crate::guest_burn::GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
+    if runtime.guest_burn_per_account_concurrency > 0 {
+        burn_budget.set_account_bound(Some(runtime.guest_burn_per_account_concurrency));
+    }
+    guest.set_burn_budget(burn_budget);
+    guest.set_account_registry(crate::account_charge::WorldAccountRegistry::shared());
+}
+
 #[derive(Debug, Default)]
 struct EmptyProgram;
 impl WorldProgram for EmptyProgram {}
@@ -2044,7 +2309,7 @@ async fn restore_program(
                 spec.snapshot.as_deref(),
             )?)
         } else {
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             {
                 let mut guest =
                     crate::sandbox::Sandbox::compile(&wasm, runtime.sandbox)?.instantiate(seed)?;
@@ -2057,13 +2322,7 @@ async fn restore_program(
                 // resolves its charge account against the registry
                 // the serve path installed.
                 guest.set_charge_key(world_id.clone());
-                let burn_budget =
-                    crate::guest_burn::GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
-                if runtime.guest_burn_per_account_concurrency > 0 {
-                    burn_budget.set_account_bound(Some(runtime.guest_burn_per_account_concurrency));
-                }
-                guest.set_burn_budget(burn_budget);
-                guest.set_account_registry(crate::account_charge::WorldAccountRegistry::shared());
+                admit_guest_under(&mut guest, &runtime);
                 if let Some(snapshot) = &spec.snapshot {
                     guest
                         .restore(snapshot.as_bytes())
@@ -2071,7 +2330,7 @@ async fn restore_program(
                 }
                 Box::new(guest)
             }
-            #[cfg(not(feature = "sandbox"))]
+            #[cfg(not(feature = "sandbox-exec"))]
             anyhow::bail!("wasm modules need a build with the `sandbox` feature");
         };
         for event in &replay {
@@ -2083,6 +2342,148 @@ async fn restore_program(
     })
     .await
     .context("program restore task")?
+}
+
+
+/// Signing domain of the world-journal admission carrier (P-WR-03,
+/// issue #10192): the payload is the UTF-8 JSON encoding of one
+/// [`JournalEntry`].
+pub const WORLD_JOURNAL_DOMAIN: &str = "id/worlds/journal";
+
+/// World journal append ingress routed through the fixed admission
+/// pipeline (P-WR-03, issue #10192).
+///
+/// The carrier gate enforces domain separation and JSON decoding of
+/// [`JournalEntry`] before any prepare hook runs or any replay-ledger
+/// entry is written; the commit step appends the entry to the target
+/// [`WorldJournal`] (such as [`FileJournal`]).
+pub struct WorldJournalAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for WorldJournalAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJournalAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorldJournalAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`WORLD_JOURNAL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`JournalEntry`] carrier through the fixed
+    /// pipeline and appends it to `journal` at commit time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_append<J: WorldJournal>(
+        &self,
+        journal: &mut J,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+    ) -> Result<WorldJournalAdmissionOutcome, LifecycleRejection> {
+        let entry = check_journal_carrier(envelope)?;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                journal
+                    .append(&entry)
+                    .map_err(|err| format!("world journal append failed: {err}"))
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => Ok(WorldJournalAdmissionOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+                entry,
+            }),
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(WorldJournalAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed world-journal append admission.
+#[derive(Debug)]
+pub enum WorldJournalAdmissionOutcome {
+    /// The entry was appended to the journal in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded journal entry that was appended.
+        entry: JournalEntry,
+    },
+    /// The operation was already committed earlier; no hook ran and
+    /// nothing was appended again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_journal_carrier(envelope: &Envelope) -> Result<JournalEntry, LifecycleRejection> {
+    if envelope.body.domain != WORLD_JOURNAL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the world-journal carrier domain",
+            },
+        )));
+    }
+    serde_json::from_slice::<JournalEntry>(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable world JournalEntry JSON payload",
+        }))
+    })
 }
 
 #[cfg(test)]
@@ -2182,7 +2583,7 @@ mod tests {
 
     // #16274 oracle: a template-gaps write reported as done installs
     // the exact bytes under the final name and leaves no staging file.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_write_installs_exact_bytes_and_leaves_no_staging_file() {
         let root = TempDir::new().unwrap();
@@ -2199,7 +2600,7 @@ mod tests {
     // #16274 oracle: a post-rename directory-sync failure is fatal,
     // not a successful gaps write — the caller must not be told the
     // resumable record is durable when a crash can lose the rename.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_write_propagates_a_directory_sync_failure() {
         let root = TempDir::new().unwrap();
@@ -2215,7 +2616,7 @@ mod tests {
 
     // #16274 oracle: removing the gaps file syncs the parent, and a
     // sync failure there is likewise reported instead of success.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_remove_propagates_a_directory_sync_failure() {
         let root = TempDir::new().unwrap();
@@ -2233,7 +2634,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     mod from_template {
         use super::*;
         use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
@@ -3754,7 +4155,7 @@ mod tests {
         world.shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn verified_replica_opens_offline_and_matches_writer_records_without_mutating_journal() {
         use crate::world::{
@@ -4628,7 +5029,7 @@ mod tests {
         service.world().shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_lower_server_ceiling_refuses_a_restored_grant_and_the_default_keeps_it() {
         // Lounge subscribes to `time.tick` in every `wants`, so the restored
@@ -4701,7 +5102,7 @@ mod tests {
         service.world().shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn restored_program_uses_the_current_server_runtime_ceiling() {
         use iroh_blobs::store::mem::MemStore;
@@ -5071,7 +5472,7 @@ mod tests {
         assert_eq!(modules.save(wasm).unwrap(), hash);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn roc_program_state_is_rebuilt_by_replay() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -5133,7 +5534,7 @@ mod tests {
         assert!(view(&svc, &ann).await.contains("count=4"));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_native_world_installs_and_plays_in_process() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter-native").to_vec();
@@ -5184,7 +5585,7 @@ mod tests {
             .collect()
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_journal_is_trimmed_behind_a_checkpoint_and_restart_resumes_from_it() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -5691,7 +6092,7 @@ mod tests {
         WorldCore::restore("w", WorldLimits::default(), committed).unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_missing_module_leaves_chat_working_and_the_program_unavailable() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -5737,7 +6138,7 @@ mod tests {
         svc.world().chat(ann, "still here").await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn view(svc: &WorldService, token: &crate::world::JoinCapability) -> String {
         svc.world().view(token.clone()).await.unwrap().unwrap()
     }
@@ -5855,5 +6256,225 @@ mod tests {
         let me = view.accounts.iter().find(|a| a.name == "Ann").unwrap();
         assert_eq!(me.outgoing, Some(vec![bo]));
         assert_eq!(view.deliveries.len(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod offline_update_tests {
+    use ed25519_dalek::SigningKey;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
+    use crate::program_update::{BundleUpdate, BundleUpdateError};
+    use crate::world::{InstallPolicy, WorldScopes};
+
+    const COUNTER: &[u8] = include_bytes!("../../../examples/roc-counter/counter.wasm");
+
+    fn release(author: &SigningKey, version: u64, wasm: Vec<u8>) -> ProgramBundle {
+        export(
+            wasm,
+            ProgramSpec {
+                name: "counter",
+                version,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            author,
+        )
+        .unwrap()
+    }
+
+    fn counter_v2() -> Vec<u8> {
+        let mut wasm = COUNTER.to_vec();
+        // An empty custom section: a new module hash, the same program.
+        wasm.extend_from_slice(b"\x00\x05\x04test");
+        wasm
+    }
+
+    /// A durable world in a fresh directory running version 1 of the
+    /// counter line, counted up twice.
+    async fn counted_world_dir(author: &SigningKey) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        drop(FileJournal::open(&dir.path().join("journal.jsonl"), "w").unwrap());
+        let world = OfflineWorld::open(dir.path(), vec![author.verifying_key().to_bytes()])
+            .await
+            .unwrap();
+        world
+            .service
+            .install_bundle(
+                Some(&world.admin),
+                &release(author, 1, COUNTER.to_vec()).to_bytes(),
+                5,
+            )
+            .await
+            .unwrap();
+        let (_, guest) = world
+            .service
+            .world()
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            world
+                .service
+                .world()
+                .input(guest.clone(), b"inc".to_vec())
+                .await
+                .unwrap();
+        }
+        world.close().await.unwrap();
+        dir
+    }
+
+    async fn installed(dir: &Path) -> (Option<String>, Option<crate::world::BundleProvenance>) {
+        let world = OfflineWorld::open(dir, Vec::new()).await.unwrap();
+        let hash = world.service.active_module_hash().await;
+        let record = world.service.active_bundle_provenance().await;
+        world.close().await.unwrap();
+        (hash, record)
+    }
+
+    /// #8546: the offline owner acts on a world directory. Discovery
+    /// reports the later release and changes nothing; a pinned install
+    /// waits for approval; after the owner switches the policy to
+    /// tracking, the update applies and the reopened world runs the new
+    /// release with the policy kept.
+    #[tokio::test]
+    async fn an_offline_world_discovers_switches_policy_and_updates() {
+        let author = SigningKey::from_bytes(&[51; 32]);
+        let trusted = vec![author.verifying_key().to_bytes()];
+        let dir = counted_world_dir(&author).await;
+        let v1 = release(&author, 1, COUNTER.to_vec());
+        let v2 = release(&author, 2, counter_v2());
+        let (v1_hash, before) = installed(dir.path()).await;
+
+        let (record, discovery) = discover_world_updates(dir.path(), &[v2.record(), v1.record()])
+            .await
+            .unwrap();
+        assert_eq!(record.program, v1.identity());
+        assert_eq!(discovery.candidates, vec![v2.identity()]);
+        assert_eq!(
+            installed(dir.path()).await,
+            (v1_hash.clone(), before.clone())
+        );
+
+        let waiting = update_world_program(dir.path(), &v2.to_bytes(), trusted.clone(), 5, false)
+            .await
+            .unwrap();
+        assert!(matches!(waiting, BundleUpdate::ApprovalRequired(_)));
+        assert_eq!(installed(dir.path()).await, (v1_hash, before));
+
+        assert!(
+            set_world_install_policy(dir.path(), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+        let applied = update_world_program(dir.path(), &v2.to_bytes(), trusted, 5, false)
+            .await
+            .unwrap();
+        let BundleUpdate::Applied { module_hash, .. } = applied else {
+            panic!("a tracked in-envelope update applies");
+        };
+        let (hash, record) = installed(dir.path()).await;
+        assert_eq!(hash, Some(module_hash));
+        let record = record.unwrap();
+        assert_eq!(record.program, v2.identity());
+        assert_eq!(record.policy, InstallPolicy::Tracking);
+
+        let history = world_bundle_install_history(dir.path()).unwrap();
+        assert!(history.complete);
+        let lines: Vec<_> = history
+            .installs
+            .iter()
+            .map(|install| {
+                (
+                    install.provenance.program.clone(),
+                    install.provenance.policy,
+                )
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (v1.identity(), InstallPolicy::Pinned),
+                (v2.identity(), InstallPolicy::Tracking),
+            ]
+        );
+        let sequences: Vec<_> = history.installs.iter().map(|i| i.sequence).collect();
+        assert!(
+            sequences[0].unwrap() < sequences[1].unwrap(),
+            "installs are listed oldest first"
+        );
+    }
+
+    /// #8546: a world with no bundle install has no line, so the offline
+    /// acts refuse it and change nothing.
+    #[tokio::test]
+    async fn an_offline_world_without_a_bundle_install_has_no_line() {
+        let author = SigningKey::from_bytes(&[52; 32]);
+        let dir = TempDir::new().unwrap();
+        drop(FileJournal::open(&dir.path().join("journal.jsonl"), "w").unwrap());
+        let v2 = release(&author, 2, counter_v2());
+
+        let error = update_world_program(dir.path(), &v2.to_bytes(), Vec::new(), 5, true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<BundleUpdateError>(),
+            Some(&BundleUpdateError::NotABundleInstall)
+        );
+        assert!(
+            set_world_install_policy(dir.path(), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+        assert!(
+            discover_world_updates(dir.path(), &[v2.record()])
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            world_bundle_install_history(dir.path()).unwrap(),
+            BundleInstallHistory {
+                installs: Vec::new(),
+                complete: true,
+            }
+        );
+    }
+}
+
+#[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod guest_admission_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::guest_burn::GuestBurnBudget;
+    use crate::world_limits::RuntimeLimits;
+
+    const COUNTER: &[u8] = include_bytes!("../../../examples/roc-counter/counter.wasm");
+
+    /// The install and restore paths share one admission setup
+    /// (#19350): the runtime's burn budget and the shared account
+    /// registry, which a bare instance does not carry.
+    #[test]
+    fn a_guest_admitted_under_the_runtime_gets_its_budget_and_registry() {
+        let runtime = RuntimeLimits::default();
+        let mut guest = crate::sandbox::Sandbox::compile(COUNTER, runtime.sandbox)
+            .unwrap()
+            .instantiate(1)
+            .unwrap();
+        assert!(!guest.has_account_registry());
+        admit_guest_under(&mut guest, &runtime);
+        assert!(guest.has_account_registry());
+        assert!(Arc::ptr_eq(
+            guest.burn_budget(),
+            &GuestBurnBudget::shared_for(runtime.guest_burn_concurrency)
+        ));
     }
 }

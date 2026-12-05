@@ -189,13 +189,16 @@ export class PmEdge extends DurableObject<Env> {
         queueDb: env.QUEUE_DB_ORIGIN,
         fetchImpl: fetch,
       },
-      decisionEvents: env.DECISION_PAGES === "on" ? {
-        secret: env.DECISION_EVENTS_SECRET,
-        fetch: async (request) => {
-          if (!env.DECISION_EVENTS) throw new Error("decision-events binding unavailable");
-          return env.DECISION_EVENTS.fetch(request);
-        },
-      } : undefined,
+      decisionEvents:
+        env.DECISION_PAGES === "on"
+          ? {
+              secret: env.DECISION_EVENTS_SECRET,
+              fetch: async (request) => {
+                if (!env.DECISION_EVENTS) throw new Error("decision-events binding unavailable");
+                return env.DECISION_EVENTS.fetch(request);
+              },
+            }
+          : undefined,
       // The queue transport watch (#13503 slice 2): the object probes
       // the broker itself with these, on the scheduled tick.
       transport: {

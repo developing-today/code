@@ -6,12 +6,12 @@
 //! - `roc-telnet` (`id-worlds::world_telnet`) — RFC 854/1073/1091 Telnet with `#13929 Q4` gate.
 
 use std::collections::BTreeMap;
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 use std::fs;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -28,14 +28,14 @@ use id_worlds::world_telnet::{
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tracing::error;
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 use tracing::warn;
 
 use crate::app_manifest::DiscoveredApp;
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use id_worlds::sandbox::{Sandbox, SandboxLimits, WorldInstance};
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use std::sync::OnceLock;
 
 /// Canonical `[platforms].supported` identifier for standalone zero-WASM HTML.
@@ -91,7 +91,7 @@ pub(super) fn filter_apps_for_platform<'a>(
 
 /// Resolve and confine `<app_dir>/program/<app_id>.wasm` inside the app folder,
 /// rejecting symlink escapes and oversized modules.
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 pub(super) fn resolve_program_wasm(app: &DiscoveredApp) -> Option<PathBuf> {
     let canonical_app_dir = fs::canonicalize(&app.path).ok()?;
     let candidate = app
@@ -109,7 +109,8 @@ pub(super) fn resolve_program_wasm(app: &DiscoveredApp) -> Option<PathBuf> {
         return None;
     }
     let metadata = fs::metadata(&canonical_wasm).ok()?;
-    let max_bytes = u64::try_from(id_caps::world_limits::MAX_WORLD_MODULE_BYTES).unwrap_or(u64::MAX);
+    let max_bytes =
+        u64::try_from(id_caps::world_limits::MAX_WORLD_MODULE_BYTES).unwrap_or(u64::MAX);
     if !metadata.is_file() || metadata.len() > max_bytes {
         return None;
     }
@@ -126,11 +127,11 @@ struct AppTemplate {
     app_id: String,
     name: String,
     description: String,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     app_dir: PathBuf,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     wasm_path: Option<PathBuf>,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     compiled: Arc<OnceLock<Result<Sandbox, String>>>,
 }
 
@@ -145,11 +146,11 @@ impl AppTemplate {
             app_id: app.manifest.app.id.clone(),
             name: clean_name,
             description: clean_description,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             app_dir: app.path.clone(),
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             wasm_path: resolve_program_wasm(app),
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             compiled: Arc::new(OnceLock::new()),
         }
     }
@@ -157,7 +158,7 @@ impl AppTemplate {
     fn instantiate_driver(&self) -> ServeAppDriver {
         ServeAppDriver {
             template: self.clone(),
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             instance: Mutex::new(None),
             last_input: Mutex::new(None),
         }
@@ -169,7 +170,7 @@ impl AppTemplate {
 #[derive(Debug)]
 struct ServeAppDriver {
     template: AppTemplate,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     instance: Mutex<Option<WorldInstance>>,
     last_input: Mutex<Option<String>>,
 }
@@ -179,7 +180,7 @@ impl ServeAppDriver {
         AppTemplate::from_discovered(app).instantiate_driver()
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn compiled_sandbox(&self) -> Option<&Sandbox> {
         let wasm_path = self.template.wasm_path.as_ref()?;
         let result = self.template.compiled.get_or_init(|| {
@@ -236,7 +237,7 @@ impl ServeAppDriver {
     }
 
     fn current_view(&self) -> String {
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         if let Some(sandbox) = self.compiled_sandbox() {
             let mut guard = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.is_none() {
@@ -254,8 +255,9 @@ impl ServeAppDriver {
             if let Some(inst) = guard.as_mut() {
                 match inst.view() {
                     Ok(bytes) => {
-                        return String::from_utf8(bytes)
-                            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                        return String::from_utf8(bytes).unwrap_or_else(|err| {
+                            String::from_utf8_lossy(err.as_bytes()).into_owned()
+                        });
                     }
                     Err(err) => {
                         warn!(
@@ -274,7 +276,7 @@ impl ServeAppDriver {
     fn apply_input(&self, input: &str) -> String {
         let clean = sanitize_control_chars(input);
 
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         if let Some(sandbox) = self.compiled_sandbox() {
             let mut guard = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.is_none() {
@@ -653,7 +655,10 @@ impl BoundProtocolListeners {
                 "platform gemini: gemini://{} ({} app(s))",
                 gemini.addr, gemini.app_count
             ));
-            lines.push(format!("platform gemini tls sha256: {}", gemini.fingerprint));
+            lines.push(format!(
+                "platform gemini tls sha256: {}",
+                gemini.fingerprint
+            ));
         }
         if let Some(telnet) = &self.telnet {
             lines.push(format!(
@@ -1065,7 +1070,11 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(fp, gemini_fp);
-        assert!(String::from_utf8(omni_gem).unwrap().starts_with("20 text/gemini\r\n"));
+        assert!(
+            String::from_utf8(omni_gem)
+                .unwrap()
+                .starts_with("20 text/gemini\r\n")
+        );
         for rejected in ["webonly", "legacy"] {
             let (_, raw) = fetch_gemini_tofu(
                 gemini_addr,
@@ -1127,10 +1136,11 @@ mod tests {
             telnet_bind: Some(non_local_ip),
             ..ProtocolServeOptions::default()
         };
-        let err_remote = bind_protocol_listeners(&opts_remote, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
-            .await
-            .err()
-            .expect("203.0.113.10 must be rejected before bind");
+        let err_remote =
+            bind_protocol_listeners(&opts_remote, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
+                .await
+                .err()
+                .expect("203.0.113.10 must be rejected before bind");
         assert!(
             err_remote.to_string().contains("#13929 Q4 plaintext gate"),
             "unexpected error: {err_remote:#}"
@@ -1141,10 +1151,11 @@ mod tests {
             telnet_bind: Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
             ..ProtocolServeOptions::default()
         };
-        let err_unspec = bind_protocol_listeners(&opts_unspec, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
-            .await
-            .err()
-            .expect("0.0.0.0 must be rejected under default policy");
+        let err_unspec =
+            bind_protocol_listeners(&opts_unspec, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
+                .await
+                .err()
+                .expect("0.0.0.0 must be rejected under default policy");
         assert!(err_unspec.to_string().contains("#13929 Q4 plaintext gate"));
 
         let opts_bad_app = ProtocolServeOptions {
@@ -1202,11 +1213,31 @@ mod tests {
         let lock = bound.lock_info();
         let status = bound.status_lines();
         assert_eq!(status.len(), 5, "status lines: {status:?}");
-        assert!(status.iter().any(|l| l.starts_with("platform html: http://")));
-        assert!(status.iter().any(|l| l.starts_with("platform gopher: gopher://")));
-        assert!(status.iter().any(|l| l.starts_with("platform gemini: gemini://")));
-        assert!(status.iter().any(|l| l.starts_with("platform gemini tls sha256: ")));
-        assert!(status.iter().any(|l| l.starts_with("platform telnet: telnet://")));
+        assert!(
+            status
+                .iter()
+                .any(|l| l.starts_with("platform html: http://"))
+        );
+        assert!(
+            status
+                .iter()
+                .any(|l| l.starts_with("platform gopher: gopher://"))
+        );
+        assert!(
+            status
+                .iter()
+                .any(|l| l.starts_with("platform gemini: gemini://"))
+        );
+        assert!(
+            status
+                .iter()
+                .any(|l| l.starts_with("platform gemini tls sha256: "))
+        );
+        assert!(
+            status
+                .iter()
+                .any(|l| l.starts_with("platform telnet: telnet://"))
+        );
 
         let html_addr: SocketAddr = lock.html_addr.as_deref().unwrap().parse().unwrap();
         let gopher_addr: SocketAddr = lock.gopher_addr.as_deref().unwrap().parse().unwrap();
@@ -1236,7 +1267,7 @@ mod tests {
         assert!(ttt_get.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(!ttt_get.contains("<script"));
         assert!(!ttt_get.contains("WebAssembly"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(
             ttt_get.contains("---------  plays=0 next=X"),
             "expected live tic-tac-toe WASM init board, got: {ttt_get}"
@@ -1248,12 +1279,12 @@ mod tests {
         )
         .await;
         assert!(ttt_post1.starts_with("HTTP/1.1 200 OK\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(
             ttt_post1.contains("X--------  plays=1 next=O"),
             "expected live tic-tac-toe WASM move 0, got: {ttt_post1}"
         );
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         assert!(ttt_post1.contains('0'));
 
         let ttt_post2 = http_request(
@@ -1262,7 +1293,7 @@ mod tests {
         )
         .await;
         assert!(ttt_post2.starts_with("HTTP/1.1 200 OK\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(
             ttt_post2.contains("X---O----  plays=2 next=X"),
             "expected live tic-tac-toe WASM move 4, got: {ttt_post2}"
@@ -1305,14 +1336,17 @@ mod tests {
 
         let gopher_ttt = gopher_request(gopher_addr, "/apps/tic-tac-toe\r\n").await;
         assert!(gopher_ttt.ends_with("\r\n.\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(gopher_ttt.contains("---------  plays=0 next=X"));
 
         // 3. Gemini: real TLS TOFU SHA-256 verification, root Gemtext, status routes, apps
-        let (fp_root, gem_root_bytes) =
-            fetch_gemini_tofu(gemini_addr, "localhost", &format!("gemini://{gemini_addr}/"))
-                .await
-                .unwrap();
+        let (fp_root, gem_root_bytes) = fetch_gemini_tofu(
+            gemini_addr,
+            "localhost",
+            &format!("gemini://{gemini_addr}/"),
+        )
+        .await
+        .unwrap();
         assert_eq!(fp_root, gemini_fp);
         let gem_root = String::from_utf8(gem_root_bytes).unwrap();
         assert!(gem_root.starts_with("20 text/gemini\r\n"));
@@ -1360,7 +1394,7 @@ mod tests {
         assert_eq!(fp_app, gemini_fp);
         let gem_ttt = String::from_utf8(gem_ttt_bytes).unwrap();
         assert!(gem_ttt.starts_with("20 text/gemini\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(gem_ttt.contains("---------  plays=0 next=X"));
 
         // 4. Telnet: RFC 1073 NAWS 80x24 + RFC 1091 TTYPE SEND/IS + live tic-tac-toe moves + zero ESC
@@ -1376,7 +1410,12 @@ mod tests {
             ])
             .await
             .unwrap();
-        read_telnet_until(&mut telnet, &mut tbuf, &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE]).await;
+        read_telnet_until(
+            &mut telnet,
+            &mut tbuf,
+            &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
+        )
+        .await;
         read_telnet_until(&mut telnet, &mut tbuf, b"NAWS=80x24\r\n").await;
 
         let mut ttype_frame = vec![IAC, SB, OPT_TTYPE, TTYPE_IS];
@@ -1393,16 +1432,19 @@ mod tests {
 
         telnet.write_all(b"0\r\n").await.unwrap();
         read_telnet_until(&mut telnet, &mut tbuf, b"ECHO:0\r\n").await;
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         read_telnet_until(&mut telnet, &mut tbuf, b"X--------  plays=1 next=O\r\n").await;
 
         telnet.write_all(b"4\r\n").await.unwrap();
         read_telnet_until(&mut telnet, &mut tbuf, b"ECHO:4\r\n").await;
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         read_telnet_until(&mut telnet, &mut tbuf, b"X---O----  plays=2 next=X\r\n").await;
 
         // Switching to a semantic/1 app (`qotd`) must render projected text, never raw JSON.
-        telnet.write_all(b"/use qotd\r\nnext\r\n/quit\r\n").await.unwrap();
+        telnet
+            .write_all(b"/use qotd\r\nnext\r\n/quit\r\n")
+            .await
+            .unwrap();
         read_telnet_until(&mut telnet, &mut tbuf, b"ACTIVE: qotd\r\n").await;
         read_telnet_until(&mut telnet, &mut tbuf, b"Quote of the Day").await;
         read_telnet_until(&mut telnet, &mut tbuf, b"ECHO:next\r\n").await;
@@ -1431,7 +1473,8 @@ mod tests {
         assert!(projected_semantic.contains("[Action next] Next"));
         assert!(!projected_semantic.contains("\"kind\":\"semantic\""));
 
-        let screen_json = r#"{"kind":"screen","version":1,"width":4,"height":2,"rows":["OK  ","DONE"]}"#;
+        let screen_json =
+            r#"{"kind":"screen","version":1,"width":4,"height":2,"rows":["OK  ","DONE"]}"#;
         let projected_screen = driver.render_app_view(screen_json);
         assert!(projected_screen.contains("OK"));
         assert!(projected_screen.contains("DONE"));

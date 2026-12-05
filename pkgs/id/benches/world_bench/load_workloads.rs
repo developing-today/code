@@ -222,48 +222,8 @@ impl loadgen::Target<ReplaySession> for ReplayTarget {
         // restart. (Committed chat is applied to core state
         // directly and never replayed, which is how the slice-2
         // baseline came to measure an empty guest pass; #1403.)
-        let mut core = WorldCore::new("bench-replay", WorldLimits::default())
+        let journal = build_replay_journal("bench-replay", self.events)
             .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let (participant, _token) = core
-            .issue_capability(
-                "bench",
-                WorldScopes::GUEST,
-                CapabilityBounds {
-                    expires_at: None,
-                    uses: None,
-                },
-            )
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let mut journal: Vec<JournalEntry> = vec![JournalEntry::Created {
-            world_id: "bench-replay".to_owned(),
-            version: 1,
-        }];
-        // Rebuild the Issued entry from the minted participant via
-        // restore's own expectations: committed events only need a
-        // participant id that exists, and restore validates the
-        // header + ordering + each event kind against the
-        // participant's scopes, so the participant is issued the
-        // guest set (JOIN|CHAT|INPUT): an INPUT-less Issued entry
-        // makes restore refuse the first committed input event
-        // (#8316). Issue the capability in the restored core's
-        // place by using participant 1 events after an Issued entry
-        // we construct from the scratch participant's public fields.
-        journal.push(JournalEntry::Issued {
-            participant,
-            digest: "0".repeat(64),
-            scopes: WorldScopes::GUEST.bits(),
-            parent: None,
-            expires_at: None,
-            uses: None,
-            used: 0,
-            subject: None,
-            issued_at: None,
-        });
-        for seq in 1..=self.events {
-            journal.push(JournalEntry::Committed {
-                event: input_event(seq, "replay me"),
-            });
-        }
         Ok(ReplaySession {
             journal,
             events: self.events,
@@ -313,6 +273,186 @@ impl loadgen::Target<ReplaySession> for ReplayTarget {
     fn disconnect(&mut self, _session: ReplaySession) -> Result<(), loadgen::OpError> {
         Ok(())
     }
+}
+
+/// Build the replay fixture journal for `world_id`: header,
+/// capability issuance, then `events` committed input events. The
+/// fixture-construction shape of `guest_replay` (#1403/#8316),
+/// shared with the cliff-3 long-history workload below.
+fn build_replay_journal(world_id: &str, events: u64) -> Result<Vec<JournalEntry>> {
+    let mut core = WorldCore::new(world_id, WorldLimits::default())?;
+    let (participant, _token) = core.issue_capability(
+        "bench",
+        WorldScopes::GUEST,
+        CapabilityBounds {
+            expires_at: None,
+            uses: None,
+        },
+    )?;
+    let mut journal: Vec<JournalEntry> = vec![JournalEntry::Created {
+        world_id: world_id.to_owned(),
+        version: 1,
+    }];
+    // The Issued entry is constructed from the minted participant's
+    // public fields, exactly as in `guest_replay`'s session setup:
+    // restore validates each committed event against the
+    // participant's guest scopes (JOIN|CHAT|INPUT, #8316).
+    journal.push(JournalEntry::Issued {
+        participant,
+        digest: "0".repeat(64),
+        scopes: WorldScopes::GUEST.bits(),
+        parent: None,
+        expires_at: None,
+        uses: None,
+        used: 0,
+        subject: None,
+        issued_at: None,
+    });
+    for seq in 1..=events {
+        journal.push(JournalEntry::Committed {
+            event: input_event(seq, "replay me"),
+        });
+    }
+    Ok(journal)
+}
+
+/// Cliff 3 of the six-cliff programme (#18847): journal validation
+/// and replay at long history. `guest_replay` measures one restore +
+/// replay at 10⁴ entries; this workload sweeps the chapter's
+/// discriminating sizes (10⁵ / 10⁶ / 10⁷ entries, selected with
+/// `ID_BENCH_REPLAY_ENTRIES`; `--quick` runs 2,000) and splits the
+/// phases the chapter's caveat left merged: fixture construction,
+/// restore (journal validation + fold), and replay (the guest pass
+/// over the restored events) are timed separately.
+///
+/// The checkpoint-position axis is measured as a tail-length sweep:
+/// restore is also timed over journal prefixes whose committed
+/// tails are 1% and 10% of the full history — the tail a checkpoint
+/// cadence leaves behind is what restore pays for, and this fixture
+/// carries no checkpoint entries (the harness cannot construct the
+/// current checkpoint form outside `id-worlds`; see the bench
+/// header's `stress_join` note), so tail length is the honest
+/// measurable axis.
+///
+/// Oracle: the counting guest must see every committed event (the
+/// #1403 guard) and the FNV digest of the restored replay must
+/// equal the digest of the fixture's committed events — the
+/// `hash_equal` pattern of cliff 1's profile line.
+pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
+    let entries: u64 = if quick {
+        2_000
+    } else {
+        mw_env("ID_BENCH_REPLAY_ENTRIES", 1_000_000) as u64
+    };
+    // Restore charges every journal entry against the world's
+    // logical memory budget (#557): at the default 64 MiB ceiling
+    // (`RuntimeLimits::default().total_memory_bytes`) a history of
+    // this shape is refused just under 10⁶ entries — measured
+    // firsthand: "67108775 charged + 199 requested exceeds the
+    // 67108864-byte logical budget". That refusal is the cliff's
+    // location under default limits; to measure restore/replay
+    // cost *past* it, this workload restores under an explicitly
+    // sized server ceiling (256 B per entry of headroom) and
+    // records the budget on every profile line, so a curve point
+    // never silently mixes two budgets.
+    let memory_budget_bytes = (entries.saturating_mul(256)).max(64 * 1024 * 1024);
+    let runtime = RuntimeLimits {
+        total_memory_bytes: memory_budget_bytes,
+        ..RuntimeLimits::default()
+    };
+
+    // Fixture phase: build the journal ahead of the timed phases,
+    // and digest its committed events as the oracle's reference.
+    let fixture_start = Instant::now();
+    let journal = build_replay_journal("bench-replay-long", entries)?;
+    let fixture_us = fixture_start.elapsed().as_micros();
+    let mut fixture_digest = SUSTAINED_HASH_SEED;
+    for seq in 1..=entries {
+        fixture_digest = sustained_stream_hash(fixture_digest, &input_event(seq, "replay me"));
+    }
+
+    // Tail-length sweep: restore cost against the committed tail
+    // behind a (virtual) checkpoint position.
+    let mut tails: Vec<u64> = vec![entries / 100, entries / 10];
+    tails.retain(|tail| *tail > 0 && *tail < entries);
+    tails.sort_unstable();
+    tails.dedup();
+    for tail in tails {
+        let prefix: Vec<JournalEntry> = journal.iter().take(2 + tail as usize).cloned().collect();
+        let restore_start = Instant::now();
+        let restored = WorldCore::restore_with_runtime(
+            "bench-replay-long",
+            WorldLimits::default(),
+            runtime,
+            prefix,
+        )
+        .map_err(|e| anyhow::anyhow!("restore at tail {tail}: {e:#}"))?;
+        let restore_us = restore_start.elapsed().as_micros();
+        ensure!(
+            restored.replay.len() as u64 == tail,
+            "journal_replay_long: tail {tail} restored {} replay events",
+            restored.replay.len()
+        );
+        println!(
+            "profile journal_replay_long tail_entries={} entries={} restore_us={} restore_us_per_entry={:.3} memory_budget_bytes={}",
+            tail,
+            entries,
+            restore_us,
+            restore_us as f64 / tail as f64,
+            memory_budget_bytes,
+        );
+    }
+
+    // Restore phase at full history (journal cloned ahead of the
+    // timer, so the clone is not attributed to restore).
+    let timed_journal = journal.clone();
+    let restore_start = Instant::now();
+    let restored = WorldCore::restore_with_runtime(
+        "bench-replay-long",
+        WorldLimits::default(),
+        runtime,
+        timed_journal,
+    )
+    .map_err(|e| anyhow::anyhow!("restore: {e:#}"))?;
+    let restore_us = restore_start.elapsed().as_micros();
+
+    // Replay phase: the guest pass over the restored events, with
+    // the digest oracle.
+    let replay_start = Instant::now();
+    let mut guest = CountingProgram::default();
+    let mut replay_digest = SUSTAINED_HASH_SEED;
+    for event in &restored.replay {
+        guest.update(event)?;
+        replay_digest = sustained_stream_hash(replay_digest, event);
+    }
+    let replay_us = replay_start.elapsed().as_micros();
+
+    let hash_equal = replay_digest == fixture_digest;
+    println!(
+        "profile journal_replay_long entries={} fixture_us={} restore_us={} replay_us={} restore_us_per_entry={:.3} replay_us_per_entry={:.3} seen={} requested={} attained={} hash_equal={} memory_budget_bytes={}",
+        entries,
+        fixture_us,
+        restore_us,
+        replay_us,
+        restore_us as f64 / entries as f64,
+        replay_us as f64 / entries as f64,
+        guest.seen,
+        entries,
+        restored.replay.len(),
+        hash_equal,
+        memory_budget_bytes,
+    );
+    ensure!(
+        guest.seen == entries,
+        "journal_replay_long: guest replay saw {} of {} committed events",
+        guest.seen,
+        entries
+    );
+    ensure!(
+        hash_equal,
+        "journal_replay_long: restored replay digest diverged from the fixture digest"
+    );
+    Ok(())
 }
 
 pub fn bench_guest_replay(events: u64, reps: usize) -> Result<Vec<f64>> {
@@ -480,6 +620,7 @@ struct HotWorldSustainedConfig {
     senders: usize,
     inputs_per_second: usize,
     duration_secs: u64,
+    ack_mode: JournalAckMode,
 }
 
 impl HotWorldSustainedConfig {
@@ -489,6 +630,7 @@ impl HotWorldSustainedConfig {
             senders: mw_env("ID_BENCH_HWS_SENDERS", 8),
             inputs_per_second: mw_env("ID_BENCH_HWS_INPUTS_PER_SECOND", 20),
             duration_secs: mw_env("ID_BENCH_HWS_DURATION_SECS", 30) as u64,
+            ack_mode: hws_journal_ack_mode(),
         }
     }
 
@@ -498,6 +640,7 @@ impl HotWorldSustainedConfig {
             senders: 4,
             inputs_per_second: 20,
             duration_secs: 1,
+            ack_mode: hws_journal_ack_mode(),
         }
     }
 
@@ -527,6 +670,17 @@ fn sustained_stream_hash(mut hash: u64, event: &WorldEvent) -> u64 {
 
 const SUSTAINED_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
+/// The hot world's journal ack mode: `ID_BENCH_HWS_JOURNAL_ACK_MODE`
+/// (`batched` default, `sync`, `async`). The chapter's cliff-1 plan
+/// measures journal append throughput on the batched path, so the
+/// default is batched rather than the production `sync`.
+fn hws_journal_ack_mode() -> JournalAckMode {
+    match std::env::var("ID_BENCH_HWS_JOURNAL_ACK_MODE") {
+        Ok(value) if !value.trim().is_empty() => parse_journal_ack_mode(&value),
+        _ => JournalAckMode::Batched,
+    }
+}
+
 /// What the `hot_world_sustained` target learned from its one session,
 /// read back by the bench driver after the run: the world's own
 /// journal-append histogram (the batched append path's cost over the
@@ -543,6 +697,8 @@ struct SustainedOutcome {
 /// one sustained input delivered to all members.
 struct SustainedTarget {
     runtime: tokio::runtime::Runtime,
+    dir: PathBuf,
+    ack_mode: JournalAckMode,
     members: usize,
     senders: usize,
     interval: Duration,
@@ -567,31 +723,61 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
     ) -> Result<SustainedSession, loadgen::OpError> {
         let members = self.members;
         let senders = self.senders;
+        let ack_mode = self.ack_mode;
+        let path = self.dir.join("hot-world-sustained.jsonl");
+        let _ = std::fs::remove_file(&path);
         self.runtime.block_on(async move {
-            let mut core = WorldCore::new("bench-hot-world", WorldLimits::default())
+            // A journaled world (#18847 cliff 1): every chat input is
+            // appended through the world's own journal in the selected
+            // ack mode before it is acknowledged, so the profile line's
+            // journal-append histogram measures the real append path
+            // rather than an unjournaled in-memory world.
+            let (journal, recovered) =
+                FileJournal::open_with_ack_mode(&path, "bench-hot-world", ack_mode)
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            // A fresh journal holds only its `Created` header.
+            if !recovered
+                .iter()
+                .all(|entry| matches!(entry, JournalEntry::Created { .. }))
+            {
+                return Err(loadgen::OpError::Failed(
+                    "hot_world_sustained: journal was not fresh".to_owned(),
+                ));
+            }
+            let limits = WorldLimits {
+                journal_ack_mode: ack_mode,
+                ..WorldLimits::default()
+            };
+            let core = WorldCore::new("bench-hot-world", limits)
                 .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            let handle = WorldHandle::spawn_durable(
+                core,
+                Box::<EmptyWorldProgram>::default(),
+                Some(Box::new(journal)),
+            );
             // Rotate inputs across the senders: the per-participant
             // chat rate limit (50 messages / 10 s window) would
             // otherwise refuse a sustained stream from one sender
             // partway through. The rotation is sized so the default
             // rate keeps every sender under the cap; the sender count
-            // is recorded in the profile line.
+            // is recorded in the profile line. The capabilities are
+            // issued through the actor, so they are journaled too.
             let mut tokens = Vec::new();
             for sender in 0..senders {
                 let sender_name = format!("bench-hws-{sender}");
-                let (_participant, token) = core
-                    .issue_capability(
-                        &sender_name,
+                let (_participant, token) = handle
+                    .issue_bounded(
+                        sender_name,
                         WorldScopes::JOIN.union(WorldScopes::CHAT),
                         CapabilityBounds {
                             expires_at: None,
                             uses: None,
                         },
                     )
+                    .await
                     .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
                 tokens.push(token);
             }
-            let handle = WorldHandle::spawn(core);
             let receivers: Vec<_> = (0..members).map(|_| handle.subscribe()).collect();
             Ok(SustainedSession {
                 handle,
@@ -624,8 +810,7 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
                 session.input += 1;
                 let start = Instant::now();
                 let result = self.runtime.block_on(async {
-                    let token =
-                        session.tokens[(input as usize) % session.tokens.len()].clone();
+                    let token = session.tokens[(input as usize) % session.tokens.len()].clone();
                     let event = session
                         .handle
                         .chat(token, format!("sustained {input}"))
@@ -663,7 +848,7 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
     }
 }
 
-pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
+pub fn bench_hot_world_sustained(dir: &Path, quick: bool) -> Result<()> {
     let config = if quick {
         HotWorldSustainedConfig::quick()
     } else {
@@ -675,6 +860,8 @@ pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
         .build()?;
     let mut target = SustainedTarget {
         runtime,
+        dir: dir.to_path_buf(),
+        ack_mode: config.ack_mode,
         members: config.members,
         senders: config.senders,
         interval: Duration::from_secs_f64(1.0 / config.inputs_per_second as f64),
@@ -710,9 +897,10 @@ pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
         .all(|hash| *hash == outcome.acked_hash);
     let journal = &outcome.journal_append_latency;
     println!(
-        "profile hot_world_sustained members={} senders={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
+        "profile hot_world_sustained members={} senders={} journal_ack_mode={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
         config.members,
         config.senders,
+        journal_ack_mode_name(config.ack_mode),
         stats.count,
         stats.percentile_us(500).unwrap_or(0),
         stats.percentile_us(950).unwrap_or(0),

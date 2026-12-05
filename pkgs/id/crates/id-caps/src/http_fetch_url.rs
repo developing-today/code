@@ -74,10 +74,7 @@ pub fn validate_http_fetch_entry(entry: &str) -> Result<String> {
     }
     let (host, port) = split_http_fetch_entry(entry);
     let host = normalize_http_fetch_host(host);
-    ensure!(
-        !host.is_empty(),
-        "http fetch source entry must name a host"
-    );
+    ensure!(!host.is_empty(), "http fetch source entry must name a host");
     Ok(match port {
         Some(port) => format!("{host}:{port}"),
         None => host,

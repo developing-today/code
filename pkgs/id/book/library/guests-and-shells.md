@@ -60,46 +60,46 @@ Checked-in `.wasm` artefacts sit beside most apps, so the host conformance suite
 
 The other 38 packaged apps, compactly (the description is each app's own `app.toml` description):
 
-| App | Location | What it is |
-| --- | -------- | ---------- |
-| Asteroids | `apps/asteroids/` | Deterministic fixed-point integer Asteroids arcade simulation with toroidal wraparound and rock splitting. |
-| Burrow | `apps/burrow/` | A Dig-Dug class underground excavation puzzle game. |
-| Cells | `apps/cells/` | Conway's Game of Life (B3/S23 Moore-8 dead-exterior) cellular automaton. |
-| CHIP-8 VM | `apps/chip8/` | A pure CHIP-8 bytecode VM and debugger with 64x32 framebuffer and halt diagnostics. |
-| Colony | `apps/colony/` | A colony ore-hauling simulation with idempotent events and succession snapshots. |
-| Core Graph | `apps/core-graph/` | Rummager collections, Cobweb live and snapshot transclusion, and multi-parent graph objects addressed via id:// URIs. |
-| Decks | `apps/decks/` | Pure Markdown slide deck viewer with --- slide splitting, safe index clamping, speaker notes toggle, and overview grid mode. |
-| Default View | `apps/default-view/` | Default id 5-region workspace home view (QOTD, Global Stream, Explore+Graph, Discover, Apps/BG) with XL/LG/MD/SM responsive page switching and persistent live sessions. |
-| Docs Viewer | `apps/docs-viewer/` | Pure multi-section Markdown, PDF 1.4, and EPUB document viewer with Table of Contents, pagination, search, deterministic id-pdf export, and container validation. |
-| File Explorer | `apps/file-explorer/` | Two-pane id-layout File Explorer over the content-addressed ID store and grant-gated local filesystem with BLAKE3 digests, tags, open-with dispatch, and path traversal refusal. |
-| Gemini Viewer | `apps/gemini-viewer/` | Gemini protocol viewer with full Gemtext parsing, TLS SHA-256 TOFU pinning, status 10/11/20/30/40/51/60 handling, and redirect loop protection. |
-| Gopher Viewer | `apps/gopher-viewer/` | RFC 1436 Gopher menu and document client with search selector support, dot-unstuffing, and safe malformed-line degradation. |
-| Graph Explorer | `apps/graph-explorer/` | Obsidian-style D5 polar radial graph explorer (0..65535 integer angles) with read-authority isolation, permutation invariance, all 5 canonical intents, and §6 plain-text List/Tree floor. |
-| HTML Viewer | `apps/html-viewer/` | Lynx/w3m-style semantic TUI and sanitized HTML viewer with XSS/scheme neutralization, embed-slot containment, and markup validation. |
-| Image Viewer | `apps/image-viewer/` | Pure image metadata, EXIF/BLAKE3 inspection, pan/zoom, terminal graphics ladder (kitty/sixel/halfblock/ascii), MIME magic-byte verification, and pixel ceiling guard. |
-| Photo Feed | `apps/instagram/` | Photo and media feed with albums, BLAKE3 media hash refs, captions, likes/comments, and strict MIME validation. |
-| IRC Chat | `apps/irc/` | Multi-channel IRC chat with D3 links, topics, unread tracking, and composable id-layout. |
-| Jira Tracker | `apps/jira/` | Issue and project tracker with Kanban columns, multi-blocker DAG cycle rejection, labels, priorities, sprint filter, and composable id-layout. |
-| Layout | `apps/layout/` | Pure recursive embed-only workspace layout meta-app with 12 presets, responsive XL/LG/MD/SM page splitting, and persistent background sessions. |
-| Lounge | `apps/lounge/` | Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio. |
-| Media Viewer | `apps/media-viewer/` | Pure GIF/video/audio media viewer with WebVTT caption parser and active cue sync, graceful audio-absent caption degradation, and MediaStream 256 MiB / 64 KiB frame ceiling enforcement. |
-| Mind Map | `apps/mind-map/` | Stable-ID hierarchical mind map with cycle-rejecting reparenting, typed cross-links, and outline/semantic views. |
-| Notebook | `apps/notebook/` | Jupyter .ipynb v4 and Roclet reactive DAG notebook with topological execution, error/sandbox isolation, and .ipynb/.html/.roc exports. |
-| Notion Workspace | `apps/notion/` | Workspace and structured database pages with typed blocks, filters/rollups, idempotent markdown import, and composable id-layout. |
-| Obsidian Vault | `apps/obsidian/` | Zettelkasten vault and wiki with verbatim YAML frontmatter, wikilinks, backlink index, graph view, and composable id-layout. |
-| Orbit Arcade | `apps/orbit/` | A deterministic lockstep orbit-arcade shooter with idempotent control queuing. |
-| Pacifism | `apps/pacifism/` | Deterministic fixed-point Geometry Wars Pacifism & Shepard mode arena game. |
-| phpBB Forums | `apps/phpbb/` | Forums and bulletin boards with nested sub-boards, threaded replies, polls, data-only themes, moderation audit log, and AppResult stream compatibility. |
-| Quote of the Day | `apps/qotd/` | Deterministic daily quote viewer with curated systems corpus, empty-corpus fallback, custom submissions, and 120-character banner truncation. |
-| QR Code & D1 URI | `apps/qr/` | Pure ISO/IEC 18004 QR encoder/decoder and canonical D1 URI validator with SVG, Unicode halfblock, and ASCII renderers. |
-| Recommendations | `apps/recommendations/` | Provenance-tracked recommendations and merged sidebar feed with strict read-authority filtering, opt-out control, and search-history privacy isolation. |
-| Sheets | `apps/sheets/` | Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, and sandbox enforcement. |
-| Sketch | `apps/sketch/` | Vector canvas with rect/line/circle/text shapes, owner-scoped undo/redo provenance, pressure honesty, and SVG/Screen/Semantic rendering. |
-| SSH Viewer | `apps/ssh-viewer/` | RFC 4253 SSH-2.0 viewer with host-key fingerprint verification, ID_DISPLAY mode guard, and #5902 OSC 133 vs raw PTY capability separation. |
-| Sticky Did-It | `apps/sticky-didit/` | Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks. |
-| Telnet Viewer | `apps/telnet-viewer/` | RFC 854/857/858/1073/1091 Telnet IAC negotiation viewer with #13929 Q4 plaintext non-loopback security gate and clean NVT echo. |
-| Territory | `apps/territory/` | An 8-player territory capture game on a 16x8 grid. |
-| Microblog | `apps/twitter/` | Microblog feed with 280-char posts, replies, quotes, polls, viewer petnames, and ATProto DID/handle verification. |
+| App              | Location                | What it is                                                                                                                                                                                 |
+| ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Asteroids        | `apps/asteroids/`       | Deterministic fixed-point integer Asteroids arcade simulation with toroidal wraparound and rock splitting.                                                                                 |
+| Burrow           | `apps/burrow/`          | A Dig-Dug class underground excavation puzzle game.                                                                                                                                        |
+| Cells            | `apps/cells/`           | Conway's Game of Life (B3/S23 Moore-8 dead-exterior) cellular automaton.                                                                                                                   |
+| CHIP-8 VM        | `apps/chip8/`           | A pure CHIP-8 bytecode VM and debugger with 64x32 framebuffer and halt diagnostics.                                                                                                        |
+| Colony           | `apps/colony/`          | A colony ore-hauling simulation with idempotent events and succession snapshots.                                                                                                           |
+| Core Graph       | `apps/core-graph/`      | Rummager collections, Cobweb live and snapshot transclusion, and multi-parent graph objects addressed via id:// URIs.                                                                      |
+| Decks            | `apps/decks/`           | Pure Markdown slide deck viewer with --- slide splitting, safe index clamping, speaker notes toggle, and overview grid mode.                                                               |
+| Default View     | `apps/default-view/`    | Default id 5-region workspace home view (QOTD, Global Stream, Explore+Graph, Discover, Apps/BG) with XL/LG/MD/SM responsive page switching and persistent live sessions.                   |
+| Docs Viewer      | `apps/docs-viewer/`     | Pure multi-section Markdown, PDF 1.4, and EPUB document viewer with Table of Contents, pagination, search, deterministic id-pdf export, and container validation.                          |
+| File Explorer    | `apps/file-explorer/`   | Two-pane id-layout File Explorer over the content-addressed ID store and grant-gated local filesystem with BLAKE3 digests, tags, open-with dispatch, and path traversal refusal.           |
+| Gemini Viewer    | `apps/gemini-viewer/`   | Gemini protocol viewer with full Gemtext parsing, TLS SHA-256 TOFU pinning, status 10/11/20/30/40/51/60 handling, and redirect loop protection.                                            |
+| Gopher Viewer    | `apps/gopher-viewer/`   | RFC 1436 Gopher menu and document client with search selector support, dot-unstuffing, and safe malformed-line degradation.                                                                |
+| Graph Explorer   | `apps/graph-explorer/`  | Obsidian-style D5 polar radial graph explorer (0..65535 integer angles) with read-authority isolation, permutation invariance, all 5 canonical intents, and §6 plain-text List/Tree floor. |
+| HTML Viewer      | `apps/html-viewer/`     | Lynx/w3m-style semantic TUI and sanitized HTML viewer with XSS/scheme neutralization, embed-slot containment, and markup validation.                                                       |
+| Image Viewer     | `apps/image-viewer/`    | Pure image metadata, EXIF/BLAKE3 inspection, pan/zoom, terminal graphics ladder (kitty/sixel/halfblock/ascii), MIME magic-byte verification, and pixel ceiling guard.                      |
+| Photo Feed       | `apps/instagram/`       | Photo and media feed with albums, BLAKE3 media hash refs, captions, likes/comments, and strict MIME validation.                                                                            |
+| IRC Chat         | `apps/irc/`             | Multi-channel IRC chat with D3 links, topics, unread tracking, and composable id-layout.                                                                                                   |
+| Jira Tracker     | `apps/jira/`            | Issue and project tracker with Kanban columns, multi-blocker DAG cycle rejection, labels, priorities, sprint filter, and composable id-layout.                                             |
+| Layout           | `apps/layout/`          | Pure recursive embed-only workspace layout meta-app with 12 presets, responsive XL/LG/MD/SM page splitting, and persistent background sessions.                                            |
+| Lounge           | `apps/lounge/`          | Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio.                                                   |
+| Media Viewer     | `apps/media-viewer/`    | Pure GIF/video/audio media viewer with WebVTT caption parser and active cue sync, graceful audio-absent caption degradation, and MediaStream 256 MiB / 64 KiB frame ceiling enforcement.   |
+| Mind Map         | `apps/mind-map/`        | Stable-ID hierarchical mind map with cycle-rejecting reparenting, typed cross-links, and outline/semantic views.                                                                           |
+| Notebook         | `apps/notebook/`        | Jupyter .ipynb v4 and Roclet reactive DAG notebook with topological execution, error/sandbox isolation, and .ipynb/.html/.roc exports.                                                     |
+| Notion Workspace | `apps/notion/`          | Workspace and structured database pages with typed blocks, filters/rollups, idempotent markdown import, and composable id-layout.                                                          |
+| Obsidian Vault   | `apps/obsidian/`        | Zettelkasten vault and wiki with verbatim YAML frontmatter, wikilinks, backlink index, graph view, and composable id-layout.                                                               |
+| Orbit Arcade     | `apps/orbit/`           | A deterministic lockstep orbit-arcade shooter with idempotent control queuing.                                                                                                             |
+| Pacifism         | `apps/pacifism/`        | Deterministic fixed-point Geometry Wars Pacifism & Shepard mode arena game.                                                                                                                |
+| phpBB Forums     | `apps/phpbb/`           | Forums and bulletin boards with nested sub-boards, threaded replies, polls, data-only themes, moderation audit log, and AppResult stream compatibility.                                    |
+| Quote of the Day | `apps/qotd/`            | Deterministic daily quote viewer with curated systems corpus, empty-corpus fallback, custom submissions, and 120-character banner truncation.                                              |
+| QR Code & D1 URI | `apps/qr/`              | Pure ISO/IEC 18004 QR encoder/decoder and canonical D1 URI validator with SVG, Unicode halfblock, and ASCII renderers.                                                                     |
+| Recommendations  | `apps/recommendations/` | Provenance-tracked recommendations and merged sidebar feed with strict read-authority filtering, opt-out control, and search-history privacy isolation.                                    |
+| Sheets           | `apps/sheets/`          | Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, and sandbox enforcement.                                                             |
+| Sketch           | `apps/sketch/`          | Vector canvas with rect/line/circle/text shapes, owner-scoped undo/redo provenance, pressure honesty, and SVG/Screen/Semantic rendering.                                                   |
+| SSH Viewer       | `apps/ssh-viewer/`      | RFC 4253 SSH-2.0 viewer with host-key fingerprint verification, ID_DISPLAY mode guard, and #5902 OSC 133 vs raw PTY capability separation.                                                 |
+| Sticky Did-It    | `apps/sticky-didit/`    | Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks.                                                           |
+| Telnet Viewer    | `apps/telnet-viewer/`   | RFC 854/857/858/1073/1091 Telnet IAC negotiation viewer with #13929 Q4 plaintext non-loopback security gate and clean NVT echo.                                                            |
+| Territory        | `apps/territory/`       | An 8-player territory capture game on a 16x8 grid.                                                                                                                                         |
+| Microblog        | `apps/twitter/`         | Microblog feed with 280-char posts, replies, quotes, polls, viewer petnames, and ATProto DID/handle verification.                                                                          |
 
 Two neighbours in `examples/` are not apps. `examples/roc-world/` is the shared platform package itself, and `examples/roc-import-policy/` is a compile-fixture matrix (`fixtures.json`) for the import gate (#5994, #5956), executed by the `id-caps` integration test.
 

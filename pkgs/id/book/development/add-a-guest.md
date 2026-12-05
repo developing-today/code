@@ -26,7 +26,7 @@ Worked examples live in `pkgs/id/examples/`. Each app is a directory holding its
 | `examples/rust-orbit/`                           | A Rust Plaza arcade guest for `orbit-arcade/edge-descent` (#13606). Queue one steer/fire order per tick, advance the single logical clock with manual `Tick` inputs, and clear the wave before the formation reaches the cannon row. Its Wasm oracle and the `ORBIT_WASM` host test replay the literal vector.   |
 | `examples/rust-colony/`                          | A Rust Plaza hauling guest for `colony/two-deliveries` (#13605). Mine adjacent ore one at a time, walk it to the stockpile and deposit it until two ore are delivered; a full pack refuses mining. Its Wasm oracle and the `COLONY_WASM` host test replay the literal vector.                                    |
 | `examples/rust-sketch/`                          | Not Roc: the `sketch/redo-as-new-stroke` guest (#13608) on `plaza_sdk` — draft vertices stay transient, confirmed strokes are immutable, undo leaves a tombstone, and copy assigns a fresh ID with provenance. Its host load/play fixture is `tests/sketch_host_play.rs` (#13656); `just test-sketch` runs both. |
-| `apps/tic-tac-toe/`                              | One of the 42 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                             |
+| `apps/tic-tac-toe/`                              | One of the 42 packaged apps, outside `examples/`: an `app.toml` plus `program/main.roc`. Packaging is an `app.toml` declaring `[program] kind = "roc-world"` and the `[interfaces.web]` binding where the app takes a web surface.                                                                               |
 
 ## Scaffold a new app
 
@@ -82,7 +82,7 @@ In Roc, do not build these documents by hand. `RocCap` is the client library: it
 
 ## Verify offline: the dev loop
 
-Four commands check a guest without a network, a running serve or a second participant. All four are gated on the `sandbox` feature: in a build without it, the subcommands do not exist. See [Building and testing](building.md) for the feature definitions.
+Four commands check a guest without a network, a running serve or a second participant. All four require `sandbox-exec`. In a `world-state`-only build they remain visible and return an execution-unavailable error; they do not disappear from the help tree. See [Building and testing](building.md) for the feature definitions.
 
 | Command                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,7 +91,7 @@ Four commands check a guest without a network, a running serve or a second parti
 | `id world replay --module <FILE> --fixture <FILE> --seed <N>` | Replays a recorded fixture against a compiled module. All three flags are required. The verdict line prints first; a record mismatch exits non-zero. `--allow-partial` accepts a partial fixture.                                                                                                                                                                                                                                                                                                 |
 | `id world verify --module <FILE> --fixture <FILE> --seed <N>` | The double-replay determinism check over the same three required flags: the module is replayed twice and the first divergence exits non-zero.                                                                                                                                                                                                                                                                                                                                                     |
 
-`id world measure --module <FILE>` also runs offline, under the same `sandbox` gate: it measures a compiled module's fuel use and prints one JSON object.
+`id world measure --module <FILE>` also runs offline, under the same `sandbox-exec` capability: it measures a compiled module's fuel use and prints one JSON object.
 
 A guest is verified when all of the following hold:
 

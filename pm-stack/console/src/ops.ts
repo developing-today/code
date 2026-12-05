@@ -68,12 +68,12 @@ function fromStore(cell: { type?: string; value?: string | number | null } | und
 export const QUEUE_ASK_MS = 20_000;
 /** How long one store has to answer the Platform screen's asking. */
 export const STORE_ASK_MS = 10_000;
-/** Queue priorities, most urgent first: the steps of the `fleet.queue`
- * v1 profile (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`),
- * including the ratified #7030 bands 15 (expedite) and 25 (next-up).
- * The bands are profile steps like any other: they are never snapped
- * to a neighbouring scale value (#16858). */
+/** Named queue-priority anchors, most urgent first. Every integer in
+ * `PRIORITY_MIN..=PRIORITY_MAX` is valid; these values only give the
+ * category and band labels a shared orientation. */
 export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
+export const PRIORITY_MIN = 1;
+export const PRIORITY_MAX = 999;
 
 export { OpError };
 
@@ -359,7 +359,9 @@ export class Ops {
    * name the dashboard itself resolves; its value is never logged. */
   async alertsIntakeToken(): Promise<string> {
     if (this.alertsIntakeBearer === null) {
-      this.alertsIntakeBearer = (await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])).trim();
+      this.alertsIntakeBearer = (
+        await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])
+      ).trim();
     }
     return this.alertsIntakeBearer;
   }
@@ -490,14 +492,20 @@ export class Ops {
   }
 
   /**
-   * Move a queued task along the priority scale. The one write this
-   * service makes to the queue store, because the queue has no verb for
-   * it: one column, on one row, and only while the task is still queued.
+   * Move a queued task along the priority scale. One of the two writes
+   * this service makes to the queue store (holdFiled is the other),
+   * because the queue has no verb for it: one column, on one row, and
+   * only while the task is still queued.
    */
   async setTaskPriority(task: unknown, priority: unknown) {
     const t = id(task, "task");
-    if (!PRIORITY_SCALE.includes(priority as (typeof PRIORITY_SCALE)[number])) {
-      throw new OpError(400, `priority: one of ${PRIORITY_SCALE.join(", ")}`);
+    if (
+      typeof priority !== "number" ||
+      !Number.isSafeInteger(priority) ||
+      priority < PRIORITY_MIN ||
+      priority > PRIORITY_MAX
+    ) {
+      throw new OpError(400, `priority: an integer from ${PRIORITY_MIN} through ${PRIORITY_MAX}`);
     }
     const [result] = await this.pipeline([
       {
@@ -507,6 +515,59 @@ export class Ops {
     ]);
     if (!result.affected_row_count) throw new OpError(409, `task ${t} is not queued, so its place cannot change`);
     return { task: t, priority };
+  }
+
+  /**
+   * Leave a task that was just filed waiting for others, where the
+   * owner said to. The fleet binary files a task queued and the queue
+   * has no verb that blocks one nobody holds, so this is the second
+   * write this service makes to the queue store: the newest task under
+   * the key, only while it is still queued and nobody has it, left as
+   * the block verb leaves a task (src/filing.ts `waiting`), with its
+   * event. Answers whether it now waits.
+   */
+  async holdFiled(
+    dedupeKey: string,
+    wait: {
+      row: {
+        blocked_deps: unknown;
+        dep_next_recheck_at: string;
+        dep_blocked_until: string;
+        dep_recheck_seconds: number;
+      };
+      mark: Record<string, unknown>;
+      event: Record<string, unknown>;
+      at: string;
+    },
+  ): Promise<boolean> {
+    const newest = "(SELECT max(id) FROM tasks WHERE queue = ? AND dedupe_key = ?)";
+    const mark = JSON.stringify(wait.mark);
+    const [changed] = await this.pipeline([
+      {
+        sql:
+          "UPDATE tasks SET status = 'blocked', " +
+          "progress = json_patch(CASE WHEN json_valid(progress) THEN progress ELSE '{}' END, ?), " +
+          "result = json_patch(CASE WHEN json_valid(result) THEN result ELSE '{}' END, ?), " +
+          "blocked_deps = ?, dep_next_recheck_at = ?, dep_blocked_until = ?, dep_recheck_seconds = ?, updated_at = ? " +
+          `WHERE id = ${newest} AND status = 'queued' AND worker_id IS NULL`,
+        args: [
+          mark,
+          mark,
+          JSON.stringify(wait.row.blocked_deps),
+          wait.row.dep_next_recheck_at,
+          wait.row.dep_blocked_until,
+          wait.row.dep_recheck_seconds,
+          wait.at,
+          this.cfg.queue,
+          dedupeKey,
+        ],
+      },
+      {
+        sql: `INSERT INTO events (worker_id, task_id, kind, detail, created_at) SELECT 'pm-console', ${newest}, 'blocked', ?, ? WHERE changes() = 1`,
+        args: [this.cfg.queue, dedupeKey, JSON.stringify(wait.event), wait.at],
+      },
+    ]);
+    return changed.affected_row_count === 1;
   }
 
   async queueCounts(): Promise<Record<string, number>> {

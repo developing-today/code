@@ -1,4 +1,5 @@
 //! Talk-thread routes: the /api/talk/threads JSON and page handlers,
+//! the /api/talk/object lookup of an object's talk conversation,
 //! the thread-step send/accept handlers, and the threads page renderer.
 //!
 //! Split out of `routes.rs` for the production-line guard (#19013
@@ -142,11 +143,95 @@ pub(super) async fn talk_thread_step_handler(
     }
 }
 
+/// Query for `GET /api/talk/object`: the object, as 64 hex characters.
+#[derive(Debug, Deserialize)]
+pub(super) struct TalkObjectQuery {
+    pub(super) object: String,
+}
+
+/// Finds the conversation bound as `raw`'s talk page (#7849), by
+/// [`LocalEvents::object_talk`](id_events::local_events::LocalEvents::object_talk):
+/// only conversations this node is a member of, and only a binding that names the
+/// object's actual author.
+///
+/// An object that is not 64 hex characters is a 400. An object this node cannot see
+/// is a 404, worded as the talk page words it, so the answer never confirms that the
+/// object exists. A store failure is a 500.
+pub(super) async fn find_object_talk(
+    state: &AppState,
+    raw: &str,
+) -> Result<(p2panda_core::Hash, id_events::local_events::ObjectTalk), (StatusCode, String)> {
+    let object = id_groups::groups::log::hash_from_hex(raw.trim())
+        .map_err(|err| (StatusCode::BAD_REQUEST, format!("object: {err:#}")))?;
+    let events = state.local_events.lock().await;
+    events
+        .object_talk(object)
+        .map(|talk| (object, talk))
+        .map_err(|err| {
+            let text = format!("{err:#}");
+            if text == id_events::local_events::OBJECT_NOT_VISIBLE {
+                (StatusCode::NOT_FOUND, text)
+            } else {
+                tracing::error!("[routes] Could not read the object's talk binding: {text}");
+                (StatusCode::INTERNAL_SERVER_ERROR, text)
+            }
+        })
+}
+
+/// The JSON form of an [`ObjectTalk`](id_events::local_events::ObjectTalk):
+/// `{state, conversation?, binding?, conversations?}`.
+fn object_talk_json(talk: &id_events::local_events::ObjectTalk) -> serde_json::Value {
+    use id_events::local_events::ObjectTalk;
+
+    match talk {
+        ObjectTalk::Unbound => serde_json::json!({ "state": "unbound" }),
+        ObjectTalk::Canonical {
+            conversation,
+            binding,
+        } => serde_json::json!({
+            "state": "canonical",
+            "conversation": conversation.to_hex(),
+            "binding": binding.to_hex(),
+        }),
+        ObjectTalk::Disputed { conversations } => serde_json::json!({
+            "state": "disputed",
+            "conversations": conversations.iter().map(p2panda_core::Hash::to_hex).collect::<Vec<_>>(),
+        }),
+        ObjectTalk::Withdrawn { conversation } => serde_json::json!({
+            "state": "withdrawn",
+            "conversation": conversation.to_hex(),
+        }),
+    }
+}
+
+/// Where an object's talk page is (`GET /api/talk/object?object=<hex>`, #7849), as
+/// `{object, state, ...}`. Read-only; the statuses are [`find_object_talk`]'s.
+pub(super) async fn talk_object_handler(
+    State(state): State<AppState>,
+    Query(query): Query<TalkObjectQuery>,
+) -> Response {
+    match find_object_talk(&state, &query.object).await {
+        Ok((object, talk)) => {
+            let mut body = object_talk_json(&talk);
+            if let Some(map) = body.as_object_mut() {
+                map.insert("object".to_owned(), serde_json::json!(object.to_hex()));
+            }
+            Json(body).into_response()
+        }
+        Err((status, error)) => {
+            (status, Json(serde_json::json!({ "error": error }))).into_response()
+        }
+    }
+}
+
 /// Query for the `/talk/threads` page: the group is optional, since the page
 /// without one is the form that asks for it.
 #[derive(Debug, Deserialize)]
 pub(super) struct TalkThreadsPageQuery {
     pub(super) group: Option<String>,
+    /// An object whose talk page to open instead of naming its group (#7849).
+    #[serde(default)]
+    pub(super) object: Option<String>,
 }
 
 /// What a refused form sent, so the page can show it again for correction.
@@ -273,13 +358,98 @@ pub(super) async fn threads_page(
 /// `GET /talk/threads?group=<hex>` (#7849): the page form of
 /// [`talk_threads_handler`]. It asks for a group and shows that group's thread
 /// lines, one per resolution head and per proposal, with the same statuses, and a
-/// form that sends a step there.
+/// form that sends a step there. With `object=<hex>` and no group it opens the
+/// object's talk page instead ([`object_threads_page`]).
 pub(super) async fn talk_threads_page_handler(
     State(state): State<AppState>,
     Query(query): Query<TalkThreadsPageQuery>,
 ) -> Response {
     let raw = query.group.as_deref().map_or("", str::trim);
+    let object = query.object.as_deref().map_or("", str::trim);
+    if raw.is_empty() && !object.is_empty() {
+        return object_threads_page(&state, object).await;
+    }
     threads_page(&state, raw, &ThreadsPageDraft::default(), None).await
+}
+
+/// `GET /talk/threads?object=<hex>` (#7849): opens the object's talk page from the
+/// object. Only a canonical binding opens a conversation, so the page never shows a
+/// group the object is not bound to. A disputed binding (two conversations, or two
+/// concurrent first bindings, possibly to the same conversation) lists every claimant
+/// this node can read, as links, and opens none. No binding, a withdrawn one, or an
+/// object this node cannot see leads the plain group form with the reason.
+pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Response {
+    use id_events::local_events::ObjectTalk;
+
+    let escape = super::super::templates::html_escape;
+    match find_object_talk(state, object).await {
+        Ok((object, ObjectTalk::Canonical { conversation, .. })) => {
+            let notice = format!(
+                "The talk page of object {} is conversation {}.",
+                object.to_hex(),
+                conversation.to_hex()
+            );
+            threads_page(
+                state,
+                &conversation.to_hex(),
+                &ThreadsPageDraft::default(),
+                Some(Ok(notice)),
+            )
+            .await
+        }
+        Ok((object, ObjectTalk::Disputed { conversations })) => {
+            let mut content = format!(
+                "<h1>Threads</h1>\
+                 <p class=\"error\">The talk-page bindings of object {} conflict, so none \
+                 is opened. The conversations they name that this node can read:</p><ul>",
+                escape(&object.to_hex())
+            );
+            for conversation in &conversations {
+                let hex = conversation.to_hex();
+                content.push_str("<li><a href=\"/talk/threads?group=");
+                content.push_str(&escape(&hex));
+                content.push_str("\">");
+                content.push_str(&escape(&hex));
+                content.push_str("</a></li>");
+            }
+            content.push_str("</ul>");
+            (
+                StatusCode::CONFLICT,
+                Html(render_page("Threads", &content, "", &state.assets)),
+            )
+                .into_response()
+        }
+        Ok((object, ObjectTalk::Unbound)) => {
+            let error = format!(
+                "No conversation this node can read is the talk page of object {}.",
+                object.to_hex()
+            );
+            threads_page(
+                state,
+                "",
+                &ThreadsPageDraft::default(),
+                Some(Err((StatusCode::NOT_FOUND, error))),
+            )
+            .await
+        }
+        Ok((object, ObjectTalk::Withdrawn { conversation })) => {
+            let error = format!(
+                "Conversation {} was the talk page of object {}, and its binding was withdrawn.",
+                conversation.to_hex(),
+                object.to_hex()
+            );
+            threads_page(
+                state,
+                "",
+                &ThreadsPageDraft::default(),
+                Some(Err((StatusCode::NOT_FOUND, error))),
+            )
+            .await
+        }
+        Err(refused) => {
+            threads_page(state, "", &ThreadsPageDraft::default(), Some(Err(refused))).await
+        }
+    }
 }
 
 /// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].

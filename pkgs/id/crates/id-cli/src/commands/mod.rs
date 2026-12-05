@@ -70,7 +70,8 @@ pub mod key;
 pub mod keyset;
 pub mod keyset_recovery;
 pub mod list;
-#[cfg(feature = "sandbox")]
+pub mod login;
+#[cfg(feature = "sandbox-exec")]
 pub mod match_audit;
 pub mod mcp;
 pub mod nav;
@@ -88,7 +89,7 @@ pub mod tag;
 pub mod talk;
 pub mod text;
 pub mod walk;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod world;
 pub mod writer_set;
 
@@ -108,7 +109,8 @@ pub use id::cmd_id;
 pub use key::cmd_key;
 pub use keyset::cmd_keyset;
 pub use list::{cmd_list, cmd_list_remote};
-#[cfg(feature = "sandbox")]
+pub use login::cmd_login;
+#[cfg(feature = "sandbox-exec")]
 pub use match_audit::cmd_match_audit;
 pub use mcp::cmd_mcp;
 pub use nav::cmd_nav;
@@ -129,6 +131,6 @@ pub use serve::{
 pub use tag::{cmd_migrate_tags, cmd_tag};
 pub use talk::cmd_talk;
 pub use walk::cmd_walk;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use world::cmd_world;
 pub use writer_set::cmd_writer_sets;

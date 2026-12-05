@@ -123,7 +123,11 @@ fn future_schema_record_is_unresolved_preserved_and_resolves_after_upgrade() {
     let admitted = registry.admit_record(&bytes).unwrap();
     assert!(matches!(admitted, RecordRead::Unresolved(_)));
     assert_eq!(registry.unresolved_records().len(), 1);
-    assert!(registry.resolve(&NamespaceId::new("files").unwrap()).is_err());
+    assert!(
+        registry
+            .resolve(&NamespaceId::new("files").unwrap())
+            .is_err()
+    );
     let listings = registry.listings();
     assert_eq!(listings.len(), 1);
     assert!(matches!(listings[0], Listing::Unresolved(_)));
@@ -134,7 +138,9 @@ fn future_schema_record_is_unresolved_preserved_and_resolves_after_upgrade() {
     assert_eq!(resolved.len(), 1);
     assert_eq!(resolved[0].as_str(), "files");
     assert!(registry.unresolved_records().is_empty());
-    let definition = registry.resolve(&NamespaceId::new("files").unwrap()).unwrap();
+    let definition = registry
+        .resolve(&NamespaceId::new("files").unwrap())
+        .unwrap();
     assert_eq!(definition.schema_version, 2);
     assert!(matches!(registry.listings()[0], Listing::Resolved(_)));
 }
@@ -174,7 +180,10 @@ fn corruption_is_an_error_never_unresolved() {
         (Value::Text("write".into()), Value::Text("owner".into())),
         (Value::Text("shorthand".into()), Value::Text("none".into())),
         (Value::Text("schema".into()), Value::UInt(1)),
-        (Value::Text("store_profile".into()), Value::Text("redb".into())),
+        (
+            Value::Text("store_profile".into()),
+            Value::Text("redb".into()),
+        ),
         (Value::Text("surprise".into()), Value::UInt(0)),
     ];
     entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap());
@@ -455,11 +464,7 @@ fn any_definition() -> impl Strategy<Value = NamespaceDefinition> {
         token(),
         token(),
         any::<u64>(),
-        prop_oneof![
-            Just("redb"),
-            Just("turso-libsql-http"),
-            Just("indexeddb")
-        ],
+        prop_oneof![Just("redb"), Just("turso-libsql-http"), Just("indexeddb")],
     )
         .prop_map(
             |(name, core, handler, encoding, read, write, shorthand, schema, profile)| {

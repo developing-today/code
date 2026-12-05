@@ -74,6 +74,8 @@
 
 - [Repository layout](development/layout.md)
 - [Building and testing](development/building.md)
+- [Platform development: declarations and pre-flight](development/platform-development.md)
+- [App development: start with a portable guest](development/app-development.md)
 - [Add a command](development/add-a-verb.md)
 - [Add a Roc guest app](development/add-a-guest.md)
 - [Release and rollout](development/release-and-rollout.md)

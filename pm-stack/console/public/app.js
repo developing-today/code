@@ -4,6 +4,7 @@
 //
 // The page draws from three documents the server keeps ready (core,
 // questions, ops), so moving between sections never waits on a fetch.
+import { askChoices, askForm, askMoreSet, askWhere, IMPORTANCES, URGENCIES } from "./ask-options.js";
 import { h } from "./ui.js";
 import { PAGES } from "./pages/index.js";
 
@@ -76,10 +77,10 @@ export const capital = (word) => (word ? word[0].toUpperCase() + word.slice(1) :
 export function band(priority) {
   const p = Number(priority);
   if (!priority && priority !== 0) return "Normal";
-  if (p <= 10) return "Top";
-  if (p <= 20) return "High";
-  if (p <= 30) return "Normal";
-  if (p <= 50) return "Low";
+  if (p <= 1) return "Top";
+  if (p <= 2) return "High";
+  if (p <= 3) return "Normal";
+  if (p <= 5) return "Low";
   return "Later";
 }
 
@@ -1575,6 +1576,11 @@ const STATUS = {
 let draft = "";
 /** What he says he is sending: kept while he moves about the app. */
 let askIntent = "task";
+/** His choices for the next one he sends (ask-options.js): as he finds
+ * them, now and critical; back to that once it has gone. */
+let askState = askForm();
+/** Whether the folded-away choices are open. */
+let askFold = false;
 
 /** The kinds of thing the owner can send, as the platform takes them
  * (ASK_INTENTS in src/work.ts), each with its own words: the button
@@ -1613,13 +1619,16 @@ export function askKind(intent) {
   return ASK_KINDS.find((kind) => kind.intent === intent) || ASK_KINDS[0];
 }
 
-/** What is sent with a prompt: the words, and the kind where it is not
- * simply something to do (so that one is sent as it always was).
+/** What is sent with a prompt: the words, the kind where it is not
+ * simply something to do, and his choices where they are not as he
+ * found them (askChoices), so a plain send is sent as it always was.
  * @param {string} text
- * @param {unknown} intent */
-export function askArgs(text, intent) {
+ * @param {unknown} intent
+ * @param {Record<string, unknown>} [choices]
+ * @returns {Record<string, unknown>} */
+export function askArgs(text, intent, choices = {}) {
   const kind = askKind(intent).intent;
-  return { text: text.trim(), ...(kind === "task" ? {} : { intent: kind }) };
+  return { text: text.trim(), ...(kind === "task" ? {} : { intent: kind }), ...choices };
 }
 
 /** An enroll command as the provisioning form mints it, read back:
@@ -1648,12 +1657,157 @@ export function enrollCommand(text) {
   };
 }
 
-/** What he is told when it has gone.
+/** What he is told when it has gone: the issue, and where its task
+ * stands (in the queue, and where; waiting for what he named; or not in
+ * yet, and why).
  * @param {unknown} intent
- * @param {{ issue: number, queued?: boolean, note?: string }} result */
+ * @param {{ issue: number, queued?: boolean, note?: string | null, priority?: number, waiting?: boolean, held?: string }} result */
 export function askSent(intent, result) {
-  if (result.queued) return `${askKind(intent).sent} as #${result.issue}; first in the queue`;
-  return `Filed as #${result.issue}.${result.note ? ` ${result.note}` : ""}`;
+  const sent = `${askKind(intent).sent} as #${result.issue}`;
+  if (!result.queued) {
+    const why = String(result.note || "").replace(/^filed, not queued: /, "");
+    return why ? `${sent}; not in the queue yet: ${why}` : `${sent}; not in the queue yet`;
+  }
+  // Filed, with its task held for a machine to put in the queue.
+  if (result.held) return `${sent}; a machine puts it in the queue when one is back (${result.held})`;
+  const where =
+    result.priority && result.priority > 10 ? `in the queue at priority ${result.priority}` : "first in the queue";
+  if (result.waiting === true) return `${sent}; waiting for what you named, then ${where}`;
+  // Named things to wait for, and its task was already under way.
+  if (result.waiting === false) return `${sent}; ${where}, already under way, so not waiting for what you named`;
+  return `${sent}; ${where}`;
+}
+
+/** His choices under the box: how soon and how much it matters, and the
+ * day it is wanted by, in sight; what it waits for, a note and names of
+ * his own folded away. Choosing redraws (keeping what is typed); typing
+ * in the fold does not, so the box he is in keeps its place. */
+export function askChoicesView(box) {
+  const keep = () => {
+    draft = box.value;
+  };
+  const pick = (label, key, list) =>
+    h(
+      "div",
+      { class: "choice" },
+      h("span", { class: "choice-label", id: `ask-${key}` }, label),
+      h(
+        "div",
+        { class: "seg wrap", role: "group", "aria-labelledby": `ask-${key}` },
+        ...list.map((x) =>
+          h(
+            "button",
+            {
+              "aria-pressed": String(askState[key] === x.id),
+              onclick: () => {
+                keep();
+                askState[key] = x.id;
+                draw();
+              },
+            },
+            x.label,
+          ),
+        ),
+      ),
+    );
+  const due = h("input", {
+    id: "ask-due",
+    type: "date",
+    value: askState.due,
+    oninput: (e) => {
+      askState.due = e.target.value;
+    },
+  });
+  const text = (id, rows, key, placeholder) => {
+    const t = h("textarea", {
+      id,
+      rows,
+      placeholder,
+      oninput: (e) => {
+        askState[key] = e.target.value;
+      },
+    });
+    t.value = askState[key];
+    return t;
+  };
+  const names = askState.names.map((pair, i) =>
+    h(
+      "div",
+      { class: "row name-row" },
+      h("input", {
+        type: "text",
+        placeholder: "name",
+        "aria-label": `Name ${i + 1}`,
+        value: pair[0],
+        maxlength: 40,
+        autocapitalize: "none",
+        spellcheck: false,
+        oninput: (e) => {
+          pair[0] = e.target.value;
+        },
+      }),
+      h("input", {
+        type: "text",
+        placeholder: "value",
+        "aria-label": `Value ${i + 1}`,
+        value: pair[1],
+        maxlength: 200,
+        oninput: (e) => {
+          pair[1] = e.target.value;
+        },
+      }),
+      h(
+        "button",
+        {
+          class: "ghost small",
+          "aria-label": `Remove name ${i + 1}`,
+          onclick: () => {
+            keep();
+            askState.names.splice(i, 1);
+            if (!askState.names.length) askState.names.push(["", ""]);
+            draw();
+          },
+        },
+        "✕",
+      ),
+    ),
+  );
+  const set = askMoreSet(askState);
+  return [
+    pick("How soon", "urgency", URGENCIES),
+    pick("How much it matters", "importance", IMPORTANCES),
+    h("div", { class: "choice" }, h("label", { class: "choice-label", for: "ask-due" }, "Wanted by"), due),
+    h(
+      "details",
+      {
+        class: "fold",
+        open: askFold,
+        ontoggle: (e) => {
+          askFold = e.target.open;
+        },
+      },
+      h("summary", {}, `More: what it waits for, a note, names${set ? ` · ${set} set` : ""}`),
+      h("label", { for: "ask-blockers" }, "Waits for"),
+      text("ask-blockers", 2, "blockers", "One per line: #123, PR #45, owner/repo#6, task 6789, or a link"),
+      h("label", { for: "ask-note" }, "Note for whoever takes it"),
+      text("ask-note", 2, "note", "Anything they should know"),
+      h("span", { class: "choice-label" }, "Names and values"),
+      ...names,
+      h(
+        "button",
+        {
+          class: "ghost small",
+          onclick: () => {
+            keep();
+            askState.names.push(["", ""]);
+            draw();
+          },
+        },
+        "Add a name",
+      ),
+    ),
+    h("p", { class: "meta where" }, askWhere(askState)),
+  ];
 }
 
 function viewAsk(sub) {
@@ -1714,9 +1868,16 @@ function viewAsk(sub) {
       onclick: async (e) => {
         const text = box.value.trim();
         if (!text) return toast("Write what you want first", true);
-        const r = await act("ask.send", askArgs(text, kind.intent), (x) => askSent(kind.intent, x), e.target);
+        const chosen = askChoices(askState);
+        if ("problem" in chosen) {
+          askFold = askFold || askMoreSet(askState) > 0;
+          return toast(chosen.problem, true);
+        }
+        const r = await act("ask.send", askArgs(text, kind.intent, chosen.args), (x) => askSent(kind.intent, x), e.target);
         if (r) {
           draft = "";
+          askState = askForm();
+          askFold = false;
           draw();
         }
       },
@@ -1745,7 +1906,7 @@ function viewAsk(sub) {
   );
   const asks = docs.core.asks || [];
   return [
-    h("div", { class: "card composer" }, kinds, box, h("div", { class: "row end" }, mic, send)),
+    h("div", { class: "card composer" }, kinds, box, ...askChoicesView(box), h("div", { class: "row end" }, mic, send)),
     ...notices(docs.core).slice(0, 1),
     h("h2", {}, "What you have asked"),
     ...(asks.length

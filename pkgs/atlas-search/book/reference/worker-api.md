@@ -1,6 +1,6 @@
 # The Worker HTTP API
 
-Source: [worker/src/index.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/index.ts), [worker/src/search.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/search.ts), [worker/src/cache_do.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/cache_do.ts), [worker/src/body.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/body.ts), [worker/src/key.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/key.ts) — provenance only; this chapter is complete without following it.
+Source: [worker/src/index.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/index.ts), [worker/src/version.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/version.ts), [worker/src/version_registry.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/version_registry.ts), [worker/src/search.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/search.ts), [worker/src/cache_do.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/cache_do.ts), [worker/src/body.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/body.ts), [worker/src/key.ts](https://github.com/developing-today/code/blob/main/pkgs/atlas-search/worker/src/key.ts) — provenance only; this chapter is complete without following it.
 
 The Worker is the hosted half of Atlas: a Cloudflare Worker named `atlas-search`, reached at `https://atlas-search.developing-today.workers.dev`, that fronts the laptop service described in [The service HTTP API](service-api.md) with a per-query cache and a pinned disclosure context. Routing is a hand-written `fetch` handler — exact method plus exact path matches, no router library, no trailing-slash handling, and no CORS handling anywhere.
 
@@ -58,13 +58,29 @@ with status 200. It is liveness only; it says nothing about the laptop service b
 
 ## `GET /version`
 
-Open — no gate, answered with `/health` ahead of every gated route. No body, no parameters read; it reads no state and no secret. The only response this route produces:
+Open — no gate, answered with `/health` ahead of every gated route. No body, no parameters read; it reads no D1 or Durable Object state and no secret — only the `VERSION` variable and the `CF_VERSION_METADATA` binding. The base response this route produces:
 
 ```json
 { "ok": true, "service": "atlas-search", "version": "<deployed commit>" }
 ```
 
-with status 200, where `version` is the deploy-stamped `VERSION` variable, or `"unknown"` when the deploy was unstamped. A non-GET method on this path is refused 405. This is the #15793 criterion-1 route: the edge probe reads its `version` field to name the commit the Worker was deployed from.
+with status 200, where `version` is the deploy-stamped `VERSION` variable (trimmed), or `"unknown"` when the deploy was unstamped or the stamp is blank. This is the #15793 criterion-1 route: the edge probe reads its `version` field to name the commit the Worker was deployed from.
+
+When the `CF_VERSION_METADATA` binding is present — bound as `[version_metadata]` in `wrangler.toml` and mirrored in `cloudflare.config.ts` (G4, #18610; design #9099 §6.1) — the answer also reports the Cloudflare version beside the stamped commit:
+
+```json
+{
+  "ok": true,
+  "service": "atlas-search",
+  "version": "<deployed commit>",
+  "cf_version_id": "<Cloudflare version id>",
+  "cf_version_tag": "<version tag>"
+}
+```
+
+`cf_version_id` appears only when the binding's `id` is a non-empty string (trimmed first); `cf_version_tag` appears only when the upload also carried a non-empty `tag`. An untagged upload therefore reports the id alone, and without the binding — or with an empty id — the answer is exactly the three-field #15793 shape above. A non-GET method on this path is refused 405, code `method_not_allowed`, message `use GET for /version`.
+
+The deploy behind a version is recorded separately from this route: every upload, promotion and rollback is appended to the `atlas_versions` registry by the deploy step (see [Release and rollout](../development/release-and-rollout.md)).
 
 ## `POST /v1/search`
 
@@ -87,7 +103,11 @@ Request:
 { "query": "queue broker lease expiry", "k": 10 }
 ```
 
-`k` is optional and clamped by `clampK` (below). Success is 200 with the search envelope:
+`k` is optional and clamped by `clampK` (below).
+
+Two more body fields steer the cache itself, both booleans defaulting to `false`, both part of the shared versioned query-parameter contract, and both accepted on this route since #18629: `no_cache` skips every cache read — the search runs, and its fresh result refreshes the cache entry — and `realtime` serves only a fresh cache entry, so a stale (or unproven-fresh) entry is never served and the search runs and refreshes it. Neither flag is cache-key material: they change whether the cache is used, never what a correct answer is, so the cache key is identical with and without them. The MCP `search` tool takes the same two arguments (see [The Atlas MCP server](mcp.md)); the service-side meaning of both fields is in [The service HTTP API](service-api.md).
+
+Success is 200 with the search envelope:
 
 ```json
 {

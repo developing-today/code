@@ -638,7 +638,7 @@ func Ops() []Op {
 			Name: "generate", Method: "POST", Path: "/v1/generate",
 			Permission:  PermissionRun,
 			Summary:     "Ask the configured model for text from a script",
-			Description: "The script-side generate surface (#1925, docs/script-generate.md): one one-shot generation through the daemon's model layer, resolved without the sampling or plugin answerers. A model-side outcome is a result value, never an error: ok:false carries errorKind unavailable|timeout|rejected|provider.",
+			Description: "The script-side generate surface (#1925, docs/script-generate.md): one one-shot generation through the daemon's model layer. Sampling and plugin broker answerers are installed only for explicit model.provider=sampling or plugin selections, never as fallbacks for none, auto, or direct providers. A model-side outcome is a result value, never an error: ok:false carries errorKind unavailable|timeout|rejected|provider.",
 			Mutating:    true,
 			Params: append([]Param{
 				{Name: "prompt", In: InBody, Type: "string", Required: true, Desc: "the user prompt; non-empty"},

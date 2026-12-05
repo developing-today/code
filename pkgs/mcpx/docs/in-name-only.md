@@ -177,7 +177,7 @@ inside a running opencode.
 | `until-gone` remembered scope                                              | absent   | Written to the file and never read; behaves exactly like `indefinite`.                                                                      |
 | `MCPX_HARNESS_VERSION`                                                     | absent   | Read from `OPENCODE_VERSION`, which opencode 1.18.31 does not set.                                                                          |
 | Documented discovery rung 5 ("ask the user") and the headless warning line | absent   | `discover` skips rung 5; `toast()` returns early when headless and writes nothing, so the documented log line never appears.                |
-| Nothing loads `mcpx-session.ts`                                            | untested | `internal/e2e/plugin_test.go:32` runs `bun test plugin/opencode/mcpx/` only. That is the gap the `persist` type mismatch went through. #141 |
+| OpenCode V1 adapter load                                                        | retired  | V1 source and deployed mirror retired by #2841 / PR #19876; V2 profile load is checked by `.opencode/scripts/mcpx-v2-cli.test.mjs`. |
 
 ## Specification and the conformance matrix
 

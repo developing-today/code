@@ -7,9 +7,14 @@ use super::*;
 
 use anyhow::Result;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::world_caps::CapsReport;
+#[cfg(feature = "sandbox-exec")]
+use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox-exec")]
+use crate::world_intent::IntentResolver;
 
 impl WorldCommand {
     pub(crate) fn name(&self) -> &'static str {
@@ -53,12 +58,16 @@ impl WorldCommand {
             Self::PresentationPolicyInfo { .. } => "PresentationPolicyInfo",
             Self::SetHttpFetchSources { .. } => "SetHttpFetchSources",
             Self::HttpFetchSourcesInfo { .. } => "HttpFetchSourcesInfo",
+            Self::ActiveInstallInfo { .. } => "ActiveInstallInfo",
+            Self::SetInstallPolicy { .. } => "SetInstallPolicy",
             Self::ManifestState { .. } => "ManifestState",
             Self::AdminScheduleAt { .. } => "AdminScheduleAt",
             Self::AdminCancelSchedule { .. } => "AdminCancelSchedule",
             Self::AdminSetScheduleGrant { .. } => "AdminSetScheduleGrant",
             Self::DeliverSchedule { .. } => "DeliverSchedule",
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
+            #[cfg(feature = "sandbox-exec")]
+            Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
             Self::PortalSendPrecheck { .. } => "PortalSendPrecheck",
@@ -111,6 +120,9 @@ pub(crate) enum WorldCommand {
         action: crate::directory_view::DirectoryAction,
         /// Whether this server has an outbox to queue what the action sends.
         outbox: bool,
+        /// The shared bridge/federation policy to check before an action
+        /// changes directory state for an outbound delivery.
+        envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
         reply: oneshot::Sender<Result<crate::directory_view::DirectoryOutcome>>,
     },
     ApplyDirectory {
@@ -145,6 +157,9 @@ pub(crate) enum WorldCommand {
     },
     ParticipantId {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<u64>>,
     },
     /// Authorize a live capability for a scope set without performing
@@ -245,6 +260,9 @@ pub(crate) enum WorldCommand {
     },
     Snapshot {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<WorldSnapshot>>,
     },
     /// Admin-authorized web rendering; the caller must validate the admin
@@ -373,6 +391,17 @@ pub(crate) enum WorldCommand {
     HttpFetchSourcesInfo {
         reply: oneshot::Sender<Option<Vec<crate::world_caps::HttpFetchSource>>>,
     },
+    /// Host: read the active install as journaled (#8546): the active
+    /// module hash and its recorded provenance.
+    ActiveInstallInfo {
+        reply: oneshot::Sender<(Option<String>, Option<ModuleProvenance>)>,
+    },
+    /// Host: change how the active bundle install follows later versions
+    /// (#8546), journaled before the reply. Replies whether it changed.
+    SetInstallPolicy {
+        policy: crate::world::InstallPolicy,
+        reply: oneshot::Sender<Result<bool>>,
+    },
     /// Admin: read the manifest-reconciliation state — the active install
     /// seed and the pending schedules. The seed stays inside the actor and
     /// the admin layer; it is never part of a participant projection (#240).
@@ -413,6 +442,14 @@ pub(crate) enum WorldCommand {
     SetScheduleDelivery {
         delivery: std::sync::Arc<dyn ScheduleDelivery>,
         reply: oneshot::Sender<()>,
+    },
+    /// Install the host-owned per-user function mapper and resolver for the
+    /// next tick.
+    #[cfg(feature = "sandbox-exec")]
+    InstallFunctionTickRuntime {
+        driver: FunctionTickDriver,
+        resolver: IntentResolver,
+        reply: oneshot::Sender<Result<()>>,
     },
     /// Admin: set this world's F12.14 portal grant for one peer
     /// (code#1068 wiring slice): `granted: true` grants the portal,

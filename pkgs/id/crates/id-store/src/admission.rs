@@ -59,7 +59,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -125,6 +127,76 @@ impl OperationId {
 impl fmt::Display for OperationId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// Immutable transport and event-author claims carried by an adapter
+/// whose authentication gate is external to the signed-envelope gate.
+/// Ordinary envelope admissions use the empty value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdmissionClaims {
+    peer_id: String,
+    binding_id: String,
+    topic: String,
+    peer_key: Option<[u8; 32]>,
+    author_keys: Vec<[u8; 32]>,
+}
+
+impl AdmissionClaims {
+    /// Validated Bridge claims. Author keys are sorted and deduplicated
+    /// so hook and reauthorization inputs have a stable order.
+    pub fn bridge(
+        peer_id: impl Into<String>,
+        binding_id: impl Into<String>,
+        topic: impl Into<String>,
+        peer_key: Option<[u8; 32]>,
+        mut author_keys: Vec<[u8; 32]>,
+    ) -> Result<Self, LifecycleRejection> {
+        let peer_id = peer_id.into();
+        let binding_id = binding_id.into();
+        let topic = topic.into();
+        checked_label("bridge_peer_id", &peer_id)?;
+        checked_label("bridge_binding_id", &binding_id)?;
+        checked_label("bridge_topic", &topic)?;
+        author_keys.sort_unstable();
+        author_keys.dedup();
+        Ok(Self {
+            peer_id,
+            binding_id,
+            topic,
+            peer_key,
+            author_keys,
+        })
+    }
+
+    /// Authenticated Bridge peer identity, empty for ordinary envelope admissions.
+    #[must_use]
+    pub fn peer_id(&self) -> &str {
+        &self.peer_id
+    }
+
+    /// Tenant/binding scope the receipt was verified for.
+    #[must_use]
+    pub fn binding_id(&self) -> &str {
+        &self.binding_id
+    }
+
+    /// Verified Bridge receive leg.
+    #[must_use]
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+
+    /// Peer key when the transport peer is key-addressed.
+    #[must_use]
+    pub fn peer_key(&self) -> Option<&[u8; 32]> {
+        self.peer_key.as_ref()
+    }
+
+    /// Sorted, deduplicated event-author keys from the verified batch.
+    #[must_use]
+    pub fn author_keys(&self) -> &[[u8; 32]] {
+        &self.author_keys
     }
 }
 
@@ -297,8 +369,9 @@ impl FollowUpSink {
 }
 
 /// The immutable input a prepare hook sees: the gate's receipt
-/// (proof the fixed checks passed), the admitted envelope, the
-/// authenticated context, and the annotations earlier hooks in
+/// (proof the configured admission gate passed), the admitted envelope
+/// or canonical transport descriptor, the authenticated context, the
+/// adapter claims when present, and the annotations earlier hooks in
 /// this run returned. Everything is a shared reference — a hook
 /// cannot mutate signed bytes, the receipt, or another hook's
 /// annotations.
@@ -311,6 +384,9 @@ pub struct PrepareInput<'a> {
     pub envelope: &'a Envelope,
     /// The authenticated tenant/scope context.
     pub context: &'a AdmissionContext,
+    /// Verified transport and event-author claims for an adapter-backed
+    /// carrier; empty for ordinary signed-envelope admissions.
+    pub claims: &'a AdmissionClaims,
     /// Annotations returned by earlier prepare hooks, in hook
     /// order (read-only).
     pub annotations: &'a [Annotation],
@@ -681,6 +757,9 @@ pub struct CommitInput<'a> {
     pub receipt: &'a AdmissionReceipt,
     /// The authenticated context.
     pub context: &'a AdmissionContext,
+    /// Verified transport and event-author claims for an adapter-backed
+    /// carrier; empty for ordinary signed-envelope admissions.
+    pub claims: &'a AdmissionClaims,
     /// The prepare phase's annotations, in hook order.
     pub annotations: &'a [Annotation],
 }
@@ -787,24 +866,32 @@ impl AdmissionPipeline {
             .sort_by(|a, b| (a.priority(), a.id()).cmp(&(b.priority(), b.id())));
     }
 
-    /// Runs one operation through the full lifecycle.
+    /// Runs one operation through the full lifecycle with an
+    /// asynchronous commit step. The commit future is created only
+    /// after the fixed gate, prepare hooks, and commit-time
+    /// reauthorization have succeeded.
     ///
-    /// `commit` is the caller's state transition; it runs exactly
-    /// once per successful pass, after reauthorization, and only
-    /// for an operation the ledger has not already committed.
+    /// A failed commit leaves the ledger entry `Admitted`, so a
+    /// retry resumes at the recorded prepare cursor and reauthorizes
+    /// before creating the next commit future.
     ///
     /// # Errors
     ///
     /// [`LifecycleRejection`] naming the stage that refused:
     /// gate, replay/reentrancy, prepare (veto or contract),
     /// reauthorization, or the commit step itself.
-    pub fn run(
+    pub async fn run_async<F>(
         &self,
         operation_id: OperationId,
         envelope: &Envelope,
         context: &AdmissionContext,
-        commit: impl FnOnce(&CommitInput<'_>) -> Result<(), String>,
-    ) -> Result<PipelineOutcome, LifecycleRejection> {
+        commit: F,
+    ) -> Result<PipelineOutcome, LifecycleRejection>
+    where
+        F: for<'a> FnOnce(
+            &'a CommitInput<'a>,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>,
+    {
         {
             let mut in_flight = self
                 .in_flight
@@ -825,6 +912,242 @@ impl AdmissionPipeline {
             .gate
             .admit(envelope, context)
             .map_err(LifecycleRejection::Gate)?;
+        let claims = AdmissionClaims::default();
+
+        // Stage 2 — replay / idempotency against the ledger.
+        let mut entry = match self.ledger.entry(&operation_id) {
+            Some(entry) => {
+                if entry.envelope_id != *receipt.envelope_id() {
+                    return Err(LifecycleRejection::Replay {
+                        operation_id,
+                        problem: "operation ID is already bound to a different envelope".to_owned(),
+                    });
+                }
+                match entry.state {
+                    OpState::Committed => {
+                        return Ok(PipelineOutcome::AlreadyCommitted {
+                            receipt: entry.receipt,
+                        });
+                    }
+                    OpState::Admitted => entry,
+                    OpState::Rejected => LedgerEntry {
+                        envelope_id: receipt.envelope_id().clone(),
+                        receipt: receipt.clone(),
+                        annotations: Vec::new(),
+                        prepare_cursor: 0,
+                        follow_ups: Vec::new(),
+                        state: OpState::Admitted,
+                    },
+                }
+            }
+            None => LedgerEntry {
+                envelope_id: receipt.envelope_id().clone(),
+                receipt: receipt.clone(),
+                annotations: Vec::new(),
+                prepare_cursor: 0,
+                follow_ups: Vec::new(),
+                state: OpState::Admitted,
+            },
+        };
+        self.ledger.record(operation_id.clone(), entry.clone());
+
+        // Stage 3 — prepare hooks, in deterministic order,
+        // resuming at the recorded cursor.
+        let follow_ups = FollowUpSink::from_queued(entry.follow_ups.clone());
+        while entry.prepare_cursor < self.prepare_hooks.len() {
+            let hook = &self.prepare_hooks[entry.prepare_cursor];
+            let input = PrepareInput {
+                operation_id: &operation_id,
+                receipt: &receipt,
+                envelope,
+                context,
+                claims: &claims,
+                annotations: &entry.annotations,
+                follow_ups: &follow_ups,
+            };
+            match hook.prepare(&input) {
+                PrepareDecision::Proceed => {}
+                PrepareDecision::Annotate(annotations) => {
+                    self.check_annotations(hook, &annotations, entry.annotations.len())?;
+                    entry.annotations.extend(annotations);
+                }
+                PrepareDecision::Veto { reason } => {
+                    entry.state = OpState::Rejected;
+                    self.ledger.record(operation_id.clone(), entry);
+                    return Err(LifecycleRejection::Vetoed {
+                        hook: hook.id().clone(),
+                        reason,
+                    });
+                }
+            }
+            entry.prepare_cursor += 1;
+            entry.follow_ups = follow_ups.snapshot();
+            self.ledger.record(operation_id.clone(), entry.clone());
+        }
+
+        // Stage 4 — commit-time reauthorization against current
+        // policy, immediately before the async commit is created.
+        if let Err(rejection) = self.reauthorizer.reauthorize(&receipt, context) {
+            entry.state = OpState::Rejected;
+            self.ledger.record(operation_id.clone(), entry);
+            return Err(LifecycleRejection::Reauthorization(rejection));
+        }
+        let policy_epoch = self.reauthorizer.policy_epoch();
+
+        // Stage 5 — await the caller's state transition. A failure
+        // keeps the entry Admitted: outcome unknown and resumable.
+        let commit_input = CommitInput {
+            operation_id: &operation_id,
+            receipt: &receipt,
+            context,
+            claims: &claims,
+            annotations: &entry.annotations,
+        };
+        if let Err(problem) = commit(&commit_input).await {
+            return Err(LifecycleRejection::CommitFailed { problem });
+        }
+        entry.state = OpState::Committed;
+        self.ledger.record(operation_id.clone(), entry.clone());
+
+        // Stage 6 — outbox delivery, at least once; delivery failure
+        // is recorded pending and never undoes the commit.
+        let mut pending_outbox = Vec::new();
+        for hook in &self.outbox_hooks {
+            let event = OutboxEvent {
+                event_id: event_id_for(receipt.envelope_id(), hook.id()),
+                operation_id: operation_id.clone(),
+                envelope_id: receipt.envelope_id().clone(),
+                receipt: receipt.clone(),
+                annotations: entry.annotations.clone(),
+            };
+            if let Err(reason) = hook.deliver(&event) {
+                self.journal.record_pending(PendingDelivery {
+                    event_id: event.event_id.clone(),
+                    hook_id: hook.id().clone(),
+                    event,
+                    last_error: reason,
+                    attempts: 1,
+                });
+                pending_outbox.push(hook.id().clone());
+            }
+        }
+
+        Ok(PipelineOutcome::Committed {
+            receipt,
+            annotations: entry.annotations,
+            pending_outbox,
+            follow_ups: follow_ups.drain(),
+            policy_epoch,
+        })
+    }
+
+    /// Runs one operation through the full lifecycle.
+    ///
+    /// `commit` is the caller's state transition; it runs exactly
+    /// once per successful pass, after reauthorization, and only
+    /// for an operation the ledger has not already committed.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleRejection`] naming the stage that refused:
+    /// gate, replay/reentrancy, prepare (veto or contract),
+    /// reauthorization, or the commit step itself.
+    pub fn run(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&CommitInput<'_>) -> Result<(), String>,
+    ) -> Result<PipelineOutcome, LifecycleRejection> {
+        self.run_with_gate(
+            operation_id,
+            envelope,
+            context,
+            AdmissionClaims::default(),
+            |gate, envelope, context| gate.admit(envelope, context),
+            |_, _, _| Ok(()),
+            commit,
+        )
+    }
+
+    /// Runs a transport-verified carrier through the same replay,
+    /// ordered hooks, commit-time authorization, commit and outbox
+    /// stages as [`Self::run`]. The caller first verifies its sealed
+    /// transport proof, then supplies a canonical carrier descriptor;
+    /// the gate checks its payload, scope and domain while skipping only
+    /// the descriptor envelope's own signature verification.
+    ///
+    /// This is for trusted transport adapters such as Bridge. It must
+    /// never be called directly from an untrusted route with caller
+    /// supplied identity fields.
+    pub fn run_transport_verified(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        claims: AdmissionClaims,
+        reauthorize_claims: impl FnOnce(
+            &AdmissionReceipt,
+            &AdmissionContext,
+            &AdmissionClaims,
+        ) -> Result<(), AdmissionRejection>,
+        commit: impl FnOnce(&CommitInput<'_>) -> Result<(), String>,
+    ) -> Result<PipelineOutcome, LifecycleRejection> {
+        let gate = &self.gate;
+        self.run_with_gate(
+            operation_id,
+            envelope,
+            context,
+            claims,
+            |gate, envelope, context| gate.admit_transport_verified(envelope, context),
+            move |receipt, context, claims| {
+                let current = gate.admit_transport_verified(envelope, context)?;
+                if current.envelope_id() != receipt.envelope_id() {
+                    return Err(AdmissionRejection::Policy {
+                        problem: "the Bridge carrier identity changed before commit".to_owned(),
+                    });
+                }
+                reauthorize_claims(receipt, context, claims)
+            },
+            commit,
+        )
+    }
+
+    fn run_with_gate(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        claims: AdmissionClaims,
+        admit: impl FnOnce(
+            &AdmissionGate,
+            &Envelope,
+            &AdmissionContext,
+        ) -> Result<AdmissionReceipt, AdmissionRejection>,
+        reauthorize_claims: impl FnOnce(
+            &AdmissionReceipt,
+            &AdmissionContext,
+            &AdmissionClaims,
+        ) -> Result<(), AdmissionRejection>,
+        commit: impl FnOnce(&CommitInput<'_>) -> Result<(), String>,
+    ) -> Result<PipelineOutcome, LifecycleRejection> {
+        {
+            let mut in_flight = self
+                .in_flight
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !in_flight.insert(operation_id.clone()) {
+                return Err(LifecycleRejection::ReentrantOperation { operation_id });
+            }
+        }
+        let _guard = InFlightGuard {
+            set: &self.in_flight,
+            operation_id: operation_id.clone(),
+        };
+
+        // Stage 1 — the fixed gate. Nothing below runs for an
+        // envelope the gate refused.
+        let receipt = admit(&self.gate, envelope, context).map_err(LifecycleRejection::Gate)?;
 
         // Stage 2 — replay / idempotency against the ledger.
         let mut entry = match self.ledger.entry(&operation_id) {
@@ -874,6 +1197,7 @@ impl AdmissionPipeline {
                 receipt: &receipt,
                 envelope,
                 context,
+                claims: &claims,
                 annotations: &entry.annotations,
                 follow_ups: &follow_ups,
             };
@@ -904,6 +1228,8 @@ impl AdmissionPipeline {
             self.ledger.record(operation_id.clone(), entry);
             return Err(LifecycleRejection::Reauthorization(rejection));
         }
+        reauthorize_claims(&receipt, context, &claims)
+            .map_err(LifecycleRejection::Reauthorization)?;
         let policy_epoch = self.reauthorizer.policy_epoch();
 
         // Stage 5 — the caller's commit step. A failure leaves
@@ -913,6 +1239,7 @@ impl AdmissionPipeline {
             operation_id: &operation_id,
             receipt: &receipt,
             context,
+            claims: &claims,
             annotations: &entry.annotations,
         };
         if let Err(problem) = commit(&commit_input) {
@@ -1021,7 +1348,6 @@ impl AdmissionPipeline {
         still_pending
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // Durable policy-epoch source (issue #17179, slice 1)
@@ -1169,10 +1495,9 @@ impl FilePolicyEpochSource {
             problem: error.to_string(),
         };
         let counter = EPOCH_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = self.path.with_extension(format!(
-            "tmp-{}-{counter}",
-            std::process::id()
-        ));
+        let tmp_path = self
+            .path
+            .with_extension(format!("tmp-{}-{counter}", std::process::id()));
         let write_result = (|| {
             let mut tmp = fs::File::create(&tmp_path).map_err(io_error)?;
             std::io::Write::write_all(&mut tmp, format!("{epoch}\n").as_bytes())
@@ -1433,19 +1758,19 @@ fn ledger_encode_record(operation_id: &OperationId, entry: &LedgerEntry) -> Stri
             " akey={}",
             ledger_hex_encode(annotation.key().as_bytes())
         ));
-        line.push_str(&format!(
-            " aval={}",
-            ledger_hex_encode(annotation.value())
-        ));
+        line.push_str(&format!(" aval={}", ledger_hex_encode(annotation.value())));
     }
     line.push_str(&format!(" fu={}", entry.follow_ups.len()));
     for follow_up in &entry.follow_ups {
-        let canonical = follow_up.envelope.canonical_bytes().unwrap_or_else(|error| {
-            ledger_fail_closed(format!(
-                "follow-up envelope for operation {} does not encode: {error:?}",
-                follow_up.operation_id
-            ))
-        });
+        let canonical = follow_up
+            .envelope
+            .canonical_bytes()
+            .unwrap_or_else(|error| {
+                ledger_fail_closed(format!(
+                    "follow-up envelope for operation {} does not encode: {error:?}",
+                    follow_up.operation_id
+                ))
+            });
         line.push_str(&format!(
             " fop={}",
             ledger_hex_encode(follow_up.operation_id.as_str().as_bytes())
@@ -1455,11 +1780,7 @@ fn ledger_encode_record(operation_id: &OperationId, entry: &LedgerEntry) -> Stri
     line
 }
 
-fn ledger_next<'a>(
-    tokens: &[&'a str],
-    pos: &mut usize,
-    key: &str,
-) -> Result<&'a str, String> {
+fn ledger_next<'a>(tokens: &[&'a str], pos: &mut usize, key: &str) -> Result<&'a str, String> {
     let token = tokens
         .get(*pos)
         .ok_or_else(|| format!("record ends before the {key} token"))?;
@@ -1472,15 +1793,16 @@ fn ledger_next<'a>(
 
 fn ledger_text_field(tokens: &[&str], pos: &mut usize, key: &str) -> Result<String, String> {
     let hex = ledger_next(tokens, pos, key)?;
-    let bytes =
-        ledger_hex_decode(hex).ok_or_else(|| format!("{key} value {hex:?} is not hex"))?;
+    let bytes = ledger_hex_decode(hex).ok_or_else(|| format!("{key} value {hex:?} is not hex"))?;
     String::from_utf8(bytes).map_err(|_| format!("{key} value is not UTF-8"))
 }
 
 fn ledger_parse_record(line: &str) -> Result<(OperationId, LedgerEntry), String> {
     let tokens: Vec<&str> = line.split(' ').collect();
     if tokens.first() != Some(&"adm-ledger-v1") {
-        return Err(format!("record does not start with adm-ledger-v1: {line:?}"));
+        return Err(format!(
+            "record does not start with adm-ledger-v1: {line:?}"
+        ));
     }
     let mut pos = 1;
     let operation_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "op")?)
@@ -1490,14 +1812,10 @@ fn ledger_parse_record(line: &str) -> Result<(OperationId, LedgerEntry), String>
         .parse()
         .map_err(|_| "recorded prepare cursor is not a number".to_owned())?;
     let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(ledger_next(
-        &tokens,
-        &mut pos,
-        "env",
+        &tokens, &mut pos, "env",
     )?)?);
     let payload_id = PayloadId::from_content_id(ledger_parse_content_id(ledger_next(
-        &tokens,
-        &mut pos,
-        "pay",
+        &tokens, &mut pos, "pay",
     )?)?);
     let signer_id = ledger_text_field(&tokens, &mut pos, "signer")?;
     let tenant_scope = ledger_text_field(&tokens, &mut pos, "tenant")?;
@@ -1589,10 +1907,30 @@ fn ledger_parse_record(line: &str) -> Result<(OperationId, LedgerEntry), String>
 /// format assumes a single writing process at a time (the same
 /// assumption slice 1's epoch advance lock makes), with readers
 /// in other processes seeing every fsynced record.
+///
+/// The fold is kept in memory between calls (#15142). Each call
+/// reads only the bytes appended since the last one, so a call
+/// costs the new records, not the whole log: before this, every
+/// `entry` and `record` re-parsed every line, and a node that had
+/// admitted `n` events paid for all `n` on each new one. A log
+/// that got shorter was replaced, so it is folded again from the
+/// start.
 #[derive(Debug)]
 pub struct FileOperationLedger {
     path: PathBuf,
-    access_lock: Mutex<()>,
+    access_lock: Mutex<LedgerFold>,
+}
+
+/// The ledger log as far as it has been read: the
+/// last-record-wins fold of every complete line before `offset`.
+#[derive(Debug, Default)]
+struct LedgerFold {
+    /// Bytes of the log folded so far; always just after a newline.
+    offset: u64,
+    /// Complete lines folded so far, for the line number in a
+    /// fail-closed report.
+    lines: usize,
+    entries: BTreeMap<OperationId, LedgerEntry>,
 }
 
 impl FileOperationLedger {
@@ -1602,7 +1940,7 @@ impl FileOperationLedger {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            access_lock: Mutex::new(()),
+            access_lock: Mutex::new(LedgerFold::default()),
         }
     }
 
@@ -1612,55 +1950,88 @@ impl FileOperationLedger {
         &self.path
     }
 
-    fn load(&self) -> BTreeMap<OperationId, LedgerEntry> {
-        let content = match fs::read_to_string(&self.path) {
-            Ok(content) => content,
+    /// Brings `fold` up to date with the log. Only the bytes past
+    /// `fold.offset` are read. A trailing line with no newline yet
+    /// is returned rather than folded, so it is read again once it
+    /// is complete; as the last line, it wins over the fold.
+    fn load(&self, fold: &mut LedgerFold) -> Option<(OperationId, LedgerEntry)> {
+        let mut file = match fs::File::open(&self.path) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return BTreeMap::new();
+                *fold = LedgerFold::default();
+                return None;
             }
-            Err(error) => {
-                ledger_fail_closed(format!(
-                    "cannot read ledger record at {}: {error}",
-                    self.path.display()
-                ));
-            }
+            Err(error) => self.read_failed(&error),
         };
-        let mut entries = BTreeMap::new();
-        for (index, line) in content.lines().enumerate() {
-            match ledger_parse_record(line) {
-                Ok((operation_id, entry)) => {
-                    entries.insert(operation_id, entry);
-                }
-                Err(problem) => {
-                    ledger_fail_closed(format!(
-                        "ledger record at {} line {} is corrupt: {problem}",
-                        self.path.display(),
-                        index + 1
-                    ));
-                }
-            }
+        let length = match file.metadata() {
+            Ok(metadata) => metadata.len(),
+            Err(error) => self.read_failed(&error),
+        };
+        if length < fold.offset {
+            *fold = LedgerFold::default();
         }
-        entries
+        let mut appended = Vec::new();
+        let read = std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(fold.offset))
+            .and_then(|_| std::io::Read::read_to_end(&mut file, &mut appended));
+        if let Err(error) = read {
+            self.read_failed(&error);
+        }
+        let appended = match String::from_utf8(appended) {
+            Ok(text) => text,
+            Err(error) => self.read_failed(&error),
+        };
+        let complete = appended.rfind('\n').map_or(0, |end| end + 1);
+        let (lines, partial) = appended.split_at(complete);
+        for line in lines.lines() {
+            fold.lines += 1;
+            let index = fold.lines;
+            let (operation_id, entry) = self.parse_line(line, index);
+            fold.entries.insert(operation_id, entry);
+        }
+        fold.offset += complete as u64;
+        (!partial.is_empty()).then(|| self.parse_line(partial, fold.lines + 1))
+    }
+
+    fn parse_line(&self, line: &str, number: usize) -> (OperationId, LedgerEntry) {
+        match ledger_parse_record(line) {
+            Ok(record) => record,
+            Err(problem) => ledger_fail_closed(format!(
+                "ledger record at {} line {number} is corrupt: {problem}",
+                self.path.display()
+            )),
+        }
+    }
+
+    fn read_failed(&self, error: &dyn fmt::Display) -> ! {
+        ledger_fail_closed(format!(
+            "cannot read ledger record at {}: {error}",
+            self.path.display()
+        ))
     }
 }
 
 impl OperationLedger for FileOperationLedger {
     fn entry(&self, operation_id: &OperationId) -> Option<LedgerEntry> {
-        let _guard = self
+        let mut fold = self
             .access_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.load().remove(operation_id)
+        let found = match self.load(&mut fold) {
+            Some((partial_id, partial)) if &partial_id == operation_id => Some(partial),
+            _ => fold.entries.get(operation_id).cloned(),
+        };
+        drop(fold);
+        found
     }
 
     fn record(&self, operation_id: OperationId, entry: LedgerEntry) {
-        let _guard = self
+        let mut fold = self
             .access_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // Never append to a log that does not parse in full: the
         // fold must stay trustworthy for every later reader.
-        let _ = self.load();
+        let _ = self.load(&mut fold);
         let mut line = ledger_encode_record(&operation_id, &entry);
         line.push('\n');
         let appended = (|| -> Result<(), std::io::Error> {
@@ -1677,6 +2048,9 @@ impl OperationLedger for FileOperationLedger {
                 self.path.display()
             ));
         }
+        // Held to here on purpose: the append is serialized with
+        // this ledger's other reads and writes.
+        drop(fold);
     }
 }
 
@@ -1744,10 +2118,7 @@ fn outbox_encode_pending(pending: &PendingDelivery) -> String {
             " akey={}",
             ledger_hex_encode(annotation.key().as_bytes())
         ));
-        line.push_str(&format!(
-            " aval={}",
-            ledger_hex_encode(annotation.value())
-        ));
+        line.push_str(&format!(" aval={}", ledger_hex_encode(annotation.value())));
     }
     line
 }
@@ -1765,7 +2136,9 @@ fn outbox_parse_record(
 ) -> Result<(bool, (String, HookId), Option<PendingDelivery>), String> {
     let tokens: Vec<&str> = line.split(' ').collect();
     if tokens.first() != Some(&"adm-outbox-v1") {
-        return Err(format!("record does not start with adm-outbox-v1: {line:?}"));
+        return Err(format!(
+            "record does not start with adm-outbox-v1: {line:?}"
+        ));
     }
     let mut pos = 1;
     let kind = ledger_next(&tokens, &mut pos, "kind")?;
@@ -1786,12 +2159,12 @@ fn outbox_parse_record(
         "pending" => {
             let operation_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "op")?)
                 .map_err(|error| format!("recorded operation ID is invalid: {error}"))?;
-            let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(
-                ledger_next(&tokens, &mut pos, "env")?,
-            )?);
-            let payload_id = PayloadId::from_content_id(ledger_parse_content_id(
-                ledger_next(&tokens, &mut pos, "pay")?,
-            )?);
+            let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(ledger_next(
+                &tokens, &mut pos, "env",
+            )?)?);
+            let payload_id = PayloadId::from_content_id(ledger_parse_content_id(ledger_next(
+                &tokens, &mut pos, "pay",
+            )?)?);
             let signer_id = ledger_text_field(&tokens, &mut pos, "signer")?;
             let tenant_scope = ledger_text_field(&tokens, &mut pos, "tenant")?;
             let payload_length: u64 = ledger_next(&tokens, &mut pos, "plen")?
@@ -2071,6 +2444,23 @@ mod tests {
         }
     }
 
+    struct TracingReauthorizer(Arc<Mutex<Vec<&'static str>>>);
+
+    impl Reauthorizer for TracingReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            9
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            self.0.lock().unwrap().push("reauthorize");
+            Ok(())
+        }
+    }
+
     struct FnPrepareHook {
         id: HookId,
         priority: i32,
@@ -2160,6 +2550,83 @@ mod tests {
 
     fn ok_commit(_: &CommitInput<'_>) -> Result<(), String> {
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn async_commit_follows_reauthorization_and_resumes_after_failure() {
+        // Oracle: the ordered lifecycle trace is prepare -> current
+        // policy reauthorization -> async commit. A failed commit
+        // remains admitted; retry reauthorizes but does not rerun a
+        // completed prepare hook.
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let ledger = Arc::new(MemoryOperationLedger::new());
+        let pipeline = AdmissionPipeline::new(
+            gate(),
+            Arc::new(TracingReauthorizer(trace.clone())),
+            ledger.clone(),
+            Arc::new(MemoryOutboxJournal::new()),
+        );
+        let mut pipeline = pipeline;
+        let prepare_trace = trace.clone();
+        pipeline.register_prepare(prepare_hook("ordered", 0, move |_| {
+            prepare_trace.lock().unwrap().push("prepare");
+            PrepareDecision::Proceed
+        }));
+
+        let first_trace = trace.clone();
+        let error = pipeline
+            .run_async(
+                op("async-resume"),
+                &envelope(vec![9; 8]),
+                &context(),
+                move |_| {
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        first_trace.lock().unwrap().push("commit");
+                        Err("temporary store failure".to_owned())
+                    })
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.stage(), "commit");
+        assert_eq!(
+            ledger.entry(&op("async-resume")).unwrap().state,
+            OpState::Admitted
+        );
+
+        let retry_trace = trace.clone();
+        let outcome = pipeline
+            .run_async(
+                op("async-resume"),
+                &envelope(vec![9; 8]),
+                &context(),
+                move |_| {
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        retry_trace.lock().unwrap().push("commit");
+                        Ok(())
+                    })
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            PipelineOutcome::Committed {
+                policy_epoch: 9,
+                ..
+            }
+        ));
+        assert_eq!(
+            ledger.entry(&op("async-resume")).unwrap().state,
+            OpState::Committed
+        );
+        assert_eq!(
+            *trace.lock().unwrap(),
+            ["prepare", "reauthorize", "commit", "reauthorize", "commit"]
+        );
     }
 
     #[test]
@@ -2545,10 +3012,8 @@ mod epoch_tests {
         assert_eq!(source.current_epoch(), Err(PolicyEpochError::Missing));
 
         let (receipt, context) = receipt_and_context();
-        let reauthorizer = DurableEpochReauthorizer::new(
-            FilePolicyEpochSource::new(&path),
-            AlwaysOk,
-        );
+        let reauthorizer =
+            DurableEpochReauthorizer::new(FilePolicyEpochSource::new(&path), AlwaysOk);
         assert_eq!(reauthorizer.policy_epoch(), POLICY_EPOCH_UNREADABLE);
         match reauthorizer.reauthorize(&receipt, &context) {
             Err(AdmissionRejection::Policy { problem }) => {
@@ -2722,7 +3187,11 @@ mod ledger_tests {
     fn missing_file_is_an_empty_ledger() {
         let path = temp_ledger_path("missing");
         let ledger = FileOperationLedger::new(&path);
-        assert!(ledger.entry(&OperationId::new("op-none").unwrap()).is_none());
+        assert!(
+            ledger
+                .entry(&OperationId::new("op-none").unwrap())
+                .is_none()
+        );
     }
 
     #[test]
@@ -2740,6 +3209,74 @@ mod ledger_tests {
         // The append-only log kept both snapshots.
         let content = fs::read_to_string(&path).unwrap();
         assert_eq!(content.lines().count(), 2);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_second_handle_reads_records_appended_after_its_first_read() {
+        let path = temp_ledger_path("appended");
+        let (receipt, envelope) = admitted();
+        let mut entry = sample_entry(&receipt, &envelope);
+        let writer = FileOperationLedger::new(&path);
+        let reader = FileOperationLedger::new(&path);
+        let first = OperationId::new("op-1").unwrap();
+        let second = OperationId::new("op-2").unwrap();
+        writer.record(first.clone(), entry.clone());
+        assert_eq!(reader.entry(&first).unwrap().state, OpState::Admitted);
+        assert!(reader.entry(&second).is_none());
+        entry.state = OpState::Committed;
+        writer.record(first.clone(), entry.clone());
+        writer.record(second.clone(), entry);
+        // The reader folds only the two new lines, and they win.
+        assert_eq!(reader.entry(&first).unwrap().state, OpState::Committed);
+        assert_eq!(reader.entry(&second).unwrap().state, OpState::Committed);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_shorter_log_is_folded_again_from_the_start() {
+        let path = temp_ledger_path("replaced");
+        let (receipt, envelope) = admitted();
+        let entry = sample_entry(&receipt, &envelope);
+        let ledger = FileOperationLedger::new(&path);
+        let first = OperationId::new("op-1").unwrap();
+        let second = OperationId::new("op-2").unwrap();
+        ledger.record(first.clone(), entry.clone());
+        ledger.record(second.clone(), entry);
+        assert!(ledger.entry(&second).is_some());
+        let content = fs::read_to_string(&path).unwrap();
+        let first_line = content.lines().next().unwrap();
+        fs::write(&path, format!("{first_line}\n")).unwrap();
+        assert!(ledger.entry(&first).is_some());
+        assert!(ledger.entry(&second).is_none());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_last_record_without_its_newline_is_read_and_read_again() {
+        let path = temp_ledger_path("partial");
+        let (receipt, envelope) = admitted();
+        let mut entry = sample_entry(&receipt, &envelope);
+        let operation_id = OperationId::new("op-1").unwrap();
+        let admitted_line = ledger_encode_record(&operation_id, &entry);
+        entry.state = OpState::Committed;
+        let committed_line = ledger_encode_record(&operation_id, &entry);
+        fs::write(&path, format!("{admitted_line}\n{committed_line}")).unwrap();
+        let ledger = FileOperationLedger::new(&path);
+        assert_eq!(
+            ledger.entry(&operation_id).unwrap().state,
+            OpState::Committed
+        );
+        // The unterminated line was not folded, so completing it and
+        // appending after it reads it once more, in order.
+        entry.state = OpState::Admitted;
+        let later_line = ledger_encode_record(&operation_id, &entry);
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, format!("\n{later_line}\n").as_bytes()).unwrap();
+        assert_eq!(
+            ledger.entry(&operation_id).unwrap().state,
+            OpState::Admitted
+        );
         let _ = fs::remove_file(&path);
     }
 

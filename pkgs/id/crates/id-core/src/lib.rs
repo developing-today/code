@@ -34,6 +34,7 @@ pub mod boundary_surfaces;
 pub mod canonical_cbor;
 pub mod connectivity;
 pub mod content_id;
+pub mod custody;
 pub mod discovery;
 pub mod durable_write;
 pub mod existence_receipt;
@@ -97,11 +98,11 @@ pub mod world_key_status;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_forgeries;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod petname;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod screen_codec;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod world_presentation;
 
 #[cfg(feature = "web")]

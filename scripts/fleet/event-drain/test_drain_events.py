@@ -107,10 +107,15 @@ class TestTursoTransport(unittest.TestCase):
             ]
         }
         curl_result = subprocess.CompletedProcess(
-            args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+            args=["curl"],
+            returncode=0,
+            stdout=json.dumps(response).encode(),
+            stderr=b"",
         )
         urllib_response = MagicMock()
-        urllib_response.__enter__.return_value.read.return_value = json.dumps(response).encode()
+        urllib_response.__enter__.return_value.read.return_value = json.dumps(
+            response
+        ).encode()
         request = [
             {
                 "sql": "SELECT * FROM events WHERE repo = ? AND id > ?",
@@ -120,12 +125,13 @@ class TestTursoTransport(unittest.TestCase):
                 ],
             }
         ]
-        with patch("urllib.request.urlopen", return_value=urllib_response) as urlopen, patch(
-            "subprocess.run", return_value=curl_result
-        ) as run:
-            results = TursoStore("https://d1-gateway.example/db/fleet-queue", token)._pipeline(
-                request
-            )
+        with (
+            patch("urllib.request.urlopen", return_value=urllib_response) as urlopen,
+            patch("subprocess.run", return_value=curl_result) as run,
+        ):
+            results = TursoStore(
+                "https://d1-gateway.example/db/fleet-queue", token
+            )._pipeline(request)
 
         self.assertEqual(results, response["results"])
         urlopen.assert_not_called()
@@ -140,7 +146,9 @@ class TestTursoTransport(unittest.TestCase):
             if " = " in line:
                 key, value = line.split(" = ", 1)
                 fields[key] = json.loads(value)
-        self.assertEqual(fields["url"], "https://d1-gateway.example/db/fleet-queue/v2/pipeline")
+        self.assertEqual(
+            fields["url"], "https://d1-gateway.example/db/fleet-queue/v2/pipeline"
+        )
         self.assertEqual(fields["request"], "POST")
         body = json.loads(fields["data"])
         self.assertEqual(
@@ -155,7 +163,9 @@ class TestTursoTransport(unittest.TestCase):
             with self.assertRaises(StoreError):
                 TursoStore('https://gateway.example/"--data=@/tmp/pwn', "token")
             with self.assertRaises(StoreError):
-                TursoStore("https://gateway.example/db/fleet-queue", "token\nheader = bad")
+                TursoStore(
+                    "https://gateway.example/db/fleet-queue", "token\nheader = bad"
+                )
         run.assert_not_called()
 
     def test_curl_failure_and_invalid_utf8_are_sanitized(self):
@@ -171,7 +181,9 @@ class TestTursoTransport(unittest.TestCase):
                 )
         self.assertNotIn("credential-echo", str(error.exception))
 
-        invalid = subprocess.CompletedProcess(args=["curl"], returncode=0, stdout=b"\xff", stderr=b"")
+        invalid = subprocess.CompletedProcess(
+            args=["curl"], returncode=0, stdout=b"\xff", stderr=b""
+        )
         with patch("subprocess.run", return_value=invalid):
             with self.assertRaises(StoreError):
                 TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
@@ -202,11 +214,16 @@ class TestTursoTransport(unittest.TestCase):
             },
         ):
             completed = subprocess.CompletedProcess(
-                args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+                args=["curl"],
+                returncode=0,
+                stdout=json.dumps(response).encode(),
+                stderr=b"",
             )
             with patch("subprocess.run", return_value=completed):
                 with self.assertRaises(StoreError):
-                    TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
+                    TursoStore(
+                        "https://gateway.example/db/fleet-queue", "token"
+                    )._pipeline(
                         [{"sql": "UPDATE agent_watermarks SET value = '1'", "args": []}]
                     )
 
@@ -216,13 +233,16 @@ class TestTursoTransport(unittest.TestCase):
         for error in ("credential-echo", {"message": "credential-echo"}):
             response = {"results": [{"type": "error", "error": error}]}
             completed = subprocess.CompletedProcess(
-                args=["curl"], returncode=0, stdout=json.dumps(response).encode(), stderr=b""
+                args=["curl"],
+                returncode=0,
+                stdout=json.dumps(response).encode(),
+                stderr=b"",
             )
             with patch("subprocess.run", return_value=completed):
                 with self.assertRaises(StoreError) as caught:
-                    TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
-                        [{"sql": "SELECT 1"}]
-                    )
+                    TursoStore(
+                        "https://gateway.example/db/fleet-queue", "token"
+                    )._pipeline([{"sql": "SELECT 1"}])
             self.assertNotIn("credential-echo", str(caught.exception))
 
 

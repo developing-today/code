@@ -474,7 +474,7 @@ async fn main() -> Result<()> {
         Some(Command::Claim { json, command }) => {
             id::commands::cmd_claim(cli.event_store, json, command).await
         }
-        Some(Command::Nav(args)) => id::commands::cmd_nav(&args),
+        Some(Command::Nav(args)) => id::commands::cmd_nav(cli.event_store, &args).await,
         Some(Command::Talk { json, command }) => {
             id::commands::cmd_talk(cli.event_store, json, command).await
         }
@@ -509,17 +509,20 @@ async fn main() -> Result<()> {
         Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
         Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
-        #[cfg(feature = "sandbox")]
+        Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
+        #[cfg(feature = "sandbox-exec")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),
-        #[cfg(not(feature = "sandbox"))]
-        Some(Command::MatchAudit(_)) => anyhow::bail!("this build has no sandbox support"),
+        #[cfg(not(feature = "sandbox-exec"))]
+        Some(Command::MatchAudit(_)) => {
+            anyhow::bail!("this build has no sandbox-exec support")
+        }
         Some(Command::Walk(command)) => id::commands::cmd_walk(command).await,
         Some(Command::Host(command)) => id::commands::cmd_host(command).await,
-        Some(Command::Mcp(command)) => id::commands::cmd_mcp(command),
-        #[cfg(feature = "world")]
+        Some(Command::Mcp(command)) => id::commands::cmd_mcp(cli.event_store, command).await,
+        #[cfg(feature = "world-state")]
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
-        #[cfg(not(feature = "world"))]
-        Some(Command::World(_)) => anyhow::bail!("this build has no world support"),
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::World(_)) => anyhow::bail!("this build has no world-state support"),
         Some(Command::MigrateTags) => cmd_migrate_tags().await,
         Some(Command::GetHash { hash, output }) => cmd_gethash(&hash, &output).await,
         Some(Command::Put {

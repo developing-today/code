@@ -31,6 +31,80 @@ The memory profile measures baseline-relative RSS of a population of idle worlds
 
 The process high-water mark after journal recovery, world restore and compaction to a 64-entry checkpoint set, minus pre-operation RSS, was **5.59 MiB at 2,000 entries** and **89.34 MiB at 100,000 entries**. Fixture construction ran earlier in the same process. Each figure is a median across five runs; the measurement does not isolate the compaction phase. The memory sweep encountered no resident-set wall at the measured populations on that host. The full 10× stress program is still outstanding: join latency, sustained concurrent actors and the requested hot-world population have separate evidence requirements. The earlier 5,180 µs per sequential journal append/fsync implied about 193 unbatched appends/s per world. [#8239](https://github.com/developing-today/code/issues/8239) has since closed; current main contains a batched append path, so the earlier estimate cannot serve as the achieved throughput of that path. [Limits table](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md#L193) · [FileJournal batching](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-worlds/src/world_store.rs#L493)
 
+## Hot-world fan-out by member count (cliff 1, measured 2026-12-03)
+
+The `hot_world_sustained` workload (#18847) was swept at 64, 128
+and 256 members and 20, 200 and 1,000 inputs/s, with spot checks
+at 1,024 and 4,096 members, on a journaled world (`FileJournal`,
+ack mode selectable through `ID_BENCH_HWS_JOURNAL_ACK_MODE`). Full
+record:
+[results file](../../benches/results/2026-12-03T20-30Z-hot-world-sustained-cliff1.md).
+
+No cliff appeared between 64 and 4,096 members: median fan-out
+grew linearly at about 0.14 µs per member per input. Under the
+default batched ack mode the journal sets the p99 tail (roughly
+0.4–0.6 ms at 256 members and 1,000 inputs/s), and append
+throughput kept pace with the offered load (about 966 appends/s).
+Low-rate medians run higher than high-rate ones, consistent with
+wake-up cost rather than load. The wall in this range is policy,
+not performance: senders count against the default 256-participant
+limit, so a 275-sender run is refused with "world participant
+limit reached". These are CI-class dispatch-runner numbers, not
+the reference laptop: they establish the curve's shape, not
+latency commitments.
+
+## Long-history journal replay (cliff 3, measured 2026-12-03)
+
+The `journal_replay_long` workload (#18847) extends the replay
+measurement past the 10,000-entry tier: a journal of N guest
+input events restored and folded through a counting program,
+with the seen count and the FNV digest of the replay stream as
+the oracle. Full record:
+[results file](../../benches/results/2026-12-03T11-20Z-journal-replay-long-cliff3.md).
+
+Two findings. First, the cliff under default limits is an
+admission wall, not a slowdown: restore charges every journal
+entry against the world's logical memory budget (#557), and at
+the default 64 MiB runtime ceiling a history of this shape is
+refused just under 10⁶ entries (≈67 B charged per entry).
+Second, past the wall — restoring under an explicitly sized
+ceiling — per-entry restore cost is flat (≈8.8 µs/entry at both
+10⁵ and 10⁶ entries) and per-entry replay cost is flat
+(≈2.1 µs/entry); the tail-length sweep is likewise flat
+(≈8.6–9.5 µs/entry). No superlinear term was observed in
+restore or replay across two decades of history length. These
+are debug-build numbers from a CI-class dispatch runner, not
+the reference laptop: they establish the curve's shape, not
+latency commitments.
+
+## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
+
+The `many_worlds` workload (#18847) was swept by active world
+count on a 4-vCPU CI-class dispatch runner (release bench
+profile). Full record:
+[results file](../../benches/results/2026-12-03T18-50Z-many-worlds-cliff6-sweep.md).
+
+The cliff is sharp, not gradual. Up to 270 active worlds the
+p99 command latency stays near 2.5 ms; between 270 and 280
+throughput collapses to tens of acknowledged inputs per second
+and most inputs miss the run window. Three controls separate the
+cause: the collapse follows world count rather than offered load
+(300 worlds at a lower event rate still collapses, 200 worlds at
+a higher rate does not), it appears in sync, batched and async
+journal ack modes alike, and it sits well above the 256-world
+open limit, so admission is not the wall. The cause was
+contention on the shared guest burn budget: every waiter parked
+on one condition variable woken with `notify_all` and re-ran a
+linear grant scan under the lock, while holding a runtime thread
+through `block_in_place`. Waking only the entitled waiter
+(#19336) removed the cliff: 300 and 400 active worlds now finish
+on time with p99 near 2.4–2.6 ms
+([re-run](../../benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
+At 1,000 active worlds the run completes but sustains only about
+820 inputs/s, so a smaller superlinear cost remains between 400
+and 1,000 worlds. These numbers establish the curve's shape on
+this host class, not a product limit.
+
 ## What can move on the scale chain
 
 | Issue                                                                                                                            | Current evidence                                                                                                                                                                                                                                                      | Smallest next action                                                                                                                                                                                                                             |

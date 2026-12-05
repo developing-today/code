@@ -164,7 +164,7 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
             if step.startswith("Create mirror-guard backup App token\n")
         )
         self.assertIn("continue-on-error: true", guard_step)
-        self.assertIn('id: guard-token', guard_step)
+        self.assertIn("id: guard-token", guard_step)
         publish_step = next(
             step
             for step in steps

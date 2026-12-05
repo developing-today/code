@@ -1703,12 +1703,21 @@ impl CommandRunner for BwsTokenRunner {
     }
 }
 
-/// Per-attempt ceiling on a single Cloudflare-door exchange
-/// (connect + write + read). The door leg is a fast cache leg
-/// ahead of the laptop broker leg: a dead door must fail over in
-/// seconds, never wedge the chain — the same discipline as
-/// [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
-pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Fallback per-attempt ceiling on a single Cloudflare-door
+/// exchange (connect + write + read), used when no configured
+/// value reaches the source. The configured value
+/// (`[secrets] cloudflare_door_timeout_secs` /
+/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS`, resolved by
+/// `fleet_config::Config::secrets_cloudflare_door_timeout_secs`)
+/// is what [`CloudflareDoorSource::from_config`] passes; this
+/// constant is only the compiled last resort, and it matches the
+/// config default (#19391): the historical 10s sat below measured
+/// seat-to-Cloudflare latency (14-25s+, 2026-12-02), so the door
+/// leg could never answer in time. The door leg is a fast cache
+/// leg ahead of the laptop broker leg: a dead door must fail over
+/// in bounded time, never wedge the chain — the same discipline
+/// as [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
+pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Source: the Cloudflare secrets door (#17181; the door itself
 /// is #17180, a slice of #17141). An HTTPS `GET
@@ -1739,18 +1748,32 @@ pub struct CloudflareDoorSource {
     /// Path of the door-scoped service-token file. Read per
     /// resolve; never logged, never persisted by this crate.
     pub token_file: PathBuf,
+    /// The per-attempt ceiling the agent was built with (#19391).
+    pub timeout: Duration,
     agent: ureq::Agent,
 }
 
 impl CloudflareDoorSource {
     pub fn new(base_url: String, token_file: PathBuf) -> CloudflareDoorSource {
+        CloudflareDoorSource::with_timeout(base_url, token_file, DOOR_ATTEMPT_TIMEOUT)
+    }
+
+    /// The door source with a caller-chosen per-attempt ceiling
+    /// (#19391) — the shape [`CloudflareDoorSource::from_config`]
+    /// uses to carry the operator's configured value, and tests
+    /// use to prove the configured value is the effective one.
+    pub fn with_timeout(
+        base_url: String,
+        token_file: PathBuf,
+        timeout: Duration,
+    ) -> CloudflareDoorSource {
         // Platform root store, not webpki-roots alone, for the
         // same reason as fleet-queue's HTTPS legs (#13122): a seat
         // behind a TLS-intercepting egress proxy presents the
         // proxy's CA, which only the platform store carries.
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(DOOR_ATTEMPT_TIMEOUT))
+            .timeout_global(Some(timeout))
             .tls_config(
                 ureq::tls::TlsConfig::builder()
                     .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -1761,6 +1784,7 @@ impl CloudflareDoorSource {
         CloudflareDoorSource {
             base_url: base_url.trim_end_matches('/').to_string(),
             token_file,
+            timeout,
             agent,
         }
     }
@@ -1772,9 +1796,10 @@ impl CloudflareDoorSource {
     /// Worker URL.
     pub fn from_config(config: &fleet_config::Config) -> Option<CloudflareDoorSource> {
         let token_file = config.secrets_cloudflare_door_token_file()?;
-        Some(CloudflareDoorSource::new(
+        Some(CloudflareDoorSource::with_timeout(
             config.secrets_cloudflare_door_url(),
             token_file,
+            Duration::from_secs(config.secrets_cloudflare_door_timeout_secs()),
         ))
     }
 
@@ -2181,6 +2206,7 @@ impl BwsStore {
     }
 }
 
+pub mod capabilities;
 pub mod model;
 mod op;
 pub mod provider;
@@ -2967,6 +2993,34 @@ mod tests {
             }
             other => panic!("expected door Unavailable, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn door_timeout_comes_from_config_not_the_compiled_constant() {
+        // Oracle (#19391 acceptance): changing the config value
+        // changes the effective door attempt timeout without
+        // recompiling — from_config carries the configured value
+        // into the source, and the unset default is the documented
+        // 30s, not the historical 10s that measured latency
+        // (14-25s+) made unreachable.
+        let mut config = fleet_config::Config::default();
+        config.secrets.cloudflare_door_token_file = Some("tools/door-token".to_string());
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(
+            door.timeout,
+            Duration::from_secs(fleet_config::DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
+        );
+        assert_eq!(door.timeout, Duration::from_secs(30));
+        config.secrets.cloudflare_door_timeout_secs = Some(45);
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(door.timeout, Duration::from_secs(45));
+        // The bare constructor keeps the compiled fallback, which
+        // is the same 30s.
+        let door = CloudflareDoorSource::new(
+            "https://door.example".to_string(),
+            door_token_file("door-token-test\n"),
+        );
+        assert_eq!(door.timeout, DOOR_ATTEMPT_TIMEOUT);
     }
 
     #[test]

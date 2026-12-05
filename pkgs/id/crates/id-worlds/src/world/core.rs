@@ -203,6 +203,19 @@ pub struct WorldCore {
     pub(crate) chat_abuse: crate::abuse::AbuseEvaluator,
     /// Monotonic origin used for chat bucket refill timestamps.
     pub(crate) chat_epoch: std::time::Instant,
+    /// Wall-clock time (unix ms) of the last journaled chat refusal per
+    /// participant (#18853): the coalescing state for
+    /// [`JournalEntry::ChatRefused`], so at most one refusal entry per
+    /// participant per refill window reaches the journal. Runtime
+    /// state only — rebuilt empty on restore, like the evaluator's
+    /// buckets.
+    pub(crate) chat_refusal_journaled: HashMap<u64, u64>,
+    /// A chat-refusal audit entry produced by `prepare_chat` that the
+    /// caller has not yet journaled (#18853). The actor drains it via
+    /// `take_chat_refusal_entry` and persists it; a caller that never
+    /// drains it simply leaves the refusal unjournaled, exactly the
+    /// pre-#18853 behaviour.
+    pub(crate) pending_chat_refusal: Option<JournalEntry>,
     pub(crate) events: VecDeque<WorldEvent>,
     /// Bounded journal-order history for admin-authorized fixture export.
     pub(crate) admin_history: VecDeque<WorldEvent>,
@@ -509,6 +522,8 @@ impl WorldCore {
             capabilities: HashMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
+            chat_refusal_journaled: HashMap::new(),
+            pending_chat_refusal: None,
             events: VecDeque::new(),
             admin_history: VecDeque::new(),
             admin_history_complete: true,
@@ -782,6 +797,13 @@ impl WorldCore {
                 // persist funnel, so it can never carry funnel
                 // coverage; it is audit-only and changes no state.
                 | JournalEntry::Forked { .. }
+                // The safety-report and block audit entries (#18853)
+                // are appended by the operator-side filing/block
+                // paths, outside the persist funnel, so they can
+                // never carry funnel coverage either; they are
+                // audit-only and change no state.
+                | JournalEntry::SafetyReportFiled { .. }
+                | JournalEntry::BlockRecorded { .. }
                 | JournalEntry::Checkpoint { .. }
                 | JournalEntry::CheckpointSnapshotPart { .. }
                 | JournalEntry::CheckpointEventsPart { .. }
@@ -1605,8 +1627,37 @@ impl WorldCore {
                     installed.snapshot = Some(snapshot);
                     replay.clear();
                 }
+                // The owner's policy change (#8546) applies to the install
+                // record of the active bundle install it names.
+                JournalEntry::InstallPolicySet {
+                    module_hash,
+                    policy,
+                } => {
+                    ensure!(
+                        core.active_module_hash.as_deref() == Some(module_hash.as_str()),
+                        "install policy names a module that is not the active install"
+                    );
+                    let Some(ModuleProvenance::Bundle(record)) =
+                        core.active_module_provenance.as_mut()
+                    else {
+                        anyhow::bail!("install policy follows an install with no bundle record");
+                    };
+                    record.policy = policy;
+                    if let Some(installed) = program.as_mut() {
+                        installed.provenance = core.active_module_provenance.clone();
+                    }
+                }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
+                // Audit-only (#18853): the refusal record changes no
+                // restored state; the evaluator's buckets are runtime
+                // state and are never rebuilt from the journal.
+                JournalEntry::ChatRefused { .. } => {}
+                // Audit-only (#18853): a filed report stays in the
+                // operator's report log and a block stays behind the
+                // `BlockList` seam; both entries record the fact for
+                // the chain and change no restored state.
+                JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {}
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,

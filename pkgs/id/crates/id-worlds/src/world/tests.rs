@@ -1757,9 +1757,12 @@ mod tests {
         // Version 19 (#13938 item 1) records append stamps, and
         // version 20 (#13938 item 2) records mirror position receipts.
         // Version 21 (#18887) records the declared `http.fetch` source
-        // set. Version 22 (#8546) records carried program state, and
-        // version 23 (#18993) records `http.fetch` captures.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // set.
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1857,13 +1860,11 @@ mod tests {
             JOURNAL_VERSION_APPEND_STAMP
         );
         assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
-        // Version 20 (#13938 item 2), version 21 (#18887, the
-        // declared `http.fetch` source set), version 22 (#8546,
-        // carried program state) and then version 23 (#18993,
-        // `http.fetch` captures) have since superseded it as the newest.
-        // Version 22 (#8546, carried program state) followed, and
-        // version 23 (#18993, `http.fetch` captures) is the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2075,10 +2076,11 @@ mod tests {
         );
         assert_eq!(JOURNAL_VERSION_MIRROR_RECEIPT, 20);
         // Version 21 (#18887, the declared `http.fetch` source set)
-        // and then version 22 (#8546, carried program state) and
-        // version 23 (#18993, `http.fetch` captures) have since
-        // superseded it as the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -3548,6 +3550,71 @@ mod tests {
         assert_eq!(restored.program.unwrap().provenance, Some(provenance));
     }
 
+    /// #8546: an owner's policy change is journaled against the active
+    /// bundle install and restored onto its record; an entry naming another
+    /// module, or following a non-bundle install, is refused, and the entry
+    /// needs the install-policy journal version.
+    #[test]
+    fn an_install_policy_change_restores_onto_the_active_bundle_install() {
+        let journal = |provenance: ModuleProvenance, named: &str| {
+            let mut core = world(8);
+            core.active_module_hash = Some("h".to_owned());
+            core.active_module_provenance = Some(provenance);
+            core.active_seed = 7;
+            let mut entries = core.checkpoint_entries("state".to_owned()).unwrap();
+            if let Some(JournalEntry::Created { version, .. }) = entries.first_mut() {
+                *version = JOURNAL_VERSION_INSTALL_POLICY;
+            }
+            entries.push(JournalEntry::InstallPolicySet {
+                module_hash: named.to_owned(),
+                policy: InstallPolicy::Tracking,
+            });
+            entries
+        };
+
+        let restored = WorldCore::restore(
+            "test-world",
+            WorldLimits::default(),
+            journal(sample_bundle_provenance(), "h"),
+        )
+        .unwrap();
+        let Some(ModuleProvenance::Bundle(record)) = &restored.core.active_module_provenance else {
+            panic!("the bundle record survives restore");
+        };
+        assert_eq!(record.policy, InstallPolicy::Tracking);
+        assert_eq!(
+            restored.program.unwrap().provenance,
+            restored.core.active_module_provenance
+        );
+
+        let error = WorldCore::restore(
+            "test-world",
+            WorldLimits::default(),
+            journal(sample_bundle_provenance(), "other"),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("not the active install"),
+            "{error:#}"
+        );
+
+        let error = WorldCore::restore(
+            "test-world",
+            WorldLimits::default(),
+            journal(ModuleProvenance::Artifact, "h"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("no bundle record"), "{error:#}");
+
+        assert_eq!(
+            journal_version_required_by(&JournalEntry::InstallPolicySet {
+                module_hash: "h".to_owned(),
+                policy: InstallPolicy::Pinned,
+            }),
+            JOURNAL_VERSION_INSTALL_POLICY
+        );
+    }
+
     fn sample_bundle_provenance() -> ModuleProvenance {
         let author = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
         let bundle = crate::program_bundle::export(
@@ -3734,7 +3801,7 @@ mod tests {
     /// (#1067, Codex review on #12557): exhausting the budget must not
     /// mark the program unhealthy, so the same input succeeds once the
     /// window rolls instead of requiring a program replacement.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_fuel_rate_refusal_keeps_the_actor_healthy() {
         use crate::sandbox::{Sandbox, SandboxLimits};
@@ -5717,6 +5784,204 @@ mod tests {
             .unwrap_or(0)
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn mapped_function_intents_are_journaled_after_the_world_tick() {
+        // Oracle: #5968 §1 and the actor-integration remainder of #5964 —
+        // after a delivered time.tick, the actor feeds the function log to
+        // IntentResolver and journals one resolved IntentTick. A valid
+        // function document wins for its delegated entity; an unpublished
+        // binding takes the configured fallback.
+        use crate::sandbox::SandboxLimits;
+        use crate::world_compile::FunctionBinding;
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_host::tests::{artifact, named_interface};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::{Blending, EntityConfig, IntentDoc, IntentResolver, OnMissing};
+
+        fn static_output_module(output: &[u8]) -> Vec<u8> {
+            let escaped = output
+                .iter()
+                .map(|byte| format!("\\{byte:02x}"))
+                .collect::<String>();
+            let wat = format!(
+                r#"(module
+                    (memory (export "memory") 1 1)
+                    (global $out (mut i32) (i32.const {len}))
+                    (global $heap (mut i32) (i32.const 4096))
+                    (func (export "plaza_alloc") (param $n i32) (result i32)
+                        (local $ptr i32)
+                        (local.set $ptr (global.get $heap))
+                        (global.set $heap (i32.add (global.get $heap) (local.get $n)))
+                        (local.get $ptr))
+                    (func (export "plaza_free") (param i32 i32))
+                    (func (export "plaza_init") (param i64) (result i32) (i32.const 16))
+                    (func (export "plaza_update") (param i32 i32 i32 i32) (result i32) (i32.const 16))
+                    (func (export "plaza_view") (param i32) (result i32) (i32.const 64))
+                    (func (export "plaza_out_len") (result i32) (global.get $out))
+                    (data (i32.const 64) "{escaped}")
+                )"#,
+                len = output.len(),
+            );
+            wat::parse_str(wat).unwrap()
+        }
+
+        #[derive(Default)]
+        struct FunctionIntentProgram {
+            events: Arc<Mutex<Vec<WorldEvent>>>,
+            views: Arc<Mutex<Vec<(String, String)>>>,
+        }
+
+        #[derive(Clone, Default)]
+        struct FunctionIntentJournal(Arc<Mutex<Vec<JournalEntry>>>);
+
+        impl WorldJournal for FunctionIntentJournal {
+            fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+                self.0.lock().unwrap().push(entry.clone());
+                Ok(())
+            }
+        }
+
+        impl WorldProgram for FunctionIntentProgram {
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                self.events.lock().unwrap().push(event.clone());
+                Ok(())
+            }
+
+            fn function_view(&mut self, user: &str, binding: &str) -> Vec<u8> {
+                self.views
+                    .lock()
+                    .unwrap()
+                    .push((user.to_owned(), binding.to_owned()));
+                if user == "alice" { vec![7] } else { Vec::new() }
+            }
+        }
+
+        let clock: Arc<ManualClock> = Arc::new(ManualClock::new(0));
+        let core =
+            WorldCore::new_with_clock("function-intents", WorldLimits::default(), clock.clone())
+                .unwrap();
+        let journal = FunctionIntentJournal::default();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let views = Arc::new(Mutex::new(Vec::new()));
+        let program = FunctionIntentProgram {
+            events: events.clone(),
+            views: views.clone(),
+        };
+        let mut actor =
+            WorldActor::for_test(core, Box::new(program), Some(Box::new(journal.clone())));
+
+        let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+        let interface = named_interface("move", "intent-doc-v1");
+        let action = serde_json::json!({"move": {"dx": 1, "dy": 0}});
+        let intent = IntentDoc {
+            intent_version: crate::world_intent::INTENT_VERSION,
+            tick: 1,
+            entity: "tails".to_owned(),
+            action: action.clone(),
+            expires_tick: 1,
+        };
+        let intent_bytes = serde_json::to_vec(&intent).unwrap();
+        driver
+            .host_mut()
+            .set_expectation("alice", FunctionBinding::expecting(&interface));
+        driver
+            .host_mut()
+            .publish(
+                "alice",
+                "move",
+                &artifact(interface, static_output_module(&intent_bytes)),
+                0,
+            )
+            .unwrap();
+        let _ = driver.host_mut().tick_boundary("alice", "move");
+        driver.bind("alice", "move");
+        driver.bind("bob", "move"); // no published version => fallback
+        let mut resolver = IntentResolver::new(1);
+        resolver.configure(
+            "tails",
+            EntityConfig {
+                owner: "alice".to_owned(),
+                blending: Blending::DelegateWins,
+                on_missing: OnMissing::Hold,
+            },
+        );
+        resolver.configure(
+            "sonic",
+            EntityConfig {
+                owner: "bob".to_owned(),
+                blending: Blending::HumanWins,
+                on_missing: OnMissing::Repeat,
+            },
+        );
+        let (reply, response) = tokio::sync::oneshot::channel();
+        actor
+            .handle(WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            })
+            .await;
+        response.await.unwrap().unwrap();
+        actor.ticks.insert(20, clock.now_instant());
+
+        actor.fire_ticks().await;
+
+        assert_eq!(
+            *views.lock().unwrap(),
+            vec![
+                ("bob".to_owned(), "move".to_owned()),
+                ("alice".to_owned(), "move".to_owned()),
+            ],
+            "each binding receives its own world-projected view in tick order"
+        );
+        let delivered = events.lock().unwrap().clone();
+        assert_eq!(
+            delivered.len(),
+            2,
+            "tick plus resolved intent record: {delivered:?}"
+        );
+        assert!(matches!(
+            &delivered[0].kind,
+            WorldEventKind::System { event }
+                if serde_json::from_str::<serde_json::Value>(event).unwrap()["cap"] == "time.tick"
+        ));
+        let WorldEventKind::System { event } = &delivered[1].kind else {
+            panic!("resolved function intents must be delivered as a host event: {delivered:?}");
+        };
+        let event: serde_json::Value = serde_json::from_str(event).unwrap();
+        assert_eq!(event["cap"], "world.intent.tick");
+        assert_eq!(event["intent_tick"]["tick_id"], 1);
+        assert_eq!(event["intent_tick"]["effective"][0]["entity"], "sonic");
+        assert_eq!(
+            event["intent_tick"]["effective"][0]["source"],
+            "fallback:none"
+        );
+        assert_eq!(event["intent_tick"]["effective"][1]["entity"], "tails");
+        assert_eq!(event["intent_tick"]["effective"][1]["source"], "function");
+        assert_eq!(event["intent_tick"]["effective"][1]["action"], action);
+
+        let journaled: Vec<_> = journal
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                JournalEntry::System { event } => Some(event),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            journaled.len(),
+            2,
+            "timer and resolved intent tick are journaled"
+        );
+        assert!(matches!(journaled[0].kind, WorldEventKind::System { .. }));
+        assert!(matches!(journaled[1].kind, WorldEventKind::System { .. }));
+        assert!(journaled[1..].iter().all(|event| event.participant_id == 0));
+    }
+
     /// A program that subscribes to fixed tick intervals and counts deliveries.
     #[derive(Debug)]
     struct FixedTicks {
@@ -6807,6 +7072,127 @@ mod tests {
         }
         assert!(core.chat(&token, "one too many").is_err());
         assert_eq!(core.current_sequence(), u64::from(CHAT_RATE_BURST));
+    }
+
+    #[test]
+    fn chat_refusal_is_stashed_once_per_window_for_journaling() {
+        // Oracle (#18853): the acceptance sketch — exceeding the grant's
+        // rate term is a journaled refusal. The core stashes exactly one
+        // ChatRefused entry per participant per refill window for the
+        // actor to journal; further refusals inside the window stash
+        // nothing, and a refusal in a later window stashes a fresh entry.
+        let clock = Arc::new(SplitClock {
+            wall_ms: AtomicU64::new(100_000),
+            monotonic_ms: AtomicU64::new(0),
+            monotonic_origin: Instant::now(),
+        });
+        let mut core =
+            WorldCore::new_with_clock("test-world", WorldLimits::default(), clock.clone()).unwrap();
+        let (participant, token) = join(&mut core, "Guest");
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("message {index}")).unwrap();
+        }
+        assert!(core.chat(&token, "one too many").is_err());
+        let JournalEntry::ChatRefused {
+            participant_id: refused_participant,
+            reason,
+            retry_after_ms,
+            at_ms,
+        } = core.take_chat_refusal_entry().unwrap()
+        else {
+            panic!("expected a chat refusal entry");
+        };
+        assert_eq!(refused_participant, participant.id);
+        assert_eq!(reason, "RateLimited");
+        assert_eq!(at_ms, 100_000);
+        // The evaluator's retry hint is clamped to its 1s..=60s bounds.
+        assert!(retry_after_ms.is_some_and(|ms| (1_000..=60_000).contains(&ms)));
+        assert!(core.take_chat_refusal_entry().is_none());
+
+        // Still inside the window: refused again, nothing new stashed.
+        assert!(core.chat(&token, "and again").is_err());
+        assert!(core.take_chat_refusal_entry().is_none());
+
+        // A later window: the bucket refills, a fresh burst is admitted,
+        // and the next refusal is stashed with the new wall time.
+        clock.wall_ms.store(110_000, Ordering::SeqCst);
+        clock.monotonic_ms.store(10_000, Ordering::SeqCst);
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("second burst {index}")).unwrap();
+        }
+        assert!(core.chat(&token, "one too many again").is_err());
+        let JournalEntry::ChatRefused {
+            participant_id: refused_participant,
+            reason,
+            at_ms,
+            ..
+        } = core.take_chat_refusal_entry().unwrap()
+        else {
+            panic!("expected a chat refusal entry");
+        };
+        assert_eq!(refused_participant, participant.id);
+        assert_eq!(reason, "RateLimited");
+        assert_eq!(at_ms, 110_000);
+    }
+
+    fn header(version: u32) -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version,
+        }
+    }
+
+    #[test]
+    fn chat_refused_entry_requires_version_24_and_replay_ignores_it() {
+        // Oracle (#18853 + the #227 journal contract): the entry kind is
+        // unreadable by older binaries, so it requires its own header
+        // version — 24, the newest — and restore treats it as audit
+        // only: no sequence, participant or bucket state is rebuilt.
+        let entry = JournalEntry::ChatRefused {
+            participant_id: 7,
+            reason: "RateLimited".to_owned(),
+            retry_after_ms: Some(1_000),
+            at_ms: 100_000,
+        };
+        assert_eq!(JOURNAL_VERSION_CHAT_REFUSAL, 24);
+        assert_eq!(
+            journal_version_required_by(&entry),
+            JOURNAL_VERSION_CHAT_REFUSAL
+        );
+        // Version 25 (#18853, safety reports and operator blocks)
+        // has since landed and is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "chat_refused");
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [header(JOURNAL_VERSION_CHAT_REFUSAL), entry],
+        )
+        .unwrap();
+        assert_eq!(restored.core.current_sequence(), 0);
+
+        // Under an older header the same entry is refused whole.
+        assert!(
+            WorldCore::restore(
+                "w",
+                WorldLimits::default(),
+                [
+                    header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+                    JournalEntry::ChatRefused {
+                        participant_id: 7,
+                        reason: "RateLimited".to_owned(),
+                        retry_after_ms: Some(1_000),
+                        at_ms: 100_000,
+                    },
+                ],
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -9122,17 +9508,23 @@ mod tests {
 
     struct OversizedFallbackScreen;
 
+    impl OversizedFallbackScreen {
+        /// A valid guest `screen` document (rows, no styles) for a full
+        /// 120x50 grid. The document itself is about 6 KB, inside the
+        /// default 8192-byte presentation limit, but its normalized
+        /// cell-per-glyph serialization is hundreds of KB, so only the
+        /// post-serialization bound in `ViewAt`'s fallback can refuse it
+        /// (#19407, the cropped-screen leg of #942).
+        fn fallback_document() -> String {
+            let rows: Vec<String> = (0..50).map(|_| "x".repeat(120)).collect();
+            serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "rows": rows})
+                .to_string()
+        }
+    }
+
     impl WorldProgram for OversizedFallbackScreen {
         fn view(&mut self, _viewer: &Participant) -> Result<Option<String>> {
-            // A full 120x50 screen whose cropped serialization is far beyond
-            // the presentation limit (6000 populated cells).
-            let cell =
-                serde_json::json!({"symbol": "x", "fg": 1, "bg": 2, "bold": true, "columns": 1});
-            let cells: Vec<_> = std::iter::repeat_n(cell, 120 * 50).collect();
-            Ok(Some(
-                serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "cells": cells})
-                    .to_string(),
-            ))
+            Ok(Some(Self::fallback_document()))
         }
 
         fn layout(
@@ -9148,6 +9540,28 @@ mod tests {
 
     #[tokio::test]
     async fn an_over_limit_cropped_fallback_screen_is_bounded_by_presentation_bytes() {
+        // The fixture must take the cropped-screen branch, not the
+        // raw-text one: it parses as a valid screen, fits the limit as
+        // written, and only its cropped serialization is over the limit.
+        let limit = WorldLimits::default().presentation_bytes;
+        let document = OversizedFallbackScreen::fallback_document();
+        assert!(
+            document.len() <= limit,
+            "the fallback document itself fits the limit ({} bytes)",
+            document.len()
+        );
+        let Ok(Some(crate::world_presentation::WorldSurface::Screen(surface))) =
+            crate::world_presentation::parse_surface(&document)
+        else {
+            panic!("the fallback document must parse as a valid screen");
+        };
+        let cropped = serde_json::to_string(&surface.fit(120, 50)).unwrap();
+        assert!(
+            cropped.len() > limit,
+            "the cropped serialization is over the limit ({} bytes)",
+            cropped.len()
+        );
+
         let mut core = WorldCore::new("oversized-fallback-screen", WorldLimits::default()).unwrap();
         let (_, token) = join(&mut core, "ann");
         let mut actor = WorldActor::for_test(core, Box::new(OversizedFallbackScreen), None);
@@ -10953,6 +11367,93 @@ mod tests {
         assert_eq!(replayed_inputs, 1, "{:?}", restored.replay);
     }
 
+    /// A program whose whole state is one text blob, for carried states
+    /// larger than a replication payload.
+    struct BlobState(String);
+
+    impl WorldProgram for BlobState {
+        fn records(&mut self) -> Result<Option<String>> {
+            Ok(Some(format!("{{\"bytes\":{}}}", self.0.len())))
+        }
+
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some(self.0.clone()))
+        }
+
+        fn restore_state(&mut self, snapshot: &str) -> Result<()> {
+            snapshot.clone_into(&mut self.0);
+            Ok(())
+        }
+    }
+
+    /// A transaction journal that can also be compacted, like `FileJournal`.
+    #[derive(Clone)]
+    struct CompactingJournal(TransactionJournal);
+
+    impl WorldJournal for CompactingJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.0.append(entry)
+        }
+
+        fn append_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
+            self.0.append_transaction(entries)
+        }
+
+        fn compact(&mut self, entries: &[JournalEntry]) -> Result<()> {
+            *self.0.0.0.lock().unwrap() = entries.to_vec();
+            Ok(())
+        }
+    }
+
+    /// #8546: a carried state too large for one replication payload is
+    /// folded into a checkpoint at once, so no journal line a replica must
+    /// receive exceeds the payload bound, and the state survives restore.
+    #[tokio::test]
+    async fn an_oversized_carried_state_is_checkpointed_at_once() {
+        let bound = super::replication::MAX_REPLICATION_PAYLOAD_BYTES;
+        let journal = CompactingJournal(TransactionJournal::for_world("w"));
+        let handle = WorldHandle::spawn_durable(
+            WorldCore::new("w", WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+        let state = "x".repeat(bound + 4096);
+        handle
+            .install_program("blob-v1".to_owned(), 1, Box::new(BlobState(state.clone())))
+            .await
+            .unwrap();
+        handle
+            .upgrade_program(
+                "blob-v2".to_owned(),
+                2,
+                None,
+                None,
+                None,
+                Box::new(BlobState(String::new())),
+            )
+            .await
+            .expect("the upgrade commits");
+
+        let entries = journal.0.entries();
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| matches!(entry, JournalEntry::ProgramStateCarried { .. })),
+            "the oversized carried entry was folded into a checkpoint"
+        );
+        for entry in &entries {
+            let line = serde_json::to_vec(entry).unwrap().len() + 1;
+            assert!(
+                line <= bound,
+                "a {line}-byte journal line exceeds the bound"
+            );
+        }
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        let program = restored.program.expect("the upgraded program is restored");
+        assert_eq!(program.module_hash, "blob-v2");
+        assert_eq!(program.snapshot.as_deref(), Some(state.as_str()));
+    }
+
     #[tokio::test]
     async fn upgrade_is_refused_when_the_replacement_cannot_take_the_state() {
         let (handle, token, journal) = upgrade_world().await;
@@ -11422,6 +11923,47 @@ mod isolation_tests {
             stranger: account(&mut core, "Stranger"),
             core,
         }
+    }
+
+    #[test]
+    fn authority_governance_scopes_follow_the_design_record() {
+        use id_caps::governance::GovernanceScopes;
+        let staff = staffed();
+        let directory = staff.core.directory();
+
+        let operator = Authority::Admin.governance_scopes(directory);
+        assert_eq!(operator, Authority::OPERATOR_GOVERNANCE);
+        assert!(operator.contains(GovernanceScopes::MODERATION));
+        assert!(operator.contains(GovernanceScopes::ADMIT.union(GovernanceScopes::EXPEL)));
+        assert!(
+            !operator.is_successor(),
+            "succession is granted explicitly, never carried by the operator token"
+        );
+
+        for who in [&staff.moderator, &staff.admin] {
+            let held = Authority::Signed(who.clone()).governance_scopes(directory);
+            assert_eq!(held, GovernanceScopes::MODERATION, "{who}");
+            assert!(held.contains(GovernanceScopes::CLOSE_REPORT));
+            assert!(!held.contains(GovernanceScopes::EXPEL));
+            assert!(!held.is_successor());
+        }
+        for who in [
+            &staff.member,
+            &staff.writer,
+            &staff.manager,
+            &staff.stranger,
+        ] {
+            assert_eq!(
+                Authority::Signed(who.clone()).governance_scopes(directory),
+                GovernanceScopes::EMPTY,
+                "{who}"
+            );
+        }
+        assert_eq!(
+            Authority::Signed("00".repeat(32)).governance_scopes(directory),
+            GovernanceScopes::EMPTY,
+            "an unknown key holds nothing"
+        );
     }
 
     #[tokio::test]
@@ -13779,10 +14321,7 @@ mod schedule_tests {
         // so the URL may be fetched (and captured) afresh.
         let clock: Arc<ManualClock> = Arc::new(ManualClock::new(EPOCH_MS));
         let mut limits = WorldLimits::default();
-        limits.http_fetch_hosts = ["example.com"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        limits.http_fetch_hosts = ["example.com"].into_iter().map(str::to_owned).collect();
         let mut core = WorldCore::new_with_clock("w", limits, clock.clone()).unwrap();
         let with_lifetime = |entry: &str, lifetime: u64| crate::world_caps::HttpFetchSource {
             entry: entry.to_owned(),
@@ -13827,11 +14366,7 @@ mod schedule_tests {
         core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 30_000)]))
             .unwrap();
         assert!(core.check_http_fetch("https://example.com/a").is_ok());
-        core.record_http_fetch_capture(
-            "https://example.com/a",
-            clock.now_ms(),
-            Some(30_000),
-        );
+        core.record_http_fetch_capture("https://example.com/a", clock.now_ms(), Some(30_000));
         clock.advance(30_001);
         let error = core.check_http_fetch("https://example.com/a").unwrap_err();
         assert!(
@@ -14144,7 +14679,10 @@ mod schedule_tests {
         assert_eq!(restored.core.kv["a"], "1");
         assert!(restored.core.blobs.is_empty());
         assert_eq!(restored.core.http_fetch_captures.len(), 1);
-        assert_eq!(restored.core.http_fetch_captures[0].url, server.url("/hello"));
+        assert_eq!(
+            restored.core.http_fetch_captures[0].url,
+            server.url("/hello")
+        );
     }
 
     /// An actor for `notify` tests, on `http_fetch_actor`'s
@@ -14454,9 +14992,11 @@ mod schedule_tests {
         // the declared `http.fetch` source set) is the newest version
         // this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        // Version 22 (#8546, carried program state) is newer still,
-        // and version 23 (#18993, `http.fetch` captures) is newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
     }
 
     #[tokio::test]
@@ -17281,9 +17821,11 @@ mod template_roles_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 21 (#18887, the declared `http.fetch` source set) is
         // the newest; versions 19 and 20 (#13938) precede it.
-        // Version 22 (#8546, carried program state) is newer still,
-        // and version 23 (#18993, `http.fetch` captures) is newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
     }
 
     #[test]
@@ -17431,9 +17973,11 @@ mod http_fetch_sources_journal_tests {
                 JOURNAL_VERSION_HTTP_FETCH_SOURCES
             );
         }
-        // Version 22 (#8546, carried program state) followed, and
-        // version 23 (#18993, `http.fetch` captures) is the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
     }
 
     #[test]
@@ -17586,7 +18130,7 @@ mod http_fetch_sources_journal_tests {
     }
 
     #[test]
-    fn capture_entry_requires_version_23_and_it_is_the_newest() {
+    fn capture_entry_requires_version_23() {
         assert_eq!(JOURNAL_VERSION_HTTP_FETCH_CAPTURE, 23);
         let entry = JournalEntry::HttpFetchCapture {
             url: "https://example.com/a".to_owned(),
@@ -17597,7 +18141,8 @@ mod http_fetch_sources_journal_tests {
             journal_version_required_by(&entry),
             JOURNAL_VERSION_HTTP_FETCH_CAPTURE
         );
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // The newest-version pin now lives with the version-25
+        // safety-records tests (versions 24 and 25 superseded 23).
         // Wire shape round-trips.
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "http_fetch_capture");
@@ -17787,5 +18332,104 @@ mod http_fetch_sources_journal_tests {
         assert_eq!(journal.source_entries(), 2);
         let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
         assert_eq!(restored.core.http_fetch_sources, None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod safety_records_journal_tests {
+    //! Reports and blocks are world-journal records (#18853): the two
+    //! audit entry kinds, their version requirement, replay-inert
+    //! restore, and back-compat replay of older journals. The oracle
+    //! is the journal contract itself: an entry journals the fact
+    //! (signed identity / digested value), never the content.
+    use super::*;
+
+    fn header(version: u32) -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version,
+        }
+    }
+
+    fn report_entry() -> JournalEntry {
+        JournalEntry::safety_report_filed(
+            "report-id-1",
+            "reporter-key",
+            "hosted world \"w\"",
+            b"signed report document",
+            42,
+        )
+    }
+
+    #[test]
+    fn safety_record_entries_require_version_25_and_it_is_the_newest() {
+        assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        let report = report_entry();
+        assert_eq!(
+            journal_version_required_by(&report),
+            JOURNAL_VERSION_SAFETY_RECORDS
+        );
+        let block = JournalEntry::block_recorded("peer_key", &[7u8; 32], true, 43);
+        assert_eq!(
+            journal_version_required_by(&block),
+            JOURNAL_VERSION_SAFETY_RECORDS
+        );
+        // Wire shapes round-trip, and the constructors journal digests,
+        // never the signed document or the blocked value itself.
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["entry"], "safety_report_filed");
+        assert_eq!(json["report_id"], "report-id-1");
+        assert_eq!(json["reporter"], "reporter-key");
+        let digest = json["report_digest"].as_str().unwrap().to_owned();
+        assert_eq!(digest.len(), 64);
+        assert!(!digest.contains("signed"));
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, report);
+        let json = serde_json::to_value(&block).unwrap();
+        assert_eq!(json["entry"], "block_recorded");
+        assert_eq!(json["kind"], "peer_key");
+        assert_eq!(json["blocked"], true);
+        assert_eq!(json["value_digest"].as_str().unwrap().len(), 64);
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, block);
+    }
+
+    #[test]
+    fn restore_accepts_safety_records_and_changes_no_state() {
+        // Replay-inert: a journal carrying both audit kinds under the
+        // version-25 header restores to the same core state as the
+        // header alone — no captures, no sources, no participants.
+        let entries = vec![
+            header(JOURNAL_VERSION_SAFETY_RECORDS),
+            report_entry(),
+            JournalEntry::block_recorded("topic_tag", b"spam", true, 43),
+            JournalEntry::block_recorded("topic_tag", b"spam", false, 44),
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert!(restored.core.http_fetch_captures.is_empty());
+        assert_eq!(restored.core.http_fetch_sources, None);
+        assert_eq!(restored.core.sequence, 0);
+    }
+
+    #[test]
+    fn restore_refuses_safety_records_under_an_older_header() {
+        let entries = [header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE), report_entry()];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+            JournalEntry::block_recorded("ip", &[127, 0, 0, 1], true, 43),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+    }
+
+    #[test]
+    fn an_older_journal_without_safety_records_restores() {
+        // Back-compat replay: a version-23 journal written before the
+        // entry kinds existed restores unchanged.
+        let entries = [header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE)];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.sequence, 0);
     }
 }

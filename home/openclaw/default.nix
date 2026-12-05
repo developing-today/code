@@ -34,14 +34,6 @@ let
   opencodeServerPort = 13420;
   # Fixed loopback port of the dedicated embedding server below (#1300).
   embeddingPort = 18791;
-  localProvider = port: models: {
-    baseUrl = "http://127.0.0.1:${toString port}/v1";
-    # The laptop proxies are loopback-only and do not check an API key;
-    # this is a placeholder label, not a credential.
-    apiKey = "local-proxy";
-    api = "openai-completions";
-    inherit models;
-  };
   model = id: name: { inherit id name; };
 
   # Telegram load fix (code#1029): nix-openclaw's stage-runtime creates
@@ -377,7 +369,7 @@ in
             pluginTree = builtins.fetchTree {
               type = "path";
               path = ./plugins/summarize;
-              narHash = "sha256-y4xkNIopeCdJ/C/PiIZeKlfALrmxUrBYg5CXUSqsMXU=";
+              narHash = "sha256-0zRNFJeMpg/CfDEshM+mRsCcidrOgue74NL4CI1RaR4=";
             };
           in
           builtins.unsafeDiscardStringContext "path:${pluginTree.outPath}?narHash=${pluginTree.narHash}";
@@ -760,8 +752,7 @@ in
               embedding = {
                 # Direct OpenAI-compatible path against the fixed local
                 # llama-server above. The apiKey is a placeholder label,
-                # not a credential: the loopback server checks no key
-                # (same posture as localProvider).
+                # not a credential: the loopback server checks no key.
                 apiKey = "local-embedding";
                 baseUrl = "http://127.0.0.1:${toString embeddingPort}/v1";
                 model = "Qwen3-Embedding-0.6B-Q8_0";

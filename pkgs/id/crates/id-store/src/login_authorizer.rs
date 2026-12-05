@@ -28,6 +28,8 @@
 //!
 //! A transport decodes its wire format into a [`LoginRequest`], calls
 //! [`LoginAuthorizer::dispatch`], and encodes the [`LoginResponse`].
+//! [`crate::login_wire`] is that wire format (canonical CBOR), so
+//! every transport and client speaks the same bytes.
 //! Authentication stays where the core puts it: an enrolment request
 //! carries the [`AuthenticatedAccount`] the caller's login flow (OIDC
 //! ID Token validation or the OPAQUE exchange) produced — evidence of

@@ -482,9 +482,7 @@ pub fn serve_path(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use id_core::graph::query::{
-        StoredAssertion, TermPattern, TriplePattern, Variable,
-    };
+    use id_core::graph::query::{StoredAssertion, TermPattern, TriplePattern, Variable};
     use id_core::graph::term::{Term, Triple};
     use id_core::id_shape::{ContentId, HashProfile};
     use id_core::signed_envelope::EnvelopeId;
@@ -595,9 +593,7 @@ mod tests {
         assert_eq!(narrowed.frontier_pin, cap.frontier_pin);
 
         // The narrowed copy dies at 600 where the original still serves.
-        assert!(
-            serve(&narrowed, &query, &snapshot, &Profile::INITIAL, 600).is_err()
-        );
+        assert!(serve(&narrowed, &query, &snapshot, &Profile::INITIAL, 600).is_err());
         assert!(serve(&cap, &query, &snapshot, &Profile::INITIAL, 600).is_ok());
 
         // A later expiry is not an attenuation.
@@ -626,11 +622,7 @@ mod tests {
         }
     }
 
-    fn path_cap_for(
-        snapshot: &Snapshot,
-        queries: &[Query],
-        expires_at: u64,
-    ) -> QueryPathCap {
+    fn path_cap_for(snapshot: &Snapshot, queries: &[Query], expires_at: u64) -> QueryPathCap {
         QueryPathCap::issue(graph(7), queries, snapshot.frontier(), expires_at).unwrap()
     }
 
@@ -724,21 +716,25 @@ mod tests {
         wrong_frontier.frontier_pin = Frontier([9; 32]);
         // Expired beats frontier.
         assert_eq!(
-            serve_path(&wrong_frontier, &one, &snapshot, &Profile::INITIAL, 1_000)
-                .unwrap_err(),
+            serve_path(&wrong_frontier, &one, &snapshot, &Profile::INITIAL, 1_000).unwrap_err(),
             ServeError::Expired
         );
         // Membership beats frontier.
         let outsider = query_named(7, "t");
         assert_eq!(
-            serve_path(&wrong_frontier, &outsider, &snapshot, &Profile::INITIAL, 500)
-                .unwrap_err(),
+            serve_path(
+                &wrong_frontier,
+                &outsider,
+                &snapshot,
+                &Profile::INITIAL,
+                500
+            )
+            .unwrap_err(),
             ServeError::DigestNotInSet
         );
         // Frontier is checked last of the three.
         assert_eq!(
-            serve_path(&wrong_frontier, &one, &snapshot, &Profile::INITIAL, 500)
-                .unwrap_err(),
+            serve_path(&wrong_frontier, &one, &snapshot, &Profile::INITIAL, 500).unwrap_err(),
             ServeError::FrontierMismatch
         );
         // And an expired cap refuses even a query the engine itself
@@ -748,8 +744,14 @@ mod tests {
         let engine_refused = query_for(8);
         let expired = path_cap_for(&snapshot, &[engine_refused.clone()], 1_000);
         assert_eq!(
-            serve_path(&expired, &engine_refused, &snapshot, &Profile::INITIAL, 1_000)
-                .unwrap_err(),
+            serve_path(
+                &expired,
+                &engine_refused,
+                &snapshot,
+                &Profile::INITIAL,
+                1_000
+            )
+            .unwrap_err(),
             ServeError::Expired
         );
     }
