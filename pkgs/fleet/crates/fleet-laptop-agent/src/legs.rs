@@ -1,5 +1,5 @@
 //! The transport legs, in ladder order: the warm broker socket, an
-//! optional direct Tailscale connection when running on the laptop,
+//! optional direct Tailscale connection when the target is local,
 //! Cloudflare tunnel, proxied Tailscale CONNECT, and SSH.
 //!
 //! Each leg maps its failures onto the ladder's three classes: absent
@@ -8,6 +8,7 @@
 //! decides whether a request may fall through.
 
 use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -280,10 +281,29 @@ impl Leg for LocalTailscaleLeg {
     }
 }
 
-fn is_laptop_location(env_location: Option<&str>, config_location: Option<&str>) -> bool {
+fn is_laptop_location(env_location: Option<&str>, config_location: Option<&str>) -> Option<bool> {
     env_location
         .or(config_location)
-        .is_some_and(|location| location.trim() == "laptop")
+        .map(|location| location.trim() == "laptop")
+}
+
+fn direct_target_is_local(host: &str, port: u16) -> bool {
+    let Ok(target_ip) = host.parse::<IpAddr>() else {
+        return false;
+    };
+    let bind = match target_ip {
+        IpAddr::V4(_) => "0.0.0.0:0",
+        IpAddr::V6(_) => "[::]:0",
+    };
+    let Ok(socket) = UdpSocket::bind(bind) else {
+        return false;
+    };
+    if socket.connect(SocketAddr::new(target_ip, port)).is_err() {
+        return false;
+    }
+    socket
+        .local_addr()
+        .is_ok_and(|local| local.ip() == target_ip)
 }
 
 fn local_tailscale_enabled(config: &fleet_config::Config) -> bool {
@@ -291,6 +311,7 @@ fn local_tailscale_enabled(config: &fleet_config::Config) -> bool {
         std::env::var("FLEET_LOCATION").ok().as_deref(),
         config.host.location.as_deref(),
     )
+    .unwrap_or_else(|| direct_target_is_local(TARGET_HOST, TARGET_PORT))
 }
 
 /// SSH: the daemon's request surface re-implemented over
@@ -790,8 +811,8 @@ pub fn b64_decode(text: &str) -> Vec<u8> {
     out
 }
 
-/// The ladder for this process: broker, local direct Tailscale on the
-/// laptop, Cloudflare, proxied Tailscale, and SSH.
+/// The ladder for this process: broker, direct Tailscale if the target
+/// address is local, Cloudflare, proxied Tailscale, and SSH.
 pub fn ladder(config: &fleet_config::Config) -> Result<Ladder, String> {
     let token = read_token(&token_file())?;
     let mut legs: Vec<Box<dyn Leg>> = vec![Box::new(BrokerLeg {
@@ -843,13 +864,22 @@ mod tests {
     use std::thread;
 
     #[test]
-    fn direct_tailscale_is_selected_only_for_the_laptop_location() {
+    fn direct_tailscale_is_selected_for_laptop_location_or_local_target() {
         // Oracle: fleet-agent's laptop seat selection uses FLEET_LOCATION
-        // before the configured host location; other seats keep the proxy leg.
-        assert!(is_laptop_location(Some("laptop"), Some("sandbox")));
-        assert!(is_laptop_location(None, Some("laptop")));
-        assert!(!is_laptop_location(Some("sandbox"), Some("laptop")));
-        assert!(!is_laptop_location(None, None));
+        // before the configured host location; without a location manifest,
+        // route selection checks whether the target IP is assigned locally.
+        assert_eq!(
+            is_laptop_location(Some("laptop"), Some("sandbox")),
+            Some(true)
+        );
+        assert_eq!(is_laptop_location(None, Some("laptop")), Some(true));
+        assert_eq!(
+            is_laptop_location(Some("sandbox"), Some("laptop")),
+            Some(false)
+        );
+        assert_eq!(is_laptop_location(None, None), None);
+        assert!(direct_target_is_local("127.0.0.1", 4799));
+        assert!(!direct_target_is_local("192.0.2.1", 4799));
     }
 
     #[test]
