@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(items[0].text, "zipped");
         let meta: Value = serde_json::from_str(items[0].meta.as_deref().unwrap()).unwrap();
         assert_eq!(
-            meta["session_source"],
+            meta["extras"]["session_source"],
             format!("{}!conversations.json", zip_path.display())
         );
     }
