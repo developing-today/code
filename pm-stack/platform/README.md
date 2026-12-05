@@ -2,10 +2,10 @@
 
 This repository holds twenty-four Cloudflare Workers (registry
 re-derived 2026-12-02 at `09ddc2b`, following #17422 + #17455 + #17664).
-The registry records twenty in service and four not deployed. Eighteen
-in-service entries use Actions release workflows; two — pm-notify and
-atlas-search — still have by-hand release paths. The by-hand paths do
-not automatically refresh `lastDeployedCommit` in the registry.
+The registry records twenty in service and four not deployed. Nineteen
+in-service entries use Actions release workflows; atlas-search
+is the only one that still has a by-hand release path. That path does not
+automatically refresh `lastDeployedCommit` in the registry.
 
 [`workers.json`](workers.json) lists all twenty-four: where each lives,
 what it does, whether it is in service, how it gets there, and what
