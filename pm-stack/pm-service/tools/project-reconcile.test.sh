@@ -147,22 +147,27 @@ fi
 STUB
 chmod +x "$BIN/ghlike" "$BIN/gh" "$BIN/fleet" "$BIN/node"
 
-# Fixture copy of the script under test + no-op sourced siblings (the
-# real project4-*.sh files live beside the laptop copy and are not yet
-# imported; the guard does not interact with them).
+# Oracle: the canonical checkout must ship the entire runtime helper bundle;
+# synthesized no-ops hid missing imports and bypassed calendar validation.
 cp "$RECONCILE" "$APP/project-reconcile.sh"
-cat >"$APP/project4-date-proposals.sh" <<'STUB'
-project4_valid_proposal_date() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; }
-project4_horizon_proposals_json() { echo '{}'; }
-project4_horizon_proposal_report() { :; }
-project4_date_proposal_report() { : > "$4"; }
-project4_apply_date_proposals() { return 0; }
-project4_filter_unset_date_plan() { : > "$3"; echo "0 date proposal(s) preflight-safe"; }
-STUB
-cat >"$APP/project4-area-proposals.sh" <<'STUB'
-project4_area_proposals_json() { echo '{}'; }
-project4_area_proposal_report() { :; }
-STUB
+for helper in project4-date-proposals.sh project4-area-proposals.sh; do
+  if ! cp "$SCRIPT_DIR/$helper" "$APP/$helper"; then
+    echo "FAIL - canonical runtime helper missing: $helper" >&2
+    exit 1
+  fi
+done
+: >"$TMP/invalid-date.calls"
+FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/invalid-date.calls" \
+  PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-02-30" \
+  "$BASH_BIN" "$APP/project-reconcile.sh" --dry-run \
+  >"$TMP/invalid-date.out" 2>"$TMP/invalid-date.err"
+invalid_rc=$?
+if [[ $invalid_rc == 2 && ! -s "$TMP/invalid-date.calls" ]] &&
+  grep -q 'must be a real YYYY-MM-DD' "$TMP/invalid-date.err"; then
+  pass 'invalid calendar date is refused before Project writes'
+else
+  fail "invalid calendar date (rc=$invalid_rc)"
+fi
 
 run_reconcile() { # $1 = case name; lease env prepared by the caller
   local name="$1" mode="${2:---apply}"
