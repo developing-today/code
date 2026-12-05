@@ -96,6 +96,12 @@ function routePatternMatches(pattern: string, pathname: string): boolean {
   return new RegExp(`^${pieces.join("")}/?$`).test(pathname);
 }
 
+/** The target surface that owns a page path, if one is in the route
+ * manifest. */
+export function targetRouteForPath(pathname: string): TargetRoute | undefined {
+  return TARGET_ROUTE_MANIFEST.find((route) => route.path !== null && routePatternMatches(route.path, pathname));
+}
+
 /** Whether a canonical-host HTML navigation belongs to a known page.
  * Current dashboard aliases remain reachable through the existing
  * manifest while target routes are added in migration waves. */

@@ -10,6 +10,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
 import { route } from "./entry.ts";
+import { targetRouteForPath } from "./route-manifest.ts";
+import { routeState } from "./route-state.ts";
 import { runCheckRound, type WorkerBinding } from "./worker-checks.ts";
 import { QUEUE_BROKER_URL } from "./queue-transport.ts";
 import { unread } from "../../src/timed.ts";
@@ -324,12 +326,63 @@ async function host(request: Request, ms: number, origin?: string): Promise<Resp
   return answer === "unreached" ? null : answer;
 }
 
+async function hosted(
+  request: Request,
+  env: Env,
+  ms: number,
+): Promise<Response | null> {
+  const target = targetRouteForPath(new URL(request.url).pathname);
+  const binding =
+    target?.home === "pm-service" || target?.home === "Sibling Worker or pm-service"
+      ? env.PM_SERVICE
+      : target?.home === "decision-events"
+        ? env.DECISION_EVENTS
+        : undefined;
+  if (!binding) return null;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), ms);
+  try {
+    return await binding.fetch(new Request(request, { signal: abort.signal }));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     ctx.passThroughOnException();
     const stub = env.PM.get(env.PM.idFromName("pm"));
     return route(request, {
       state: (r) => stub.fetch(r),
+      routes: async () => {
+        const response = await stub.fetch(new Request("https://pm.internal/internal/routes"));
+        if (!response.ok) throw new Error("route state is unavailable");
+        const body = (await response.json().catch(() => null)) as { routes?: unknown } | null;
+        return routeState(body?.routes);
+      },
+      hosted: (r, ms) => hosted(r, env, ms),
+      recordReadFailure: async (surface, method, at) => {
+        const response = await stub.fetch(
+          new Request("https://pm.internal/internal/route-read-failure", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ surface, method, at }),
+          }),
+        );
+        if (!response.ok) throw new Error("route fall could not be recorded");
+      },
+      recordHostedSuccess: async (surface) => {
+        const response = await stub.fetch(
+          new Request("https://pm.internal/internal/route-hosted-success", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ surface }),
+          }),
+        );
+        if (!response.ok) throw new Error("route recovery could not be recorded");
+      },
       asset: (path) => env.ASSETS.fetch(new Request(`https://assets.internal${path}`)),
       host: (r, ms) => host(r, ms, env.HOST_ORIGIN),
       act: (r, ms) => ask(r, ms, env.HOST_ORIGIN),
