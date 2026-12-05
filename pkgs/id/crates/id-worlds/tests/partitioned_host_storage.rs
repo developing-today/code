@@ -155,6 +155,49 @@ async fn test_catalog_journal_binding_matrix_on_open_start_and_restart() {
     }
 }
 
+/// Oracle: only a valid catalog can supply a partition; its absence grants no
+/// authority, and corrupt catalog bytes cannot silently select legacy replay.
+#[tokio::test]
+async fn test_missing_or_corrupt_catalog_never_supplies_partition_authority() {
+    use id_worlds::host::open_in_root;
+
+    for partitioned in [false, true] {
+        for corrupt_catalog in [false, true] {
+            let root = tempdir().unwrap();
+            let dir = root.path().join("arena");
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("journal.jsonl"), "").unwrap();
+            if partitioned {
+                fs::write(
+                    dir.join("journal.jsonl.partition.json"),
+                    br#"{"version":1,"world_id":"arena","jurisdiction":"eu"}"#,
+                )
+                .unwrap();
+            }
+            if corrupt_catalog {
+                fs::write(HostFile::path_for(root.path()), "{").unwrap();
+            }
+            let opened = open_in_root(root.path(), "arena").await;
+            let allowed = !partitioned && !corrupt_catalog;
+            assert_eq!(opened.is_ok(), allowed);
+            if let Ok((service, _)) = opened {
+                service.world().shutdown().await.unwrap();
+            }
+            if !allowed {
+                assert_eq!(fs::read(dir.join("journal.jsonl")).unwrap(), b"");
+                for ancillary in ["directory.jsonl", "petnames.jsonl", "outbox.jsonl"] {
+                    assert!(!dir.join(ancillary).exists());
+                }
+            }
+            if corrupt_catalog {
+                assert_eq!(fs::read(HostFile::path_for(root.path())).unwrap(), b"{");
+            } else {
+                assert!(!HostFile::path_for(root.path()).exists());
+            }
+        }
+    }
+}
+
 proptest! {
     /// Oracle: immutable-binding state model: None -> A; A -> A is identity;
     /// A -> B is refusal with the entire host record unchanged when A != B.
