@@ -139,6 +139,39 @@ pub struct RemoteView {
     pub surface: Option<Value>,
 }
 
+/// A host refusal of one input, not a failure of the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteInputRefusal {
+    /// The refused event, as named by the shared shell contract.
+    pub event: String,
+    /// The host's named refusal reason.
+    pub reason: String,
+}
+
+impl std::fmt::Display for RemoteInputRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} refused: {}", self.event, self.reason)
+    }
+}
+
+/// A contract-validated update the Android shell can display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteSessionUpdate {
+    /// A new host view.
+    View(RemoteView),
+    /// One input was refused; the session remains usable.
+    InputRefused(RemoteInputRefusal),
+}
+
+/// Parse a server frame into a displayable session update.
+///
+/// # Errors
+///
+/// Returns the same contract and session errors as [`parse_view_frame`].
+pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>> {
+    Ok(parse_view_frame(frame)?.map(RemoteSessionUpdate::View))
+}
+
 /// The value a recorded join frame carries in place of the real join
 /// capability (#18570): a capability is a secret, so a recording made
 /// for the shell conformance suite redacts it. The frame's shape —
@@ -472,6 +505,33 @@ mod tests {
         ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
         parse_view_frame, tap_pointer_frames,
     };
+
+    #[test]
+    fn host_input_refusal_is_a_nonfatal_update_before_the_next_view() {
+        // Oracle: shell-contract.v1.json input_refused + Android design
+        // §4/§10.5: a refusal names the event/reason, never disappears.
+        let refused = json!({
+            "type": "input_refused", "event": "secondary_press",
+            "environment": "android", "reason": "no_secondary_button",
+        });
+        let view = json!({
+            "type": "view", "sequence": 7, "view_revision": 1,
+            "data": "still connected",
+        });
+        let updates = [&refused, &view].map(|frame| {
+            super::parse_session_update(frame).expect("contract-valid update")
+        });
+        assert_eq!(updates[0], Some(super::RemoteSessionUpdate::InputRefused(
+            super::RemoteInputRefusal {
+                event: "secondary_press".to_owned(),
+                reason: "no_secondary_button".to_owned(),
+            }
+        )));
+        assert!(matches!(&updates[1], Some(super::RemoteSessionUpdate::View(view))
+            if view.data == "still connected"));
+        // View-only callers retain their old behavior.
+        assert_eq!(parse_view_frame(&refused).unwrap(), None);
+    }
 
     #[test]
     fn active_module_names_the_release_only_for_a_signed_bundle() {
