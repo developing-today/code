@@ -56,7 +56,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<FixtureArgs, Stri
                         "allowed host must be an exact ASCII hostname or IPv4 address".into(),
                     );
                 }
-                allowed_host = Some(host);
+                // Match the middleware's lowercase normalization of incoming Host headers.
+                allowed_host = Some(host.to_ascii_lowercase());
             }
             _ => return Err(format!("unknown, duplicate, or trailing argument: {arg}")),
         }
@@ -129,6 +130,16 @@ mod tests {
         .unwrap();
         assert_eq!(reversed.bind, Ipv4Addr::new(192, 168, 1, 2));
         assert_eq!(reversed.allowed_host, "firefox_server");
+        // Oracle: security.rs lowercases the incoming Host before exact allowlist lookup.
+        let mixed_case = config(&[
+            "4187",
+            "--bind",
+            "0.0.0.0",
+            "--allowed-host",
+            "Chromium_Server",
+        ])
+        .unwrap();
+        assert_eq!(mixed_case.allowed_host, "chromium_server");
     }
 
     #[test]
