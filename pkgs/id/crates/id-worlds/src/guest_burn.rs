@@ -271,26 +271,34 @@ impl BudgetState {
         // powf) for both sides of every pairwise comparison, extending the
         // critical section as the queue grew.
         type Order = (bool, Duration, u8, f64, f64, u64);
-        let mut account_scores = BTreeMap::<&str, f64>::new();
-        let mut key_scores = BTreeMap::<&str, f64>::new();
+        let mut account_scores = BTreeMap::<String, f64>::new();
+        let mut key_scores = BTreeMap::<String, f64>::new();
         let mut order = |waiter: &Waiter| {
             let age = now.saturating_duration_since(waiter.enqueued_at);
             let call_class = self
                 .keys
                 .get(&waiter.key)
                 .map_or(CallClass::Unknown, |charge| charge.call_class);
-            let account_attained = *account_scores
-                .entry(waiter.account.as_str())
-                .or_insert_with(|| {
-                    self.accounts
-                        .get(&waiter.account)
-                        .map_or(0.0, |charge| charge.attained_at(now))
-                });
-            let key_attained = *key_scores.entry(waiter.key.as_str()).or_insert_with(|| {
-                self.keys
+            let account_attained = if let Some(score) = account_scores.get(&waiter.account) {
+                *score
+            } else {
+                let score = self
+                    .accounts
+                    .get(&waiter.account)
+                    .map_or(0.0, |charge| charge.attained_at(now));
+                account_scores.insert(waiter.account.clone(), score);
+                score
+            };
+            let key_attained = if let Some(score) = key_scores.get(&waiter.key) {
+                *score
+            } else {
+                let score = self
+                    .keys
                     .get(&waiter.key)
-                    .map_or(0.0, |charge| charge.attained_at(now))
-            });
+                    .map_or(0.0, |charge| charge.attained_at(now));
+                key_scores.insert(waiter.key.clone(), score);
+                score
+            };
             (
                 age >= MAX_FAIR_WAIT_AGE,
                 age,
