@@ -36,7 +36,7 @@ let
   readyForAgentSupported = lib.meta.availableOn stdenv.hostPlatform readyForAgent;
   allDefinitions = import ./services.nix {
     inherit (fleetPkgs) fleet;
-    inherit bash coreutils pmAggregatorBackendReady;
+    inherit bash coreutils;
     laptopAgent = callPackage ../laptop-agent/package.nix { };
     mcpx = callPackage ../mcpx/package.nix { };
     routeProxy = callPackage ./route-proxy.nix { };

@@ -69,7 +69,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
             self.deploy_package,
         )
         self.assertIn(
-            "inherit bash coreutils pmAggregatorBackendReady;",
+            "inherit bash coreutils;",
             self.deploy_package,
         )
         self.assertIn(
