@@ -25,18 +25,35 @@ use atlas_core::stage::{list_staged_items_in_db, provision_staging_db, schema_ve
 use rusqlite::Connection;
 use serde_json::Value;
 
-// The fixture set is vendored into the package (fixtures/ beside crates/)
-// from doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/
-// so the test also runs in the Nix build sandbox, whose source tree is
-// this package only. It is a frozen v1 oracle: update both copies together.
+// The design copies live above the package and are absent from the package
+// source closure in the Nix sandbox. The vendored copies are always required;
+// compare byte-for-byte when the full checkout makes the design copy available.
+fn fixture_bytes(name: &str) -> Vec<u8> {
+    let vendored = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name);
+    let bytes = std::fs::read(&vendored)
+        .unwrap_or_else(|e| panic!("conformance fixture unreadable at {}: {e}", vendored.display()));
+    let design = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures")
+        .join(name);
+    match std::fs::read(&design) {
+        Ok(reference) => assert_eq!(
+            bytes,
+            reference,
+            "vendored conformance fixture {} drifted from design copy {}",
+            vendored.display(),
+            design.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("design fixture unreadable at {}: {error}", design.display()),
+    }
+    bytes
+}
+
 fn fixture_set() -> Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/atlas-metadata-v1.json"
-    );
-    let raw = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("conformance fixture set unreadable at {path}: {e}"));
-    serde_json::from_str(&raw).expect("fixture set is valid JSON")
+    let raw = fixture_bytes("atlas-metadata-v1.json");
+    serde_json::from_slice(&raw).expect("fixture set is valid JSON")
 }
 
 fn temp_db(tag: &str) -> PathBuf {
