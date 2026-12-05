@@ -2033,8 +2033,9 @@ mod tests {
             .is_ok();
             let victim_wait = started.elapsed();
             let spinner_still_burning = spinner_tasks.iter().any(|task| !task.is_finished());
-            let yielded = budget.snapshot().keys["spinner-a"].yields
-                + budget.snapshot().keys["spinner-b"].yields;
+            let turn_state = budget.snapshot();
+            let yielded = turn_state.keys["spinner-a"].yields
+                + turn_state.keys["spinner-b"].yields;
 
             for task in spinner_tasks {
                 task.await.unwrap();
@@ -2045,7 +2046,10 @@ mod tests {
 
             assert!(
                 completed_before_timeout,
-                "queued victim waited {victim_wait:?} instead of receiving an epoch turn"
+                "queued victim waited {:?} instead of receiving an epoch turn; spinner_yields={}, snapshot={:?}",
+                victim_wait,
+                yielded,
+                turn_state
             );
             assert!(
                 spinner_still_burning,
