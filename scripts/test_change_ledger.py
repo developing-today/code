@@ -317,6 +317,47 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["defects"], [])
         self.assertEqual(report["exit_code"], 0)
 
+    def test_markdown_match_report_includes_ledger_line_and_before_snapshot(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        config_change = change(pr=13838)
+        write(self.changes, json.dumps(changes_doc([config_change])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Pools before (fresh quota read 01:00Z): workhorse weekly 62%",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(
+            report["matches"],
+            [
+                {
+                    "change": config_change,
+                    "ledger_events": [
+                        {
+                            "line": 3,
+                            "change": "PR #13838",
+                            "before_snapshot": {
+                                "markdown": "workhorse weekly 62%"
+                            },
+                        }
+                    ],
+                }
+            ],
+        )
+
     def check_markdown_references(self, reference_text, changes):
         self.ledger = os.path.join(self.tmp.name, "ledger.md")
         write(self.changes, json.dumps(changes_doc(changes)))
