@@ -24,6 +24,15 @@
 let
   homeDir = "/home/user";
   acpxPlugin = inputs.nix-openclaw.packages.${system}.openclaw-runtime-plugin-acpx;
+  mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ../common/mcpx-atlas-surfaces.json);
+  atlasSurfaceIsolationEnabled = mcpxAtlasSurfaceBindings.enabled;
+  mcpx = pkgs.callPackage ../../pkgs/mcpx/package.nix { doCheck = false; };
+  mcpxAtlasOpenClawConfig = pkgs.writeText "mcpx-atlas-openclaw-config.json" (
+    builtins.toJSON (import ../common/mcpx-atlas-surface-settings.nix {
+      baseSettings = import ../common/mcpx-settings.nix;
+      binding = mcpxAtlasSurfaceBindings.openclaw;
+    })
+  );
   # Local service ports, repeated here because OpenClaw's config is
   # rendered as data, not shell env. (The provider-proxy ports that
   # once had to stay in sync with home/common/default.nix are all
@@ -160,10 +169,8 @@ in
         "openclaw-embedding.service"
         "mcpx.service"
         "opencode.service"
-      ];
-      Wants = [
-        "mcpx.service"
-      ];
+      ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
+      Wants = [ "mcpx.service" ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
       # #18289: the embedding server is a hard dependency, not a
       # want: memory-lancedb points at its fixed loopback endpoint,
       # so a gateway running without it has silently lost vector
@@ -284,6 +291,11 @@ in
       );
     };
   };
+
+  systemd.user.services.openclaw-gateway.Service.Environment =
+    lib.mkIf atlasSurfaceIsolationEnabled [
+      "MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.openclaw.endpoint}"
+    ];
 
   programs.openclaw = {
     enable = true;
@@ -797,6 +809,16 @@ in
             "-y"
             "@wonderwhy-er/desktop-commander"
           ];
+        };
+      } // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+        mcpx-atlas = {
+          command = "${mcpx}/bin/mcpx";
+          args = [ "serve" ];
+          env = {
+            MCPX_CONFIG = "${mcpxAtlasOpenClawConfig}";
+            MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.openclaw.endpoint;
+            MCPX_SURFACE_BINDING = "openclaw";
+          };
         };
       };
 
