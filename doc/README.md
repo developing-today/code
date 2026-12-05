@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T03-49-54Z_verification_override-ledger-frontier-after-19951/` — #19996 slice of #18342: frontier re-verification after slice 3 (PR #19951, merged 2026-12-05T00:37:49Z) — all three standalone units on main (#18883 ledger, #19930 pre-switch gate, #19951 post-switch probe closure); remaining frontier is the rebuild/switch wiring leg sequenced after U2 #18338 (OPEN). Wake WAKE-2107O-18342. Author: Archer lane 2107-O.
+
 - `2026-12-05T03-45-56Z_verification_fork-upkeep-frontier-after-19982-19890/` — #19995 slice of #10395: frontier re-verification after PRs #19982 (OpenChamber lead feature gaps, merged 2026-12-05T02:30:04Z) and #19890 (desktop lifecycle gaps, merged 2026-12-05T02:57:39Z), on top of #18832 (OpenCode v2 comparison) — gap-analysis track landed; remaining frontier is acceptance item 1, upstream merges into both forks with both building green. Wake WAKE-2107O-10395. Author: Archer lane 2107-O.
 
 - `2026-12-05T03-05-32Z_verification_mcpx-maintenance-frontier-after-19934/` — #19988 slice of #12459: frontier re-verification after slice #19934 — strict wake still not fired (#10471 open, upd 2026-12-04T21:46:40Z, no new sub-issue); current-main `basic: test` timing verdict still outstanding on queue task 23683's parked dispatch path. Author: Archer lane 2037-I.
