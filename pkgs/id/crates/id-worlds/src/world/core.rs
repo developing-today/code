@@ -139,6 +139,9 @@ pub struct WorldCore {
     /// policy. Re-emitted by checkpoints so durable template metadata survives
     /// journal compaction.
     pub(crate) template_roles: Vec<crate::world_template::RoleDefinition>,
+    /// Accounts expelled from the world (#18842): no capability acting for
+    /// one may be minted until an admission lifts the expulsion.
+    pub(crate) expelled: BTreeMap<String, Expulsion>,
     /// The world's blob set (#1062): content address (the blob's
     /// iroh-blobs hash as lowercase hex) to content bytes. Bounded
     /// by the `MAX_BLOB_*` caps; every mutation is journaled before
@@ -504,6 +507,7 @@ impl WorldCore {
             schedules: BTreeMap::new(),
             kv: BTreeMap::new(),
             template_roles: Vec::new(),
+            expelled: BTreeMap::new(),
             blobs: BTreeMap::new(),
             http_fetch_sources: None,
             http_fetch_captures: Vec::new(),
@@ -1154,6 +1158,10 @@ impl WorldCore {
                         capture_lifetime_ms,
                     });
                 }
+                JournalEntry::Expelled { subject, by, at_ms } => {
+                    core.restore_expulsion(subject, Expulsion { by, at_ms })?;
+                }
+                JournalEntry::Admitted { subject, .. } => core.restore_admission(&subject)?,
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
                     ensure!(
@@ -2223,6 +2231,7 @@ impl WorldCore {
                 roles: self.template_roles.clone(),
             });
         }
+        entries.extend(self.expulsion_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {
