@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-00-42Z_verification_mcpx-maintenance-frontier-after-19988/` — #20003 slice of #12459: frontier re-verification after slice #19988 — strict wake still not fired (#10471 open, upd 2026-12-04T21:46:40Z, no new sub-issue); current-main `basic: test` timing verdict still outstanding on queue task 23683's parked dispatch path. Author: Archer lane 2107-I.
+
 - `2026-12-05T03-56-43Z_verification_mcpx-epic-frontier-after-19987/` — #20001 slice of #8993: frontier re-verification after slice #19987 — no movement; native sub-issues #8822 (closed) and #12459 (open, its own programme, updated by its #19988 landing), prose member #8809 remains a CORE §5(a) hands stop (Drew's own GitHub/Atlassian/Datadog logins, untouched since 2026-11-29). Author: Archer lane 2107-I.
 
 - `2026-12-05T03-53-08Z_verification_cloudflare-first-frontier-after-19986/` — #20000 slice of #14866: frontier re-verification after slice #19986 — CF-5b #14968 unchanged since 2026-12-05T02:49:36Z; live route verification still blocked on an authenticated PM Access browser context / laptop route (live lane agent-next-24-local, task 27568, recorded not disturbed); CF-6 #14946 premise re-verified gated by 2037-G. Author: Archer lane 2107-I.
