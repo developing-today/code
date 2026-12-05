@@ -184,8 +184,9 @@ test("pmo_mob_04_interaction_geometry_and_keyboard", async ({ page, request }) =
             ? node.labels?.[0] ?? node
             : node;
           const rect = target.getBoundingClientRect();
+          const detail = node instanceof HTMLInputElement ? ` type=${node.type} name=${node.name}` : "";
           return rect.width < 24 || rect.height < 24
-            ? [`${node.tagName.toLowerCase()}.${node.className} ${rect.width}x${rect.height}`]
+            ? [`${node.tagName.toLowerCase()}.${node.className}${detail} ${rect.width}x${rect.height} min=${style.minHeight}`]
             : [];
         }),
       );
