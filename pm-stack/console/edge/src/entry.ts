@@ -9,6 +9,7 @@
 // be done late is handed back to the state to hold.
 import { SECURITY, sameEntity } from "../../src/http.ts";
 import { ACT_MS } from "./timings.ts";
+import { targetPagesDocument } from "./route-manifest.ts";
 
 export { ACT_MS } from "./timings.ts";
 
@@ -119,10 +120,21 @@ export async function route(request: Request, io: Io): Promise<Response> {
     });
   }
 
+  if (routed && url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
+    return new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY,
+      },
+    });
+  }
+
   // Projects is the Program page's pool section now (#1497). Keep its
   // dashboard query contract at the front door so the redirect applies
   // even when the laptop tunnel is unavailable.
-  if (url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
+  if (routed && url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
     const keep = new URLSearchParams();
     const area = url.searchParams.get("area");
     if (area) keep.set("area", area);
