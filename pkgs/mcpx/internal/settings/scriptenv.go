@@ -24,11 +24,9 @@ const (
 	// SetByCLI is `mcpx exec` and `mcpx run` on this machine.
 	SetByCLI Setter = "cli"
 	// SetByExec is the exec service behind /v1/exec and the mcpx_exec tool.
-	// The CLI's local runs go through it too, and it fills in whatever the
-	// CLI did not already set.
+	// The CLI's local runs and event consumer scripts go through it too, and it
+	// fills in whatever the caller did not already set.
 	SetByExec Setter = "exec"
-	// SetByConsumer is the daemon running an event consumer's script.
-	SetByConsumer Setter = "consumer"
 	// SetByRunner is the runner, which starts every script whoever asked.
 	SetByRunner Setter = "runner"
 	// SetByPlugin is the opencode plugin, into the environment of every
@@ -55,8 +53,6 @@ func (s Setter) Describe() string {
 		return "`mcpx exec` / `mcpx run`"
 	case SetByExec:
 		return "the exec service (`/v1/exec`, `mcpx_exec`)"
-	case SetByConsumer:
-		return "an event consumer"
 	case SetByRunner:
 		return "the runner, for every script"
 	case SetByPlugin:
@@ -98,14 +94,14 @@ func ScriptEnv() []EnvVar {
 		// ---- the session ----
 		{
 			Name:  "MCPX_SESSION",
-			SetBy: []Setter{SetByCLI, SetByExec, SetByConsumer},
+			SetBy: []Setter{SetByCLI, SetByExec},
 			Meaning: "the session key this run's tool calls are leased under: " +
 				"--session, else MCPX_SESSION_ID, else one minted for the run",
 			ReadBy: client + ", which sends it with every call",
 		},
 		{
 			Name:  "MCPX_SESSION_ID",
-			SetBy: []Setter{SetByCLI, SetByExec, SetByConsumer, SetByPlugin, SetByPluginLoader},
+			SetBy: []Setter{SetByCLI, SetByExec, SetByPlugin, SetByPluginLoader},
 			When: "the CLI passes through the value it was given, which may be " +
 				"empty; the V2 plugin sets the host-assigned session id",
 			Meaning: "the session the host assigned. Unlike MCPX_SESSION it " +
@@ -115,8 +111,8 @@ func ScriptEnv() []EnvVar {
 		},
 		{
 			Name:    "MCPX_PARENT_SESSION_ID",
-			SetBy:   []Setter{SetByCLI, SetByConsumer},
-			When:    "the CLI passes through what it was given; the daemon passes the caller's parent session into a script run's environment",
+			SetBy:   []Setter{SetByCLI, SetByExec},
+			When:    "the CLI passes through what it was given; the exec service passes the caller's parent session into an event consumer script's environment",
 			Meaning: "the session that spawned this one, so a parent agent and its subagents can share a server",
 			ReadBy:  nested + ", and " + client + " for parent-session scoping",
 		},
@@ -202,7 +198,7 @@ func ScriptEnv() []EnvVar {
 		// ---- reaching the daemon ----
 		{
 			Name:    "MCPX_ENDPOINT",
-			SetBy:   []Setter{SetByCLI, SetByExec, SetByConsumer},
+			SetBy:   []Setter{SetByCLI, SetByExec},
 			Meaning: "the daemon's HTTP endpoint",
 			ReadBy:  client + "; the plugin as a fallback for MCPX_DAEMON_ENDPOINT",
 		},
@@ -216,7 +212,7 @@ func ScriptEnv() []EnvVar {
 		},
 		{
 			Name:  "MCPX_TRANSPORT_BEARER_TOKEN",
-			SetBy: []Setter{SetByCLI, SetByExec, SetByConsumer},
+			SetBy: []Setter{SetByCLI, SetByExec},
 			When:  "only when transport.bearerToken is configured",
 			Meaning: "the daemon's bearer token, handed to the script so the " +
 				"generated client can authenticate to a daemon that requires " +
