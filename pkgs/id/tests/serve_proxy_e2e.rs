@@ -531,6 +531,7 @@ async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail(
 #[tokio::test]
 async fn serve_proxy_e2e_id_serve_acceptor_resumes_authenticated_leg() {
     let owner = SigningKey::from_bytes(&[0x31; 32]);
+    let intruder = SigningKey::from_bytes(&[0x72; 32]);
     let token = SessionToken::from_bytes([0xa5; 32]);
     let protocol = ServeProxyProtocol::new();
     let now = protocol.now();
@@ -564,25 +565,59 @@ async fn serve_proxy_e2e_id_serve_acceptor_resumes_authenticated_leg() {
         .bind()
         .await
         .unwrap();
-    let connection = client
-        .connect(server.addr(), SERVE_PROXY_ALPN)
+    let intruder_client = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&intruder.to_bytes()))
+        .relay_mode(RelayMode::Disabled)
+        .bind()
         .await
         .unwrap();
-    let (send, recv) = connection.open_bi().await.unwrap();
-    let mut leg = ByteStreamLeg::new(tokio::io::join(recv, send));
-    let request = ResumeRequest::sign(token, vec![(3, 1)], &owner)
+
+    // The request signature and authenticated Iroh peer identity must both
+    // match the identity bound to the token. Each refusal leaves the original
+    // replay tail available to the final valid RESUME.
+    let wrong_identity = ResumeRequest::sign(token, vec![(3, 1)], &intruder)
         .unwrap()
         .to_frame()
         .unwrap();
-    leg.send_typed_frame(&request).await.unwrap();
+    let response = serve_proxy_resume_over_iroh(&intruder_client, &server, wrong_identity, 1).await;
+    assert_resume_refused(&response[0]);
 
-    let ack = leg.recv_typed_frame().await.unwrap().unwrap();
+    let mut bad_signature = ResumeRequest::sign(token, vec![(3, 1)], &owner)
+        .unwrap()
+        .encode();
+    *bad_signature.last_mut().unwrap() ^= 1;
+    let bad_signature = Frame::new(FrameType::Resume, 0, 0, bad_signature).unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, bad_signature, 1).await;
+    assert_resume_refused(&response[0]);
+
+    let unknown_token = SessionToken::from_bytes([0x6b; 32]);
+    let unknown_token = ResumeRequest::sign(unknown_token, vec![(3, 1)], &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, unknown_token, 1).await;
+    assert_resume_refused(&response[0]);
+
+    let ahead = ResumeRequest::sign(token, vec![(3, 99)], &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, ahead, 1).await;
+    assert_resume_refused(&response[0]);
+
+    let valid = ResumeRequest::sign(token, vec![(3, 1)], &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, valid, 2).await;
+
+    let ack = &response[0];
     assert_eq!(ack.ty, FrameType::ResumeAck);
     assert_eq!(
         ResumeAck::from_frame(&ack).unwrap().replay_through(),
         &[(3, 2)]
     );
-    let replayed = leg.recv_typed_frame().await.unwrap().unwrap();
+    let replayed = &response[1];
     assert_eq!(
         (
             replayed.ty,
@@ -593,8 +628,32 @@ async fn serve_proxy_e2e_id_serve_acceptor_resumes_authenticated_leg() {
         (FrameType::Data, 3, 2, b"exact replay tail".as_slice())
     );
 
-    drop(leg);
-    drop(connection);
+    intruder_client.close().await;
     client.close().await;
     router.shutdown().await.unwrap();
+}
+
+async fn serve_proxy_resume_over_iroh(
+    client: &Endpoint,
+    server: &Endpoint,
+    request: Frame,
+    response_count: usize,
+) -> Vec<Frame> {
+    let connection = client
+        .connect(server.addr(), SERVE_PROXY_ALPN)
+        .await
+        .unwrap();
+    let (send, recv) = connection.open_bi().await.unwrap();
+    let mut leg = ByteStreamLeg::new(tokio::io::join(recv, send));
+    leg.send_typed_frame(&request).await.unwrap();
+    let mut response = Vec::with_capacity(response_count);
+    for _ in 0..response_count {
+        let frame = tokio::time::timeout(Duration::from_secs(15), leg.recv_typed_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        response.push(frame);
+    }
+    response
 }

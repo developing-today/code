@@ -5297,6 +5297,7 @@ dependencies = [
  "distributed-topic-tracker",
  "ed25519-dalek 3.0.0",
  "futures-lite",
+ "id",
  "id-caps",
  "id-core",
  "id-directory",

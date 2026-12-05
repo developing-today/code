@@ -61,6 +61,7 @@ use anyhow::Result;
 use anyhow::ensure;
 use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
+use id::serve_proxy_broker::{SERVE_PROXY_ALPN, ServeProxyProtocol};
 use iroh::{endpoint::Endpoint, protocol::Router};
 use iroh_base::EndpointId;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
@@ -1670,11 +1671,15 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         );
         lists
     };
+    // Serve-proxy RESUME uses the authenticated Iroh peer identity. The
+    // registry is process-local and intentionally has no disk persistence.
+    let serve_proxy = ServeProxyProtocol::new();
     let router_builder = Router::builder(endpoint.clone())
         .accept(META_ALPN, meta)
         .accept(BLOBS_ALPN, blobs)
         .accept(iroh_gossip::net::GOSSIP_ALPN, gossip.clone())
-        .accept(iroh_docs::net::ALPN, docs.clone());
+        .accept(iroh_docs::net::ALPN, docs.clone())
+        .accept(SERVE_PROXY_ALPN, serve_proxy);
     #[cfg(feature = "web")]
     let router_builder = match &event_events {
         Some(events) => router_builder.accept(

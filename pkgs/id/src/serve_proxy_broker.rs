@@ -19,6 +19,7 @@ use crate::serve_proxy::{
 };
 use crate::serve_proxy_leg::{ServeProxyTransport, flush_live_leg};
 use crate::serve_proxy_route::LiveLeg;
+use crate::serve_proxy_scheduler::StreamPriority;
 use crate::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry};
 
 /// Iroh ALPN registered by `id serve` for authenticated serve-proxy legs.
@@ -89,7 +90,28 @@ impl ProtocolHandler for ServeProxyProtocol {
         };
         let stream = tokio::io::join(recv, send);
         let mut transport = crate::serve_proxy_leg::ByteStreamLeg::new(stream);
+        let first = match transport.recv_typed_frame().await {
+            Ok(first) => first,
+            Err(error) => {
+                tracing::debug!("serve-proxy RESUME frame rejected: {error:#}");
+                return Ok(());
+            }
+        };
         let mut live_leg = LiveLeg::new();
+        if let Some(frame) = &first
+            && let Ok(request) = ResumeRequest::from_frame(frame)
+        {
+            // Stream priorities are not carried by RESUME. Until the broker
+            // session lifecycle stores negotiated priorities, restore them
+            // as interactive so the per-stream replay order is preserved.
+            for (stream_id, _) in request.delivered() {
+                let _ = live_leg.open_stream(*stream_id, StreamPriority::Interactive);
+            }
+        }
+        let mut transport = PrefetchedTransport {
+            inner: transport,
+            first: Some(first),
+        };
         let mut sessions = self.sessions.lock().await;
         if let Err(error) = handle_authenticated_resume(
             &mut transport,
@@ -103,6 +125,27 @@ impl ProtocolHandler for ServeProxyProtocol {
             tracing::debug!("serve-proxy RESUME leg ended: {error:#}");
         }
         Ok(())
+    }
+}
+
+/// Replays the already-read frame to the shared handler after the acceptor
+/// uses its bounded RESUME vector to restore the leg-local stream table.
+struct PrefetchedTransport<T> {
+    inner: T,
+    first: Option<Option<Frame>>,
+}
+
+impl<T: ServeProxyTransport> ServeProxyTransport for PrefetchedTransport<T> {
+    async fn send_typed_frame(&mut self, frame: &Frame) -> Result<()> {
+        self.inner.send_typed_frame(frame).await
+    }
+
+    async fn recv_typed_frame(&mut self) -> Result<Option<Frame>> {
+        if let Some(first) = self.first.take() {
+            Ok(first)
+        } else {
+            self.inner.recv_typed_frame().await
+        }
     }
 }
 
