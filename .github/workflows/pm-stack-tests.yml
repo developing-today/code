@@ -737,6 +737,17 @@ jobs:
           done
           bun test
 
+      # Hermetic Project reconcile fixtures: lease fencing, hosted sync,
+      # partial-add convergence, and epic discovery Kind (#10972).
+      - name: Test Project reconcile shell suite
+        run: |
+          t=pm-stack/pm-service/tools/project-reconcile.test.sh
+          if [ ! -f "$t" ]; then
+            echo "::error::Missing suite file $t — the Project reconcile suite was not run."
+            exit 1
+          fi
+          bash "$t"
+
       # Bun suites for #12825 + #12826 + #12828: pm-stack/pm-service/test/
       # (tenant-store.test.ts, the component A PM tenant store
       # schema + migrations conformance suite; collector.test.ts,
