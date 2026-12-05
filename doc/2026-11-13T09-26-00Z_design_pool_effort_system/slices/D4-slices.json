@@ -1,0 +1,209 @@
+{
+  "schema": "design-implementation-slices/v1",
+  "program_issue": "developing-today/code#9399",
+  "design": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D4-trials-coverage.md",
+  "status": "issue-ready; implementation-active; child work remains under the #9399 epic guard",
+  "version_gates": {
+    "V2": "pre-registered fixed-arm trial records and a human-readable technical report; no config promotion",
+    "V3": "measured low/high recommendations only after at least 14 days of D3 events and D6 outcome labels",
+    "V4": "bandit allocation only inside a reviewed safe set; no autonomous swap/keep decision"
+  },
+  "slices": [
+    {
+      "id": "D4-S1",
+      "title": "Register trials and assign only eligible arms",
+      "tier": "crucial",
+      "goal": "Persist immutable pre-registration revisions, exact D1 arm identities, safe-set decisions, and reproducible root-task assignment before dispatch; descendants inherit one arm.",
+      "source_ids": [
+        "B7.1",
+        "B7.2",
+        "B7.3",
+        "B7.4",
+        "B7.5",
+        "B7.6",
+        "B7.11",
+        "B8.3",
+        "B8.5",
+        "B8.6",
+        "B8.7",
+        "B8.13",
+        "B8.18"
+      ],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-registry.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/src/trial-assignment.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-assignment.test.ts", "state": "new" }
+      ],
+      "oracle": "For fixed seed and strata the assignment model yields balanced, reproducible arms; rejects unsupported or silently remapped D1 identities, policy mismatch, unhealthy/100%-walled endpoints, and over-cap exposure before dispatch; child sessions inherit the root assignment; each assignment is append-only and precedes the attempt.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-assignment.test.ts",
+      "depends_on": [],
+      "dependency_reason": "This establishes the assignment and eligibility boundary consumed by measurement and analysis. It implements only the settled D4/D1 contract; the task's design review must settle the contract before an issue is filed."
+    },
+    {
+      "id": "D4-S2",
+      "title": "Attribute attempts and resource measures to trial arms",
+      "tier": "crucial",
+      "goal": "Join D3 append-only attempts and change markers to trial/revision/arm/stratum, preserving wall, error, retry, variant, token, quota, and cost-basis distinctions.",
+      "source_ids": ["B7.7", "B7.8", "B7.9", "B7.10", "B7.12", "B7.13", "B7.14", "B7.17", "B8.4", "B8.15", "B8.21"],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-attempt-facts.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-attempt-facts.test.ts", "state": "new" }
+      ],
+      "oracle": "Fixture rows retain exact trial arm and model/variant identity; wall skips are not model failures; retries remain linked to the original arm; unknown cost remains unknown; derived-AA and recorded paid cost are never combined as if measured alike; no attempt is dropped from its assigned denominator.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-attempt-facts.test.ts",
+      "depends_on": ["D4-S1"],
+      "dependency_reason": "Arm-level facts require the stable trial/revision/assignment identifiers from S1 and the D3 fact, cost-basis, model-dimension, and change-marker contract."
+    },
+    {
+      "id": "D4-S3",
+      "title": "Evaluate quality, cost, latency, and stopping rules",
+      "tier": "crucial",
+      "goal": "Produce a pre-registered fixed-horizon or approved group-sequential result with sample floors, D6 quality labels, uncertainty, wall exposure, cost-per-success, latency quantiles, and explicit terminal disposition.",
+      "source_ids": [
+        "B7.7",
+        "B7.8",
+        "B7.13",
+        "B7.14",
+        "B7.15",
+        "B7.16",
+        "B7.17",
+        "B7.18",
+        "B8.4",
+        "B8.7",
+        "B8.9",
+        "B8.15",
+        "B8.16",
+        "B8.21"
+      ],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-analysis.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-analysis.test.ts", "state": "new" }
+      ],
+      "oracle": "Known binomial fixtures meet or fail the pre-registered non-inferiority margin with stated confidence bounds; underpowered or missing-D6 cohorts cannot claim quality equivalence; p90/p99.9 below D3 sample floors are unresolved; unknown cost blocks a cost-win claim; safety-boundary fixtures stop treatment and retain control.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-analysis.test.ts",
+      "depends_on": ["D4-S2", "D6 outcome capture and stable labels"],
+      "dependency_reason": "Analysis requires arm-attributed facts from S2 plus D6's outcome meaning/capture. D3 supplies quantile sample floors and cost provenance; R1 supplies the pre-registered power method."
+    },
+    {
+      "id": "D4-S4",
+      "title": "Build provider, effort, model, and variant coverage inventory",
+      "tier": "recommended",
+      "goal": "Enumerate eligible pool/tier/provider/door/model/native-variant cells, keep changing variants separate, and deterministically prioritize safe not-tried or weakly evidenced cells without routing traffic.",
+      "source_ids": [
+        "B7.2",
+        "B7.3",
+        "B7.4",
+        "B7.5",
+        "B7.9",
+        "B7.10",
+        "B7.11",
+        "B7.12",
+        "B7.13",
+        "B7.14",
+        "B8.1",
+        "B8.2",
+        "B8.3",
+        "B8.8",
+        "B8.10",
+        "B8.11",
+        "B8.12",
+        "B8.13",
+        "B8.14",
+        "B8.17",
+        "B8.18",
+        "B8.20"
+      ],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-coverage.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-coverage.test.ts", "state": "new" }
+      ],
+      "oracle": "A catalog fixture yields one coverage row per exact pool/tier/provider/door/model/variant key; ineligible and 100%-walled cells are excluded with reason; DeepSeek and Luna variant changes remain separate; deterministic priority ordering is stable; report generation never mutates route configuration.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-coverage.test.ts",
+      "depends_on": ["D3 Type-2 model dimension and change_marker", "D1 canonical pool/tier/member catalog"],
+      "dependency_reason": "Coverage needs authoritative current D1 cells and D3's versioned variant identities/change markers; the historical aggregate prototype is only an inventory seed, not current catalog truth."
+    },
+    {
+      "id": "D4-S5",
+      "title": "Publish reviewable trial and coverage reports",
+      "tier": "recommended",
+      "goal": "Render arm-level outcomes and eligible-cell coverage with source versions, exclusions, evidence gaps, and a reviewed configuration-change recommendation that preserves the control as rollback target.",
+      "source_ids": ["B7.7", "B7.8", "B7.18", "B8.1", "B8.3", "B8.8", "B8.11", "B8.19", "B8.20", "B8.21"],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-report.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-report.test.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/src/trial-report-view.ts", "state": "new" }
+      ],
+      "oracle": "Report fixture totals reconcile to assigned attempts, arm exclusions, cost bases, outcome coverage, and coverage-cell denominator; inconclusive/stopped trials cannot emit adopt recommendations; a successful result names the exact D1 overlay, trial revision, evidence versions, reviewer action, and rollback mapping.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-report.test.ts",
+      "depends_on": ["D4-S3", "D4-S4"],
+      "dependency_reason": "The report consumes the settled trial analysis and coverage inventory; publishing earlier would imply conclusions or coverage that those upstream oracles cannot yet support."
+    }
+  ],
+  "source_statement_coverage": {
+    "checked_at": "2026-12-04T19:52:33Z",
+    "source_brief": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+    "design_table": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D4-trials-coverage.md#12-source-statement-coverage-t7t8",
+    "expected_t7": 18,
+    "expected_t8": 21,
+    "matched_exact_ids_and_phrases": 39,
+    "missing": 0,
+    "mismatched_phrases": 0,
+    "slice_source_ids": 39,
+    "unreferenced_statements": 0,
+    "invalid_slice_references": 0
+  },
+  "implementation_graph": {
+    "checked_at": "2026-12-04T19:52:33Z",
+    "parent_issue": 9399,
+    "parent_state": "open",
+    "parent_guard": "Keep #9399 open until the broader D1-D6 program is complete.",
+    "children": [
+      {
+        "slice_id": "D4-S1",
+        "issue_number": 19789,
+        "issue_state": "open",
+        "queue_task_id": 27493,
+        "task_status": "claimed",
+        "worker_id": "agent-next-20-local",
+        "blocked_by": []
+      },
+      {
+        "slice_id": "D4-S2",
+        "issue_number": 19791,
+        "issue_state": "open",
+        "queue_task_id": 27495,
+        "task_status": "blocked",
+        "worker_id": null,
+        "blocked_by": ["D4-S1 / #19789 / task 27493"]
+      },
+      {
+        "slice_id": "D4-S3",
+        "issue_number": 19792,
+        "issue_state": "open",
+        "queue_task_id": 27496,
+        "task_status": "blocked",
+        "worker_id": null,
+        "blocked_by": ["D4-S2 / #19791 / task 27495"],
+        "quality_gate": "Technical-only until D6 outcome labels are available; no quality equivalence or replacement claim."
+      },
+      {
+        "slice_id": "D4-S4",
+        "issue_number": 19790,
+        "issue_state": "open",
+        "queue_task_id": 27494,
+        "task_status": "claimed",
+        "worker_id": "agent-next-23-local",
+        "blocked_by": []
+      },
+      {
+        "slice_id": "D4-S5",
+        "issue_number": 19793,
+        "issue_state": "open",
+        "queue_task_id": 27497,
+        "task_status": "blocked",
+        "worker_id": null,
+        "blocked_by": ["D4-S3 / #19792 / task 27496", "D4-S4 / #19790 / task 27494"]
+      }
+    ]
+  }
+}

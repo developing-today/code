@@ -29,6 +29,20 @@ Use the existing `pkgs/id/examples/roc-text-counter/main.roc` example and the ch
 
 For replay evidence, preserve the same initial seed and ordered input fixture. The guest records and visible count are the comparison points; one rendering may add a frame or decoration without changing either. See [World commands: administering and verifying](../reference/cli-worlds-admin.md) for the offline replay and verification commands.
 
+## What the automated witnesses cover
+
+These tests pin specific behaviors of the starter. A passing test is evidence for its stated boundary, not certification of every surface.
+
+| Boundary | Automated witness | Limit |
+| --- | --- | --- |
+| Guest runtime | [`shipped_text_counter_keeps_view_and_records_in_sync_after_restore`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/tests/starter_text_counter.rs) checks input, an ignored near-match, and matching view and records after restore. | No transport or renderer. |
+| Browser WebSocket server | [`browser_websocket_can_upload_and_run_a_text_only_roc_module`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/world_ws.rs) uploads the artifact, joins, and observes the plain view move from zero to one. | WebSocket protocol, not DOM or browser rendering. |
+| Signed Firefox browser | [`plain-counter.spec.ts`](https://github.com/developing-today/code/blob/main/pkgs/id/e2e/signed-world-text/plain-counter.spec.ts) follows release verification and consent, then compares plain DOM and records after actual `inc` and an ignored near-match. Select the isolated fixture with `ID_SIGNED_WORLD_E2E_PROGRAM=text-counter` in `signed-world.config.ts`. | The existing nightly Nix check runs it in its own signed loopback process, separate from screen specs. No live deployment, TUI, Gemini, or VM coverage. |
+| Native TUI pane | [`concurrent_live_multi_pane_wasm_renders_screen_text_and_plain_simultaneously`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-tui-shell/tests/world_mux.rs) shows the plain starter alongside a structured guest in a test terminal buffer. | In-process pane presentation, not an interactive remote terminal. |
+| Held HTTP carrier | [`shipped_text_counter_accepts_input_on_held_http_session`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/tests/starter_http_counter.rs) observes zero and one over one SSE stream after separate join and input requests, then verifies leave. | In-process HTTP router, not a TLS deployment. |
+
+No entry above establishes Gemini behavior or the complete four-surface exercise. Keep a separate observation for the adapter you use, and identify whether it merely renders a view or accepts guest input. See the [starter catalogue](../research/research-apps.md#first-witnesses-the-repository-already-ships) for the structured screen and bounded-grid recipes.
+
 ## Add a specialization without breaking the baseline
 
 Keep the counter's core flow independent of specialised storage. Treat an optional dedicated per-app folder as a new, separately declared requirement of the extension, never an ambient host path. Run the [platform pre-flight](platform-development.md) against the new offer and keep a refusal or a portable path visible when the provider is absent. This chapter does not implement folder writing or claim that any given adapter offers it.

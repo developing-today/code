@@ -12,7 +12,7 @@ use anyhow::Context as _;
 /// (#5119 slice 1). Kept at startup scope so the later slices — the
 /// pull gate from `config.pull_policy()` and the freshness window in
 /// seitan admission — wire into live serving from this one load.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 #[derive(Debug)]
 pub struct StartedServerConfig {
     /// The parsed config.
@@ -33,7 +33,7 @@ pub struct StartedServerConfig {
 /// that parser's startup-failing contract — or when provisioning is
 /// refused (for example a group creator the create rule does not
 /// allow).
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub fn start_server_config(path: &Path) -> Result<StartedServerConfig> {
     let config = crate::server_config::ServerConfig::load(path)
         .map_err(|error| anyhow::anyhow!("server config {}: {error}", path.display()))?;
@@ -51,7 +51,7 @@ pub fn start_server_config(path: &Path) -> Result<StartedServerConfig> {
 /// The directory journal the server config provisioning persists
 /// its accounts in (#5119 slice 3): `directory.jsonl` beside the
 /// groups log, the same layout a world directory uses.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn server_config_directory_path(groups_log: &Path) -> PathBuf {
     groups_log.with_file_name("directory.jsonl")
 }
@@ -69,7 +69,7 @@ pub(super) fn server_config_directory_path(groups_log: &Path) -> PathBuf {
 /// Fails on the same startup contract as [`start_server_config`],
 /// and when the persisted directory or groups log cannot be opened
 /// or written.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub fn start_server_config_persisted(
     path: &Path,
     groups_log: &Path,
@@ -115,7 +115,7 @@ pub fn start_server_config_persisted(
 /// Fails when the world directory cannot be created or opened, or
 /// when the directory refuses a configured user -- the same
 /// startup-failing contract as the provisioning it mirrors.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub fn seed_world_directory(
     config: &crate::server_config::ServerConfig,
     dir: &Path,
@@ -132,7 +132,7 @@ pub fn seed_world_directory(
 /// config's `[policy] pull_policy` when a config was loaded, else the code
 /// default ([`id_events::pull_policy::PullPolicy::Open`]), so a `serve` without
 /// `--server-config` behaves exactly as before.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn serve_pull_policy(
     started: Option<&StartedServerConfig>,
 ) -> id_events::pull_policy::PullPolicy {
@@ -146,7 +146,7 @@ pub(super) fn serve_pull_policy(
 /// [`crate::server_config::ServerConfig::freshness`], when a config was
 /// loaded, else [`id_directory::seitan::DEFAULT_WINDOW`] — so a `serve` without
 /// `--server-config` behaves exactly as before.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn serve_freshness_window(started: Option<&StartedServerConfig>) -> std::time::Duration {
     started.map_or(id_directory::seitan::DEFAULT_WINDOW, |started| {
         started.config.freshness().window()
@@ -159,7 +159,7 @@ pub(super) fn serve_freshness_window(started: Option<&StartedServerConfig>) -> s
 /// table was parsed and held at startup scope but never reached the
 /// protocol, so configured per-counterparty caps were inert in
 /// production.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn world_protocol_for(
     hub: id_worlds::world_hub::WorldHub,
     local_node: [u8; 32],

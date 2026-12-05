@@ -24,7 +24,7 @@ id world dev my-world
 
 Edit `my-world/main.roc`, re-run `id world dev my-world`, and read the JSON report after each change. This loop is the whole local development story: compile, run, inspect records and output, repeat. Two more offline commands support it: `id world doctor` checks the Roc toolchain and related state (it exits non-zero only when a check fails; warnings do not fail it), and `id world measure --module <FILE>` measures a compiled module's fuel use offline and prints one JSON object.
 
-`id world dev`, `id world measure`, `id world replay`, and `id world verify` exist only in builds with the `sandbox` feature, which the default build has (`default = ["sandbox", "world"]`). In a build without it, clap reports these four as unrecognized subcommands.
+`id world dev`, `id world measure`, `id world replay`, and `id world verify` require `sandbox-exec`, which the default build has (`default = ["world-state", "sandbox-exec"]`). In a `world-state`-only build they remain visible and return an execution-unavailable error.
 
 ## Part 2: a hosted world
 
@@ -36,7 +36,7 @@ On the host node, the operator runs:
 id serve --world --world-admin-token `<TOKEN>` --world-module `<MODULE.wasm>`
 ```
 
-`--world` hosts a multiplayer world and requires `--world-admin-token`. The token value is a secret: it is supplied by flag or by the environment variable named `ID_WORLD_ADMIN_TOKEN`, and it is never printed in this book — only the name is. `--world-module <FILE>` takes a precompiled Wasm module in the Roc ABI and also requires `--world`; loading it requires a build with the `sandbox` feature. The world name flag `--world-name <NAME>` defaults to `lobby`, and the world's files live in `.id-worlds/<NAME>/`. Instead of a precompiled module, the operator can let guests install Roc source: the flag `--world-source-only` (environment variable `ID_WORLD_SOURCE_ONLY`) restricts installs to Roc source and conflicts with `--world-module`.
+`--world` hosts a multiplayer world and requires `--world-admin-token`. The token value is a secret: it is supplied by flag or by the environment variable named `ID_WORLD_ADMIN_TOKEN`, and it is never printed in this book — only the name is. `--world-module <FILE>` takes a precompiled Wasm module in the Roc ABI and also requires `--world`; loading it requires `sandbox-exec`. The world name flag `--world-name <NAME>` defaults to `lobby`, and the world's files live in `.id-worlds/<NAME>/`. Instead of a precompiled module, the operator can let guests install Roc source: the flag `--world-source-only` (environment variable `ID_WORLD_SOURCE_ONLY`) restricts installs to Roc source and conflicts with `--world-module`.
 
 The operator prints the host's node ID with `id id` and gives three things to each joining reader: the node ID, the world name if it is not `lobby`, and — after Step 4 — a capability.
 
@@ -77,12 +77,12 @@ id world caps `<NODE_ID>` --capability `<CAPABILITY>`
 - Hosted: `id world join` connects, the guest's initial view renders in the terminal, inputs change the view, and `id world records` prints the records the guest publishes.
 - The operator's side agrees: the world named `lobby` (or the chosen `--world-name`) is the one your session joined, visible in the host's session counts (`id world stats <NODE> --capability <C>` prints one JSON object).
 
-## One failure shape
+## Reduced-feature builds
 
-Run any `id world` command other than the four parser-gated ones against a binary built without the `world` feature — for example a bare `--no-default-features` build:
+Run `id world join` against a binary built without `world-state` — for example a bare `--no-default-features` build:
 
 ```sh
 id world join `<NODE_ID>` --capability `<CAPABILITY>`
 ```
 
-The full `world` command tree parses, and `--help` prints it, but the invocation fails at runtime with the message `this build has no world support` and exit code 1. No connection is attempted. The fix is a build with the default features (`sandbox` and `world`) — the Nix `id-web` package and a plain `cargo build` both qualify. The related local failure is the mirror image: on a build without `sandbox`, `id world dev` does not fail at runtime — it does not exist, and clap exits with code 2 reporting an unrecognized subcommand.
+The world command tree parses and `--help` prints it, but this invocation fails with `this build has no world-state support`, exit 1. No connection is attempted. A build with `world-state` but without `sandbox-exec` can still inspect journals and render state; execution commands stay visible and return an unavailable error. The default Cargo profile includes both capabilities, and the Nix `id-web` and `id-lib` packages add the legacy aliases that resolve to them.
