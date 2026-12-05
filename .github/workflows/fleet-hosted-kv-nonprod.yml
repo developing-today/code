@@ -1,9 +1,6 @@
 name: fleet-hosted KV non-production validation
 
 on:
-  push:
-    branches:
-      - agent-next-25-local/19872-kv-bindings-20261205
   workflow_dispatch:
 
 permissions:
