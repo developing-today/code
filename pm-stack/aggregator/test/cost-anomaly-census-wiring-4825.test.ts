@@ -1,11 +1,13 @@
 // #4825 census wiring: spend ingestion records a root-session and a
 // source-population census per rollup window, and the production
 // cost-anomaly loader's busiest-root and source-total seams read them.
-// Oracles: a whole-window census is never replaced by a narrower one;
-// the store is bounded; a suppressed tick records nothing; and the
-// loader, fed through the real ingestion pipeline and rollup store,
-// now certifies the busiest root and source totals it used to leave
-// null — a window with no census still stays null, which suppresses.
+// The closure census rides the same store, and the loader's
+// closedChildren seam reads it the same way. Oracles: a whole-window
+// census is never replaced by a narrower one; the store is bounded; a
+// suppressed tick records nothing; and the loader, fed through the
+// real ingestion pipeline and rollup store, now certifies the busiest
+// root and source totals it used to leave null — a window with no
+// census still stays null, which suppresses.
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,9 +16,9 @@ import { costAnomalyCensusSeams } from "../src/cost-anomaly-activation.ts";
 import { CostAnomalyCensusStore, coversWindow } from "../src/cost-anomaly-census-store.ts";
 import type { CensusWindow } from "../src/cost-anomaly-census-producers.ts";
 import { loadCostAnomalyEvidence } from "../src/cost-anomaly-producer.ts";
-import type { RootSessionCensusEntry } from "../src/cost-anomaly-rollup-sources.ts";
+import type { ClosureCensusEntry, RootSessionCensusEntry } from "../src/cost-anomaly-rollup-sources.ts";
 import { ingestSpendRollupsOnce, type SpendIngestionConfig } from "../src/spend-ingestion.ts";
-import { SpendRollupStore } from "../src/spend-rollups.ts";
+import { SpendRollupStore, type SpendRollup } from "../src/spend-rollups.ts";
 
 const NOW = Date.parse("2026-12-08T03:00:00Z");
 const EPIC = "developing-today/code#1184";
@@ -168,6 +170,62 @@ describe("census store (#4825)", () => {
     store.record(at("2026-11-30T00:00:00.000Z", "2026-12-07T00:00:00.000Z"), whole, [], []);
     store.record(at("2026-11-23T00:00:00.000Z", "2026-11-30T00:00:00.000Z"), whole, [], []);
     expect(store.size).toBe(2);
+  });
+});
+
+describe("closure census wiring (#4825)", () => {
+  const whole = [{ from: "2026-11-29T00:00:00Z", to: "2026-12-08T00:00:00Z", status: "ok" as const }];
+  const narrow = [{ from: "2026-12-02T00:00:00Z", to: "2026-12-08T00:00:00Z", status: "ok" as const }];
+
+  const closure = (closedChildren: number, coverage: typeof whole): ClosureCensusEntry => ({
+    scopeKind: "epic",
+    scopeId: EPIC,
+    ...week,
+    closedChildren,
+    coverage,
+  });
+
+  const epicSpend = {
+    scopeKind: "epic",
+    scopeId: EPIC,
+    ...week,
+    attributionVersion: 1,
+  } as unknown as SpendRollup;
+
+  test("closure entries are recorded and read back per window", () => {
+    const store = new CostAnomalyCensusStore();
+    expect(store.record(week, whole, [], [], [closure(3, whole)])).toBe(true);
+    expect(store.closureEntries().map((e) => e.closedChildren)).toEqual([3]);
+  });
+
+  test("a whole-window closure census is never replaced by a narrower one", () => {
+    const store = new CostAnomalyCensusStore();
+    store.record(week, whole, [], [], [closure(3, whole)]);
+    expect(store.record(week, narrow, [], [], [closure(0, narrow)])).toBe(false);
+    expect(store.closureEntries().map((e) => e.closedChildren)).toEqual([3]);
+  });
+
+  test("the closedChildren seam certifies from the recorded closure census", () => {
+    const store = new CostAnomalyCensusStore();
+    store.record(week, whole, [], [], [closure(3, whole)]);
+    const seams = costAnomalyCensusSeams(store);
+    const record = seams.closedChildren!(epicSpend);
+    expect(record).not.toBeNull();
+    expect(record!.count).toBe(3);
+    expect(record!.coverage).toBe("complete");
+    expect(record!.scopeId).toBe(EPIC);
+  });
+
+  test("a window with no closure census stays null, which suppresses", () => {
+    const seams = costAnomalyCensusSeams(new CostAnomalyCensusStore());
+    expect(seams.closedChildren!(epicSpend)).toBeNull();
+  });
+
+  test("conflicting closure entries certify nothing", () => {
+    const store = new CostAnomalyCensusStore();
+    store.record(week, whole, [], [], [closure(3, whole), closure(4, whole)]);
+    const seams = costAnomalyCensusSeams(store);
+    expect(seams.closedChildren!(epicSpend)).toBeNull();
   });
 });
 
