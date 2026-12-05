@@ -192,6 +192,8 @@
       "paths": [
         "pkgs/id/examples/roc-world/**",
         "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh",
+        "pkgs/id/packages/id-currency-quote/Quote.roc",
+        "pkgs/id/packages/id-currency-quote/package.roc",
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
         "pkgs/id/packages/id-currency-quote/tests/package.roc"
       ],
@@ -204,7 +206,7 @@
       },
       "status": "mapped",
       "related_issues": [5957, 19948],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate importing fixture through scripts/roc-test.sh; fails closed if the pinned Roc compiler is missing (#813). The Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
     },
     {
       "id": "id.roc.examples",
