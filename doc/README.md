@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-33-35Z_verification_ready-pr-frontier-12280/` — #20131 slice of #12280: frontier re-verification — live roster 52 open PRs (46 draft / 6 ready); ready predicate effectively empty after holds + pkgs/id exclusions; #19485 merged mid-pass 2026-12-05T11:04:43Z; wake WAKE-0452L-12280 recorded. Author: Archer lane 0452-L.
+
 - `2026-12-05T11-24-16Z_verification_hosted-editions-frontier-9078-after-20012/` — #20127 slice of #9078: frontier re-verification after slice #20012 — frontier MOVED at programme level (eight hosted PM surface PRs landed after the last record: #20043, #20087, #20090, #20093, #20099, #20101, #20107, #20112), component roster unmoved (open #9079/#9086 only); wake WAKE-0437C-9078 recorded. Author: Archer lane 0437-C.
 
 - `2026-12-05T11-13-34Z_verification_pool-effort-frontier-9399-after-19997/` — #20122 slice of #9399: frontier re-verification after slice #19997 — frontier MOVED: D1-S1 #20058 closed via merged OpenCode PR #3017, map reconciliations PR #20100 + PR #20113 merged while #20096 stays open, D1/D5 fanout queued with D1-S2 #20059 as critical-path blocker; wake WAKE-0437C-9399 recorded. Author: Archer lane 0437-C.
