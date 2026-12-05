@@ -470,11 +470,12 @@ test("grant upsert fails closed before any primary write until membership author
   const primary = new SqlitePrimary();
   const deps = await depsWith(primary);
   const before = primary.bodies.length;
-  for (const token of [userA, adminA]) {
-    const res = await call(deps, token, grantUpsert("code-build", "fleet"));
-    assert.equal(res.status, 503);
-    assert.equal(res.body.error, "kv_membership_unavailable");
-  }
+  const ordinary = await call(deps, userA, grantUpsert("code-build", "fleet"));
+  assert.equal(ordinary.status, 403);
+  assert.equal(ordinary.body.error, "kv_admin_required");
+  const admin = await call(deps, adminA, grantUpsert("code-build", "fleet"));
+  assert.equal(admin.status, 503);
+  assert.equal(admin.body.error, "kv_membership_unavailable");
   assert.equal(primary.bodies.length, before, "the rejected request never reached the primary");
 });
 
@@ -549,6 +550,7 @@ test("the group door scope check runs against the group database's own definitio
   const deps = {
     ...(await depsWith(primary)),
     kvGroupPrimaries: new Map<string, KvPrimary>([["code-build", groupDb]]),
+    kvTenancyAuthority: groupAuthority(),
   };
   const defined = await call(deps, adminA, defineNamespace("fleet", "fleet-shared"));
   assert.equal(defined.status, 200, JSON.stringify(defined.body));

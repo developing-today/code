@@ -44,7 +44,7 @@ test("TENANCY_D1 keeps membership and ownership audits append-only and current a
     (error: unknown) => error instanceof MembershipMutationError && error.code === "conflict",
   );
   await assert.rejects(
-    store.appendMembership({ ...add, mutationId: "member-stale", revision: 2, recordedAt: T2 }, 0),
+    store.appendMembership({ ...add, mutationId: "member-stale", revision: 1, recordedAt: T2 }, 0),
     (error: unknown) => error instanceof MembershipMutationError && error.code === "stale_revision",
   );
 

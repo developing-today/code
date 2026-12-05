@@ -9,8 +9,11 @@ import { openD1KvTenancyStore } from "../src/d1-kv-tenancy.ts";
 import { makeHarness, BINDING_B } from "./helpers.ts";
 import { withDb } from "./d1-double.ts";
 
+// Keep one signing key/JWKS per issuer in this file. The auth verifier
+// caches the fetched JWKS by URI across requests.
+const h = await makeHarness();
+
 test("membership mutation fails closed when the authoritative backend is absent", async () => {
-  const h = await makeHarness();
   const admin = await h.sign(h.rpPayload({ roles: ["owner", "kv-admin"] }));
   const response = await dispatch(
     new Request("https://fleet-hosted.test/v1/kv/memberships", {
@@ -38,7 +41,6 @@ test("membership mutation fails closed when the authoritative backend is absent"
 });
 
 test("kv-admin membership and namespace-owner mutations append audited TENANCY_D1 events", withDb(async (db) => {
-  const h = await makeHarness();
   const store = openD1KvTenancyStore(db);
   h.deps.kvTenancyAuthority = store;
   const admin = await h.sign(h.rpPayload({ roles: ["owner", "kv-admin"] }));
@@ -95,7 +97,6 @@ test("kv-admin membership and namespace-owner mutations append audited TENANCY_D
 }));
 
 test("membership and namespace-owner mutations require independent kv-admin authorization", withDb(async (db) => {
-  const h = await makeHarness();
   h.deps.kvTenancyAuthority = openD1KvTenancyStore(db);
   const ordinary = await h.sign(h.rpPayload());
   const response = await dispatch(
