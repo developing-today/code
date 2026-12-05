@@ -175,21 +175,26 @@ test("pmo_mob_04_interaction_geometry_and_keyboard", async ({ page, request }) =
     for (const width of [360, 640, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await expectNoHorizontalOverflow(page);
-      const undersized = await page.locator("button, a[href], input:not([type=hidden]), select, textarea, summary").evaluateAll((nodes) =>
-        nodes.flatMap((node) => {
-          if (!(node instanceof HTMLElement) || node.getClientRects().length === 0) return [];
-          const style = getComputedStyle(node);
-          if (node instanceof HTMLAnchorElement && style.display === "inline") return [];
-          const target = node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")
-            ? node.labels?.[0] ?? node
-            : node;
-          const rect = target.getBoundingClientRect();
-          const detail = node instanceof HTMLInputElement ? ` type=${node.type} name=${node.name}` : "";
-          return rect.width < 24 || rect.height < 24
-            ? [`${node.tagName.toLowerCase()}.${node.className}${detail} ${rect.width}x${rect.height} min=${style.minHeight}`]
-            : [];
-        }),
-      );
+      const undersized = await page
+        .locator("button, a[href], input:not([type=hidden]), select, textarea, summary")
+        .evaluateAll((nodes) =>
+          nodes.flatMap((node) => {
+            if (!(node instanceof HTMLElement) || node.getClientRects().length === 0) return [];
+            const style = getComputedStyle(node);
+            if (node instanceof HTMLAnchorElement && style.display === "inline") return [];
+            const target =
+              node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")
+                ? (node.labels?.[0] ?? node)
+                : node;
+            const rect = target.getBoundingClientRect();
+            const detail = node instanceof HTMLInputElement ? ` type=${node.type} name=${node.name}` : "";
+            return rect.width < 24 || rect.height < 24
+              ? [
+                  `${node.tagName.toLowerCase()}.${node.className}${detail} ${rect.width}x${rect.height} min=${style.minHeight}`,
+                ]
+              : [];
+          }),
+        );
       expect(undersized, `${route} at ${width}px has minimum interactive targets`).toEqual([]);
     }
   }
@@ -251,7 +256,10 @@ test("pmo_mob_04_interaction_geometry_and_keyboard", async ({ page, request }) =
     buttonLabel: "Send update",
     primary: true,
   });
-  await page.evaluate((html) => document.body.insertAdjacentHTML("beforeend", html), `${operationHtml}${uiStatusRegion()}`);
+  await page.evaluate(
+    (html) => document.body.insertAdjacentHTML("beforeend", html),
+    `${operationHtml}${uiStatusRegion()}`,
+  );
   const send = page.getByRole("button", { name: "Send update" });
   await send.focus();
   await page.keyboard.press("Enter");

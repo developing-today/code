@@ -4978,10 +4978,7 @@ function resolvePriorityOrFail(raw: Json | undefined): number {
   }
   if (n !== null) {
     if (n >= PRIORITY_MIN && n <= PRIORITY_MAX) return n;
-    fail(
-      2,
-      `priority: ${n} is out of range (priority must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX})`,
-    );
+    fail(2, `priority: ${n} is out of range (priority must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX})`);
   }
   fail(2, `priority: must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX}`);
 }

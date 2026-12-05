@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TrialAssignment } from "../src/trial-assignment.ts";
 import { projectTrialAttemptFacts, type TrialAttemptObservation } from "../src/trial-attempt-facts.ts";
-import {
-  evaluateTrial,
-  LATENCY_SAMPLE_FLOORS,
-  TrialAnalysisError,
-} from "../src/trial-analysis.ts";
+import { evaluateTrial, LATENCY_SAMPLE_FLOORS, TrialAnalysisError } from "../src/trial-analysis.ts";
 import type { TrialRegistration } from "../src/trial-registry.ts";
 
 const registration: TrialRegistration = {
@@ -132,7 +128,12 @@ function buildProjection(
         kind: "initial",
         startedAt: "2026-12-04T19:06:00.000Z",
         outcome: i <= Math.round(rate * rootsPerArm) ? "success" : "model_failure",
-        usage: { requests: 1, inputTokens: 100, outputTokens: 50, ...(latency !== undefined ? { latencyMs: latency } : {}) },
+        usage: {
+          requests: 1,
+          inputTokens: 100,
+          outputTokens: 50,
+          ...(latency !== undefined ? { latencyMs: latency } : {}),
+        },
         cost: opts.costPerAttempt?.(armId) ?? { basis: "recorded_paid", amountUsd: 0.2 },
       });
     }
@@ -236,9 +237,7 @@ describe("evaluateTrial", () => {
   test("a cheaper treatment with known cost records a cost win, never a replacement authorization", () => {
     const projection = buildProjection(200, {
       costPerAttempt: (armId) =>
-        armId === "candidate"
-          ? { basis: "recorded_paid", amountUsd: 0.1 }
-          : { basis: "recorded_paid", amountUsd: 0.2 },
+        armId === "candidate" ? { basis: "recorded_paid", amountUsd: 0.1 } : { basis: "recorded_paid", amountUsd: 0.2 },
     });
     const result = evaluateTrial(registration, projection, fullLabels(200, 160, 160));
     expect(result.costWinTreatmentArmIds).toEqual(["candidate"]);
