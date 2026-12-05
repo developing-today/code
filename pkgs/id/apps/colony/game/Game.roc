@@ -393,3 +393,30 @@ expect c3.outcome == "stored" and c3.stored_ore == 1
 expect c_full.outcome == "pack-full" and c_full.pack_ore == 1 and List.len(c_full.ore_cells) == 1
 expect restore(snapshot(c3)) == c3
 expect restore("<<<bad>>>") == initial
+
+# A restored checkpoint must remember the *first* deposit even when the
+# worker returns carrying ore that could otherwise make the duplicate legal.
+carry_second_to_stockpile : Model -> Model
+carry_second_to_stockpile = |first_deposit| {
+    east_one = update(first_deposit, 1, "{\"kind\":\"Walk\",\"direction\":\"E\",\"event\":\"re1\"}")
+    east_two = update(east_one, 1, "{\"kind\":\"Walk\",\"direction\":\"E\",\"event\":\"re2\"}")
+    mined = update(east_two, 1, "{\"kind\":\"Mine\",\"direction\":\"E\",\"event\":\"re3\"}")
+    west_one = update(mined, 1, "{\"kind\":\"Walk\",\"direction\":\"W\",\"event\":\"re4\"}")
+    update(west_one, 1, "{\"kind\":\"Walk\",\"direction\":\"W\",\"event\":\"re5\"}")
+}
+
+expect {
+    resumed = carry_second_to_stockpile(restore(snapshot(c3)))
+    repeated = update(resumed, 1, "{\"kind\":\"Deposit\",\"event\":\"dep1\"}")
+    next_deposit = "{\"kind\":\"Deposit\",\"event\":\"dep2\"}"
+    finished = update(repeated, 1, next_deposit)
+    uninterrupted = update(carry_second_to_stockpile(c3), 1, next_deposit)
+
+    resumed.worker == stockpile_pos and resumed.ore_cells == [] and
+    resumed.pack_ore == 1 and resumed.stored_ore == 1 and
+    repeated.outcome == "already-folded" and repeated.pack_ore == 1 and
+    repeated.stored_ore == 1 and repeated.ore_cells == [] and
+    finished.outcome == "supply-goal-met" and finished.phase == "supplied" and
+    finished.pack_ore == 0 and finished.stored_ore == 2 and
+    snapshot(finished) == snapshot(uninterrupted) and records(finished) == records(uninterrupted)
+}

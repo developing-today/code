@@ -34,7 +34,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** The web UI is the optional `id-web` crate behind the root `web` feature. The Nix package `id-web` (the default package) is built with `web + sandbox + ssh + world`; the package `id-lib` is built with `sandbox + world` only — no web, no ssh. On an `id-lib` build the serve web flags parse and then fail at runtime with that error. Before the runtime guard existed, `--web` on such a build was silently accepted and served nothing; the loud failure is the fixed behaviour.
 
-**Fix.** Run a build with the `web` feature — the `id-web` package, or a Cargo build with `--features web`. Do not read the error as a configuration fault in the flags themselves. The same build-shape logic explains two neighbours: `--server-config <FILE>` on a build without the `world` feature fails at startup naming the missing feature, and `--world-module <FILE>` on a build without the `sandbox` feature fails the same way.
+**Fix.** Run a build with the `web` feature — the `id-web` package, or a Cargo build with `--features web`. Do not read the error as a configuration fault in the flags themselves. The same build-shape logic explains two neighbours: `--server-config <FILE>` on a build without `world-state` fails at startup naming the missing feature, and `--world-module <FILE>` on a build without `sandbox-exec` fails the same way.
 
 ## `--web-listen` combined with `--bind` or `--port` (#2145)
 
@@ -52,13 +52,13 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Fix.** None in the CLI today. Do not retry, do not regenerate the ticket as a remedy for the stub message, and do not script membership on top of `group join`. Groups are created and managed with the other verbs in [Groups, documents, claims and keys](../reference/cli-groups-identity.md); admission by invitation is recorded there as unimplemented.
 
-## World commands and `match-audit` vanish, or world bails at runtime (CLI-10)
+## World-state and sandbox-execution feature gates (CLI-10)
 
-**Symptom.** One of two shapes, on the same class of reduced build. Either `id match-audit …` and the world subcommands `dev`, `measure`, `replay` and `verify` are absent — clap answers `unrecognized subcommand` and they do not appear in `--help` — or `id world …` shows its full help tree and then every invocation fails with `this build has no world support`.
+**Symptom.** On a build without `world-state`, `id world --help` still shows the command tree, but invocation reports `this build has no world-state support`. On a `world-state`-only build, journal/rendering commands work; program execution commands and `id match-audit` remain visible but report that execution is unavailable.
 
-**Cause.** The feature gates are inconsistent, and both shapes are the code working as written (disagreement CLI-10). `match-audit` and those four world subcommands sit behind the `sandbox` feature in the parser itself: no `sandbox`, no variant, no help entry. The rest of `world` is not parser-gated: the command tree exists in every build, and a build without the `world` feature defers the failure to a runtime bail in the binary's dispatch. A `--no-default-features` build shows both shapes at once. The default build (`sandbox + world`) has all of them, and lacks only the web UI and world SSH serving, which are separate features. Note that `id walk` is gated by nothing and works in every build.
+**Cause.** The default profile explicitly enables `world-state` and `sandbox-exec`. `sandbox-exec` depends on `world-state`. The first feature keeps durable state and its CLI surfaces; the second enables Wasmtime/native compilation and execution. Commands stay visible in reduced builds so clap parse errors remain distinct from unavailable capabilities. `world` and `sandbox` are compatibility aliases. The default build has both features and lacks only the web UI and world SSH serving, which are separate features. `id walk` remains available in every build.
 
-**Fix.** Identify the build before debugging the command: absence from `--help` means the feature was off at compile time, and no flag at run time adds it. Use the default build, or the Nix `id-web` package (`web + sandbox + ssh + world`), for the full surface. The feature table is in [The id command line](../reference/cli.md).
+**Fix.** Identify the build before debugging the command. If state operations are needed, build with `world-state`; for program execution, add `sandbox-exec` (the default profile enables both). Use the default build or the Nix `id-web` package for the full surface. The feature table is in [The id command line](../reference/cli.md).
 
 ## REPL: `cat file | head -5` does not pipe (CLI-7)
 
@@ -82,7 +82,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** The file given to `--server-config <FILE>` is loaded at startup and a malformed file fails fast, before the node serves anything. An empty file is valid; every table in the format is optional. Two documented keys are easy to miss because the module's own doc comment under-lists them: the `[budgets]` table implements five keys, including `app_inbound_bytes_per_second` and `per_peer_burst_bytes_per_minute`, where the doc comment names three (disagreement WEB-14).
 
-**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) rather than the module doc comment. A missing feature is a different startup error with a different fix: on a build without the `world` feature, `--server-config` fails naming the feature, not the file.
+**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) rather than the module doc comment. A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
 
 ## Quick checks before filing anything
 

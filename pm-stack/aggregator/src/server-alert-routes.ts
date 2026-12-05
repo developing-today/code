@@ -353,6 +353,12 @@ export async function handleAlertPreferences(
   path: string,
   prov: () => ReturnType<Source["provenance"]>,
 ): Promise<Response> {
+  // #14084 S4: the console owns the app's notification controls. Keep
+  // the aggregator's old bookmark as a direct route to that screen.
+  if (path === "/alerts/preferences") {
+    return Response.redirect("https://pm.security.cab/console/#more/notify", 302);
+  }
+
   // #3318: subscription preferences — per-class toggles, quiet
   // hours, this-browser state, per-class test sends. Writes go
   // through the existing /api/push/subscriptions upsert; this
