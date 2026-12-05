@@ -31,9 +31,12 @@
 //!    promoted entries are searchable by the existing fan-out with no
 //!    new read path. The shard's tier is the unit's recorded
 //!    sensitivity; each chunk's `sensitivity` is written in the scan
-//!    vocabulary (see [`tier_sensitivity_name`]) — for an item staged
-//!    with classification records (#12628), the chunk's own persisted
-//!    effective sensitivity; otherwise its item's tier.
+//!    vocabulary — for an item staged with classification records
+//!    (#12628), the chunk's own persisted effective sensitivity;
+//!    otherwise the fail-closed rung of its item's tier (see
+//!    [`unclassified_sensitivity_name`], #20041): an unclassified
+//!    chunk must not inherit a rung that admits it to a reader whose
+//!    ceiling is below the strictest rung its tier can hold.
 //! 4. Stamp the unit DB's `atlas_manifest` `embedding_model` with the
 //!    mandated model — the provenance record [`Registry::promote`]'s
 //!    M6 gate (#7648) reads. Stamping adds the manifest table to the
@@ -74,14 +77,34 @@ use crate::types::DEFAULT_VEC_TABLE;
 /// against the [`crate::filters::Sensitivity`] ladder, whose tier
 /// mapping is [`crate::shards::TierCeiling::from_sensitivity`]
 /// (shareable -> public; personal / local-only -> internal;
-/// secret-bearing -> secret). Promotion writes the canonical
-/// representative of the unit's tier, so an internal unit's chunks
-/// are admitted under the default `personal` ceiling and a secret
-/// unit's chunks only under an explicit `secret-bearing` ceiling.
+/// secret-bearing -> secret). This is the tier's representative
+/// rung. Promotion of *unclassified* chunks does not write it (see
+/// [`unclassified_sensitivity_name`], #20041): the representative
+/// of the internal tier (`personal`) would admit a chunk whose
+/// true rung may be `local-only` to a `personal` reader.
 pub fn tier_sensitivity_name(tier: Tier) -> &'static str {
     match tier {
         Tier::Public => "shareable",
         Tier::Internal => "personal",
+        Tier::Secret => "secret-bearing",
+    }
+}
+
+/// The scan-vocabulary sensitivity name an *unclassified* chunk of
+/// this tier carries in a core shard (#20041): the most restrictive
+/// rung the tier can hold. A chunk promoted without classification
+/// records has no authoritative rung, so it fails closed within
+/// its tier — an internal-tier chunk is stamped `local-only`, never
+/// the tier representative `personal`, so a `personal` ceiling
+/// (the production default) cannot receive it until classification
+/// is authoritative; a `local-only` ceiling still can, because the
+/// shard itself is internal-tier. The public tier holds only the
+/// `shareable` rung and the secret tier only `secret-bearing`, so
+/// those stamps are unchanged.
+pub fn unclassified_sensitivity_name(tier: Tier) -> &'static str {
+    match tier {
+        Tier::Public => "shareable",
+        Tier::Internal => "local-only",
         Tier::Secret => "secret-bearing",
     }
 }
@@ -433,15 +456,16 @@ fn write_shard(
             // The chunk's sensitivity: for a classified item, its
             // persisted effective sensitivity, whose name is already
             // scan vocabulary (the fan-out filters chunk sensitivity
-            // against the Sensitivity ladder). Otherwise its item's
-            // recorded tier, in scan vocabulary; an unparseable
-            // record falls back to the unit's tier rather than
-            // widening access.
+            // against the Sensitivity ladder). Otherwise the chunk
+            // is unclassified: stamp the fail-closed rung of its
+            // item's recorded tier (#20041), never the tier
+            // representative; an unparseable record falls back to
+            // the unit's tier rather than widening access.
             let sens = match c.effective_sensitivity {
                 Some(sensitivity) => sensitivity.name(),
                 None => Tier::parse(&c.item_sensitivity)
-                    .map(tier_sensitivity_name)
-                    .unwrap_or_else(|| tier_sensitivity_name(tier)),
+                    .map(unclassified_sensitivity_name)
+                    .unwrap_or_else(|| unclassified_sensitivity_name(tier)),
             };
             let message_id = c
                 .item_source
