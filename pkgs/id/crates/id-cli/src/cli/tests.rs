@@ -1013,15 +1013,25 @@ fn test_cli_peers_depth_rejects_negative_separate_value() {
 }
 
 #[test]
-fn test_cli_peers_depth_preserves_non_negative_values() {
-    for depth in ["0", "1", "2"] {
-        let cli = Cli::try_parse_from(["id", "peers", "--depth", depth]).unwrap();
-        match cli.command {
-            Some(Command::Peers { depth: parsed, .. }) => {
-                assert_eq!(parsed, depth.parse::<i32>().unwrap());
-            }
-            _ => panic!("Expected Peers command"),
-        }
+fn test_cli_peers_depth_accepts_zero() {
+    assert_peers_depth("0", 0);
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_one() {
+    assert_peers_depth("1", 1);
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_two() {
+    assert_peers_depth("2", 2);
+}
+
+fn assert_peers_depth(input: &str, expected: i32) {
+    let cli = Cli::try_parse_from(["id", "peers", "--depth", input]).unwrap();
+    match cli.command {
+        Some(Command::Peers { depth, .. }) => assert_eq!(depth, expected),
+        _ => panic!("Expected Peers command"),
     }
 }
 
