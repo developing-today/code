@@ -19,7 +19,10 @@
 
 use std::future::Future;
 
-use futures_util::{StreamExt, stream::FuturesUnordered};
+use futures_util::{
+    StreamExt,
+    stream::{self, SelectAll},
+};
 
 use crate::swarm::{ByteRange, SchedEvent, Scheduler};
 
@@ -107,7 +110,7 @@ where
         // per holder concurrently, while keeping that holder's own ranges
         // ordered. This gives independent sources a chance to make progress
         // in the same wave without spawning an unbounded task per range.
-        let mut in_flight = FuturesUnordered::new();
+        let mut in_flight = SelectAll::new();
         for assignment in assignments {
             let holder = assignment.holder;
             let requests = assignment
@@ -115,24 +118,21 @@ where
                 .into_iter()
                 .map(|range| (range, fetch(holder, range)))
                 .collect::<Vec<_>>();
-            in_flight.push(async move {
-                let mut completed = Vec::with_capacity(requests.len());
-                for (range, future) in requests {
-                    completed.push((range, future.await));
-                }
-                (holder, completed)
-            });
+            // Yield each range before polling this holder's next request.
+            // Buffering a whole holder's results would hide verified progress
+            // indefinitely when a later request from that holder stalls.
+            in_flight.push(Box::pin(stream::iter(requests).then(
+                move |(range, future)| async move { (holder, range, future.await) },
+            )));
         }
-        while let Some((holder, completed)) = in_flight.next().await {
-            for (range, (outcome, delivered)) in completed {
-                seen_bytes += delivered;
-                let event = match outcome {
-                    FetchOutcome::Verified => SchedEvent::Verified { holder, range },
-                    FetchOutcome::BadGroup => SchedEvent::BadGroup { holder, range },
-                    FetchOutcome::Unavailable => SchedEvent::Missing { holder, range },
-                };
-                sched.apply(event);
-            }
+        while let Some((holder, range, (outcome, delivered))) = in_flight.next().await {
+            seen_bytes += delivered;
+            let event = match outcome {
+                FetchOutcome::Verified => SchedEvent::Verified { holder, range },
+                FetchOutcome::BadGroup => SchedEvent::BadGroup { holder, range },
+                FetchOutcome::Unavailable => SchedEvent::Missing { holder, range },
+            };
+            sched.apply(event);
         }
     }
     stats.complete = sched.is_complete();
@@ -149,10 +149,7 @@ fn sched_group_count(blob_size: u64) -> u64 {
 /// Convert a scheduler [`ByteRange`] to bao chunk numbers
 /// `(first_chunk, one_past_last_chunk)` for a range request.
 pub fn byte_range_to_chunks(range: ByteRange) -> (u64, u64) {
-    (
-        range.start / CHUNK_BYTES,
-        range.end.div_ceil(CHUNK_BYTES),
-    )
+    (range.start / CHUNK_BYTES, range.end.div_ceil(CHUNK_BYTES))
 }
 
 #[cfg(test)]
@@ -221,7 +218,10 @@ mod tests {
         assert!(driven.0.complete);
         let peak = peak_sources.load(Ordering::SeqCst);
         assert!(peak >= 2, "only {peak} source was active at a time");
-        assert!(peak <= crate::swarm::MAX_SOURCES, "source cap exceeded: {peak}");
+        assert!(
+            peak <= crate::swarm::MAX_SOURCES,
+            "source cap exceeded: {peak}"
+        );
     }
 
     #[tokio::test]
@@ -234,7 +234,10 @@ mod tests {
         let mut sched = Scheduler::new(
             blob_size,
             vec![
-                ("a".into(), HeldRanges::Ranges(vec![(0, group), (2 * group, 3 * group)])),
+                (
+                    "a".into(),
+                    HeldRanges::Ranges(vec![(0, group), (2 * group, 3 * group)]),
+                ),
                 ("b".into(), HeldRanges::Ranges(vec![(group, 2 * group)])),
             ],
         );
@@ -261,7 +264,10 @@ mod tests {
             .expect("the holder's second range must be polled");
         }
         assert!(
-            sched.provenance.iter().any(|line| line == &format!("range 0-{group} <- holder a")),
+            sched
+                .provenance
+                .iter()
+                .any(|line| line == &format!("range 0-{group} <- holder a")),
             "verified progress must not be buffered behind the stalled request: {:?}",
             sched.provenance,
         );
