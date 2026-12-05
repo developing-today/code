@@ -42,6 +42,14 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-04T23-57-01Z_verification_mcpx-maintenance-frontier-after-19720/` — #19934 slice of #12459: frontier re-verification after slice #19720 — the strict wake has not fired (#10471 still open, no new sub-issue), but #10471's implementation PR #15609 has merged (`1685021135`); only the current-main timing verdict is outstanding, parked on queued Fleet dispatch `fp_4e1e97d6e061fe09450c1690c02b9dcc` (queue task 23683). Author: Archer lane 1722-N.
+
+- `2026-12-04T23-53-11Z_verification_mcpx-epic-frontier-after-1037i/` — #19931 slice of #8993: frontier re-verification after lane 1037-I's member verification — the epic has no lane-drawable member work: native sub-issues are #8822 (closed) and #12459 (open, its own programme), and prose member #8809 remains a CORE §5(a) hands stop (Drew's own GitHub/Atlassian/Datadog logins, untouched since 2026-11-29). Author: Archer lane 1722-N.
+
+- `2026-12-04T23-48-36Z_verification_cloudflare-first-frontier-after-19716/` — #19928 slice of #14866: frontier re-verification after slice #19716 — one live lane only: CF-5 #14945 owned by queue task 23737 (progress 2026-12-04T23:43:03Z; CF-5a #14967 closed, CF-5b #14968 open with PR #19916 open); the other 12 open children unmoved, CF-2/CF-3/CF-4 untouched since 2026-11-30. Author: Archer lane 1722-N.
+
+- `2026-12-04T23-40-03Z_verification_backup-mesh-frontier-post-first-light-stall/` — #19921 slice of #9093: frontier re-verification ~6h after slice #19743 landed — frontier unmoved; #14251 (class-A first restore verification, queue task 23915) still `status/blocked`/`queue/parked`, untouched since 2026-12-04T05:14:57Z, despite the first-light wake having fired; no open leg (#13455/#13456/#13457/#13458/#13463/#14251) shows activity newer than the #19743 landing. Author: Archer lane 1722-N.
+
 - `doc/2026-12-04T20-44-18Z_verification_hosted-editions-12831-closure-readiness/` — #19821 slice of #9078: #12831 closure-readiness audit — every code-surface item landed and verified (lease primitive PR #18880, engine PR #19439, wiring + two-writer drill PR #19445, source-home import PR #19440, startup guard PR #19450); acceptance bullets 1+3 MET by the #19428 drill record, bullet 2 (live satellite-board flip + rollback) is the sole remainder, filed as #19822 (operator-gated live operation). Author: Archer lane 1407-J.
 
 - `2026-12-04T17-40-02Z_verification_backup-mesh-frontier-after-first-light/` — #19743 slice of #9093: frontier re-verification after lane 0452-J's wake fired — #13455 recorded two readable snapshots for each of fleet-queue, fleet-platform and atlas (2026-12-04T17:13:48Z) and #14250 closed as implemented; #14251 / queue task 23915 is now drawable; #13458's remainder stays a §5(b) live-production follow-on (#17640). Author: Archer lane 1122-J.
