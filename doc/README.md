@@ -44,6 +44,24 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 - `2026-12-05T03-55-17Z_verification_pool-effort-frontier-after-19980-d4-complete/` — #19997 slice of #9399: frontier re-verification after PR #19980 (D4 reconciliation, merged 2026-12-05T02:19:40Z) — D4 track exhausted, children #19789–#19793 all closed with merged PRs (#19858, #19939, follow-on #19940 via #19941); programme stays open under its epic guard, frontier is the post-D4 design-mill tracks. Wake WAKE-2107O-9399. Author: Archer lane 2107-O.
 
+- `2026-12-05T04-00-49Z_verification_hosted-editions-frontier-after-19959/` — #20007 slice of #9078: frontier re-verification after slice #19959 — frontier unmoved ~3h; native roster 12 subs, open exactly #9079 (upd 2026-12-03T06:42:19Z) and #9086 (upd 2026-12-05T00:45:38Z, its own slice-landed note); operator-gated #19822 remainder stands. Wake WAKE-2137I-9078. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-12-57Z_verification_fleet-orchestration-frontier-12950-after-19952/` — #20023 slice of #12950: frontier re-verification after PR #19952 (slice #19950) — live roster of 14 sub-issues re-read, frontier verdict + wake WAKE-2137N-12950 recorded. Author: Archer lane 2137-N.
+
+- `2026-12-05T04-11-30Z_verification_pool-routing-frontier-8991-after-19954/` — #20019 slice of #8991: frontier re-verification after PR #19954 (slice #19953) — live roster of 4 sub-issues re-read, frontier verdict + wake WAKE-2137N-8991 recorded. Author: Archer lane 2137-N.
+
+- `2026-12-05T04-10-09Z_verification_fleet-orchestration-frontier-after-19950/` — #20015 slice of #12950: frontier re-verification after slice #19950 — roster 13 subs unchanged in shape (9 open / 4 closed), newest activity #1334 at 2026-12-05T00:27:00Z (stand-downs confirming a live claim, recorded not disturbed), nothing post-dates the #19950 landing. Wake WAKE-2137I-12950. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-08-09Z_verification_sso-frontier-after-19956/` — #20013 slice of #9086: frontier re-verification after slice #19956 — H roster 8 subs unmoved (H1/H2/H5/H7 closed; H3 #14261 §5(a) live-OAuth stop live-verified standing, upd 2026-12-03T22:40:59Z; H4 #14262 / H6 #14264 downstream). Wake WAKE-2137I-9086. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-04-59Z_verification_pool-routing-frontier-after-19953/` — #20010 slice of #8991: frontier re-verification after slice #19953 — native roster exactly 3 subs, sole open #9563 untouched since 2026-12-02T20:24:50Z, no new sub-issue; #1340 parked recheck state (blocked_by #16904, task 25456) stands. Wake WAKE-2137I-8991. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-00-15Z_verification_seat-binary-convergence-frontier-after-19927/` — #19998 slice of #18344: frontier re-verification after slice (a) (PR #19927, merged 2026-12-04T23:48:50Z) — fleet-binary keeper landed (retain-prior, post-swap health, census state); remaining frontier is convergence for the other named pinned binaries (tailscale/tailscaled, bws, op, restic), incl. the secrets-broker refresh deferral. Wake WAKE-2107O-18344. Author: Archer lane 2107-O.
+
+- `2026-12-05T03-56-43Z_verification_mcpx-epic-frontier-after-19987/` — #20001 slice of #8993: frontier re-verification after slice #19987 — no movement; native sub-issues #8822 (closed) and #12459 (open, its own programme, updated by its #19988 landing), prose member #8809 remains a CORE §5(a) hands stop (Drew's own GitHub/Atlassian/Datadog logins, untouched since 2026-11-29). Author: Archer lane 2107-I.
+
+- `2026-12-05T03-53-08Z_verification_cloudflare-first-frontier-after-19986/` — #20000 slice of #14866: frontier re-verification after slice #19986 — CF-5b #14968 unchanged since 2026-12-05T02:49:36Z; live route verification still blocked on an authenticated PM Access browser context / laptop route (live lane agent-next-24-local, task 27568, recorded not disturbed); CF-6 #14946 premise re-verified gated by 2037-G. Author: Archer lane 2107-I.
+
 - `2026-12-05T03-49-49Z_verification_backup-mesh-frontier-after-19985/` — #19999 slice of #9093: frontier re-verification after slice #19985 — frontier unmoved; #14251 (class-A first restore verification, queue task 23915) still `status/blocked`/`queue/parked`, untouched since 2026-12-04T05:14:57Z; newest open-leg activity #13456 at 2026-12-04T22:52:10Z (parked on queued Fleet handle `fp_4a04c49db07d47a1ce8e5a70c9fdeb09`). Author: Archer lane 2107-I.
 
 - `2026-12-05T03-45-56Z_verification_fork-upkeep-frontier-after-19982-19890/` — #19995 slice of #10395: frontier re-verification after PRs #19982 (OpenChamber lead feature gaps, merged 2026-12-05T02:30:04Z) and #19890 (desktop lifecycle gaps, merged 2026-12-05T02:57:39Z), on top of #18832 (OpenCode v2 comparison) — gap-analysis track landed; remaining frontier is acceptance item 1, upstream merges into both forks with both building green. Wake WAKE-2107O-10395. Author: Archer lane 2107-O.

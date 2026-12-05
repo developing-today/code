@@ -2841,6 +2841,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/memory.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/memory_files.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/producer_metadata.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/notes.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/occurrences.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/permission_model.rs",
