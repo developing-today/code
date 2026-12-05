@@ -137,8 +137,8 @@ pub struct ChaosHarness {
 }
 
 impl ChaosHarness {
-    /// Build a deterministic writer with one participant and one committed
-    /// chat event, then install its byte-exact snapshot on two file receivers.
+    /// Build a deterministic writer with bounded fixture participants and one
+    /// committed chat event, then install its byte-exact snapshot on two replicas.
     pub async fn new(world_id: &str) -> Result<Self> {
         Self::with_checkpoint_every(world_id, 0).await
     }
@@ -544,6 +544,11 @@ impl ChaosHarness {
         compare_live_source: bool,
     ) -> Result<[u8; 32]> {
         let bytes = receiver.read_journal()?;
+        let token = self
+            .tokens
+            .first()
+            .context("lag fixture has no participants")?
+            .clone();
         let (service, report, cursor) = open_replica(
             dir,
             &self.world_id,
@@ -553,7 +558,7 @@ impl ChaosHarness {
             |handle| WorldService::new(handle, None),
         )
         .await?;
-        let snapshot = service.world().snapshot(self.token.clone()).await?;
+        let snapshot = service.world().snapshot(token.clone()).await?;
         let (sequence, records) = service.world().records();
         if report.module_hash.as_deref() == Some("chaos-native-checkpoint") {
             ensure!(
@@ -567,7 +572,7 @@ impl ChaosHarness {
             );
         }
         if compare_live_source {
-            let live = self.writer.world().snapshot(self.token.clone()).await?;
+            let live = self.writer.world().snapshot(token).await?;
             let (_, live_records) = self.writer.world().records();
             ensure!(
                 report.sequence == self.source_ack_sequence,
