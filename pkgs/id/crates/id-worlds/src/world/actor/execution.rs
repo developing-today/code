@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 mod delivery;
 #[cfg(feature = "sandbox-exec")]
 mod function_tick;
+mod membership;
 mod moderation;
 mod portal;
 

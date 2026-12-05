@@ -15,7 +15,9 @@ import {
 import type { KV } from "./edge-shared.ts";
 import {
   flipRoute,
+  flipRoutes,
   healthRoutes,
+  M1_FRONT_DOOR_SURFACES,
   recordHostedSuccess,
   recordReadFailure,
   type RouteState,
@@ -119,6 +121,28 @@ export class ConfigStore {
     const body = (await req.json().catch(() => null)) as { surface?: unknown; tier?: unknown } | null;
     try {
       const next = flipRoute(await this.routes(), body?.surface as string, body?.tier as "hosted" | "tunnel");
+      await this.host.kv.put("routes", next);
+      return json({ ok: true, routes: healthRoutes(next) });
+    } catch (error) {
+      return json({ error: (error as Error).message }, 400);
+    }
+  }
+
+  /** The verified edge release flips the complete M1 route set at once. */
+  async deployRouteFlip(req: Request): Promise<Response> {
+    const body = (await req.json().catch(() => null)) as { surfaces?: unknown; tier?: unknown } | null;
+    const surfaces = body?.surfaces;
+    if (
+      !Array.isArray(surfaces) ||
+      !surfaces.every((surface) => typeof surface === "string") ||
+      body?.tier !== "hosted" ||
+      surfaces.length !== M1_FRONT_DOOR_SURFACES.length ||
+      M1_FRONT_DOOR_SURFACES.some((surface) => !surfaces.includes(surface))
+    ) {
+      return json({ error: "the complete M1 hosted route set is required" }, 400);
+    }
+    try {
+      const next = flipRoutes(await this.routes(), surfaces, "hosted");
       await this.host.kv.put("routes", next);
       return json({ ok: true, routes: healthRoutes(next) });
     } catch (error) {
