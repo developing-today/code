@@ -667,7 +667,22 @@ mod tests {
             let links = project_links(&notes, &[]).unwrap();
             let graph = project_note_subgraph(&notes, &links, &|id| Some(u64::from(id.to_hex().as_bytes()[1]) ^ seed), &|_| true).unwrap();
             for start in [3, 9] {
-                prop_assert_eq!(graph.node(&expected_fork(1, start)).unwrap().kind, NodeKind::Fork);
+                let fork = expected_fork(1, start);
+                let expected_time = u64::from(hash(start).to_hex().as_bytes()[1]) ^ seed;
+                let node = graph.node(&fork).unwrap();
+                prop_assert_eq!(node.kind, NodeKind::Fork);
+                prop_assert_eq!(node.created_at, expected_time);
+                let source = neighbors(&graph, &Request::new(fork.clone(), 20)
+                    .with_edge_kinds([EdgeKind::ForkedFrom]).with_direction(Direction::Out),
+                    &|_| true, &Bounds::default()).unwrap();
+                prop_assert_eq!(source.items.len(), 1);
+                prop_assert_eq!(source.items[0].edge.created_at, expected_time);
+                prop_assert_eq!(&source.items[0].node.id, &version_id(hash(1)));
+                let versions = history_for_object(&graph, &Request::new(fork, 20),
+                    &|_| true, &Bounds::default()).unwrap();
+                for step in versions.items {
+                    prop_assert_eq!(step.edge.created_at, step.node.created_at);
+                }
             }
             prop_assert!(graph.node(&expected_fork(1, 4)).is_none());
             prop_assert_eq!(fork_id(hash(1), hash(9)), expected_fork(1, 9));
