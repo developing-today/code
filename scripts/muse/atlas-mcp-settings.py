@@ -6,6 +6,7 @@ unknown or missing arguments are usage errors before any file access.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
