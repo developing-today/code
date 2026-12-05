@@ -2344,7 +2344,6 @@ async fn restore_program(
     .context("program restore task")?
 }
 
-
 /// Signing domain of the world-journal admission carrier (P-WR-03,
 /// issue #10192): the payload is the UTF-8 JSON encoding of one
 /// [`JournalEntry`].

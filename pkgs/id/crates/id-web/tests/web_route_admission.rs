@@ -116,7 +116,10 @@ impl OutboxHook for TraceOutbox {
         &self.id
     }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
-        self.trace.lock().unwrap().push("outbox:deliver".to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push("outbox:deliver".to_string());
         Ok(())
     }
 }
@@ -187,7 +190,13 @@ fn gate_refusals_never_reach_route_handler() {
         ("tampered payload", tampered, "alice", "payload"),
         (
             "unknown signer",
-            carrier(WEB_ROUTE_DOMAIN, "mallory", &mallory, TENANT_A, good.clone()),
+            carrier(
+                WEB_ROUTE_DOMAIN,
+                "mallory",
+                &mallory,
+                TENANT_A,
+                good.clone(),
+            ),
             "mallory",
             "signer_binding",
         ),
@@ -205,25 +214,49 @@ fn gate_refusals_never_reach_route_handler() {
         ),
         (
             "bad json",
-            carrier(WEB_ROUTE_DOMAIN, "alice", &alice, TENANT_A, b"not-json".to_vec()),
+            carrier(
+                WEB_ROUTE_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_A,
+                b"not-json".to_vec(),
+            ),
             "alice",
             "malformed",
         ),
         (
             "lowercase method",
-            carrier(WEB_ROUTE_DOMAIN, "alice", &alice, TENANT_A, req_bytes("post", "/api/files")),
+            carrier(
+                WEB_ROUTE_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_A,
+                req_bytes("post", "/api/files"),
+            ),
             "alice",
             "malformed",
         ),
         (
             "relative path",
-            carrier(WEB_ROUTE_DOMAIN, "alice", &alice, TENANT_A, req_bytes("POST", "api/files")),
+            carrier(
+                WEB_ROUTE_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_A,
+                req_bytes("POST", "api/files"),
+            ),
             "alice",
             "malformed",
         ),
         (
             "path traversal",
-            carrier(WEB_ROUTE_DOMAIN, "alice", &alice, TENANT_A, req_bytes("POST", "/api/../secret")),
+            carrier(
+                WEB_ROUTE_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_A,
+                req_bytes("POST", "/api/../secret"),
+            ),
             "alice",
             "malformed",
         ),
