@@ -25,13 +25,32 @@ class PilotReplayContractTest(unittest.TestCase):
         self.assertIn("resource-read", WORKLOAD["request_classes"])
         self.assertIn("prompt-get", WORKLOAD["request_classes"])
         self.assertEqual(WORKLOAD["transport_coverage"]["required"], ["stdio", "http"])
-        self.assertEqual(WORKLOAD["transport_coverage"]["implemented"], ["http"])
-        self.assertEqual(REPLAY.missing_required_transports(WORKLOAD), ["stdio"])
+        self.assertEqual(WORKLOAD["transport_coverage"]["implemented"], ["stdio", "http"])
+        self.assertEqual(REPLAY.missing_required_transports(WORKLOAD), [])
         self.assertEqual(
             REPLAY.missing_acceptance_requirements(WORKLOAD, "debug"),
-            ["transport:stdio", "rust:optimized-release-build"],
+            ["transport:normal-lane-day-ratio", "rust:optimized-release-build"],
         )
-        self.assertEqual(REPLAY.missing_acceptance_requirements(WORKLOAD, "release"), ["transport:stdio"])
+        self.assertEqual(REPLAY.missing_acceptance_requirements(WORKLOAD, "release"), ["transport:normal-lane-day-ratio"])
+
+    def test_mixed_schedule_is_versioned_and_provisional(self):
+        # Oracle: deterministic alternating client transports, NOT a measured lane-day ratio.
+        self.assertEqual([REPLAY.transport_for(i) for i in range(6)], ["stdio", "http"] * 3)
+        self.assertEqual(WORKLOAD["transport_coverage"]["ratio_source"], "provisional-unmeasured")
+
+    def test_fixed_stub_golden_answers_match_both_framings(self):
+        # Oracle: committed golden envelopes; strings remain application bytes.
+        fixture = json.loads(REPLAY_PATH.with_name("stub-contract.json").read_text())
+        for case in fixture:
+            self.assertEqual(REPLAY.stub_response(case["request"]), case["response"])
+            self.assertEqual(json.loads(REPLAY.stdio_frame(case["request"])), case["response"])
+
+    def test_mixed_pool_retains_http_control(self):
+        # Oracle: identical generated config for Go and Rust, with both upstream transports.
+        config = REPLAY.upstream_config({"stub": "http://stub", "alpha": "http://alpha"})
+        self.assertIn("url", config["stub"])
+        self.assertIn("command", config["beta"])
+        self.assertEqual(config["beta"]["args"][-1], "--stdio-stub")
 
     def test_tool_call_p99_pools_every_tool_class(self):
         latencies = {"tool-echo-small": list(range(1, 51)), "tool-fanout": list(range(51, 101)), "resource-read": [1000]}
