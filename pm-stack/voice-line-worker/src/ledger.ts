@@ -60,6 +60,17 @@ export function parseQueueSnapshotResult(out: PipelineResult): QueueSnapshot | n
   return { ...parsed, at: at.value };
 }
 
+export interface LedgerEnv {
+  TURSO_URL: string;
+  TURSO_TOKEN: string;
+  LEDGER_BACKEND?: string;
+}
+
+/** Default transport remains Turso until a backend is explicitly selected. */
+export function createLedger(env: LedgerEnv): TursoClient {
+  return new TursoClient(env.TURSO_URL, env.TURSO_TOKEN);
+}
+
 export class TursoClient {
   constructor(
     private url: string,
