@@ -51,3 +51,18 @@ test("a write to /projects remains on the existing request path", async () => {
   expect(response.status).toBe(200);
   expect(calls.state).toBe(1);
 });
+
+test("/pages renders the target route manifest at the front door", async () => {
+  const calls = { state: 0 };
+  const response = await route(new Request("https://pm.security.cab/pages"), io(calls));
+
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Content-Type")).toContain("text/html");
+  expect(calls.state).toBe(0);
+  const page = await response.text();
+  expect(page).toContain("Target route manifest");
+  expect(page).toContain("/decisions/&lt;set&gt;");
+  expect(page).toContain("/health");
+  expect(page).toContain("/projects");
+  expect(page).toContain("Tunnel-tier");
+});
