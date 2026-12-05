@@ -384,8 +384,7 @@ pub async fn run_interactive(path: &Path) -> Result<()> {
             accepted.push(prompt_yes("Add this tag if its key is still unused?")?);
         }
 
-        let applied =
-            apply_accepted_suggestions(node.tags(), &subject, &suggestions, &accepted).await?;
+        let applied = apply_accepted_suggestions(&node, &subject, &suggestions, &accepted).await?;
         for ((suggestion, was_applied), was_accepted) in
             suggestions.iter().zip(applied).zip(&accepted)
         {
@@ -499,9 +498,7 @@ pub fn validate_suggestions(items: &[Suggestion]) -> Result<()> {
 
 fn validate_current_tags(tags: &[(String, String)]) -> Result<()> {
     let byte_count = tags.iter().fold(0usize, |total, (key, value)| {
-        total
-            .saturating_add(key.len())
-            .saturating_add(value.len())
+        total.saturating_add(key.len()).saturating_add(value.len())
     });
     if tags.len() > MAX_CURRENT_TAGS || byte_count > MAX_CURRENT_TAG_BYTES {
         bail!("current tags exceed the local suggestion request limit");
@@ -801,6 +798,107 @@ mod tests {
         assert!(!request.contains(path.to_str().unwrap_or("never")));
         drop(local);
         std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    // Oracle: every rejected fake-server response returns no suggestions. The
+    // adapter has no tag-store handle, so these failures cannot write tags.
+    #[tokio::test]
+    async fn fake_server_failures_return_no_suggestions() -> Result<()> {
+        let cases: Vec<(&[u8], &[u8], u16)> = vec![
+            (br#"{"models":[]}"#, b"unused", 200),
+            (br#"{"models":[{"name":"installed"}]}"#, b"not json", 200),
+            (
+                br#"{"models":[{"name":"installed"}]}"#,
+                br#"{"message":{"content":"I refuse"}}"#,
+                200,
+            ),
+            (
+                br#"{"models":[{"name":"installed"}]}"#,
+                br#"{"message":{"content":"{\"suggestions\":[]}"},"done_reason":"length"}"#,
+                200,
+            ),
+            (br#"{"models":[{"name":"installed"}]}"#, b"unavailable", 503),
+        ];
+        for (index, (models, chat, status)) in cases.into_iter().enumerate() {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let address = listener.local_addr()?;
+            let replies = if index == 0 {
+                vec![(200, models.to_vec())]
+            } else {
+                vec![(200, models.to_vec()), (status, chat.to_vec())]
+            };
+            let worker = std::thread::spawn(move || -> std::io::Result<()> {
+                for (status, body) in replies {
+                    let (mut stream, _) = listener.accept()?;
+                    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                    let mut request = Vec::new();
+                    let mut chunk = [0; 1024];
+                    loop {
+                        let count = stream.read(&mut chunk)?;
+                        if count == 0 {
+                            break;
+                        }
+                        request.extend_from_slice(&chunk[..count]);
+                        if let Some(split) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let headers = String::from_utf8_lossy(&request[..split]);
+                            let length = headers
+                                .lines()
+                                .find_map(|line| {
+                                    line.strip_prefix("Content-Length: ")
+                                        .and_then(|v| v.parse::<usize>().ok())
+                                })
+                                .unwrap_or(0);
+                            if request.len() >= split + 4 + length {
+                                break;
+                            }
+                        }
+                    }
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} Result\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )?;
+                    stream.write_all(&body)?;
+                }
+                Ok(())
+            });
+            let directory =
+                std::env::temp_dir().join(format!("id-tag-failure-{}-{index}", std::process::id()));
+            std::fs::create_dir_all(&directory)?;
+            let path = directory.join("selected.txt");
+            std::fs::write(&path, "private text")?;
+            let (selected, disclosure) = SelectedFile::prepare(&path, vec![], "installed")?;
+            let local = LocalOllama {
+                child: Command::new("true").spawn()?,
+                address,
+            };
+            assert!(
+                local.suggest(&selected, &disclosure, true).await.is_err(),
+                "case {index}"
+            );
+            assert_eq!(std::fs::read(&path)?, b"private text");
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("fake server panicked"))??;
+            std::fs::remove_dir_all(directory)?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn non_loopback_endpoints_and_invalid_utf8_are_refused() -> Result<()> {
+        // Oracle: address validation runs before connecting; UTF-8 decoding is strict.
+        assert!(
+            http_get("192.0.2.1:11434".parse()?, "/api/tags")
+                .await
+                .is_err()
+        );
+        let path = std::env::temp_dir().join(format!("id-tag-binary-{}", std::process::id()));
+        std::fs::write(&path, [0xff, 0xfe])?;
+        let file = std::fs::File::open(&path)?;
+        assert!(read_bounded_utf8(&file).await.is_err());
+        std::fs::remove_file(path)?;
         Ok(())
     }
 
