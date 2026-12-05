@@ -346,11 +346,16 @@ fn initialize_with_persistence(
 ) -> Result<Option<String>, String> {
     let fleet_env = std::env::var("FLEET_SESSION_ID").ok();
     let opencode_env = std::env::var("OPENCODE_SESSION_ID").ok();
+    let ephemeral_env = if force_persist {
+        None
+    } else {
+        std::env::var("FLEET_SESSION_EPHEMERAL").ok()
+    };
     let ephemeral = ephemeral_identity_mode(
         explicit,
         fleet_env.as_deref(),
         opencode_env.as_deref(),
-        if force_persist { None } else { std::env::var("FLEET_SESSION_EPHEMERAL").ok().as_deref() },
+        ephemeral_env.as_deref(),
     );
     let root = worktree_root()?;
     let resolved = initialize_at(
