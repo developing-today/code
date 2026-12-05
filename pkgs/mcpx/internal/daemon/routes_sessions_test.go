@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
@@ -47,6 +48,34 @@ func TestSessionInventoryFlattensEveryPool(t *testing.T) {
 	if got[0].PID != 111 || got[0].Holders != 2 || got[0].Key != "k1" ||
 		got[0].Calls != 5 || got[0].UptimeSec != 60 || got[0].IdleSec != 3 {
 		t.Fatalf("InstanceStatus fields must pass through unchanged: %+v", got[0])
+	}
+}
+
+// Oracle: the resume HTTP contract refuses absent/unknown identities without
+// creating a lease or a process. Exercise the registered route, so the red
+// test on main is a missing-route failure, not a missing-symbol compile error.
+func TestSessionResumeRouteRefusesMissingAndUnknownSessions(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{}`, http.StatusBadRequest},
+		{`{"session":"ghost"}`, http.StatusNotFound},
+		{`{"session":`, http.StatusBadRequest},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			s := &Server{reg: &Registry{leases: map[string]*leaseState{}}}
+			mux := http.NewServeMux()
+			s.routesSessions(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/session/resume", strings.NewReader(tc.body)))
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tc.want, rec.Body)
+			}
+			if len(s.reg.snapshotLeases()) != 0 {
+				t.Fatal("refused resume created a lease")
+			}
+		})
 	}
 }
 
