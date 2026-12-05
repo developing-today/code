@@ -98,6 +98,16 @@ func main() {
 			params := map[string]any{}
 			if method == "initialize" {
 				params = map[string]any{"protocolVersion": "2026-07-28", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "rust-pilot-replay", "version": "1"}}
+			} else {
+				// The replay compares modern (2026-07-28) requests, so the
+				// contract snapshot must be captured from the same era.
+				// A legacy snapshot would carry a different result shape
+				// (no _meta/serverInfo, resultType, ttlMs or cacheScope)
+				// and every list would mismatch.
+				params = map[string]any{"_meta": map[string]any{
+					"io.modelcontextprotocol/protocolVersion":       "2026-07-28",
+					"io.modelcontextprotocol/clientCapabilities":    map[string]any{},
+				}}
 			}
 			resp := srv.Handle(context.Background(), mcpserver.Request(1, method, params))
 			encoded, err := json.Marshal(resp)

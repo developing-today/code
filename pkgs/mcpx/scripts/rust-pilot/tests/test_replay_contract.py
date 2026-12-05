@@ -32,6 +32,8 @@ class PilotReplayContractTest(unittest.TestCase):
         kind, request = REPLAY.corpus(7, "full")
         self.assertEqual(kind, "tool-policy-denied")
         self.assertEqual(request["params"]["_meta"][REPLAY.META_KEY], "limited")
+        self.assertEqual(request["params"]["_meta"][REPLAY.META_PROTOCOL], REPLAY.PROTOCOL)
+        self.assertEqual(request["params"]["_meta"][REPLAY.META_CAPABILITIES], {})
 
     def test_canonical_json_sorts_nested_keys(self):
         value = {"z": {"y": 1, "a": 2}, "a": 3}
@@ -50,8 +52,9 @@ class PilotReplayContractTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
     def test_contract_only_mode_allows_small_request_limits(self):
+        executable = str(Path(__file__).resolve())
         args = REPLAY.parse_args([
-            "--go-bin", "/bin/true", "--rust-bin", "/bin/true",
+            "--go-bin", executable, "--rust-bin", executable,
             "--contract-only", "--warmup", "1", "--requests", "2",
         ])
         self.assertTrue(args.contract_only)

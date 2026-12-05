@@ -8,6 +8,7 @@ or listening on a port. The benchmark uses only loopback stub upstreams.
 """
 
 import argparse
+import base64
 import concurrent.futures
 import hashlib
 import http.client
@@ -27,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[4]
 WORKLOAD = Path(__file__).with_name("workload-v1.json")
 PROTOCOL = "2026-07-28"
 META_KEY = "dev.mcpx/session"
+META_PROTOCOL = "io.modelcontextprotocol/protocolVersion"
+META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 
 
 class StubHandler(http.server.BaseHTTPRequestHandler):
@@ -79,7 +82,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             topic = (params.get("arguments") or {}).get("topic", "")
             return {"messages": [{"role": "user", "content": {"type": "text", "text": f"summary:{topic}"}}]}
         if method == "initialize":
-            return {"protocolVersion": PROTOCOL, "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "pilot-stub", "version": "1"}}
+            # The Go reference currently speaks legacy upstream MCP only;
+            # keep the stub within its supported upstream protocol range.
+            return {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "pilot-stub", "version": "1"}}
         if method == "tools/list":
             return {"tools": []}
         if method == "resources/list":
@@ -110,13 +115,38 @@ def wait_ready(url, process, timeout=30):
     raise RuntimeError("pilot health check timed out")
 
 
+def name_for(method, params):
+    """Return the Mcp-Name body value for methods that require one."""
+    if not params:
+        return None
+    if method in ("tools/call", "prompts/get"):
+        return params.get("name")
+    if method == "resources/read":
+        return params.get("uri")
+    return None
+
+
+def encode_header(value):
+    """Mirror mcpheaders.Encode: Base64 sentinel when plain form is unsafe."""
+    safe = all(0x20 <= b <= 0x7E or b == 0x09 for b in value.encode())
+    if safe and not (value.startswith("=?base64?") and value.endswith("?=")):
+        return value
+    return "=?base64?" + base64.b64encode(value.encode()).decode() + "?="
+
+
 def request(conn, body, session=None):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
-    if body.get("method") != "initialize":
+    method = body.get("method")
+    if method != "initialize":
         headers["MCP-Protocol-Version"] = PROTOCOL
+    if body.get("id") is not None and method:
+        headers["Mcp-Method"] = method
+        name = name_for(method, body.get("params"))
+        if isinstance(name, str) and name:
+            headers["Mcp-Name"] = encode_header(name)
     if session:
         headers["Mcp-Session-Id"] = session
     conn.request("POST", "/mcp", body=json.dumps(body, separators=(",", ":")), headers=headers)
@@ -148,7 +178,7 @@ def initialize(url, client_id):
 
 def corpus(index, client_id):
     payload = "x" * (1024 if index % 4 == 0 else 32)
-    meta = {META_KEY: client_id}
+    meta = {META_KEY: client_id, META_PROTOCOL: PROTOCOL, META_CAPABILITIES: {}}
     classes = ["tools-list", "resources-list", "prompts-list", "tool-echo-small", "tool-echo-large", "tool-fanout", "tool-upstream-error", "tool-policy-denied", "resource-read", "prompt-get"]
     kind = classes[index % len(classes)]
     request_id = index + 10
@@ -164,7 +194,7 @@ def corpus(index, client_id):
             "tool-upstream-error": "upstream-error", "tool-policy-denied": "fanout",
         }[kind]
         if kind == "tool-policy-denied":
-            meta = {META_KEY: "limited"}
+            meta = {META_KEY: "limited", META_PROTOCOL: PROTOCOL, META_CAPABILITIES: {}}
         body = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": "mcpx_call", "arguments": {"namespace": "stub", "tool": tool, "arguments": {"payload": payload}}, "_meta": meta}}
     elif kind == "resource-read":
         body = {"jsonrpc": "2.0", "id": request_id, "method": "resources/read", "params": {"uri": "stub://doc/1", "_meta": meta}}
@@ -177,8 +207,43 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def canonical_text(text):
+    """Canonicalize an embedded JSON text payload when it parses as JSON.
+
+    Nested text content (an aggregation pilot returns serialized upstream
+    JSON that itself carries text) is canonicalized recursively, so key
+    order inside the embedded payload cannot fail equivalence.
+    """
+    try:
+        value = json.loads(text)
+    except (ValueError, TypeError):
+        return text
+    return canonical(normalize_embedded_json(value))
+
+
 def response_digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def normalize_embedded_json(value):
+    """Normalize object order inside MCP text content at any nesting depth."""
+    if isinstance(value, dict):
+        normalized = {}
+        for key, child in value.items():
+            if key == "text" and isinstance(child, str):
+                child = canonical_text(child)
+            else:
+                child = normalize_embedded_json(child)
+            normalized[key] = child
+        return normalized
+    if isinstance(value, list):
+        return [normalize_embedded_json(child) for child in value]
+    return value
+
+
+def compare_results(go_result, rust_result):
+    """Return True when results differ after JSON and embedded-text normalization."""
+    return canonical(normalize_embedded_json(go_result)) != canonical(normalize_embedded_json(rust_result))
 
 
 def contract_check(go_url, rust_url):
@@ -193,7 +258,7 @@ def contract_check(go_url, rust_url):
             kind, body = corpus(index, client)
             go_status, go_result, go_session = request(go_conn, body, go_session)
             rust_status, rust_result, rust_session = request(rust_conn, body, rust_session)
-            if go_status != rust_status or canonical(go_result) != canonical(rust_result):
+            if go_status != rust_status or compare_results(go_result, rust_result):
                 left = response_digest(go_result)
                 right = response_digest(rust_result)
                 raise RuntimeError(f"response mismatch in {kind}: Go {left}, Rust {right}")
@@ -248,7 +313,7 @@ def client_run(url, client_id, start_index, total, warmup, collect):
             if status != 200 or result is None:
                 errors += 1
             latencies.setdefault(kind, []).append(duration)
-            hashes.append((index, kind, response_digest(result)))
+            hashes.append((index, kind, response_digest(normalize_embedded_json(result))))
         elapsed = time.perf_counter() - start
     finally:
         conn.close()

@@ -140,24 +140,38 @@ async fn handle_mcp(State(state): State<AppState>, Json(request): Json<Value>) -
         "resources/list" => response_from_contract(&state, "resources", id.clone()),
         "prompts/list" => response_from_contract(&state, "prompts", id.clone()),
         "tools/call" => match call_tool(&state, &params).await {
-            Ok(value) => success(id.clone(), value),
-            Err(error) => success(
+            Ok(value) => modern_success(id.clone(), value),
+            Err(error) => modern_success(
                 id.clone(),
                 json!({"content":[{"type":"text","text":error}],"isError":true}),
             ),
         },
         "resources/read" => match read_resource(&state, &params).await {
-            Ok(value) => success(id.clone(), value),
+            Ok(value) => modern_success(id.clone(), value),
             Err(error) => failure(id.clone(), -32603, error),
         },
         "prompts/get" => match get_prompt(&state, &params).await {
-            Ok(value) => success(id.clone(), value),
+            Ok(value) => modern_success(id.clone(), value),
             Err(error) => failure(id.clone(), -32603, error),
         },
-        "ping" => success(id.clone(), json!({})),
+        "ping" => modern_success(id.clone(), json!({})),
         other => failure(id.clone(), -32601, format!("no method {other}")),
     };
     Json(value).into_response()
+}
+
+// modern_success mirrors the Go reference's 2026-07-28 result envelope:
+// resultType is mandatory on every result, and every result carries
+// _meta with serverInfo.
+fn modern_success(id: Value, mut result: Value) -> Value {
+    if let Some(object) = result.as_object_mut() {
+        object.insert("resultType".into(), json!("complete"));
+        object.insert(
+            "_meta".into(),
+            json!({"io.modelcontextprotocol/serverInfo":{"name":"mcpx","version":"rust-pilot"}}),
+        );
+    }
+    success(id, result)
 }
 
 fn response_from_contract(state: &AppState, key: &str, id: Value) -> Value {
@@ -237,16 +251,27 @@ async fn call_tool(state: &AppState, params: &Value) -> Result<Value, String> {
             joined.insert("beta".into(), right);
             let text = serde_json::to_string(&joined)
                 .map_err(|_| "fanout aggregate failed".to_string())?;
+            let inner = json!({"content":[{"type":"text","text":text}]});
+            let text = serde_json::to_string(&inner)
+                .map_err(|_| "fanout aggregate serialization failed".to_string())?;
             Ok(json!({"content":[{"type":"text","text":text}]}))
         }
-        name => upstream(
-            state,
-            "stub",
-            "tools/call",
-            json!({"name":name,"arguments":tool_args}),
-        )
-        .await
-        .map_err(|_| "stub upstream request failed".to_string()),
+        name => {
+            let result = upstream(
+                state,
+                "stub",
+                "tools/call",
+                json!({"name":name,"arguments":tool_args}),
+            )
+            .await
+            .map_err(|_| "stub upstream request failed".to_string())?;
+            // The Go reference's `mcpx_call` tool returns serialized
+            // upstream JSON as MCP text content; match that aggregation
+            // boundary rather than exposing the upstream object directly.
+            let text = serde_json::to_string(&result)
+                .map_err(|_| "stub upstream result serialization failed".to_string())?;
+            Ok(json!({"content":[{"type":"text","text":text}]}))
+        }
     }
 }
 
@@ -254,18 +279,30 @@ async fn read_resource(state: &AppState, params: &Value) -> Result<Value, String
     if !allowed(state, params, "resource") {
         return Err("policy denied resource".into());
     }
-    upstream(state, "stub", "resources/read", params.clone())
+    let mut result = upstream(state, "stub", "resources/read", params.clone())
         .await
-        .map_err(|_| "stub upstream request failed".into())
+        .map_err(|_| "stub upstream request failed".to_string())?;
+    // The Go reference marks a resource read private with no cache ttl;
+    // mirror its cache contract so responses compare equal.
+    if let Some(object) = result.as_object_mut() {
+        object.insert("cacheScope".into(), json!("private"));
+        object.insert("ttlMs".into(), json!(0));
+    }
+    Ok(result)
 }
 
 async fn get_prompt(state: &AppState, params: &Value) -> Result<Value, String> {
     if !allowed(state, params, "prompt") {
         return Err("policy denied prompt".into());
     }
-    upstream(state, "stub", "prompts/get", params.clone())
+    let result = upstream(state, "stub", "prompts/get", params.clone())
         .await
-        .map_err(|_| "stub upstream request failed".into())
+        .map_err(|_| "stub upstream request failed".to_string())?;
+    // The Go reference returns the upstream prompt as serialized JSON in
+    // a single text message; mirror that aggregation boundary.
+    let text =
+        serde_json::to_string(&result).map_err(|_| "prompt serialization failed".to_string())?;
+    Ok(json!({"messages":[{"role":"user","content":{"type":"text","text":text}}]}))
 }
 
 async fn upstream(
