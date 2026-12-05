@@ -1489,6 +1489,78 @@ impl WorldHandle {
             .context("world actor dropped participant lookup response")?
     }
 
+    /// Trusted host-only root provisioning (#18842). Requires process Admin,
+    /// not a role-derived governance grant. Explicitly requested scopes may
+    /// include SUCCEED; Admin itself still never carries that action. Each
+    /// participant may be assigned once. No network endpoint is added.
+    pub async fn trusted_bootstrap_governance(
+        &self,
+        authority: Authority,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+    ) -> Result<u64> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::TrustedBootstrapGovernance {
+                authority,
+                target,
+                scopes,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped governance bootstrap response")?
+    }
+
+    /// Assign a previously unassigned participant a subset of the issuer's
+    /// live explicit governance grant. Requires DELEGATE. Revocation/expiry of
+    /// either governance or participant ancestry disables use and delegation.
+    /// Both bearers are authenticated; target IDs alone confer no authority.
+    pub async fn delegate_governance(
+        &self,
+        token: JoinCapability,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+    ) -> Result<u64> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::DelegateGovernance {
+                token,
+                target,
+                scopes,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped governance delegation response")?
+    }
+
+    /// Check explicit governance scopes against a live authenticated bearer.
+    /// This changes no world state and is not a succession operation. Future
+    /// effect commands must repeat this check inside their actor transaction.
+    pub async fn authorize_governance(
+        &self,
+        token: JoinCapability,
+        required: id_caps::governance::GovernanceScopes,
+    ) -> Result<u64> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::AuthorizeGovernance {
+                token,
+                required,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped governance authorization response")?
+    }
+
     /// Authorize a live capability for `required` scopes, returning the
     /// derived participant ID (design #835 phase 3). The world actor
     /// performs the check against the capability's current scope,

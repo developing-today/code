@@ -18,6 +18,7 @@ use id_core::boundary_surfaces::FrameworkOutcome;
 use id_directory::directory::BoundaryGate;
 
 mod checkpoint_parts;
+mod governance_grants;
 mod operations;
 
 use checkpoint_parts::{
@@ -199,6 +200,8 @@ pub struct WorldCore {
     /// Events committed since the journal last started from a checkpoint.
     pub(crate) since_checkpoint: u64,
     pub(crate) capabilities: HashMap<u64, CapabilityRecord>,
+    /// Explicit immutable governance assignments; absence grants nothing.
+    pub(crate) governance_grants: BTreeMap<u64, governance_grants::GovernanceGrant>,
     /// Chat rate limiting as a consumer of the shared #2244 P0-A abuse
     /// evaluator: one frame bucket per participant (keyed by a
     /// participant-derived endpoint id), with the historical chat caps
@@ -524,6 +527,7 @@ impl WorldCore {
             file_write_override: false,
             since_checkpoint: 0,
             capabilities: HashMap::new(),
+            governance_grants: BTreeMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
             chat_refusal_journaled: HashMap::new(),
@@ -1162,6 +1166,14 @@ impl WorldCore {
                     core.restore_expulsion(subject, Expulsion { by, at_ms })?;
                 }
                 JournalEntry::Admitted { subject, .. } => core.restore_admission(&subject)?,
+                JournalEntry::GovernanceGranted {
+                    participant_id,
+                    scopes,
+                    delegated_by,
+                } => {
+                    core.validate_governance_assignment(participant_id, scopes, delegated_by)?;
+                    core.apply_governance_assignment(participant_id, scopes, delegated_by);
+                }
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
                     ensure!(
@@ -2232,6 +2244,7 @@ impl WorldCore {
             });
         }
         entries.extend(self.expulsion_entries());
+        entries.extend(self.governance_grant_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {
