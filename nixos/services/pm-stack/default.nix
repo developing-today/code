@@ -249,6 +249,11 @@ in
 
     aggregatorSocketActivation = lib.mkEnableOption "the pm-aggregator socket-proxy listeners";
 
+    # M4 (#15827): leave only the aggregator service unit out of Home
+    # Manager after the deploy generation takes ownership; its sockets
+    # and proxies remain managed here.
+    aggregatorDeployManaged = lib.mkEnableOption "pm-aggregator user service managed by the deploy target";
+
     dispatchPort = lib.mkOption {
       type = lib.types.port;
       default = 4879;
@@ -339,7 +344,7 @@ in
           Install.WantedBy = [ "default.target" ];
         };
 
-        pm-aggregator = {
+        pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged) {
           Unit = {
             Description = "PM aggregator — board / roadmap / quota / needs-you (NixOS; packaged, pkgs/pm-aggregator)";
             After = [ "pm-projector.service" ];
