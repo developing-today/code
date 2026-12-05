@@ -102,3 +102,11 @@ the same local-only environment file, and writes `class-a.laptop.json` to
 the existing watchdog receipt directory. Its timer is not installed or
 enabled; the other leg/store pairs remain unscheduled, and the mesh
 watchdog stays disabled.
+
+The repo-shipped `systemd/turso-mesh-restore-verify-class-a-drive.service`
+and `.timer` add the Thursday 08:10 class-A/Drive slice, following the
+laptop slot one pair per week. The unit reads `TURSO_MESH_DRIVE_REPOSITORY`
+and the Restic password-variable name from the same local-only environment
+file, and writes `class-a.drive.json` to the shared watchdog receipt
+directory. Its timer is not installed or enabled; the remaining leg/store
+pairs are unscheduled, and the mesh watchdog stays disabled.
