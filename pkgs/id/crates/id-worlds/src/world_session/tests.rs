@@ -1801,7 +1801,8 @@ mod tests {
         let bo_id = recipient_core.directory().account_for(&bo_secret).unwrap();
         let bo = crate::directory_auth::Caller::from_secret(&bo_secret);
         let checks = Arc::new(AtomicUsize::new(0));
-        let gate = Arc::new(AllowIngressThenDenyCommit(Arc::clone(&checks)));
+        let gate: Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate> =
+            Arc::new(AllowIngressThenDenyCommit(Arc::clone(&checks)));
         let service = WorldService::new(WorldHandle::spawn(recipient_core), None)
             .with_envelope_boundary_gate(Arc::clone(&gate));
         let hub = WorldHub::single(service);
