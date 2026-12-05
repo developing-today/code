@@ -557,6 +557,120 @@ mod tests {
     }
 
     #[test]
+    fn optimistic_missing_is_not_retried_and_exhaustion_is_uncovered() {
+        // Oracle: one negative report removes only its group; once the
+        // other group verifies, the gap is uncovered, not another request.
+        let mut s = Scheduler::new(blob(2), vec![("u".into(), HeldRanges::Unknown)]);
+        assert_eq!(s.assignments()[0].ranges, vec![ByteRange::new(0, blob(2))]);
+        s.apply(SchedEvent::Missing {
+            holder: 0,
+            range: ByteRange::new(0, blob(1)),
+        });
+        s.apply(SchedEvent::Verified {
+            holder: 0,
+            range: ByteRange::new(blob(1), blob(2)),
+        });
+        assert!(s.assignments().is_empty());
+        assert_eq!(s.uncovered(), Some(ByteRange::new(0, blob(1))));
+        assert!(!s.is_complete());
+    }
+
+    #[test]
+    fn optimistic_missing_mixed_holders_fail_over_to_completion() {
+        // Oracle: a missing optimistic holder cannot receive that range
+        // again, including endgame; the alternate verifies every group.
+        let mut s = Scheduler::new(
+            blob(3),
+            vec![
+                ("missing".into(), HeldRanges::Unknown),
+                ("serving".into(), HeldRanges::Unknown),
+                ranges("known", vec![(blob(2), blob(3))]),
+            ],
+        );
+        let first = s.assignments();
+        assert!(first.iter().any(|a| a.holder == 0));
+        assert!(first.iter().any(|a| a.holder == 2));
+        for a in first {
+            for range in a.ranges {
+                s.apply(if a.holder == 0 {
+                    SchedEvent::Missing { holder: 0, range }
+                } else {
+                    SchedEvent::Verified {
+                        holder: a.holder,
+                        range,
+                    }
+                });
+            }
+        }
+        let retry = s.assignments();
+        assert!(!retry.is_empty());
+        assert!(retry.iter().all(|a| a.holder == 1));
+        assert!(
+            s.assignments().is_empty(),
+            "missing holder must not get endgame copies"
+        );
+        for a in retry {
+            for range in a.ranges {
+                s.apply(SchedEvent::Verified {
+                    holder: a.holder,
+                    range,
+                });
+            }
+        }
+        assert!(s.is_complete());
+        assert!(s.uncovered().is_none());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn optimistic_missing_exclusions_are_monotonic(
+            groups in 1usize..17,
+            tail in 1u64..=CHUNK_GROUP_BYTES,
+            reports in proptest::collection::vec((0u64..300_000, 1u64..80_000), 1..40),
+        ) {
+            // Oracle: an independent bitmap unions every group intersected
+            // by a negative report. Its complement is exactly the optimistic
+            // assignment set; repeats and overlaps can never restore a bit.
+            let size = blob(groups as u64 - 1) + tail;
+            let mut s = Scheduler::new(size, vec![("u".into(), HeldRanges::Unknown)]);
+            let mut absent = vec![false; groups];
+            for (offset, len) in reports {
+                let start = offset % size;
+                let end = (start + len).min(size);
+                s.apply(SchedEvent::Missing { holder: 0, range: ByteRange::new(start, end) });
+                for (g, missing) in absent.iter_mut().enumerate() {
+                    if (g as u64) <= (end - 1) / CHUNK_GROUP_BYTES
+                        && (g as u64) >= start / CHUNK_GROUP_BYTES {
+                        *missing = true;
+                    }
+                }
+                let assignments = s.assignments();
+                let mut assigned = vec![false; groups];
+                for a in &assignments {
+                    for r in &a.ranges {
+                        for (g, present) in assigned.iter_mut().enumerate() {
+                            if r.start <= blob(g as u64) && blob(g as u64) < r.end {
+                                *present = true;
+                            }
+                        }
+                    }
+                }
+                for g in 0..groups {
+                    proptest::prop_assert_eq!(assigned[g], !absent[g]);
+                }
+                proptest::prop_assert!(s.uncovered().is_some());
+                // Return the optimistic remainder to Wanted without adding
+                // negative knowledge, so the next report checks the union.
+                for a in assignments {
+                    for range in a.ranges {
+                        s.apply(SchedEvent::BadGroup { holder: a.holder, range });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn optimistic_unknown_learns_from_missing() {
         let mut s = Scheduler::new(
             blob(1),
