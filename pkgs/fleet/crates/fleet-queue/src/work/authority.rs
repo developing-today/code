@@ -260,7 +260,9 @@ pub fn plan_update(
     // Otherwise a successful plan would produce a body that cannot be
     // parsed or reconciled on the next update.
     if new_section.contains(SECTION_START) || new_section.contains(SECTION_END) {
-        return Err(Refusal::MalformedMarkers(MalformedMarkers::DuplicateMarkers));
+        return Err(Refusal::MalformedMarkers(
+            MalformedMarkers::DuplicateMarkers,
+        ));
     }
     Ok(PlannedUpdate {
         body: current.with_section(new_section),
@@ -482,9 +484,31 @@ mod tests {
         ] {
             let refused = plan_update(&verified(), None, &baseline, &baseline, &new_section);
             assert!(
-                matches!(refused, Err(Refusal::MalformedMarkers(MalformedMarkers::DuplicateMarkers))),
+                matches!(
+                    refused,
+                    Err(Refusal::MalformedMarkers(
+                        MalformedMarkers::DuplicateMarkers
+                    ))
+                ),
                 "replacement {new_section:?} must refuse, got {refused:?}"
             );
+        }
+    }
+
+    proptest::proptest! {
+        /// Oracle: every accepted plan round-trips through the parser,
+        /// preserving both unowned regions and exactly the requested text.
+        #[test]
+        fn pmo_auth_planned_section_round_trips(new_section in ".*") {
+            let baseline = baseline_body();
+            let planned = plan_update(&verified(), None, &baseline, &baseline, &new_section);
+            if let Ok(planned) = planned {
+                let parsed = parse_managed_section(&planned.body).unwrap();
+                let original = parse_managed_section(&baseline).unwrap();
+                proptest::prop_assert_eq!(parsed.section, new_section);
+                proptest::prop_assert_eq!(parsed.outside_prefix, original.outside_prefix);
+                proptest::prop_assert_eq!(parsed.outside_suffix, original.outside_suffix);
+            }
         }
     }
 
