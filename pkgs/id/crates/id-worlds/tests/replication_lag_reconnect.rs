@@ -30,8 +30,8 @@ async fn lagged_receiver_terminates_and_snapshot_reconnect_catches_up() {
     let error = harness.overrun_receiver(0, 300).await.unwrap_err();
     let error = format!("{error:#}");
     let skipped: u64 = error
-        .strip_prefix("replication feed lagged by ")
-        .and_then(|s| s.strip_suffix(" durable updates; snapshot reset required"))
+        .strip_prefix("replication subscriber fell behind by ")
+        .and_then(|s| s.strip_suffix(" durable updates; reconnect for a fresh snapshot"))
         .expect("explicit skipped-update error")
         .parse()
         .unwrap();

@@ -333,7 +333,7 @@ impl ChaosHarness {
                 link.queued.clear();
                 self.record("lagged-session-aborted")?;
                 bail!(
-                    "replication feed lagged by {skipped} durable updates; snapshot reset required"
+                    "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
                 )
             }
             result => bail!("expected bounded feed lag, received {result:?}"),
