@@ -32,7 +32,7 @@ async fn lagged_receiver_terminates_and_snapshot_reconnect_catches_up() {
     let skipped: u64 = error
         .strip_prefix("replication subscriber fell behind by ")
         .and_then(|s| s.strip_suffix(" durable updates; reconnect for a fresh snapshot"))
-        .expect("explicit skipped-update error")
+        .unwrap_or_else(|| panic!("explicit skipped-update error, received: {error}"))
         .parse()
         .unwrap();
     assert!(skipped > 0);
