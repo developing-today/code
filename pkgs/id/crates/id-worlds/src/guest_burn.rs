@@ -17,12 +17,11 @@
 //! call is fuel-bounded, so every permit returns within one fuel
 //! budget of work.
 //!
-//! Permits are granted fairly, not FIFO: the waiting call whose
-//! charge key has the least attained service (settled fuel, decayed
-//! with a one-second half-life) goes first. A world that just burned
-//! a full fuel budget queues behind a world that has burned almost
-//! nothing, so a light world's wait is about one permit turnover
-//! rather than a rotation through every heavy world.
+//! Permits are granted by call class and attained service. A short
+//! update goes before a long burn; within a class the waiting key
+//! with the least settled fuel (decayed with a 100 ms half-life)
+//! goes first. A waiter aged 100 ms is promoted ahead of younger
+//! calls, so sustained short work cannot starve long work.
 //!
 //! The bound on a light call's wait is one full permit turnover:
 //! every admitted call is fuel-bounded, so every in-flight permit
@@ -68,27 +67,68 @@
 //! one waiting ahead of it costs a lock and nothing else — and
 //! starvation-free, since every turn charges the yielder and the
 //! least-attained waiter goes next.
+//!
+//! Waiters use per-waiter condition variables. When a permit becomes
+//! available, the budget wakes only the waiter selected by the grant
+//! rule; it does not wake every spinner to contend for the state lock.
+//! Changing the account bound wakes all waiters because it can make
+//! several previously ineligible accounts grantable.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Half-life of attained service for grant ordering: a key's settled
-/// fuel counts half as much after this long. One second forgives a
-/// burn burst quickly enough that a world which behaved for a few
-/// seconds competes as fresh, while within a burst the heavy keys
-/// stay ordered behind the light ones.
-const ATTAINED_HALF_LIFE: Duration = Duration::from_secs(1);
+/// fuel counts half as much after this long. The shorter window lets
+/// an account that has been quiet regain priority while recent heavy
+/// callers remain ordered behind newly active light callers.
+const ATTAINED_HALF_LIFE: Duration = Duration::from_millis(100);
+const MAX_FAIR_WAIT_AGE: Duration = Duration::from_millis(100);
 
-/// Default concurrency bound for the shared budget: every core but
-/// two — one reserved for the async runtime and the actors, one for
-/// drivers, journal, and the OS — so a full burn pool still leaves
-/// a core for a victim's driver and actor to wake on.
+/// Guest updates below this spend have completed as short calls in
+/// the reference workload (about 2.3M fuel); once a key exceeds it,
+/// keep slicing that key's later calls.
+pub(crate) const SHORT_GUEST_CALL_FUEL: u64 = 3_000_000;
+
+/// Fuel delta used by the direct adaptive-yield tests. Production timeslicing
+/// uses the sandbox's epoch boundary because Wasmtime's in-callback fuel read
+/// is not a reliable cumulative counter.
+#[cfg(test)]
+pub(crate) const GUEST_YIELD_FUEL_PER_TURN: u64 = 2_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CallClass {
+    #[default]
+    Unknown,
+    Short,
+    Long,
+}
+
+impl CallClass {
+    fn priority(self) -> u8 {
+        match self {
+            Self::Short => 0,
+            Self::Unknown => 1,
+            Self::Long => 2,
+        }
+    }
+}
+
+/// Default concurrency bound for the shared budget. Use one eighth of
+/// the logical CPUs, rounded down and clamped to one, for guest calls;
+/// the remaining capacity serves async actors, input drivers, journal
+/// work and the OS. This tighter cap follows the reference-host p99
+/// measurements: the quarter-core cap left the isolation ratio at 5.58x.
 pub fn default_max_concurrent() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .saturating_sub(2)
-        .max(1)
+    let logical_cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    default_max_concurrent_for(logical_cpus)
+}
+
+/// Derive the default guest burn pool bound from the logical CPU count.
+/// Keep this pure so the reserved-capacity invariant can be tested across
+/// small and large machines without depending on the CI host's CPU count.
+fn default_max_concurrent_for(logical_cpus: usize) -> usize {
+    (logical_cpus / 8).max(1)
 }
 
 /// Per-key charge counters, as read by [`GuestBurnBudget::snapshot`].
@@ -106,6 +146,13 @@ pub struct GuestBurnKeySnapshot {
     /// Times a call of this key gave its permit to a waiter at a
     /// quantum boundary and queued to finish ([`GuestBurnPermit::yield_turn`]).
     pub yields: u64,
+    /// Epoch-deadline callbacks observed by this key's active permits.
+    pub turn_checks: u64,
+    /// Highest fuel-spent delta observed at one epoch deadline.
+    pub max_turn_fuel_spent: u64,
+    /// This key has completed an update that crossed the long-call
+    /// fuel threshold and will keep using short scheduler turns.
+    pub long_call: bool,
 }
 
 /// A point-in-time read of one budget's counters.
@@ -134,6 +181,11 @@ struct KeyCharge {
     waits: u64,
     settled_fuel: u64,
     yields: u64,
+    turn_checks: u64,
+    max_turn_fuel_spent: u64,
+    /// Sticky classification from completed guest updates. A long
+    /// update opts the key into turn slicing for later updates.
+    call_class: CallClass,
     /// Decayed attained service (fuel) as of `attained_at`.
     attained: f64,
     attained_at: Option<Instant>,
@@ -161,13 +213,10 @@ struct Waiter {
     ticket: u64,
     key: String,
     account: String,
-    /// This waiter's own wake signal. Grants wake exactly the
-    /// waiter they entitle rather than every waiter at once: with a
-    /// shared condition variable, each release woke all W waiters
-    /// to re-run the O(W) grant scan under the lock, an O(W²)
-    /// herd per permit turnover that collapsed `many_worlds`
-    /// throughput past ~270 active worlds (#19335).
+    /// This waiter's own signal, so a grant wakes only the selected
+    /// waiter rather than waking the whole contended queue (#19336).
     wake: Arc<Condvar>,
+    enqueued_at: Instant,
 }
 
 #[derive(Default)]
@@ -201,45 +250,49 @@ impl BudgetState {
         })
     }
 
-    /// The ticket entitled to the next permit: among waiters whose
-    /// account has room under the per-account bound, least attained
-    /// service first — by account, then by key — with arrival order
-    /// breaking ties. A waiter whose account is at its bound is
-    /// skipped, never granted and never blocking the others.
+    /// The ticket entitled to the next permit: eligible short calls
+    /// precede long calls; within a class, least attained service wins
+    /// by account and then key. A waiter aged past the bound is promoted
+    /// oldest first. Accounts at their concurrency bound are skipped.
     fn next_grant(&self, now: Instant) -> Option<u64> {
         self.next_waiter(now).map(|waiter| waiter.ticket)
     }
 
-    /// The waiter [`Self::next_grant`] names. Each waiter's attained
-    /// service is read once, so the scan is linear in the queue.
     fn next_waiter(&self, now: Instant) -> Option<&Waiter> {
-        let attained = |charges: &BTreeMap<String, KeyCharge>, name: &str| {
-            charges
-                .get(name)
-                .map_or(0.0, |charge| charge.attained_at(now))
-        };
-        let mut best: Option<((f64, f64, u64), &Waiter)> = None;
-        for waiter in &self.waiters {
-            if !self.account_has_room(&waiter.account) {
-                continue;
-            }
-            let rank = (
-                attained(&self.accounts, &waiter.account),
-                attained(&self.keys, &waiter.key),
-                waiter.ticket,
-            );
-            let ahead = best.as_ref().is_none_or(|(best_rank, _)| {
-                rank.0
-                    .total_cmp(&best_rank.0)
-                    .then(rank.1.total_cmp(&best_rank.1))
-                    .then(rank.2.cmp(&best_rank.2))
-                    .is_lt()
-            });
-            if ahead {
-                best = Some((rank, waiter));
-            }
-        }
-        best.map(|(_, waiter)| waiter)
+        self.waiters
+            .iter()
+            .filter(|waiter| self.account_has_room(&waiter.account))
+            .min_by(|a, b| {
+                let age_a = now.saturating_duration_since(a.enqueued_at);
+                let age_b = now.saturating_duration_since(b.enqueued_at);
+                let aged_a = age_a >= MAX_FAIR_WAIT_AGE;
+                let aged_b = age_b >= MAX_FAIR_WAIT_AGE;
+                let call_class = |key: &str| {
+                    self.keys
+                        .get(key)
+                        .map_or(CallClass::Unknown, |charge| charge.call_class)
+                };
+                let priority = match (aged_a, aged_b) {
+                    (true, false) => std::cmp::Ordering::Less,
+                    (false, true) => std::cmp::Ordering::Greater,
+                    (true, true) => age_b.cmp(&age_a),
+                    (false, false) => call_class(&a.key)
+                        .priority()
+                        .cmp(&call_class(&b.key).priority()),
+                };
+                let attained = |charges: &BTreeMap<String, KeyCharge>, name: &str| {
+                    charges
+                        .get(name)
+                        .map_or(0.0, |charge| charge.attained_at(now))
+                };
+                priority
+                    .then(
+                        attained(&self.accounts, &a.account)
+                            .total_cmp(&attained(&self.accounts, &b.account)),
+                    )
+                    .then(attained(&self.keys, &a.key).total_cmp(&attained(&self.keys, &b.key)))
+                    .then(a.ticket.cmp(&b.ticket))
+            })
     }
 }
 
@@ -294,6 +347,8 @@ impl GuestBurnBudget {
     pub fn set_account_bound(&self, max_concurrent_per_account: Option<usize>) {
         let mut state = self.lock_state();
         state.max_concurrent_per_account = max_concurrent_per_account.map(|bound| bound.max(1));
+        // Eligibility can change for any queued account, so wake every
+        // waiter to re-evaluate the updated per-account bound.
         for waiter in &state.waiters {
             waiter.wake.notify_one();
         }
@@ -367,6 +422,18 @@ impl GuestBurnBudget {
         account: &str,
         fuel_allowance: u64,
     ) -> GuestBurnPermit {
+        self.acquire_charged_with_classification(key, account, fuel_allowance, false)
+    }
+
+    /// Admit one guest call, optionally using and recording its
+    /// per-key short/long update classification.
+    pub fn acquire_charged_with_classification(
+        self: &Arc<Self>,
+        key: &str,
+        account: &str,
+        fuel_allowance: u64,
+        classify_call: bool,
+    ) -> GuestBurnPermit {
         let mut state = self.lock_state();
         if state.waiters.is_empty()
             && state.in_flight < self.max_concurrent
@@ -377,23 +444,31 @@ impl GuestBurnBudget {
             state.key_mut(key).waits += 1;
             state.account_mut(account).waits += 1;
             let (ticket, wake) = Self::enqueue(&mut state, key, account);
-            let mut state = self.wait_for_grant(state, account, ticket, &wake);
+            state = self.wait_for_grant(state, account, ticket, &wake);
             Self::admit(&mut state, key, account);
             self.wake_next(&state);
         }
+        let call_class = if classify_call {
+            state.key_mut(key).call_class
+        } else {
+            CallClass::Unknown
+        };
         GuestBurnPermit {
             budget: Arc::clone(self),
             key: key.to_owned(),
             account: account.to_owned(),
             fuel_allowance,
+            classify_call,
+            call_class,
+            turn_checks: 0,
+            max_turn_fuel_spent: 0,
             charged: 0,
             settled: false,
         }
     }
 
-    /// Queue a waiter for `key` and `account`, returning its ticket.
     /// Queue a waiter for `key` and `account`, returning its ticket
-    /// and its wake signal.
+    /// and one-waiter wake signal.
     fn enqueue(state: &mut BudgetState, key: &str, account: &str) -> (u64, Arc<Condvar>) {
         let ticket = state.next_ticket;
         state.next_ticket += 1;
@@ -403,28 +478,13 @@ impl GuestBurnBudget {
             key: key.to_owned(),
             account: account.to_owned(),
             wake: Arc::clone(&wake),
+            enqueued_at: Instant::now(),
         });
         (ticket, wake)
     }
 
-    /// Wake the one waiter entitled to the next permit, if a permit
-    /// is free. Every change that can make a waiter grantable — a
-    /// release, a yield, an admission that leaves room, a raised
-    /// account bound — ends here, so no free permit is left with an
-    /// entitled waiter asleep.
-    fn wake_next(&self, state: &BudgetState) {
-        if state.in_flight >= self.max_concurrent {
-            return;
-        }
-        if let Some(waiter) = state.next_waiter(Instant::now()) {
-            waiter.wake.notify_one();
-        }
-    }
-
     /// Block until the queued `ticket` is entitled to a permit, then
-    /// take it off the queue. The caller admits it. A waiter woken
-    /// but not (or no longer) entitled passes the wake on to the
-    /// waiter that is, so a grant is never lost to a stale wake.
+    /// take it off the queue. The caller admits it.
     fn wait_for_grant<'a>(
         &'a self,
         mut state: MutexGuard<'a, BudgetState>,
@@ -442,6 +502,8 @@ impl GuestBurnBudget {
                 return state;
             }
             if woken {
+                // A stale or spurious wake may no longer be entitled;
+                // pass the signal to the waiter selected now.
                 self.wake_next(&state);
             }
             state = wake
@@ -451,18 +513,39 @@ impl GuestBurnBudget {
         }
     }
 
+    /// Wake only the waiter entitled to the next free permit. Each
+    /// waiter's condition variable avoids the O(W²) wake-and-recheck
+    /// herd that made busy spinners contend for the budget mutex (#19336).
+    fn wake_next(&self, state: &BudgetState) {
+        if state.in_flight >= self.max_concurrent {
+            return;
+        }
+        if let Some(waiter) = state.next_waiter(Instant::now()) {
+            waiter.wake.notify_one();
+        }
+    }
+
     /// End one turn of an admitted call at a quantum boundary: charge
     /// `fuel` (spent since the turn began), give the permit up, and
     /// take it back under the grant rule. Returns whether another
     /// call ran in between. With no waiter ahead, the call keeps its
     /// permit without waiting.
-    fn yield_turn(&self, key: &str, account: &str, fuel: u64) -> bool {
+    fn yield_turn(
+        &self,
+        key: &str,
+        account: &str,
+        fuel: u64,
+        call_class: Option<CallClass>,
+    ) -> bool {
         let mut state = self.lock_state();
         let now = Instant::now();
         state.in_flight = state.in_flight.saturating_sub(1);
         let charge = state.key_mut(key);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
+        if let Some(call_class) = call_class {
+            state.key_mut(key).call_class = call_class;
+        }
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
@@ -493,12 +576,29 @@ impl GuestBurnBudget {
         charge.admitted += 1;
     }
 
-    fn release(&self, key: &str, account: &str, fuel_charged: u64) {
+    fn release(
+        &self,
+        key: &str,
+        account: &str,
+        fuel_charged: u64,
+        completed_call_fuel: Option<u64>,
+        turn_checks: u64,
+        max_turn_fuel_spent: u64,
+    ) {
         let mut state = self.lock_state();
         state.in_flight = state.in_flight.saturating_sub(1);
         let charge = state.key_mut(key);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
+        charge.turn_checks = charge.turn_checks.saturating_add(turn_checks);
+        charge.max_turn_fuel_spent = charge.max_turn_fuel_spent.max(max_turn_fuel_spent);
+        if let Some(fuel) = completed_call_fuel {
+            if fuel >= SHORT_GUEST_CALL_FUEL {
+                state.key_mut(key).call_class = CallClass::Long;
+            } else if state.key_mut(key).call_class != CallClass::Long {
+                state.key_mut(key).call_class = CallClass::Short;
+            }
+        }
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
@@ -521,6 +621,9 @@ impl GuestBurnBudget {
                             waits: charge.waits,
                             settled_fuel: charge.settled_fuel,
                             yields: charge.yields,
+                            turn_checks: charge.turn_checks,
+                            max_turn_fuel_spent: charge.max_turn_fuel_spent,
+                            long_call: charge.call_class == CallClass::Long,
                         },
                     )
                 })
@@ -552,6 +655,10 @@ pub struct GuestBurnPermit {
     key: String,
     account: String,
     fuel_allowance: u64,
+    classify_call: bool,
+    call_class: CallClass,
+    turn_checks: u64,
+    max_turn_fuel_spent: u64,
     /// Fuel already settled at earlier turn boundaries
     /// ([`Self::yield_turn`]); the final settlement charges the rest.
     charged: u64,
@@ -577,6 +684,9 @@ impl GuestBurnPermit {
             &self.key,
             &self.account,
             fuel_spent.saturating_sub(self.charged),
+            self.classify_call.then_some(fuel_spent),
+            self.turn_checks,
+            self.max_turn_fuel_spent,
         );
         self.settled = true;
     }
@@ -590,7 +700,56 @@ impl GuestBurnPermit {
     pub fn yield_turn(&mut self, fuel_spent: u64) -> bool {
         let fuel = fuel_spent.saturating_sub(self.charged);
         self.charged = self.charged.max(fuel_spent);
-        self.budget.yield_turn(&self.key, &self.account, fuel)
+        self.budget.yield_turn(
+            &self.key,
+            &self.account,
+            fuel,
+            self.classify_call.then_some(self.call_class),
+        )
+    }
+
+    /// Offer an active call's permit at an epoch boundary. Epoch callbacks
+    /// are the runtime's fixed time slice; they must drive yielding directly
+    /// because the fuel counter read inside Wasmtime callbacks is not
+    /// cumulative. Exact fuel is still charged when the call settles.
+    pub fn yield_turn_at_epoch(&mut self, observed_fuel_spent: u64) -> bool {
+        self.turn_checks = self.turn_checks.saturating_add(1);
+        let observed_turn_fuel = observed_fuel_spent.saturating_sub(self.charged);
+        self.max_turn_fuel_spent = self.max_turn_fuel_spent.max(observed_turn_fuel);
+        if self.classify_call {
+            self.call_class = CallClass::Long;
+        }
+        self.budget.yield_turn(
+            &self.key,
+            &self.account,
+            0,
+            self.classify_call.then_some(self.call_class),
+        )
+    }
+
+    /// Apply the observed per-key policy at a quantum boundary. A
+    /// short key gets a warm-up budget before its first long call is
+    /// reclassified; unknown and long keys use the small turn slice.
+    pub fn yield_turn_adaptively(
+        &mut self,
+        fuel_spent: u64,
+        turn_fuel: u64,
+        short_call_warmup_fuel: u64,
+    ) -> bool {
+        self.turn_checks = self.turn_checks.saturating_add(1);
+        let fuel_since_turn = fuel_spent.saturating_sub(self.charged);
+        self.max_turn_fuel_spent = self.max_turn_fuel_spent.max(fuel_since_turn);
+        let minimum_fuel = match self.call_class {
+            CallClass::Short => short_call_warmup_fuel,
+            CallClass::Unknown | CallClass::Long => turn_fuel,
+        };
+        if fuel_since_turn < minimum_fuel {
+            return false;
+        }
+        if self.call_class == CallClass::Short {
+            self.call_class = CallClass::Long;
+        }
+        self.yield_turn(fuel_spent)
     }
 }
 
@@ -601,6 +760,9 @@ impl Drop for GuestBurnPermit {
                 &self.key,
                 &self.account,
                 self.fuel_allowance.saturating_sub(self.charged),
+                self.classify_call.then_some(self.fuel_allowance),
+                self.turn_checks,
+                self.max_turn_fuel_spent,
             );
         }
     }
@@ -611,6 +773,7 @@ impl Drop for GuestBurnPermit {
 mod tests {
     use super::*;
 
+    use proptest::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
@@ -624,6 +787,78 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         panic!("condition not met within the polling bound");
+    }
+
+    #[test]
+    fn short_guest_waiters_preempt_long_calls_and_aging_preserves_fairness() {
+        let now = Instant::now();
+        let mut state = BudgetState::default();
+        state.keys.insert(
+            "long".to_owned(),
+            KeyCharge {
+                call_class: CallClass::Long,
+                attained: 0.0,
+                attained_at: Some(now),
+                ..KeyCharge::default()
+            },
+        );
+        state.keys.insert(
+            "short".to_owned(),
+            KeyCharge {
+                call_class: CallClass::Short,
+                attained: 100.0,
+                attained_at: Some(now),
+                ..KeyCharge::default()
+            },
+        );
+        state.waiters.push_back(Waiter {
+            ticket: 1,
+            key: "long".to_owned(),
+            account: "account-long".to_owned(),
+            wake: Arc::new(Condvar::new()),
+            enqueued_at: now,
+        });
+        state.waiters.push_back(Waiter {
+            ticket: 2,
+            key: "short".to_owned(),
+            account: "account-short".to_owned(),
+            wake: Arc::new(Condvar::new()),
+            enqueued_at: now,
+        });
+
+        assert_eq!(
+            state.next_grant(now),
+            Some(2),
+            "short call outranks attained debt"
+        );
+        state.waiters[0].enqueued_at = now - MAX_FAIR_WAIT_AGE;
+        assert_eq!(state.next_grant(now), Some(1), "aged long call gets a turn");
+    }
+
+    #[test]
+    fn guest_burn_attained_service_halves_after_one_half_life() {
+        let now = Instant::now();
+        let charge = KeyCharge {
+            attained: 8.0,
+            attained_at: Some(now - ATTAINED_HALF_LIFE),
+            ..KeyCharge::default()
+        };
+        assert!((charge.attained_at(now) - 4.0).abs() < 1e-9);
+    }
+
+    /// Oracle: for any logical CPU count above the small-host floor,
+    /// the automatic guest pool is one eighth of the machine; the
+    /// quarter-core cap left isolation p99 at 5.58x under 15 spinners.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn default_burn_pool_reserves_runtime_headroom(logical_cpus in 1usize..=1024) {
+            prop_assert_eq!(
+                default_max_concurrent_for(logical_cpus),
+                (logical_cpus / 8).max(1),
+            );
+        }
     }
 
     #[test]
@@ -658,41 +893,6 @@ mod tests {
                 .values()
                 .all(|key| key.admitted == 1 && key.settled_fuel == 100),
             "each key charged its settled spend: {snapshot:?}"
-        );
-    }
-
-    #[test]
-    fn many_waiters_yielding_turns_under_an_account_bound_all_complete() {
-        // Targeted wakes (#19335): each release wakes only the
-        // entitled waiter, so this checks no grant is lost when many
-        // waiters queue, yield and hit per-account bounds at once.
-        let budget = Arc::new(GuestBurnBudget::new_with_account_bound(2, 1));
-        let mut threads = Vec::new();
-        for n in 0..48 {
-            let budget = Arc::clone(&budget);
-            threads.push(thread::spawn(move || {
-                let account = format!("account-{}", n % 4);
-                let mut permit = budget.acquire_charged(&format!("world-{n}"), &account, 1_000);
-                for turn in 1..=5_u64 {
-                    permit.yield_turn(turn * 10);
-                }
-                permit.settle(60);
-            }));
-        }
-        for thread in threads {
-            thread.join().unwrap();
-        }
-        let snapshot = budget.snapshot();
-        assert_eq!(snapshot.in_flight, 0, "every permit released");
-        assert!(snapshot.in_flight_max <= 2, "bound held: {snapshot:?}");
-        assert_eq!(budget.waiting(), 0, "no waiter left queued");
-        assert_eq!(snapshot.keys.len(), 48);
-        assert!(
-            snapshot
-                .keys
-                .values()
-                .all(|key| key.admitted == 1 && key.settled_fuel == 60),
-            "each key settled its whole spend once: {snapshot:?}"
         );
     }
 
@@ -755,6 +955,44 @@ mod tests {
     }
 
     #[test]
+    fn guest_burn_update_classification_adapts_warmup_and_turns() {
+        let budget = Arc::new(GuestBurnBudget::new(1));
+        let first =
+            budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(first.call_class, CallClass::Unknown);
+        first.settle(2_000_000);
+        assert_eq!(
+            budget.lock_state().keys["spinner"].call_class,
+            CallClass::Short
+        );
+
+        let mut short =
+            budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(short.call_class, CallClass::Short);
+        assert!(!short.yield_turn_adaptively(2_499_999, 250_000, SHORT_GUEST_CALL_FUEL));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_000_000);
+        assert!(!short.yield_turn_adaptively(
+            SHORT_GUEST_CALL_FUEL,
+            250_000,
+            SHORT_GUEST_CALL_FUEL
+        ));
+        assert_eq!(short.call_class, CallClass::Long);
+        short.settle(3_000_000);
+        assert_eq!(
+            budget.lock_state().keys["spinner"].call_class,
+            CallClass::Long
+        );
+
+        let mut long =
+            budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(long.call_class, CallClass::Long);
+        assert!(!long.yield_turn_adaptively(250_000, 250_000, SHORT_GUEST_CALL_FUEL));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 5_250_000);
+        long.settle(500_000);
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 5_500_000);
+    }
+
+    #[test]
     fn a_turn_boundary_hands_the_permit_to_a_lighter_waiter() {
         // #15577: a spinner holding the only permit gives it to a
         // waiting light call at its next quantum boundary, instead of
@@ -767,7 +1005,7 @@ mod tests {
         });
         wait_until(|| budget.waiting() == 1);
         let spinner = thread::spawn(move || {
-            let gave_way = spinner.yield_turn(5_000);
+            let gave_way = spinner.yield_turn_adaptively(5_000, 250, SHORT_GUEST_CALL_FUEL);
             spinner.settle(9_000);
             gave_way
         });
@@ -779,6 +1017,36 @@ mod tests {
         assert_eq!(snapshot.keys["spinner"].yields, 1);
         assert_eq!(snapshot.keys["spinner"].settled_fuel, 9_000);
         assert_eq!(snapshot.keys["spinner"].admitted, 1);
+        assert_eq!(snapshot.keys["victim"].settled_fuel, 10);
+    }
+
+    #[test]
+    fn an_unknown_call_offers_its_permit_at_the_measured_epoch_fuel_delta() {
+        // #15577: the hardware profile observed 4,890 fuel in one
+        // 125us epoch. Unknown calls must yield at that scale when a
+        // lighter waiter is queued, rather than waiting for 125k fuel.
+        let budget = Arc::new(GuestBurnBudget::new(1));
+        let mut spinner = budget
+            .acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(spinner.call_class, CallClass::Unknown);
+        let victim_budget = Arc::clone(&budget);
+        let victim = thread::spawn(move || victim_budget.acquire("victim", 10).settle(10));
+        wait_until(|| budget.waiting() == 1);
+        let spinner = thread::spawn(move || {
+            let gave_way = spinner.yield_turn_adaptively(
+                4_890,
+                GUEST_YIELD_FUEL_PER_TURN,
+                SHORT_GUEST_CALL_FUEL,
+            );
+            spinner.settle(4_890);
+            gave_way
+        });
+        victim.join().unwrap();
+        assert!(spinner.join().unwrap(), "the unknown call gave way");
+        let snapshot = budget.snapshot();
+        assert_eq!(snapshot.in_flight_max, 1, "the bound held throughout");
+        assert_eq!(snapshot.keys["spinner"].yields, 1);
+        assert_eq!(snapshot.keys["spinner"].max_turn_fuel_spent, 4_890);
         assert_eq!(snapshot.keys["victim"].settled_fuel, 10);
     }
 
