@@ -73,7 +73,7 @@ for surface, binding in expected.items():
       binding = surfaces.{surface};
     }}'''
     result = subprocess.run(
-        ["nix", "eval", "--json", "--expr", expression],
+        ["nix", "eval", "--impure", "--json", "--expr", expression],
         cwd=root,
         check=False,
         capture_output=True,
