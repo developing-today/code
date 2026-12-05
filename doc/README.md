@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T00-38-14Z_verification_pool-routing-frontier-8991-after-1340-recheck/` — #19953 slice of #8991: Native sub-issue roster re-read live: exactly 3 — #19324 (closed), #9563 (open, upd 2026-12-02T20:24:50Z, status/blocked live-dispatch measurement), #19488 (closed). The body's checklist children (#1334/#1335/#1338/#1340/#1342) are members by label/checklist, 
+
 - `2026-12-05T00-33-13Z_verification_fleet-orchestration-frontier-12950-after-1334-standdowns/` — #19950 slice of #12950: The native roster is unchanged in shape since slice #19718's record (2026-12-04T17:10:36Z): 13 native sub-issues, 4 closed / 9 open (roster re-read live this lane).
 
 - `2026-12-04T23-57-01Z_verification_mcpx-maintenance-frontier-after-19720/` — #19934 slice of #12459: frontier re-verification after slice #19720 — the strict wake has not fired (#10471 still open, no new sub-issue), but #10471's implementation PR #15609 has merged (`1685021135`); only the current-main timing verdict is outstanding, parked on queued Fleet dispatch `fp_4e1e97d6e061fe09450c1690c02b9dcc` (queue task 23683). Author: Archer lane 1722-N.
