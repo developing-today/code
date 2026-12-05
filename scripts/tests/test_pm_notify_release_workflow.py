@@ -31,6 +31,9 @@ class PmNotifyReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/cf-worker-versions-release.yml", wrapper)
         self.assertIn("worker: pm-notify", wrapper)
         self.assertIn("record_workflow: pm-notify-deploy.yml", wrapper)
+        # The shared recorder pushes workers.json to main. Watching that
+        # file would turn every deploy record into another deploy.
+        self.assertNotIn('"pm-stack/platform/workers.json"', wrapper)
 
     def test_shared_gate_checks_status_and_exact_deployed_version(self):
         self.assertIn("- pm-notify", SHARED)
