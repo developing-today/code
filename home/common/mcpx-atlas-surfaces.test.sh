@@ -88,5 +88,22 @@ for surface, binding in expected.items():
         raise SystemExit(f"{surface} config does not use its dedicated secret environment name")
     if generated["mcpServers"]["shared"]["command"] != "mock":
         raise SystemExit(f"{surface} config dropped the shared mcpx server catalog")
+module_check = subprocess.run(
+    [
+        "nix",
+        "eval",
+        "--impure",
+        "--json",
+        "--extra-experimental-features",
+        "nix-command flakes",
+        '.#nixosConfigurations.amd.config.home-manager.users.user.systemd.user.services.opencode.Unit."X-RestartIfChanged"',
+    ],
+    cwd=root,
+    check=False,
+    capture_output=True,
+    text=True,
+)
+if module_check.returncode != 0:
+    raise SystemExit(f"NixOS module evaluation failed for the OpenCode unit: {module_check.stderr}")
 print("ok - OpenCode and OpenChamber have distinct endpoint and secret-name bindings")
 PY

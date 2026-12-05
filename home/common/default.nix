@@ -1279,7 +1279,12 @@ in
   # Helper-only unit changes must not interrupt the server (#10639).
   # Home Manager still reloads the unit; the activation below owns build
   # changes explicitly, using only the serving package's store path as key.
-  systemd.user.services.opencode.Unit."X-RestartIfChanged" = false;
+  systemd.user.services.opencode.Unit = {
+    "X-RestartIfChanged" = false;
+  } // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+    After = [ "mcpx-atlas-opencode.service" ];
+    Wants = [ "mcpx-atlas-opencode.service" ];
+  };
   # The package launcher forwards TERM from the systemd main process to the
   # serving child. With the default control-group kill mode, systemd also
   # signals that child directly, so one stop becomes two TERM deliveries and
@@ -1394,10 +1399,6 @@ in
   systemd.user.services.mcpx-atlas-openchamber = lib.mkIf atlasSurfaceIsolationEnabled
     (mcpxAtlasSurfaceService "openchamber");
 
-  systemd.user.services.opencode.Unit = lib.mkIf atlasSurfaceIsolationEnabled {
-    After = [ "mcpx-atlas-opencode.service" ];
-    Wants = [ "mcpx-atlas-opencode.service" ];
-  };
   systemd.user.services.openchamber.Unit = lib.mkIf atlasSurfaceIsolationEnabled {
     After = [ "mcpx-atlas-openchamber.service" ];
     Requires = [ "mcpx-atlas-openchamber.service" ];
