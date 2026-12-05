@@ -136,10 +136,12 @@
 #                             never a fresh anonymous mktemp dir
 #                             (darwin-nix#373). Created mode 0700:
 #                             it holds minted database tokens.
+#   TURSO_EXPORT_CLASS      optional mesh seam: `a` (default) or `b`;
+#                             class B excludes the platform databases.
 #   TURSO_EXPORT_ONLY       optional mesh seam: export exactly this
-#                             class-A database instead of the full
-#                             inventory. Requires the two output paths
-#                             below; an unknown database is an error.
+#                             database instead of the full inventory.
+#                             Requires the two output paths below; a
+#                             database absent from the inventory is an error.
 #   TURSO_EXPORT_SQL_OUT    optional mesh seam: write the repaired,
 #                             validated SQL dump here instead of filing
 #                             a cold-store backup.
@@ -161,16 +163,42 @@ fi
 EXPORT_ONLY="${TURSO_EXPORT_ONLY:-}"
 EXPORT_SQL_OUT="${TURSO_EXPORT_SQL_OUT:-}"
 EXPORT_SQLITE_OUT="${TURSO_EXPORT_SQLITE_OUT:-}"
+MESH_CLASS="${TURSO_EXPORT_CLASS:-a}"
 MESH_OUTPUT_MODE=0
 if [[ -n ${EXPORT_ONLY} || -n ${EXPORT_SQL_OUT} || -n ${EXPORT_SQLITE_OUT} ]]; then
   if [[ -z ${EXPORT_ONLY} || -z ${EXPORT_SQL_OUT} || -z ${EXPORT_SQLITE_OUT} ]]; then
     echo "turso export: TURSO_EXPORT_ONLY, TURSO_EXPORT_SQL_OUT and TURSO_EXPORT_SQLITE_OUT must be set together" >&2
     exit 2
   fi
-  case "${EXPORT_ONLY}" in
-  atlas | fleet-platform | fleet-queue) ;;
+  case "${MESH_CLASS}" in
+  a)
+    case "${EXPORT_ONLY}" in
+    atlas | fleet-platform | fleet-queue) ;;
+    *)
+      echo "turso export: unsupported class-A database name" >&2
+      exit 2
+      ;;
+    esac
+    ;;
+  b)
+    case "${EXPORT_ONLY}" in
+    atlas | fleet-platform | fleet-queue)
+      printf 'turso export: class-B mesh export cannot select class-A database %s\n' \
+        "${EXPORT_ONLY}" >&2
+      exit 2
+      ;;
+    esac
+    if [[ ! ${EXPORT_ONLY} =~ ^[A-Za-z0-9._-]+$ ]]; then
+      echo "turso export: invalid class-B database name" >&2
+      exit 2
+    fi
+    if [[ ${EXPORT_ONLY} == "." || ${EXPORT_ONLY} == ".." ]]; then
+      echo "turso export: invalid class-B database name" >&2
+      exit 2
+    fi
+    ;;
   *)
-    echo "turso export: unsupported class-A database name" >&2
+    echo "turso export: TURSO_EXPORT_CLASS must be a or b" >&2
     exit 2
     ;;
   esac
@@ -193,7 +221,8 @@ fi
 
 if [[ -z ${TURSO_PLATFORM_API_TOKEN:-} ]]; then
   if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
-    echo "turso export: ERROR: TURSO_PLATFORM_API_TOKEN not set for class-A mesh export" >&2
+    printf 'turso export: ERROR: TURSO_PLATFORM_API_TOKEN not set for class-%s mesh export\n' \
+      "${MESH_CLASS}" >&2
     exit 1
   fi
   echo "turso export: skipped (TURSO_PLATFORM_API_TOKEN not set)"
@@ -345,7 +374,8 @@ if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
     fi
   done
   if [[ ${#selected_rows[@]} -ne 1 ]]; then
-    echo "turso export: ERROR: class-A database ${EXPORT_ONLY} is not present exactly once in the Platform API inventory" >&2
+    printf 'turso export: ERROR: class-%s database %s is not present exactly once in the Platform API inventory\n' \
+      "${MESH_CLASS}" "${EXPORT_ONLY}" >&2
     exit 1
   fi
   DB_ROWS=("${selected_rows[@]}")
@@ -696,4 +726,8 @@ if [[ ${FAILURES} -gt 0 ]]; then
   echo "turso export: ${FAILURES} of ${#DB_ROWS[@]} database(s) FAILED" >&2
   exit 1
 fi
-echo "turso export: all ${#DB_ROWS[@]} database(s) filed"
+if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+  echo "turso export: mesh artifacts ready for ${#DB_ROWS[@]} database(s)"
+else
+  echo "turso export: all ${#DB_ROWS[@]} database(s) filed"
+fi

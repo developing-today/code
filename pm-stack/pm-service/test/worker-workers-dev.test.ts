@@ -32,7 +32,7 @@ describe("pm-service workers.dev health-only gate (#19525)", () => {
     const d1 = new CountingD1();
     const response = await handlePmServiceFetch(new Request(`${WORKERS_DEV}/health`), {
       VERSION: "test-commit-sha",
-      PM_TENANT_D1: d1,
+      PM_TENANT_US_D1: d1,
     });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { ok: boolean; service: string; version: string };
@@ -45,7 +45,7 @@ describe("pm-service workers.dev health-only gate (#19525)", () => {
   test("GET on a workers.dev API path is 404 and never reaches the tenant store", async () => {
     const d1 = new CountingD1();
     const response = await handlePmServiceFetch(new Request(`${WORKERS_DEV}/api/projects`), {
-      PM_TENANT_D1: d1,
+      PM_TENANT_US_D1: d1,
     });
     expect(response.status).toBe(404);
     expect(d1.prepares).toBe(0);
@@ -54,7 +54,7 @@ describe("pm-service workers.dev health-only gate (#19525)", () => {
   test("POST /health on workers.dev is 404 — health is GET-only", async () => {
     const d1 = new CountingD1();
     const response = await handlePmServiceFetch(new Request(`${WORKERS_DEV}/health`, { method: "POST" }), {
-      PM_TENANT_D1: d1,
+      PM_TENANT_US_D1: d1,
     });
     expect(response.status).toBe(404);
     expect(d1.prepares).toBe(0);
@@ -63,18 +63,18 @@ describe("pm-service workers.dev health-only gate (#19525)", () => {
   test("workers.dev /login is 404 before any browser-auth handling", async () => {
     const d1 = new CountingD1();
     const response = await handlePmServiceFetch(new Request(`${WORKERS_DEV}/login`), {
-      PM_TENANT_D1: d1,
+      PM_TENANT_US_D1: d1,
     });
     expect(response.status).toBe(404);
     expect(d1.prepares).toBe(0);
   });
 
-  test("the same API path on a non-workers.dev host still reaches the tenant store", async () => {
+  test("the service host refuses API access when browser OAuth is not composed", async () => {
     const d1 = new CountingD1();
     const response = await handlePmServiceFetch(new Request("https://pm.security.cab/api/projects.json"), {
-      PM_TENANT_D1: d1,
+      PM_TENANT_US_D1: d1,
     });
-    expect(response.status).not.toBe(404);
-    expect(d1.prepares).toBeGreaterThan(0);
+    expect(response.status).toBe(503);
+    expect(d1.prepares).toBe(0);
   });
 });

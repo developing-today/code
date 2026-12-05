@@ -623,7 +623,7 @@ starts the session, and assigns the task to it.
   --title <text>          default: the prompt's first line
   --model <provider/id>   model hint for the session
   --directory <path>      must be the repo's laptop primary or inside it
-  --priority <p>          integer 10-90, or critical|high|normal|low
+  --priority <p>          integer 1..=999, or critical|high|normal|low
   --issue / --no-issue    create the tracking issue (default: issue)
   --wait / --no-wait      wait for the launch to complete (default: wait)";
 
@@ -638,7 +638,7 @@ without launching a session.
   --prompt <text>         required (or --prompt-file)
   --prompt-file <path>    read the prompt from a file
   --kind <kind>           triage|small_fix|pr_shepherd|ci_investigation (default: triage)
-  --priority <p>          integer 10-90, or critical|high|normal|low
+  --priority <p>          integer 1..=999, or critical|high|normal|low
   --model <provider/id>   stored as the payload's model hint only
   --issue                 create a tracking issue first (default: no issue)
   --issue-number <n>      attach to this existing issue instead

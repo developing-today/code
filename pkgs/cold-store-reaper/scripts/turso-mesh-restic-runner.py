@@ -45,9 +45,10 @@ never stores, prints, or logs the value. The repository URL is
 configuration, never hard-coded beyond the documented default
 repository name.
 
-Class A keeps its existing explicit/default invocation. Class B requires
-``--plan`` with the cohort planner's JSON output; the plan is validated and
-only its listed due-cohort databases are passed to the exporter.
+Class A keeps its existing explicit/default invocation. Class B accepts
+either ``--plan`` with the cohort planner's JSON output or ``--inventory``
+with one runtime database name per line plus ``--date``. The resulting plan
+is validated and only its listed due-cohort databases reach the exporter.
 
 Usage:
 
@@ -57,6 +58,8 @@ Usage:
         [--no-retention] [--exported-at ISO-8601]
     turso-mesh-restic-runner.py run --plan due-cohort.json \
         --repo URL --export-cmd 'TEMPLATE' [--work DIR] ...
+    turso db list | turso-mesh-restic-runner.py run --inventory - \
+        --date YYYY-MM-DD --repo URL --export-cmd 'TEMPLATE' ...
 """
 
 import argparse
@@ -105,29 +108,28 @@ RETENTION = (("--keep-daily", "7"), ("--keep-weekly", "8"), ("--keep-monthly", "
 SNAPSHOT_CLASSES = frozenset({"a", "b"})
 
 
-def load_class_b_plan(path):
-    """Read and validate the cohort planner output before any side effects."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            plan = json.load(handle)
-    except (OSError, ValueError) as exc:
-        raise ValueError("cannot read class-B cohort plan %s: %s" % (path, exc))
-    if not isinstance(plan, dict):
-        raise ValueError("class-B cohort plan must be a JSON object")
-
-    day_text = plan.get("date")
+def _parse_class_b_date(day_text, label):
+    """Parse one strict YYYY-MM-DD date used by the cohort planner."""
     try:
         day = date.fromisoformat(day_text) if isinstance(day_text, str) else None
     except ValueError:
         day = None
     if day is None or day.isoformat() != day_text:
-        raise ValueError("class-B cohort plan date must be YYYY-MM-DD")
+        raise ValueError("%s must be YYYY-MM-DD" % label)
+    return day
 
+
+def validate_class_b_plan(plan):
+    """Validate planner output before any file, subprocess, or network effect."""
+    if not isinstance(plan, dict):
+        raise ValueError("class-B cohort plan must be a JSON object")
+
+    day_text = plan.get("date")
+    day = _parse_class_b_date(day_text, "class-B cohort plan date")
     cohort = plan.get("cohort")
     if type(cohort) is not int or not 0 <= cohort < COHORT_PLANNER.COHORTS:
         raise ValueError(
-            "class-B cohort plan cohort must be 0..%d"
-            % (COHORT_PLANNER.COHORTS - 1)
+            "class-B cohort plan cohort must be 0..%d" % (COHORT_PLANNER.COHORTS - 1)
         )
     expected = COHORT_PLANNER.cohort_for_date(day)
     if cohort != expected:
@@ -172,6 +174,23 @@ def load_class_b_plan(path):
         "databases": list(databases),
         "excluded_class_a": list(excluded),
     }
+
+
+def load_class_b_plan(path):
+    """Read and validate the cohort planner output before any side effects."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            plan = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise ValueError("cannot read class-B cohort plan %s: %s" % (path, exc))
+    return validate_class_b_plan(plan)
+
+
+def plan_class_b_from_inventory(lines, date_text):
+    """Build the due plan from runtime inventory lines and validate it."""
+    day = _parse_class_b_date(date_text, "--date")
+    inventory = COHORT_PLANNER.read_inventory(lines)
+    return validate_class_b_plan(COHORT_PLANNER.plan(inventory, day))
 
 
 def _run(cmd, **kw):
@@ -310,9 +329,7 @@ def run(
                 compress_dump(dump, stage / ("%s.sql.zst" % db), compress_cmd)
                 dump.unlink()
                 sqlite.unlink()
-                restic_backup(
-                    db, stage, repo, restic_bin, env, snapshot_class
-                )
+                restic_backup(db, stage, repo, restic_bin, env, snapshot_class)
             finally:
                 if stage.exists() and not stage.is_symlink():
                     shutil.rmtree(stage)
@@ -349,10 +366,21 @@ def main(argv=None):
         default=[],
         help="class-A database to back up (repeatable; default: class-A three)",
     )
-    run_p.add_argument(
+    input_mode = run_p.add_mutually_exclusive_group()
+    input_mode.add_argument(
         "--plan",
         metavar="FILE",
         help="cohort planner JSON; selects class-B mode and only its due databases",
+    )
+    input_mode.add_argument(
+        "--inventory",
+        metavar="FILE|-",
+        help="runtime database names, one per line; use - to read stdin",
+    )
+    run_p.add_argument(
+        "--date",
+        metavar="YYYY-MM-DD",
+        help="due cohort date; required with --inventory",
     )
     run_p.add_argument(
         "--repo",
@@ -376,8 +404,17 @@ def main(argv=None):
     run_p.add_argument("--exported-at", default=None)
     run_p.add_argument("--no-retention", action="store_true")
     args = parser.parse_args(argv)
-    if args.plan and args.db:
-        print("turso-mesh-restic: --plan cannot be combined with --db", file=sys.stderr)
+    if (args.plan or args.inventory) and args.db:
+        print(
+            "turso-mesh-restic: --db cannot be combined with class-B input",
+            file=sys.stderr,
+        )
+        return 2
+    if args.inventory and not args.date:
+        print("turso-mesh-restic: --inventory requires --date", file=sys.stderr)
+        return 2
+    if args.date and not args.inventory:
+        print("turso-mesh-restic: --date requires --inventory", file=sys.stderr)
         return 2
     plan = None
     if args.plan:
@@ -385,6 +422,19 @@ def main(argv=None):
             plan = load_class_b_plan(args.plan)
         except ValueError as exc:
             print("turso-mesh-restic: invalid class-B plan: %s" % exc, file=sys.stderr)
+            return 2
+    elif args.inventory:
+        try:
+            if args.inventory == "-":
+                plan = plan_class_b_from_inventory(sys.stdin, args.date)
+            else:
+                with open(args.inventory, encoding="utf-8") as handle:
+                    plan = plan_class_b_from_inventory(handle, args.date)
+        except (OSError, ValueError) as exc:
+            print(
+                "turso-mesh-restic: invalid class-B inventory: %s" % exc,
+                file=sys.stderr,
+            )
             return 2
     exported_at = args.exported_at or datetime.now(timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"

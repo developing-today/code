@@ -7,9 +7,12 @@ description = "Foundation leaf modules of the id crate (Phase 1 of the pkgs/id c
 license = "MIT OR Apache-2.0"
 
 [features]
-default = ["world", "sandbox"]
-world = ["dep:rmp-serde", "dep:flate2", "dep:serde_bytes"]
-sandbox = []
+default = ["world-state", "sandbox-exec"]
+world-state = ["dep:rmp-serde", "dep:flate2", "dep:serde_bytes"]
+sandbox-exec = ["world-state"]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
 web = ["dep:qrcode"]
 test-utils = []
 # Registry exit proof for #1061: registers one test-only provider through the
