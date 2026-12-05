@@ -42,8 +42,20 @@ export const TARGET_ROUTE_MANIFEST: readonly TargetRoute[] = [
   { id: "queue-view", surface: "Queue view", path: "/queue", home: "pm-service", wave: "M5" },
   { id: "health", surface: "Health", path: "/health", home: "front door", wave: "M1" },
   { id: "alerts", surface: "Alerts", path: "/alerts", home: "front door over alerts ledger", wave: "M4" },
-  { id: "alert-preferences", surface: "Alert preferences", path: "/alerts/preferences", home: "front door redirect", wave: "M4" },
-  { id: "notifications", surface: "Notifications", path: "/notifications", home: "front door over unified sends ledger", wave: "M4" },
+  {
+    id: "alert-preferences",
+    surface: "Alert preferences",
+    path: "/alerts/preferences",
+    home: "front door redirect",
+    wave: "M4",
+  },
+  {
+    id: "notifications",
+    surface: "Notifications",
+    path: "/notifications",
+    home: "front door over unified sends ledger",
+    wave: "M4",
+  },
   { id: "pages", surface: "Pages directory", path: "/pages", home: "front door", wave: "M1" },
   { id: "item", surface: "Item detail", path: "/item/<ref>", home: "pm-service", wave: "M7" },
   { id: "discuss", surface: "Discussion", path: "/discuss/<ref>", home: "pm-service", wave: "M7" },
@@ -57,7 +69,13 @@ export const TARGET_ROUTE_MANIFEST: readonly TargetRoute[] = [
   },
   { id: "chat", surface: "Chat", path: "/chat", home: "pm-service", wave: "M5" },
   { id: "not-found", surface: "Unknown-route page", path: "(unknown path)", home: "front door", wave: "M1" },
-  { id: "pm-console", surface: "PM console Now and queue views", path: null, home: "front door over broker projections", wave: "M5/M6" },
+  {
+    id: "pm-console",
+    surface: "PM console Now and queue views",
+    path: null,
+    home: "front door over broker projections",
+    wave: "M5/M6",
+  },
   { id: "pm-dispatch", surface: "pm-dispatch intake API", path: null, home: "Tunnel-tier", wave: "D6" },
   { id: "pm-projector", surface: "pm-projector", path: null, home: "Hosted ReconcileDO twin", wave: null },
   { id: "kaneo", surface: "Kaneo", path: null, home: "Tunnel-tier", wave: "M8" },
@@ -74,7 +92,8 @@ const escapeHtml = (value: string): string =>
  * happened to ship. */
 export function targetPagesDocument(): string {
   const rows = TARGET_ROUTE_MANIFEST.map(
-    (route) => `<tr data-surface="${escapeHtml(route.id)}"><td>${escapeHtml(route.surface)}</td><td><code>${escapeHtml(route.path ?? "Service surface")}</code>${route.redirectTo ? ` → <code>${escapeHtml(route.redirectTo)}</code>` : ""}</td><td>${escapeHtml(route.home)}</td><td>${escapeHtml(route.wave ?? "—")}</td></tr>`,
+    (route) =>
+      `<tr data-surface="${escapeHtml(route.id)}"><td>${escapeHtml(route.surface)}</td><td><code>${escapeHtml(route.path ?? "Service surface")}</code>${route.redirectTo ? ` → <code>${escapeHtml(route.redirectTo)}</code>` : ""}</td><td>${escapeHtml(route.home)}</td><td>${escapeHtml(route.wave ?? "—")}</td></tr>`,
   ).join("");
   return `<!doctype html>
 <html lang="en" data-theme="slate">

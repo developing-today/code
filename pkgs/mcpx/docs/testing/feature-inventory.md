@@ -13,13 +13,13 @@ the counts are re-derivable at any time from the guard's own enumeration
 
 ## Headline counts
 
-| Surface           | Count   | Source                                                                                                                                                 |
-| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/v1` ops         | **87**  | `api.Ops()` (`internal/api/ops*.go`: literal + proto/consumer/exec/settings/resolve/secrets)                                                           |
-| CLI commands      | **72**  | `cli.Commands()` = hand-written + generated (`internal/cli/manual.go:43`); the guard's required set adds the 6 alias-only `App.Handlers()` keys for 78 |
-| Settings          | **238** | `settings.Registry()` (`internal/settings/registry.go:15`)                                                                                             |
-| OpenCode V2 plugin test files | **15** | `plugin/opencode/v2/*.test.ts` (profile, permissions, tools, sampling, picker, session state)                                                         |
-| e2e `Test*` funcs | **377** | `internal/e2e/*_test.go` (including the coverage guard's own tests)                                                                                    |
+| Surface                       | Count   | Source                                                                                                                                                 |
+| ----------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/v1` ops                     | **87**  | `api.Ops()` (`internal/api/ops*.go`: literal + proto/consumer/exec/settings/resolve/secrets)                                                           |
+| CLI commands                  | **72**  | `cli.Commands()` = hand-written + generated (`internal/cli/manual.go:43`); the guard's required set adds the 6 alias-only `App.Handlers()` keys for 78 |
+| Settings                      | **238** | `settings.Registry()` (`internal/settings/registry.go:15`)                                                                                             |
+| OpenCode V2 plugin test files | **15**  | `plugin/opencode/v2/*.test.ts` (profile, permissions, tools, sampling, picker, session state)                                                          |
+| e2e `Test*` funcs             | **377** | `internal/e2e/*_test.go` (including the coverage guard's own tests)                                                                                    |
 
 The issue’s stale row is confirmed stale: CLI commands are enumerable — `cli.Commands()` for help/man/completion and the runtime dispatch table `(&cli.App{}).Handlers()` (`internal/cli/dispatch.go:92`).
 

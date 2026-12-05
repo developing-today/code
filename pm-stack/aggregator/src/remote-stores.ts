@@ -1115,9 +1115,7 @@ export function viewFromRow(row: Record<string, unknown>): SavedViewRow {
   };
 }
 
-export function createTursoViewsRemote(
-  getClient: GetClient = getTursoStoreClient,
-): ViewsRemote & ViewsRuntimeRemote {
+export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClient): ViewsRemote & ViewsRuntimeRemote {
   return {
     async loadAll(): Promise<SavedViewRow[]> {
       const db = await requireClient(getClient);
