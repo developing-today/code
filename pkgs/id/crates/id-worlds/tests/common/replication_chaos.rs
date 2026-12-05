@@ -168,6 +168,14 @@ impl ChaosHarness {
                     Box::new(CheckpointProgram),
                 )
                 .await?;
+            // Retain a header requirement through compaction: append stamps are
+            // dropped there, which can otherwise lower the writer's header and
+            // trigger the receiver's independent downgrade rejection. An empty
+            // declaration performs no fetching and survives checkpoint replay.
+            writer
+                .world()
+                .set_http_fetch_sources(Some(Vec::new()))
+                .await?;
         }
         let (participant, token) = writer
             .world()
