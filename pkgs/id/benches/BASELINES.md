@@ -1155,3 +1155,13 @@ and raising the bound to 4 gives a noisy result with persistent outliers.
 The next slice must reduce victim input-ack tail and then pass five
 reference-host runs for both workloads at the production default; the
 slice-2 acceptance criterion remains open.
+
+An additional bound-5 sizing probe used the same binary. All five
+isolation runs passed the host gate (5-minute load 3.45–3.66), but their
+ratios were 2.477, 2.167, 1.162, 1.136, and 1.355; median 1.355, range
+1.136–2.477, with 0/5 at or below 1.10x. The persistent workload produced
+three gated runs (ratios 1.199, 0.937, 0.784; median 0.937, range
+0.784–1.199; 2/3 at or below 1.10x) before the next gate check found load
+4.07 and stopped the set. This exploratory probe does not support raising
+the production bound and is not a five-run persistent result. Raw output:
+`/tmp/agent-next-27-local-27221-cap5-20261205.txt`.
