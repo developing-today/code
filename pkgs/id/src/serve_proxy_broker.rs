@@ -14,12 +14,9 @@ use ed25519_dalek::VerifyingKey;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 
-use crate::serve_proxy::{
-    ErrorReason, Frame, FrameType, INITIAL_CONNECTION_CREDIT, INITIAL_STREAM_CREDIT,
-};
+use crate::serve_proxy::{ErrorReason, Frame, INITIAL_CONNECTION_CREDIT, INITIAL_STREAM_CREDIT};
 use crate::serve_proxy_leg::{DEFAULT_ESTABLISH_TIMEOUT, ServeProxyTransport, flush_live_leg};
 use crate::serve_proxy_route::LiveLeg;
-use crate::serve_proxy_scheduler::StreamPriority;
 use crate::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry};
 
 /// Iroh ALPN registered by `id serve` for authenticated serve-proxy legs.
@@ -103,55 +100,37 @@ impl ProtocolHandler for ServeProxyProtocol {
                 }
                 Err(_timeout) => return Ok(()),
             };
-        let mut live_leg = LiveLeg::new();
-        if let Some(frame) = &first
-            && let Ok(request) = ResumeRequest::from_frame(frame)
-        {
-            // Stream priorities are not carried by RESUME. Until the broker
-            // session lifecycle stores negotiated priorities, restore them
-            // as interactive so the per-stream replay order is preserved.
-            for (stream_id, _) in request.delivered() {
-                let _ = live_leg.open_stream(*stream_id, StreamPriority::Interactive);
-            }
-        }
-        let mut transport = PrefetchedTransport {
-            inner: transport,
-            first: Some(first),
+        let Some(frame) = first else {
+            return Ok(());
         };
-        let mut sessions = self.sessions.lock().await;
-        if let Err(error) = handle_authenticated_resume(
-            &mut transport,
-            &mut live_leg,
-            &mut sessions,
-            &identity,
-            self.now(),
-        )
-        .await
-        {
+        let mut live_leg = LiveLeg::new();
+        let prepared = {
+            let mut sessions = self.sessions.lock().await;
+            if let Ok(request) = ResumeRequest::from_frame(&frame) {
+                for (stream_id, _) in request.delivered() {
+                    let Some(priority) = sessions.stream_priority(request.token(), *stream_id)
+                    else {
+                        continue;
+                    };
+                    let _ = live_leg.open_stream(*stream_id, priority);
+                }
+            }
+            prepare_authenticated_resume(
+                &frame,
+                &mut live_leg,
+                &mut sessions,
+                &identity,
+                self.now(),
+            )
+        };
+        if let Err(error) = prepared {
             tracing::debug!("serve-proxy RESUME leg ended: {error:#}");
+            return Ok(());
+        }
+        if let Err(error) = flush_live_leg(&mut live_leg, &mut transport).await {
+            tracing::debug!("serve-proxy RESUME response write failed: {error:#}");
         }
         Ok(())
-    }
-}
-
-/// Replays the already-read frame to the shared handler after the acceptor
-/// uses its bounded RESUME vector to restore the leg-local stream table.
-struct PrefetchedTransport<T> {
-    inner: T,
-    first: Option<Option<Frame>>,
-}
-
-impl<T: ServeProxyTransport> ServeProxyTransport for PrefetchedTransport<T> {
-    async fn send_typed_frame(&mut self, frame: &Frame) -> Result<()> {
-        self.inner.send_typed_frame(frame).await
-    }
-
-    async fn recv_typed_frame(&mut self) -> Result<Option<Frame>> {
-        if let Some(first) = self.first.take() {
-            Ok(first)
-        } else {
-            self.inner.recv_typed_frame().await
-        }
     }
 }
 
@@ -189,8 +168,26 @@ pub async fn handle_authenticated_resume<T: ServeProxyTransport>(
         bail!("authenticated leg closed before RESUME frame");
     };
 
-    let Ok(request) = ResumeRequest::from_frame(&frame) else {
-        return refuse_resume(transport, live_leg).await;
+    let outcome =
+        prepare_authenticated_resume(&frame, live_leg, sessions, authenticated_identity, now)?;
+    flush_live_leg(live_leg, transport)
+        .await
+        .context("writing RESUME response to authenticated leg")?;
+    Ok(outcome)
+}
+
+/// Validates one RESUME and queues its metadata response and replay frames.
+/// Callers hold the session lock only for this synchronous phase, then release
+/// it before flushing the live leg to the network.
+pub fn prepare_authenticated_resume(
+    frame: &Frame,
+    live_leg: &mut LiveLeg,
+    sessions: &mut SessionRegistry,
+    authenticated_identity: &VerifyingKey,
+    now: Duration,
+) -> Result<ResumeOutcome> {
+    let Ok(request) = ResumeRequest::from_frame(frame) else {
+        return refuse_resume(live_leg);
     };
 
     // This is a newly established leg. Every stream in the signed vector
@@ -203,11 +200,11 @@ pub async fn handle_authenticated_resume<T: ServeProxyTransport>(
         || live_leg.connection_available() != INITIAL_CONNECTION_CREDIT
         || live_leg.queued_frames() != 0
     {
-        return refuse_resume(transport, live_leg).await;
+        return refuse_resume(live_leg);
     }
 
     let Ok(replay) = sessions.resume(&request, authenticated_identity, now) else {
-        return refuse_resume(transport, live_leg).await;
+        return refuse_resume(live_leg);
     };
 
     let count = replay.len();
@@ -222,22 +219,13 @@ pub async fn handle_authenticated_resume<T: ServeProxyTransport>(
             .send_data(frame)
             .map_err(|_refused| anyhow::anyhow!("live route refused replay DATA"))?;
     }
-    flush_live_leg(live_leg, transport)
-        .await
-        .context("writing RESUME_ACK and replay frames to authenticated leg")?;
     Ok(ResumeOutcome::Replayed { frames: count })
 }
 
-async fn refuse_resume<T: ServeProxyTransport>(
-    transport: &mut T,
-    live_leg: &mut LiveLeg,
-) -> Result<ResumeOutcome> {
+fn refuse_resume(live_leg: &mut LiveLeg) -> Result<ResumeOutcome> {
     let error = Frame::error(ErrorReason::BrokerRefused, "RESUME refused");
     live_leg
         .enqueue_control(error)
         .map_err(|_refused| anyhow::anyhow!("live route refused RESUME error"))?;
-    flush_live_leg(live_leg, transport)
-        .await
-        .context("writing RESUME refusal to authenticated leg")?;
     Ok(ResumeOutcome::Rejected)
 }
