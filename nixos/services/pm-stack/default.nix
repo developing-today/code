@@ -312,9 +312,7 @@ in
     };
 
     home-manager.users.${cfg.user} = {
-      systemd.user.services = lib.filterAttrs (
-        name: _: !(cfg.aggregatorDeployManaged && name == "pm-aggregator")
-      ) {
+      systemd.user.services = {
         pm-projector = {
           Unit = {
             Description = "PM projector + link registry — GitHub projection for the aggregator (NixOS; packaged, pkgs/pm-projector)";
@@ -340,7 +338,7 @@ in
           Install.WantedBy = [ "default.target" ];
         };
 
-        pm-aggregator = {
+        pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged) {
           Unit = {
             Description = "PM aggregator — board / roadmap / quota / needs-you (NixOS; packaged, pkgs/pm-aggregator)";
             After = [ "pm-projector.service" ];

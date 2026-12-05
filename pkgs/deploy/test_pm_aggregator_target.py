@@ -114,10 +114,8 @@ class PmAggregatorTargetTests(unittest.TestCase):
             'aggregatorDeployManaged = lib.mkEnableOption', self.pm_stack
         )
         self.assertIn(
-            'systemd.user.services = lib.filterAttrs', self.pm_stack
-        )
-        self.assertIn(
-            'name == "pm-aggregator"', self.pm_stack
+            'pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged)',
+            self.pm_stack,
         )
         self.assertNotIn('aggregatorDeployManaged = true;', self.hosts)
 
