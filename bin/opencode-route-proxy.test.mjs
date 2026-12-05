@@ -3120,6 +3120,127 @@ test("audio leaf model: multipart preserves binary bytes across failover", async
   }
 });
 
+test("audio leaf model: model-first multipart uses native ids and ignores delimiter prefixes", async () => {
+  const p = await startProxy();
+  try {
+    // The HTTP seam's config is a fixture; exercise catalog alias -> native id.
+    const configPath = path.join(path.dirname(p.dbPath), "opencode.jsonc");
+    const config = fs.readFileSync(configPath, "utf8")
+      .replace('"m-a": { "variants":', '"m-a": { "id": "native-whisper-A", "variants":')
+      .replace('"m-b": {}, "m-g": {}', '"m-b": { "id": "native-whisper-B" }, "m-g": {}');
+    fs.writeFileSync(configPath, config);
+    p.leafA.mode = "rate";
+    const boundary = "model-first";
+    const suffix = Buffer.concat([
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model"\r\nContent-Type: audio/wav\r\n\r\n`),
+      Buffer.from(Array.from({ length: 1024 }, (_, i) => (i * 73 + 19) % 256)),
+      Buffer.from(`\r\n--${boundary}NOT-A-BOUNDARY\r\nname="model"\r\n\r\nopencode-route/t-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const prefix = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`);
+    const original = Buffer.concat([prefix, Buffer.from("opencode-route/t-transcribe"), suffix]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST", headers: { "content-type": `multipart/form-data; boundary=${boundary}` }, body: original,
+    });
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+    for (const [leaf, id] of [[p.leafA, "native-whisper-A"], [p.leafB, "native-whisper-B"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([prefix, Buffer.from(id), suffix]));
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: query-only routing inserts a native model field on each attempt", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const original = Buffer.from('--b\r\nContent-Disposition: form-data; name="file"; filename="model"\r\n\r\n\u0000\u00ffaudio\r\n--b--\r\n');
+    const prefix = original.subarray(0, original.length - Buffer.byteLength("--b--\r\n"));
+    const res = await fetch(`${p.base}/v1/audio/transcriptions?model=opencode-route/t-transcribe`, {
+      method: "POST", headers: { "content-type": "multipart/form-data; boundary=b" }, body: original,
+    });
+    assert.equal(res.status, 200, await res.text());
+    for (const [leaf, id] of [[p.leafA, "m-a"], [p.leafB, "m-b"]]) {
+      assert.deepEqual(leaf.last.raw, Buffer.concat([
+        prefix, Buffer.from(`--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n${id}\r\n--b--\r\n`),
+      ]));
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: generated multipart invariant changes only the model span", async () => {
+  const p = await startProxy();
+  try {
+    // Deterministic generated corpus. Oracle: concatenate the original byte
+    // spans around the known model span with the fixture leaf id, independent
+    // of the production multipart parser. Every case includes all octet values.
+    let seed = 9801;
+    const boundaries = ["simple", "audio.+(test)_?=:x", "long-boundary-0123456789"];
+    for (let n = 0; n < 24; n++) {
+      const boundary = boundaries[n % boundaries.length];
+      const bytes = Buffer.alloc(256 + n * 7);
+      for (let i = 0; i < bytes.length; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        bytes[i] = i < 256 ? (i + n * 17) % 256 : seed >>> 24;
+      }
+      const file = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="model"; note="escaped\\\"; name=model;"\r\nContent-Type: audio/wav\r\n\r\n`),
+        bytes,
+        Buffer.from(`\r\n--${boundary}fake\r\n--${boundary}--fake\r\nname="model"\r\n\r\nopencode-route/t-transcribe\r\n`),
+      ]);
+      const prompt = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n音 opencode-route/t-transcribe\r\n`);
+      const others = [file, prompt];
+      const position = Math.floor(n / boundaries.length) % 3;
+      const prefix = Buffer.concat([
+        ...others.slice(0, position),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n`),
+      ]);
+      const suffix = Buffer.concat([
+        Buffer.from("\r\n"), ...others.slice(position), Buffer.from(`--${boundary}--\r\n`),
+      ]);
+      const original = Buffer.concat([prefix, Buffer.from("opencode-route/t-transcribe"), suffix]);
+      const snapshot = Buffer.from(original);
+      const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+        method: "POST", headers: { "content-type": `multipart/form-data; boundary="${boundary}"` }, body: original,
+      });
+      assert.equal(res.status, 200, `case ${n}: ${await res.text()}`);
+      assert.deepEqual(p.leafA.last.raw, Buffer.concat([prefix, Buffer.from("m-a"), suffix]), `case ${n}`);
+      assert.deepEqual(original, snapshot, `input mutation, case ${n}`);
+    }
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("audio leaf model: malformed or ambiguous multipart never reaches providers", async () => {
+  const p = await startProxy();
+  try {
+    const modelPart = 'Content-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-transcribe';
+    const bodies = [
+      '--b\r\nContent-Disposition: form-data; name="file"; filename="model"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      `--b\r\n${modelPart}\r\n--b\r\n${modelPart}\r\n--b--\r\n`,
+      `--b\r\n${modelPart}\r\n--bNOT-CLOSED`,
+      '--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="prompt"; note="; name=model;"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="model"; name="prompt"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+      '--b\r\nContent-Disposition: form-data; name="model"\r\nContent-Disposition: form-data; name="prompt"\r\n\r\nopencode-route/t-transcribe\r\n--b--\r\n',
+    ];
+    for (const body of bodies) {
+      const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+        method: "POST", headers: { "content-type": "multipart/form-data; boundary=b" }, body,
+      });
+      assert.equal(res.status, 400, await res.text());
+    }
+    assert.equal(p.leafA.hits, 0);
+    assert.equal(p.leafB.hits, 0);
+  } finally {
+    await p.cleanup();
+  }
+});
+
 test("guard serves chat-shaped calls through the guard pool only (#13675 P2)", async () => {
   const p = await startProxy();
   try {
