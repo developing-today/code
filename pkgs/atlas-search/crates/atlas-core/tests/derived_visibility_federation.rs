@@ -31,17 +31,23 @@
 //!    row-level `c.sensitivity IN (...)` filter, so for a classified
 //!    corpus a `personal` ceiling still excludes `local-only` rows: the
 //!    "no row-level filter inside it" half of the observation is refuted
-//!    at the statement level. One caveat is recorded, not fixed: chunks
-//!    promoted without classification records are all stamped with the
-//!    tier representative (`personal` for internal shards), which makes
-//!    that row-level filter vacuous for `local-only` content in such
-//!    shards. Scoping that fix is follow-up.
+//!    at the statement level. The caveat recorded here — chunks
+//!    promoted without classification records were all stamped with
+//!    the tier representative (`personal` for internal shards),
+//!    which made that row-level filter vacuous for `local-only`
+//!    content in such shards — is fixed by #20041: promotion now
+//!    stamps unclassified chunks with the tier's most restrictive
+//!    rung (`local-only` for internal shards), so a `personal`
+//!    reader no longer receives them. The production-path oracle
+//!    for that fix lives in `tests/aggregate.rs`
+//!    (`promotion_serves_classified_rungs_and_fails_unclassified_closed`).
 //!
 //! A separate check confirms the full-trust (`secret`) view of store B
 //! still returns the hidden rows. No timing claim is made.
 
 use std::path::{Path, PathBuf};
 
+use atlas_core::aggregate::unclassified_sensitivity_name;
 use atlas_core::filters::{Filters, Sensitivity, turso_vector_scan_stmt};
 use atlas_core::memory::{
     AGENT_MEMORY_UNIT, parse_memory_export, register_memory_corpora, stage_memory_export_in_db,
@@ -269,10 +275,16 @@ fn vector_branch_shares_the_internal_tier_but_filters_rows() {
         );
     }
 
-    // Recorded caveat, not fixed here: chunks promoted without
-    // classification records are all stamped with the tier
-    // representative (`personal` for internal shards,
-    // `tier_sensitivity_name`), which makes the row-level filter above
-    // vacuous for `local-only` content in such shards. Scoping that fix
-    // is follow-up; classified corpora keep their per-row labels.
+    // The recorded caveat is fixed by #20041: chunks promoted
+    // without classification records are now stamped with the
+    // tier's most restrictive rung (`unclassified_sensitivity_name`),
+    // so an unclassified internal chunk carries `local-only` —
+    // which the personal ceiling's IN set above excludes — instead
+    // of the tier representative `personal`, which it admitted.
+    // Classified corpora keep their per-row labels.
+    assert_eq!(
+        unclassified_sensitivity_name(Tier::Internal),
+        "local-only"
+    );
+    assert!(!texts.contains(&"local-only".to_string()));
 }
