@@ -259,6 +259,10 @@ impl id_worlds::world_hub::WorldOpener for ServeWorlds {
         !self.ephemeral
     }
 
+    fn partition(&self) -> Option<&str> {
+        self.partition.as_deref()
+    }
+
     fn stored_bytes(&self, name: &str) -> Option<u64> {
         // The journal is the world's durable bytes (#1067, F12.10):
         // a stat, never an open, so it stays cheap under the hub's
