@@ -399,6 +399,115 @@ mod tests {
         }
     }
 
+    // Oracle: #5833 §3.3–4: both children start persistent fork lineages;
+    // a merge starts a lineage but is not itself a fork. IDs deliberately do
+    // not follow causal order. All receipts tie (#5831 deterministic cursors).
+    fn fork_fixture() -> Vec<NoteRecord> {
+        let mut merge = revise(4, 1, 4, 2);
+        if let NoteOp::Revise { parents, .. } = &mut merge.op {
+            *parents = vec![hash(2), hash(3)];
+        }
+        fold_notes(&[
+            create(1, 1),
+            revise(9, 1, 2, 1),
+            revise(3, 1, 3, 1),
+            revise(2, 1, 2, 9),
+            merge,
+            revise(5, 1, 4, 4),
+        ])
+        .unwrap()
+    }
+
+    fn expected_fork(note: u8, start: u8) -> NodeId {
+        NodeId::new(format!("fork:{}:{}", hash(note).to_hex(), hash(start).to_hex()))
+    }
+
+    #[test]
+    fn fork_history_preserves_branch_lineages_after_merge_and_walks_tied_receipts() {
+        let notes = fork_fixture();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(7), &|_| true).unwrap();
+        let mut request = Request::new(version_id(hash(1)), 1);
+        let mut forks = Vec::new();
+        loop {
+            let page = history_for_object(&graph, &request, &|_| true, &Bounds::default()).unwrap();
+            assert!(page.truncated.is_none());
+            for step in page.items {
+                assert_eq!(step.node.kind, NodeKind::Fork);
+                assert_eq!(step.node.created_at, 7);
+                assert_eq!(step.edge.kind, EdgeKind::ForkedFrom);
+                assert_eq!(step.edge.to, version_id(hash(1)));
+                forks.push(step.node.id);
+            }
+            match page.next {
+                Some(cursor) => request = request.after(cursor),
+                None => break,
+            }
+        }
+        assert_eq!(forks, vec![expected_fork(1, 3), expected_fork(1, 9)]);
+        assert!(graph.node(&expected_fork(1, 4)).is_none());
+        assert!(graph.node(&expected_fork(1, 5)).is_none());
+        // The stable object's existing version history stays unchanged. Clients
+        // discover forks by walking a source version in that canonical history.
+        let history = history_for_object(
+            &graph, &Request::new(note_id(hash(1)), 20), &|_| true, &Bounds::default(),
+        ).unwrap();
+        assert_eq!(history.items.len(), 6);
+        let lineage = history_for_object(
+            &graph, &Request::new(expected_fork(1, 9), 20), &|_| true, &Bounds::default(),
+        ).unwrap();
+        let versions: BTreeSet<_> = lineage.items.iter().map(|step| step.node.id.clone()).collect();
+        assert_eq!(versions, BTreeSet::from([version_id(hash(9)), version_id(hash(2))]));
+        let authors = neighbors(
+            &graph,
+            &Request::new(expected_fork(1, 9), 10)
+                .with_edge_kinds([EdgeKind::AuthoredBy]).with_direction(Direction::Out),
+            &|_| true, &Bounds::default(),
+        ).unwrap();
+        assert_eq!(authors.items[0].node.id, actor_id(&author(2)));
+    }
+
+    #[test]
+    fn concurrent_heads_are_forks_but_single_child_edits_are_not() {
+        // Oracle: #5833 §3.3–5: no winner is chosen between concurrent heads.
+        let events = [create(1, 1), revise(9, 1, 2, 1), revise(3, 1, 3, 1)];
+        let notes = fold_notes(&events).unwrap();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(8), &|_| true).unwrap();
+        assert_eq!(graph.node(&expected_fork(1, 9)).unwrap().kind, NodeKind::Fork);
+        assert_eq!(graph.node(&expected_fork(1, 3)).unwrap().kind, NodeKind::Fork);
+        let notes = fold_notes(&events[..2]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| Some(8), &|_| true).unwrap();
+        assert!(graph.node(&expected_fork(1, 9)).is_none());
+    }
+
+    #[test]
+    fn unreadable_forks_need_no_receipts_and_reveal_no_identifiers() {
+        // Oracle: #5831 visibility invariant: filter before deriving anything.
+        let notes = fork_fixture();
+        let links = project_links(&notes, &[]).unwrap();
+        let graph = project_note_subgraph(&notes, &links, &|_| None, &|_| false).unwrap();
+        assert_eq!(graph.node_count(), 0);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn fork_projection_ignores_revision_order_and_receipt_order(seed: u64) {
+            // Oracle: #5833 pure DAG partition, #5831 stable IDs/receipt ordering.
+            let mut notes = fork_fixture();
+            let shift = (seed % notes[0].revisions.len() as u64) as usize;
+            notes[0].revisions.rotate_left(shift);
+            if seed & 1 == 1 { notes[0].revisions.reverse(); }
+            let links = project_links(&notes, &[]).unwrap();
+            let graph = project_note_subgraph(&notes, &links, &|id| Some(u64::from(id.as_bytes()[0]) ^ seed), &|_| true).unwrap();
+            for start in [3, 9] {
+                prop_assert_eq!(graph.node(&expected_fork(1, start)).unwrap().kind, NodeKind::Fork);
+            }
+            prop_assert!(graph.node(&expected_fork(1, 4)).is_none());
+            prop_assert_ne!(expected_fork(1, 9), expected_fork(10, 9));
+        }
+    }
+
     fn link(id: u8, revision: u8, pin: Option<u8>) -> AppliedLink {
         AppliedLink {
             id: hash(id),
