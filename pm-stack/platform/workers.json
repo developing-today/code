@@ -75,10 +75,10 @@
       "path": "pm-stack/notify-relay",
       "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers. Since 2026-12-01 also the hosted producer door (POST /notify, #14950): any fleet producer raises a needs-user event and the Durable Object delivers it to the mirrored subscription set; undeliverable events wait in a pending buffer and flush on later contacts.",
       "state": "in service",
-      "deploy": "by hand",
-      "workflow": null,
+      "deploy": "actions",
+      "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
-      "next": "Redeployed 2026-12-01 (CF-10, #14950) by hand with the POST /notify producer door (PR #18234), version 7b0f3c26; secrets from Bitwarden by name. Aggregator heartbeat/mirror wiring is live (GET /status up, snapshotSeq advancing). Remaining: a real push subscription (0 registered at 2026-12-01 \u2014 a device-side act) and the real-device dead-man's-switch drill once one exists (#14950).",
+      "next": "Deploys from Actions through the shared staged-version gate: /version must report the merge SHA and /status must return the public relay state before the release is recorded. Aggregator heartbeat/mirror wiring is live (GET /status up, snapshotSeq advancing). Remaining: a real push subscription (0 registered at 2026-12-01 \u2014 a device-side act) and the real-device dead-man's-switch drill once one exists (#14950).",
       "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
