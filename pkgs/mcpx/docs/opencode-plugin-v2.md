@@ -32,7 +32,7 @@ Only `default` is read (`Module = Schema.Struct({ default: ... })`). Failure to
 match aborts the module with _"Plugin must export a default definition with an
 id and an effect or setup function."_ Consequences for the port:
 
-- the V1 `plugin/opencode/mcpx/` tree and its deployed mirror are retired;
+- the V1 [retired V1 plugin tree](https://github.com/developing-today/code/tree/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx) tree and its deployed mirror are retired;
   the V2 adapter imports the packaged `plugin/opencode/v2/` tree;
 - helpers can be plain sibling modules in the v2 tree, and only the default
   export is inspected — so `export const TUNING`, `export class DaemonClient`

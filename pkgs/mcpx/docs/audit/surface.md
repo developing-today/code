@@ -26,7 +26,7 @@ only in `<cmd> --help` and `config --schema`.
    except `paths.config` (only a `ReadBy` string in `settings/scriptenv.go:177`;
    config discovery is done elsewhere -- not traced, so not classified). The
    twelve `plugin.*` settings are read by the TypeScript plugin
-   (`plugin/opencode/mcpx-session.ts`) and were **skipped** -- the plugin
+   ([retired V1 session adapter](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts)) and were **skipped** -- the plugin
    cannot be run from here.
 2. **Behavioural, 31 settings:** run the binary with the setting at two values
    and compare. Chosen to cover every scope (client, call, daemon), every layer

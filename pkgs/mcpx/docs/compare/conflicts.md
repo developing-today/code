@@ -235,7 +235,7 @@ says v2 will exercise it; that holds only with the option set.
 
 **C-41 Session identity arrives two ways, and mcpx reads neither on `/mcp`.**
 The v1 plugin injects `MCPX_SESSION_ID` into shell commands through `shell.env`
-(`plugin/opencode/mcpx-session.ts:664`). That reaches the CLI, not `/mcp`. v2
+([retired V1 session adapter:664](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L664)). That reaches the CLI, not `/mcp`. v2
 has no session id in its shell hook, and instead sends
 `_meta["ai.opencode/sessionID"]` on every `tools/call`
 (`v2:packages/core/src/mcp/client.ts:278`). mcpx's MCP server keys every call by
@@ -320,7 +320,7 @@ Self-consistent tests are how an interoperability bug passes CI.
 
 **C-64 The plugin's `mcpx_exec` and the daemon's `/v1/exec`.** The plugin reads
 an `output` field the daemon's result does not have, and sends no session,
-working directory or abort signal (`plugin/opencode/mcpx/`; see
+working directory or abort signal ([retired V1 plugin tree](https://github.com/developing-today/code/tree/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx); see
 [register/plugin-apis.md](register/plugin-apis.md)).
 
 **C-65 The CLI and `/v1/exec` release sessions differently.** The CLI sets
