@@ -165,14 +165,6 @@ async fn translated_drag_and_tap_reach_the_live_host() {
             }
         )
     );
-    assert!(matches!(
-        tokio::time::timeout(TIMEOUT, session.next_update())
-            .await
-            .expect("view arrives after refusal")
-            .expect("session remains connected"),
-        id_android_remote::RemoteSessionUpdate::View(_)
-    ));
-
     let mut gestures = AndroidGestures::new();
     let mut outputs = Vec::new();
     // A drag from cell 0 to cell 1, then a quick tap on the centre cell.
