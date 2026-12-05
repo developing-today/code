@@ -1084,3 +1084,74 @@ below the 3,000,000 short-call classification threshold, so all 15 keys
 remained short. Both exit criteria remain unmet. Raw outputs were
 `/tmp/agent-next-22-local-27221-isolation-runs-20261205.txt` and
 `/tmp/agent-next-22-local-27221-persistent-runs-20261205.txt`.
+
+## F12.10 epoch-yield recheck (2026-12-05; slice 2 candidate)
+
+The candidate at `e4e20fce9773eb5dd6ab32806010d7cab97222d0` was built
+and tested by Fleet personal run
+[47536207415](https://github.com/dezren39/fleet/actions/runs/47536207415).
+The exact-head `guest_burn` suite passed 18 tests, including the runtime
+handoff regression. The exported optimized benchmark binary had SHA-256
+`72b528c2eda8e14ab984917dda245f879ac6e816a6ab52217d8d548b9c68e792`.
+The AMD Ryzen 7 7840U reference host was outside
+`opencode.service` and `openchamber.service`; the 5-minute load was 3.17
+before the isolation set and 3.44 before the persistent set (gate: <=4).
+The default shared guest-burn bound was 2. The full runs used no quick
+mode and each acknowledged all 300 spinning-phase victim samples.
+
+Exact invocations:
+
+```sh
+/tmp/agent-next-22-local-27221-run-47536207415/world_bench --only fuel_spin_isolation
+/tmp/agent-next-22-local-27221-run-47536207415/world_bench --only fuel_spin_persistent
+```
+
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) | Spinner throughput (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ---------------------------------: |
+| `fuel_spin_isolation`  |                 1.507 (1.330–3.104) |                    1.946 (1.686–3.646) |        1.463 (0.551–2.722) |          2/5 |                              94.34 (94.25–94.82) |             158.7 spins/s (149.2–169.3) |
+| `fuel_spin_persistent` |                 1.293 (1.232–1.707) |                    1.760 (1.310–2.207) |        1.429 (0.784–1.765) |          2/5 |                              96.93 (96.56–96.96) | 8,204.8 updates/s (7,369.3–8,499.4) |
+
+Per-run latency, ratio, and delivered throughput:
+
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s | Spinner work/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: | -------------: |
+| `fuel_spin_isolation`  |   1 |        1.507 |            2.274 | 1.509 |             94.28 |          165.3 spins |
+| `fuel_spin_isolation`  |   2 |        1.330 |            1.946 | 1.463 |             94.34 |          155.7 spins |
+| `fuel_spin_isolation`  |   3 |        1.339 |            3.646 | 2.722 |             94.25 |          149.2 spins |
+| `fuel_spin_isolation`  |   4 |        3.104 |            1.710 | 0.551 |             94.82 |          158.7 spins |
+| `fuel_spin_isolation`  |   5 |        1.869 |            1.686 | 0.902 |             94.43 |          169.3 spins |
+| `fuel_spin_persistent` |   1 |        1.251 |            2.207 | 1.765 |             96.56 |       7,806.6 updates |
+| `fuel_spin_persistent` |   2 |        1.232 |            1.760 | 1.429 |             96.93 |       8,337.0 updates |
+| `fuel_spin_persistent` |   3 |        1.707 |            1.339 | 0.784 |             96.96 |       8,499.4 updates |
+| `fuel_spin_persistent` |   4 |        1.342 |            1.310 | 0.976 |             96.93 |       8,204.8 updates |
+| `fuel_spin_persistent` |   5 |        1.293 |            1.975 | 1.528 |             96.93 |       7,369.3 updates |
+
+The default-bound profiles attribute the remaining tail mainly to input
+acknowledgement: isolation spinning wake-p99 median was 1.436 ms versus
+1.407 ms calm, while input-ack p99 was 0.435 ms versus 0.194 ms. Persistent
+spinning wake/input-ack p99 medians were 1.380/0.435 ms versus
+1.161/0.201 ms calm. Journal appends and victim queue depth remained zero.
+The spinner keys yielded during isolation, but the five-run isolation
+median remains above 1.10x; persistent work also exceeded 1.10x in three
+runs. The candidate improved the isolation median from the preceding
+3.432x recheck to 1.463x, but does not meet either stability requirement.
+
+An exploratory sizing set used the same binary with
+`ID_BENCH_GUEST_BURN_CONCURRENCY=4` for five runs of each workload. Its
+isolation ratio median/range was 1.139 (0.917–2.618), with 2/5 runs at or
+below 1.10x; persistent was 1.069 (0.568–2.196), with 3/5 at or below
+1.10x. This raises spinner throughput but does not establish a stable
+pass, so it does not justify changing the production default. A cap-1
+isolation probe stalled for 68 seconds waiting on a futex and was stopped
+without a result. A cap-3 comparison was not run because the host's
+5-minute load was 4.97 at its gate check. Raw output for the accepted
+default-bound runs is in `/tmp/agent-next-27-local-27221-isolation-20261205.txt`
+and `/tmp/agent-next-27-local-27221-persistent-20261205.txt`; cap-4
+exploration is in `/tmp/agent-next-27-local-27221-cap4-20261205.txt`.
+
+**Decision:** keep the production bound at 2. The new epoch-yield path
+substantially reduces the isolation p99 ratio but still misses the target,
+and raising the bound to 4 gives a noisy result with persistent outliers.
+The next slice must reduce victim input-ack tail and then pass five
+reference-host runs for both workloads at the production default; the
+slice-2 acceptance criterion remains open.
