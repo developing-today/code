@@ -1884,10 +1884,10 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let run_id = format!("{}-{}", started, std::process::id());
-    // The canonical machine classes are #5894's: `fleet-laptop` (the
-    // reference class of BASELINES.md) and `ci-runner` (relative-only
-    // series). The workflow sets ci-runner explicitly; a bare local
-    // run is on the reference machine by fleet convention.
+    // The standard matrix classes are #5894's `fleet-laptop` (reference)
+    // and `ci-runner` (relative-only). #13088 also records the design-defined
+    // `server-class` for 100x feasibility runs; class labels are never
+    // compared across machines.
     let machine_class =
         std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     let git_sha = std::env::var("ID_BENCH_GIT_SHA")

@@ -1618,6 +1618,49 @@ describe("before the host's first report", () => {
     });
   });
 
+  test("automatic read fall and hosted recovery are persisted and visible on health", async () => {
+    const w = await setup();
+    const internal = (path: string, body: unknown) =>
+      w.edge.now.fetch(
+        new Request(`https://pm.internal${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const health = async () =>
+      (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
+
+    expect((await internal("/internal/route", { surface: "board", tier: "hosted" })).status).toBe(200);
+    const fellAt = w.now.t;
+    const failed = await internal("/internal/route-read-failure", { surface: "board", method: "GET", at: fellAt });
+    expect(failed.status).toBe(200);
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: true,
+      fellAt,
+      serving: "tunnel",
+    });
+
+    // The fall survives a Durable Object restart.
+    w.edge.now = w.makeEdge();
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: true,
+      fellAt,
+      serving: "tunnel",
+    });
+
+    const recovered = await internal("/internal/route-hosted-success", { surface: "board" });
+    expect(recovered.status).toBe(200);
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: false,
+      fellAt: null,
+      serving: "hosted",
+    });
+  });
+
   test("the edge says which commit the host is running, as the host last reported it", async () => {
     const w = await setup();
     const health = async () =>

@@ -42,6 +42,28 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-49-02Z_verification_backup-freshness-frontier-15001/` — #20134 slice of the #15001 family: frontier re-verification — 9 open [backup-freshness] children; the three 2026-12-05 filings duplicate the 2026-12-04 ones (#20063/#15501, #20064/#15502, #20065/#15503), pointer comments posted; wake WAKE-0452L-15001 recorded. Author: Archer lane 0452-L.
+
+- `2026-12-05T11-42-34Z_verification_mcpx-ci-frontier-10471/` — #20133 slice of #10471: frontier re-verification — mcpx.yml last 15 runs: 0 success / 10 failure / 5 cancelled, 17–66 min each, no run started since 2026-12-04T12:27:39Z; wake WAKE-0452L-10471 recorded. Author: Archer lane 0452-L.
+
+- `2026-12-05T11-40-47Z_verification_issue-graph-frontier-14863/` — #20132 slice of #14863: frontier re-verification — open pool 683 vs audit baseline 777; zero legacy bands in the 546-issue priority scan; audit chain stalled at N23 since 2026-11-30; wake WAKE-0452L-14863 recorded. Author: Archer lane 0452-L.
+
+- `2026-12-05T11-33-35Z_verification_ready-pr-frontier-12280/` — #20131 slice of #12280: frontier re-verification — live roster 52 open PRs (46 draft / 6 ready); ready predicate effectively empty after holds + pkgs/id exclusions; #19485 merged mid-pass 2026-12-05T11:04:43Z; wake WAKE-0452L-12280 recorded. Author: Archer lane 0452-L.
+
+- `2026-12-05T11-30-05Z_verification_fork-upkeep-frontier-10395-after-20050/` — #20130 slice of #10395: frontier re-verification after slice #20050 — frontier UNMOVED except PR #20088 (OpenChamber hash pin refresh, merged 2026-12-05T08:10Z); upstream-merge/build leg remains per task 27575 recheck; wake WAKE-0437C-10395 recorded. Author: Archer lane 0437-C.
+
+- `2026-12-05T11-24-16Z_verification_hosted-editions-frontier-9078-after-20012/` — #20127 slice of #9078: frontier re-verification after slice #20012 — frontier MOVED at programme level (eight hosted PM surface PRs landed after the last record: #20043, #20087, #20090, #20093, #20099, #20101, #20107, #20112), component roster unmoved (open #9079/#9086 only); wake WAKE-0437C-9078 recorded. Author: Archer lane 0437-C.
+
+- `2026-12-05T11-13-34Z_verification_pool-effort-frontier-9399-after-19997/` — #20122 slice of #9399: frontier re-verification after slice #19997 — frontier MOVED: D1-S1 #20058 closed via merged OpenCode PR #3017, map reconciliations PR #20100 + PR #20113 merged while #20096 stays open, D1/D5 fanout queued with D1-S2 #20059 as critical-path blocker; wake WAKE-0437C-9399 recorded. Author: Archer lane 0437-C.
+
+- `2026-12-05T10-58-49Z_verification_override-ledger-frontier-18342-after-19951/` — #20076 slice of #18342: frontier re-verification after slice 3 (PR #19951) — frontier UNMOVED since 2026-12-05T00:38:23Z; sole remainder = scheduled-switch wiring with #18338; wake WAKE-2307N-18342 recorded. Author: Archer lane 2307-N.
+
+- `2026-12-05T10-55-18Z_verification_quota-plane-frontier-1149-after-triage-20261204/` — #20074 slice of #1149: frontier re-verification after the 2026-12-04 triage refresh (task 27082) — frontier UNMOVED: roster fully closed, acceptance remainder in non-roster children #1173/#2490 unchanged; wake WAKE-2307N-1149 recorded. Author: Archer lane 2307-N.
+
+- `2026-12-05T10-52-52Z_verification_fleet-orchestration-frontier-12950-after-20023/` — #20073 slice of #12950: frontier re-verification after slice #20023 (PR #20037) — frontier UNMOVED: newest open-sub update #1334 2026-12-05T00:27:00Z predates the slice; wake WAKE-2307N-12950 recorded. Author: Archer lane 2307-N.
+
+- `2026-12-05T03-49-54Z_verification_override-ledger-frontier-after-19951/` — #19996 slice of #18342: frontier re-verification after slice 3 (PR #19951, merged 2026-12-05T00:37:49Z) — all three standalone units on main (#18883 ledger, #19930 pre-switch gate, #19951 post-switch probe closure); remaining frontier is the rebuild/switch wiring leg sequenced after U2 #18338 (OPEN). Wake WAKE-2107O-18342. Author: Archer lane 2107-O.
+
 - `2026-12-05T04-04-53Z_verification_sso-frontier-9086-after-19957/` — #20006 slice of #9086: frontier re-verification after PR #19957 (slice #19956) — live roster of 8 sub-issues re-read, frontier verdict + wake WAKE-2137N-9086 recorded. Author: Archer lane 2137-N.
 
 - `2026-12-05T04-09-02Z_verification_hosted-editions-frontier-9078-after-19962/` — #20012 slice of #9078: frontier re-verification after PR #19962 (slice #19959) — live roster of 13 sub-issues re-read, frontier verdict + wake WAKE-2137N-9078 recorded. Author: Archer lane 2137-N.
@@ -195,6 +217,7 @@ This list is the workflow's request catalog (`request_catalog` in [`.agents/rese
 
 ## Dated records
 
+- [Auto-format replication to muse-esp32-screen — target archived](2026-12-05T11-07-25Z_report_10417-auto-format-replication-archived-target/README.md) — #10417: the replication target moved to developing-today-vendored/muse-esp32-screen and is archived (read-only; contents PUT refused 403), so the workflow cannot land; the adapted workflow (PoC invariants kept, repo-native formatters) is preserved in the record's supplements with a machine-checkable unarchive wake. Author: Archer lane 0422-P.
 - [Scale & performance hardening — v2 growth policy](2026-12-04T21-02-40Z_design_scale_perf_growth_policy_v2/2026-12-04T21-02-40Z_design_scale_perf_growth_policy_v2.md) — #6305 design for byte/event-aware checkpoints, sustained host and world budgets, a visible presence/history/guest-work degradation ladder, and three bounded implementation slices.
 - [Scale & performance hardening — v3 multi-node chaos](2026-12-04T21-37-32Z_design_scale_perf_multinode_chaos_v3/2026-12-04T21-37-32Z_design_scale_perf_multinode_chaos_v3.md) — #6306 outline for partition/heal, process-death recovery, and bounded replica lag, grounded in the journal as the single-writer arbiter.
 - [Scale & performance hardening — v4 public-server targets](2026-12-05T01-40-20Z_design_scale_perf_public_server_targets_v4/2026-12-05T01-40-20Z_design_scale_perf_public_server_targets_v4.md) — #6307 evidence-gated public capacity and world-month cost targets, with same-host-class CI gates; children #19976–#19978 (tasks 27564–27566) carry the evidence and gate work.
