@@ -87,7 +87,9 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             self.assertEqual(set(receipt["snapshots"]), set(VERIFY.CLASS_A_DATABASES))
             stored = json.loads((Path(tmp) / "records" / "class-a.r2.json").read_text())
             self.assertEqual(stored, receipt)
-            self.assertEqual(sum("restore" in cmd for cmd in fake.commands), 3)
+            restore_commands = [cmd for cmd in fake.commands if "restore" in cmd]
+            self.assertEqual(len(restore_commands), 3)
+            self.assertTrue(all("--verify" in cmd for cmd in restore_commands))
 
     def test_manifest_mismatch_writes_failed_receipt_naming_database(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,6 +99,7 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(receipt["result"], "failed")
             self.assertIn("fleet-platform", receipt["detail"])
+            self.assertIn("row-count mismatch", receipt["detail"])
             stored = json.loads((Path(tmp) / "records" / "class-a.r2.json").read_text())
             self.assertEqual(stored["result"], "failed")
 
