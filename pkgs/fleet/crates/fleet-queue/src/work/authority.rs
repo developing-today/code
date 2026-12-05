@@ -497,6 +497,69 @@ mod tests {
         );
     }
 
+    /// Oracle: AUTH-01 §5 first failure wins for routed/provenance fields too.
+    #[test]
+    fn pmo_auth_missing_operation_id_precedes_ownership() {
+        let agent = agent();
+        let policy = FieldOwnershipPolicy {
+            project_writer_principal_ref: Some("sole"),
+        };
+        for field_class in [
+            FieldClass::FleetLifecycle,
+            FieldClass::FleetPriority,
+            FieldClass::FleetRelation,
+            FieldClass::GitHubManagedSection,
+            FieldClass::GitHubManagedComment,
+            FieldClass::CreationProvenance,
+            FieldClass::ProjectField,
+        ] {
+            let mut req = request(&agent);
+            req.field_class = Some(field_class);
+            req.operation_id = None;
+            let decision = check_field_ownership(&policy, &req);
+            assert_eq!(decision.matrix_version, FIELD_AUTHORITY_SCHEMA_VERSION);
+            assert_eq!(
+                decision.disposition,
+                OwnershipDisposition::Refused(OwnershipRefusal::OperationIdRequired)
+            );
+        }
+        for principal_ref in ["", "  "] {
+            let principal = super::super::contracts::AuthenticatedPrincipal {
+                principal_ref: principal_ref.into(),
+                capabilities: vec![],
+            };
+            assert_eq!(
+                check_field_ownership(&policy, &request(&principal)).disposition,
+                OwnershipDisposition::Refused(OwnershipRefusal::Unauthenticated)
+            );
+        }
+        for principal_ref in ["Sole", " sole", "sole "] {
+            let principal = super::super::contracts::AuthenticatedPrincipal {
+                principal_ref: principal_ref.into(),
+                capabilities: vec![],
+            };
+            assert_eq!(
+                check_field_ownership(&policy, &request(&principal)).disposition,
+                OwnershipDisposition::Refused(OwnershipRefusal::ProjectSoleWriter)
+            );
+        }
+        for (refusal, code) in [
+            (OwnershipRefusal::Unauthenticated, "UNAUTHENTICATED"),
+            (
+                OwnershipRefusal::OperationIdRequired,
+                "OPERATION_ID_REQUIRED",
+            ),
+            (OwnershipRefusal::FieldUnclassified, "FIELD_UNCLASSIFIED"),
+            (
+                OwnershipRefusal::ProvenanceWriteOnce,
+                "PROVENANCE_WRITE_ONCE",
+            ),
+            (OwnershipRefusal::ProjectSoleWriter, "PROJECT_SOLE_WRITER"),
+        ] {
+            assert_eq!(refusal.code(), code);
+        }
+    }
+
     /// Oracle: AUTH-01 §3 routes, never authorizes, priority writes;
     /// PRI-01 must still fail closed without a current owner policy.
     #[test]
@@ -602,7 +665,9 @@ mod tests {
                 let mut req = request(&agent);
                 req.field_class = Some(field);
                 req.dry_run = dry_run;
-                assert_eq!(check_field_ownership(&policy, &req).disposition, expected);
+                let decision = check_field_ownership(&policy, &req);
+                assert_eq!(decision.matrix_version, FIELD_AUTHORITY_SCHEMA_VERSION);
+                assert_eq!(decision.disposition, expected);
             }
         }
         let mut req = request(&agent);
