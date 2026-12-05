@@ -683,6 +683,41 @@ mod tests {
     }
 
     #[test]
+    fn amendment_discussion_edge_round_trips_through_the_typed_wire_graph() {
+        // Oracle: amendment A2 names `discusses` as a distinct, typed
+        // chat-thread-to-object relation. The wire graph must preserve it
+        // instead of flattening it to `mentions`.
+        let graph: WireGraph = serde_json::from_str(
+            r#"{
+                "nodes": [
+                    {"id":"thread","kind":"chat-thread","created_at":1},
+                    {"id":"object","kind":"note","created_at":2}
+                ],
+                "edges": [
+                    {"kind":"discusses","from":"thread","to":"object","created_at":3}
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let built = graph.build().unwrap();
+        let answer = execute(
+            &built,
+            &WireRequest::new(WireOp::Neighbors, "thread"),
+            &|_| true,
+            &Bounds::default(),
+        );
+        let WireResponse::Page { items, .. } = answer else {
+            panic!("expected a neighbor page");
+        };
+        assert!(matches!(
+            items.as_slice(),
+            [WireItem::Step(WireStep { edge, node, .. })]
+                if edge == "discusses" && node.id == "object"
+        ));
+    }
+
+    #[test]
     fn execute_answers_exactly_what_the_core_answers() {
         let wire = fixture();
         let graph = wire.build().unwrap();
