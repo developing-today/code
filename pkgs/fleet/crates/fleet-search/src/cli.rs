@@ -84,6 +84,9 @@ Search options (the subset of `atlas-search search` that
 translates to the wire request or to routing):
   --k N                 final results (default 10)
   --pool N              per-branch candidates, 1..=400 (default 100)
+  --shard-top-k N       per-shard vector limit, 1..=400 (default 100)
+  --global-top-k N      global vector limit, 1..=400 (default 100)
+  --rrf-k N             reciprocal-rank fusion constant, 1..=10000 (default 10)
   --mode MODE           hybrid | fts | vector (default hybrid)
   --kind CSV            classification kind filter
   --topic CSV           topic filter
@@ -207,6 +210,9 @@ struct SearchArgs {
     query: String,
     k: i64,
     pool: i64,
+    shard_top_k: i64,
+    global_top_k: i64,
+    rrf_k: i64,
     mode: String,
     kind: Option<String>,
     topic: Option<String>,
@@ -236,10 +242,14 @@ struct SearchArgs {
 
 impl Default for SearchArgs {
     fn default() -> Self {
+        let request = SearchRequest::default();
         SearchArgs {
             query: String::new(),
             k: 10,
             pool: 100,
+            shard_top_k: request.shard_top_k as i64,
+            global_top_k: request.global_top_k as i64,
+            rrf_k: request.rrf_k as i64,
             mode: "hybrid".to_string(),
             kind: None,
             topic: None,
@@ -382,6 +392,15 @@ fn parse_search_args(args: &[String]) -> Result<SearchArgs, CliError> {
                 let v = flag_value(args, &mut i, "--pool", inline)?;
                 out.pool = parse_i64("--pool", &v)?;
             }
+            "--shard-top-k" | "--global-top-k" | "--rrf-k" => {
+                let v = flag_value(args, &mut i, arg, inline)?;
+                let value = parse_i64(arg, &v)?;
+                match arg {
+                    "--shard-top-k" => out.shard_top_k = value,
+                    "--global-top-k" => out.global_top_k = value,
+                    _ => out.rrf_k = value,
+                }
+            }
             "--mode" => out.mode = flag_value(args, &mut i, "--mode", inline)?,
             "--kind" => out.kind = Some(flag_value(args, &mut i, "--kind", inline)?),
             "--topic" => out.topic = Some(flag_value(args, &mut i, "--topic", inline)?),
@@ -511,6 +530,10 @@ fn resolve_route(parsed: &SearchArgs, config: &Config) -> Route {
 fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
     let k = count("--k", parsed.k, 1, None)?;
     let pool = count("--pool", parsed.pool, 1, Some(400))?;
+    // Mirror SearchParametersV1::validate; parity tests use that type as oracle.
+    let shard_top_k = count("--shard-top-k", parsed.shard_top_k, 1, Some(400))?;
+    let global_top_k = count("--global-top-k", parsed.global_top_k, 1, Some(400))?;
+    let rrf_k = count("--rrf-k", parsed.rrf_k, 1, Some(10_000))?;
     let expand = count("--expand", parsed.expand, 0, Some(100))?;
     let hydrate = count("--hydrate", parsed.hydrate, 0, Some(1000))?;
     let raw_mode = match parsed.raw_rows.as_deref() {
@@ -563,6 +586,9 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
         corpora: Vec::new(),
         k,
         pool,
+        shard_top_k,
+        global_top_k,
+        rrf_k,
         group_by_session: parsed.group_by_session,
         expand,
         with_message: parsed.with_message,
@@ -850,7 +876,15 @@ mod tests {
     fn retrieval_knobs_reach_the_wire_with_atlas_names() {
         // Oracle: atlas-proto's flattened SearchParametersV1 wire contract.
         for flags in [
-            args(&["q", "--shard-top-k", "17", "--global-top-k", "23", "--rrf-k", "61"]),
+            args(&[
+                "q",
+                "--shard-top-k",
+                "17",
+                "--global-top-k",
+                "23",
+                "--rrf-k",
+                "61",
+            ]),
             args(&["q", "--shard-top-k=17", "--global-top-k=23", "--rrf-k=61"]),
         ] {
             let parsed = parse_search_args(&flags).unwrap();
@@ -887,15 +921,57 @@ mod tests {
         for (flag, values) in [
             ("--shard-top-k", vec!["0", "-1", "401", "abc"]),
             ("--global-top-k", vec!["0", "-1", "401", "abc"]),
-            ("--rrf-k", vec!["0", "-1", "abc"]),
+            ("--rrf-k", vec!["0", "-1", "10001", "abc"]),
         ] {
             for value in values {
-                let argv = args(&["q", flag, value, "--via-service", "--service-url", "not-a-url"]);
-                let err = parse_search_args(&argv).and_then(|p| proto_request(&p)).unwrap_err();
+                let argv = args(&[
+                    "q",
+                    flag,
+                    value,
+                    "--via-service",
+                    "--service-url",
+                    "not-a-url",
+                ]);
+                let err = parse_search_args(&argv)
+                    .and_then(|p| proto_request(&p))
+                    .unwrap_err();
                 assert_eq!(err.0, EXIT_USAGE, "{flag} {value}");
                 assert_eq!(cmd_search(&Config::default(), &argv), EXIT_USAGE);
             }
             assert!(parse_search_args(&args(&["q", flag])).is_err());
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn retrieval_knob_validation_matches_atlas(
+            shard_top_k in 0usize..=450,
+            global_top_k in 0usize..=450,
+            rrf_k in 0usize..=10_050,
+        ) {
+            // Oracle: the contract-of-record's validation and flattened wire shape.
+            let oracle = atlas_proto::SearchParametersV1 {
+                shard_top_k,
+                global_top_k,
+                rrf_k,
+                ..Default::default()
+            };
+            let parsed = parse_search_args(&args(&[
+                "q",
+                &format!("--shard-top-k={shard_top_k}"),
+                &format!("--global-top-k={global_top_k}"),
+                &format!("--rrf-k={rrf_k}"),
+            ])).unwrap();
+            let actual = proto_request(&parsed);
+            proptest::prop_assert_eq!(actual.is_ok(), oracle.validate(0).is_ok());
+            if let Ok(request) = actual {
+                let atlas: atlas_proto::SearchRequest = serde_json::from_value(
+                    serde_json::to_value(request).unwrap()
+                ).unwrap();
+                proptest::prop_assert_eq!(atlas.parameters.shard_top_k, shard_top_k);
+                proptest::prop_assert_eq!(atlas.parameters.global_top_k, global_top_k);
+                proptest::prop_assert_eq!(atlas.parameters.rrf_k, rrf_k);
+            }
         }
     }
 
