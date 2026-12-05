@@ -230,6 +230,29 @@ async function api(path, body) {
   return data;
 }
 
+/** The shared push routes are served by the aggregator through the
+ * console's same-origin dashboard relay, outside the edge-local API. */
+async function sharedPushApi(path, body) {
+  const init =
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-PM-Console": "1" },
+          body: JSON.stringify(body),
+        };
+  const res = await fetch(`/api/push/${path}`, init);
+  if (body === undefined) noteAnswer(res);
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error("the shared push service returned an unreadable answer");
+  }
+  if (!res.ok) throw new Error(data?.error || `shared push service answered ${res.status}`);
+  return data;
+}
+
 /** Fetch one document if it changed. Returns true when it did. */
 async function loadDoc(name) {
   let res;
@@ -2182,6 +2205,39 @@ export function deviceLabel(agent = navigator.userAgent) {
   return (m ? m[1] : agent).trim().slice(0, 60);
 }
 
+const PUSH_DEVICE_ID_KEY = "pm-push-device-id";
+const PUSH_DEVICE_ID = /^[A-Za-z0-9_-]{8,32}$/;
+
+/** Remember the linked native app identity passed by LinkActivity. The
+ * id identifies this phone; it is not the phone's read-only bearer token. */
+export function rememberPushDeviceId(search, storage) {
+  const params = new URLSearchParams(search || "");
+  const handedOff = params.get("pm_device_id");
+  if (handedOff && PUSH_DEVICE_ID.test(handedOff)) storage.setItem(PUSH_DEVICE_ID_KEY, handedOff);
+  const saved = storage.getItem(PUSH_DEVICE_ID_KEY);
+  return saved && PUSH_DEVICE_ID.test(saved) ? saved : null;
+}
+
+function startupPushDeviceId() {
+  try {
+    const search = typeof location === "undefined" ? "" : location.search;
+    const id = rememberPushDeviceId(search, localStorage);
+    if (id && new URLSearchParams(search).has("pm_device_id") && typeof history !== "undefined") {
+      const params = new URLSearchParams(search);
+      params.delete("pm_device_id");
+      const query = params.toString();
+      history.replaceState(
+        history.state,
+        "",
+        `${location.pathname}${query ? `?${query}` : ""}${location.hash}`,
+      );
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 /** A short mark for a push address: how this device tells whether the
  * sender of notifications still has it, without the address going
  * anywhere. The same as endpointMark in src/push.ts. */
@@ -2245,13 +2301,14 @@ export function deliveryNote(last, now = Date.now()) {
 /** Notifications that are on for this device stay on: nothing is asked,
  * because the owner already said yes on this device. A device where
  * they are off is left alone. */
-async function keepSubscribed() {
+export async function keepSubscribed() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
+  const deviceId = startupPushDeviceId();
   const reg = await navigator.serviceWorker.getRegistration("/console/");
   let sub = reg ? await reg.pushManager.getSubscription() : null;
   if (!sub) return;
-  const status = await api("push");
+  const status = await sharedPushApi("status");
   const key = sub.options?.applicationServerKey;
   const state = subscriptionState(key ? b64url(new Uint8Array(key)) : "", await endpointMark(sub.endpoint), status);
   if (state === "keep") return;
@@ -2259,7 +2316,13 @@ async function keepSubscribed() {
     await sub.unsubscribe();
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(status.key) });
   }
-  await api("act", { kind: "push.on", args: { subscription: sub.toJSON(), label: deviceLabel() } });
+  await sharedPushApi("subscriptions", {
+    ...sub.toJSON(),
+    client: deviceId ? "android-app" : "browser",
+    ...(deviceId ? { deviceId } : {}),
+    label: deviceLabel(),
+    userAgent: navigator.userAgent,
+  });
 }
 
 function keyBytes(b64) {
