@@ -215,7 +215,7 @@ $ cat ./toy-session.jsonl | id world contract --check -
 
 Failures: `--check` together with `--check-suite` is a clap error, exit `2`. A malformed transcript fails the check, exit `1`.
 
-The JSON report uses schema version 1. Its `kit.source_digest` identifies the
+The JSON report follows [`shell-conformance-report.v1.schema.json`](../../contract/shell-conformance-report.v1.schema.json), schema version 1. Its `kit.source_digest` identifies the
 checker and contract-validation source, and `contract.digest`, `manifest.digest`
 and each recorded-session `evidence.blake3` are BLAKE3 hashes of the exact bytes
 read. Each shell entry has one `checks` item with `outcome`, `recorded`, frame
