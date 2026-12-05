@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { createLedger } from "../src/ledger";
+import worker from "../src/index";
 
 // Oracle: the existing HTTP pipeline's execute/close body is the reference
 // for RPC encoding; the backend-selection model never falls back from D1.
@@ -72,6 +73,40 @@ test("oracle: selected gateway requires a callable binding; unknown backends nev
   for (const backend of ["", "D1", "unknown"]) {
     expect(() => createLedger({ ...env, LEDGER_BACKEND: backend })).toThrow("LEDGER_BACKEND");
   }
+  expect(http).not.toHaveBeenCalled();
+});
+
+test("oracle: session encoding preserves floats, text and parameter order across transports", async () => {
+  const { env, http, pipeline } = fixture();
+  const row = { id: "s1", startedAt: "start", endedAt: "end", transcript: "hello λ", intent: "queue_state",
+    answer: "two", audioSecondsIn: 1.25, audioSecondsOut: 0.5, sttModel: "stt", ttsModel: "tts" };
+  await createLedger(env).insertSession(row);
+  const init = (http.mock.calls[0] as unknown as [string, RequestInit])[1];
+  await createLedger({ ...env, LEDGER_BACKEND: "d1-gateway" }).insertSession(row);
+  const body = JSON.parse(init.body as string);
+  expect(pipeline).toHaveBeenCalledWith("voice-line-ledger", body);
+  expect(body.requests[0].stmt.args).toEqual([
+    ...["s1", "start", "end", "hello λ", "queue_state", "two"].map(value => ({ type: "text", value })),
+    { type: "float", value: 1.25 }, { type: "float", value: 0.5 },
+    { type: "text", value: "stt" }, { type: "text", value: "tts" },
+  ]);
+});
+
+test("oracle: health and authenticated ingest select the gateway through the common factory", async () => {
+  const { env, pipeline, http } = fixture();
+  pipeline.mockImplementation(async (_db, body) => ({ results: [
+    ...(body as { requests: Array<{ type: string }> }).requests.filter(r => r.type === "execute")
+      .map(() => ({ type: "ok", response: { type: "execute", result: { cols: [], rows: [] } } })),
+    { type: "ok", response: { type: "close" } },
+  ] }));
+  const selected = { ...env, LEDGER_BACKEND: "d1-gateway", STATUS_INGEST_TOKEN: "ingest-test" };
+  const health = await worker.fetch(new Request("https://voice.invalid/health"), selected as never);
+  expect(await health.json()).toEqual({ ok: true, latestQueueSnapshotAt: null });
+  const ingest = await worker.fetch(new Request("https://voice.invalid/ingest-status", {
+    method: "POST", headers: { Authorization: "Bearer ingest-test" }, body: '{"queued":3}',
+  }), selected as never);
+  expect(ingest.status).toBe(200);
+  expect(pipeline).toHaveBeenCalledTimes(3); // SELECT, schema batch, INSERT
   expect(http).not.toHaveBeenCalled();
 });
 
