@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 79 public modules, grouped by job
+## The 81 public modules, grouped by job
 
-`lib.rs` declares 79 public modules. Grouped by the job they do:
+`lib.rs` declares 81 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -143,6 +143,8 @@ fixtures recorded from the production Python module.
 | `error`           | The error type and the crate's `Result` alias; see the error vocabulary below                                                                                                                                                                                                                        |
 | `aggregate`       | The staging aggregator: embed-at-promotion. It reads one staging unit, embeds every chunk document-side, writes one new core scan shard, stamps provenance and promotes the unit through the registry                                                                                                |
 | `owner_inventory` | The owner inventory matcher (`atlas-owner-inventory/v1`): a narrow, fail-closed component whose findings carry a class and an opaque record id, never a matched value                                                                                                                                |
+| `metadata`        | The Atlas corpus metadata envelope reader: projects schema-versioned metadata into typed V1 fields, relocates unknown or invalid values into `extras`, preserves legacy unversioned rows without inference, and fails closed on sensitivity                                                                                                                   |
+| `metadata_identity` | Exact-byte identity for metadata artifacts: computes a stable `sha256:` id from the original bytes without parsing or reserialization                                                                                                                                                                                                                       |
 | `shingles`        | Token shingles and the Jaccard rescore signal: a third signal applied only at rescore time over the fused candidate union, never a retrieval scorer. Off by default in the shipped parameters                                                                                                        |
 | `version`         | The version strings for the Atlas CLI family (#13279 part 2): every Atlas binary reports `<package version>+g<source revision>` from `--version`, with the revision baked by atlas-core's build script (`ATLAS_SOURCE_REV`); a build with no git history reports `unknown` rather than inventing one |
 
