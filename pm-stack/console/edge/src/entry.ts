@@ -9,7 +9,7 @@
 // be done late is handed back to the state to hold.
 import { SECURITY, sameEntity } from "../../src/http.ts";
 import { ACT_MS } from "./timings.ts";
-import { targetPagesDocument } from "./route-manifest.ts";
+import { isKnownPagePath, notFoundDocument, targetPagesDocument } from "./route-manifest.ts";
 
 export { ACT_MS } from "./timings.ts";
 
@@ -148,6 +148,28 @@ export async function route(request: Request, io: Io): Promise<Response> {
     const query = keep.toString();
     const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
     return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
+  }
+
+  const acceptsHtml = (request.headers.get("accept") ?? "").split(",").some((mediaType) => {
+    const media = mediaType.split(";", 1)[0].trim().toLowerCase();
+    return media === "text/html" || media === "application/xhtml+xml";
+  });
+  const looksLikeFile = /\.[a-z0-9]{1,12}$/i.test(url.pathname);
+  if (
+    routed &&
+    (request.method === "GET" || request.method === "HEAD") &&
+    acceptsHtml &&
+    !looksLikeFile &&
+    !isKnownPagePath(url.pathname)
+  ) {
+    return new Response(request.method === "HEAD" ? null : notFoundDocument(), {
+      status: 404,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY,
+      },
+    });
   }
 
   const forHost = request.clone() as Request;
