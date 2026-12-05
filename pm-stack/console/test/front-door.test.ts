@@ -54,10 +54,7 @@ test("a write to /projects remains on the existing request path", async () => {
 
 test("workers.dev does not expose the /projects front-door redirect", async () => {
   const calls = { state: 0 };
-  const response = await route(
-    new Request("https://pm-console-edge.developing-today.workers.dev/projects"),
-    io(calls),
-  );
+  const response = await route(new Request("https://pm-console-edge.developing-today.workers.dev/projects"), io(calls));
 
   expect(response.status).toBe(200);
   expect(calls.state).toBe(1);

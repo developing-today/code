@@ -29,7 +29,7 @@ Full claim scan this lane before cutting this slice: parent body + all 35 commen
 - #19334 — closed — slice(#14866): frontier re-verification after the 2026-12-02 programme roll-up — 15 children live, dated recor
 - #19409 — closed — slice(#14866): frontier re-verification after the 2026-12-03T19:02:25Z census — CF-11 #14951 cert finding
 - #19716 — closed — slice(#14866): frontier re-verification after the 2026-12-03T22:37:54Z record — CF-9 #14949 + #16850 deferred-
-- #19986 — closed — slice(#14866): frontier re-verification after slice #19928 — CF-5b #14968 PRs merged + deploy succeeded, live 
+- #19986 — closed — slice(#14866): frontier re-verification after slice #19928 — CF-5b #14968 PRs merged + deploy succeeded, live
 - #20000 — closed — slice(#14866): frontier re-verification after slice #19986 — CF-5b #14968 unchanged since 2026-12-05T02:49Z, l
 
 ## Verdict

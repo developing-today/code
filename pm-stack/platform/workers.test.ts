@@ -70,9 +70,7 @@ test("a Worker said to be deployed from Actions has a workflow that deploys it a
 });
 
 test("every in-service PM Worker deploys from Actions, including pm-notify", () => {
-  const pmWorkers = listed.workers.filter(
-    (worker) => worker.name.startsWith("pm-") && worker.state === "in service",
-  );
+  const pmWorkers = listed.workers.filter((worker) => worker.name.startsWith("pm-") && worker.state === "in service");
   expect(pmWorkers.map((worker) => [worker.name, worker.deploy]).filter(([, deploy]) => deploy !== "actions")).toEqual(
     [],
   );

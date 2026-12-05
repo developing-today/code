@@ -39,7 +39,9 @@ class VerificationError(Exception):
 
 def _restic_env(env, password_env):
     if password_env not in env:
-        raise VerificationError(f"required password environment variable {password_env} is missing")
+        raise VerificationError(
+            f"required password environment variable {password_env} is missing"
+        )
     child = dict(env)
     child["RESTIC_PASSWORD"] = env[password_env]
     return child
@@ -51,11 +53,15 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
         cmd += ["--tag", tag]
     result = runner(cmd, capture_output=True, text=True, env=child_env, check=False)
     if result.returncode != 0:
-        raise VerificationError(f"database {db}: restic snapshots failed (exit {result.returncode})")
+        raise VerificationError(
+            f"database {db}: restic snapshots failed (exit {result.returncode})"
+        )
     try:
         snapshots = json.loads(result.stdout)
     except (TypeError, json.JSONDecodeError) as exc:
-        raise VerificationError(f"database {db}: restic returned invalid snapshot JSON") from exc
+        raise VerificationError(
+            f"database {db}: restic returned invalid snapshot JSON"
+        ) from exc
     if not isinstance(snapshots, list) or not snapshots:
         raise VerificationError(f"database {db}: no class-a snapshot is available")
     snapshot_id = snapshots[0].get("id") if isinstance(snapshots[0], dict) else None
@@ -64,26 +70,43 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
     return snapshot_id
 
 
-def _restore_one(db, repo, scratch, restic_bin, zstd_bin, sqlite3_bin, child_env, runner):
+def _restore_one(
+    db, repo, scratch, restic_bin, zstd_bin, sqlite3_bin, child_env, runner
+):
     snapshot_id = _latest_snapshot(db, repo, restic_bin, child_env, runner)
     target = scratch / f"restore-{db}"
     restored = runner(
-        [restic_bin, "--repo", repo, "restore", snapshot_id, "--target", str(target), "--verify"],
+        [
+            restic_bin,
+            "--repo",
+            repo,
+            "restore",
+            snapshot_id,
+            "--target",
+            str(target),
+            "--verify",
+        ],
         capture_output=True,
         text=True,
         env=child_env,
         check=False,
     )
     if restored.returncode != 0:
-        raise VerificationError(f"database {db}: restic restore --verify failed (exit {restored.returncode})")
+        raise VerificationError(
+            f"database {db}: restic restore --verify failed (exit {restored.returncode})"
+        )
 
     dumps = list(target.rglob(f"{db}.sql.zst"))
     if len(dumps) != 1:
-        raise VerificationError(f"database {db}: expected one restored {db}.sql.zst, found {len(dumps)}")
+        raise VerificationError(
+            f"database {db}: expected one restored {db}.sql.zst, found {len(dumps)}"
+        )
     dump_zst = dumps[0]
     manifest_path = dump_zst.parent / "manifest.json"
     if not manifest_path.is_file():
-        raise VerificationError(f"database {db}: restored snapshot has no manifest.json")
+        raise VerificationError(
+            f"database {db}: restored snapshot has no manifest.json"
+        )
     try:
         expected = json.loads(manifest_path.read_text(encoding="utf-8"))
         exported_at = expected["exported_at"]
@@ -100,9 +123,13 @@ def _restore_one(db, repo, scratch, restic_bin, zstd_bin, sqlite3_bin, child_env
                 for table in tables
             )
         ):
-            raise ValueError("manifest identifies another database or has no export time")
+            raise ValueError(
+                "manifest identifies another database or has no export time"
+            )
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
-        raise VerificationError(f"database {db}: restored manifest is unreadable") from exc
+        raise VerificationError(
+            f"database {db}: restored manifest is unreadable"
+        ) from exc
 
     dump = scratch / f"{db}.sql"
     with dump_zst.open("rb") as src, dump.open("wb") as dst:
@@ -111,11 +138,17 @@ def _restore_one(db, repo, scratch, restic_bin, zstd_bin, sqlite3_bin, child_env
             stdin=src,
             stdout=dst,
             stderr=subprocess.PIPE,
-            env={key: value for key, value in child_env.items() if key != "RESTIC_PASSWORD"},
+            env={
+                key: value
+                for key, value in child_env.items()
+                if key != "RESTIC_PASSWORD"
+            },
             check=False,
         )
     if decompressed.returncode != 0:
-        raise VerificationError(f"database {db}: zstd decompression failed (exit {decompressed.returncode})")
+        raise VerificationError(
+            f"database {db}: zstd decompression failed (exit {decompressed.returncode})"
+        )
 
     sqlite_path = scratch / f"{db}.sqlite"
     with dump.open("rb") as sql:
@@ -124,21 +157,33 @@ def _restore_one(db, repo, scratch, restic_bin, zstd_bin, sqlite3_bin, child_env
             stdin=sql,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            env={key: value for key, value in child_env.items() if key != "RESTIC_PASSWORD"},
+            env={
+                key: value
+                for key, value in child_env.items()
+                if key != "RESTIC_PASSWORD"
+            },
             check=False,
         )
     if rebuilt.returncode != 0:
-        raise VerificationError(f"database {db}: SQLite rebuild failed (exit {rebuilt.returncode})")
+        raise VerificationError(
+            f"database {db}: SQLite rebuild failed (exit {rebuilt.returncode})"
+        )
     try:
-        actual = CLASS_A.build_manifest_from_dump_file(db, str(sqlite_path), str(dump), exported_at)
+        actual = CLASS_A.build_manifest_from_dump_file(
+            db, str(sqlite_path), str(dump), exported_at
+        )
     except Exception as exc:
-        raise VerificationError(f"database {db}: manifest rebuild failed ({type(exc).__name__})") from exc
+        raise VerificationError(
+            f"database {db}: manifest rebuild failed ({type(exc).__name__})"
+        ) from exc
     if actual["dump_sha256"] != expected.get("dump_sha256"):
         raise VerificationError(f"database {db}: restored dump SHA-256 mismatch")
     expected_tables = {table["name"]: table for table in expected.get("tables", [])}
     actual_tables = {table["name"]: table for table in actual["tables"]}
     if expected_tables.keys() != actual_tables.keys():
-        raise VerificationError(f"database {db}: restored table set does not match the manifest")
+        raise VerificationError(
+            f"database {db}: restored table set does not match the manifest"
+        )
     for table in sorted(expected_tables):
         old = expected_tables[table]
         new = actual_tables[table]
@@ -147,14 +192,18 @@ def _restore_one(db, repo, scratch, restic_bin, zstd_bin, sqlite3_bin, child_env
                 f"database {db}: table {table} row-count mismatch expected={old.get('rows')} actual={new.get('rows')}"
             )
         if old.get("sha256") != new.get("sha256"):
-            raise VerificationError(f"database {db}: table {table} content hash mismatch")
+            raise VerificationError(
+                f"database {db}: table {table} content hash mismatch"
+            )
     return snapshot_id
 
 
 def _write_receipt(record_dir, receipt):
     record_dir.mkdir(parents=True, exist_ok=True)
     destination = record_dir / f"{LEG}.{receipt['store']}.json"
-    fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=record_dir)
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=".tmp", dir=record_dir
+    )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(receipt, stream, indent=2, sort_keys=True)
@@ -173,9 +222,18 @@ def _write_receipt(record_dir, receipt):
 
 
 def run_verify(
-    *, store, repo, record_dir, scratch_parent=None, env=None,
-    restic_bin="restic", zstd_bin="zstd", sqlite3_bin="sqlite3",
-    password_env="RESTIC_PASSWORD", runner=subprocess.run, now=None,
+    *,
+    store,
+    repo,
+    record_dir,
+    scratch_parent=None,
+    env=None,
+    restic_bin="restic",
+    zstd_bin="zstd",
+    sqlite3_bin="sqlite3",
+    password_env="RESTIC_PASSWORD",
+    runner=subprocess.run,
+    now=None,
 ):
     """Verify every class-A DB from one store; return ``(exit, receipt)``.
 
@@ -197,12 +255,21 @@ def run_verify(
     try:
         if scratch_root is not None:
             scratch_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="turso-mesh-restore-verify-", dir=scratch_root) as temp:
+        with tempfile.TemporaryDirectory(
+            prefix="turso-mesh-restore-verify-", dir=scratch_root
+        ) as temp:
             scratch = Path(temp)
             for db in CLASS_A_DATABASES:
                 try:
                     snapshots[db] = _restore_one(
-                        db, repo, scratch, restic_bin, zstd_bin, sqlite3_bin, child_env, runner
+                        db,
+                        repo,
+                        scratch,
+                        restic_bin,
+                        zstd_bin,
+                        sqlite3_bin,
+                        child_env,
+                        runner,
                     )
                 except VerificationError as exc:
                     raise VerificationError(str(exc)) from exc
@@ -223,7 +290,9 @@ def run_verify(
 
 
 def parse_arguments(argv):
-    parser = argparse.ArgumentParser(description="Verify class-A restic restores and write a mesh watchdog receipt.")
+    parser = argparse.ArgumentParser(
+        description="Verify class-A restic restores and write a mesh watchdog receipt."
+    )
     parser.allow_abbrev = False
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="verify every class-A database in one mesh store")
@@ -234,7 +303,11 @@ def parse_arguments(argv):
     run.add_argument("--restic-bin", default="restic")
     run.add_argument("--zstd-bin", default="zstd")
     run.add_argument("--sqlite3-bin", default="sqlite3")
-    run.add_argument("--password-env", default="RESTIC_PASSWORD", help="environment variable NAME for the restic password")
+    run.add_argument(
+        "--password-env",
+        default="RESTIC_PASSWORD",
+        help="environment variable NAME for the restic password",
+    )
     return parser, run
 
 
@@ -245,7 +318,10 @@ def main(argv=None):
         parser.error("a command is required")
     for binary in (args.restic_bin, args.zstd_bin, args.sqlite3_bin):
         if shutil.which(binary) is None:
-            print(f"turso-mesh-restore-verify: required command not found: {binary}", file=sys.stderr)
+            print(
+                f"turso-mesh-restore-verify: required command not found: {binary}",
+                file=sys.stderr,
+            )
             return 2
     try:
         code, receipt = run_verify(

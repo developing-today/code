@@ -8,7 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "turso-mesh-restore-verify.py"
+SCRIPT = (
+    Path(__file__).resolve().parents[1] / "scripts" / "turso-mesh-restore-verify.py"
+)
 SPEC = importlib.util.spec_from_file_location("turso_mesh_restore_verify", SCRIPT)
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
@@ -26,7 +28,9 @@ class FakeRestic:
             fixture = self.root / "fixtures" / db
             fixture.mkdir(parents=True)
             dump = fixture / f"{db}.sql"
-            dump.write_text(f'CREATE TABLE sample(value TEXT); INSERT INTO sample VALUES ("{db}");\n')
+            dump.write_text(
+                f'CREATE TABLE sample(value TEXT); INSERT INTO sample VALUES ("{db}");\n'
+            )
             sqlite_path = fixture / f"{db}.sqlite"
             with sqlite3.connect(sqlite_path) as conn:
                 conn.executescript(dump.read_text())
@@ -43,7 +47,9 @@ class FakeRestic:
         self.commands.append(argv)
         if "snapshots" in argv:
             db = next(arg.removeprefix("db=") for arg in argv if arg.startswith("db="))
-            return subprocess.CompletedProcess(argv, 0, json.dumps([{"id": f"snapshot-{db}"}]), "")
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps([{"id": f"snapshot-{db}"}]), ""
+            )
         if "restore" in argv:
             snapshot = argv[argv.index("restore") + 1]
             db = self.snapshot_db[snapshot]

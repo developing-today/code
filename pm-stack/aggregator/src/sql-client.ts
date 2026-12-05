@@ -31,6 +31,4 @@ export interface SqlClient {
   batch?(steps: readonly { sql: string; condition?: SqlBatchCondition }[]): Promise<void>;
 }
 
-export type SqlBatchCondition =
-  | { type: "ok"; step: number }
-  | { type: "not"; cond: SqlBatchCondition };
+export type SqlBatchCondition = { type: "ok"; step: number } | { type: "not"; cond: SqlBatchCondition };

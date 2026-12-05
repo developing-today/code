@@ -87,7 +87,9 @@ async function main(): Promise<void> {
       throw new Error("restored views file did not match the validated Turso export");
     }
   }
-  console.log(JSON.stringify({ mode: args.apply ? "apply" : "dry-run", output: args.output, views: envelope.views.length }));
+  console.log(
+    JSON.stringify({ mode: args.apply ? "apply" : "dry-run", output: args.output, views: envelope.views.length }),
+  );
 }
 
 main().catch((error: unknown) => {

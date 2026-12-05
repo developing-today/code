@@ -36,7 +36,11 @@ class FakeViewsRemote implements ViewsRuntimeRemote {
 
   async insertView(view: SavedView): Promise<void> {
     this.trip("insertView");
-    if (this.rows.some((row) => row.owner === view.owner && row.name.trim().toLowerCase() === view.name.trim().toLowerCase())) {
+    if (
+      this.rows.some(
+        (row) => row.owner === view.owner && row.name.trim().toLowerCase() === view.name.trim().toLowerCase(),
+      )
+    ) {
       throw new Error("duplicate owner/name");
     }
     this.rows.push(structuredClone(view));
@@ -46,7 +50,12 @@ class FakeViewsRemote implements ViewsRuntimeRemote {
     this.trip("renameView");
     const row = this.rows.find((candidate) => candidate.id === id && candidate.owner === owner);
     if (!row) return null;
-    if (this.rows.some((candidate) => candidate.owner === owner && candidate.id !== id && candidate.name.toLowerCase() === name.toLowerCase())) {
+    if (
+      this.rows.some(
+        (candidate) =>
+          candidate.owner === owner && candidate.id !== id && candidate.name.toLowerCase() === name.toLowerCase(),
+      )
+    ) {
       throw new Error("duplicate owner/name");
     }
     row.name = name;
@@ -67,7 +76,7 @@ class FakeViewsRemote implements ViewsRuntimeRemote {
     updatedAt: string,
   ): Promise<{ changed: boolean; view: SavedView | null }> {
     this.trip("setDefaultView");
-    const target = id === null ? null : this.rows.find((row) => row.id === id && row.owner === owner) ?? null;
+    const target = id === null ? null : (this.rows.find((row) => row.id === id && row.owner === owner) ?? null);
     if (id !== null && !target) return { changed: false, view: null };
     for (const row of this.rows) {
       if (row.owner !== owner) continue;

@@ -436,7 +436,7 @@ export class ViewsStore {
         const isDefault = id !== null && view.id === id;
         return view.isDefault === isDefault ? view : { ...view, isDefault, updatedAt };
       });
-      return id === null ? null : this.views.find((view) => view.id === id && view.owner === owner) ?? result.view;
+      return id === null ? null : (this.views.find((view) => view.id === id && view.owner === owner) ?? result.view);
     }
     for (const v of this.views) {
       if (v.owner !== owner) continue;

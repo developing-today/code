@@ -11,16 +11,16 @@ statement inventory being covered is the preserved mill artifact at
 
 ## 0. Decision summary
 
-| Question | D1 decision |
-|---|---|
-| Which effort names can a caller request? | Canonical `low`, `medium`, `high`. Until a real fourth rung is designed, `xhigh`, `max`, `ultra`, and `fast` normalize to canonical `high`. Unknown names fail validation. |
-| What does `medium` mean? | The current effective behavior of each selectable pool member, preserved as its baseline. It does not assert that the provider's native variant is named `medium`. |
-| How do low and high start? | Keyed overlays on the medium member set. A missing low/high entry inherits the member's medium mapping and records `inherited-medium`; it does not invent a provider variant. A complete alternate list is allowed when scaling needs a genuinely different set. |
-| How does a tier reach a provider? | A single explicit rung map per provider/door/model resolves a canonical tier to the exact native variant. Provider vocabularies are data, not a global enum. |
-| What if one member cannot honor a tier? | Skip that member and record `unsupported-tier` with the requested tier and member identity. Never silently remap. If no member remains, the pool returns a typed `unsupported-tier` result before dispatch. |
-| What do old remaps become? | Explicit, declared rung-map rows with a reason and provenance. They remain visible in attempt records. |
-| How are limits combined? | For each of input, output, cache, and total, use the minimum positive known limit across the provider/model, door policy, pool member, referenced tier, and selected pool tier. Unknown is `null`, never zero or unlimited. |
-| Which routes require all three tiers? | Every consumer-selectable pool. A measurement-only trial route is explicitly marked experimental and is not offered as a pool; its fixed experiment arms remain owned by D4. |
+| Question                                 | D1 decision                                                                                                                                                                                                                                                      |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which effort names can a caller request? | Canonical `low`, `medium`, `high`. Until a real fourth rung is designed, `xhigh`, `max`, `ultra`, and `fast` normalize to canonical `high`. Unknown names fail validation.                                                                                       |
+| What does `medium` mean?                 | The current effective behavior of each selectable pool member, preserved as its baseline. It does not assert that the provider's native variant is named `medium`.                                                                                               |
+| How do low and high start?               | Keyed overlays on the medium member set. A missing low/high entry inherits the member's medium mapping and records `inherited-medium`; it does not invent a provider variant. A complete alternate list is allowed when scaling needs a genuinely different set. |
+| How does a tier reach a provider?        | A single explicit rung map per provider/door/model resolves a canonical tier to the exact native variant. Provider vocabularies are data, not a global enum.                                                                                                     |
+| What if one member cannot honor a tier?  | Skip that member and record `unsupported-tier` with the requested tier and member identity. Never silently remap. If no member remains, the pool returns a typed `unsupported-tier` result before dispatch.                                                      |
+| What do old remaps become?               | Explicit, declared rung-map rows with a reason and provenance. They remain visible in attempt records.                                                                                                                                                           |
+| How are limits combined?                 | For each of input, output, cache, and total, use the minimum positive known limit across the provider/model, door policy, pool member, referenced tier, and selected pool tier. Unknown is `null`, never zero or unlimited.                                      |
+| Which routes require all three tiers?    | Every consumer-selectable pool. A measurement-only trial route is explicitly marked experimental and is not offered as a pool; its fixed experiment arms remain owned by D4.                                                                                     |
 
 The design keeps the mechanism separate from empirical values. D1 defines how
 to express and resolve a tier; D3 supplies the durable measurements and D4
@@ -89,12 +89,12 @@ the schema migration.
 The only canonical tiers in V2 are `low`, `medium`, and `high`. The following
 input aliases normalize before pool lookup:
 
-| Input name | Canonical tier | Reason |
-|---|---|---|
-| `xhigh` | `high` | compatibility rule from brief §4 and questions log Q6 |
-| `max` | `high` | compatibility rule from brief §4 and questions log Q6 |
-| `ultra` | `high` | compatibility rule from brief §4 |
-| `fast` | `high` | compatibility rule from brief §4 |
+| Input name | Canonical tier | Reason                                                |
+| ---------- | -------------- | ----------------------------------------------------- |
+| `xhigh`    | `high`         | compatibility rule from brief §4 and questions log Q6 |
+| `max`      | `high`         | compatibility rule from brief §4 and questions log Q6 |
+| `ultra`    | `high`         | compatibility rule from brief §4                      |
+| `fast`     | `high`         | compatibility rule from brief §4                      |
 
 Alias matching is case-insensitive after trimming ASCII whitespace. The
 canonical form is stored alongside the original request so a later review
@@ -186,13 +186,13 @@ Low and high use keyed operations over stable member identity (`ref` plus
 provider/door where needed), never list indexes. The supported operations
 are:
 
-| Operation | Meaning |
-|---|---|
-| `set` | Set a member's native effort mapping for this canonical tier. |
-| `add` | Add a member with a rung mapping at an explicit stable position (`first`, `last`, `before:<member>`, or `after:<member>`). |
-| `remove` | Remove the keyed member from this tier; the tombstone prevents a lower-priority layer from restoring it. |
-| `replace` | Replace the tier's complete member list with an explicitly ordered list. |
-| `replace-effort` | Replace one keyed member's native rung mapping without changing its pool membership. |
+| Operation        | Meaning                                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `set`            | Set a member's native effort mapping for this canonical tier.                                                              |
+| `add`            | Add a member with a rung mapping at an explicit stable position (`first`, `last`, `before:<member>`, or `after:<member>`). |
+| `remove`         | Remove the keyed member from this tier; the tombstone prevents a lower-priority layer from restoring it.                   |
+| `replace`        | Replace the tier's complete member list with an explicitly ordered list.                                                   |
+| `replace-effort` | Replace one keyed member's native rung mapping without changing its pool membership.                                       |
 
 Every operation includes a priority and source. The medium base is the
 default layer. Lower numeric priority wins, following NixOS override
@@ -212,23 +212,15 @@ changed here):
         "default": "medium",
         "tiers": {
           "low": {
-            "operations": [
-              { "op": "set", "member": "opencode-go-plans/deepseek-v4.1-flash",
-                "native": "low", "priority": 200,
-                "provenance": "measured", "evidence": "D4 trial id" }
-            ]
+            "operations": [{ "op": "set", "member": "opencode-go-plans/deepseek-v4.1-flash", "native": "low", "priority": 200, "provenance": "measured", "evidence": "D4 trial id" }],
           },
           "high": {
-            "operations": [
-              { "op": "replace-effort", "member": "_claude/claude-fable-5-2",
-                "native": "high", "priority": 200,
-                "provenance": "observed-current", "evidence": "config line at migration" }
-            ]
-          }
-        }
-      }
-    }
-  }
+            "operations": [{ "op": "replace-effort", "member": "_claude/claude-fable-5-2", "native": "high", "priority": 200, "provenance": "observed-current", "evidence": "config line at migration" }],
+          },
+        },
+      },
+    },
+  },
 }
 ```
 
@@ -368,15 +360,15 @@ and D3/D4 design can continue in parallel.
 
 ## 10. Defaults for open D1 questions
 
-| Question | Default | Why / how to change |
-|---|---|---|
-| What if no low/high overlay exists? | Inherit medium membership and mapping; record `inherited-medium`. | Brief §4 permits no overlay or the same value as medium. A later evidence-backed overlay is additive and reversible. |
-| What if an explicit native rung is unsupported? | Skip that leaf with `unsupported-tier`; fail the route if no leaves remain. | Prevents the V1 silent-remap measurement defect. Add a declared provider/model mapping to change it. |
+| Question                                                                                    | Default                                                                               | Why / how to change                                                                                                                          |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| What if no low/high overlay exists?                                                         | Inherit medium membership and mapping; record `inherited-medium`.                     | Brief §4 permits no overlay or the same value as medium. A later evidence-backed overlay is additive and reversible.                         |
+| What if an explicit native rung is unsupported?                                             | Skip that leaf with `unsupported-tier`; fail the route if no leaves remain.           | Prevents the V1 silent-remap measurement defect. Add a declared provider/model mapping to change it.                                         |
 | How should a route preserve current `#high`/`#xhigh` pins when medium becomes the baseline? | Store the exact effective current native variant in that leaf's canonical-medium row. | “Current seats as medium” is behavior-preserving, not a claim that native high equals medium. A reviewed mapping change can later retune it. |
-| What if a native variant string is requested directly? | Accept only one unique per-member reverse mapping; otherwise reject as unsupported. | Maintains compatibility without allowing one string to mean different canonical tiers on the same provider/model. |
-| How should unknown context limits behave? | Keep `null`, apply every known stricter bound, and record uncertainty. | Unknown vendor data is not a safe reason to skip all requests or to claim unlimited context. |
-| What tier is appropriate for an experiment route with mixed high/low members? | Mark it measurement-only and exclude it from consumer tier advertisement. | Keeps D4's experiment arms interpretable and reserves “every pool has three tiers” for selectable pools. |
-| What numeric quality margin defines cross-pool equivalence? | None is universal; each D4 trial declares one with evidence and sample size. | Model quality, cost, and speed vary by provider and task. A margin is a trial choice, not a global tier constant. |
+| What if a native variant string is requested directly?                                      | Accept only one unique per-member reverse mapping; otherwise reject as unsupported.   | Maintains compatibility without allowing one string to mean different canonical tiers on the same provider/model.                            |
+| How should unknown context limits behave?                                                   | Keep `null`, apply every known stricter bound, and record uncertainty.                | Unknown vendor data is not a safe reason to skip all requests or to claim unlimited context.                                                 |
+| What tier is appropriate for an experiment route with mixed high/low members?               | Mark it measurement-only and exclude it from consumer tier advertisement.             | Keeps D4's experiment arms interpretable and reserves “every pool has three tiers” for selectable pools.                                     |
+| What numeric quality margin defines cross-pool equivalence?                                 | None is universal; each D4 trial declares one with evidence and sample size.          | Model quality, cost, and speed vary by provider and task. A margin is a trial choice, not a global tier constant.                            |
 
 Questions log Q6 already records the `max → high` default. These D1 defaults
 apply it together with `xhigh`, `ultra`, and `fast`; they do not withdraw or
@@ -390,31 +382,31 @@ This table covers all 23 rows classified as T3 or T4 in
 form. Existing issues are noted as related inputs; a `related` inventory
 entry does not count as complete coverage by itself.
 
-| Statement ID | Source phrase / requirement | Direct D1 target | Related existing issue |
-|---|---|---|---|
-| B3.1 | strictest context limits in/out/cache/total per model | §8.1–8.2 | — |
-| B3.2 | strictest limits apply while going up the pool | §8.2 | — |
-| B4.1 | low/high and at least low/medium/high for every pool | §§1.1, 4 | #9018 related trial pattern |
-| B4.2 | low/medium/high at least | §3.1 | — |
-| B4.3 | align current seats as medium | §4 | #9381 related trial baseline |
-| B4.4 | medium is the default | §§3.1, 4 | — |
-| B4.5 | use AA scores and other factors | §7.1–7.2 | #8211 related AA history |
-| B4.6 | per-model/provider relative low/high equivalent | §§3.2, 7 | — |
-| B4.7 | separate member lists may be needed per model | §5, `replace` | — |
-| B4.8 | overlays may extend the defaults | §5 | — |
-| B4.9 | xhigh/max/ultra/fast alias to high until implemented | §3.1 | openCode#2203 related native-vocabulary issue |
-| B4.10 | overlays must support setting any effort | §5, `set` | — |
-| B4.11 | setting an effort | §5, `set` | — |
-| B4.12 | removing a model-effort | §5, `remove` | — |
-| B4.13 | replacing a model or model-effort | §5, `replace`, `replace-effort` | — |
-| B4.14 | no good low/high may be too weak, expensive, or slow | §7.3–7.4 | — |
-| B4.15 | use medium or omit an unhelpful overlay | §4, §10 | — |
-| B4.16 | cross-pool equivalences are real | §6 | — |
-| B4.17 | summit low may equal workhorse high | §6 | — |
-| B4.18 | or sit between workhorse high and summit low | §6 | — |
-| B4.19 | factors other than quality can dominate | §6–7 | — |
-| B4.20 | speed or cost per point can dominate | §6–7 | — |
-| B4.21 | present and implement low/medium/high for every pool | §§1.1, 4, 9.1 | — |
+| Statement ID | Source phrase / requirement                           | Direct D1 target                | Related existing issue                        |
+| ------------ | ----------------------------------------------------- | ------------------------------- | --------------------------------------------- |
+| B3.1         | strictest context limits in/out/cache/total per model | §8.1–8.2                        | —                                             |
+| B3.2         | strictest limits apply while going up the pool        | §8.2                            | —                                             |
+| B4.1         | low/high and at least low/medium/high for every pool  | §§1.1, 4                        | #9018 related trial pattern                   |
+| B4.2         | low/medium/high at least                              | §3.1                            | —                                             |
+| B4.3         | align current seats as medium                         | §4                              | #9381 related trial baseline                  |
+| B4.4         | medium is the default                                 | §§3.1, 4                        | —                                             |
+| B4.5         | use AA scores and other factors                       | §7.1–7.2                        | #8211 related AA history                      |
+| B4.6         | per-model/provider relative low/high equivalent       | §§3.2, 7                        | —                                             |
+| B4.7         | separate member lists may be needed per model         | §5, `replace`                   | —                                             |
+| B4.8         | overlays may extend the defaults                      | §5                              | —                                             |
+| B4.9         | xhigh/max/ultra/fast alias to high until implemented  | §3.1                            | openCode#2203 related native-vocabulary issue |
+| B4.10        | overlays must support setting any effort              | §5, `set`                       | —                                             |
+| B4.11        | setting an effort                                     | §5, `set`                       | —                                             |
+| B4.12        | removing a model-effort                               | §5, `remove`                    | —                                             |
+| B4.13        | replacing a model or model-effort                     | §5, `replace`, `replace-effort` | —                                             |
+| B4.14        | no good low/high may be too weak, expensive, or slow  | §7.3–7.4                        | —                                             |
+| B4.15        | use medium or omit an unhelpful overlay               | §4, §10                         | —                                             |
+| B4.16        | cross-pool equivalences are real                      | §6                              | —                                             |
+| B4.17        | summit low may equal workhorse high                   | §6                              | —                                             |
+| B4.18        | or sit between workhorse high and summit low          | §6                              | —                                             |
+| B4.19        | factors other than quality can dominate               | §6–7                            | —                                             |
+| B4.20        | speed or cost per point can dominate                  | §6–7                            | —                                             |
+| B4.21        | present and implement low/medium/high for every pool  | §§1.1, 4, 9.1                   | —                                             |
 
 Coverage oracle: exactly 23 distinct T3/T4 statement IDs are listed in the
 machine map; every one points to a D1 heading. The remaining inventory has

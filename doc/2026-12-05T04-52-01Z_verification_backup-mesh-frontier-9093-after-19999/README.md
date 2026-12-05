@@ -3,7 +3,7 @@
 - Lane: 2207-N (charlie ADVANCE, AUTHOR verification/doc slices, 2026-12-04)
 - Verified at: 2026-12-05T04:46:31Z (live, fleet gh REST, firsthand this lane)
 - Parent tracker: #9093 — state **open**, updated_at 2026-12-05T03:07:32Z, 40 comments at read time
-- Previous slice: #19999 — PR #20004 closed/merged=True merged_at=2026-12-05T03:53:04Z merge_sha=9c47d001c02f17f59da3daf94f413a246f4fa32c title=docs(#9093): slice #19999 — frontier re-verification after #19985, #14251 still 
+- Previous slice: #19999 — PR #20004 closed/merged=True merged_at=2026-12-05T03:53:04Z merge_sha=9c47d001c02f17f59da3daf94f413a246f4fa32c title=docs(#9093): slice #19999 — frontier re-verification after #19985, #14251 still
 
 ## Claim scan
 
