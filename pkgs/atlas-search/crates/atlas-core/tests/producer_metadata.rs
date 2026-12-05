@@ -6,14 +6,14 @@
 //! - The legacy producer bags remain in `extras` with their original JSON
 //!   values, including nested classification records.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use atlas_core::boundary::ClassificationSegment;
 use atlas_core::filters::Sensitivity;
 use atlas_core::memory::{MemoryEntry, MemoryFile};
 use atlas_core::metadata::{Compatibility, project_metadata};
 use atlas_core::notes::{NoteFile, stage_note_file};
-use atlas_core::repo_docs::{REPO_DOCS_UNIT, RepoRoot, ingest_repo_docs};
+use atlas_core::repo_docs::{RepoRoot, ingest_repo_docs};
 use atlas_core::reports;
 use atlas_core::reports::{RESEARCH_REPORTS_UNIT, ResearchReport, stage_research_report};
 use atlas_core::session_stage::{SessionMessage, SessionRecord, stage_session};
