@@ -17,6 +17,7 @@ import (
 var setterSources = map[settings.Setter]string{
 	settings.SetByCLI:          "internal/cli/",
 	settings.SetByExec:         "internal/execsvc/",
+	settings.SetByConsumer:     "internal/daemon/",
 	settings.SetByRunner:       "internal/runner/",
 	settings.SetByPlugin:       "plugin/opencode/",
 	settings.SetByPluginLoader: "internal/plugin/",

@@ -27,6 +27,9 @@ const (
 	// The CLI's local runs and event consumer scripts go through it too, and it
 	// fills in whatever the caller did not already set.
 	SetByExec Setter = "exec"
+	// SetByConsumer is the daemon passing the event's parent session to the
+	// script environment it hands to the exec service.
+	SetByConsumer Setter = "consumer"
 	// SetByRunner is the runner, which starts every script whoever asked.
 	SetByRunner Setter = "runner"
 	// SetByPlugin is the opencode plugin, into the environment of every
@@ -53,6 +56,8 @@ func (s Setter) Describe() string {
 		return "`mcpx exec` / `mcpx run`"
 	case SetByExec:
 		return "the exec service (`/v1/exec`, `mcpx_exec`)"
+	case SetByConsumer:
+		return "an event consumer"
 	case SetByRunner:
 		return "the runner, for every script"
 	case SetByPlugin:
@@ -111,8 +116,8 @@ func ScriptEnv() []EnvVar {
 		},
 		{
 			Name:    "MCPX_PARENT_SESSION_ID",
-			SetBy:   []Setter{SetByCLI, SetByExec},
-			When:    "the CLI passes through what it was given; the exec service passes the caller's parent session into an event consumer script's environment",
+			SetBy:   []Setter{SetByCLI, SetByConsumer},
+			When:    "the CLI passes through what it was given; the daemon passes the caller's parent session into a script run's environment",
 			Meaning: "the session that spawned this one, so a parent agent and its subagents can share a server",
 			ReadBy:  nested + ", and " + client + " for parent-session scoping",
 		},
