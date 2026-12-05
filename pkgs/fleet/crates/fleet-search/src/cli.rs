@@ -847,6 +847,59 @@ mod tests {
     }
 
     #[test]
+    fn retrieval_knobs_reach_the_wire_with_atlas_names() {
+        // Oracle: atlas-proto's flattened SearchParametersV1 wire contract.
+        for flags in [
+            args(&["q", "--shard-top-k", "17", "--global-top-k", "23", "--rrf-k", "61"]),
+            args(&["q", "--shard-top-k=17", "--global-top-k=23", "--rrf-k=61"]),
+        ] {
+            let parsed = parse_search_args(&flags).unwrap();
+            let wire = serde_json::to_value(proto_request(&parsed).unwrap()).unwrap();
+            let atlas: atlas_proto::SearchRequest = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(wire["shard_top_k"], 17);
+            assert_eq!(wire["global_top_k"], 23);
+            assert_eq!(wire["rrf_k"], 61);
+            assert_eq!(atlas.parameters.shard_top_k, 17);
+            assert_eq!(atlas.parameters.global_top_k, 23);
+            assert_eq!(atlas.parameters.rrf_k, 61);
+            assert_eq!(standalone_search_argv(&flags)[1..], flags);
+        }
+    }
+
+    #[test]
+    fn retrieval_knob_defaults_match_old_requests_and_atlas() {
+        // Oracle: omitted fields in old clients retain Atlas's versioned defaults.
+        let old: SearchRequest = serde_json::from_value(serde_json::json!({"query": "q"})).unwrap();
+        let cli = proto_request(&parse_search_args(&args(&["q"])).unwrap()).unwrap();
+        let atlas = atlas_proto::SearchParametersV1::default();
+        for request in [old, cli] {
+            let wire = serde_json::to_value(request).unwrap();
+            assert_eq!(wire["shard_top_k"], atlas.shard_top_k);
+            assert_eq!(wire["global_top_k"], atlas.global_top_k);
+            assert_eq!(wire["rrf_k"], atlas.rrf_k);
+        }
+    }
+
+    #[test]
+    fn retrieval_knobs_refuse_invalid_values_before_network() {
+        // Oracle: the shared Atlas bounds; cmd_search must return usage before
+        // touching even a deliberately invalid service URL or spawning fallback.
+        for (flag, values) in [
+            ("--shard-top-k", vec!["0", "-1", "401", "abc"]),
+            ("--global-top-k", vec!["0", "-1", "401", "abc"]),
+            ("--rrf-k", vec!["0", "-1", "abc"]),
+        ] {
+            for value in values {
+                let argv = args(&["q", flag, value, "--via-service", "--service-url", "not-a-url"]);
+                let err = parse_search_args(&argv).and_then(|p| proto_request(&p)).unwrap_err();
+                assert_eq!(err.0, EXIT_USAGE, "{flag} {value}");
+                assert_eq!(cmd_search(&Config::default(), &argv), EXIT_USAGE);
+            }
+            assert!(parse_search_args(&args(&["q", flag])).is_err());
+        }
+    }
+
+    #[test]
     fn realtime_and_context_reach_the_request() {
         // #18936: both flags parse and land on the wire request.
         let p = parse_search_args(&args(&["q"])).unwrap();
