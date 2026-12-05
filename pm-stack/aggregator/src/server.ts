@@ -16,6 +16,7 @@
 // dispatch order, and the bootstrap.
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { quotaResearchResponse } from "./quota-research.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -1019,6 +1020,10 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
       return json({ error: "analytics unavailable" }, 503);
     }
   }
+
+  // Uses the same listener/read boundary as /quota; no independent exposure.
+  const researchResponse = await quotaResearchResponse(req, path, cfg);
+  if (researchResponse) return researchResponse;
 
   if (path === "/quota") {
     const [quota, usage] = await Promise.all([
