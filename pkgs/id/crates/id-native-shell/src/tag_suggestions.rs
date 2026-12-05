@@ -20,6 +20,9 @@ pub const MAX_FILE_BYTES: usize = 32 * 1024;
 /// Maximum suggestions returned by one local request.
 pub const MAX_SUGGESTIONS: usize = 12;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+const MAX_CURRENT_TAGS: usize = 64;
+const MAX_CURRENT_TAG_BYTES: usize = 8 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The metadata shown before consent, with no absolute path or file content.
@@ -46,11 +49,20 @@ pub struct Suggestion {
 
 /// A file selection prepared for disclosure. The file is read only after the
 /// caller has rendered [`Disclosure`] and obtained per-use consent.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SelectedFile {
     path: PathBuf,
     display_name: String,
     current_tags: Vec<(String, String)>,
+    expected_modified: Option<std::time::SystemTime>,
+}
+
+impl std::fmt::Debug for SelectedFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SelectedFile")
+            .field("display_name", &self.display_name)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SelectedFile {
@@ -61,8 +73,8 @@ impl SelectedFile {
         current_tags: Vec<(String, String)>,
         model: &str,
     ) -> Result<(Self, Disclosure)> {
-        if model.trim().is_empty() {
-            bail!("a locally installed model must be selected");
+        if model.trim().is_empty() || model.len() > 128 || model.chars().any(char::is_control) {
+            bail!("a valid locally installed model must be selected");
         }
         let path = path.as_ref().to_path_buf();
         let metadata = std::fs::metadata(&path).context("inspect selected file")?;
@@ -75,14 +87,19 @@ impl SelectedFile {
             bail!("selected file exceeds the {MAX_FILE_BYTES}-byte limit");
         }
         let display_name = path
+            .as_ref()
             .file_name()
             .and_then(|name| name.to_str())
             .context("selected file name is not UTF-8")?
             .to_owned();
+        if display_name.len() > 256 || display_name.chars().any(char::is_control) {
+            bail!("selected file name is invalid for disclosure");
+        }
         let selected = Self {
             path,
             display_name: display_name.clone(),
             current_tags,
+            expected_modified: metadata.modified().ok(),
         };
         let disclosure = Disclosure {
             model: model.to_owned(),
@@ -163,10 +180,17 @@ impl LocalOllama {
             .get("models")
             .and_then(Value::as_array)
             .context("invalid local Ollama model list")?;
-        Ok(models
-            .iter()
-            .filter_map(|model| model.get("name").and_then(Value::as_str).map(str::to_owned))
-            .collect())
+        let mut names = Vec::new();
+        for model in models {
+            if let Some(name) = model.get("name").and_then(Value::as_str) {
+                if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control)
+                {
+                    bail!("local Ollama returned an invalid model identifier");
+                }
+                names.push(name.to_owned());
+            }
+        }
+        Ok(names)
     }
 
     /// Ask for validated suggestions after a caller has shown `disclosure` and
@@ -183,6 +207,7 @@ impl LocalOllama {
         if disclosure.display_name != selected.display_name {
             bail!("disclosure does not match the selected file");
         }
+        validate_current_tags(&selected.current_tags)?;
         if !self
             .installed_models()
             .await?
@@ -191,9 +216,35 @@ impl LocalOllama {
         {
             bail!("selected model is not installed locally");
         }
-        let body = read_bounded_utf8(&selected.path).await?;
+        let metadata = std::fs::metadata(&selected.path).context("inspect selected file")?;
+        if usize::try_from(metadata.len()).ok() != Some(disclosure.byte_count)
+            || !metadata.is_file()
+            || selected
+                .expected_modified
+                .is_some_and(|expected| metadata.modified().ok() != Some(expected))
+        {
+            bail!("selected file changed after disclosure; select it again");
+        }
+        let file = std::fs::File::open(&selected.path).context("open selected file")?;
+        let opened = file.metadata().context("inspect selected file")?;
+        if usize::try_from(opened.len()).ok() != Some(disclosure.byte_count)
+            || selected
+                .expected_modified
+                .is_some_and(|expected| opened.modified().ok() != Some(expected))
+        {
+            bail!("selected file changed after disclosure; select it again");
+        }
+        let body = read_bounded_utf8(&file).await?;
         if body.len() != disclosure.byte_count || body.len() > MAX_FILE_BYTES {
             bail!("selected file changed after disclosure; select it again");
+        }
+        let after_read = file.metadata().context("inspect selected file")?;
+        if usize::try_from(after_read.len()).ok() != Some(disclosure.byte_count)
+            || selected
+                .expected_modified
+                .is_some_and(|expected| after_read.modified().ok() != Some(expected))
+        {
+            bail!("selected file changed during the local request; select it again");
         }
         let messages = json!([
             {"role":"system","content":"Suggest concise tags for the selected file. Return only JSON matching the supplied schema."},
@@ -205,7 +256,11 @@ impl LocalOllama {
             "format": suggestion_schema(),
             "messages": messages
         });
-        let response = http_post(self.address, "/api/chat", &serde_json::to_vec(&request)?).await?;
+        let request_body = serde_json::to_vec(&request)?;
+        if request_body.len() > MAX_REQUEST_BYTES {
+            bail!("local Ollama request exceeds its size limit");
+        }
+        let response = http_post(self.address, "/api/chat", &request_body).await?;
         let value: Value =
             serde_json::from_slice(&response).context("parse local Ollama response")?;
         let message = value
@@ -220,6 +275,190 @@ impl LocalOllama {
         validate_suggestions(&suggestions)?;
         Ok(suggestions)
     }
+}
+
+/// Run the explicitly invoked terminal flow for one selected file.
+///
+/// The caller supplies the selected path as a command-line argument. The
+/// file's contents are not read until after the disclosure is printed and the
+/// user types an affirmative per-use consent. Each accepted suggestion is
+/// written to the local ID tag store only if its key is still absent.
+pub async fn run_interactive(path: &Path) -> Result<()> {
+    use std::io::{self, IsTerminal, Write};
+
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        bail!("tag suggestions require an interactive terminal for fresh consent");
+    }
+
+    let local = LocalOllama::start().await?;
+    let models = local.installed_models().await?;
+    if models.is_empty() {
+        bail!("no preinstalled local Ollama model is available");
+    }
+
+    println!("Installed local Ollama models:");
+    for (index, model) in models.iter().enumerate() {
+        println!("  {}. {model}", index + 1);
+    }
+    print!("Select a model by number: ");
+    io::stdout().flush().context("flush model prompt")?;
+    let model_choice = read_prompt_line()?;
+    let model_index: usize = model_choice
+        .trim()
+        .parse()
+        .context("model selection must be a listed number")?;
+    let model = models
+        .get(
+            model_index
+                .checked_sub(1)
+                .context("model number starts at 1")?,
+        )
+        .context("selected model is not in the local model list")?;
+
+    // Metadata only: this makes no file-content read before consent.
+    let (mut selected, disclosure) = SelectedFile::prepare(path, Vec::new(), model)?;
+    println!("\nTag suggestion disclosure");
+    println!("Model: {}", disclosure.model);
+    println!(
+        "File: {} ({} bytes)",
+        disclosure.display_name, disclosure.byte_count
+    );
+    println!("Recipient: {}", disclosure.recipient);
+    println!("The request will include this file's UTF-8 text and current ID tags.");
+    if !prompt_yes("Send this one file and its current tags to the local model?")? {
+        println!("Tag suggestions declined; no file was read and no tags were changed.");
+        return Ok(());
+    }
+
+    let node = id::local::LocalNode::open(false)
+        .await
+        .context("open the local ID tag store")?;
+    let result = async {
+        let subject = path
+            .to_str()
+            .context("selected path must be valid UTF-8 for the ID tag store")?
+            .as_bytes()
+            .to_vec();
+        let tags = node
+            .tags()
+            .get_tags(&node.tags().global, &subject)
+            .await
+            .context("read current ID tags")?;
+        selected.current_tags = tags
+            .iter()
+            .map(|tag| {
+                let key = tag
+                    .key
+                    .as_str()
+                    .context("current tag key is not UTF-8")?
+                    .to_owned();
+                let value = tag
+                    .value
+                    .as_ref()
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .context("current tag value is not UTF-8")
+                            .map(str::to_owned)
+                    })
+                    .transpose()?
+                    .unwrap_or_default();
+                Ok((key, value))
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        let suggestions = local.suggest(&selected, &disclosure, true).await?;
+        if suggestions.is_empty() {
+            println!("The local model returned no tag suggestions.");
+            return Ok(());
+        }
+
+        let mut accepted = Vec::with_capacity(suggestions.len());
+        for (index, suggestion) in suggestions.iter().enumerate() {
+            println!(
+                "Suggestion {}: {}={}",
+                index + 1,
+                suggestion.key,
+                suggestion.value
+            );
+            accepted.push(prompt_yes("Add this tag if its key is still unused?")?);
+        }
+
+        let applied =
+            apply_accepted_suggestions(node.tags(), &subject, &suggestions, &accepted).await?;
+        for ((suggestion, was_applied), was_accepted) in
+            suggestions.iter().zip(applied).zip(&accepted)
+        {
+            if was_applied {
+                println!("Added {} tag.", suggestion.key);
+            } else if *was_accepted {
+                println!(
+                    "Kept the existing {} tag; it was not overwritten.",
+                    suggestion.key
+                );
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let close_result = node.shutdown().await;
+    result?;
+    close_result?;
+    Ok(())
+}
+
+fn read_prompt_line() -> Result<String> {
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .context("read interactive response")?;
+    Ok(line)
+}
+
+fn prompt_yes(prompt: &str) -> Result<bool> {
+    use std::io::Write;
+
+    print!("{prompt} [y/N] ");
+    std::io::stdout().flush().context("flush consent prompt")?;
+    Ok(read_prompt_line()?.trim().eq_ignore_ascii_case("y"))
+}
+
+/// Apply only individually accepted suggestions, preserving existing keys.
+///
+/// The returned vector aligns with `suggestions`; `true` means a new tag was
+/// written. A declined suggestion or a key that already exists is `false`.
+pub async fn apply_accepted_suggestions(
+    tags: &id::local::LocalNode,
+    subject: &[u8],
+    suggestions: &[Suggestion],
+    accepted: &[bool],
+) -> Result<Vec<bool>> {
+    validate_suggestions(suggestions)?;
+    if suggestions.len() != accepted.len() {
+        bail!("each suggestion needs one acceptance decision");
+    }
+
+    let store = tags.tags();
+    let mut written = Vec::with_capacity(suggestions.len());
+    for (suggestion, accepted) in suggestions.iter().zip(accepted) {
+        if *accepted {
+            written.push(
+                store
+                    .set_if_absent(
+                        &store.global,
+                        subject,
+                        suggestion.key.as_bytes(),
+                        Some(suggestion.value.as_bytes()),
+                        b"",
+                    )
+                    .await
+                    .context("write accepted tag if absent")?,
+            );
+        } else {
+            written.push(false);
+        }
+    }
+    Ok(written)
 }
 
 impl Drop for LocalOllama {
@@ -254,6 +493,18 @@ pub fn validate_suggestions(items: &[Suggestion]) -> Result<()> {
         if !keys.insert(&item.key) {
             bail!("tag suggestion keys must be unique");
         }
+    }
+    Ok(())
+}
+
+fn validate_current_tags(tags: &[(String, String)]) -> Result<()> {
+    let byte_count = tags.iter().fold(0usize, |total, (key, value)| {
+        total
+            .saturating_add(key.len())
+            .saturating_add(value.len())
+    });
+    if tags.len() > MAX_CURRENT_TAGS || byte_count > MAX_CURRENT_TAG_BYTES {
+        bail!("current tags exceed the local suggestion request limit");
     }
     Ok(())
 }
@@ -294,10 +545,9 @@ fn parse_suggestions(content: &str) -> Result<Vec<Suggestion>> {
     Ok(suggestions)
 }
 
-async fn read_bounded_utf8(path: &Path) -> Result<String> {
-    let file = tokio::fs::File::open(path)
-        .await
-        .context("open selected file")?;
+async fn read_bounded_utf8(selected: &std::fs::File) -> Result<String> {
+    let file =
+        tokio::fs::File::from_std(selected.try_clone().context("clone selected file handle")?);
     let mut bytes = Vec::with_capacity(MAX_FILE_BYTES.min(4096));
     file.take((MAX_FILE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
@@ -397,16 +647,31 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn selected_file_preview_rejects_oversized_files_without_reading_them() -> Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("id-tag-suggestion-large-{}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let path = directory.join("large.txt");
+        let file = std::fs::File::create(&path)?;
+        file.set_len((MAX_FILE_BYTES + 1) as u64)?;
+        assert!(SelectedFile::prepare(&path, vec![], "local-model").is_err());
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn declined_consent_does_not_read_or_contact_server() -> Result<()> {
         let directory =
             std::env::temp_dir().join(format!("id-tag-suggestion-consent-{}", std::process::id()));
         std::fs::create_dir_all(&directory)?;
         let path = directory.join("missing.txt");
+        std::fs::write(&path, "private text")?;
         let selected = SelectedFile {
             path,
             display_name: "missing.txt".into(),
             current_tags: vec![],
+            expected_modified: None,
         };
         let disclosure = Disclosure {
             model: "model".into(),
@@ -536,6 +801,71 @@ mod tests {
         assert!(!request.contains(path.to_str().unwrap_or("never")));
         drop(local);
         std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_accepted_suggestions_are_written_and_existing_keys_are_preserved() -> Result<()> {
+        let node = id::local::LocalNode::open(true).await?;
+        let subject = b"selected.txt";
+        let suggestions = vec![
+            Suggestion {
+                key: "topic".into(),
+                value: "rust".into(),
+            },
+            Suggestion {
+                key: "summary".into(),
+                value: "a local note".into(),
+            },
+        ];
+        let written =
+            apply_accepted_suggestions(&node, subject, &suggestions, &[true, false]).await?;
+        assert_eq!(written, [true, false]);
+
+        let existing = apply_accepted_suggestions(
+            &node,
+            subject,
+            &[Suggestion {
+                key: "topic".into(),
+                value: "replacement".into(),
+            }],
+            &[true],
+        )
+        .await?;
+        assert_eq!(existing, [false]);
+
+        let stored = node.tags().get_tags(&node.tags().global, subject).await?;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].key.as_str(), Some("topic"));
+        assert_eq!(
+            stored[0].value.as_ref().and_then(|value| value.as_str()),
+            Some("rust")
+        );
+        node.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn declined_suggestions_leave_the_tag_store_empty() -> Result<()> {
+        let node = id::local::LocalNode::open(true).await?;
+        let written = apply_accepted_suggestions(
+            &node,
+            b"selected.txt",
+            &[Suggestion {
+                key: "topic".into(),
+                value: "rust".into(),
+            }],
+            &[false],
+        )
+        .await?;
+        assert_eq!(written, [false]);
+        assert!(
+            node.tags()
+                .get_tags(&node.tags().global, b"selected.txt")
+                .await?
+                .is_empty()
+        );
+        node.shutdown().await?;
         Ok(())
     }
 }

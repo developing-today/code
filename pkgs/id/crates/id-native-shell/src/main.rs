@@ -38,6 +38,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
@@ -63,6 +64,7 @@ use id_native_shell::render::{
     CELL_HEIGHT_PX, CELL_WIDTH_PX, PresentedForm, PresentedView, ShellRenderPlugin,
 };
 use id_native_shell::scene::SceneRenderPlugin;
+use id_native_shell::tag_suggestions::run_interactive as run_tag_suggestions;
 use id_native_shell::widget::WidgetRenderPlugin;
 use id_native_shell::{
     CONTRACT_NAME, CONTRACT_VERSION, LocalBounds, ProviderAdapter, SessionView,
@@ -83,6 +85,7 @@ struct SessionArgs {
     world: Option<String>,
     addrs: Vec<SocketAddr>,
     no_relay: bool,
+    suggest_tags: Option<PathBuf>,
 }
 
 /// Parse the session arguments; `--help` and unknown flags are errors
@@ -90,7 +93,8 @@ struct SessionArgs {
 /// opening a disconnected window.
 fn parse_args() -> Result<SessionArgs> {
     const USAGE: &str = "usage: id-native-shell [--node <node-id> --capability <cap>] \
-                         [--world <name>] [--addr <ip:port>]... [--no-relay]";
+                         [--world <name>] [--addr <ip:port>]... [--no-relay] \
+                         or: id-native-shell --suggest-tags <one-file>";
     let mut args = SessionArgs::default();
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -110,11 +114,23 @@ fn parse_args() -> Result<SessionArgs> {
                 );
             }
             "--no-relay" => args.no_relay = true,
+            "--suggest-tags" => {
+                args.suggest_tags = Some(PathBuf::from(value("--suggest-tags")?));
+            }
             other => bail!("unknown argument `{other}`\n{USAGE}"),
         }
     }
     if args.node.is_some() != args.capability.is_some() {
         bail!("--node and --capability must be given together\n{USAGE}");
+    }
+    if args.suggest_tags.is_some()
+        && (args.node.is_some()
+            || args.capability.is_some()
+            || args.world.is_some()
+            || !args.addrs.is_empty()
+            || args.no_relay)
+    {
+        bail!("--suggest-tags is a separate interactive mode\n{USAGE}");
     }
     Ok(args)
 }
@@ -718,6 +734,16 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Some(path) = args.suggest_tags {
+        let result = tokio::runtime::Runtime::new()
+            .context("create tag-suggestion runtime")
+            .and_then(|runtime| runtime.block_on(run_tag_suggestions(&path)));
+        if let Err(error) = result {
+            eprintln!("id-native-shell: tag suggestions refused: {error:#}");
+            std::process::exit(2);
+        }
+        return;
+    }
     let mut app = App::new();
     app.add_plugins(DefaultPlugins)
         .add_plugins(ShellRenderPlugin)
