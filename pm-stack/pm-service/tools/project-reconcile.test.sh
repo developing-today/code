@@ -15,8 +15,9 @@
 # No GitHub or Project is touched: `fleet`, `gh`, and `node` are
 # replaced by PATH stubs. Project reads use canned fixtures, hosted
 # sync requests are recorded, and raw Project item-edit/item-add calls
-# are treated as failures. The two sourced sibling files
-# (project4-*.sh, not yet imported to this repo) are no-op stubs.
+# are treated as failures. The real checked-in project4-*.sh helpers
+# run in the fixture bundle; calendar, date protection, and parent Area
+# mapping are checked against the documented #1219/#3860 contracts.
 #
 # Run from anywhere: bash pm-stack/pm-service/tools/project-reconcile.test.sh
 set -uo pipefail
@@ -147,22 +148,58 @@ fi
 STUB
 chmod +x "$BIN/ghlike" "$BIN/gh" "$BIN/fleet" "$BIN/node"
 
-# Fixture copy of the script under test + no-op sourced siblings (the
-# real project4-*.sh files live beside the laptop copy and are not yet
-# imported; the guard does not interact with them).
+# Oracle: the canonical checkout must ship the entire runtime helper bundle;
+# synthesized no-ops hid missing imports and bypassed calendar validation.
 cp "$RECONCILE" "$APP/project-reconcile.sh"
-cat >"$APP/project4-date-proposals.sh" <<'STUB'
-project4_valid_proposal_date() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; }
-project4_horizon_proposals_json() { echo '{}'; }
-project4_horizon_proposal_report() { :; }
-project4_date_proposal_report() { : > "$4"; }
-project4_apply_date_proposals() { return 0; }
-project4_filter_unset_date_plan() { : > "$3"; echo "0 date proposal(s) preflight-safe"; }
-STUB
-cat >"$APP/project4-area-proposals.sh" <<'STUB'
-project4_area_proposals_json() { echo '{}'; }
-project4_area_proposal_report() { :; }
-STUB
+for helper in project4-date-proposals.sh project4-area-proposals.sh; do
+  if ! cp "$SCRIPT_DIR/$helper" "$APP/$helper"; then
+    echo "FAIL - canonical runtime helper missing: $helper" >&2
+    exit 1
+  fi
+done
+source "$APP/project4-date-proposals.sh"
+source "$APP/project4-area-proposals.sh"
+# Oracle: #1219 calendar offsets and pair protection, not a second mapper.
+for spec in 'Today 2026-12-03' 'Week 2026-12-10' 'Month 2027-01-02' 'Quarter 2027-03-03'; do
+  read -r horizon target <<<"$spec"
+  actual="$(project4_date_proposal Todo "$horizon" '' '' 2026-12-03)"
+  if [[ $actual == $'PROPOSE\t'"$horizon"$'\t2026-12-03\t'"$target" ]]; then
+    pass "real helper: $horizon calendar mapping"
+  else
+    fail "real helper: $horizon calendar mapping ($actual)"
+  fi
+done
+if [[ $(project4_date_proposal Todo Today 2026-12-01 '' 2026-12-03) == $'SKIP\tprotected_dates' &&
+      $(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
+      $(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
+  pass 'real helper: either explicit date protects the pair; Done is skipped'
+else
+  fail 'real helper: date protection'
+fi
+# Oracle: only unset child Areas inherit from an explicit native parent.
+area_result="$(project4_area_proposals_json '{"items":[
+  {"id":"parent","area":"fleet-ops","content":{"repository":"o/r","number":1}},
+  {"id":"child","content":{"repository":"o/r","number":2,"parent":{"repository":"o/r","number":1}}},
+  {"id":"explicit","area":"lab-cluster","content":{"repository":"o/r","number":3,"parent":{"repository":"o/r","number":1}}},
+  {"id":"orphan","content":{"repository":"o/r","number":4,"parent":{"repository":"o/r","number":99}}}
+]}')"
+if jq -e '.proposals == [{id:"child",child:"o/r#2",parent:"o/r#1",area:"fleet-ops"}]' <<<"$area_result" >/dev/null; then
+  pass 'real helper: parent Area mapping preserves explicit children and ignores missing parents'
+else
+  fail "real helper: parent Area mapping ($area_result)"
+fi
+: >"$TMP/invalid-date.calls"
+FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/invalid-date.calls" \
+  PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-02-30" \
+  "$BASH_BIN" "$APP/project-reconcile.sh" --dry-run \
+  >"$TMP/invalid-date.out" 2>"$TMP/invalid-date.err"
+invalid_rc=$?
+if [[ $invalid_rc == 2 && ! -s "$TMP/invalid-date.calls" ]] &&
+  grep -q 'must be a real YYYY-MM-DD' "$TMP/invalid-date.err"; then
+  pass 'invalid calendar date is refused before Project writes'
+else
+  fail "invalid calendar date (rc=$invalid_rc)"
+fi
 
 run_reconcile() { # $1 = case name; lease env prepared by the caller
   local name="$1" mode="${2:---apply}"
