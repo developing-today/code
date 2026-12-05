@@ -20,7 +20,7 @@ test("the laptop conductor holds the hosted lease around its session cycle", () 
   expect(lease).toBeLessThan(dispatch);
   expect(prompt).toContain("claim laptop --cadence-minutes 20");
   expect(prompt).toContain("If the claim exits nonzero, stand down");
-  expect(prompt).toContain("renew the lease immediately before every action");
+  expect(prompt).toContain("Renew with that same claim command immediately before every action");
   expect(prompt).toContain("driver: \"laptop\"");
   expect(prompt).toContain("finished_at");
   expect(finalize).toBeGreaterThan(lease);
