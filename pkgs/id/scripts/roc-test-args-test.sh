@@ -38,4 +38,7 @@ fi
 grep -q 'Usage: roc-test.sh' "$tmp/err" || fail "usage not printed"
 grep -q 'unaccounted argument' "$tmp/err" || fail "unaccounted argument not reported"
 
+grep -Fq 'roc test packages/id-currency-quote/tests/Consumer.roc' "$script" ||
+  fail "captured-rate importing fixture is not wired into the Roc test suite"
+
 echo "roc-test-args tests passed"
