@@ -12,6 +12,7 @@ import { Edge } from "./edge.ts";
 import { route } from "./entry.ts";
 import { targetRouteForPath } from "./route-manifest.ts";
 import { routeState } from "./route-state.ts";
+import { handleDeployRouteFlip } from "./deploy-route-flip.ts";
 import { runCheckRound, type WorkerBinding } from "./worker-checks.ts";
 import { QUEUE_BROKER_URL } from "./queue-transport.ts";
 import { unread } from "../../src/timed.ts";
@@ -354,6 +355,22 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     ctx.passThroughOnException();
     const stub = env.PM.get(env.PM.idFromName("pm"));
+    const deployFlip = await handleDeployRouteFlip(request, {
+      publicHost: env.PUBLIC_HOST,
+      version: env.VERSION,
+      flip: async (surfaces, tier) => {
+        const response = await stub.fetch(
+          new Request("https://pm.internal/internal/deploy-route-flip", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ surfaces, tier }),
+          }),
+        );
+        if (!response.ok) throw new Error("M1 route flip was not persisted");
+        return (await response.json()) as unknown;
+      },
+    });
+    if (deployFlip) return deployFlip;
     return route(request, {
       state: (r) => stub.fetch(r),
       routes: async () => {

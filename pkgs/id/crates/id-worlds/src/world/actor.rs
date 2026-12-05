@@ -2062,6 +2062,36 @@ impl WorldActor {
                 let result = self.accept_portal_delivery(&source, message).await;
                 let _ = reply.send(result);
             }
+            WorldCommand::Expel {
+                authority,
+                subject,
+                reply,
+            } => {
+                let result = self.expel(&authority, &subject);
+                let changed = matches!(result, Ok(true));
+                self.audit_admin_result(
+                    authority_identity(&authority),
+                    "Expel",
+                    serde_json::json!({"subject": subject, "changed": changed}),
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::Admit {
+                authority,
+                subject,
+                reply,
+            } => {
+                let result = self.admit(&authority, &subject);
+                let changed = matches!(result, Ok(true));
+                self.audit_admin_result(
+                    authority_identity(&authority),
+                    "Admit",
+                    serde_json::json!({"subject": subject, "changed": changed}),
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
             WorldCommand::SetIsolation {
                 authority,
                 isolation,

@@ -5141,6 +5141,7 @@ dependencies = [
  "id-groups",
  "id-store",
  "id-sync",
+ "id-transport-nats",
  "id-web",
  "id-worlds",
  "iroh",
@@ -5684,6 +5685,13 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "id-transport-nats"
+version = "0.1.0"
+dependencies = [
+ "id-core",
 ]
 
 [[package]]
