@@ -122,10 +122,10 @@ for surface, binding in expected.items():
         raise SystemExit(f"{surface} config does not use its dedicated secret environment name")
     if generated["mcpServers"]["shared"]["command"] != "mock":
         raise SystemExit(f"{surface} config dropped the shared mcpx server catalog")
-muse_expression = 'import ./home/common/mcpx-atlas-muse-server.nix {
+muse_expression = """import ./home/common/mcpx-atlas-muse-server.nix {
   command = "/nix/store/mock-mcpx/bin/mcpx";
   config = "/nix/store/mock-mcpx-atlas-muse-config.json";
-}'
+}"""
 result = subprocess.run(
     ["nix", "eval", "--impure", "--json", "--expr", muse_expression],
     cwd=root,
