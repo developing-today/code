@@ -705,21 +705,6 @@
       "reason": "The active scripts-test PR workflow explicitly checks for this file before running the selector regressions; mcpx-test includes a separate dispatch-only step too."
     },
     {
-      "id": "mcpx.plugin.v1",
-      "paths": ["pkgs/mcpx/plugin/opencode/mcpx/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/",
-      "venue": {
-        "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "plugin / bun test",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "uncovered-in-fact",
-      "phase3_issue": 6187,
-      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898).",
-      "notes": "Five files; live-daemon ops cases require OPS_LIVE_SOCKET. Root .opencode mirror is diff-checked, not a separate suite."
-    },
-    {
       "id": "mcpx.plugin.v2",
       "paths": [
         "pkgs/mcpx/plugin/opencode/v2/permission.test.ts",
@@ -2856,6 +2841,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/memory.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/memory_files.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/producer_metadata.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/notes.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/occurrences.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/permission_model.rs",
@@ -3278,15 +3264,15 @@
     {
       "id": "mcpx.plugin.core",
       "paths": ["pkgs/mcpx/plugin/core/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/ plugin/core/",
+      "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "Plugin tests (bun)",
+        "job_step": "bun test",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Registered 2026-11-14 (#6188 ratchet): the mcpx.yml Plugin tests step already runs plugin/core alongside the v1 plugin suite; the registry named only v1/v2 until now."
+      "notes": "Shared daemon client tests remain active after the v1 OpenCode adapter retirement; the V2 adapter imports this packaged core directly."
     },
     {
       "id": "mcpx.worker",

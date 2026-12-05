@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One-shot R2-to-Drive replication tests.
 
-Oracle: after a successful copy the Drive snapshot IDs must equal R2's IDs;
-the fake runner records copy direction and makes source mutation observable.
+Oracle: after a successful copy the Drive snapshot lineages must equal R2's
+IDs; the fake runner records copy direction and makes source mutation visible.
 """
 
 import importlib.util
@@ -40,7 +40,7 @@ class FakeRestic:
         source_after_copy=None,
     ):
         self.source = set(source)
-        self.drive = set(drive)
+        self.drive = {snapshot_id: None for snapshot_id in drive}
         self.copy_returncode = copy_returncode
         self.copied = None if copied is None else set(copied)
         self.source_after_copy = (
@@ -52,7 +52,18 @@ class FakeRestic:
         self.calls.append((argv, kwargs))
         if argv[1] == "copy":
             if self.copy_returncode == 0:
-                self.drive |= self.source if self.copied is None else self.copied
+                copied = self.source if self.copied is None else self.copied
+                lineages = {
+                    original or snapshot_id
+                    for snapshot_id, original in self.drive.items()
+                }
+                self.drive.update(
+                    {
+                        f"drive-{snapshot_id}": snapshot_id
+                        for snapshot_id in copied
+                        if snapshot_id not in lineages
+                    }
+                )
                 if self.source_after_copy is not None:
                     self.source = self.source_after_copy
             return type(
@@ -62,13 +73,20 @@ class FakeRestic:
             )()
         if argv[1] == "snapshots":
             repository = argv[argv.index("--repo") + 1]
-            ids = self.source if repository in ("r2", "r2-canonical") else self.drive
+            snapshots = (
+                [{"id": snapshot_id} for snapshot_id in sorted(self.source)]
+                if repository in ("r2", "r2-canonical")
+                else [
+                    {"id": snapshot_id, **({"original": original} if original else {})}
+                    for snapshot_id, original in sorted(self.drive.items())
+                ]
+            )
             return type(
                 "Result",
                 (),
                 {
                     "returncode": 0,
-                    "stdout": json.dumps([{"id": value} for value in sorted(ids)]),
+                    "stdout": json.dumps(snapshots),
                     "stderr": "",
                 },
             )()
@@ -100,7 +118,7 @@ def assert_no_maintenance(test, fake):
 
 
 class DriveReplicationTests(unittest.TestCase):
-    def test_copy_then_verify_exact_snapshot_sets(self):
+    def test_copy_then_verify_exact_snapshot_lineages(self):
         fake = FakeRestic()
         result, output, error = run(fake)
         self.assertEqual(result, 0, error)
@@ -112,7 +130,10 @@ class DriveReplicationTests(unittest.TestCase):
             fake.calls[1][0][1:], ["copy", "--from-repo", "r2", "--repo", "drive"]
         )
         self.assertEqual(fake.source, {"a", "b"})
-        self.assertEqual(fake.drive, fake.source)
+        self.assertEqual(
+            {original or snapshot_id for snapshot_id, original in fake.drive.items()},
+            fake.source,
+        )
         for _argv, kwargs in fake.calls:
             self.assertEqual(kwargs["env"]["RESTIC_PASSWORD"], "test-password")
             self.assertEqual(kwargs["env"]["RESTIC_FROM_PASSWORD"], "test-password")
@@ -138,8 +159,11 @@ class DriveReplicationTests(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(output, "")
         self.assertIn("drive", error)
-        self.assertIn("extra snapshot IDs ['extra']", error)
-        self.assertEqual(fake.drive, {"a", "b", "extra"})
+        self.assertIn("extra snapshot lineage IDs ['extra']", error)
+        self.assertEqual(
+            {original or snapshot_id for snapshot_id, original in fake.drive.items()},
+            {"a", "b", "extra"},
+        )
         self.assertEqual(fake.source, {"a", "b"})
         assert_no_maintenance(self, fake)
 
@@ -165,7 +189,13 @@ class DriveReplicationTests(unittest.TestCase):
                     result, _output, _error = run(fake)
                     self.assertEqual(result == 0, drive <= source)
                     self.assertEqual(fake.source, source)
-                    self.assertEqual(fake.drive, drive | source)
+                    self.assertEqual(
+                        {
+                            original or snapshot_id
+                            for snapshot_id, original in fake.drive.items()
+                        },
+                        drive | source,
+                    )
                     assert_no_maintenance(self, fake)
 
     def test_environment_is_validated_before_restic_runs(self):

@@ -138,7 +138,7 @@ export type ToolRuntime = {
 
 /**
  * The daemon-facing runtime the tools share: the v1 ladder, caching and
- * fallback logic from mcpx-session.ts, with ctx.storage standing in for
+ * fallback logic from the retired V1 adapter, with ctx.storage standing in for
  * the remember file. One runtime per plugin instance (per setup call).
  */
 export function createToolRuntime(deps: ToolRuntimeDeps): ToolRuntime {

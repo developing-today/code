@@ -23,7 +23,11 @@ async function signProjectorBody(body: Uint8Array): Promise<string> {
     ["sign"],
   );
   const signature = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer),
+    await crypto.subtle.sign(
+      "HMAC",
+      key,
+      body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer,
+    ),
   );
   return Array.from(signature, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

@@ -16,7 +16,7 @@
 
 ## 1. Scope and boundaries
 
-D4 turns brief §7's model/effort examples and §8's testing plan into a repeatable, auditable way to answer: *is this candidate safe and cheaper-or-better for this pool and workload?* It owns trial arms, eligibility, assignment, comparison, provider/model/variant coverage, dominance proposals, stopping, and the evidence that D1's low/high rows may cite.
+D4 turns brief §7's model/effort examples and §8's testing plan into a repeatable, auditable way to answer: _is this candidate safe and cheaper-or-better for this pool and workload?_ It owns trial arms, eligibility, assignment, comparison, provider/model/variant coverage, dominance proposals, stopping, and the evidence that D1's low/high rows may cite.
 
 D4 does not change D1's tier resolver, pick provider values, change category routing, create a bandit, write provider credentials, or launch a production model trial. D4's first release is a proposal/report path with an explicit allowlist. Traffic assignment and rollout are separate implementation slices, and all adoption is through a reviewed configuration change. Existing consumer pools and their medium behavior remain unchanged while trials run.
 
@@ -48,17 +48,17 @@ The same snapshot uses raw provider names and old model variants. For example, i
 
 A pre-registration is immutable after the first assignment. Amendments create a new revision and explain why the original stopped or changed. Minimum record:
 
-| Field | Required content |
-|---|---|
-| Identity | stable `trial_id`, revision, owner, creation time, and pre-registration reference |
-| Population | pool, canonical tier, task class, sensitivity/permission class, context-size bucket, time window/peak state, and cache state |
-| Arms | one control and one or more treatments; exact provider/door/model/native variant; D1 rung/provenance IDs; per-arm limits |
-| Hypothesis | primary quality metric, non-inferiority/equivalence margin, minimum useful cost-per-success change, secondary metrics, and expected direction |
-| Safety | same authorization/data class, provider health and quota eligibility, maximum exposure, per-trial spend cap, rate cap, and stop/revert criteria |
-| Assignment | assignment unit, stratum keys, allocation plan, randomization method/seed or assignment-event reference, and treatment exposure cap |
-| Analysis | baseline estimate, sample-size calculation and assumptions, planned looks, window, review date, minimum outcome coverage, and unresolved-data handling |
-| Provenance | D1 config hash, D3 schema/export version, AA batch/version/test date when used, model/variant identity, and relevant `change_marker` IDs |
-| Outcome | final result, arm-level `n`, exclusions/walls, confidence bounds, cost basis, reviewer note, and an explicit `adopt`/`reject`/`inconclusive`/`stopped` disposition |
+| Field      | Required content                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Identity   | stable `trial_id`, revision, owner, creation time, and pre-registration reference                                                                                  |
+| Population | pool, canonical tier, task class, sensitivity/permission class, context-size bucket, time window/peak state, and cache state                                       |
+| Arms       | one control and one or more treatments; exact provider/door/model/native variant; D1 rung/provenance IDs; per-arm limits                                           |
+| Hypothesis | primary quality metric, non-inferiority/equivalence margin, minimum useful cost-per-success change, secondary metrics, and expected direction                      |
+| Safety     | same authorization/data class, provider health and quota eligibility, maximum exposure, per-trial spend cap, rate cap, and stop/revert criteria                    |
+| Assignment | assignment unit, stratum keys, allocation plan, randomization method/seed or assignment-event reference, and treatment exposure cap                                |
+| Analysis   | baseline estimate, sample-size calculation and assumptions, planned looks, window, review date, minimum outcome coverage, and unresolved-data handling             |
+| Provenance | D1 config hash, D3 schema/export version, AA batch/version/test date when used, model/variant identity, and relevant `change_marker` IDs                           |
+| Outcome    | final result, arm-level `n`, exclusions/walls, confidence bounds, cost basis, reviewer note, and an explicit `adopt`/`reject`/`inconclusive`/`stopped` disposition |
 
 Lifecycle is `draft → preregistered → eligible → canary/shadow (if required) → randomized → complete | inconclusive | stopped → reviewed`. A change to population, arm identity, tier, prompt, outcome definition, or safety limit after assignment starts a new trial revision. The trial cannot be silently reused for a different model variant or provider.
 
@@ -149,47 +149,47 @@ A successful trial produces an append-only result and `change_marker` with expec
 
 The preserved `statement-map.json` has 18 T7 and 21 T8 statements (39 total). Each row below retains its exact source phrase and ID. Thirty-five rows have no existing-issue mapping; the four related mappings remain labelled as related evidence and do not replace D4 coverage.
 
-| ID | Exact source phrase | D4 destination / related issue |
-|---|---|---|
-| B7.1 | In low, use or prefer: | §§4, 8 |
-| B7.2 | DeepSeek off-peak | §§4.2, 8 |
-| B7.3 | Luna 100k | §§4.2, 8 |
-| B7.4 | the OpenAI equivalent at 388k | §§4.2, 7, 8 |
-| B7.5 | free models/providers | §§4, 8 |
-| B7.6 | lower effort | §§4.2, 5 |
-| B7.7 | where appropriate: cost-efficient, and the level of up/down in score, cost, and real data where we have it | §§6, 7 |
-| B7.8 | Extrapolate where our scores differ from AA in cost, success, or speed | §§2.3, 6, 7; related #6972 |
-| B7.9 | OpenAI is much cheaper on small models | §§2.3, 6 |
-| B7.10 | punishes effort above high significantly (relevant per model) | §§6, 7 |
-| B7.11 | off-peak or low context can be heavily valuable | §§4.2, 5, 6 |
-| B7.12 | no AA score other than inferring from a mirror pair | §§2.3, 6, 8 |
-| B7.13 | all Claude may cost way more per %-dollar than AA scores would expect | §§2.3, 6, 7 |
-| B7.14 | a provider may in real life be much slower or faster than benchmarks imply | §§2.3, 6 |
-| B7.15 | that doesn't matter in background or specialist | §§6.3, 7 |
-| B7.16 | but might for speed or scout | §§6.3, 7 |
-| B7.17 | cost efficiency is king in workhorse | §§6.2, 7 |
-| B7.18 | if a model is much slower or only a little dumber with real cost savings, switch | §§7, 9 |
-| B8.1 | Schedule tests for models we never tried | §§3, 8; related #9018, #9381 |
-| B8.2 | like the Luna test | §§5, 8; related #9018 |
-| B8.3 | round-robin cheaper-or-better trials depending on appropriateness | §§3, 5, 8 |
-| B8.4 | Usually aiming for cheaper | §§6.2, 7 |
-| B8.5 | sometimes parallel or sensitive | §§4, 5, 9 |
-| B8.6 | small summit deviations | §§4, 5, 9 |
-| B8.7 | too much expense in small could have outsized impact | §§4, 6.2, 9 |
-| B8.8 | Try replacing clear successors or dominated models | §7 |
-| B8.9 | slower, dumber, and more expensive than an alternative | §7 |
-| B8.10 | across same or all providers | §8 |
-| B8.11 | ensure all providers are adequately used | §8 |
-| B8.12 | Maybe almost all places with DS Flash should only use that | §§4.2, 8 |
-| B8.13 | only places with the best Luna quota or worst DeepSeek-Flash quota get DS Flash as last resort in other pools | §§4, 5, 8 |
-| B8.14 | to increase provider options per pool | §8 |
-| B8.15 | Aim for best dollar efficiency where all tasks are possible and as cheap as can be | §§6.1, 6.2, 7 |
-| B8.16 | not caring about speed except in small, speed, and scout | §§6.3, 7 |
-| B8.17 | Add Beam on fast roads | §§4, 8; related #6972 |
-| B8.18 | where it isn't stealing useful DS Flash (etc.) quotas | §§4, 8, 9 |
-| B8.19 | Make a testing plan | §§3, 5, 8; related #9018 |
-| B8.20 | trial many/most major models at 2+ effort levels | §§3, 8 |
-| B8.21 | where the efforts' price efficiency, cheapness, and scores align | §§6, 7 |
+| ID    | Exact source phrase                                                                                           | D4 destination / related issue |
+| ----- | ------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| B7.1  | In low, use or prefer:                                                                                        | §§4, 8                         |
+| B7.2  | DeepSeek off-peak                                                                                             | §§4.2, 8                       |
+| B7.3  | Luna 100k                                                                                                     | §§4.2, 8                       |
+| B7.4  | the OpenAI equivalent at 388k                                                                                 | §§4.2, 7, 8                    |
+| B7.5  | free models/providers                                                                                         | §§4, 8                         |
+| B7.6  | lower effort                                                                                                  | §§4.2, 5                       |
+| B7.7  | where appropriate: cost-efficient, and the level of up/down in score, cost, and real data where we have it    | §§6, 7                         |
+| B7.8  | Extrapolate where our scores differ from AA in cost, success, or speed                                        | §§2.3, 6, 7; related #6972     |
+| B7.9  | OpenAI is much cheaper on small models                                                                        | §§2.3, 6                       |
+| B7.10 | punishes effort above high significantly (relevant per model)                                                 | §§6, 7                         |
+| B7.11 | off-peak or low context can be heavily valuable                                                               | §§4.2, 5, 6                    |
+| B7.12 | no AA score other than inferring from a mirror pair                                                           | §§2.3, 6, 8                    |
+| B7.13 | all Claude may cost way more per %-dollar than AA scores would expect                                         | §§2.3, 6, 7                    |
+| B7.14 | a provider may in real life be much slower or faster than benchmarks imply                                    | §§2.3, 6                       |
+| B7.15 | that doesn't matter in background or specialist                                                               | §§6.3, 7                       |
+| B7.16 | but might for speed or scout                                                                                  | §§6.3, 7                       |
+| B7.17 | cost efficiency is king in workhorse                                                                          | §§6.2, 7                       |
+| B7.18 | if a model is much slower or only a little dumber with real cost savings, switch                              | §§7, 9                         |
+| B8.1  | Schedule tests for models we never tried                                                                      | §§3, 8; related #9018, #9381   |
+| B8.2  | like the Luna test                                                                                            | §§5, 8; related #9018          |
+| B8.3  | round-robin cheaper-or-better trials depending on appropriateness                                             | §§3, 5, 8                      |
+| B8.4  | Usually aiming for cheaper                                                                                    | §§6.2, 7                       |
+| B8.5  | sometimes parallel or sensitive                                                                               | §§4, 5, 9                      |
+| B8.6  | small summit deviations                                                                                       | §§4, 5, 9                      |
+| B8.7  | too much expense in small could have outsized impact                                                          | §§4, 6.2, 9                    |
+| B8.8  | Try replacing clear successors or dominated models                                                            | §7                             |
+| B8.9  | slower, dumber, and more expensive than an alternative                                                        | §7                             |
+| B8.10 | across same or all providers                                                                                  | §8                             |
+| B8.11 | ensure all providers are adequately used                                                                      | §8                             |
+| B8.12 | Maybe almost all places with DS Flash should only use that                                                    | §§4.2, 8                       |
+| B8.13 | only places with the best Luna quota or worst DeepSeek-Flash quota get DS Flash as last resort in other pools | §§4, 5, 8                      |
+| B8.14 | to increase provider options per pool                                                                         | §8                             |
+| B8.15 | Aim for best dollar efficiency where all tasks are possible and as cheap as can be                            | §§6.1, 6.2, 7                  |
+| B8.16 | not caring about speed except in small, speed, and scout                                                      | §§6.3, 7                       |
+| B8.17 | Add Beam on fast roads                                                                                        | §§4, 8; related #6972          |
+| B8.18 | where it isn't stealing useful DS Flash (etc.) quotas                                                         | §§4, 8, 9                      |
+| B8.19 | Make a testing plan                                                                                           | §§3, 5, 8; related #9018       |
+| B8.20 | trial many/most major models at 2+ effort levels                                                              | §§3, 8                         |
+| B8.21 | where the efforts' price efficiency, cheapness, and scores align                                              | §§6, 7                         |
 
 ## 13. Change log
 
