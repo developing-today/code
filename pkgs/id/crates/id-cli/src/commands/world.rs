@@ -649,6 +649,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
         WorldCommand::Contract {
             check: None,
             check_suite: None,
+            ..
         } => {
             print!("{}", id_worlds::shell_contract::SHELL_CONTRACT_JSON);
             Ok(())
@@ -656,6 +657,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
         WorldCommand::Contract {
             check: Some(path),
             check_suite: None,
+            ..
         } => {
             let text = if path.as_os_str() == "-" {
                 std::io::read_to_string(std::io::stdin()).context("read transcript")?
@@ -670,14 +672,22 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
         WorldCommand::Contract {
             check: None,
             check_suite: Some(path),
+            json,
         } => {
-            let report = check_suite_file(&path)?;
+            let report = check_suite_file(&path, json)?;
             println!("{report}");
+            if json {
+                let value: serde_json::Value = serde_json::from_str(&report)?;
+                if value["passed"] != true {
+                    bail!("strict conformance report contains a failed or unrecorded shell");
+                }
+            }
             Ok(())
         }
         WorldCommand::Contract {
             check: Some(_),
             check_suite: Some(_),
+            ..
         } => {
             bail!("--check and --check-suite cannot be combined");
         }
@@ -1914,29 +1924,44 @@ fn check_contract(text: &str) -> Result<String> {
 ///
 /// Fails on an unreadable or invalid manifest, or with the full
 /// report as the error when any shell fails the suite.
-fn check_suite_file(path: &std::path::Path) -> Result<String> {
+fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String> {
     use id_worlds::shell_contract::{SessionSource, ShellSuite, SuiteEntry, check_suite};
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("read suite manifest {}", path.display()))?;
+    let manifest_bytes =
+        std::fs::read(path).with_context(|| format!("read suite manifest {}", path.display()))?;
+    let text = std::str::from_utf8(&manifest_bytes)
+        .with_context(|| format!("suite manifest {} is not UTF-8", path.display()))?;
     let suite = ShellSuite::parse(&text).map_err(anyhow::Error::msg)?;
+    let manifest_value: serde_json::Value =
+        id_core::json_unique::from_slice_without_duplicate_keys(&manifest_bytes)
+            .context("parse suite manifest for report")?;
     let contract =
         id_worlds::shell_contract::ShellContract::embedded().map_err(anyhow::Error::msg)?;
     let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let loaded: Vec<Option<Result<String, String>>> = suite
+    let loaded: Vec<Option<Result<Vec<u8>, String>>> = suite
         .shells
         .iter()
         .map(|shell| {
             shell.session.as_ref().map(|relative| {
                 let full = base.join(relative);
-                std::fs::read_to_string(&full)
-                    .map_err(|error| format!("read {}: {error}", full.display()))
+                std::fs::read(&full).map_err(|error| format!("read {}: {error}", full.display()))
+            })
+        })
+        .collect();
+    let transcript_texts: Vec<Option<Result<String, String>>> = loaded
+        .iter()
+        .map(|loaded| {
+            loaded.as_ref().map(|loaded| match loaded {
+                Ok(bytes) => std::str::from_utf8(bytes)
+                    .map(str::to_owned)
+                    .map_err(|error| format!("transcript is not UTF-8: {error}")),
+                Err(error) => Err(error.clone()),
             })
         })
         .collect();
     let entries: Vec<SuiteEntry<'_>> = suite
         .shells
         .iter()
-        .zip(&loaded)
+        .zip(&transcript_texts)
         .map(|(shell, loaded)| SuiteEntry {
             name: &shell.name,
             statement: shell.statement.as_ref(),
@@ -1982,6 +2007,79 @@ fn check_suite_file(path: &std::path::Path) -> Result<String> {
         contract.version,
         contract.revision
     ));
+    if json_report {
+        let contract_json = id_worlds::shell_contract::SHELL_CONTRACT_JSON;
+        let contract_value: serde_json::Value = serde_json::from_str(contract_json)
+            .context("parse embedded shell contract for report")?;
+        let contract_digest = blake3::hash(contract_json.as_bytes()).to_hex().to_string();
+        let source_hash = {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(include_bytes!("world.rs"));
+            hasher.update(include_bytes!("../../../id-worlds/src/shell_contract.rs"));
+            hasher.finalize().to_hex().to_string()
+        };
+        let shells = suite
+            .shells
+            .iter()
+            .zip(&loaded)
+            .zip(&verdicts)
+            .map(|((shell, session), verdict)| {
+                let manifest_shell = manifest_value["shells"]
+                    .as_array()
+                    .and_then(|entries| entries.iter().find(|entry| entry["name"] == shell.name));
+                let session_evidence = match (&shell.session, session) {
+                    (Some(path), Some(Ok(bytes))) => serde_json::json!({
+                        "kind": "recorded-session",
+                        "path": path,
+                        "blake3": blake3::hash(bytes).to_hex().to_string(),
+                    }),
+                    (Some(path), Some(Err(error))) => serde_json::json!({
+                        "kind": "recorded-session",
+                        "path": path,
+                        "read_error": error,
+                    }),
+                    _ => serde_json::Value::Null,
+                };
+                serde_json::json!({
+                    "name": shell.name,
+                    "artifact": manifest_shell.map(|entry| entry["artifact"].clone()).unwrap_or(serde_json::Value::Null),
+                    "target": manifest_shell.map(|entry| entry["target"].clone()).unwrap_or(serde_json::Value::Null),
+                    "statement": manifest_shell.map(|entry| entry["statement"].clone()).unwrap_or(serde_json::Value::Null),
+                    "exclusions": manifest_shell.map(|entry| entry["exclusions"].clone()).unwrap_or(serde_json::Value::Null),
+                    "evidence": session_evidence,
+                    "checks": [{
+                        "id": "capability-statement-and-session",
+                        "outcome": if !verdict.passed() { "fail" } else if verdict.recorded { "pass" } else { "unrecorded" },
+                        "recorded": verdict.recorded,
+                        "frames": verdict.frames,
+                        "failures": verdict.failures,
+                    }],
+                })
+            })
+            .collect::<Vec<_>>();
+        let report = serde_json::json!({
+            "schema": "id-shell-conformance-report",
+            "schema_version": 1,
+            "kit": {
+                "name": "id-world-contract-checker",
+                "version": env!("CARGO_PKG_VERSION"),
+                "source_digest": {"algorithm": "blake3", "value": source_hash},
+            },
+            "contract": {
+                "name": contract_value["contract"],
+                "version": contract_value["version"],
+                "revision": contract_value["revision"],
+                "digest": {"algorithm": "blake3", "value": contract_digest},
+            },
+            "manifest": {
+                "path": path.file_name().and_then(|name| name.to_str()).unwrap_or("suite.json"),
+                "digest": {"algorithm": "blake3", "value": blake3::hash(&manifest_bytes).to_hex().to_string()},
+            },
+            "checks": shells,
+            "passed": failed == 0 && recorded == suite.shells.len(),
+        });
+        return serde_json::to_string_pretty(&report).context("serialize conformance report");
+    }
     let report = lines.join("\n");
     if failed > 0 {
         bail!("{report}");
@@ -2643,7 +2741,7 @@ mod tests {
             ]}"#,
         )
         .unwrap();
-        let report = check_suite_file(&manifest).unwrap();
+        let report = check_suite_file(&manifest, false).unwrap();
         assert!(report.contains("recorded: PASS"), "{report}");
         assert!(report.contains("pending: UNRECORDED"), "{report}");
         // A shell with no capability statement fails the whole run, loudly.
@@ -2652,9 +2750,69 @@ mod tests {
             r#"{"suite": "shell-suite", "version": 1, "shells": [{"name": "silent", "statement": null, "session": null}]}"#,
         )
         .unwrap();
-        let error = check_suite_file(&manifest).unwrap_err().to_string();
+        let error = check_suite_file(&manifest, false).unwrap_err().to_string();
         assert!(error.contains("silent: FAIL"), "{error}");
         assert!(error.contains("no capability statement"), "{error}");
+    }
+
+    #[test]
+    fn the_json_suite_report_binds_the_manifest_contract_and_recorded_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = "{\"from\": \"client\", \"frame\": {\"type\": \"join\", \"capability\": \"c\"}}\n{\"from\": \"server\", \"frame\": {\"type\": \"snapshot\", \"snapshot\": {}}}\n";
+        std::fs::write(dir.path().join("session.jsonl"), session).unwrap();
+        let manifest_text = r#"{"suite":"shell-suite","version":1,"shells":[
+            {"name":"external","artifact":{"name":"external-shell","version":"0.1.0","digest":"blake3:fixture"},"target":"x86_64-unknown-linux-gnu","exclusions":["rich_rendering"],"statement":{"sends":["join"],"presents":["snapshot"],"providers":[],"workflow":["join"]},"session":"session.jsonl"}
+        ]}"#;
+        let manifest = dir.path().join("suite.json");
+        std::fs::write(&manifest, manifest_text).unwrap();
+
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        assert_eq!(report["schema"], "id-shell-conformance-report");
+        assert_eq!(report["schema_version"], 1);
+        assert_eq!(report["passed"], true);
+        assert_eq!(report["contract"]["version"], contract.version);
+        assert_eq!(report["contract"]["revision"], contract.revision);
+        assert_eq!(
+            report["contract"]["digest"]["value"],
+            blake3::hash(id_worlds::shell_contract::SHELL_CONTRACT_JSON.as_bytes())
+                .to_hex()
+                .to_string()
+        );
+        assert_eq!(
+            report["manifest"]["digest"]["value"],
+            blake3::hash(manifest_text.as_bytes()).to_hex().to_string()
+        );
+        assert_eq!(report["checks"][0]["artifact"]["name"], "external-shell");
+        assert_eq!(report["checks"][0]["target"], "x86_64-unknown-linux-gnu");
+        assert_eq!(report["checks"][0]["statement"]["workflow"][0], "join");
+        assert_eq!(report["checks"][0]["exclusions"][0], "rich_rendering");
+        assert_eq!(
+            report["checks"][0]["evidence"]["blake3"],
+            blake3::hash(session.as_bytes()).to_hex().to_string()
+        );
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "pass");
+        assert_eq!(report["kit"]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(report["kit"]["source_digest"]["algorithm"], "blake3");
+        assert_eq!(
+            report["kit"]["source_digest"]["value"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
+
+        let no_session = manifest_text.replace("\"session\":\"session.jsonl\"", "\"session\":null");
+        std::fs::write(&manifest, no_session).unwrap();
+        let incomplete: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(incomplete["passed"], false);
+        assert_eq!(
+            incomplete["checks"][0]["checks"][0]["outcome"],
+            "unrecorded"
+        );
+        assert!(incomplete["checks"][0]["evidence"].is_null());
     }
 
     #[test]

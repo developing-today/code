@@ -194,17 +194,18 @@ Failures: omitting either credential is refused, exit `1`. A plan that fails the
 Prints the versioned shell contract — the frame protocol every shell speaks — or checks a recorded session against it. It takes no `<NODE>`.
 
 ```
-id world contract [--check <FILE> | --check-suite <FILE>]
+id world contract [--check <FILE> | --check-suite <FILE> [--json]]
 ```
 
 | Flag            | Argument  | Default  | Meaning                                                                                                                                                         |
 | --------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--check`       | file path | — (none) | Transcript to check. `-` reads stdin. Without `--check` or `--check-suite`, the command prints the shell contract itself. Conflicts with `--check-suite`.       |
 | `--check-suite` | file path | — (none) | Suite manifest to run (`contract/shell-suite.v1.json`): every shell's capability statement and recorded session, checked in one pass. Conflicts with `--check`. |
+| `--json`        | —         | off       | With `--check-suite`, emit a versioned `id-shell-conformance-report` JSON object. It binds the manifest bytes, embedded contract bytes and revision, each shell's declared artifact, target, capability statement and exclusions, and each recorded session's bytes. |
 
 Behaviour: a transcript has one JSON object per line, of the form `{"from": "client"|"server", "frame": {...}}`. The check prints each violation.
 
-Exit behaviour: the command fails, exit `1`, if there is any violation under `--check`, or if any shell fails under `--check-suite`. Printing the contract with no flags exits `0`.
+Exit behaviour: the command fails, exit `1`, if there is any violation under `--check`, or if any shell fails under `--check-suite`. With `--json`, an unrecorded session also makes the run fail after the JSON report is written to stdout. Printing the contract with no flags exits `0`.
 
 Example — check a toy recorded session from stdin:
 
@@ -213,6 +214,23 @@ $ cat ./toy-session.jsonl | id world contract --check -
 ```
 
 Failures: `--check` together with `--check-suite` is a clap error, exit `2`. A malformed transcript fails the check, exit `1`.
+
+The JSON report uses schema version 1. Its `kit.source_digest` identifies the
+checker and contract-validation source, and `contract.digest`, `manifest.digest`
+and each recorded-session `evidence.blake3` are BLAKE3 hashes of the exact bytes
+read. Each shell entry has one `checks` item with `outcome`, `recorded`, frame
+count and failures. The outcome is `unrecorded` when a shell has no session.
+Artifact, target, statement and exclusions are copied from
+that shell's manifest entry; the manifest digest binds those declarations. An
+unrecorded session has `evidence: null` and is reported as unrecorded by the
+check result. This transcript report does not claim that rendering or an entire
+live workflow was exercised.
+
+Example — emit the evidence-bound report:
+
+```
+$ id world contract --check-suite ./suite.json --json > report.json
+```
 
 ## `measure`
 
