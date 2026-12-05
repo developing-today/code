@@ -42,6 +42,26 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-59-00Z_verification_fork-upkeep-frontier-10395-after-19995/` — #20050 slice of #10395: frontier re-verification after slice #19995 — tracker-level movement: queue triage recheck (task 27575, 2026-12-05T04:02:23Z) re-verified the upstream-synchronization/build acceptance still incomplete; wake WAKE-2207N-10395 recorded. Author: Archer lane 2207-N.
+
+- `2026-12-05T04-57-15Z_verification_mcpx-epic-frontier-8993-after-20001/` — #20049 slice of #8993: frontier re-verification after slice #20001 (PR #20017) — frontier UNMOVED; epic still reduces to #12459 (live slice by lane 2107-I, PR #20022, recorded not touched); wake WAKE-2207N-8993 recorded. Author: Archer lane 2207-N.
+
+- `2026-12-05T04-54-51Z_verification_workers-programme-frontier-14866-after-20000/` — #20047 slice of #14866: frontier re-verification after slice #20000 (PR #20009) — frontier UNMOVED since 2026-12-05T03:57:55Z; live roster of 20 sub-issues re-read; wake WAKE-2207N-14866 recorded. Author: Archer lane 2207-N.
+
+- `2026-12-05T04-52-01Z_verification_backup-mesh-frontier-9093-after-19999/` — #20046 slice of #9093: frontier re-verification after slice #19999 (PR #20004) — frontier MOVED: mesh legs #13456 (2026-12-05T03:55:04Z) + #13457 (2026-12-05T04:07:40Z) updated after #19999 closed; wake WAKE-2207N-9093 recorded. Author: Archer lane 2207-N.
+
+- `2026-12-05T04-00-42Z_verification_mcpx-maintenance-frontier-after-19988/` — #20003 slice of #12459: frontier re-verification after slice #19988 — strict wake still not fired (#10471 open, upd 2026-12-04T21:46:40Z, no new sub-issue); current-main `basic: test` timing verdict still outstanding on queue task 23683's parked dispatch path. Author: Archer lane 2107-I.
+
+- `2026-12-05T03-55-17Z_verification_pool-effort-frontier-after-19980-d4-complete/` — #19997 slice of #9399: frontier re-verification after PR #19980 (D4 reconciliation, merged 2026-12-05T02:19:40Z) — D4 track exhausted, children #19789–#19793 all closed with merged PRs (#19858, #19939, follow-on #19940 via #19941); programme stays open under its epic guard, frontier is the post-D4 design-mill tracks. Wake WAKE-2107O-9399. Author: Archer lane 2107-O.
+
+- `2026-12-05T04-00-49Z_verification_hosted-editions-frontier-after-19959/` — #20007 slice of #9078: frontier re-verification after slice #19959 — frontier unmoved ~3h; native roster 12 subs, open exactly #9079 (upd 2026-12-03T06:42:19Z) and #9086 (upd 2026-12-05T00:45:38Z, its own slice-landed note); operator-gated #19822 remainder stands. Wake WAKE-2137I-9078. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-12-57Z_verification_fleet-orchestration-frontier-12950-after-19952/` — #20023 slice of #12950: frontier re-verification after PR #19952 (slice #19950) — live roster of 14 sub-issues re-read, frontier verdict + wake WAKE-2137N-12950 recorded. Author: Archer lane 2137-N.
+
+- `2026-12-05T04-11-30Z_verification_pool-routing-frontier-8991-after-19954/` — #20019 slice of #8991: frontier re-verification after PR #19954 (slice #19953) — live roster of 4 sub-issues re-read, frontier verdict + wake WAKE-2137N-8991 recorded. Author: Archer lane 2137-N.
+
+- `2026-12-05T04-10-09Z_verification_fleet-orchestration-frontier-after-19950/` — #20015 slice of #12950: frontier re-verification after slice #19950 — roster 13 subs unchanged in shape (9 open / 4 closed), newest activity #1334 at 2026-12-05T00:27:00Z (stand-downs confirming a live claim, recorded not disturbed), nothing post-dates the #19950 landing. Wake WAKE-2137I-12950. Author: Archer lane 2137-I.
+
 - `2026-12-05T04-08-09Z_verification_sso-frontier-after-19956/` — #20013 slice of #9086: frontier re-verification after slice #19956 — H roster 8 subs unmoved (H1/H2/H5/H7 closed; H3 #14261 §5(a) live-OAuth stop live-verified standing, upd 2026-12-03T22:40:59Z; H4 #14262 / H6 #14264 downstream). Wake WAKE-2137I-9086. Author: Archer lane 2137-I.
 
 - `2026-12-05T04-04-59Z_verification_pool-routing-frontier-after-19953/` — #20010 slice of #8991: frontier re-verification after slice #19953 — native roster exactly 3 subs, sole open #9563 untouched since 2026-12-02T20:24:50Z, no new sub-issue; #1340 parked recheck state (blocked_by #16904, task 25456) stands. Wake WAKE-2137I-8991. Author: Archer lane 2137-I.

@@ -38,3 +38,8 @@ restic password variable arrive through the unit's EnvironmentFile,
 materialized from Bitwarden at install time. No live export, R2
 write, or credential access happens in this slice — live first light
 is the follow-on slice under #13455.
+
+Restic re-encrypts snapshot metadata when copying between repositories, so a
+copied snapshot receives a new storage ID. Its `original` field retains the
+source snapshot ID. Mesh verification compares these lineage IDs and rejects
+missing, extra, or duplicate lineages without removing destination snapshots.
