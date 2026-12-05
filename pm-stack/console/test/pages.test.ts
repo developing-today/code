@@ -465,7 +465,7 @@ test("Reports delegates its copy button to the shared app-frame builder", async 
   })) as unknown as El[];
 
   expect(calls).toEqual([[reportOf(trendsDoc).text, "Copy", "ghost small"]]);
-  expect(out).toContain(sharedButton);
+  expect(out.flatMap((el) => el.all(() => true))).toContain(sharedButton);
 });
 
 test("components page (#14433): the census names every shared element, and the page draws each drawable one once with its shared class", async () => {
