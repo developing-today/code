@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-13-34Z_verification_pool-effort-frontier-9399-after-19997/` — #20122 slice of #9399: frontier re-verification after slice #19997 — frontier MOVED: D1-S1 #20058 closed via merged OpenCode PR #3017, map reconciliations PR #20100 + PR #20113 merged while #20096 stays open, D1/D5 fanout queued with D1-S2 #20059 as critical-path blocker; wake WAKE-0437C-9399 recorded. Author: Archer lane 0437-C.
+
 - `2026-12-05T10-58-49Z_verification_override-ledger-frontier-18342-after-19951/` — #20076 slice of #18342: frontier re-verification after slice 3 (PR #19951) — frontier UNMOVED since 2026-12-05T00:38:23Z; sole remainder = scheduled-switch wiring with #18338; wake WAKE-2307N-18342 recorded. Author: Archer lane 2307-N.
 
 - `2026-12-05T10-55-18Z_verification_quota-plane-frontier-1149-after-triage-20261204/` — #20074 slice of #1149: frontier re-verification after the 2026-12-04 triage refresh (task 27082) — frontier UNMOVED: roster fully closed, acceptance remainder in non-roster children #1173/#2490 unchanged; wake WAKE-2307N-1149 recorded. Author: Archer lane 2307-N.
