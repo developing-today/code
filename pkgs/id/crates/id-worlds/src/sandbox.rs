@@ -2033,9 +2033,6 @@ mod tests {
             .is_ok();
             let victim_wait = started.elapsed();
             let spinner_still_burning = spinner_tasks.iter().any(|task| !task.is_finished());
-            let turn_state = budget.snapshot();
-            let yielded = turn_state.keys["spinner-a"].yields
-                + turn_state.keys["spinner-b"].yields;
 
             for task in spinner_tasks {
                 task.await.unwrap();
@@ -2043,6 +2040,9 @@ mod tests {
             if !victim_task.is_finished() {
                 victim_task.await.unwrap();
             }
+            let turn_state = budget.snapshot();
+            let yielded = turn_state.keys["spinner-a"].yields
+                + turn_state.keys["spinner-b"].yields;
 
             assert!(
                 completed_before_timeout,
