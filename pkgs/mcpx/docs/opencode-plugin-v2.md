@@ -100,6 +100,16 @@ does not include an `environment` method, so the raw HTTP call is the route the
 core rewrite should plan for, with a `ctx.serverUrl === undefined` fallback
 (embedded hosts: skip, degrade to "unknown session", exactly as v1 degrades).
 
+### Pin a surface to one daemon
+
+A surface-specific plugin instance can set `pinnedEndpoint: true` and its
+`endpoint` (or inherit `MCPX_DAEMON_ENDPOINT`). In that mode, `daemon_select`
+and `daemon_pick` refuse to change the endpoint, including a request to select
+the already configured daemon with `stopOthers`; an absent endpoint fails
+closed. Configure the endpoint from a trusted per-surface process or session
+binding. This option prevents the plugin's picker from changing identities; it
+does not create caller separation by itself.
+
 ## 4. `ctx.storage` replaces the remembered-daemon file
 
 `promise/storage.ts` — `get(key) => Promise<Json | undefined>`,

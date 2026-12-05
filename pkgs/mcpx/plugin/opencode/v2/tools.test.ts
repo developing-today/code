@@ -254,10 +254,24 @@ describe("discovery ladder wiring", () => {
     const idx = rank([candidate(socketTarget), candidate(other)], "/work").findIndex(
       (c) => targetKey(c.target) === targetKey(other),
     );
+    const sameIdx = rank([candidate(socketTarget), candidate(other)], "/work").findIndex(
+      (c) => targetKey(c.target) === targetKey(socketTarget),
+    );
 
     const out = await select.execute({ candidate: idx } as never, { sessionID: "s1" });
 
     expect(out.content).toContain("pinned to its configured endpoint");
+    expect(permissionChecks).toBe(0);
+
+    const pick = rt.daemonTools().find((t) => t.name === "daemon_pick")!;
+    const picked = await pick.execute({ candidate: idx } as never, { sessionID: "s1" });
+
+    expect(picked.content).toContain("pinned to its configured endpoint");
+    expect(permissionChecks).toBe(0);
+
+    const same = await select.execute({ candidate: sameIdx, stopOthers: true } as never, { sessionID: "s1" });
+
+    expect(same.content).toContain("daemon selection is disabled");
     expect(permissionChecks).toBe(0);
   });
 });
