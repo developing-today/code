@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 79 public modules, grouped by job
+## The 81 public modules, grouped by job
 
-`lib.rs` declares 79 public modules. Grouped by the job they do:
+`lib.rs` declares 81 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -140,6 +140,8 @@ fixtures recorded from the production Python module.
 | Module            | Job                                                                                                                                                                                                                                                                                                  |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `types`           | The shared value and row model between the Turso pipeline encoding and rusqlite: values, rows, statements, branch hits and pools, chunk details, and the canonical defaults (the default model and the default vector table, `vec_snowflake_m_v2_768_f32`)                                           |
+| `metadata`        | The Atlas corpus metadata envelope reader (#19503): reads one metadata value's exact bytes into a typed V1 view, relocating unknown, malformed, legacy or newer-schema fields into `extras` with an explicit per-value report instead of guessing                                                                                                                     |
+| `metadata_identity` | Exact-byte identity for metadata artifacts: the stable `sha256:` of the bytes the caller supplies, hashed unchanged (no parsing or reserialization), so a file and its staged `meta` column compare by the source's own bytes                                                                              |
 | `error`           | The error type and the crate's `Result` alias; see the error vocabulary below                                                                                                                                                                                                                        |
 | `aggregate`       | The staging aggregator: embed-at-promotion. It reads one staging unit, embeds every chunk document-side, writes one new core scan shard, stamps provenance and promotes the unit through the registry                                                                                                |
 | `owner_inventory` | The owner inventory matcher (`atlas-owner-inventory/v1`): a narrow, fail-closed component whose findings carry a class and an opaque record id, never a matched value                                                                                                                                |
