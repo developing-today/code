@@ -189,23 +189,6 @@ func TestMCPCannotRaiseAutonomyAboveTheCeiling(t *testing.T) {
 	assertNoMark(t, mark, "MCP")
 }
 
-func TestThePluginCannotRaiseAutonomyAboveTheCeiling(t *testing.T) {
-	bun := lookBun(t)
-	e, mark := ceilingEnv(t, "propose")
-	var where struct {
-		Socket string `json:"socket"`
-	}
-	if err := json.Unmarshal([]byte(e.run("--json", "resolve")), &where); err != nil || where.Socket == "" {
-		t.Fatalf("could not find the daemon's socket: %v", err)
-	}
-	out := runBun(t, bun, e, "plugin/opencode/mcpx/ceiling.test.ts",
-		"CEILING_SOCKET="+where.Socket, "CEILING_MARK="+mark)
-	if !strings.Contains(out, " 0 fail") || !strings.Contains(out, " 1 pass") {
-		t.Fatalf("the plugin's ceiling test did not run clean:\n%s", out)
-	}
-	assertNoMark(t, mark, "plugin")
-}
-
 func TestHooksFromConfigDoNotRunAboveTheCeiling(t *testing.T) {
 	e := newEnv(t, oneServer)
 	cfg := filepath.Join(e.dir, ".mcpx.json")

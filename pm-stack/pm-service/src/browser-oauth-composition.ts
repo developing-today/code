@@ -4,7 +4,12 @@
  * resolvers, never in-memory production substitutes.
  */
 import type { BrowserOAuthDeps, OAuthProvider } from "./oauth-pkce.ts";
-import { createD1SessionAudit, D1BrowserSessionStore, D1PendingLoginStore, type BrowserOAuthD1Database } from "./browser-oauth-storage.ts";
+import {
+  createD1SessionAudit,
+  D1BrowserSessionStore,
+  D1PendingLoginStore,
+  type BrowserOAuthD1Database,
+} from "./browser-oauth-storage.ts";
 import { createD1LivePrincipalResolver, type IdentityDoor } from "./tenancy-principal.ts";
 import type { D1DatabaseLike } from "./tenant-store/d1.ts";
 import type { JsonWebKeySet } from "./front-door.ts";

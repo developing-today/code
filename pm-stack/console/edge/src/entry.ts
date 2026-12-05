@@ -9,6 +9,7 @@
 // be done late is handed back to the state to hold.
 import { SECURITY, sameEntity } from "../../src/http.ts";
 import { ACT_MS } from "./timings.ts";
+import { isKnownPagePath, notFoundDocument, targetPagesDocument } from "./route-manifest.ts";
 
 export { ACT_MS } from "./timings.ts";
 
@@ -101,8 +102,12 @@ export async function route(request: Request, io: Io): Promise<Response> {
     if (!routed) return new Response("not found", { status: 404, headers: SECURITY });
     return (await io.host(request, PAGE_MS)) ?? unreachablePage();
   }
-  if (url.pathname === "/console/health" && request.method === "GET") {
-    const body = (await (await io.state(request)).json()) as Record<string, unknown>;
+  if ((url.pathname === "/console/health" || url.pathname === "/health") && request.method === "GET") {
+    const stateRequest =
+      url.pathname === "/health"
+        ? new Request(new URL("/console/health", url), { method: request.method, headers: request.headers })
+        : request;
+    const body = (await (await io.state(stateRequest)).json()) as Record<string, unknown>;
     // The hostname it is built for is said too: the host's setup script
     // will not put any other hostname behind this Worker.
     const nowMs = io.now();
@@ -112,6 +117,58 @@ export async function route(request: Request, io: Io): Promise<Response> {
     const ageSeconds = deployedAt === null ? null : Math.floor((nowMs - deployedAtMs) / 1_000);
     return new Response(JSON.stringify({ ...body, version: io.version, deployedAt, ageSeconds, host: io.publicHost }), {
       headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY },
+    });
+  }
+
+  if (routed && url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
+    return new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY,
+      },
+    });
+  }
+
+  // Projects is the Program page's pool section now (#1497). Keep its
+  // dashboard query contract at the front door so the redirect applies
+  // even when the laptop tunnel is unavailable.
+  if (routed && url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
+    const keep = new URLSearchParams();
+    const area = url.searchParams.get("area");
+    if (area) keep.set("area", area);
+    for (const facet of ["status", "kind"]) {
+      const value = url.searchParams.get(facet);
+      if (value) keep.set(facet, value);
+    }
+    for (const [key, value] of url.searchParams) {
+      if (key === "view" || key === "viewer" || key.startsWith("vf.")) keep.set(key, value);
+    }
+    const query = keep.toString();
+    const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
+    return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
+  }
+
+  const acceptsHtml = (request.headers.get("accept") ?? "").split(",").some((mediaType) => {
+    const media = mediaType.split(";", 1)[0].trim().toLowerCase();
+    return media === "text/html" || media === "application/xhtml+xml";
+  });
+  const looksLikeFile = /\.[a-z0-9]{1,12}$/i.test(url.pathname);
+  if (
+    routed &&
+    (request.method === "GET" || request.method === "HEAD") &&
+    acceptsHtml &&
+    !looksLikeFile &&
+    !isKnownPagePath(url.pathname)
+  ) {
+    return new Response(request.method === "HEAD" ? null : notFoundDocument(), {
+      status: 404,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY,
+      },
     });
   }
 

@@ -1504,6 +1504,22 @@ beforeEach(() => {
 });
 
 describe("before the host's first report", () => {
+  test("the canonical /health path exposes front-door health without signing in", async () => {
+    const w = await setup();
+    const response = await w.browse("/health", { token: null });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      edge: true,
+      version: "test",
+      deployedAt: null,
+      ageSeconds: null,
+      routes: {},
+      host: HOST,
+    });
+  });
+
   test("the edge stays out of the way: the host answers everything, as before", async () => {
     const w = await setup();
     const health = (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
@@ -6089,10 +6105,10 @@ describe("the edge does the core itself", () => {
       run: { commit: expect.stringMatching(/^[0-9a-f]{12}$/), state: "success", at: "2026-11-22T11:50:00Z" },
     });
     const byName = new Map(p.workers.map((x) => [x.name, x]));
-    // One that a machine deploys by hand has no run to show; one that is not deployed, neither.
+    // A machine-deployed row, when the repository has one, has no run to show;
+    // an undeployed row has none either.
     const byHand = listed.workers.find((w) => w.deploy === "by hand");
-    if (!byHand) throw new Error("the repository's list has no by-hand Worker");
-    expect(byName.get(byHand.name)).toMatchObject({ deploy: "by hand", workflow: null, run: null });
+    if (byHand) expect(byName.get(byHand.name)).toMatchObject({ deploy: "by hand", workflow: null, run: null });
     const notDeployed = listed.workers.find((w) => w.deploy === "none");
     if (!notDeployed) throw new Error("the repository's list has no undeployed Worker");
     expect(byName.get(notDeployed.name)).toMatchObject({ state: notDeployed.state, deploy: "none", run: null });

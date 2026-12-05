@@ -150,10 +150,12 @@ func TestEverySettingIsReadSomewhere(t *testing.T) {
 
 // rawReadAllowed lists the variables Go code outside internal/settings may
 // look up by name even though they are not a script-environment contract
-// variable, with the reason. Every one is a bootstrap: the lookup happens
-// before there is a resolved Set to ask. An entry nothing needs any more
-// fails the test, so the list can only shrink by being wrong.
+// variable, with the reason. Entries are limited to bootstrap reads that
+// happen before a Set exists or caller-supplied trace context. An entry
+// nothing needs any more fails the test, so the list can only shrink by
+// being wrong.
 var rawReadAllowed = map[string]string{
+	"MCPX_TRACE_IDS": "caller-supplied trace context; the retired V1 plugin no longer synthesizes this variable, but mcpx still consumes it when a parent supplies it",
 	"MCPX_STATE_DIR": "daemon.ResolvePaths runs before any config file has " +
 		"been found, so there is no Set to read. The setting paths.state is " +
 		"folded in afterwards, in adoptSettings.",
@@ -246,8 +248,9 @@ func TestNoUndeclaredEnvRead(t *testing.T) {
 // do without anybody reading TypeScript. A variable the plugin honours and
 // the registry has never heard of breaks that promise silently: it works, so
 // nobody notices, and the inventory is quietly incomplete. Four were found
-// this way, and two more (MCPX_PLUGIN_HEADLESS, MCPX_PLUGIN_DAEMON_TOOLS)
-// sat on an allowlist until they were declared with an "auto" default.
+// this way, and MCPX_PLUGIN_DAEMON_TOOLS sat on an allowlist until it was
+// declared with an "auto" default. The V1-only headless setting has since
+// been removed with that adapter.
 //
 // The only other thing the plugin may read is a ScriptEnv variable -- the
 // endpoint or socket mcpx gives a script -- which the contract documents.
