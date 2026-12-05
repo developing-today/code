@@ -1165,3 +1165,63 @@ three gated runs (ratios 1.199, 0.937, 0.784; median 0.937, range
 4.07 and stopped the set. This exploratory probe does not support raising
 the production bound and is not a five-run persistent result. Raw output:
 `/tmp/agent-next-27-local-27221-cap5-20261205.txt`.
+## F12.10 waiter score-cache baseline (2026-12-05; before slice 3)
+
+Fleet run [47570530621](https://github.com/dezren39/fleet/actions/runs/47570530621)
+tested `guest_burn` at `93564a2c33f46e559c80d7f70f87995c3320d32b`:
+19 passed, 0 failed. It built the optimized `world_bench` executable;
+artifact 15954900902 SHA-256 was
+`7f829bd1c8c7ac2de94aa1f9a33ce533a300ba2b50b91fcafa925a09d04ccb8f`.
+The benchmark inputs were unchanged at main `5fea6c49d61cf2bffb24304bf436c4fcf8a98698`;
+the intervening commits changed Fleet code and unrelated replication
+integration-test fixtures. The AMD Ryzen 7 7840U executor was outside
+`opencode.service` and `openchamber.service`. Five-minute load was 3.42
+before isolation and 3.43 before persistent spinning (gate: <=4). The
+production guest-burn bound was 2, with no `ID_BENCH_*` overrides and no
+quick mode. All ten runs completed 300 spinning-phase victim samples.
+
+Exact workload invocations, five repetitions each:
+
+```sh
+/tmp/agent-next-23-local-27221-47570530621/world_bench --only fuel_spin_isolation
+/tmp/agent-next-23-local-27221-47570530621/world_bench --only fuel_spin_persistent
+```
+
+The per-run delivered victim rate is `300 / spinning_elapsed_secs` from
+each benchmark line. Spinner work rate is the reported `spins` or
+`persistent_updates` divided by that same duration.
+
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) | Spinner throughput (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ---------------------------------: |
+| `fuel_spin_isolation`  |                 1.596 (1.373–2.843) |                    2.558 (1.685–2.929) |       1.257 (0.593–2.133) |          1/5 |                   94.52 (94.37–94.61) |       159.8 spins/s (159.1–172.8) |
+| `fuel_spin_persistent` |                 2.122 (1.374–4.177) |                    2.386 (1.716–3.624) |        0.868 (0.842–2.408) |          4/5 |                   96.96 (96.93–96.96) | 8,412 updates/s (7,201–9,461) |
+
+Per-run latency, ratio, and delivered victim throughput:
+
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: |
+| `fuel_spin_isolation`  |   1 |        2.843 |            1.685 | 0.593 |             94.40 |
+| `fuel_spin_isolation`  |   2 |        2.215 |            2.777 | 1.254 |             94.52 |
+| `fuel_spin_isolation`  |   3 |        1.596 |            2.007 | 1.257 |             94.61 |
+| `fuel_spin_isolation`  |   4 |        1.373 |            2.929 | 2.133 |             94.55 |
+| `fuel_spin_isolation`  |   5 |        1.401 |            2.558 | 1.826 |             94.37 |
+| `fuel_spin_persistent` |   1 |        4.177 |            3.624 | 0.868 |             96.93 |
+| `fuel_spin_persistent` |   2 |        2.776 |            2.386 | 0.860 |             96.96 |
+| `fuel_spin_persistent` |   3 |        1.374 |            3.310 | 2.408 |             96.96 |
+| `fuel_spin_persistent` |   4 |        2.122 |            1.786 | 0.842 |             96.96 |
+| `fuel_spin_persistent` |   5 |        1.702 |            1.716 | 1.008 |             96.96 |
+
+Profile medians (calm vs spinning) were isolation wake p99 1.205 / 1.817
+ms and input-ack p99 0.205 / 0.439 ms; persistent wake p99 2.049 / 1.561
+ms and input-ack p99 0.185 / 0.777 ms. Journal appends and maximum victim
+queue depth were zero in every run. Isolation remains above target in four
+of five repetitions; persistent spinning has one large 2.408x outlier.
+Raw output and every per-run gate check:
+`/tmp/agent-next-23-local-27221-measurements/runs-20261205T214924Z.txt`.
+
+**Decision:** keep the production bound at 2. The result does not meet the
+F12.10 isolation target and shows repeated score work for waiters sharing
+an account/key as a reducible part of the grant-selection critical section.
+Slice 3 caches each distinct attained-service score once per waiter
+selection; its correctness oracle is
+`waiter_selection_scores_each_distinct_account_and_key_once`.
