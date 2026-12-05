@@ -3,10 +3,14 @@
 // the oracle: its rows are canonical in Turso mode, and failures must
 // not be reported as successful in-memory mutations.
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ViewsStore, type SavedView } from "../src/views.ts";
+import { createTursoViewsRemote } from "../src/remote-stores.ts";
+import type { SqlBatchCondition, SqlClient } from "../src/sql-client.ts";
+import { createTursoStoreClient, decodeStoreRow, storeStatement } from "../src/turso-stores.ts";
 
 class FakeViewsRemote {
   rows: SavedView[];
@@ -93,19 +97,120 @@ function fixture() {
   return { dir, file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+function localSqlClient(db: Database): SqlClient {
+  return {
+    ref: "local-agg-views-oracle",
+    async query<T>(input: string): Promise<T[]> {
+      const { sql, args } = storeStatement(input);
+      return db
+        .query(sql)
+        .all(...args.map((arg) => arg.value))
+        .map((row) => decodeStoreRow(row as Record<string, unknown>)) as T[];
+    },
+    async batch(steps: readonly { sql: string; condition?: SqlBatchCondition }[]): Promise<void> {
+      const run = db.transaction(() => {
+        const stepOk: boolean[] = [];
+        let failed = false;
+        const conditionOk = (condition: SqlBatchCondition): boolean => {
+          if (condition.type === "ok") return stepOk[condition.step] === true;
+          return !conditionOk(condition.cond);
+        };
+        for (const step of steps) {
+          if (step.condition && !conditionOk(step.condition)) {
+            stepOk.push(false);
+            continue;
+          }
+          const command = step.sql.trim().toLowerCase();
+          try {
+            if (command !== "begin" && command !== "commit" && command !== "rollback") {
+              const { sql, args } = storeStatement(step.sql);
+              db.query(sql).all(...args.map((arg) => arg.value));
+            }
+            stepOk.push(true);
+          } catch {
+            failed = true;
+            stepOk.push(false);
+          }
+        }
+        if (failed) throw new Error("local SQL batch failed");
+      });
+      run();
+    },
+  };
+}
+
+function createViewsDb() {
+  const db = new Database(":memory:");
+  db.exec(`create table agg_views (
+    id text primary key,
+    name text not null,
+    owner text not null,
+    filters text not null,
+    is_default integer not null default 0,
+    created_at text not null,
+    updated_at text not null
+  );
+  create unique index agg_views_owner_name_idx on agg_views(owner, lower(name));
+  create unique index agg_views_owner_default_idx on agg_views(owner) where is_default;`);
+  return db;
+}
+
 describe("saved views backend switch (#1744 slice 2)", () => {
   test("file mode keeps its existing JSON round-trip and never calls a remote", async () => {
     const f = fixture();
     try {
-      const remote = new FakeViewsRemote();
-      const store = new ViewsStore(f.file, remote as never);
+      const store = new ViewsStore(f.file);
       const view = await store.save({ owner: "agent:one", name: "Alpha", filters });
       expect(await store.get(view.id)).toEqual(view);
       expect(existsSync(f.file)).toBe(true);
-      expect(remote.calls).toEqual([]);
     } finally {
       f.cleanup();
     }
+  });
+
+  test("Turso adapter preserves per-owner constraints and atomically changes the default", async () => {
+    using db = createViewsDb();
+    const remote = createTursoViewsRemote(async () => localSqlClient(db));
+    const first = saved({ id: "first", isDefault: true });
+    const second = saved({ id: "second", name: "Beta", isDefault: false });
+    await remote.insertViews([first, second]);
+
+    expect(await remote.setDefaultView("second", first.owner, "2026-12-05T01:00:00.000Z")).toMatchObject({
+      changed: true,
+      view: { id: "second", isDefault: true },
+    });
+    expect(await remote.setDefaultView("second", first.owner, "2026-12-05T01:00:00.000Z")).toMatchObject({
+      changed: true,
+      view: { id: "second", isDefault: true },
+    });
+    expect((await remote.loadAll()).map(({ id, isDefault }) => [id, isDefault])).toEqual([
+      ["first", false],
+      ["second", true],
+    ]);
+    expect(await remote.renameView("second", "someone-else", "Gamma", "2026-12-05T02:00:00.000Z")).toBeNull();
+    await expect(remote.insertView(saved({ id: "third", name: "beta" }))).rejects.toThrow();
+    expect(await remote.removeView("second", "someone-else")).toBe(false);
+    expect(await remote.removeView("second", first.owner)).toBe(true);
+    expect(await remote.removeView("second", first.owner)).toBe(false);
+  });
+
+  test("a failed transactional default change preserves the prior default row", async () => {
+    using db = createViewsDb();
+    const remote = createTursoViewsRemote(async () => localSqlClient(db));
+    const first = saved({ id: "first", isDefault: true });
+    const second = saved({ id: "second", name: "Beta", isDefault: false });
+    await remote.insertViews([first, second]);
+    db.exec(`create trigger reject_target_default before update on agg_views
+      when new.id = 'second' and new.is_default = 1
+      begin select raise(abort, 'fixture rejection'); end;`);
+
+    await expect(remote.setDefaultView("second", first.owner, "2026-12-05T01:00:00.000Z")).rejects.toThrow(
+      "local SQL batch failed",
+    );
+    expect((await remote.loadAll()).map(({ id, isDefault }) => [id, isDefault])).toEqual([
+      ["first", true],
+      ["second", false],
+    ]);
   });
 
   test("Turso mode loads remote rows and routes CRUD/default mutations only through the remote", async () => {
@@ -167,5 +272,64 @@ describe("saved views backend switch (#1744 slice 2)", () => {
     } finally {
       f.cleanup();
     }
+  });
+
+  test("the Turso batch client accepts successful guarded transactions and rejects step errors", async () => {
+    let requestBody: Record<string, unknown> | null = null;
+    const fetchSuccess: typeof fetch = async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return Response.json({
+        results: [
+          {
+            type: "ok",
+            response: {
+              type: "batch",
+              result: { step_results: [{}, {}, {}], step_errors: [null, null, null] },
+            },
+          },
+          { type: "ok", response: { type: "close" } },
+        ],
+      });
+    };
+    const client = createTursoStoreClient("libsql://example.turso.io", "test-token", fetchSuccess);
+    await client.batch!([
+      { sql: "begin" },
+      { sql: "update public.agg_views set is_default = false", condition: { type: "ok", step: 0 } },
+      { sql: "commit", condition: { type: "ok", step: 1 } },
+    ]);
+    expect(requestBody).toMatchObject({
+      requests: [
+        {
+          type: "batch",
+          batch: {
+            steps: [
+              { stmt: { sql: "begin", want_rows: true } },
+              {
+                condition: { type: "ok", step: 0 },
+                stmt: { sql: "update agg_views set is_default = false", want_rows: true },
+              },
+              { condition: { type: "ok", step: 1 }, stmt: { sql: "commit", want_rows: true } },
+            ],
+          },
+        },
+        { type: "close" },
+      ],
+    });
+
+    const fetchFailure: typeof fetch = async () =>
+      Response.json({
+        results: [
+          {
+            type: "ok",
+            response: {
+              type: "batch",
+              result: { step_results: [{}, null], step_errors: [null, { message: "secret SQL must not surface" }] },
+            },
+          },
+          { type: "ok", response: { type: "close" } },
+        ],
+      });
+    const failing = createTursoStoreClient("libsql://example.turso.io", "test-token", fetchFailure);
+    await expect(failing.batch!([{ sql: "begin" }, { sql: "bad" }])).rejects.toThrow("Turso store batch failed");
   });
 });

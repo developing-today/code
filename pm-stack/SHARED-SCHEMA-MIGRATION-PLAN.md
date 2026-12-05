@@ -89,6 +89,17 @@ Rollback per store: writer points back at the file; files are retained
 until the move's stability window closes. Reversibility is per store,
 so Move 1 itself ships as a sequence of small PRs.
 
+For saved views (`views.json` → `agg_views`, issue #1744 slice 2),
+`PM_AGG_STORE_BACKEND=file` remains the default and rollback target. Before
+flipping a deployment to `turso`, pause the aggregator, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` as a dry-run, then
+apply only after reviewing the validated source; require its fresh readback
+to verify every imported row. The runtime then reads and mutates only
+`agg_views`, with no file dual-write or outage fallback. Before rollback,
+export the current remote rows and restore `views.json` while the aggregator
+is paused, then switch to `file`. The pre-cutover file is stale after remote
+mutations and is not a rollback copy.
+
 For the actions slice, `actions.json` and `events.json` remain the read
 fallback and source of truth until a separate Move 1 execution slice
 verifies DB reads. If the DB path is unavailable or parity fails, keep

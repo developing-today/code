@@ -215,7 +215,9 @@ export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(
   cfg.roadmapAnnotationsFile,
   storeRemotes?.roadmapAnnotations,
 );
-export const viewsStore = new ViewsStore(cfg.viewsFile);
+// #1744 (Move 1, step 2): saved views use agg_views only under the
+// Turso switch; file mode remains the development and rollback backend.
+export const viewsStore = new ViewsStore(cfg.viewsFile, storeRemotes?.views);
 export const conflictRulingsStore = new ConflictRulingsStore(cfg.conflictRulingsFile);
 export const eventsStore = new EventsStore(cfg.eventsFile);
 export const reportRecordsLocation = storeRemotes?.aaLastGood ?? defaultReportRecordsFile();

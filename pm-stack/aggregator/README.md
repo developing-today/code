@@ -684,8 +684,9 @@ content, and reads the appended record back before reporting success.
 ### Store backend: Turso (#6815)
 
 The four #6815 stores (actions, activity ingestion, usage snapshots,
-and AA last-good), dashboard comments, and roadmap annotations use the
-same `PM_AGG_STORE_BACKEND` switch. It picks exactly one active backend:
+and AA last-good), dashboard comments, roadmap annotations, and saved
+views use the same `PM_AGG_STORE_BACKEND` switch. It picks exactly one
+active backend:
 
 | Store              | `file` backend                                           | `turso` backend                                |
 | ------------------ | -------------------------------------------------------- | ---------------------------------------------- |
@@ -695,6 +696,7 @@ same `PM_AGG_STORE_BACKEND` switch. It picks exactly one active backend:
 | AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
 | Dashboard comments | `comments.json` (`PM_AGG_COMMENTS_FILE`)                 | `shared_comments` (contract `20261122_0001`)   |
 | Roadmap annotations | `roadmap-annotations.json` (`PM_AGG_ROADMAP_ANNOTATIONS_FILE`) | `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases` |
+| Saved views         | `views.json` (`PM_AGG_VIEWS_FILE`)                         | `agg_views` (contract `20261129_0002`)         |
 
 Before switching a deployment to `turso`, copy a stable
 `roadmap-annotations.json` snapshot into
@@ -716,6 +718,18 @@ After Turso accepts new annotations, changing back to `file` requires a
 verified remote-to-file restore first; the retained pre-cutover JSON is not
 automatically kept current.
 
+Saved views follow the same guarded cutover. Before selecting `turso`, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` to validate and
+preview the `views.json` import. Pause the aggregator, apply with `--apply`,
+and require the importer's fresh readback to verify every source row before
+changing `PM_AGG_STORE_BACKEND`. The backfill is idempotent for identical IDs
+and refuses conflicting content. In `turso` mode all reads and mutations use
+`agg_views`; the local file is neither read nor written. Once Turso accepts
+new view changes, restore a fresh verified export of `agg_views` to
+`views.json` before switching back to `file`—the retained pre-cutover file
+will be stale. This code change adds the backend path but does not claim a
+live backfill or deployment.
+
 Rules the implementation holds to:
 
 - **One backend, no dual writes.** `parseStoreBackend()` accepts only
@@ -730,17 +744,20 @@ Rules the implementation holds to:
   (`PM_AGG_STORE_WRITER`). Rows carry that identity.
 - **Local files are not implicit fallbacks.** With `turso` active, any remaining
   local copy (`actions.json`, `activity-ingestion.json`,
-  `snapshots/`, `aa-last-good.json`, `comments.json`) is a rebuildable
+  `snapshots/`, `aa-last-good.json`, `comments.json`, `views.json`) is a rebuildable
   cache, not the source of truth: a fresh state dir boots empty and
   reconstructs from Turso (covered by `test/store-remote-backends.test.ts`).
   `roadmap-annotations.json` is retained as a pre-cutover rollback snapshot;
   it is not read or written in Turso mode and must be restored from a verified
   remote export before switching back to `file` after remote writes.
+  The same rule applies to `views.json`; after a Turso view mutation, restore
+  the current remote rows before switching back.
 - **Schema is consumed, not redesigned.** `agg_actions` follows the
   #3142 contract in migration `20261105_0001`; the additive
   `20261116_0001_aggregator_remote_stores` adds the activity, snapshot
-  and document tables, and `20261122_0001_shared_comments` (#1744) adds
-  the comments table. Those PostgreSQL files are the contract; the
+  and document tables, `20261122_0001_shared_comments` (#1744) adds
+  the comments table, and `20261129_0002_agg_views` adds saved views.
+  Those PostgreSQL files are the contract; the
   live Turso tables mirror them, and `src/turso-stores.ts`
   (`storeStatement`) translates the statements in
   `src/remote-stores.ts` to SQLite.
