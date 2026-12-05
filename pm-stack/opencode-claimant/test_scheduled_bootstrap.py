@@ -50,7 +50,7 @@ p = pathlib.Path.cwd()
 assert p != pathlib.Path.home() / "git/code"
 assert not subprocess.check_output(["git", "status", "--porcelain"])
 assert sys.dont_write_bytecode
-(pathlib.Path.home() / "observed").write_text(str(p))
+(pathlib.Path.home() / "observed").write_text(str(p) + "\\n" + subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
 sys.exit(7)
 ''')
             git("add", "bin", "pm-stack")
@@ -61,15 +61,24 @@ sys.exit(7)
             # Repeated ordinary fires never adopt a prior run's tree.
             (repo / "unrelated-dirt").write_text("do not touch")
             paths = []
-            for _ in range(2):
+            observed_heads = []
+            for run in range(2):
+                if run:
+                    (scripts / "remote-version").write_text("fresh remote commit")
+                    git("add", "pm-stack/opencode-claimant/remote-version")
+                    git("commit", "-m", "advance remote")
+                    git("push", "origin", "main")
                 result = subprocess.run(["python3", "-c", match[1]], cwd=repo, env=env,
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
-                path = Path((home / "observed").read_text())
-                paths.append(path)
-                self.assertFalse(path.exists(), "owned clean worktree should be removed")
+                observed_path, observed_head = (home / "observed").read_text().splitlines()
+                paths.append(Path(observed_path))
+                observed_heads.append(observed_head)
+                self.assertFalse(paths[-1].exists(), "owned clean worktree should be removed")
                 self.assertEqual((repo / "unrelated-dirt").read_text(), "do not touch")
             self.assertNotEqual(*paths)
+            self.assertEqual(observed_heads[1], git("rev-parse", "HEAD").strip())
+            self.assertNotEqual(*observed_heads)
 
 
 if __name__ == "__main__":

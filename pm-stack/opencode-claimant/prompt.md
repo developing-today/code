@@ -43,9 +43,14 @@ owned = json.loads(subprocess.check_output([
 ], text=True))
 try:
     # -B keeps imports from dirtying the scratch tree with __pycache__.
-    result = subprocess.run([
-        "python3", "-B", "pm-stack/opencode-claimant/claimant.py",
-    ], cwd=owned["path"])
+    try:
+        result = subprocess.run([
+            "python3", "-B", "pm-stack/opencode-claimant/claimant.py",
+        ], cwd=owned["path"])
+        exit_code = result.returncode
+    except OSError as exc:
+        print(f"Could not start claimant in owned scratch worktree: {exc}", file=sys.stderr)
+        exit_code = 1
 finally:
     # Token + clean-tree checks are authoritative; never force cleanup.
     cleanup = subprocess.run([
@@ -54,7 +59,7 @@ finally:
     ])
     if cleanup.returncode:
         print("Claimant scratch cleanup refused; preserve tree for inspection", file=sys.stderr)
-raise SystemExit(result.returncode)
+raise SystemExit(exit_code)
 ```
 
 The bootstrap preserves the child's exit status, mode-file semantics and
