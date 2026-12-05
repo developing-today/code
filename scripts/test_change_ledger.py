@@ -325,7 +325,7 @@ class CheckTests(unittest.TestCase):
             "\n".join(
                 [
                     "# Pool change-event ledger",
-                    "## 2026-11-20T01:00Z — change — rebalance pools",
+                    "## 2026-11-20T01:00Z — change — prior PR #99998",
                     "- Pools before: workhorse weekly 62%",
                     "- Change: " + reference_text,
                     "- Rationale: prior PR #99999 informed the decision",
@@ -404,7 +404,7 @@ class CheckTests(unittest.TestCase):
                     "",
                     "## 2026-11-20T01:00Z — no-change — thresholds checked",
                     "- Pools before: workhorse weekly 62% (reset 2026-11-25)",
-                    "- Change: none; prior run discussed PR #13838",
+                    "- Change: none; prior run discussed PR #13838 and PR #13784",
                     "- Rationale: no config change was warranted",
                     "- Expected effect: keep current route balance",
                     "- Review-by: 2026-11-21",
