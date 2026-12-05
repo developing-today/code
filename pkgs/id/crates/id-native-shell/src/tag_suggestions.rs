@@ -10,7 +10,6 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -37,19 +36,12 @@ pub struct Disclosure {
 }
 
 /// One validated, ephemeral suggestion.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
     /// Tag key, at most 64 UTF-8 bytes.
     pub key: String,
     /// Tag value, at most 128 UTF-8 bytes.
     pub value: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SuggestionResponse {
-    suggestions: Vec<Suggestion>,
 }
 
 /// A file selection prepared for disclosure. The file is read only after the
@@ -224,9 +216,7 @@ impl LocalOllama {
         if value.get("done_reason").and_then(Value::as_str) == Some("length") {
             bail!("local Ollama response was truncated");
         }
-        let suggestions: SuggestionResponse =
-            serde_json::from_str(message).context("parse suggested tags")?;
-        let suggestions = suggestions.suggestions;
+        let suggestions = parse_suggestions(message)?;
         validate_suggestions(&suggestions)?;
         Ok(suggestions)
     }
@@ -268,8 +258,44 @@ pub fn validate_suggestions(items: &[Suggestion]) -> Result<()> {
     Ok(())
 }
 
+fn parse_suggestions(content: &str) -> Result<Vec<Suggestion>> {
+    let value: Value = serde_json::from_str(content).context("parse suggested tags")?;
+    let object = value
+        .as_object()
+        .context("suggested tags must be a JSON object")?;
+    if object.len() != 1 {
+        bail!("suggested tags response has unexpected fields");
+    }
+    let items = object
+        .get("suggestions")
+        .and_then(Value::as_array)
+        .context("suggested tags response has no suggestions array")?;
+    let mut suggestions = Vec::with_capacity(items.len());
+    for item in items {
+        let fields = item
+            .as_object()
+            .context("tag suggestion must be a JSON object")?;
+        if fields.len() != 2 {
+            bail!("tag suggestion has unexpected fields");
+        }
+        let key = fields
+            .get("key")
+            .and_then(Value::as_str)
+            .context("tag suggestion has no string key")?;
+        let value = fields
+            .get("value")
+            .and_then(Value::as_str)
+            .context("tag suggestion has no string value")?;
+        suggestions.push(Suggestion {
+            key: key.to_owned(),
+            value: value.to_owned(),
+        });
+    }
+    Ok(suggestions)
+}
+
 async fn read_bounded_utf8(path: &Path) -> Result<String> {
-    let mut file = tokio::fs::File::open(path)
+    let file = tokio::fs::File::open(path)
         .await
         .context("open selected file")?;
     let mut bytes = Vec::with_capacity(MAX_FILE_BYTES.min(4096));
@@ -344,8 +370,14 @@ mod tests {
     fn server_configuration_disables_cloud_and_binds_loopback() {
         let command = ollama_command(12345);
         let env: Vec<_> = command.get_envs().collect();
-        assert!(env.contains(&("OLLAMA_NO_CLOUD", Some(std::ffi::OsStr::new("1")))));
-        assert!(env.contains(&("OLLAMA_HOST", Some(std::ffi::OsStr::new("127.0.0.1:12345")))));
+        assert!(env.iter().any(|(key, value)| {
+            *key == std::ffi::OsStr::new("OLLAMA_NO_CLOUD")
+                && *value == Some(std::ffi::OsStr::new("1"))
+        }));
+        assert!(env.iter().any(|(key, value)| {
+            *key == std::ffi::OsStr::new("OLLAMA_HOST")
+                && *value == Some(std::ffi::OsStr::new("127.0.0.1:12345"))
+        }));
         assert!(command.get_args().any(|arg| arg == "serve"));
     }
 
@@ -414,6 +446,12 @@ mod tests {
             }])
             .is_err()
         );
+    }
+
+    #[test]
+    fn response_parser_rejects_unexpected_fields_and_non_string_values() {
+        assert!(parse_suggestions(r#"{"suggestions":[],"explanation":"extra"}"#).is_err());
+        assert!(parse_suggestions(r#"{"suggestions":[{"key":"topic","value":2}]}"#).is_err());
     }
 
     #[tokio::test]
