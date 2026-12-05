@@ -1052,7 +1052,9 @@ fn test_cli_peers_depth_accepts_two() {
 
 #[test]
 fn test_cli_peers_depth_repeated_positive_parses() {
+    eprintln!("depth diagnostic: before zero");
     for (input, expected) in [("0", 0), ("1", 1), ("2", 2)] {
+        eprintln!("depth diagnostic: parsing {input}");
         assert_peers_depth(input, expected);
     }
 }
