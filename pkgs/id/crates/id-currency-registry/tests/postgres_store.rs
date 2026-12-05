@@ -295,7 +295,29 @@ fn duplicate_currency_ledger_refusal_matches_the_in_memory_store() {
     let pg_result = pg.insert_currency(second.clone());
     let memory_result = memory.insert_currency(second);
     assert_eq!(pg_result, memory_result);
-    assert!(pg_result.is_err());
+    assert_eq!(
+        pg_result,
+        Err(StoreError::DuplicateCurrencyLedger(ledger_id))
+    );
+
+    // The schema remains the independent oracle: bypassing PostgresStore's
+    // preflight still hits currency.ledger_id's primary-key constraint.
+    let sql_ledger_id = i64::from(ledger_id);
+    let sql_error = connect(&config)
+        .execute(
+            "INSERT INTO currency (ledger_id, currency_id, name, symbol, scale, issuer_id) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &sql_ledger_id,
+                &"currency-sql",
+                &"SQL token",
+                &"SQL",
+                &2_i16,
+                &"issuer-sql",
+            ],
+        )
+        .unwrap_err();
+    assert_eq!(sql_error.code().map(|code| code.code()), Some("23505"));
     assert_eq!(count(&config, "currency"), 1);
     assert_eq!(
         pg.currency_by_ledger(ledger_id)
