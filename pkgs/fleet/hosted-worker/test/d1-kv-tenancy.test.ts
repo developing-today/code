@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { D1KvTenancyStore } from "../src/d1-kv-tenancy.ts";
 import { MembershipMutationError } from "../src/membership.ts";
+import { MembershipBackedTenancyDirectory } from "../src/tenancy.ts";
 import { withRestartableDb } from "./d1-double.ts";
 
 const BINDING_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -17,6 +18,11 @@ const T2 = "2026-12-05T00:01:00.000Z";
 test("TENANCY_D1 keeps membership and ownership audits append-only and current after restart", withRestartableDb(async (restart) => {
   let db = restart();
   let store = new D1KvTenancyStore(db);
+  const directory = new MembershipBackedTenancyDirectory({
+    async resolveSubject() { return null; },
+    async findServiceToken() { return null; },
+    async lookupGroupMembership() { return null; },
+  }, store);
   const add = {
     mutationId: "member-add-1",
     actorBindingId: BINDING_A,
@@ -28,6 +34,7 @@ test("TENANCY_D1 keeps membership and ownership audits append-only and current a
   };
   assert.deepEqual(await store.appendMembership(add, 0), { ...add, groupId: "repo-code" });
   assert.equal((await store.lookupGroupMembership(BINDING_B, "repo-code"))?.active, true);
+  assert.equal((await directory.lookupGroupMembership(BINDING_B, "repo-code"))?.active, true);
 
   // The server timestamp may differ on a retry; the mutation's signed
   // payload still identifies the same operation and returns the first row.
