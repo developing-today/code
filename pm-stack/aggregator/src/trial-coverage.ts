@@ -66,6 +66,7 @@ export interface TrialCoverageRow extends TrialCoverageIdentity {
 
 export interface TrialCoverageCandidate {
   cellKey: string;
+  model: string;
   priority: number;
   reason: string;
 }
@@ -87,6 +88,15 @@ export function coverageCellKey(cell: TrialCoverageIdentity): string {
     cell.model,
     cell.nativeVariant,
   ]);
+}
+
+/** Deterministic key order: plain code-unit comparison. localeCompare
+ * is locale-dependent and, under ICU collation, orders a suffixed
+ * variant ("...-1107") before its base variant; the coverage oracle
+ * requires a stable order that is identical on every machine, with a
+ * base identity before its suffixed variants. */
+function compareCellKeys(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function requireLabel(value: string, field: string): void {
@@ -275,11 +285,13 @@ export function buildTrialCoverage(
         return {
           key,
           row,
-          candidate: priority ? { cellKey: key, ...priority } : null,
+          candidate: priority
+            ? { cellKey: key, model: cell.model, ...priority }
+            : null,
         };
       },
     )
-    .sort((a, b) => a.key.localeCompare(b.key));
+    .sort((a, b) => compareCellKeys(a.key, b.key));
 
   const candidatesByPriority = new Map<number, TrialCoverageCandidate[]>();
   for (const { candidate } of rows) {
@@ -293,7 +305,7 @@ export function buildTrialCoverage(
     (a, b) => a - b,
   )) {
     const band = (candidatesByPriority.get(priority) ?? []).sort((a, b) =>
-      a.cellKey.localeCompare(b.cellKey),
+      compareCellKeys(a.cellKey, b.cellKey),
     );
     const cursor = options.lastSelectedCellKey
       ? band.findIndex(
