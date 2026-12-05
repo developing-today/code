@@ -225,6 +225,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn verified_range_is_applied_before_same_holder_stalls() {
+        // Oracle: a completed verified range is recorded before polling the
+        // next request from that holder, even if that request never resolves.
+        // Cancellation leaves the scheduler's verified progress resumable.
+        let group = crate::swarm::CHUNK_GROUP_BYTES;
+        let blob_size = 3 * group;
+        let mut sched = Scheduler::new(
+            blob_size,
+            vec![
+                ("a".into(), HeldRanges::Ranges(vec![(0, group), (2 * group, 3 * group)])),
+                ("b".into(), HeldRanges::Ranges(vec![(group, 2 * group)])),
+            ],
+        );
+        let stalled = Arc::new(tokio::sync::Notify::new());
+        {
+            let drive = drive_with_accounting(&mut sched, blob_size, |holder, range| {
+                let stalled = stalled.clone();
+                async move {
+                    if holder == 0 && range.start == 2 * group {
+                        stalled.notify_one();
+                        std::future::pending::<()>().await;
+                    }
+                    (FetchOutcome::Verified, range.end - range.start)
+                }
+            });
+            tokio::pin!(drive);
+            tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::select! {
+                    _ = &mut drive => panic!("the stalled request must remain pending"),
+                    _ = stalled.notified() => {},
+                }
+            })
+            .await
+            .expect("the holder's second range must be polled");
+        }
+        assert!(
+            sched.provenance.iter().any(|line| line == &format!("range 0-{group} <- holder a")),
+            "verified progress must not be buffered behind the stalled request: {:?}",
+            sched.provenance,
+        );
+        assert!(!sched.is_complete());
+    }
+
+    #[tokio::test]
     async fn verified_completes_and_names_both_holders() {
         let blob_size = 4 * crate::swarm::CHUNK_GROUP_BYTES;
         let mut s = two_complete(blob_size);
