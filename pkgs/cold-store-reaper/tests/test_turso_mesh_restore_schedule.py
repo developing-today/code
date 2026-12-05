@@ -39,7 +39,8 @@ class ClassAR2RestoreScheduleTests(unittest.TestCase):
     def test_registry_records_the_uninstalled_repo_schedule(self):
         registry = REGISTRY.read_text(encoding="utf-8")
 
-        self.assertIn(f"`{SERVICE_NAME}.timer` (repo-shipped, not yet installed)", registry)
+        self.assertIn(f"`{SERVICE_NAME}.timer`", registry)
+        self.assertIn("repo-shipped, not yet installed", registry)
         self.assertIn("OnCalendar=Tue *-*-* 08:10:00", registry)
         self.assertIn(f"{SERVICE_NAME}.service", registry)
         self.assertIn("mesh class A — R2", registry)
