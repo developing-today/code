@@ -1684,7 +1684,7 @@ pub const TEMPLATE_GAPS_FILE: &str = "template-gaps.json";
 /// `program_registry::write_atomically`. A bare `fs::write` reports
 /// success for a record a crash can tear or lose, and the only reader
 /// hard-fails on a torn or absent gaps file.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
     write_template_gaps_with_dir_sync(path, bytes, &sync_directory)
 }
@@ -1692,7 +1692,7 @@ fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
 /// [`write_template_gaps`] with the directory-sync step supplied, so a
 /// test can inject the post-rename sync failure that must be reported
 /// instead of acknowledged as durable.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn write_template_gaps_with_dir_sync(
     path: &Path,
     bytes: &[u8],
@@ -1726,14 +1726,14 @@ fn write_template_gaps_with_dir_sync(
 /// Remove the template-gaps file at `path` and sync its parent
 /// directory (#16274): without the directory sync a crash can
 /// resurrect an already-cleared gaps file.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn remove_template_gaps(path: &Path) -> Result<()> {
     remove_template_gaps_with_dir_sync(path, &sync_directory)
 }
 
 /// [`remove_template_gaps`] with the directory-sync step supplied, for
 /// fault injection in tests.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn remove_template_gaps_with_dir_sync(
     path: &Path,
     sync_dir: &dyn Fn(&Path) -> Result<()>,
@@ -1784,7 +1784,7 @@ pub struct TemplateWorld {
 /// A non-empty `dir`, a template naming more than one program (a world
 /// runs one program), template state the world store refuses, a bundle
 /// the install path refuses, and I/O failures.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn create_world_from_template(
     dir: &Path,
     import: &crate::world_template::TemplateImport,
@@ -1815,7 +1815,7 @@ pub async fn create_world_from_template(
     result
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 async fn populate_template_world(
     dir: &Path,
     import: &crate::world_template::TemplateImport,
@@ -1924,7 +1924,7 @@ pub struct TemplateResume {
 /// A directory with no recorded gaps, a world that already runs a
 /// program, a provenance violation, a bundle the install path refuses,
 /// and I/O failures.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn resume_template_world(
     dir: &Path,
     held: &[crate::program_bundle::ProgramBundle],
@@ -2016,13 +2016,13 @@ pub async fn resume_template_world(
 
 /// A durable world opened offline for one owner act on its program
 /// install (#8546): the service and the one-off admin secret it accepts.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 struct OfflineWorld {
     service: WorldService,
     admin: String,
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 impl OfflineWorld {
     /// Open the world in `dir` with a fresh admin secret, trusting
     /// `trusted_keys` for bundle installs. A world that a running host
@@ -2078,7 +2078,7 @@ impl OfflineWorld {
 /// rolled back ([`crate::program_update::BundleUpdateError`]); every
 /// refusal leaves the running program and its install record as they
 /// were.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn update_world_program(
     dir: &Path,
     bundle: &[u8],
@@ -2102,7 +2102,7 @@ pub async fn update_world_program(
 ///
 /// The world cannot be opened or closed, runs no bundle install, or the
 /// journal write fails.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn set_world_install_policy(
     dir: &Path,
     policy: crate::world::InstallPolicy,
@@ -2122,7 +2122,7 @@ pub async fn set_world_install_policy(
 /// # Errors
 ///
 /// The world cannot be opened or closed, or runs no bundle install.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn discover_world_updates(
     dir: &Path,
     offered: &[crate::program_bundle::BundleRecord],
@@ -2255,7 +2255,7 @@ pub fn world_bundle_install_history(dir: &Path) -> Result<BundleInstallHistory> 
 /// Every path that builds a sandboxed world program goes through
 /// here, so a freshly installed program and the same program
 /// restored on reopen are admitted alike (#19350).
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub(crate) fn admit_guest_under(
     guest: &mut crate::sandbox::WorldInstance,
     runtime: &crate::world_limits::RuntimeLimits,
@@ -2299,7 +2299,7 @@ async fn restore_program(
                 spec.snapshot.as_deref(),
             )?)
         } else {
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             {
                 let mut guest =
                     crate::sandbox::Sandbox::compile(&wasm, runtime.sandbox)?.instantiate(seed)?;
@@ -2320,7 +2320,7 @@ async fn restore_program(
                 }
                 Box::new(guest)
             }
-            #[cfg(not(feature = "sandbox"))]
+            #[cfg(not(feature = "sandbox-exec"))]
             anyhow::bail!("wasm modules need a build with the `sandbox` feature");
         };
         for event in &replay {
@@ -2431,7 +2431,7 @@ mod tests {
 
     // #16274 oracle: a template-gaps write reported as done installs
     // the exact bytes under the final name and leaves no staging file.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_write_installs_exact_bytes_and_leaves_no_staging_file() {
         let root = TempDir::new().unwrap();
@@ -2448,7 +2448,7 @@ mod tests {
     // #16274 oracle: a post-rename directory-sync failure is fatal,
     // not a successful gaps write — the caller must not be told the
     // resumable record is durable when a crash can lose the rename.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_write_propagates_a_directory_sync_failure() {
         let root = TempDir::new().unwrap();
@@ -2464,7 +2464,7 @@ mod tests {
 
     // #16274 oracle: removing the gaps file syncs the parent, and a
     // sync failure there is likewise reported instead of success.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_remove_propagates_a_directory_sync_failure() {
         let root = TempDir::new().unwrap();
@@ -2482,7 +2482,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     mod from_template {
         use super::*;
         use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
@@ -4003,7 +4003,7 @@ mod tests {
         world.shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn verified_replica_opens_offline_and_matches_writer_records_without_mutating_journal() {
         use crate::world::{
@@ -4877,7 +4877,7 @@ mod tests {
         service.world().shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_lower_server_ceiling_refuses_a_restored_grant_and_the_default_keeps_it() {
         // Lounge subscribes to `time.tick` in every `wants`, so the restored
@@ -4950,7 +4950,7 @@ mod tests {
         service.world().shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn restored_program_uses_the_current_server_runtime_ceiling() {
         use iroh_blobs::store::mem::MemStore;
@@ -5320,7 +5320,7 @@ mod tests {
         assert_eq!(modules.save(wasm).unwrap(), hash);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn roc_program_state_is_rebuilt_by_replay() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -5382,7 +5382,7 @@ mod tests {
         assert!(view(&svc, &ann).await.contains("count=4"));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_native_world_installs_and_plays_in_process() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter-native").to_vec();
@@ -5433,7 +5433,7 @@ mod tests {
             .collect()
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_journal_is_trimmed_behind_a_checkpoint_and_restart_resumes_from_it() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -5940,7 +5940,7 @@ mod tests {
         WorldCore::restore("w", WorldLimits::default(), committed).unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_missing_module_leaves_chat_working_and_the_program_unavailable() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -5986,7 +5986,7 @@ mod tests {
         svc.world().chat(ann, "still here").await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn view(svc: &WorldService, token: &crate::world::JoinCapability) -> String {
         svc.world().view(token.clone()).await.unwrap().unwrap()
     }
@@ -6107,7 +6107,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod offline_update_tests {
     use ed25519_dalek::SigningKey;
@@ -6296,7 +6296,7 @@ mod offline_update_tests {
     }
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod guest_admission_tests {
     use std::sync::Arc;

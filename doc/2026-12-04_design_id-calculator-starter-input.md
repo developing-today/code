@@ -20,23 +20,23 @@ For a future implementation, one pure parser translates submitted strings into t
 
 Numbers in the operand and result columns are input/output strings. A harness should also verify exactly one result for every submission.
 
-| Operation | Left | Right | Canonical outcome |
-| --- | --- | --- | --- |
-| add | ` 0002 ` | `-0` | `ok("2")` |
-| subtract | `3` | `5` | `ok("-2")` |
-| multiply | `-8` | `7` | `ok("-56")` |
-| divide | `-7` | `3` | `ok("-2")` |
-| divide | `7` | `-3` | `ok("-2")` |
-| divide | `0` | `0` | `error(division_by_zero)` |
-| add | `999999999` | `1` | `ok("1000000000")` |
-| add | `1000000000` | `1` | `error(result_out_of_range)` |
-| add | `-1000000001` | `1` | `error(operand_out_of_range, left)` |
-| add | `1` | `1e2` | `error(invalid_operand, right)` |
-| add | 32 ASCII zeroes | `1` | `ok("1")` |
-| add | 33 ASCII zeroes | `1` | `error(operand_too_long, left)` |
-| add | `1000000001x` | `1` | `error(invalid_operand, left)` |
-| add | `1000000001` | `1e2` | `error(operand_out_of_range, left)` |
-| power | `1e2` | `x` | `error(invalid_operation)` |
+| Operation | Left            | Right | Canonical outcome                   |
+| --------- | --------------- | ----- | ----------------------------------- |
+| add       | `0002`          | `-0`  | `ok("2")`                           |
+| subtract  | `3`             | `5`   | `ok("-2")`                          |
+| multiply  | `-8`            | `7`   | `ok("-56")`                         |
+| divide    | `-7`            | `3`   | `ok("-2")`                          |
+| divide    | `7`             | `-3`  | `ok("-2")`                          |
+| divide    | `0`             | `0`   | `error(division_by_zero)`           |
+| add       | `999999999`     | `1`   | `ok("1000000000")`                  |
+| add       | `1000000000`    | `1`   | `error(result_out_of_range)`        |
+| add       | `-1000000001`   | `1`   | `error(operand_out_of_range, left)` |
+| add       | `1`             | `1e2` | `error(invalid_operand, right)`     |
+| add       | 32 ASCII zeroes | `1`   | `ok("1")`                           |
+| add       | 33 ASCII zeroes | `1`   | `error(operand_too_long, left)`     |
+| add       | `1000000001x`   | `1`   | `error(invalid_operand, left)`      |
+| add       | `1000000001`    | `1e2` | `error(operand_out_of_range, left)` |
+| power     | `1e2`           | `x`   | `error(invalid_operation)`          |
 
 ## Build and verification sequence
 

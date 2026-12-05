@@ -89,7 +89,7 @@ impl WorldActor {
     /// Deliver an Input produced by the per-user function mapper. It is
     /// host-authored (participant 0) and is journaled as a system entry, so
     /// no participant capability is synthesized for function output.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub(in crate::world::actor) async fn deliver_function_input(
         &mut self,
         input: Vec<u8>,
