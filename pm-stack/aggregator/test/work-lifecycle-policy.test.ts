@@ -15,6 +15,8 @@ import {
   type SessionReadback,
 } from "../src/work-lifecycle-policy.ts";
 
+import { buildLifecycleEvidence, projectWorkView, type WorkProjectionInput } from "../src/work-projection.ts";
+
 // #9469 MOB-02: lifecycle projection, column precedence and truthful claim
 // binding. Oracle: the design record
 // doc/2026-11-25T19-35-30Z_design_mob02_lifecycle_projection_claim_binding/
@@ -106,6 +108,60 @@ const summary = (r: LifecycleColumnResult) => ({
 });
 const run = (e: LifecycleEvidence) => projectLifecycleColumn(e, OPTS);
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+
+describe("MOB-02 source observation provenance", () => {
+  // Oracle: design D4 and §3.1: source age <= 300000 ms is fresh;
+  // missing/invalid observations fail closed. Projection time never renews a read.
+  const cases = [
+    { name: "fresh", observed_at: OBS, now: NOW, fresh: true },
+    { name: "stale", observed_at: STALE_OBS, now: NOW, fresh: false },
+    { name: "missing", observed_at: undefined, now: NOW, fresh: false },
+    { name: "invalid", observed_at: "not-a-timestamp", now: NOW, fresh: false },
+    { name: "empty", observed_at: "", now: NOW, fresh: false },
+    { name: "delayed projection", observed_at: OBS, now: "2026-11-25T12:10:00Z", fresh: false },
+    { name: "boundary", observed_at: "2026-11-25T11:55:00.000Z", now: NOW, fresh: true },
+    { name: "boundary minus 1 ms", observed_at: "2026-11-25T11:55:00.001Z", now: NOW, fresh: true },
+    { name: "boundary plus 1 ms", observed_at: "2026-11-25T11:54:59.999Z", now: NOW, fresh: false },
+  ];
+  for (const row of cases) {
+    test(`work_projection_source_observation_matches_freshness_oracle: ${row.name}`, () => {
+      for (const hasClaim of [false, true]) {
+        const input: WorkProjectionInput = {
+          work: WORK,
+          generated_at: row.now,
+          broker_observed_at: row.observed_at,
+          queue: { eligible: true, high_or_above: true },
+          ...(hasClaim ? {
+            claim: { state: "claimed" as const, worker: "worker", fresh: true, session_binding: "verified" as const },
+            session: { value: { provider: "opencode", state: "active" }, source: "session_adapter", observed_at: row.now },
+          } : {}),
+        };
+        const evidence = buildLifecycleEvidence(input);
+        expect(evidence.broker.state).toBe("present");
+        if (evidence.broker.state !== "present") throw new Error("broker evidence missing");
+        expect(evidence.broker.observed_at).toBe(row.observed_at ?? "");
+        const view = projectWorkView(input);
+        expect(view.projection.column).toBe(row.fresh ? (hasClaim ? "In Progress" : "Ready") : "Backlog");
+        if (!row.fresh) {
+          expect(view.projection.reason_codes).toContain("eligibility_stale");
+          if (hasClaim) expect(view.projection.reason_codes).toContain("claim_read_stale");
+        }
+        if (hasClaim) {
+          expect(view.facts.claim).toMatchObject({
+            value: row.fresh ? "claimed" : "claimed_unverified",
+            observed_at: row.observed_at,
+            freshness: row.fresh ? "live" : "stale",
+          });
+        }
+        // Re-evaluate the same source at a later projection time. Neither the
+        // observation nor the compatibility lease encoding may move forward.
+        const later = { ...input, generated_at: "2026-11-25T12:20:00Z" };
+        expect(buildLifecycleEvidence(later).broker).toEqual(evidence.broker);
+        expect(projectWorkView(later).projection.column).toBe("Backlog");
+      }
+    });
+  }
+});
 
 describe("pm_work_lifecycle_policy/v1", () => {
   test("work_lifecycle_never_infers_done_from_one_facet", () => {
