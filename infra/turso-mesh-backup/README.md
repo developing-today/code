@@ -53,3 +53,8 @@ materialized from Bitwarden at install time; the same local-only file
 contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B
 coverage uses fake Turso, exporter, compressor, and Restic executables.
 This slice does not perform a live export, R2 write, or timer activation.
+
+Restic re-encrypts snapshot metadata when copying between repositories, so a
+copied snapshot receives a new storage ID. Its `original` field retains the
+source snapshot ID. Mesh verification compares these lineage IDs and rejects
+missing, extra, or duplicate lineages without removing destination snapshots.

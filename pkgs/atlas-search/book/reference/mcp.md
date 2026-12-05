@@ -121,8 +121,8 @@ Framing and dispatch errors are returned as `{ "jsonrpc": "2.0", "id": &lt;id or
 | `tools/call` with an unknown tool name                          | 200                     | `-32602` | `unknown tool: &lt;name&gt;`                                                     |
 | `tools/call` `arguments.query` not a string                     | 200                     | `-32602` | `arguments.query must be a string`                                               |
 | `tools/call` `arguments.query` empty after normalization        | 200                     | `-32602` | `arguments.query must not be empty`                                              |
-| `tools/call` `arguments.no_cache` not a boolean                | 200                     | `-32602` | `arguments.no_cache must be a boolean`                                           |
-| `tools/call` `arguments.realtime` not a boolean                | 200                     | `-32602` | `arguments.realtime must be a boolean`                                           |
+| `tools/call` `arguments.no_cache` not a boolean                 | 200                     | `-32602` | `arguments.no_cache must be a boolean`                                           |
+| `tools/call` `arguments.realtime` not a boolean                 | 200                     | `-32602` | `arguments.realtime must be a boolean`                                           |
 
 In code terms: `-32700` is parse error, `-32600` is invalid request, `-32601` is method not found, and `-32602` is invalid params — the last covering both the unknown-tool and bad-`query` cases on `tools/call`.
 

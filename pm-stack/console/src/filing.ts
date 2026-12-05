@@ -18,8 +18,9 @@
 // verb itself leaves.
 import { OpError } from "./errors.ts";
 
-/** The queue's priority scale (validate.rs PRIORITY_SCALE): lower is
- * claimed sooner. */
+/** The console's owner-facing urgency/importance choices as queue priority
+ * values; lower is claimed sooner. The queue validator accepts integer
+ * priorities in its numeric range rather than a closed set of bands. */
 export const SCALE = [10, 20, 30, 40, 50, 70, 90] as const;
 /** Who the queue's events name for what this app does. */
 export const FILER = "pm-console";

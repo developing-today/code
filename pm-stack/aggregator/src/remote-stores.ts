@@ -16,7 +16,7 @@ import type { AppendOnlyDocumentRemote, DocumentRemote } from "./aa-last-good.ts
 import type { SnapshotsRemote } from "./snapshots.ts";
 import type { DashComment, SnapshotRecord } from "./model.ts";
 import type { CommentsRemote } from "./comments.ts";
-import type { RoadmapAnnotation } from "./roadmap-annotations.ts";
+import type { RoadmapAnnotation, RoadmapAnnotationsRemote } from "./roadmap-annotations.ts";
 import type {
   QuotaCurrentEntryRow,
   QuotaCurrentRemote,
@@ -45,6 +45,7 @@ export interface StoreRemotes {
   usage: SnapshotsRemote;
   aaLastGood: DocumentRemote & AppendOnlyDocumentRemote;
   comments: CommentsRemote;
+  roadmapAnnotations: RoadmapAnnotationsRemote;
 }
 
 type GetClient = () => Promise<SqlClient | null>;
@@ -558,7 +559,9 @@ export function createTursoCommentsRemote(getClient: GetClient = getTursoStoreCl
 // Backfill and the later live writer share this narrow remote contract.
 const ROADMAP_ANNOTATION_COLUMNS = "id, stable_ref, kind, annotation_date, author, body, created_at";
 
-export function createTursoRoadmapAnnotationsRemote(getClient: GetClient = getTursoStoreClient) {
+export function createTursoRoadmapAnnotationsRemote(
+  getClient: GetClient = getTursoStoreClient,
+): RoadmapAnnotationsRemote {
   return {
     async loadAll(): Promise<RoadmapAnnotation[]> {
       const db = await requireClient(getClient);
@@ -1366,5 +1369,6 @@ export function createTursoRemotes(
     usage: createTursoSnapshotsRemote(getClient),
     aaLastGood: createTursoDocumentRemote(getClient, writer),
     comments: createTursoCommentsRemote(getClient),
+    roadmapAnnotations: createTursoRoadmapAnnotationsRemote(getClient),
   };
 }
