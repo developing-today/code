@@ -133,7 +133,7 @@ reject_stale_wire = |selected, incoming| match Icalendar.export(stamp, [incoming
 }
 
 expect reject_stale_wire(event("new", "Expected"), wire_event("new", "Changed"))
-expect reject_stale_wire(event("new", "Expected"), { ..wire_event("new", "Expected"), start: { year: 2027, month: 1, day: 2 } })
+expect reject_stale_wire(event("new", "Expected"), { uid: "new", title: "Expected", start: { year: 2027, month: 1, day: 2 }, end: Icalendar.End.NoEnd })
 
 reject_stale_local : Journal.Event, List(Journal.Edit), List(Icalendar.Event) -> Bool
 reject_stale_local = |selected, existing, incoming| match Journal.replay(existing) {
@@ -179,3 +179,15 @@ expect match ImportAccept.accept(Journal.empty, "not a calendar", List.repeat(ev
     Err(ImportAccept.Failure.TooManySelections) => Bool.True
     _ => Bool.False
 }
+
+apply_subset : List(Icalendar.Event), Journal.Event -> Bool
+apply_subset = |incoming, only| match Icalendar.export(stamp, incoming) {
+    Err(_) => Bool.False
+    Ok(wire) => match ImportAccept.accept(Journal.empty, wire, [only]) {
+        Err(_) => Bool.False
+        Ok(applied) => applied.added_ids == ["take"] and applied.state.sequence == 1 and
+            List.map(applied.state.events, |item| item.id) == ["take"]
+    }
+}
+
+expect apply_subset([wire_event("skip", "Unselected"), wire_event("take", "Selected")], event("take", "Selected"))
