@@ -1354,6 +1354,20 @@ fn semantic_event_change(
     }
 }
 
+/// Required scope for a guest operation that may dispatch user code.
+fn guest_work_scope(frame: &ClientFrame) -> Option<WorldScopes> {
+    match frame {
+        ClientFrame::Chat { .. } => Some(WorldScopes::CHAT),
+        ClientFrame::Input { .. } | ClientFrame::Paste { .. } | ClientFrame::Pointer { .. } => {
+            Some(WorldScopes::INPUT)
+        }
+        // Form results have an additional live effect grant checked inside
+        // the actor; they remain on that existing boundary until it has a
+        // side-effect-free preflight for the grant as well as JOIN.
+        _ => None,
+    }
+}
+
 /// Handle one frame from a joined participant. Returns `false` to end the session.
 async fn handle_client_frame<I: SessionIo>(
     hub: &WorldHub,
@@ -1421,6 +1435,7 @@ async fn handle_client_frame<I: SessionIo>(
                 &ServerFrame::Error {
                     message: &message,
                     code: Some("stale_decision"),
+                    retryable: None,
                 },
             )
             .await
@@ -1436,6 +1451,24 @@ async fn handle_client_frame<I: SessionIo>(
                 view_state,
                 screen_patches,
                 caller_account,
+            )
+            .await;
+        }
+    }
+    if let Some(required) = guest_work_scope(&frame) {
+        if world.authorize(token.clone(), required).await.is_err() {
+            return send_error(service.frame_meter(), io, "join denied").await;
+        }
+        let _ = hub.capacity_metrics();
+        if hub.overload_report().actions.refuse_new_guest_work {
+            return send_json(
+                service.frame_meter(),
+                io,
+                &ServerFrame::Error {
+                    message: "host capacity is temporarily saturated; retry this guest operation",
+                    code: Some("capacity_overload"),
+                    retryable: Some(true),
+                },
             )
             .await;
         }
@@ -2028,6 +2061,7 @@ async fn handle_client_frame<I: SessionIo>(
             match world.metrics().await {
                 Ok(mut metrics) => {
                     metrics.host_capacity = Some(hub.capacity_metrics());
+                    metrics.overload = Some(hub.overload_report());
                     return send_json(service.frame_meter(), io, &ServerFrame::Metrics { metrics })
                         .await;
                 }
@@ -2393,7 +2427,16 @@ async fn send_error_with_code<I: SessionIo>(
     code: Option<&str>,
     message: &str,
 ) -> bool {
-    send_json(meter, io, &ServerFrame::Error { message, code }).await
+    send_json(
+        meter,
+        io,
+        &ServerFrame::Error {
+            message,
+            code,
+            retryable: None,
+        },
+    )
+    .await
 }
 
 async fn send_delegation<I: SessionIo>(
