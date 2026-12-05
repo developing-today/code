@@ -1126,7 +1126,10 @@ mod tests {
             "world stats must include the hub's host-wide snapshot: {metrics}"
         );
         assert_eq!(metrics["host_capacity"]["active_worlds"], 1, "{metrics}");
-        assert_eq!(metrics["host_capacity"]["sessions"], 3, "{metrics}");
+        // The invite-only host phase and the rejected stranger are not
+        // active world leases at this snapshot. The joined player and the
+        // authorized metrics reader are the two live leases.
+        assert_eq!(metrics["host_capacity"]["sessions"], 2, "{metrics}");
         assert!(
             metrics["host_capacity"]["outbound"]["delivered_frames"]
                 .as_u64()
