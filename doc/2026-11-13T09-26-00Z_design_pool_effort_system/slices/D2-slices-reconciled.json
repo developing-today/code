@@ -11,7 +11,7 @@
   "source_heads": {
     "developing-today/code": {
       "ref": "main",
-      "commit": "857ef73207523a8c6b6ea79a7378dc3db1040f56"
+      "commit": "b269d9a48c81ce23bb9effe3899d5c67154ce9ea"
     },
     "developing-today-forks/openchamber": {
       "ref": "main",
@@ -61,7 +61,7 @@
     }
   ],
   "status": "D2-S5 is settled and published as a native issue plus live queue task. Other slices retain explicit source mappings and are deferred, blocked by their prerequisites, contingent, or hands-only; no issue is filed against an absent current file.",
-  "code_main_source_check": "Main advanced from 9cb1a9fa5e99b1ee20220518ecabb11791a1aaec to 857ef73207523a8c6b6ea79a7378dc3db1040f56 after the path scan; the intervening diff only changes pm-stack/console/edge, so the mapped D2 code paths are unchanged.",
+  "code_main_source_check": "Code main was rechecked at b269d9a48c81ce23bb9effe3899d5c67154ce9ea. Changes since the initial path scan include D1/D4 reconciliation, PM, backup, Fleet queue, and documentation work; none touch the mapped D2 code paths or guards.",
   "slices": [
     {
       "id": "D2-S1",

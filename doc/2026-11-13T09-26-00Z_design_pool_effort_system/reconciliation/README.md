@@ -2,7 +2,7 @@
 
 ## Source snapshot
 
-- Current code main used for this pass: `857ef73207523a8c6b6ea79a7378dc3db1040f56`.
+- Current code main used for this pass: `b269d9a48c81ce23bb9effe3899d5c67154ce9ea`.
 - Current OpenChamber fork main used for source-path inspection: `3722679a03adf97feaf38cb2c8cfb4f9923a3ec5`.
 - Current OpenCode fork main used for the D2 switch research/guard paths: `187ca48cb11dd9869762143b4c8f9e9e99962e4b`.
 - Preserved design and source statement inventory: PR #19507 head `c258fd7bb5ab82c85fea50f14bce9492a984c0cd`. Its branch and PR head were not changed.
@@ -19,7 +19,7 @@ At filing, 62 source rows had any historical `existing_issues` reference and 304
 
 [`slices/D2-slices-reconciled.json`](../slices/D2-slices-reconciled.json) maps all 18 preserved D2 slices to current source files, tests, dependencies and dispositions across code, OpenChamber and OpenCode. The `defaults.js`/`runtime.js`/`store.js` names in the preserved design are now `defaults.ts`/`runtime.ts`/`store.ts` in OpenChamber; the existing route docs and Vitest files are also identified.
 
-The current OpenChamber source has five built-in categories. `docs` and `ops` are absent. The map records them as built-ins with no default model, variant or agent; a model-less category uses the configured fallback pair. The preserved prose criteria exceed the current 200-character limit, so the D2-S5 issue uses concise one-line versions. `runtime.test.js` already uses a custom category ID `docs`; the D2-S5 task therefore requires a field-preserving migration before reserving the ID as a built-in. Code main advanced from `9cb1a9fa` to `857ef732` during this pass; the intervening change touched only `pm-stack/console/edge`, leaving the mapped D2 paths unchanged.
+The current OpenChamber source has five built-in categories. `docs` and `ops` are absent. The map records them as built-ins with no default model, variant or agent; a model-less category uses the configured fallback pair. The preserved prose criteria exceed the current 200-character limit, so the D2-S5 issue uses concise one-line versions. `runtime.test.js` already uses a custom category ID `docs`; the D2-S5 task therefore requires a field-preserving migration before reserving the ID as a built-in. Code main was rechecked at `b269d9a48c81ce23bb9effe3899d5c67154ce9ea`; intervening PM, backup, Fleet queue, and documentation changes did not touch the mapped D2 code paths.
 
 Only D2-S5 is ready for implementation now. Native issue [developing-today-forks/openchamber#3189](https://github.com/developing-today-forks/openchamber/issues/3189) and live queue task `27619` were created together in `repo-health-openchamber-pilot`; the task was claimed by `agent-next-19-local` at the 2026-12-05T09:37:45Z readback. D2-S1/S10 live probes, D2-S12's machine trial, and slices blocked by the D6 record contract or D2 prerequisites remain deferred in the map; no issue was created for those items.
 
