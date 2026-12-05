@@ -4,6 +4,7 @@
   stateVersion,
   pkgs,
   system,
+  hostName ? null,
   ...
 }:
 let
@@ -13,7 +14,10 @@ let
   # policy entries are ready on the Worker. The shared manifest owns this
   # switch so every caller and daemon changes generation together. Activation
   # and rollback order: doc/agents/atlas-mcp-surface-isolation.md.
-  atlasSurfaceIsolationEnabled = mcpxAtlasSurfaceBindings.enabled;
+  atlasSurfaceIsolationEnabled = import ./atlas-surface-isolation-enabled.nix {
+    enabled = mcpxAtlasSurfaceBindings.enabled;
+    inherit hostName;
+  };
   # Local proxy ports, each defined ONCE. Each value flows to the systemd
   # user service that binds it, to the shell session (<NAME>_PROXY_PORT),
   # and — for the proxies opencode talks to — into opencode.jsonc's
