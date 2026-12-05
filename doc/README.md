@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T05-37-29Z_verification_pool-routing-frontier-8991-after-20019/` — #20072 slice of #8991: frontier re-verification after slice #20019 (PR #20035) — frontier UNMOVED: sole open sub #9563 unmoved since 2026-12-02; wake WAKE-2307N-8991 recorded. Author: Archer lane 2307-N.
+
 - `2026-12-05T05-39-39Z_verification_mcpx-epic-frontier-8993-after-20049/` — #20069 slice of #8993: frontier re-verification after slice #20049 (PR #20055) — frontier MOVED at child level: the epic's sole open sub-issue #12459 had its frontier slice #20003 land via PR #20022 MERGED 2026-12-05T04:49:08Z, discharging the live-owned frontier the #20049 record noted; #12459 updated_at itself unchanged; wake WAKE-2307I-8993 recorded. Author: Archer lane 2307-I.
 
 - `2026-12-05T05-36-46Z_verification_workers-programme-frontier-14866-after-20047/` — #20068 slice of #14866: frontier re-verification after slice #20047 (PR #20054) — frontier UNMOVED since 2026-12-05T04:57:06Z; newest non-slice roster update CF-6 #14946 at 2026-12-05T02:58:11Z predates the slice; 21-entry roster re-read; wake WAKE-2307I-14866 recorded. Author: Archer lane 2307-I.
