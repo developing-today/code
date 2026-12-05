@@ -1741,6 +1741,7 @@ export class Edge {
       if (path === "/internal/hold") return this.heldStore.hold(req);
       if (path === "/internal/relayed") return this.heldStore.relayed(req);
       if (path === "/internal/route") return this.configStore.routeFlip(req);
+      if (path === "/internal/deploy-route-flip") return this.configStore.deployRouteFlip(req);
       if (path === "/internal/route-read-failure") return this.configStore.routeReadFailure(req);
       if (path === "/internal/route-hosted-success") return this.configStore.routeHostedSuccess(req);
       if (path === "/internal/worker-checks") return this.machines.workerChecksStore(req);
