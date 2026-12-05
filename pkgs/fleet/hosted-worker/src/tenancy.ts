@@ -56,7 +56,10 @@ export interface GroupMembershipRecord {
 export type MembershipLookupErrorCode = "unavailable" | "stale" | "ambiguous";
 
 export class MembershipLookupError extends Error {
-  constructor(readonly code: MembershipLookupErrorCode, message: string) {
+  constructor(
+    readonly code: MembershipLookupErrorCode,
+    message: string,
+  ) {
     super(message);
     this.name = "MembershipLookupError";
   }
