@@ -32,8 +32,8 @@ use tokio::task::JoinHandle;
 
 use crate::account_charge::{AccountStorageQuota, AccountStorageRefusal, AccountWorldQuota};
 use crate::world::{
-    Isolation, PortalDelivery, PortalDeliveryFuture, PortalGrants, PortalSendError,
-    ScheduleDelivery, ScheduleDeliveryFuture,
+    HostCapacitySnapshot, Isolation, PortalDelivery, PortalDeliveryFuture, PortalGrants,
+    PortalSendError, ScheduleDelivery, ScheduleDeliveryFuture,
 };
 use crate::world_session::WorldService;
 
@@ -621,6 +621,37 @@ impl WorldHub {
     #[must_use]
     pub fn open_count(&self) -> usize {
         self.inner.slots.lock().map_or(0, |slots| slots.len())
+    }
+
+    /// Aggregate capacity metrics from the hub's currently opened worlds.
+    /// Each slot contributes once, regardless of how many sessions reconnect
+    /// or hold leases against it.
+    #[must_use]
+    pub fn capacity_metrics(&self) -> HostCapacitySnapshot {
+        let contributors = self
+            .inner
+            .slots
+            .lock()
+            .map(|slots| {
+                slots
+                    .values()
+                    .filter_map(|slot| {
+                        slot.service.get().map(|service| {
+                            (
+                                service.metrics.clone(),
+                                u64::try_from(slot.leases.load(Ordering::Acquire))
+                                    .unwrap_or(u64::MAX),
+                            )
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let snapshots = contributors
+            .into_iter()
+            .map(|(metrics, sessions)| metrics.snapshot(sessions))
+            .collect::<Vec<_>>();
+        HostCapacitySnapshot::aggregate(&snapshots)
     }
 
     /// Claim `name` (default world when `None`) for a session.
