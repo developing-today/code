@@ -251,25 +251,36 @@ impl ChaosHarness {
     pub async fn append_chat(&mut self, text: &str) -> Result<u64> {
         let event = self.writer.world().chat(self.token.clone(), text).await?;
         self.source_ack_sequence = event.sequence;
-        let update = self
+        let mut entry = Vec::new();
+        let header_version = self.header_version;
+        let first = self
             .updates
             .recv()
             .await
             .context("replication update channel closed")?;
-        let (header_version, entry) = match update {
-            ReplicationUpdate::Append {
-                header_version,
-                entry,
-            } => (header_version, entry),
-            other => bail!("expected a stable-header append after writer ack, got {other:?}"),
-        };
+        Self::append_update(&mut entry, header_version, first)?;
+        loop {
+            match self.updates.try_recv() {
+                Ok(update) => Self::append_update(&mut entry, header_version, update)?,
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(skipped)) => {
+                    bail!("replication feed lagged by {skipped} updates; snapshot reset required")
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                    bail!("replication update channel closed")
+                }
+            }
+        }
         ensure!(
-            header_version == self.header_version,
-            "source header changed; snapshot reset required"
+            !entry.is_empty(),
+            "writer ack produced no replication entries"
         );
         let next_cursor = chain_payload(self.source_cursor, &entry)?;
-        let mut frames = Vec::with_capacity(2);
-        for link in &self.replicas {
+        self.source_cursor = next_cursor;
+        for link in &mut self.replicas {
+            if link.partitioned {
+                continue;
+            }
             let tail = ReplicationEnvelope::tail(
                 &self.world_id,
                 self.source,
@@ -289,18 +300,14 @@ impl ChaosHarness {
                 next_cursor,
                 tail_digest,
             );
-            frames.push((tail_frame, Self::sign(&self.source_key, terminal)?));
-        }
-        self.source_cursor = next_cursor;
-        for (index, (tail, terminal)) in frames.into_iter().enumerate() {
-            if self.replicas[index].partitioned {
-                continue;
-            }
-            let link = &mut self.replicas[index];
+            let terminal_frame = Self::sign(&self.source_key, terminal)?;
+            link.feed_cursor = next_cursor;
             let batch = if link.withhold_terminal {
-                vec![tail]
+                link.previous_frame = tail_digest;
+                vec![tail_frame]
             } else {
-                vec![tail, terminal]
+                link.previous_frame = frame_digest(&terminal_frame);
+                vec![tail_frame, terminal_frame]
             };
             Self::deliver(link, batch)?;
         }
@@ -320,7 +327,6 @@ impl ChaosHarness {
             .get_mut(index)
             .context("replica index is out of range")?;
         link.begin_session(&self.world_id, self.source, snapshot.header_version);
-        let cursor = chain_base_cursor(&self.world_id, &self.source, snapshot.header_version);
         let envelope = ReplicationEnvelope::snapshot(
             &self.world_id,
             self.source,
@@ -340,8 +346,9 @@ impl ChaosHarness {
             snapshot_cursor,
             digest,
         );
-        link.feed_cursor = cursor;
         let terminal_frame = Self::sign(&self.source_key, terminal)?;
+        link.feed_cursor = snapshot_cursor;
+        link.previous_frame = frame_digest(&terminal_frame);
         Self::deliver(link, vec![frame, terminal_frame])?;
         self.record("reconnect-snapshot")
     }
@@ -414,8 +421,31 @@ impl ChaosHarness {
             frame_digest(&frame),
         );
         let terminal_frame = Self::sign(&self.source_key, terminal)?;
+        link.feed_cursor = cursor;
+        link.previous_frame = frame_digest(&terminal_frame);
         Self::deliver(link, vec![frame, terminal_frame])?;
         Ok(())
+    }
+
+    fn append_update(
+        entry: &mut Vec<u8>,
+        header_version: u32,
+        update: ReplicationUpdate,
+    ) -> Result<()> {
+        match update {
+            ReplicationUpdate::Append {
+                header_version: update_version,
+                entry: update_entry,
+            } => {
+                ensure!(
+                    update_version == header_version,
+                    "source header changed; snapshot reset required"
+                );
+                entry.extend(update_entry);
+                Ok(())
+            }
+            other => bail!("expected a stable-header append after writer ack, got {other:?}"),
+        }
     }
 
     fn sign(source_key: &SigningKey, envelope: ReplicationEnvelope) -> Result<Vec<u8>> {
