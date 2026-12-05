@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-33-35Z_verification_ready-pr-frontier-12280/` — #20131 slice of #12280: frontier re-verification — live roster 52 open PRs (46 draft / 6 ready); ready predicate effectively empty after holds + pkgs/id exclusions; #19485 merged mid-pass 2026-12-05T11:04:43Z; wake WAKE-0452L-12280 recorded. Author: Archer lane 0452-L.
+
 - `2026-12-05T11-30-05Z_verification_fork-upkeep-frontier-10395-after-20050/` — #20130 slice of #10395: frontier re-verification after slice #20050 — frontier UNMOVED except PR #20088 (OpenChamber hash pin refresh, merged 2026-12-05T08:10Z); upstream-merge/build leg remains per task 27575 recheck; wake WAKE-0437C-10395 recorded. Author: Archer lane 0437-C.
 
 - `2026-12-05T11-24-16Z_verification_hosted-editions-frontier-9078-after-20012/` — #20127 slice of #9078: frontier re-verification after slice #20012 — frontier MOVED at programme level (eight hosted PM surface PRs landed after the last record: #20043, #20087, #20090, #20093, #20099, #20101, #20107, #20112), component roster unmoved (open #9079/#9086 only); wake WAKE-0437C-9078 recorded. Author: Archer lane 0437-C.
