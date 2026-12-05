@@ -2,7 +2,7 @@
 
 ## Source snapshot
 
-- Current code main used for this pass: `b269d9a48c81ce23bb9effe3899d5c67154ce9ea`.
+- Code main used for the earlier D1/D2/D4 source scans: `b269d9a48c81ce23bb9effe3899d5c67154ce9ea`. D3 current-source recheck: `37312a3dd35fac1751f7990b3e49102ed7670b2a`.
 - Current OpenChamber fork main used for source-path inspection: `3722679a03adf97feaf38cb2c8cfb4f9923a3ec5`.
 - Current OpenCode fork main used for the D2 switch research/guard paths: `187ca48cb11dd9869762143b4c8f9e9e99962e4b`.
 - Preserved design and source statement inventory: PR #19507 head `c258fd7bb5ab82c85fea50f14bce9492a984c0cd`. Its branch and PR head were not changed.
@@ -23,9 +23,17 @@ The current OpenChamber source has five built-in categories. `docs` and `ops` ar
 
 Only D2-S5 is ready for implementation now. Native issue [developing-today-forks/openchamber#3189](https://github.com/developing-today-forks/openchamber/issues/3189) and live queue task `27619` were created together in `repo-health-openchamber-pilot`; the task was claimed by `agent-next-19-local` at the 2026-12-05T09:37:45Z readback. D2-S1/S10 live probes, D2-S12's machine trial, and slices blocked by the D6 record contract or D2 prerequisites remain deferred in the map; no issue was created for those items.
 
+## D3 current-source map
+
+[`slices/D3-slices-reconciled.json`](../slices/D3-slices-reconciled.json) reconciles all 14 D3 slice IDs from the preserved stats-store design against current read APIs, the aggregator, the D1/D3 bridge, existing Fleet/mcpx ledgers, and the D6 boundary. The D3 source head is code main `37312a3dd35fac1751f7990b3e49102ed7670b2a`; OpenCode fork main is `187ca48cb11dd9869762143b4c8f9e9e99962e4b`; preserved D3/D6 designs remain pinned to PR #19507 head `c258fd7bb5ab82c85fea50f14bce9492a984c0cd`; the D1/D3 source bridge is PR #19787, merge `4ea0e9b4e79702bd8b2fd0ab2a41fae2b9c6b8fc`.
+
+Only D3-S5 is issue-ready: [#20124](https://github.com/developing-today/code/issues/20124) and live task `27626` were created together in `repo-health-code-pilot`. The slice ports the stdlib mergeable-statistics oracle and its fixed-seed runner; it needs no live data or provider calls. The D3-S1/S4/S6/S9 source/export chain is blocked because current OpenCode APIs do not expose every row grain needed by the preserved design: route attempts are paged but redact credential/quota fields, route decisions are not paged, and session activity is aggregate-only. Current aggregator code consumes the server APIs and local Fleet/mcpx ledgers; it no longer reads `opencode.db` directly. DuckDB is not installed or declared on this host.
+
+The producer issues #9373 and #9374 are closed and their versioned ledgers are already read by the aggregator; their D3 fact-store integration remains tied to the row-level source contract. D3-S3/S7 are deferred because AA price data is host-local and unversioned and D1 pool overlays are still in progress. D3-S11 names the shared boundary explicitly: D3 owns outcome/link storage shapes, D6 owns outcome meanings and capture, and D5/D6 own `decision_record`; the existing #2072 `outcome-attribution.ts` shape is separate. D3-S14 remains contingent until a concrete consumer path exists. No D3 issue was opened for live research, provider probes, or unversioned local data.
+
 ## Remaining work
 
-This is one staged slice, not completion of #20096 or #9399. The other 306 source rows remain outside this receipt, including rows whose historical references need live-state review. D2-S5 is mapped and queue-covered; the other D2 probes, trial, and dependent slices remain deferred as recorded in the map. Next publish issue-ready D3 and D6 maps against the landed D1/D3 and D5 contracts, including their shared outcome schema boundary, then continue statement reconciliation. Keep #19507 open/draft and #9399 open under its epic guard until their remaining acceptance criteria are met.
+This is one staged slice, not completion of #20096 or #9399. The other 306 source rows remain outside this receipt, including rows whose historical references need live-state review. D2-S5 is mapped and queue-covered; the other D2 probes, trial, and dependent slices remain deferred as recorded in the map. Next reconcile D6 against a settled D3/D5 outcome contract, then continue the remaining statement reconciliation. Keep #19507 open/draft and #9399 open under its epic guard until their remaining acceptance criteria are met.
 
 ## Verification
 
@@ -33,8 +41,10 @@ This is one staged slice, not completion of #20096 or #9399. The other 306 sourc
 - `python3 -m json.tool doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D1-slices.json`
 - `python3 -m json.tool doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D4-slices.json`
 - `python3 -m json.tool doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D2-slices-reconciled.json`
+- `python3 -m json.tool doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D3-slices-reconciled.json`
 - A source comparison verifies all 366 IDs are unique, the receipt's IDs and exact phrases match the source inventory, and all receipt mappings point to D1/D4 issue and queue records.
 - D2 source paths were read at the three heads recorded above; D2-S5 issue #3189 is linked to live task 27619.
+- D3 API and producer paths were read at the source heads in the map; D3-S5 issue #20124 is linked to live task 27626.
 - `git diff --check`
 
 No runtime code, provider calls, settings, or historical design branch were changed.
