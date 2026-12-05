@@ -137,3 +137,107 @@ test("workers.dev does not serve the front-door 404", async () => {
   expect(response.status).toBe(200);
   expect(calls.state).toBe(1);
 });
+
+test("a declared hosted read goes to its hosted service and recovers a visible fall", async () => {
+  const calls = { state: 0, hosted: 0, host: 0, failed: 0, recovered: 0 };
+  const dependencies = {
+    ...io(calls),
+    routes: async () => ({ board: { tier: "hosted" as const, degraded: true, fellAt: 123 } }),
+    hosted: async () => {
+      calls.hosted++;
+      return new Response("hosted board");
+    },
+    host: async () => {
+      calls.host++;
+      return new Response("tunnel board");
+    },
+    recordReadFailure: async () => {
+      calls.failed++;
+    },
+    recordHostedSuccess: async () => {
+      calls.recovered++;
+    },
+  } as unknown as Io;
+  const response = await route(
+    new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }),
+    dependencies,
+  );
+
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe("hosted board");
+  expect(calls).toMatchObject({ state: 0, hosted: 1, host: 0, failed: 0, recovered: 1 });
+});
+
+test("a failed hosted GET falls to the tunnel and records the fall", async () => {
+  const calls = { state: 0, hosted: 0, host: 0, failed: 0 };
+  const dependencies = {
+    ...io(calls),
+    routes: async () => ({ board: { tier: "hosted" as const, degraded: false, fellAt: null } }),
+    hosted: async () => {
+      calls.hosted++;
+      return new Response("hosted unavailable", { status: 503 });
+    },
+    host: async () => {
+      calls.host++;
+      return new Response("real tunnel board");
+    },
+    recordReadFailure: async (surface: string, method: string, at: number) => {
+      expect([surface, method, at]).toEqual(["board", "GET", 1_765_000_000_000]);
+      calls.failed++;
+    },
+  } as unknown as Io;
+  const response = await route(
+    new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }),
+    { ...dependencies, now: () => 1_765_000_000_000 } as unknown as Io,
+  );
+
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe("real tunnel board");
+  expect(calls).toMatchObject({ state: 0, hosted: 1, host: 1, failed: 1 });
+});
+
+test("a failed hosted write is an error and never falls to the tunnel", async () => {
+  const calls = { state: 0, hosted: 0, host: 0, failed: 0 };
+  const dependencies = {
+    ...io(calls),
+    routes: async () => ({ board: { tier: "hosted" as const, degraded: false, fellAt: null } }),
+    hosted: async () => {
+      calls.hosted++;
+      return null;
+    },
+    host: async () => {
+      calls.host++;
+      return new Response("must not be written to tunnel");
+    },
+    recordReadFailure: async () => {
+      calls.failed++;
+    },
+  } as unknown as Io;
+  const response = await route(
+    new Request("https://pm.security.cab/board", { method: "POST", body: "answer" }),
+    dependencies,
+  );
+
+  expect(response.status).toBe(503);
+  expect(calls).toMatchObject({ state: 0, hosted: 1, host: 0, failed: 0 });
+});
+
+test("a surface with no route state keeps its existing path", async () => {
+  const calls = { state: 0, hosted: 0 };
+  const dependencies = {
+    ...io(calls),
+    routes: async () => ({}),
+    hosted: async () => {
+      calls.hosted++;
+      return new Response("must not invent a hosted route");
+    },
+  } as unknown as Io;
+  const response = await route(
+    new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }),
+    dependencies,
+  );
+
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe("state response");
+  expect(calls).toEqual({ state: 1, hosted: 0 });
+});
