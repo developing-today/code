@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T03-53-08Z_verification_cloudflare-first-frontier-after-19986/` — #20000 slice of #14866: frontier re-verification after slice #19986 — CF-5b #14968 unchanged since 2026-12-05T02:49:36Z; live route verification still blocked on an authenticated PM Access browser context / laptop route (live lane agent-next-24-local, task 27568, recorded not disturbed); CF-6 #14946 premise re-verified gated by 2037-G. Author: Archer lane 2107-I.
+
 - `2026-12-05T03-49-49Z_verification_backup-mesh-frontier-after-19985/` — #19999 slice of #9093: frontier re-verification after slice #19985 — frontier unmoved; #14251 (class-A first restore verification, queue task 23915) still `status/blocked`/`queue/parked`, untouched since 2026-12-04T05:14:57Z; newest open-leg activity #13456 at 2026-12-04T22:52:10Z (parked on queued Fleet handle `fp_4a04c49db07d47a1ce8e5a70c9fdeb09`). Author: Archer lane 2107-I.
 
 - `2026-12-05T03-45-56Z_verification_fork-upkeep-frontier-after-19982-19890/` — #19995 slice of #10395: frontier re-verification after PRs #19982 (OpenChamber lead feature gaps, merged 2026-12-05T02:30:04Z) and #19890 (desktop lifecycle gaps, merged 2026-12-05T02:57:39Z), on top of #18832 (OpenCode v2 comparison) — gap-analysis track landed; remaining frontier is acceptance item 1, upstream merges into both forks with both building green. Wake WAKE-2107O-10395. Author: Archer lane 2107-O.
