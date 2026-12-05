@@ -19,6 +19,7 @@ async fn lagged_receiver_terminates_and_snapshot_reconnect_catches_up() {
     let initial = harness.observations().last().unwrap().clone();
     let committed_cursor = initial.replicas[0].committed_cursor;
     let committed_journal = initial.replicas[0].committed_journal.clone();
+    harness.add_lag_fixture_participants().await.unwrap();
 
     // First leave an uncommitted tail: lag must discard it, not expose it.
     harness.withhold_terminal(0, true).unwrap();

@@ -174,14 +174,7 @@ impl ChaosHarness {
             .issue("chaos participant", WorldScopes::GUEST)
             .await?;
         let first_event = writer.world().chat(token.clone(), "baseline").await?;
-        let mut tokens = vec![token];
-        for index in 1..LAG_FIXTURE_PARTICIPANTS {
-            let (_, token) = writer
-                .world()
-                .issue(format!("chaos participant {index}"), WorldScopes::GUEST)
-                .await?;
-            tokens.push(token);
-        }
+        let tokens = vec![token];
         let (feed_world_id, snapshot_source, updates) = writer.world().replication_feed().await?;
         ensure!(
             feed_world_id == world_id,
@@ -231,6 +224,20 @@ impl ChaosHarness {
             "the fixture participant must be assigned"
         );
         Ok(harness)
+    }
+
+    /// Add distinct chat senders for the bounded-lag scenario so its 300
+    /// updates stay below the per-participant abuse burst limit.
+    pub async fn add_lag_fixture_participants(&mut self) -> Result<()> {
+        for index in self.tokens.len()..LAG_FIXTURE_PARTICIPANTS {
+            let (_, token) = self
+                .writer
+                .world()
+                .issue(format!("chaos participant {index}"), WorldScopes::GUEST)
+                .await?;
+            self.tokens.push(token);
+        }
+        Ok(())
     }
 
     pub fn observations(&self) -> &[Observation] {
