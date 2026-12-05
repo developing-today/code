@@ -42,6 +42,14 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-10-09Z_verification_fleet-orchestration-frontier-after-19950/` — #20015 slice of #12950: frontier re-verification after slice #19950 — roster 13 subs unchanged in shape (9 open / 4 closed), newest activity #1334 at 2026-12-05T00:27:00Z (stand-downs confirming a live claim, recorded not disturbed), nothing post-dates the #19950 landing. Wake WAKE-2137I-12950. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-08-09Z_verification_sso-frontier-after-19956/` — #20013 slice of #9086: frontier re-verification after slice #19956 — H roster 8 subs unmoved (H1/H2/H5/H7 closed; H3 #14261 §5(a) live-OAuth stop live-verified standing, upd 2026-12-03T22:40:59Z; H4 #14262 / H6 #14264 downstream). Wake WAKE-2137I-9086. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-04-59Z_verification_pool-routing-frontier-after-19953/` — #20010 slice of #8991: frontier re-verification after slice #19953 — native roster exactly 3 subs, sole open #9563 untouched since 2026-12-02T20:24:50Z, no new sub-issue; #1340 parked recheck state (blocked_by #16904, task 25456) stands. Wake WAKE-2137I-8991. Author: Archer lane 2137-I.
+
+- `2026-12-05T04-00-15Z_verification_seat-binary-convergence-frontier-after-19927/` — #19998 slice of #18344: frontier re-verification after slice (a) (PR #19927, merged 2026-12-04T23:48:50Z) — fleet-binary keeper landed (retain-prior, post-swap health, census state); remaining frontier is convergence for the other named pinned binaries (tailscale/tailscaled, bws, op, restic), incl. the secrets-broker refresh deferral. Wake WAKE-2107O-18344. Author: Archer lane 2107-O.
+
 - `2026-12-05T03-56-43Z_verification_mcpx-epic-frontier-after-19987/` — #20001 slice of #8993: frontier re-verification after slice #19987 — no movement; native sub-issues #8822 (closed) and #12459 (open, its own programme, updated by its #19988 landing), prose member #8809 remains a CORE §5(a) hands stop (Drew's own GitHub/Atlassian/Datadog logins, untouched since 2026-11-29). Author: Archer lane 2107-I.
 
 - `2026-12-05T03-53-08Z_verification_cloudflare-first-frontier-after-19986/` — #20000 slice of #14866: frontier re-verification after slice #19986 — CF-5b #14968 unchanged since 2026-12-05T02:49:36Z; live route verification still blocked on an authenticated PM Access browser context / laptop route (live lane agent-next-24-local, task 27568, recorded not disturbed); CF-6 #14946 premise re-verified gated by 2037-G. Author: Archer lane 2107-I.
