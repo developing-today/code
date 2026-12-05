@@ -241,6 +241,75 @@ test("normal kv and blob PUTs still succeed end to end through the front door", 
   assert.equal(usage.storage_bytes, 15);
 });
 
+test("D1 tenants dispatch to only the Worker bound to their registry database id", async () => {
+  const dbA = "11111111-2222-3333-4444-555555555555";
+  const dbB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const bindingB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const tokenB = "front-door-test-caller-b";
+  const calls: Array<{ script: string; binding: string | null; database: string | null; authorization: string | null }> = [];
+  const workers = {
+    get(script: string) {
+      return {
+        async fetch(req: Request) {
+          calls.push({
+            script,
+            binding: req.headers.get("x-binding-id"),
+            database: req.headers.get("x-tenant-database-id"),
+            authorization: req.headers.get("authorization"),
+          });
+          return new Response(script);
+        },
+      };
+    },
+  };
+  const { env, calls: staticCalls } = makeEnv({}, registryDb((bindingId) => ({
+    binding_id: bindingId,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_database_id: bindingId === A ? dbA : dbB,
+  })));
+  Object.assign(env, {
+    FRONT_DOOR_CALLERS: JSON.stringify([
+      { token: CALLER_TOKEN, bindingId: A, jurisdiction: "us" },
+      { token: tokenB, bindingId: bindingB, jurisdiction: "us" },
+    ]),
+    TENANT_WORKERS: workers,
+  });
+
+  const requestFor = (path: string, bindingId: string, token: string) =>
+    new Request("https://hosted.example" + path, {
+      headers: {
+        "x-binding-id": bindingId,
+        "x-jurisdiction": "us",
+        authorization: `Bearer ${token}`,
+      },
+    });
+  const responseA = await worker.fetch(requestFor("/v1/state", A, CALLER_TOKEN), env as never);
+  const responseB = await worker.fetch(requestFor("/v1/state", bindingB, tokenB), env as never);
+  assert.equal(await responseA.text(), `tenant-d1-${dbA}`);
+  assert.equal(await responseB.text(), `tenant-d1-${dbB}`);
+  assert.deepEqual(calls, [
+    { script: `tenant-d1-${dbA}`, binding: A, database: dbA, authorization: null },
+    { script: `tenant-d1-${dbB}`, binding: bindingB, database: dbB, authorization: null },
+  ]);
+  assert.equal(staticCalls.stub, 0, "D1 tenants never fall back to the shared UserDO namespace");
+});
+
+test("a D1 tenant fails closed when its per-tenant Worker namespace is missing", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_database_id: "11111111-2222-3333-4444-555555555555",
+  })));
+  const response = await worker.fetch(front("/v1/state"), env as never);
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "tenant_worker_unavailable");
+  assert.equal(calls.stub, 0);
+});
+
 test("with no ceiling, normal writes pass and the hard body bound still applies to declared length", async () => {
   const { env, calls } = makeEnv();
   assert.equal((await worker.fetch(front("/v1/kv/k", { method: "PUT", body: "x" }), env)).status, 200);
