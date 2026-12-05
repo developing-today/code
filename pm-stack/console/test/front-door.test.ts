@@ -6,9 +6,12 @@
 import { expect, test } from "bun:test";
 import { route, type Io } from "../edge/src/entry.ts";
 
-function io(): Io {
+function io(calls: { state: number } = { state: 0 }): Io {
   return {
-    state: async () => new Response("state response"),
+    state: async () => {
+      calls.state++;
+      return new Response("state response");
+    },
     asset: async () => new Response("asset"),
     host: async () => new Response("host response"),
     act: async () => new Response("action response"),
@@ -39,4 +42,12 @@ test("an unfiltered /projects request redirects directly to the pool section", a
 
   expect(response.status).toBe(302);
   expect(response.headers.get("Location")).toBe("/program#projects-pool");
+});
+
+test("a write to /projects remains on the existing request path", async () => {
+  const calls = { state: 0 };
+  const response = await route(new Request("https://pm.security.cab/projects", { method: "POST" }), io(calls));
+
+  expect(response.status).toBe(200);
+  expect(calls.state).toBe(1);
 });

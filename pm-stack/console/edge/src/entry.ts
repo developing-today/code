@@ -119,6 +119,25 @@ export async function route(request: Request, io: Io): Promise<Response> {
     });
   }
 
+  // Projects is the Program page's pool section now (#1497). Keep its
+  // dashboard query contract at the front door so the redirect applies
+  // even when the laptop tunnel is unavailable.
+  if (url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
+    const keep = new URLSearchParams();
+    const area = url.searchParams.get("area");
+    if (area) keep.set("area", area);
+    for (const facet of ["status", "kind"]) {
+      const value = url.searchParams.get(facet);
+      if (value) keep.set(facet, value);
+    }
+    for (const [key, value] of url.searchParams) {
+      if (key === "view" || key === "viewer" || key.startsWith("vf.")) keep.set(key, value);
+    }
+    const query = keep.toString();
+    const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
+    return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
+  }
+
   const forHost = request.clone() as Request;
   let res = await io.state(request);
   let what = res.headers.get("x-pm-next");
