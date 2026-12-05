@@ -264,7 +264,8 @@ export type GrantAdmissionRefusalCode =
   | "membership_absent"
   | "membership_inactive"
   | "namespace_owner_unknown"
-  | "namespace_owner_inactive";
+  | "namespace_owner_inactive"
+  | "namespace_owner_mismatch";
 
 export type GrantAdmissionDecision =
   | {
@@ -361,6 +362,13 @@ export async function evaluateGrantAdmission(
       admitted: false,
       code: "namespace_owner_inactive",
       message: "grant admission: the namespace ownership record is not active",
+    };
+  }
+  if (ownershipRecord.ownerBindingId !== request.callerBindingId) {
+    return {
+      admitted: false,
+      code: "namespace_owner_mismatch",
+      message: "grant admission: the caller does not own the namespace",
     };
   }
   return { admitted: true, membership, ownership: ownershipRecord };

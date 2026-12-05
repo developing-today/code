@@ -505,7 +505,7 @@ test("grant upsert requires active membership, namespace ownership, and independ
     actorBindingId: BINDING_A,
     registry: REGISTRY,
     namespace: "fleet",
-    ownerBindingId: BINDING_B,
+    ownerBindingId: BINDING_A,
     operation: "assign",
     revision: 1,
     recordedAt: at,
