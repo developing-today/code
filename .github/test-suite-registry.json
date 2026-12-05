@@ -106,7 +106,7 @@
     },
     {
       "id": "id.rust.unit",
-      "paths": ["pkgs/id/src/**", "pkgs/id/crates/id-core/src/**", "pkgs/id/crates/id-store/src/**"],
+      "paths": ["pkgs/id/src/**", "pkgs/id/crates/id-core/src/**", "pkgs/id/crates/id-store/src/**", "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -3627,6 +3627,7 @@
         "pkgs/id/crates/id-store/tests/talk_page.rs",
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
         "pkgs/id/crates/id-worlds/tests/kitty_golden.rs",
+        "pkgs/id/crates/id-worlds/tests/partitioned_host_storage.rs",
         "pkgs/id/crates/id-worlds/tests/replication_chaos_harness.rs",
         "pkgs/id/crates/id-worlds/tests/replication_partition_heal.rs"
       ],
