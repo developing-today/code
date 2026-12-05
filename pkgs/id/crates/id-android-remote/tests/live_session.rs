@@ -199,16 +199,30 @@ async fn translated_drag_and_tap_reach_the_live_host() {
         y: 0,
         at_ms: 1_060,
     }));
-    outputs.extend(input_queue.drain().flat_map(|sample| gestures.handle(sample)));
+    outputs.extend(
+        input_queue
+            .drain()
+            .flat_map(|sample| gestures.handle(sample)),
+    );
     // Oracle: the same bounded queue drained by JNI produces contract-valid
     // scroll after release, never alongside the active-contact drag.
-    let events: Vec<_> = outputs.iter().filter_map(|output| match output {
-        id_worlds::world_session::AndroidGestureOutput::Frame(frame) => frame["event"].as_str(),
-        _ => None,
-    }).collect();
+    let events: Vec<_> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            id_worlds::world_session::AndroidGestureOutput::Frame(frame) => frame["event"].as_str(),
+            _ => None,
+        })
+        .collect();
     assert_eq!(&events[..3], &["press", "drag_move", "release"]);
-    assert!(events[3..events.len() - 2].iter().all(|event| *event == "scroll"));
-    assert!(events.len() > 5, "fling reaches the real transport as scroll");
+    assert!(
+        events[3..events.len() - 2]
+            .iter()
+            .all(|event| *event == "scroll")
+    );
+    assert!(
+        events.len() > 5,
+        "fling reaches the real transport as scroll"
+    );
     assert_eq!(&events[events.len() - 2..], &["press", "release"]);
     let refusals = session
         .send_gesture_outputs(outputs)

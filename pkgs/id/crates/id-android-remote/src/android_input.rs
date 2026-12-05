@@ -17,16 +17,22 @@ pub struct AndroidInputQueue {
     samples: VecDeque<TouchInput>,
     contacts: HashSet<u32>,
     multitouch: bool,
+    overflowed: bool,
 }
 
 impl AndroidInputQueue {
     /// Queue a contact sample, returning false on capacity exhaustion.
     /// Overflow cancels open contacts rather than leaving a stuck press.
     pub fn push_touch(&mut self, sample: TouchInput) -> bool {
-        if self.samples.len() >= MAX_INPUT_SAMPLES {
-            self.samples.clear();
-            self.samples.extend(self.contacts.drain().map(|pointer_id| TouchInput::Cancel { pointer_id }));
+        if self.overflowed {
+            return false;
+        }
+        if self.samples.len() >= MAX_INPUT_SAMPLES || self.contacts.len() >= MAX_INPUT_SAMPLES {
+            // Preserve queued releases and append cancellation on drain.
+            // Refuse further samples until that drain, so cancellation
+            // cannot itself be evicted by a producer flood.
             self.multitouch = true;
+            self.overflowed = true;
             return false;
         }
         match &sample {
@@ -41,6 +47,7 @@ impl AndroidInputQueue {
             TouchInput::Up { pointer_id, .. } | TouchInput::Cancel { pointer_id } => {
                 self.contacts.remove(pointer_id);
             }
+            TouchInput::Move { .. } => {}
             _ => return false,
         }
         self.samples.push_back(sample);
@@ -49,13 +56,50 @@ impl AndroidInputQueue {
 
     /// Queue an entire finite fling, or refuse it atomically. Velocities
     /// are signed surface cells/second; coordinates are surface cells.
-    pub fn push_fling(&mut self, _x: i32, _y: i32, _vx: f64, _vy: f64) -> bool {
-        false
+    pub fn push_fling(&mut self, x: i32, y: i32, vx: f64, vy: f64) -> bool {
+        let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+            return false;
+        };
+        if self.overflowed
+            || !self.contacts.is_empty()
+            || self.multitouch
+            || !vx.is_finite()
+            || !vy.is_finite()
+        {
+            return false;
+        }
+        let (mut vx, mut vy) = (vx.clamp(-2000.0, 2000.0), vy.clamp(-2000.0, 2000.0));
+        let mut batch = Vec::with_capacity(MAX_FLING_SAMPLES);
+        for _ in 0..MAX_FLING_SAMPLES {
+            let dx = (vx * 0.016).round() as i64;
+            let dy = (vy * 0.016).round() as i64;
+            if dx == 0 && dy == 0 {
+                break;
+            }
+            batch.push(TouchInput::Pan { x, y, dx, dy });
+            vx *= 0.75;
+            vy *= 0.75;
+        }
+        if batch.is_empty() || self.samples.len() + batch.len() > MAX_INPUT_SAMPLES {
+            return false;
+        }
+        self.samples.extend(batch);
+        true
     }
 
     /// Drain samples in producer order for the gesture translator.
     pub fn drain(&mut self) -> impl Iterator<Item = TouchInput> + '_ {
-        self.samples.drain(..)
+        let mut cancelled = Vec::new();
+        if self.overflowed {
+            cancelled.extend(self.contacts.drain());
+            cancelled.sort_unstable();
+            self.overflowed = false;
+        }
+        self.samples.drain(..).chain(
+            cancelled
+                .into_iter()
+                .map(|pointer_id| TouchInput::Cancel { pointer_id }),
+        )
     }
 }
 
@@ -76,15 +120,22 @@ mod tests {
             let mut velocity = (vx.clamp(-2000.0, 2000.0), vy.clamp(-2000.0, 2000.0));
             let mut expected = Vec::new();
             for _ in 0..32 {
-                let delta = ((velocity.0 * 0.016).round() as i64, (velocity.1 * 0.016).round() as i64);
-                if delta == (0, 0) { break; }
+                let delta = (
+                    (velocity.0 * 0.016).round() as i64,
+                    (velocity.1 * 0.016).round() as i64,
+                );
+                if delta == (0, 0) {
+                    break;
+                }
                 expected.push(delta);
                 velocity = (velocity.0 * 0.75, velocity.1 * 0.75);
             }
             assert_eq!(actual.len(), expected.len());
             for (sample, (dx, dy)) in actual.into_iter().zip(expected) {
                 assert!(dx.abs() <= MAX_FLING_DELTA && dy.abs() <= MAX_FLING_DELTA);
-                assert!(matches!(sample, TouchInput::Pan { x: 4, y: 2, dx: a, dy: b } if (a,b) == (dx,dy)));
+                assert!(
+                    matches!(sample, TouchInput::Pan { x: 4, y: 2, dx: a, dy: b } if (a,b) == (dx,dy))
+                );
             }
             assert_eq!(queue.drain().count(), 0);
         }
@@ -95,23 +146,107 @@ mod tests {
         // Oracle: AndroidGestures emits press/drag_move/release, refuses
         // the second contact; no fling is allowed until a clean release.
         let mut queue = AndroidInputQueue::default();
-        assert!(queue.push_touch(TouchInput::Down { pointer_id: 0, x: 0, y: 0, at_ms: 0 }));
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 0,
+            y: 0,
+            at_ms: 0
+        }));
         assert!(!queue.push_fling(0, 0, 1000.0, 0.0));
-        assert!(queue.push_touch(TouchInput::Move { pointer_id: 0, x: 1, y: 0 }));
-        assert!(queue.push_touch(TouchInput::Up { pointer_id: 0, x: 1, y: 0, at_ms: 100 }));
+        assert!(queue.push_touch(TouchInput::Move {
+            pointer_id: 0,
+            x: 1,
+            y: 0
+        }));
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 0,
+            x: 1,
+            y: 0,
+            at_ms: 100
+        }));
         assert!(queue.push_fling(1, 0, 1000.0, 0.0));
         let mut gestures = AndroidGestures::new();
-        let outputs: Vec<_> = queue.drain().flat_map(|sample| gestures.handle(sample)).collect();
-        let frames: Vec<_> = outputs.into_iter().map(|output| format!("{output:?}")).collect();
+        let outputs: Vec<_> = queue
+            .drain()
+            .flat_map(|sample| gestures.handle(sample))
+            .collect();
+        let frames: Vec<_> = outputs
+            .into_iter()
+            .map(|output| format!("{output:?}"))
+            .collect();
         assert!(frames[1].contains("drag_move"));
         assert!(frames[2].contains("release"));
         assert!(frames[3..].iter().all(|frame| frame.contains("scroll")));
-        queue.push_touch(TouchInput::Down { pointer_id: 0, x: 0, y: 0, at_ms: 200 });
-        queue.push_touch(TouchInput::Down { pointer_id: 1, x: 0, y: 0, at_ms: 200 });
-        queue.push_touch(TouchInput::Up { pointer_id: 1, x: 0, y: 0, at_ms: 210 });
-        queue.push_touch(TouchInput::Up { pointer_id: 0, x: 0, y: 0, at_ms: 220 });
+        queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 0,
+            y: 0,
+            at_ms: 200,
+        });
+        queue.push_touch(TouchInput::Down {
+            pointer_id: 1,
+            x: 0,
+            y: 0,
+            at_ms: 200,
+        });
+        queue.push_touch(TouchInput::Up {
+            pointer_id: 1,
+            x: 0,
+            y: 0,
+            at_ms: 210,
+        });
+        queue.push_touch(TouchInput::Up {
+            pointer_id: 0,
+            x: 0,
+            y: 0,
+            at_ms: 220,
+        });
         assert!(!queue.push_fling(0, 0, 1000.0, 0.0));
-        assert!(queue.drain().flat_map(|sample| gestures.handle(sample)).any(|output| format!("{output:?}").contains("Refused")));
+        assert!(
+            queue
+                .drain()
+                .flat_map(|sample| gestures.handle(sample))
+                .any(|output| format!("{output:?}").contains("Refused"))
+        );
+    }
+
+    #[test]
+    fn test_overflow_preserves_release_then_cancels_without_eviction() {
+        // Oracle: a bounded queue retains FIFO contact frames and a terminal
+        // cancel even when more UI events arrive before the worker drains.
+        let mut queue = AndroidInputQueue::default();
+        queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 0,
+            y: 0,
+            at_ms: 0,
+        });
+        for _ in 1..MAX_INPUT_SAMPLES {
+            assert!(queue.push_touch(TouchInput::Move {
+                pointer_id: 0,
+                x: 1,
+                y: 0
+            }));
+        }
+        assert!(!queue.push_touch(TouchInput::Up {
+            pointer_id: 0,
+            x: 1,
+            y: 0,
+            at_ms: 100
+        }));
+        assert!(!queue.push_touch(TouchInput::Down {
+            pointer_id: 1,
+            x: 0,
+            y: 0,
+            at_ms: 200
+        }));
+        let samples: Vec<_> = queue.drain().collect();
+        assert_eq!(samples.len(), MAX_INPUT_SAMPLES + 1);
+        assert!(matches!(
+            samples.last(),
+            Some(TouchInput::Cancel { pointer_id: 0 })
+        ));
+        assert!(!queue.push_fling(0, 0, 1000.0, 0.0));
     }
 
     #[test]
@@ -119,7 +254,12 @@ mod tests {
         // Oracle: invalid coordinates/nonfinite velocity cannot enter
         // the contract; capacity refusal never queues a partial batch.
         let mut queue = AndroidInputQueue::default();
-        for (x, y, vx) in [(-1, 0, 1.0), (0, 65536, 1.0), (0, 0, f64::NAN), (0, 0, f64::INFINITY)] {
+        for (x, y, vx) in [
+            (-1, 0, 1.0),
+            (0, 65536, 1.0),
+            (0, 0, f64::NAN),
+            (0, 0, f64::INFINITY),
+        ] {
             assert!(!queue.push_fling(x, y, vx, 0.0));
             assert_eq!(queue.drain().count(), 0);
         }
