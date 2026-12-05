@@ -2493,7 +2493,8 @@ mod tests {
         use id_worlds::world_store::FileJournal;
 
         let root = tempfile::TempDir::new().unwrap();
-        let journal = |name: &str| root.path().join(name).join("journal.jsonl");
+        let scoped = root.path().join("partitions/eu/worlds");
+        let journal = |name: &str| scoped.join(name).join("journal.jsonl");
         drop(
             FileJournal::open_in_partition(&journal("ours"), "ours", "eu", JournalAckMode::Sync)
                 .unwrap(),
@@ -2517,7 +2518,11 @@ mod tests {
             )
             .unwrap(),
         );
-        std::fs::write(root.path().join("broken/journal.jsonl.partition.json"), "{").unwrap();
+        std::fs::write(scoped.join("broken/journal.jsonl.partition.json"), "{").unwrap();
+        // Oracle: the selected physical partition root, never flat legacy data.
+        drop(FileJournal::open_in_partition(
+            &root.path().join("flat/journal.jsonl"), "flat", "eu", JournalAckMode::Sync,
+        ).unwrap());
 
         assert_eq!(
             visible_worlds(root.path(), Some("eu")),
@@ -2525,16 +2530,11 @@ mod tests {
         );
         assert_eq!(
             visible_worlds(root.path(), Some("us")),
-            vec!["theirs".to_owned()]
+            Vec::<String>::new()
         );
         assert_eq!(
             visible_worlds(root.path(), None),
-            vec![
-                "broken".to_owned(),
-                "legacy".to_owned(),
-                "ours".to_owned(),
-                "theirs".to_owned()
-            ]
+            vec!["flat".to_owned()]
         );
         for name in ["theirs", "legacy", "broken", "missing"] {
             assert!(!world_visible(root.path(), name, Some("eu")), "{name}");
