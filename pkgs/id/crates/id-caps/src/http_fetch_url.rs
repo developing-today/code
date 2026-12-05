@@ -63,12 +63,20 @@ pub fn validate_http_fetch_entry(entry: &str) -> Result<String> {
         !entry.contains('*'),
         "http fetch source entry must not contain a wildcard"
     );
-    // A trailing `:digits` that does not parse as a port is a
-    // malformed entry, not a host with a colon in it: fail closed
-    // at declaration time instead of silently admitting nothing.
-    if let Some((_, port)) = entry.rsplit_once(':') {
+    // A colon after a host-shaped prefix introduces a port. Require
+    // digits and a valid `u16` instead of accepting malformed suffixes
+    // as part of the host; bare IPv6 remains intact because its prefix
+    // contains colons, while bracketed IPv6 is recognized by `]`.
+    if let Some((host, port)) = entry.rsplit_once(':') {
+        let host_shaped = !host.is_empty() && (host.ends_with(']') || !host.contains(':'));
         let port_shaped = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
-        if port_shaped && port.parse::<u16>().is_err() {
+        if host_shaped {
+            ensure!(
+                port_shaped,
+                "http fetch source entry port must contain only digits"
+            );
+        }
+        if host_shaped && port.parse::<u16>().is_err() {
             anyhow::bail!("http fetch source entry port is not a valid port number");
         }
     }
