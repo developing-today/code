@@ -8,6 +8,11 @@
 }:
 let
   opencodeServerPort = 13420;
+  # Keep the live shared-gate surface until all four caller credentials and
+  # policy entries are ready on the Worker. The per-surface configs below are
+  # staged but do not start or replace app bindings while this is false.
+  atlasSurfaceIsolationEnabled = false;
+  mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ./mcpx-atlas-surfaces.json);
   # Local proxy ports, each defined ONCE. Each value flows to the systemd
   # user service that binds it, to the shell session (<NAME>_PROXY_PORT),
   # and — for the proxies opencode talks to — into opencode.jsonc's
@@ -315,6 +320,55 @@ let
   # writeText results are the same store path.)
   mcpxSettings = import ./mcpx-settings.nix;
   mcpxConfigRendered = pkgs.writeText "mcpx-config.json" (builtins.toJSON mcpxSettings);
+  mcpxAtlasSurfaceSettings = surface:
+    import ./mcpx-atlas-surface-settings.nix {
+      baseSettings = mcpxSettings;
+      binding = mcpxAtlasSurfaceBindings.${surface};
+    };
+  mcpxAtlasSurfaceConfig = surface:
+    pkgs.writeText "mcpx-atlas-${surface}-config.json" (builtins.toJSON (mcpxAtlasSurfaceSettings surface));
+  mcpxAtlasSurfaceEnvFile = surface: "/home/user/.config/mcpx/atlas-${surface}.env";
+  mcpxAtlasSurfaceMaterializer = surface:
+    let
+      binding = mcpxAtlasSurfaceBindings.${surface};
+      envFile = mcpxAtlasSurfaceEnvFile surface;
+    in
+    pkgs.writeShellScript "mcpx-atlas-${surface}-env" ''
+      set -eu
+      umask 077
+      directory="/home/user/.config/mcpx"
+      mkdir -p "$directory"
+      env_file="${envFile}"
+      temporary="$env_file.tmp.$$"
+      trap 'rm -f "$temporary"' EXIT
+      {
+        printf '${binding.token_env}='
+        "${fleetPkgs.fleet}/bin/fleet" secrets get '${binding.secret_name}'
+        printf '\n'
+      } > "$temporary"
+      chmod 0600 "$temporary"
+      mv "$temporary" "$env_file"
+      trap - EXIT
+    '';
+  mcpxAtlasSurfaceService = surface:
+    {
+      Unit = {
+        Description = "mcpx Atlas ${surface} identity daemon";
+        After = [ "network-online.target" ];
+        Wants = [ "network-online.target" ];
+      };
+      Service = {
+        Type = "notify";
+        NotifyAccess = "all";
+        ExecStartPre = "${mcpxAtlasSurfaceMaterializer surface}";
+        ExecStart = "${mcpx}/bin/mcpx daemon --config ${mcpxAtlasSurfaceConfig surface}";
+        Environment = lib.mapAttrsToList (name: value: "${name}=${value}") mcpxEnvironment;
+        EnvironmentFile = "-%h/.config/mcpx/atlas-${surface}.env";
+        Restart = "always";
+        RestartSec = 3;
+      };
+      Install.WantedBy = [ "default.target" ];
+    };
   # The deploy key for the handover in home.activation.mcpxDeploy
   # below: a switch that changes the daemon, its configuration or its
   # environment hands the running daemon over, so the key covers
@@ -1127,17 +1181,32 @@ in
   # and restart the service; it must not write the unit file. The
   # contract: nixos/home/stable-entrypoints.nix and
   # doc/fleet/services.md; the consumer is dezren39/darwin-nix#1393.
-  services.openchamber = {
-    enable = true;
-    # uiPasswordFile (the browser-UI password the old serve script
-    # read from ~/.config/openchamber/ui-password) is a per-user
-    # absolute path, so it is set in home/user, not in this shared
-    # file. (The CLOUDFLARE_* exports the old script also made are
-    # not lost with it: those values live in the systemd user
-    # manager's environment, via the hand-maintained
-    # ~/.config/environment.d/50-cloudflare.conf, and every user unit
-    # inherits them — the mcpx daemon receives them the same way.)
-  };
+  services.openchamber = lib.mkMerge [
+    {
+      enable = true;
+      # uiPasswordFile (the browser-UI password the old serve script
+      # read from ~/.config/openchamber/ui-password) is a per-user
+      # absolute path, so it is set in home/user, not in this shared
+      # file. (The CLOUDFLARE_* exports the old script also made are
+      # not lost with it: those values live in the systemd user
+      # manager's environment, via the hand-maintained
+      # ~/.config/environment.d/50-cloudflare.conf, and every user unit
+      # inherits them — the mcpx daemon receives them the same way.)
+    }
+    (lib.mkIf atlasSurfaceIsolationEnabled {
+      # The Atlas identity is process-bound. OpenChamber cannot share the
+      # standing OpenCode process when it needs a separate identity, so this
+      # staged mode lets it manage a separate OpenCode process with its own
+      # daemon endpoint and fail-closed session pin.
+      opencode.attach = false;
+      environment = {
+        OPENCODE_BINARY = "${opencodeWrapped}/bin/opencode";
+        OPENCODE_CONFIG = "%h/.local/state/opencode/opencode-runtime.jsonc";
+        MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.openchamber.endpoint;
+        MCPX_PLUGIN_PINNED_ENDPOINT = "1";
+      };
+    })
+  ];
 
   services.opencode = {
     # enable comes from the cascade (mkDefault at each layer).
@@ -1164,6 +1233,9 @@ in
       # intel source to the nix build until the fork iterates
       # candidates; remove then.
       AGY_BIN = "/run/current-system/sw/bin/agy";
+    } // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+      MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.opencode.endpoint;
+      MCPX_PLUGIN_PINNED_ENDPOINT = "1";
     };
   };
 
@@ -1311,6 +1383,24 @@ in
       ExecReload = "${mcpx}/bin/mcpx reload";
       RestartSec = 3;
     };
+  };
+
+  # Surface-specific Atlas daemons are staged behind the same flag as their
+  # callers. Each config inherits the general server catalog but replaces the
+  # Atlas bearer expansion and listener port; each process receives only its
+  # matching token from the Fleet secret broker.
+  systemd.user.services.mcpx-atlas-opencode = lib.mkIf atlasSurfaceIsolationEnabled
+    (mcpxAtlasSurfaceService "opencode");
+  systemd.user.services.mcpx-atlas-openchamber = lib.mkIf atlasSurfaceIsolationEnabled
+    (mcpxAtlasSurfaceService "openchamber");
+
+  systemd.user.services.opencode.Unit = lib.mkIf atlasSurfaceIsolationEnabled {
+    After = [ "mcpx-atlas-opencode.service" ];
+    Wants = [ "mcpx-atlas-opencode.service" ];
+  };
+  systemd.user.services.openchamber.Unit = lib.mkIf atlasSurfaceIsolationEnabled {
+    After = [ "mcpx-atlas-openchamber.service" ];
+    Requires = [ "mcpx-atlas-openchamber.service" ];
   };
 
   # Keep mcpx's loopback TCP listener in systemd across service restarts.
