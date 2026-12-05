@@ -2335,6 +2335,71 @@ mod tests {
         (dir, backend, intents, persisted, key, minter, record)
     }
 
+    #[derive(Clone, Debug)]
+    struct SnapshotlessStore(InMemoryStore);
+
+    impl Store for SnapshotlessStore {
+        fn insert_allocation(
+            &mut self,
+            allocation: id_currency_registry::Allocation,
+        ) -> Result<(), StoreError> {
+            self.0.insert_allocation(allocation)
+        }
+
+        fn allocation(&self, ledger_id: u32) -> Option<&id_currency_registry::Allocation> {
+            self.0.allocation(ledger_id)
+        }
+
+        fn highest_in_range(&self, kind: id_currency_registry::LedgerKind) -> Option<u32> {
+            self.0.highest_in_range(kind)
+        }
+
+        fn insert_currency(
+            &mut self,
+            record: id_currency_registry::CurrencyRecord,
+        ) -> Result<(), StoreError> {
+            self.0.insert_currency(record)
+        }
+
+        fn set_currency_status(
+            &mut self,
+            ledger_id: u32,
+            status: id_currency_registry::CurrencyStatus,
+        ) -> Result<(), StoreError> {
+            self.0.set_currency_status(ledger_id, status)
+        }
+
+        fn currency_by_id(&self, currency_id: &str) -> Option<&id_currency_registry::CurrencyRecord> {
+            self.0.currency_by_id(currency_id)
+        }
+
+        fn currency_by_ledger(&self, ledger_id: u32) -> Option<&id_currency_registry::CurrencyRecord> {
+            self.0.currency_by_ledger(ledger_id)
+        }
+
+        fn symbol_taken(&self, issuer_id: &str, symbol: &str) -> bool {
+            self.0.symbol_taken(issuer_id, symbol)
+        }
+
+        fn insert_grant(
+            &mut self,
+            grant: id_currency_registry::IssuerGrant,
+        ) -> Result<(), StoreError> {
+            self.0.insert_grant(grant)
+        }
+
+        fn grants_for_ledger(&self, ledger_id: u32) -> Vec<id_currency_registry::IssuerGrant> {
+            self.0.grants_for_ledger(ledger_id)
+        }
+
+        fn insert_account(
+            &mut self,
+            account: id_currency_registry::AccountRecord,
+        ) -> Result<(), StoreError> {
+            self.0.insert_account(account)
+        }
+    }
+
     fn send<B: LedgerBackend, I: IntentStore>(
         fx: &mut Fixture<B, I>,
         device_key: &ed25519_dalek::SigningKey,
@@ -3921,6 +3986,61 @@ mod tests {
             Some(before),
             "a refusal never changes the durable registry snapshot",
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: a store without a complete snapshot cannot prove that
+    /// unreferenced rows are absent, so startup refuses before changing it.
+    #[test]
+    fn open_with_snapshotless_store_refuses_unreferenced_currency() {
+        let (dir, backend, intents, persisted, _key, _minter, _expected_record) =
+            posted_registry_fixture("registry-snapshotless-extra-row");
+        let ledger_id = persisted
+            .highest_in_range(id_currency_registry::LedgerKind::Currency)
+            .expect("registered fixture has a currency ledger")
+            + 1;
+        let mut store = SnapshotlessStore(persisted);
+        store
+            .insert_allocation(id_currency_registry::Allocation {
+                ledger_id,
+                kind: id_currency_registry::LedgerKind::Currency,
+                owner_ref: "unlogged-currency".to_owned(),
+            })
+            .expect("extra allocation is valid in isolation");
+        store
+            .insert_currency(id_currency_registry::CurrencyRecord {
+                ledger_id,
+                currency_id: "unlogged-currency".to_owned(),
+                name: "Unlogged currency".to_owned(),
+                symbol: "UNLOGGED".to_owned(),
+                scale: 2,
+                issuer_id: "unlogged-issuer".to_owned(),
+                supply_policy: SupplyPolicy {
+                    mintable: true,
+                    cap: Some(100),
+                    policy_uri: None,
+                },
+                status: CurrencyStatus::Active,
+                graph_object_id: None,
+            })
+            .expect("extra currency is valid in isolation");
+        let before = store
+            .0
+            .currency_registry_snapshot()
+            .expect("inner in-memory store can provide the full oracle snapshot");
+
+        let opened = GatewayService::open_with_registry_store(
+            backend,
+            ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+            intents,
+            store.clone(),
+        );
+
+        assert!(
+            matches!(opened, Err(ServiceError::RegistryMismatch(_))),
+            "a snapshotless store with an unlogged currency must fail closed"
+        );
+        assert_eq!(store.0.currency_registry_snapshot(), Some(before));
         let _ = fs::remove_dir_all(&dir);
     }
 }
