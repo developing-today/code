@@ -130,6 +130,16 @@ Writer flips prepared outside this repo, defaults unchanged:
 
 ## Cutover procedure
 
+> **Superseded source prerequisites — 2026-12-05 (#6581):** C1–C7 below
+> preserve the original procedure, not a current instruction to access PG.
+> `muse-dev2` has been deleted. There is no green-PG-window, PG rollback,
+> cron-disable or source-drop gate left to wait for. Use the
+> [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md)
+> for the replacement evidence slices: historical coverage from verified
+> backups/recovery, current successor consumers, revalidation/prune and
+> backup verification. Deletion does not establish those facts; do not mark
+> the steps complete or replay historical task/control state from this note.
+
 Preconditions: queue core cut over per queue-turso-cutover.md
 (broker on the Turso backend in production), PG still the
 historical source. Order matters; each step is independently

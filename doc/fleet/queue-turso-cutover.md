@@ -285,6 +285,17 @@ GitHub fallback — which stays armed permanently either way.
 
 ## What still touches Postgres after the queue cutover
 
+> **Historical checklist, superseded 2026-12-05 (#6581):** the statements
+> below describe the queue cutover's original remainder, not current live
+> dependencies or executable cleanup instructions. `muse-dev2` was deleted;
+> the “never deleted”/partially-live assumptions, PG-only recovery reads,
+> receiver/loader repoints and future PG drops below are obsolete. See the
+> [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md)
+> for source-traceable dispositions and the next bounded evidence checks.
+> It preserves unverified consumer/retention gaps: source deletion is not
+> successor parity, and the source is not a rollback target. Do not recreate
+> the project, unpause a retired exporter or replay queue/control history.
+
 The decommission checklist. Per Drew's data plan (2026-11-06),
 muse-dev2 is **decommissioned — left in place, unused — never
 deleted**; every item below is a move-or-retire decision that
