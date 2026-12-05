@@ -31,11 +31,11 @@ Do not raise the 64 MiB hard cap or change `JournalAckMode::Sync` as part of v2.
 
 Use three different signals for three different controls:
 
-| Budget | Signal | Control |
-| --- | --- | --- |
-| Replay and journal bytes, per world | Events since checkpoint, current journal bytes, checkpoint outcome/duration | Checkpoint earlier; if it cannot safely compact, preserve the journal and approach the hard cap visibly |
-| Sustained per-world work | Existing `HotnessReport`: queue trend, command rate, command p95, append p95 | Enter or leave a documented pressure level only after sustained samples; never react to a lifetime maximum or one spike |
-| Shared host capacity | Aggregate durable append rate/latency, active worlds, session/frame load, and queued work | Backpressure new work before the host-wide target is exceeded; do not sum per-world ceilings as if they were independent hardware capacity |
+| Budget                              | Signal                                                                                    | Control                                                                                                                                    |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Replay and journal bytes, per world | Events since checkpoint, current journal bytes, checkpoint outcome/duration               | Checkpoint earlier; if it cannot safely compact, preserve the journal and approach the hard cap visibly                                    |
+| Sustained per-world work            | Existing `HotnessReport`: queue trend, command rate, command p95, append p95              | Enter or leave a documented pressure level only after sustained samples; never react to a lifetime maximum or one spike                    |
+| Shared host capacity                | Aggregate durable append rate/latency, active worlds, session/frame load, and queued work | Backpressure new work before the host-wide target is exceeded; do not sum per-world ceilings as if they were independent hardware capacity |
 
 Add the missing host aggregate and per-session outbound backlog observations before selecting host-wide thresholds. Surface the active pressure level and the signal that caused it through the existing stats/metrics path. Preserve the existing approximate p95 and sampling limitations in reports; do not present them as exact SLO measurements.
 
