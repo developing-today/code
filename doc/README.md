@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T00-33-13Z_verification_fleet-orchestration-frontier-12950-after-1334-standdowns/` — #19950 slice of #12950: The native roster is unchanged in shape since slice #19718's record (2026-12-04T17:10:36Z): 13 native sub-issues, 4 closed / 9 open (roster re-read live this lane).
+
 - `2026-12-04T23-57-01Z_verification_mcpx-maintenance-frontier-after-19720/` — #19934 slice of #12459: frontier re-verification after slice #19720 — the strict wake has not fired (#10471 still open, no new sub-issue), but #10471's implementation PR #15609 has merged (`1685021135`); only the current-main timing verdict is outstanding, parked on queued Fleet dispatch `fp_4e1e97d6e061fe09450c1690c02b9dcc` (queue task 23683). Author: Archer lane 1722-N.
 
 - `2026-12-04T23-53-11Z_verification_mcpx-epic-frontier-after-1037i/` — #19931 slice of #8993: frontier re-verification after lane 1037-I's member verification — the epic has no lane-drawable member work: native sub-issues are #8822 (closed) and #12459 (open, its own programme), and prose member #8809 remains a CORE §5(a) hands stop (Drew's own GitHub/Atlassian/Datadog logins, untouched since 2026-11-29). Author: Archer lane 1722-N.
