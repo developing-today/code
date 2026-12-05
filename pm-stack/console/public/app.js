@@ -10,8 +10,11 @@ import { PAGES } from "./pages/index.js";
 import { readWithTailnetFallback } from "./tailnet-fallback.js";
 
 const API = "/console/api/";
-const TAILNET_ORIGIN =
-  typeof document === "undefined" ? "" : document.querySelector('meta[name="pm-tailnet-origin"]')?.getAttribute("content") || "";
+const tailnetMeta =
+  typeof document !== "undefined" && typeof document.querySelector === "function"
+    ? document.querySelector('meta[name="pm-tailnet-origin"]')
+    : null;
+const TAILNET_ORIGIN = tailnetMeta?.getAttribute("content") || "";
 const PRIMARY_ORIGIN = typeof location === "undefined" ? "https://pm.security.cab" : location.origin;
 const read = (url, init = {}) =>
   readWithTailnetFallback(url, init, { primaryOrigin: PRIMARY_ORIGIN, tailnetOrigin: TAILNET_ORIGIN });
