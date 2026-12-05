@@ -310,6 +310,13 @@ pub enum GraphError {
         /// The target node's kind.
         to: NodeKind,
     },
+    /// Anchor or disputed metadata is inconsistent with the edge kind.
+    InvalidEdgeMetadata {
+        /// The edge kind.
+        kind: EdgeKind,
+        /// Why the metadata was refused.
+        reason: &'static str,
+    },
 }
 
 /// A snapshot of the typed graph (record Decision 4: one operation call
@@ -368,6 +375,41 @@ impl NavGraph {
                 kind: edge.kind,
                 from,
                 to,
+            });
+        }
+        let needs_part_anchor = edge.kind == EdgeKind::AnchoredTo && from == NodeKind::ChatThread;
+        match (needs_part_anchor, edge.part_anchor.as_ref()) {
+            (true, None) => {
+                return Err(GraphError::InvalidEdgeMetadata {
+                    kind: edge.kind,
+                    reason: "chat-thread anchored-to edges require a pinned part anchor",
+                });
+            }
+            (false, Some(_)) => {
+                return Err(GraphError::InvalidEdgeMetadata {
+                    kind: edge.kind,
+                    reason: "part-anchor metadata is valid only on chat-thread anchored-to edges",
+                });
+            }
+            _ => {}
+        }
+        if edge.disputed
+            && !matches!(
+                edge.kind,
+                EdgeKind::Discusses | EdgeKind::AnchoredTo | EdgeKind::DerivedFrom
+            )
+        {
+            return Err(GraphError::InvalidEdgeMetadata {
+                kind: edge.kind,
+                reason: "disputed edge metadata is valid only on ordinary chat anchor relations",
+            });
+        }
+        if let Some(part) = &edge.part_anchor
+            && !valid_part_anchor_ref(part)
+        {
+            return Err(GraphError::InvalidEdgeMetadata {
+                kind: edge.kind,
+                reason: "part-anchor revision and pa1 selector must agree in canonical form",
             });
         }
         let id = edge.id();
@@ -459,6 +501,21 @@ impl NavGraph {
         }
         found
     }
+}
+
+fn valid_part_anchor_ref(part: &PartAnchorRef) -> bool {
+    let mut fields = part.selector.split('~');
+    let (Some("pa1"), Some(form), Some(revision)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    part.revision.len() == 64
+        && part
+            .revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && matches!(form, "r" | "b" | "g")
+        && revision == part.revision
 }
 
 /// Which way an operation follows edges from its target.
@@ -1371,6 +1428,51 @@ mod tests {
                 .count();
             assert!(allowed > 0, "{} relates nothing", kind.name());
         }
+    }
+
+    #[test]
+    fn chat_part_anchor_metadata_is_required_and_revision_bound() {
+        // Oracle: amendment A2 requires every chat `anchored-to` edge to
+        // carry its pinned revision and exact pa1 selector as one unit.
+        let mut graph = NavGraph::new();
+        node(&mut graph, "thread", NodeKind::ChatThread, 1);
+        node(&mut graph, "object", NodeKind::Note, 2);
+        let missing = graph.insert_edge(Edge {
+            kind: EdgeKind::AnchoredTo,
+            from: id("thread"),
+            to: id("object"),
+            created_at: 3,
+            part_anchor: None,
+            disputed: false,
+        });
+        assert!(matches!(
+            missing,
+            Err(GraphError::InvalidEdgeMetadata {
+                kind: EdgeKind::AnchoredTo,
+                ..
+            })
+        ));
+
+        let mismatched = graph.insert_edge(Edge {
+            kind: EdgeKind::AnchoredTo,
+            from: id("thread"),
+            to: id("object"),
+            created_at: 3,
+            part_anchor: Some(PartAnchorRef {
+                revision: String::from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                selector: String::from(
+                    "pa1~r~bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb~body~0~1",
+                ),
+            }),
+            disputed: false,
+        });
+        assert!(matches!(
+            mismatched,
+            Err(GraphError::InvalidEdgeMetadata {
+                kind: EdgeKind::AnchoredTo,
+                ..
+            })
+        ));
     }
 
     #[test]

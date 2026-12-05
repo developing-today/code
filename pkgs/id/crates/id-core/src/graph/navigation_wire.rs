@@ -744,7 +744,9 @@ mod tests {
                 "edges": [
                     {"kind":"discusses","from":"thread","to":"object","created_at":3},
                     {"kind":"anchored-to","from":"thread","to":"object","created_at":4,
-                     "part_anchor":{"revision":"aabb","selector":"pa1:range:1-4"},"disputed":true}
+                     "part_anchor":{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                       "selector":"pa1~r~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~body~1~4"},
+                     "disputed":true}
                 ],
                 "disputed_threads":[{"thread":"thread","object":"object"}]
             }"#,
@@ -771,8 +773,8 @@ mod tests {
             item,
             WireItem::Step(WireStep { edge, part_anchor: Some(anchor), disputed: true, .. })
                 if edge == "anchored-to"
-                    && anchor.revision == "aabb"
-                    && anchor.selector == "pa1:range:1-4"
+                    && anchor.revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    && anchor.selector == "pa1~r~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~body~1~4"
         )));
         let answer = execute(
             &built,
