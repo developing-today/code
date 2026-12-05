@@ -459,7 +459,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         ClientFrame::Compile {
             admin_token,
             files,
@@ -495,7 +495,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         ClientFrame::Compile { .. } => {
             audit_admin_frame(world_name, "Compile", "refused", serde_json::json!({}));
             let _ = send_error(

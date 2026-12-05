@@ -28,7 +28,27 @@
 
 import { DEFAULT_WAITING_LIMITS, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
 import { bytesToHex } from "./ed25519.ts";
-import { parseEvent, type SignedEvent } from "./event.ts";
+import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function encodeWireBatch(events: Uint8Array[]): Uint8Array {
+  const size = 4 + events.reduce((sum, event) => sum + 4 + event.length, 0);
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, events.length);
+  let at = 4;
+  for (const event of events) {
+    view.setUint32(at, event.length);
+    at += 4;
+    out.set(event, at);
+    at += event.length;
+  }
+  return out;
+}
 
 // The small async statement surface this adapter uses. It mirrors
 // the D1 binding API (`prepare`/`bind`/`run`/`all`/`first`), so a
@@ -578,6 +598,33 @@ export class D1BridgeStore {
       outcomes.push(await this.ingestOne(entry, nowMs));
     }
     return outcomes;
+  }
+
+  /** Production Bridge ingress: require authenticated receipt evidence
+   * for this binding, topic, and exact wire batch before any mutation. */
+  async ingestVerifiedBatch(
+    receipt: VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
+    nowMs: number,
+  ): Promise<IngestOutcome[]> {
+    assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch)) {
+      throw new Error("Bridge events do not match the receipted batch");
+    }
+    const entries: SignedEvent[] = [];
+    for (const bytes of rawEvents) {
+      try {
+        entries.push(await decodeEvent(bytes));
+      } catch (error) {
+        throw new Error(
+          `the entire Bridge batch is refused before mutation: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return this.ingestBatch(entries, nowMs);
   }
 
   /** The canonical shape, comparable with `BridgeStore.canonical()`. */

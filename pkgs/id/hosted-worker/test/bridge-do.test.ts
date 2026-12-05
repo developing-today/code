@@ -8,6 +8,11 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
+import {
+  BridgeRevocationRegistry,
+  type BridgeOutboxHook,
+  type BridgePrepareHook,
+} from "../src/bridge-admission.ts";
 import { BridgeStore, BRIDGE_SCHEMA } from "../src/bridge-store.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -67,7 +72,7 @@ function fakeBucket() {
   };
 }
 
-function makeDO(env: Record<string, unknown> = {}) {
+function makeDO(env: Record<string, unknown> = {}, installEmptyB02Snapshot = true) {
   const bucket = fakeBucket();
   const sql = fakeSql();
   const state = {
@@ -75,7 +80,9 @@ function makeDO(env: Record<string, unknown> = {}) {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return { doA: new UserDO(state as never, { BLOBS_US: bucket, ...env } as never), bucket, sql };
+  const doA = new UserDO(state as never, { BLOBS_US: bucket, ...env } as never);
+  if (installEmptyB02Snapshot) new BridgeRevocationRegistry(new BridgeStore(sql as never)).synchronize([]);
+  return { doA, bucket, sql };
 }
 
 function routed(path: string, irohHex: string | null, init: RequestInit = {}): Request {
@@ -168,6 +175,23 @@ test("HTTPS push/pull round trip with per-call proofs", async () => {
   );
 });
 
+test("HTTP Bridge admission fails closed until a complete B02 snapshot is installed", async () => {
+  const peer = await importIdKey(new Uint8Array(32).fill(73));
+  const author = await importIdKey(new Uint8Array(32).fill(74));
+  const { doA, sql } = makeDO({}, false);
+  const event = (await chainOf(author, 1))[0];
+  const batch = encodeBatch([event.bytes]);
+  const nonce = await challenge(doA, peer.publicHex);
+  const headers = await proofHeaders(peer, nonce, "push", batch);
+
+  const response = await doA.fetch(
+    routed("/v1/bridge/push", peer.publicHex, { method: "POST", headers, body: batch as BodyInit }),
+  );
+
+  assert.equal(response.status, 503, "missing authoritative policy state is unavailable, not an empty allow-list");
+  assert.equal(new BridgeStore(sql as never).heldEvent(event.id), null);
+});
+
 test("bridge HTTPS legs fail closed: no key, no proof, wrong key, replayed nonce", async () => {
   const key = await importIdKey(new Uint8Array(32).fill(61));
   const wrong = await importIdKey(new Uint8Array(32).fill(63));
@@ -210,6 +234,141 @@ test("bridge HTTPS legs fail closed: no key, no proof, wrong key, replayed nonce
     ).status,
     403,
   );
+});
+
+test("HTTP push refuses an invalid member before mutating any event in its batch", async () => {
+  // Oracle: a rejected signed-event batch leaves the retained event
+  // snapshot unchanged, including valid members that precede the refusal.
+  const peer = await importIdKey(new Uint8Array(32).fill(61));
+  const alice = await importIdKey(new Uint8Array(32).fill(64));
+  const bob = await importIdKey(new Uint8Array(32).fill(65));
+  const { doA, sql } = makeDO();
+  const acceptedCandidate = (await chainOf(alice, 1))[0];
+  const invalidCandidate = (await chainOf(bob, 1))[0];
+  const altered = new Uint8Array(invalidCandidate.bytes);
+  altered[altered.length - 1] ^= 1;
+  const batch = encodeBatch([acceptedCandidate.bytes, altered]);
+  const nonce = await challenge(doA, peer.publicHex);
+  const headers = await proofHeaders(peer, nonce, "push", batch);
+
+  const response = await doA.fetch(
+    routed("/v1/bridge/push", peer.publicHex, { method: "POST", headers, body: batch as BodyInit }),
+  );
+
+  assert.notEqual(response.status, 200, "an invalid event refuses the whole HTTP push");
+  assert.deepEqual(new BridgeStore(sql as never).canonical(), {
+    chains: {},
+    applied: {},
+    waiting: [],
+    proofs: [],
+  });
+});
+
+test("HTTP Bridge admission refuses a revoked peer or event author before mutation", async () => {
+  const peer = await importIdKey(new Uint8Array(32).fill(66));
+  const author = await importIdKey(new Uint8Array(32).fill(67));
+  const event = (await chainOf(author, 1))[0];
+
+  for (const revoked of [
+    { kind: "peer" as const, value: peer.publicHex, recordId: "blocked-peer" },
+    { kind: "key" as const, value: author.publicHex, recordId: "blocked-author" },
+  ]) {
+    const { doA, sql } = makeDO();
+    const now = Date.now();
+    new BridgeRevocationRegistry(new BridgeStore(sql as never)).record({
+      recordId: revoked.recordId,
+      subject: { kind: revoked.kind, value: revoked.value },
+      effectiveFromMs: now - 1,
+      effectiveUntilMs: null,
+      reason: revoked.kind === "peer" ? "peer_compromise" : "key_compromise",
+      recordedAtMs: now,
+    });
+    const batch = encodeBatch([event.bytes]);
+    const nonce = await challenge(doA, peer.publicHex);
+    const headers = await proofHeaders(peer, nonce, "push", batch);
+    const response = await doA.fetch(
+      routed("/v1/bridge/push", peer.publicHex, { method: "POST", headers, body: batch as BodyInit }),
+    );
+
+    assert.equal(response.status, 403, `${revoked.kind} revocation refuses the batch`);
+    assert.equal(new BridgeStore(sql as never).heldEvent(event.id), null);
+  }
+});
+
+test("HTTP admission reauthorizes B02 policy after deterministic prepare hooks", async () => {
+  const peer = await importIdKey(new Uint8Array(32).fill(68));
+  const author = await importIdKey(new Uint8Array(32).fill(69));
+  let revocations: BridgeRevocationRegistry | null = null;
+  const hooks: BridgePrepareHook[] = [
+    {
+      id: "revoke-during-prepare",
+      priority: 10,
+      prepare: () => {
+        const now = Date.now();
+        revocations!.record({
+          recordId: "author-revoked-during-prepare",
+          subject: { kind: "key", value: author.publicHex },
+          effectiveFromMs: now - 1,
+          effectiveUntilMs: null,
+          reason: "key_compromise",
+          recordedAtMs: now,
+        });
+      },
+    },
+  ];
+  const { doA, sql } = makeDO({ BRIDGE_PREPARE_HOOKS: hooks });
+  revocations = new BridgeRevocationRegistry(new BridgeStore(sql as never));
+  const event = (await chainOf(author, 1))[0];
+  const batch = encodeBatch([event.bytes]);
+  const nonce = await challenge(doA, peer.publicHex);
+  const headers = await proofHeaders(peer, nonce, "push", batch);
+
+  const response = await doA.fetch(
+    routed("/v1/bridge/push", peer.publicHex, { method: "POST", headers, body: batch as BodyInit }),
+  );
+
+  assert.equal(response.status, 403, "the current policy is rechecked after prepare");
+  assert.equal(new BridgeStore(sql as never).heldEvent(event.id), null);
+});
+
+test("hosted admission orders prepare, commit and outbox and deduplicates exact replay", async () => {
+  const peer = await importIdKey(new Uint8Array(32).fill(70));
+  const alice = await importIdKey(new Uint8Array(32).fill(71));
+  const bob = await importIdKey(new Uint8Array(32).fill(72));
+  const trace: string[] = [];
+  const prepareHooks: BridgePrepareHook[] = [
+    { id: "z-last", priority: 20, prepare: () => void trace.push("prepare-z") },
+    { id: "a-first", priority: 10, prepare: () => void trace.push("prepare-a") },
+  ];
+  const outboxHooks: BridgeOutboxHook[] = [
+    { id: "audit", priority: 1, deliver: (eventId) => void trace.push(`outbox:${eventId}`) },
+  ];
+  const { doA, sql } = makeDO({ BRIDGE_PREPARE_HOOKS: prepareHooks, BRIDGE_OUTBOX_HOOKS: outboxHooks });
+  const aliceEvent = (await chainOf(alice, 1))[0];
+  const bobEvent = (await chainOf(bob, 1))[0];
+  const batch = encodeBatch([aliceEvent.bytes, bobEvent.bytes]);
+  const firstNonce = await challenge(doA, peer.publicHex);
+  const firstHeaders = await proofHeaders(peer, firstNonce, "push", batch);
+  const first = await doA.fetch(
+    routed("/v1/bridge/push", peer.publicHex, { method: "POST", headers: firstHeaders, body: batch as BodyInit }),
+  );
+  assert.equal(first.status, 200);
+  const firstOutcomes = (await first.json()) as { outcomes: { kind: string }[] };
+  assert.deepEqual(firstOutcomes.outcomes.map((outcome) => outcome.kind), ["accepted", "accepted"]);
+  assert.deepEqual(trace.slice(0, 2), ["prepare-a", "prepare-z"]);
+  assert.match(trace[2] ?? "", /^outbox:/);
+
+  const beforeReplay = new BridgeStore(sql as never).canonical();
+  const secondNonce = await challenge(doA, peer.publicHex);
+  const secondHeaders = await proofHeaders(peer, secondNonce, "push", batch);
+  const second = await doA.fetch(
+    routed("/v1/bridge/push", peer.publicHex, { method: "POST", headers: secondHeaders, body: batch as BodyInit }),
+  );
+  assert.equal(second.status, 200);
+  const replayOutcomes = (await second.json()) as { outcomes: { kind: string }[] };
+  assert.deepEqual(replayOutcomes.outcomes.map((outcome) => outcome.kind), ["duplicate", "duplicate"]);
+  assert.deepEqual(new BridgeStore(sql as never).canonical(), beforeReplay);
+  assert.equal(trace.length, 3, "exact replay skips prepare and delivered outbox hooks");
 });
 
 test("the storage ceiling refuses a push before anything is written", async () => {
@@ -350,6 +509,7 @@ function makeHibernatingDO(opts: { evict?: boolean } = {}) {
     },
   };
   let current = new UserDO(state as never, { BLOBS_US: bucket } as never);
+  new BridgeRevocationRegistry(new BridgeStore(sql as never)).synchronize([]);
   return { doA: () => current, sql, hibernated, evictions: () => evictions };
 }
 
