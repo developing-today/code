@@ -99,7 +99,10 @@ impl SelectedFile {
         let selected = Self {
             path,
             display_name: display_name.clone(),
-            current_tags,
+            current_tags: current_tags
+                .into_iter()
+                .filter(|(key, _)| is_prompt_tag(key))
+                .collect(),
             expected_modified: metadata.modified().ok(),
         };
         let disclosure = Disclosure {
@@ -155,33 +158,36 @@ impl LocalOllama {
             .context("start local Ollama; install Ollama and a model first")?;
         // Establish the guard before the first await so every early return or
         // cancellation terminates and reaps the managed child.
-        let local = Self { child, address };
-        let deadline = tokio::time::Instant::now() + STARTUP_TIMEOUT;
+        Self { child, address }.wait_ready(STARTUP_TIMEOUT).await
+    }
+
+    async fn wait_ready(mut self, startup_timeout: Duration) -> Result<Self> {
+        let deadline = tokio::time::Instant::now() + startup_timeout;
         loop {
-            local.ensure_running()?;
+            self.ensure_running()?;
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 bail!("local Ollama did not become ready on loopback");
             }
             if let Ok(body) = timeout(
                 remaining.min(STARTUP_PROBE_TIMEOUT),
-                http_get(address, "/api/tags"),
+                http_get(self.address, "/api/tags"),
             )
             .await
             .unwrap_or_else(|_| Err(anyhow::anyhow!("startup probe timed out")))
             {
-                local.ensure_running()?;
+                self.ensure_running()?;
                 let value: Value = serde_json::from_slice(&body)
                     .context("local Ollama readiness returned invalid model data")?;
                 if value.get("models").and_then(Value::as_array).is_some() {
-                    return Ok(local);
+                    return Ok(self);
                 }
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
-    fn ensure_running(&self) -> Result<()> {
+    fn ensure_running(&mut self) -> Result<()> {
         if self.child.try_wait()?.is_some() {
             bail!("managed local Ollama process is no longer running");
         }
@@ -189,7 +195,7 @@ impl LocalOllama {
     }
 
     /// Return locally installed model names. No model is downloaded.
-    pub async fn installed_models(&self) -> Result<Vec<String>> {
+    pub async fn installed_models(&mut self) -> Result<Vec<String>> {
         self.ensure_running()?;
         let body = http_get(self.address, "/api/tags").await?;
         self.ensure_running()?;
@@ -215,7 +221,7 @@ impl LocalOllama {
     /// Ask for validated suggestions after a caller has shown `disclosure` and
     /// obtained fresh consent. False consent performs no file read or request.
     pub async fn suggest(
-        &self,
+        &mut self,
         selected: &SelectedFile,
         disclosure: &Disclosure,
         consent: bool,
@@ -313,7 +319,7 @@ pub async fn run_interactive(path: &Path) -> Result<()> {
         bail!("tag suggestions require an interactive terminal for fresh consent");
     }
 
-    let local = LocalOllama::start().await?;
+    let mut local = LocalOllama::start().await?;
     let models = local.installed_models().await?;
     if models.is_empty() {
         bail!("no preinstalled local Ollama model is available");
@@ -353,7 +359,7 @@ pub async fn run_interactive(path: &Path) -> Result<()> {
         return Ok(());
     }
 
-    let node = id::local::LocalNode::open(false)
+    let node = id::local::LocalNode::open_without_legacy_migration(false)
         .await
         .context("open the local ID tag store")?;
     let result = async {
@@ -388,7 +394,10 @@ pub async fn run_interactive(path: &Path) -> Result<()> {
                     .unwrap_or_default();
                 Ok((key, value))
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|(key, _)| is_prompt_tag(key))
+            .collect();
 
         let suggestions = local.suggest(&selected, &disclosure, true).await?;
         if suggestions.is_empty() {
@@ -519,6 +528,15 @@ pub fn validate_suggestions(items: &[Suggestion]) -> Result<()> {
     Ok(())
 }
 
+// FileOps identity/provenance and archive references are not user tags for
+// inference: they can contain absolute paths, blob hashes, or peer identities.
+fn is_prompt_tag(key: &str) -> bool {
+    !matches!(
+        key,
+        "name" | "file" | "path" | "origin" | "created" | "hash" | "blob" | "peer" | "node"
+    ) && !key.starts_with("archive.")
+}
+
 fn validate_current_tags(tags: &[(String, String)]) -> Result<()> {
     let byte_count = tags.iter().fold(0usize, |total, (key, value)| {
         total.saturating_add(key.len()).saturating_add(value.len())
@@ -636,6 +654,59 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
+    // No model or Ollama invocation: LocalOllama owns and reaps this inert child.
+    fn living_fake_child() -> std::io::Result<Child> {
+        Command::new("sleep")
+            .arg("60")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+
+    fn accept_bounded(listener: &TcpListener) -> std::io::Result<std::net::TcpStream> {
+        listener.set_nonblocking(true)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+                    return Ok(stream);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(std::io::ErrorKind::TimedOut.into());
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    // Oracle: startup failure owns no surviving child, even when an unrelated
+    // loopback socket accepts a probe but never returns readiness data.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn startup_timeout_reaps_managed_child_without_sending_file_data() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let child = living_fake_child()?;
+        let pid = child.id();
+        let local = LocalOllama { child, address };
+        let started = std::time::Instant::now();
+        assert!(local.wait_ready(Duration::from_millis(40)).await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+        let mut stream = accept_bounded(&listener)?;
+        let mut request = String::new();
+        stream.read_to_string(&mut request)?;
+        assert!(request.starts_with("GET /api/tags "));
+        assert!(!request.contains("POST"));
+        Ok(())
+    }
+
     #[test]
     fn server_configuration_disables_cloud_and_binds_loopback() {
         let command = ollama_command(12345);
@@ -699,7 +770,7 @@ mod tests {
             byte_count: 0,
             recipient: "loopback",
         };
-        let local = LocalOllama {
+        let mut local = LocalOllama {
             child: Command::new("true").spawn()?,
             address: "127.0.0.1:1".parse()?,
         };
@@ -722,7 +793,7 @@ mod tests {
         let (selected, disclosure) = SelectedFile::prepare(&path, vec![], "installed")?;
         let mut child = Command::new("true").spawn()?;
         child.wait()?;
-        let local = LocalOllama { child, address };
+        let mut local = LocalOllama { child, address };
 
         assert!(local.suggest(&selected, &disclosure, true).await.is_err());
         assert!(
@@ -769,8 +840,7 @@ mod tests {
         let address = listener.local_addr()?;
         let worker = std::thread::spawn(move || -> std::io::Result<String> {
             fn receive(listener: &TcpListener) -> std::io::Result<(std::net::TcpStream, String)> {
-                let (mut stream, _) = listener.accept()?;
-                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut stream = accept_bounded(listener)?;
                 let mut bytes = Vec::new();
                 let mut chunk = [0_u8; 1024];
                 loop {
@@ -821,10 +891,19 @@ mod tests {
         std::fs::create_dir_all(&directory)?;
         let path = directory.join("notes.txt");
         std::fs::write(&path, "private text")?;
-        let (selected, disclosure) =
-            SelectedFile::prepare(&path, vec![("kind".into(), "note".into())], "installed")?;
-        let local = LocalOllama {
-            child: Command::new("true").spawn()?,
+        let (selected, disclosure) = SelectedFile::prepare(
+            &path,
+            vec![
+                ("kind".into(), "note".into()),
+                ("origin".into(), "private-peer-id".into()),
+                ("file".into(), "private-blob-hash".into()),
+                ("path".into(), "/private/absolute/path".into()),
+                ("archive.owner".into(), "private-archive-owner".into()),
+            ],
+            "installed",
+        )?;
+        let mut local = LocalOllama {
+            child: living_fake_child()?,
             address,
         };
         let suggestions = local.suggest(&selected, &disclosure, true).await?;
@@ -842,6 +921,15 @@ mod tests {
         assert!(request.contains("POST /api/chat "));
         assert!(request.contains("notes.txt"));
         assert!(request.contains("private text"));
+        assert!(request.contains("kind"));
+        for excluded in [
+            "private-peer-id",
+            "private-blob-hash",
+            "/private/absolute/path",
+            "private-archive-owner",
+        ] {
+            assert!(!request.contains(excluded));
+        }
         assert!(!request.contains(path.to_str().unwrap_or("never")));
         drop(local);
         std::fs::remove_dir_all(directory)?;
@@ -877,8 +965,7 @@ mod tests {
             };
             let worker = std::thread::spawn(move || -> std::io::Result<()> {
                 for (status, body) in replies {
-                    let (mut stream, _) = listener.accept()?;
-                    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                    let mut stream = accept_bounded(&listener)?;
                     let mut request = Vec::new();
                     let mut chunk = [0; 1024];
                     loop {
@@ -916,8 +1003,8 @@ mod tests {
             let path = directory.join("selected.txt");
             std::fs::write(&path, "private text")?;
             let (selected, disclosure) = SelectedFile::prepare(&path, vec![], "installed")?;
-            let local = LocalOllama {
-                child: Command::new("true").spawn()?,
+            let mut local = LocalOllama {
+                child: living_fake_child()?,
                 address,
             };
             assert!(
@@ -951,7 +1038,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_accepted_suggestions_are_written_and_existing_keys_are_preserved() -> Result<()> {
-        let node = id::local::LocalNode::open(true).await?;
+        let node = id::local::LocalNode::open_without_legacy_migration(true).await?;
         let subject = b"selected.txt";
         let suggestions = vec![
             Suggestion {
@@ -990,9 +1077,49 @@ mod tests {
         Ok(())
     }
 
+    // Oracle: opening the consent-only node leaves migration pending. A legacy
+    // fixture remains invisible until an explicit migration; normal opens keep
+    // their historical completed-migration marker and do not reimport it.
+    #[tokio::test]
+    async fn consent_store_open_skips_legacy_migration_without_changing_default() -> Result<()> {
+        use id::tags::{MetaDoc, MetaTag, save_meta};
+        for skip_migration in [true, false] {
+            let node = if skip_migration {
+                id::local::LocalNode::open_without_legacy_migration(true).await?
+            } else {
+                id::local::LocalNode::open(true).await?
+            };
+            save_meta(
+                &node.blobs(),
+                &MetaDoc {
+                    version: 1,
+                    tags: vec![MetaTag {
+                        subject: "unrelated.txt".into(),
+                        key: "topic".into(),
+                        value: Some("legacy".into()),
+                        link: None,
+                        created_at: 0,
+                        modified_at: 0,
+                    }],
+                },
+            )
+            .await?;
+            assert!(
+                node.tags()
+                    .get_tags(&node.tags().global, b"unrelated.txt")
+                    .await?
+                    .is_empty()
+            );
+            let imported = node.tags().migrate_legacy_meta(&node.blobs()).await?;
+            assert_eq!(imported, usize::from(skip_migration));
+            node.shutdown().await?;
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn declined_suggestions_leave_the_tag_store_empty() -> Result<()> {
-        let node = id::local::LocalNode::open(true).await?;
+        let node = id::local::LocalNode::open_without_legacy_migration(true).await?;
         let written = apply_accepted_suggestions(
             &node,
             b"selected.txt",
