@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T00-46-44Z_verification_hosted-editions-frontier-9078-after-12831-audit/` — #19959 slice of #9078: Native roster re-read live: 12 sub-issues; open are exactly #9079 (PM service Workers edition, upd 2026-12-03T06:42:19Z, status/in-review) and #9086 (SSO relying-party, upd 2026-12-04T17:13:20Z). All other components and all prior slices (#19340, #19431, #1982
+
 - `2026-12-05T00-41-55Z_verification_sso-frontier-9086-after-h-roster-linkage-2/` — #19956 slice of #9086: Native roster re-read live: exactly the seven H children plus the closed slice #19717 — H1 #14259 CLOSED, H2 #14260 CLOSED, H5 #14263 CLOSED, H7 #14265 CLOSED; open: H3 #14261 (status/blocked, upd 2026-12-03T22:40:59Z), H4 #14262 (status/blocked, upd 2026-12-0
 
 - `2026-12-05T00-38-14Z_verification_pool-routing-frontier-8991-after-1340-recheck/` — #19953 slice of #8991: Native sub-issue roster re-read live: exactly 3 — #19324 (closed), #9563 (open, upd 2026-12-02T20:24:50Z, status/blocked live-dispatch measurement), #19488 (closed). The body's checklist children (#1334/#1335/#1338/#1340/#1342) are members by label/checklist, 
