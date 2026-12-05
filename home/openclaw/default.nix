@@ -170,7 +170,9 @@ in
         "mcpx.service"
         "opencode.service"
       ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
-      Wants = [ "mcpx.service" ];
+      Wants = [
+        "mcpx.service"
+      ];
       # #18289: the embedding server is a hard dependency, not a
       # want: memory-lancedb points at its fixed loopback endpoint,
       # so a gateway running without it has silently lost vector
@@ -208,6 +210,10 @@ in
       StartLimitIntervalSec = "600";
       StartLimitBurst = 30;
     };
+    Service.Environment = lib.mkIf atlasSurfaceIsolationEnabled [
+      "MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.openclaw.endpoint}"
+      "MCPX_PLUGIN_PINNED_ENDPOINT=1"
+    ];
     # Boot enablement (#9818): the nix-openclaw module renders this
     # unit with NO [Install] section, so nothing ever pulled it in:
     # `systemctl is-enabled` read "linked", the unit was absent from
@@ -291,12 +297,6 @@ in
       );
     };
   };
-
-  systemd.user.services.openclaw-gateway.Service.Environment =
-    lib.mkIf atlasSurfaceIsolationEnabled [
-      "MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.openclaw.endpoint}"
-      "MCPX_PLUGIN_PINNED_ENDPOINT=1"
-    ];
 
   programs.openclaw = {
     enable = true;
