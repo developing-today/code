@@ -24,6 +24,18 @@ class PilotReplayContractTest(unittest.TestCase):
         self.assertIn("tool-policy-denied", WORKLOAD["request_classes"])
         self.assertIn("resource-read", WORKLOAD["request_classes"])
         self.assertIn("prompt-get", WORKLOAD["request_classes"])
+        self.assertEqual(WORKLOAD["transport_coverage"]["required"], ["stdio", "http"])
+        self.assertEqual(WORKLOAD["transport_coverage"]["implemented"], ["http"])
+        self.assertEqual(REPLAY.missing_required_transports(WORKLOAD), ["stdio"])
+        self.assertEqual(
+            REPLAY.missing_acceptance_requirements(WORKLOAD, "debug"),
+            ["transport:stdio", "rust:optimized-release-build"],
+        )
+        self.assertEqual(REPLAY.missing_acceptance_requirements(WORKLOAD, "release"), ["transport:stdio"])
+
+    def test_tool_call_p99_pools_every_tool_class(self):
+        latencies = {"tool-echo-small": list(range(1, 51)), "tool-fanout": list(range(51, 101)), "resource-read": [1000]}
+        self.assertEqual(REPLAY.tool_call_p99(latencies), 99)
 
     def test_request_corpus_is_deterministic_and_exercises_client_policy(self):
         first = [REPLAY.corpus(index, "full") for index in range(40)]
@@ -38,6 +50,21 @@ class PilotReplayContractTest(unittest.TestCase):
     def test_canonical_json_sorts_nested_keys(self):
         value = {"z": {"y": 1, "a": 2}, "a": 3}
         self.assertEqual(REPLAY.canonical(value), '{"a":3,"z":{"a":2,"y":1}}')
+
+    def test_response_equivalence_preserves_embedded_text_bytes(self):
+        go = {"result": {"content": [{"type": "text", "text": '{"a":1,"b":2}'}]}}
+        same_with_object_key_reordering = {"result": {"content": [{"text": '{"a":1,"b":2}', "type": "text"}]}}
+        different_embedded_text = {"result": {"content": [{"type": "text", "text": '{"b":2,"a":1}'}]}}
+        self.assertFalse(REPLAY.compare_results(go, same_with_object_key_reordering))
+        self.assertTrue(REPLAY.compare_results(go, different_embedded_text))
+
+    def test_measured_window_excludes_setup_and_warmup(self):
+        # Oracle: rate uses the union of synchronized measured intervals only.
+        results = [
+            (10.0, 12.0, {}, [], 0),
+            (10.1, 12.2, {}, [], 0),
+        ]
+        self.assertAlmostEqual(REPLAY.measured_window(results), 2.2)
 
     def test_pre_registered_threshold_decision(self):
         self.assertEqual(REPLAY.decision_for(2.0, 0.0, 1.25), "adopt")

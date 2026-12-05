@@ -11,12 +11,18 @@ loading, or a production cutover.
 ## Contract and workload
 
 `../scripts/rust-pilot/workload-v1.json` fixes the request classes, payload
-sizes, per-client policy and 1/10/50-client load points. `replay.py` first
-compares canonical JSON responses for tools/list, resources/list, prompts/list,
-tool call, fan-out, error, resource read and prompt get. It then runs 500 warmup
-and 10,000 measured requests per load point, against Go and Rust separately on
-the same host. The report records per-class p50/p95/p99, throughput, CPU time,
-peak RSS, cold start, binary size, both source commits and the workload hash.
+sizes, per-client policy, transport coverage and 1/10/50-client load points.
+`replay.py` compares outer JSON with key-order canonicalization while preserving
+all string values exactly, then runs 500 warmup and 10,000 measured requests per
+load point against Go and Rust separately on the same host. Throughput timing
+starts only after every client finishes warmup. The tool-call p99 oracle pools
+all `tool-*` request classes; per-class p50/p95/p99 remain in the report.
+
+The current pilot implements HTTP only, while the registered workload requires
+stdio and HTTP. The report therefore marks threshold results as
+`not-evaluable-transport-gap`; the exploratory HTTP comparison cannot be used
+as the pre-registered accept/reject result. The report also records CPU time,
+peak RSS, cold start, binary size, source commits and the workload hash.
 
 The decision uses the thresholds registered in
 [`doc/2026-11-30T04-26-27Z_design_mcpx-rust-pilot-definition/README.md`](../../../doc/2026-11-30T04-26-27Z_design_mcpx-rust-pilot-definition/README.md):
@@ -33,10 +39,10 @@ Actions runner:
 go test ./rust-pilot/go-reference -count=1
 go build -o target/rust-pilot-go-reference ./rust-pilot/go-reference
 cargo test --locked --manifest-path rust-pilot/rust/Cargo.toml
-cargo build --locked --manifest-path rust-pilot/rust/Cargo.toml
+cargo build --locked --release --manifest-path rust-pilot/rust/Cargo.toml
 python3 -I scripts/rust-pilot/tests/test_replay_contract.py
 python3 -I scripts/rust-pilot/replay.py --go-bin target/rust-pilot-go-reference \
-  --rust-bin rust-pilot/rust/target/debug/mcpx-rust-pilot --contract-only
+  --rust-bin rust-pilot/rust/target/release/mcpx-rust-pilot --contract-only
 ```
 
 The full pre-registered comparison uses the same binaries and replay command

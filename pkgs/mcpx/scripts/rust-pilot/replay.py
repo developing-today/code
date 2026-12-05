@@ -17,9 +17,11 @@ import http.client
 import http.server
 import json
 import os
+import platform
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -209,43 +211,27 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def canonical_text(text):
-    """Canonicalize an embedded JSON text payload when it parses as JSON.
-
-    Nested text content (an aggregation pilot returns serialized upstream
-    JSON that itself carries text) is canonicalized recursively, so key
-    order inside the embedded payload cannot fail equivalence.
-    """
-    try:
-        value = json.loads(text)
-    except (ValueError, TypeError):
-        return text
-    return canonical(normalize_embedded_json(value))
-
-
 def response_digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-def normalize_embedded_json(value):
-    """Normalize object order inside MCP text content at any nesting depth."""
-    if isinstance(value, dict):
-        normalized = {}
-        for key, child in value.items():
-            if key == "text" and isinstance(child, str):
-                child = canonical_text(child)
-            else:
-                child = normalize_embedded_json(child)
-            normalized[key] = child
-        return normalized
-    if isinstance(value, list):
-        return [normalize_embedded_json(child) for child in value]
-    return value
+def binary_provenance(path):
+    binary = Path(path)
+    return {
+        "path": str(binary.resolve()),
+        "bytes": binary.stat().st_size,
+        "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "build_mode": "release" if binary.parent.name == "release" else "unspecified",
+    }
 
 
 def compare_results(go_result, rust_result):
-    """Return True when results differ after JSON and embedded-text normalization."""
-    return canonical(normalize_embedded_json(go_result)) != canonical(normalize_embedded_json(rust_result))
+    """Return True when parsed JSON responses differ after key-order normalization.
+
+    MCP text content is application data, even when it happens to contain
+    serialized JSON. Do not parse or rewrite strings inside the response.
+    """
+    return canonical(go_result) != canonical(rust_result)
 
 
 def contract_check(go_url, rust_url):
@@ -287,6 +273,34 @@ def percentile(values, fraction):
     return ordered[max(0, int((len(ordered) * fraction + 0.999999)) - 1)]
 
 
+def measured_window(results):
+    """Measure only the synchronized request phase, excluding setup/warm-up."""
+    return max(result[1] for result in results) - min(result[0] for result in results)
+
+
+def tool_call_p99(latencies):
+    """Pool all tool-call request classes before computing the p99 oracle."""
+    samples = [
+        sample
+        for request_class, values in latencies.items()
+        if request_class.startswith("tool-")
+        for sample in values
+    ]
+    return percentile(samples, .99) if samples else None
+
+
+def missing_required_transports(workload):
+    coverage = workload["transport_coverage"]
+    return sorted(set(coverage["required"]) - set(coverage["implemented"]))
+
+
+def missing_acceptance_requirements(workload, rust_build_mode):
+    missing = [f"transport:{name}" for name in missing_required_transports(workload)]
+    if rust_build_mode != "release":
+        missing.append("rust:optimized-release-build")
+    return missing
+
+
 def decision_for(throughput_ratio, p99_improvement, rss_ratio):
     if rss_ratio <= 1.25 and (throughput_ratio >= 2.0 or p99_improvement >= 0.40):
         return "adopt"
@@ -295,7 +309,7 @@ def decision_for(throughput_ratio, p99_improvement, rss_ratio):
     return "one-extension"
 
 
-def client_run(url, client_id, start_index, total, warmup, collect):
+def client_run(url, client_id, start_index, total, warmup, measured_barrier):
     conn, session, _initialize = initialize(url, client_id)
     latencies = {}
     hashes = []
@@ -306,7 +320,8 @@ def client_run(url, client_id, start_index, total, warmup, collect):
             status, result, session = request(conn, body, session)
             if status != 200 or result is None:
                 errors += 1
-        start = time.perf_counter()
+        measured_barrier.wait()
+        started_at = time.perf_counter()
         for index in range(start_index + warmup, start_index + warmup + total):
             kind, body = corpus(index, client_id)
             before = time.perf_counter_ns()
@@ -315,34 +330,35 @@ def client_run(url, client_id, start_index, total, warmup, collect):
             if status != 200 or result is None:
                 errors += 1
             latencies.setdefault(kind, []).append(duration)
-            hashes.append((index, kind, response_digest(normalize_embedded_json(result))))
-        elapsed = time.perf_counter() - start
+            hashes.append((index, kind, response_digest(result)))
+        finished_at = time.perf_counter()
     finally:
         conn.close()
-    return elapsed, latencies, hashes, errors
+    return started_at, finished_at, latencies, hashes, errors
 
 
 def benchmark_point(url, process, clients, warmup, requests):
     per_warmup = warmup // clients
     per_request = requests // clients
     before_rss, before_cpu = proc_stats(process)
-    start = time.perf_counter()
+    measured_barrier = threading.Barrier(clients)
     with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as executor:
         futures = [
-            executor.submit(client_run, url, ("limited" if i % 5 == 4 else "full"), i * (per_warmup + per_request), per_request, per_warmup, True)
+            executor.submit(client_run, url, ("limited" if i % 5 == 4 else "full"), i * (per_warmup + per_request), per_request, per_warmup, measured_barrier)
             for i in range(clients)
         ]
         results = [future.result() for future in futures]
-    elapsed = time.perf_counter() - start
+    elapsed = measured_window(results)
     rss, cpu = proc_stats(process)
     latencies = {}
     hashes = []
     errors = 0
-    for _, per_class, digests, errs in results:
+    for _, _, per_class, digests, errs in results:
         errors += errs
         hashes.extend(digests)
         for kind, values in per_class.items():
             latencies.setdefault(kind, []).extend(values)
+    pooled_tool_p99 = tool_call_p99(latencies)
     metrics = {
         "clients": clients,
         "warmup_requests": per_warmup * clients,
@@ -352,6 +368,7 @@ def benchmark_point(url, process, clients, warmup, requests):
         "cpu_seconds": round(max(0, cpu - before_cpu), 6),
         "peak_rss_bytes": max(before_rss, rss),
         "errors": errors,
+        "tool_call_p99_ms": round(pooled_tool_p99, 6) if pooled_tool_p99 is not None else None,
         "latency_ms": {
             kind: {"n": len(values), "p50": round(percentile(values, .50), 6), "p95": round(percentile(values, .95), 6), "p99": round(percentile(values, .99), 6)}
             for kind, values in sorted(latencies.items())
@@ -448,7 +465,7 @@ def main(argv=None):
                 print(json.dumps({
                     "format": "mcpx-rust-pilot-contract/v1",
                     "cases": corpus_cases,
-                    "equivalence": "byte-identical after canonical JSON sorting",
+                    "equivalence": "canonical outer JSON; all string values compared exactly",
                 }, sort_keys=True))
                 return 0
             stop(rust_process)
@@ -473,7 +490,7 @@ def main(argv=None):
                     digests[clients] = hashes
                 rss, cpu = proc_stats(process)
                 results[name] = {
-                    "binary_bytes": Path(binary).stat().st_size,
+                    "binary": binary_provenance(binary),
                     "cold_start_ms": round(startup_ms, 3),
                     "peak_rss_bytes": rss,
                     "cpu_seconds_total": round(cpu, 6),
@@ -499,11 +516,15 @@ def main(argv=None):
             go50 = results["go"]["load_points"][-1]
             rust50 = results["rust"]["load_points"][-1]
             throughput_ratio = rust50["throughput_rps"] / go50["throughput_rps"] if go50["throughput_rps"] else 0
-            go_tool = go50["latency_ms"].get("tool-echo-small", {}).get("p99", 0)
-            rust_tool = rust50["latency_ms"].get("tool-echo-small", {}).get("p99", 0)
+            go_tool = go50["tool_call_p99_ms"] or 0
+            rust_tool = rust50["tool_call_p99_ms"] or 0
             p99_improvement = 1 - rust_tool / go_tool if go_tool else 0
             rss_ratio = rust50["peak_rss_bytes"] / go50["peak_rss_bytes"] if go50["peak_rss_bytes"] else 0
-            decision = decision_for(throughput_ratio, p99_improvement, rss_ratio)
+            threshold_outcome = decision_for(throughput_ratio, p99_improvement, rss_ratio)
+            missing_transports = missing_required_transports(workload)
+            missing_requirements = missing_acceptance_requirements(workload, results["rust"]["binary"]["build_mode"])
+            acceptance_eligible = not missing_requirements
+            decision = threshold_outcome if acceptance_eligible else "not-evaluable-requirement-gap"
             go_source_sha = args.go_source_commit or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
             pilot_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
             workload_sha = hashlib.sha256(WORKLOAD.read_bytes()).hexdigest()
@@ -512,11 +533,22 @@ def main(argv=None):
                 "workload": workload,
                 "contract_cases": corpus_cases,
                 "workload_response_sha256_by_clients": digest_summaries,
-                "go_mcpserver_source_commit": go_source_sha,
-                "go_reference_harness_commit": pilot_sha,
-                "rust_pilot_commit": pilot_sha,
+                "go_reference_source_commit": go_source_sha,
+                "pilot_harness_commit": pilot_sha,
+                "rust_pilot_source_commit": pilot_sha,
                 "workload_sha256": workload_sha,
-                "response_equivalence": "byte-identical after canonical JSON sorting",
+                "command_line": sys.argv,
+                "host": {"platform": platform.platform(), "cpu_count": os.cpu_count()},
+                "toolchain": {
+                    "go": subprocess.check_output(["go", "version"], text=True).strip(),
+                    "rustc": subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
+                    "cargo": subprocess.check_output(["cargo", "-V"], text=True).strip(),
+                },
+                "response_equivalence": "canonical outer JSON; all string values compared exactly",
+                "acceptance_eligible": acceptance_eligible,
+                "missing_required_transports": missing_transports,
+                "missing_acceptance_requirements": missing_requirements,
+                "threshold_outcome": threshold_outcome,
                 "decision": decision,
                 "thresholds": {"adopt_throughput_ratio_50": 2.0, "adopt_p99_improvement": 0.40, "max_rss_ratio": 1.25, "reject_throughput_ratio": 1.25, "reject_p99_improvement": 0.15},
                 "throughput_ratio_at_50": round(throughput_ratio, 3),

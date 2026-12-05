@@ -1,6 +1,11 @@
 {
   "format": "mcpx-rust-pilot-workload/v1",
   "protocol_version": "2026-07-28",
+  "transport_coverage": {
+    "required": ["stdio", "http"],
+    "implemented": ["http"]
+  },
+  "tool_call_p99_oracle": "pooled p99 across every request class prefixed tool-",
   "client_policies": {
     "full": ["echo", "fanout", "upstream-error", "resource", "prompt"],
     "limited": ["echo", "resource"]
