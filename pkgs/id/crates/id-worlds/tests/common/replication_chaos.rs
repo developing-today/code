@@ -236,8 +236,10 @@ impl ChaosHarness {
     }
 
     pub fn restart_receiver(&mut self, index: usize) -> Result<()> {
+        let world_id = self.world_id.clone();
+        let source = self.source;
         let link = self.link_mut(index)?;
-        link.receiver = DurableReceiver::open(link._dir.path(), &self.world_id, self.source)?;
+        link.receiver = DurableReceiver::open(link._dir.path(), &world_id, source)?;
         link.staged_frames = 0;
         link.staged_bytes = 0;
         link.queued.clear();
@@ -371,7 +373,11 @@ impl ChaosHarness {
         let oracle = serde_json::json!({
             "journal_bytes": bytes,
             "cursor": link.receiver.committed_cursor(),
-            "replica_cursor": cursor,
+            "replica_cursor": {
+                "entries": cursor.entries,
+                "sequence": cursor.sequence,
+                "header_version": cursor.header_version,
+            },
             "sequence": report.sequence,
             "records_sequence": sequence,
             "records": records.as_ref(),

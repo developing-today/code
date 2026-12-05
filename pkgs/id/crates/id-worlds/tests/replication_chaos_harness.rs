@@ -36,7 +36,7 @@ async fn snapshot_tail_cuts_distinguish_writer_ack_from_replica_commit() {
         .append_chat("sync-ack-before-replication")
         .await
         .unwrap();
-    let after_ack = harness.observations().last().unwrap();
+    let after_ack = harness.observations().last().unwrap().clone();
     assert_eq!(after_ack.source_ack_sequence, acknowledged);
     assert_eq!(harness.source_ack_sequence(), acknowledged);
     assert!(after_ack.source_cursor.ordinal > initial_cursor.unwrap().ordinal);
@@ -51,7 +51,7 @@ async fn snapshot_tail_cuts_distinguish_writer_ack_from_replica_commit() {
     );
 
     harness.resume(0).unwrap();
-    let after_resume = harness.observations().last().unwrap();
+    let after_resume = harness.observations().last().unwrap().clone();
     assert_eq!(
         after_resume.replicas[0].committed_cursor,
         Some(after_ack.source_cursor)
