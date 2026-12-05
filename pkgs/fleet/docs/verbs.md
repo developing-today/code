@@ -96,13 +96,16 @@ Client for the repo-queue broker. It supports direct broker transport and the co
 
 ### `queue session`
 
-| Subcommand                           | Purpose                                                                    |
-| ------------------------------------ | -------------------------------------------------------------------------- |
-| `status HANDLE_OR_OWNER/REPO#RUN_ID` | Refresh and show run state and URL.                                        |
-| `result HANDLE_OR_OWNER/REPO#RUN_ID` | Show the run result and whether it is terminal.                            |
-| `list`                               | List locally recorded sessions; `--mine` filters to the current submitter. |
+| Subcommand                           | Purpose                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `inspect HANDLE [--json]`            | Read stored session and coordinator claim-status response/errors without refresh, dispatch, or writes. |
+| `status HANDLE_OR_OWNER/REPO#RUN_ID` | Refresh and show run state and URL.                                                                    |
+| `result HANDLE_OR_OWNER/REPO#RUN_ID` | Show the run result and whether it is terminal.                                                        |
+| `list`                               | List locally recorded sessions; `--mine` filters to the current submitter.                             |
 
-Use the portable `OWNER/REPO#RUN_ID` form to inspect or follow up on a run from another workspace with GitHub access. Local `fp_...` handles depend on the local session store.
+`inspect` reads a stored handle (local or backend mirror, newest `updated_at` wins) and returns JSON with `session`, raw `coordinator` response, and nullable `local_read_error`, `session_read_error` (mirror), and `coordinator_read_error`. Missing sessions and absent claim handles produce null data; read failures remain named even when another source succeeds. It does not resolve portable run IDs through GitHub, refresh/expire sessions, dispatch granted claims, confirm/release/settle claims, or persist anything. `status`/`result` retain their refreshing behavior and can dispatch a newly granted queued job.
+
+Use the portable `OWNER/REPO#RUN_ID` form with `status`/`result` or follow-up from another workspace with GitHub access. Stored `fp_...` handles use the local session store and backend mirror.
 
 ### `queue outbox`
 
@@ -325,6 +328,13 @@ working set:
   `--since` / `--until` (session dates), `--mode hybrid|fts|vector`,
   `--group-by-session`, `--expand N` (neighboring chunks),
   `--hydrate N` (full content for the top N), `--with-message`.
+- Retrieval controls (#5774): `--shard_top_k N` and `--global_top_k N`
+  bound vector candidates per shard and globally (1–400, default 100);
+  `--rrf_k N` sets the reciprocal-rank fusion constant (1–10000, default 10).
+  The CLI forwards the corresponding `shard_top_k`, `global_top_k`, and
+  `rrf_k` JSON fields to the service; standalone/fallback passes the same
+  flags through. Invalid values fail before a service attempt. These limits
+  do not replace `--k` (final results) or `--pool` (branch candidates).
 - Freshness and disclosure (#18936): `--realtime` serves only a
   cache entry fresh against the current snapshot (else it runs);
   `--context fleet-internal|hosted-per-user|public-surface|local-owner`
@@ -394,7 +404,7 @@ standalone artifact).
 | `format`     | convert, verify                                                                  | Convert and verify certificate and key formats (PEM/DER, PKCS#12 identity archives, public JWK).                                                                                                                                                                                                                   |
 | `inventory`  | list, show, search, audit                                                        | Read-only inventory across certificate bundles; audit reports drift, missing/orphaned material, and upcoming expiries (exit 1 on expired material or drift).                                                                                                                                                       |
 | `key`        | generate, inspect, import, export, escrow, restore, rotate                       | Keys. Import takes an unencrypted PKCS#8 key checked against the named algorithm; public export is the default, private export and escrow use an explicit post-quantum age recipient, and restore validates decrypted PKCS#8 before creating a new owner-only file. Production root escrow remains gated by #9155. |
-| `publish`    | plan, apply, verify                                                              | Read-only publication planning and verification; `apply` and `status` are production-gated/deferred.                                                                                                                                                                                                               |
+| `publish`    | plan, apply, status, verify                                                      | Offline planning/verification; `apply --bundle DIR --staging-dir DIR` writes public artifacts locally; `status` with the same required flags is read-only (0 clean, 1 drift/error, 2 usage), even if staging is absent. Live publication/status remain production-gated.                                                                                                                                                                                                               |
 | `dns`        | plan, render, verify                                                             | Offline CAA + TLSA/DANE change-sets.                                                                                                                                                                                                                                                                               |
 | `batch`      | validate, plan, apply, status                                                    | Reviewed, all-or-nothing batch operations.                                                                                                                                                                                                                                                                         |
 | `trust`      | export, stage, ack, activate, retire, status, inspect, pin, verify, install-plan | Trust over a root set (documentation/output only; nothing installs trust).                                                                                                                                                                                                                                         |

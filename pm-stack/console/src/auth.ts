@@ -186,7 +186,9 @@ export function cameThroughEdge(req: Request): boolean {
  * identity headers and writes the authenticated user's login itself. */
 export function isTailscaleServeRequest(req: Request, peer: string | null | undefined): boolean {
   const host = (req.headers.get("host") ?? "").toLowerCase().replace(/:\d+$/, "");
-  return isLoopbackAddress(peer) && host.endsWith(".ts.net") && Boolean(req.headers.get("Tailscale-User-Login")?.trim());
+  return (
+    isLoopbackAddress(peer) && host.endsWith(".ts.net") && Boolean(req.headers.get("Tailscale-User-Login")?.trim())
+  );
 }
 
 function cookie(req: Request, name: string): string | null {

@@ -768,19 +768,57 @@ def run(args: argparse.Namespace) -> dict:
     partial.send("worker-A", 1)
     partial.apply_remote("required-issue-close")
     partial.readback("required-issue-close")
-    partial.hold = True  # cancel/hold after send retains external effect and prevents false complete
-    checks.ok(
-        "completion_cancel_after_send_preserves_remote_effect",
-        "required-issue-close" in partial.remote,
-    )
-    checks.ok(
-        "completion_hold_prevents_finalize",
-        not partial.finalize("required-issue-close") and partial.state == "completing",
-    )
-    partial.hold = False
     checks.ok(
         "completion_partial_required_effect_no_false_complete",
         not partial.finalize("required-issue-close") and partial.state == "completing",
+    )
+    # Isolate the hold veto: missing required receipts must not mask a
+    # broken guard. Every other finalization precondition is satisfied.
+    held = CompletionModel()
+    held.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="held-op")
+    held.send("worker-A", 1)
+    held.apply_remote("held-op")
+    held.readback("held-op")
+    held.hold = True
+    for restart in (False, True):
+        if restart:
+            held = CompletionModel.reload(held.serialize())
+        before_hold_finalize = held.serialize()
+        checks.ok(
+            "completion_cancel_after_send_preserves_remote_effect",
+            "held-op" in held.remote,
+        )
+        checks.ok(
+            "completion_hold_prevents_finalize",
+            not held.finalize("held-op") and held.serialize() == before_hold_finalize,
+        )
+    held.hold = False
+    checks.ok(
+        "completion_hold_release_allows_verified_finalize",
+        held.finalize("held-op") and held.state == "completed",
+    )
+    # Independently isolate newer-work veto; hold and missing receipts
+    # must not hide its removal. Restart must retain the veto unchanged.
+    newer = CompletionModel()
+    newer.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="newer-op")
+    newer.send("worker-A", 1)
+    newer.apply_remote("newer-op")
+    newer.readback("newer-op")
+    newer.newer_work = True
+    for restart in (False, True):
+        if restart:
+            newer = CompletionModel.reload(newer.serialize())
+        before_newer_finalize = newer.serialize()
+        checks.ok(
+            "completion_newer_work_prevents_finalize",
+            newer.newer_work
+            and not newer.finalize("newer-op")
+            and newer.serialize() == before_newer_finalize,
+        )
+    newer.newer_work = False
+    checks.ok(
+        "completion_newer_work_cleared_allows_verified_finalize",
+        newer.finalize("newer-op") and newer.state == "completed",
     )
     wrong = CompletionModel()
     wrong.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="op-A")

@@ -6,14 +6,14 @@
 
 The live benchmark completed 30 runs per operation and cache variant against a disposable Turso database and R2 bucket. Its fixed 128-item fixture had 95,232 source bytes and 96 unique content hashes (71,616 unique object bytes), for a 1.329759 dedup ratio. The hash oracle passed for every Turso row and R2 object read.
 
-| Operation | Cache | Turso p50 / p95 (ms) | R2-reference p50 / p95 (ms) | R2 Class B GETs |
-| --- | --- | ---: | ---: | ---: |
-| `get-chunk` | cold | 156.301707 / 646.214233 | 318.006683 / 771.489573 | 30 |
-| `get-chunk` | hot | 143.599491 / 446.681878 | 0.002755 / 0.003846 | 1 |
-| `expand` | cold | 207.985216 / 1546.593070 | 2090.972930 / 5612.075668 | 150 |
-| `expand` | hot | 304.041711 / 1324.411358 | 0.006352 / 0.016250 | 5 |
-| `with-message` | cold | 411.439511 / 1946.272633 | 3940.427183 / 7129.568611 | 150 |
-| `with-message` | hot | 413.892315 / 1307.526454 | 0.006452 / 0.009888 | 5 |
+| Operation      | Cache |     Turso p50 / p95 (ms) | R2-reference p50 / p95 (ms) | R2 Class B GETs |
+| -------------- | ----- | -----------------------: | --------------------------: | --------------: |
+| `get-chunk`    | cold  |  156.301707 / 646.214233 |     318.006683 / 771.489573 |              30 |
+| `get-chunk`    | hot   |  143.599491 / 446.681878 |         0.002755 / 0.003846 |               1 |
+| `expand`       | cold  | 207.985216 / 1546.593070 |   2090.972930 / 5612.075668 |             150 |
+| `expand`       | hot   | 304.041711 / 1324.411358 |         0.006352 / 0.016250 |               5 |
+| `with-message` | cold  | 411.439511 / 1946.272633 |   3940.427183 / 7129.568611 |             150 |
+| `with-message` | hot   | 413.892315 / 1307.526454 |         0.006452 / 0.009888 |               5 |
 
 The fixture upload used 96 R2 Class A puts and the measured reads used 341 Class B gets. At the checked-in rates of $4.50 per million Class A operations and $0.36 per million Class B operations, the estimated combined request cost is **$0.00055476**. R2 storage was 71,616 bytes; Turso fixture content was 95,232 bytes.
 

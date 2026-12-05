@@ -297,18 +297,19 @@ describe("who is the owner", () => {
   });
 
   test("Tailscale Serve identifies only a configured owner on its loopback proxy", async () => {
-    expect(
-      await identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" }),
-    ).toEqual({ via: "tailscale-serve", email: OWNER });
+    expect(await identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).toEqual({
+      via: "tailscale-serve",
+      email: OWNER,
+    });
     await expect(
       identify(tailnet({ "Tailscale-User-Login": "guest@example.net" }), cfg, { peer: "127.0.0.1" }),
     ).rejects.toMatchObject({ status: 403 });
-    await expect(
-      identify(edge({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" }),
-    ).rejects.toThrow(/sign-in required/);
-    await expect(
-      identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "100.99.113.103" }),
-    ).rejects.toThrow(/sign-in required/);
+    await expect(identify(edge({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).rejects.toThrow(
+      /sign-in required/,
+    );
+    await expect(identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "100.99.113.103" })).rejects.toThrow(
+      /sign-in required/,
+    );
     await expect(identify(tailnet(), cfg, { peer: "127.0.0.1" })).rejects.toThrow(/sign-in required/);
   });
 

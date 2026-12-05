@@ -119,18 +119,10 @@ test("writes, non-console URLs and non-HTTPS tailnet origins never fall back", a
     });
     expect(response.status).toBe(503);
   }
-  expect(calls).toEqual([
-    "/console/api/action",
-    "/api/projects.json",
-    "/console/api/me",
-  ]);
+  expect(calls).toEqual(["/console/api/action", "/api/projects.json", "/console/api/me"]);
 
   calls.length = 0;
-  await readWithTailnetFallback(
-    "/console/api/me",
-    {},
-    { primaryOrigin: TAILNET, tailnetOrigin: TAILNET, fetchImpl },
-  );
+  await readWithTailnetFallback("/console/api/me", {}, { primaryOrigin: TAILNET, tailnetOrigin: TAILNET, fetchImpl });
   expect(calls).toEqual(["/console/api/me"]);
 });
 
@@ -146,9 +138,19 @@ test("only the canonical page origin can read an authenticated tailnet response"
   expect(allowed.headers.get("access-control-expose-headers")).toContain("ETag");
   expect(allowed.headers.get("vary")).toContain("Origin");
 
-  expect(withTailnetCors(request("https://evil.example"), source.clone(), "127.0.0.1").headers.get("access-control-allow-origin")).toBeNull();
-  expect(withTailnetCors(request(PRIMARY, "pm.security.cab"), source.clone(), "127.0.0.1").headers.get("access-control-allow-origin")).toBeNull();
-  expect(withTailnetCors(request(PRIMARY), source.clone(), "100.99.0.1").headers.get("access-control-allow-origin")).toBeNull();
+  expect(
+    withTailnetCors(request("https://evil.example"), source.clone(), "127.0.0.1").headers.get(
+      "access-control-allow-origin",
+    ),
+  ).toBeNull();
+  expect(
+    withTailnetCors(request(PRIMARY, "pm.security.cab"), source.clone(), "127.0.0.1").headers.get(
+      "access-control-allow-origin",
+    ),
+  ).toBeNull();
+  expect(
+    withTailnetCors(request(PRIMARY), source.clone(), "100.99.0.1").headers.get("access-control-allow-origin"),
+  ).toBeNull();
 
   const preflight = new Request("https://amd-6.raptor-pumpkinseed.ts.net/console/api/me", {
     method: "OPTIONS",
@@ -163,9 +165,7 @@ test("only the canonical page origin can read an authenticated tailnet response"
   const approved = withTailnetCors(preflight, new Response("not found", { status: 404 }), "127.0.0.1");
   expect(approved.status).toBe(204);
   expect(approved.headers.get("access-control-allow-private-network")).toBe("true");
-  expect(
-    withTailnetCors(preflight, new Response("no", { status: 403 }), "127.0.0.1").status,
-  ).toBe(403);
+  expect(withTailnetCors(preflight, new Response("no", { status: 403 }), "127.0.0.1").status).toBe(403);
 });
 
 test("the public edge strips client-supplied Tailscale identity before proxying to the laptop", () => {

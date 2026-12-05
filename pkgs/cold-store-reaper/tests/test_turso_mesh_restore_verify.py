@@ -1,6 +1,8 @@
 """Class-A restore verification writes watchdog receipts only after manifest matches."""
 
+import contextlib
 import importlib.util
+import itertools
 import json
 import sqlite3
 import subprocess
@@ -14,6 +16,16 @@ SCRIPT = (
 SPEC = importlib.util.spec_from_file_location("turso_mesh_restore_verify", SCRIPT)
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
+
+
+def matching_snapshots(argv, snapshots):
+    """Oracle: Restic ORs repeated filters; tags within one filter are ANDed."""
+    groups = [set(argv[i + 1].split(",")) for i, arg in enumerate(argv) if arg == "--tag"]
+    return [
+        snapshot
+        for snapshot in snapshots
+        if not groups or any(group <= set(snapshot["tags"]) for group in groups)
+    ]
 
 
 class FakeRestic:
@@ -32,7 +44,7 @@ class FakeRestic:
                 f'CREATE TABLE sample(value TEXT); INSERT INTO sample VALUES ("{db}");\n'
             )
             sqlite_path = fixture / f"{db}.sqlite"
-            with sqlite3.connect(sqlite_path) as conn:
+            with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
                 conn.executescript(dump.read_text())
             manifest = VERIFY.CLASS_A.build_manifest_from_dump_file(
                 db, str(sqlite_path), str(dump), "2026-12-05T00:00:00Z"
@@ -46,9 +58,15 @@ class FakeRestic:
     def __call__(self, argv, **kwargs):
         self.commands.append(argv)
         if "snapshots" in argv:
-            db = next(arg.removeprefix("db=") for arg in argv if arg.startswith("db="))
+            snapshots = [
+                {
+                    "id": snapshot,
+                    "tags": ["class-a", "mesh=turso-mesh", f"db={db}"],
+                }
+                for snapshot, db in self.snapshot_db.items()
+            ]
             return subprocess.CompletedProcess(
-                argv, 0, json.dumps([{"id": f"snapshot-{db}"}]), ""
+                argv, 0, json.dumps(matching_snapshots(argv, snapshots)), ""
             )
         if "restore" in argv:
             snapshot = argv[argv.index("restore") + 1]
@@ -67,7 +85,7 @@ class FakeRestic:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if "sqlite3" in argv[0]:
             db_path = argv[-1]
-            with sqlite3.connect(db_path) as conn:
+            with contextlib.closing(sqlite3.connect(db_path)) as conn:
                 conn.executescript(kwargs["stdin"].read().decode())
             return subprocess.CompletedProcess(argv, 0, "", "")
         raise AssertionError(f"unexpected command: {argv}")
@@ -85,6 +103,29 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             now="2026-12-05T01:00:00Z",
         )
 
+    def test_snapshot_selection_requires_every_identity_tag(self):
+        # Exhaustive subset model: no proper subset of a DB's identity tags
+        # may qualify, even when it contains unrelated tags from another DB.
+        for db in VERIFY.CLASS_A_DATABASES:
+            required = ("class-a", "mesh=turso-mesh", f"db={db}")
+            snapshots = [
+                {"id": f"partial-{size}-{index}", "tags": [*subset, "db=unrelated"]}
+                for size in range(len(required))
+                for index, subset in enumerate(itertools.combinations(required, size))
+            ]
+            snapshots.append({"id": "expected", "tags": [*required, "extra=allowed"]})
+
+            def runner(argv, **kwargs):
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps(matching_snapshots(argv, snapshots)), ""
+                )
+
+            with self.subTest(database=db):
+                self.assertEqual(
+                    VERIFY._latest_snapshot(db, "fixture-repo", "restic", {}, runner),
+                    "expected",
+                )
+
     def test_all_class_a_manifests_match_before_success_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = FakeRestic(tmp)
@@ -100,6 +141,45 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             restore_commands = [cmd for cmd in fake.commands if "restore" in cmd]
             self.assertEqual(len(restore_commands), 3)
             self.assertTrue(all("--verify" in cmd for cmd in restore_commands))
+
+    def test_invalid_manifest_json_shapes_replace_prior_success_receipt(self):
+        # Oracle: an invalid export-manifest shape must fail closed and replace
+        # persisted success evidence. Cover every JSON kind, including both
+        # number representations; malformed objects exercise existing checks.
+        invalid_shapes = (
+            None,
+            False,
+            True,
+            0,
+            1.5,
+            "",
+            "manifest",
+            [],
+            ["tables"],
+            {},
+            {"exported_at": None, "tables": None},
+        )
+        for db, shape in itertools.product(VERIFY.CLASS_A_DATABASES, invalid_shapes):
+            with (
+                self.subTest(database=db, shape=shape),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                fake = FakeRestic(tmp)
+                code, successful = self.run_verify(tmp, fake)
+                self.assertEqual(code, 0)
+                self.assertEqual(successful["result"], "ok")
+                record = Path(tmp) / "records" / "class-a.r2.json"
+                self.assertEqual(json.loads(record.read_text()), successful)
+
+                fake.fixtures[db][1].write_text(json.dumps(shape))
+                code, failed = self.run_verify(tmp, fake)
+
+                self.assertEqual(code, 1)
+                self.assertEqual(failed["result"], "failed")
+                self.assertIn(db, failed["detail"])
+                self.assertIn("manifest is unreadable", failed["detail"])
+                self.assertNotIn(db, failed["snapshots"])
+                self.assertEqual(json.loads(record.read_text()), failed)
 
     def test_manifest_mismatch_writes_failed_receipt_naming_database(self):
         with tempfile.TemporaryDirectory() as tmp:

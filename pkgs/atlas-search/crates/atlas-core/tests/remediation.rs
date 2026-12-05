@@ -115,14 +115,8 @@ fn run_id_is_stable_for_identical_inputs_and_changes_with_the_destination() {
         .expect("valid fixture hashes");
     assert_eq!(a.run_id, b.run_id);
 
-    let c = build_report(
-        "monolith",
-        "secret-2",
-        Sensitivity::Sensitive,
-        &src,
-        &dst,
-    )
-    .expect("valid fixture hashes");
+    let c = build_report("monolith", "secret-2", Sensitivity::Sensitive, &src, &dst)
+        .expect("valid fixture hashes");
     assert_ne!(a.run_id, c.run_id);
 }
 

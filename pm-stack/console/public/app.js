@@ -5242,6 +5242,7 @@ const app = {
   act,
   go,
   toast,
+  copyButton,
   empty,
   ago,
   sheet,

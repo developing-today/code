@@ -730,8 +730,11 @@ async fn session_lists_own_doors_including_retained_unlinked_history() {
         && l["status"] == "unlinked"
         && !l["unlinked_at"].is_null()));
     // A pending claim is present but distinguishable from a door.
-    assert!(links.iter().any(|l| l["subject"] == PENDING_SUB
-        && l["status"] == "pending"));
+    assert!(
+        links
+            .iter()
+            .any(|l| l["subject"] == PENDING_SUB && l["status"] == "pending")
+    );
 
     assert!(audit_has(
         &h,
@@ -752,13 +755,7 @@ async fn session_links_listing_without_session_is_denied() {
         .await
         .expect("links list without session");
     assert_eq!(resp.status(), 401, "no session is denied");
-    assert!(audit_has(
-        &h,
-        "account",
-        "denied",
-        "no_session",
-        ""
-    ));
+    assert!(audit_has(&h, "account", "denied", "no_session", ""));
 }
 
 #[tokio::test]
