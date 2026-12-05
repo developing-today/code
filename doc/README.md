@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-11-30Z_verification_pool-routing-frontier-8991-after-19954/` — #20019 slice of #8991: frontier re-verification after PR #19954 (slice #19953) — live roster of 4 sub-issues re-read, frontier verdict + wake WAKE-2137N-8991 recorded. Author: Archer lane 2137-N.
+
 - `2026-12-05T04-10-09Z_verification_fleet-orchestration-frontier-after-19950/` — #20015 slice of #12950: frontier re-verification after slice #19950 — roster 13 subs unchanged in shape (9 open / 4 closed), newest activity #1334 at 2026-12-05T00:27:00Z (stand-downs confirming a live claim, recorded not disturbed), nothing post-dates the #19950 landing. Wake WAKE-2137I-12950. Author: Archer lane 2137-I.
 
 - `2026-12-05T04-08-09Z_verification_sso-frontier-after-19956/` — #20013 slice of #9086: frontier re-verification after slice #19956 — H roster 8 subs unmoved (H1/H2/H5/H7 closed; H3 #14261 §5(a) live-OAuth stop live-verified standing, upd 2026-12-03T22:40:59Z; H4 #14262 / H6 #14264 downstream). Wake WAKE-2137I-9086. Author: Archer lane 2137-I.
