@@ -50,6 +50,16 @@
     "fallback": "runtime.ts selects a category model when present; otherwise it uses the configured fallback model and variant. Auto is not ready without a configured fallback.",
     "legacy_custom_collision": "runtime.test.js currently uses a custom category id docs. Adding docs/ops must migrate any legacy builtin=false docs/ops entries to built-in overrides without losing name, description, model, variant, agent, or enabled state; update the test fixture to a unique custom id."
   },
+  "resolved_prerequisites": [
+    {
+      "slice": "D1-S1",
+      "issue": "developing-today/code#20058",
+      "pr": "developing-today-forks/opencode#3017",
+      "merge_commit": "187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+      "status": "complete",
+      "note": "The canonical low/medium/high route-tier interface is now on OpenCode fork main."
+    }
+  ],
   "status": "D2-S5 is settled and published as a native issue plus live queue task. Other slices retain explicit source mappings and are deferred, blocked by their prerequisites, contingent, or hands-only; no issue is filed against an absent current file.",
   "code_main_source_check": "Main advanced from 9cb1a9fa5e99b1ee20220518ecabb11791a1aaec to 857ef73207523a8c6b6ea79a7378dc3db1040f56 after the path scan; the intervening diff only changes pm-stack/console/edge, so the mapped D2 code paths are unchanged.",
   "slices": [
@@ -310,12 +320,11 @@
         {"slice": "D2-S1", "kind": "hard", "reason": "Live Auto behavior must be established before a trial."},
         {"slice": "D2-S4", "kind": "hard", "reason": "The classifier failure behavior must be stable."},
         {"slice": "D2-S5", "kind": "hard", "reason": "docs/ops categories must exist."},
-        {"slice": "D2-S7", "kind": "hard", "reason": "The machine mapping must pass the category/pool guard."},
-        {"slice": "D1-S1", "kind": "hard", "reason": "Route variants must use the merged canonical tier interface."}
+        {"slice": "D2-S7", "kind": "hard", "reason": "The machine mapping must pass the category/pool guard."}
       ],
       "status": "hands-trial-deferred",
       "issue_task": null,
-      "reason": "This changes the user's machine routing config and needs an explicit 14-day observation; it is not an implementation task."
+      "reason": "D1-S1 is complete at OpenCode PR #3017. This still changes the user's machine routing config and needs D2's live send, failover, category and guard prerequisites plus an explicit 14-day observation; it is not an implementation task."
     },
     {
       "id": "D2-S13",

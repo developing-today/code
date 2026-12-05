@@ -7,6 +7,7 @@
 - Current OpenCode fork main used for the D2 switch research/guard paths: `187ca48cb11dd9869762143b4c8f9e9e99962e4b`.
 - Preserved design and source statement inventory: PR #19507 head `c258fd7bb5ab82c85fea50f14bce9492a984c0cd`. Its branch and PR head were not changed.
 - D1 source/map landed in PR #19550 (merge `f7d3d7c97211257d760445d395f55ba97d081429`); D4 map reconciliation landed in PR #19980 (merge `b65d6800d95d0a17cccb659f01dac52dfaddf0fd`).
+- D1-S1 canonical route-tier resolution is complete in OpenCode PR #3017 at `187ca48cb11dd9869762143b4c8f9e9e99962e4b`.
 
 ## Completed slice
 
