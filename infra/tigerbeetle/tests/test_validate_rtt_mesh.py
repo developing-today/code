@@ -8,6 +8,7 @@ import copy
 import importlib.util
 import itertools
 import json
+import math
 from pathlib import Path
 import random
 import subprocess
@@ -128,7 +129,7 @@ class MeshTests(unittest.TestCase):
                 self.assertEqual(self.validate(data), baseline)
 
     def test_generated_nearest_rank(self):
-        """Oracle: independent integer rank formula (percent*n+99)//100."""
+        """Oracle: nearest rank via math.ceil, independent of integer implementation."""
         rng = random.Random(2292)
         for n in range(2, 102):
             samples = [rng.randrange(1000) / 10 for _ in range(n)]
@@ -137,7 +138,7 @@ class MeshTests(unittest.TestCase):
                 path["samples_ms"] = samples[:]
             result = self.validate(data, max_p95_ms=100)
             for percent in [50, 95, 99]:
-                expected = sorted(samples)[(percent * n + 99) // 100 - 1]
+                expected = sorted(samples)[math.ceil(percent / 100 * n) - 1]
                 self.assertEqual(result["paths"][0][f"p{percent}_ms"], expected)
 
     def test_cli_strict_before_read(self):
