@@ -47,7 +47,7 @@ export interface SurfaceRoute {
 export type RouteState = Record<string, SurfaceRoute>;
 
 /** M1 routes enabled only after the console edge's exact-SHA health gate. */
-export const M1_FRONT_DOOR_SURFACES = ["health", "pages", "projects", "not-found"] as const;
+export const M1_FRONT_DOOR_SURFACES = ["pages", "projects", "not-found"] as const;
 
 /** A surface name: a short identifier with no whitespace. Names are
  * the surface identifiers of the design's route table (for example

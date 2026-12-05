@@ -54,8 +54,8 @@ describe("route flip release identity", () => {
 });
 
 test("one route flip commits exactly the requested M1 surfaces", () => {
-  const next = flipRoutes({}, ["health", "pages", "projects", "not-found"], "hosted");
-  expect(Object.keys(next).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+  const next = flipRoutes({}, ["pages", "projects", "not-found"], "hosted");
+  expect(Object.keys(next).sort()).toEqual(["not-found", "pages", "projects"]);
   expect(Object.values(next).every((entry) => entry.tier === "hosted" && !entry.degraded)).toBe(true);
   expect(() => flipRoutes(next, ["bad/path"], "hosted")).toThrow();
 });
@@ -67,7 +67,7 @@ test("only an exact-SHA OIDC release on workers.dev can invoke the route flip", 
     publicHost: "pm.security.cab",
     version: sha,
     jwksSource: async () => ({ keys: [key.jwk] }),
-    flip: async (surfaces: readonly string[], tier: string) => {
+    flip: async (surfaces: readonly string[], tier: "hosted" | "tunnel") => {
       flips.push({ surfaces, tier });
       return { ok: true };
     },
@@ -81,7 +81,7 @@ test("only an exact-SHA OIDC release on workers.dev can invoke the route flip", 
 
   expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev"), deps))?.status).toBe(200);
   expect(flips).toHaveLength(1);
-  expect(flips[0]).toEqual({ surfaces: ["health", "pages", "projects", "not-found"], tier: "hosted" });
+  expect(flips[0]).toEqual({ surfaces: ["pages", "projects", "not-found"], tier: "hosted" });
   expect((await handleDeployRouteFlip(request("pm.security.cab"), deps))?.status).toBe(404);
   expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "POST", "b".repeat(40)), deps))?.status).toBe(409);
   expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "GET"), deps))?.status).toBe(404);

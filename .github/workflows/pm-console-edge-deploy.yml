@@ -72,6 +72,9 @@ concurrency:
 
 jobs:
   deploy:
+    # Manual dispatches are production deploys too; only main may change
+    # the hosted Worker or request the OIDC route flip.
+    if: github.ref == 'refs/heads/main'
     name: deploy pm-console-edge
     runs-on: ubuntu-latest
     timeout-minutes: 30

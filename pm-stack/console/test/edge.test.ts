@@ -1631,18 +1631,17 @@ describe("before the host's first report", () => {
     const health = async () =>
       (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
 
-    expect((await flip(["health", "pages", "projects", "not-found"])).status).toBe(200);
+    expect((await flip(["pages", "projects", "not-found"])).status).toBe(200);
     expect((await health()).routes).toEqual({
-      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
       pages: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
       projects: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
       "not-found": { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // The batch is written once and survives a Durable Object restart.
     w.edge.now = w.makeEdge();
-    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
-    expect((await flip(["health", "pages"])).status).toBe(400);
-    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["not-found", "pages", "projects"]);
+    expect((await flip(["pages"])).status).toBe(400);
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["not-found", "pages", "projects"]);
   });
 
   test("automatic read fall and hosted recovery are persisted and visible on health", async () => {

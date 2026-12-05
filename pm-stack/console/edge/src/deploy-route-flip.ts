@@ -20,7 +20,7 @@ export interface RouteFlipClaims {
 }
 
 export interface RouteFlipJwks {
-  keys: Array<Record<string, unknown>>;
+  keys: Array<JsonWebKey & { kid?: string }>;
 }
 
 export interface VerifyRouteFlipOptions {
@@ -83,7 +83,7 @@ export async function verifyRouteFlipToken(token: string, options: VerifyRouteFl
   if (!jwk) throw new Error("unknown signing key");
   const key = await crypto.subtle.importKey(
     "jwk",
-    jwk as JsonWebKey,
+    jwk,
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
     false,
     ["verify"],
@@ -91,7 +91,7 @@ export async function verifyRouteFlipToken(token: string, options: VerifyRouteFl
   const valid = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
-    signature,
+    signature as BufferSource,
     new TextEncoder().encode(`${encodedHeader}.${encodedClaims}`),
   );
   if (!valid) throw new Error("bad token signature");
