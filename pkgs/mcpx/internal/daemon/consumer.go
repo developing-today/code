@@ -1034,28 +1034,6 @@ func (s *Server) execScript(ctx context.Context, source, session string) (*ExecR
 	return result, nil
 }
 
-// prelude gives a generated snippet the same surface a file script has:
-// every namespace as a bare identifier, globals installed.
-func prelude(nss []codegen.Namespace) string {
-	var names []string
-	for _, ns := range nss {
-		names = append(names, ns.Name)
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	b.WriteString("// --- mcpx prelude (generated) ---\n")
-	fmt.Fprintf(&b, "import tools, { call, readResource, log, emit, ToolError, installGlobals } from %q;\n",
-		"./"+runner.ClientFileName)
-	b.WriteString("installGlobals();\n")
-	if len(names) > 0 {
-		fmt.Fprintf(&b, "const { %s } = tools;\n", strings.Join(names, ", "))
-		b.WriteString("void [" + strings.Join(names, ", ") + "];\n")
-	}
-	b.WriteString("void [tools, call, readResource, log, emit, ToolError];\n")
-	b.WriteString("// --- end prelude ---\n\n")
-	return b.String()
-}
-
 // ---- generation ----
 
 // generate asks a model provider to write a script.

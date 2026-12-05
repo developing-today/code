@@ -91,5 +91,22 @@ the daily class-B job. The service reads the R2 repository URL and the
 Restic password-variable name from the local-only environment file. It
 writes `class-a.r2.json` under `~/backups/mesh/restore-verification` and
 uses the user's runtime directory for temporary restore data. The timer
-is not installed or enabled by this slice; the remaining leg/store pairs
-are unscheduled, and the mesh watchdog stays disabled.
+is not installed or enabled; the other leg/store pairs remain unscheduled,
+and the mesh watchdog stays disabled.
+
+The repo-shipped `systemd/turso-mesh-restore-verify-class-a-laptop.service`
+and `.timer` add the Wednesday 08:10 class-A/laptop slice, following the
+Tuesday R2 slot one pair per week. The unit reads
+`TURSO_MESH_LAPTOP_REPOSITORY` and the Restic password-variable name from
+the same local-only environment file, and writes `class-a.laptop.json` to
+the existing watchdog receipt directory. Its timer is not installed or
+enabled; the other leg/store pairs remain unscheduled, and the mesh
+watchdog stays disabled.
+
+The repo-shipped `systemd/turso-mesh-restore-verify-class-a-drive.service`
+and `.timer` add the Thursday 08:10 class-A/Drive slice, following the
+laptop slot one pair per week. The unit reads `TURSO_MESH_DRIVE_REPOSITORY`
+and the Restic password-variable name from the same local-only environment
+file, and writes `class-a.drive.json` to the shared watchdog receipt
+directory. Its timer is not installed or enabled; the remaining leg/store
+pairs are unscheduled, and the mesh watchdog stays disabled.

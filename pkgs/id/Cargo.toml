@@ -50,6 +50,7 @@ members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -75,6 +76,7 @@ default-members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
   "crates/id-cli",
   "crates/id-import-notion",
   "crates/id-import-atproto",
@@ -270,6 +272,9 @@ id-core = { path = "crates/id-core", default-features = false, features = [
 id-caps = { path = "crates/id-caps", default-features = false, features = [
   "test-provider",
 ] }
+# The NATS JetStream-shaped ordered-stream adapter (slice 9110-08, #10215);
+# its contract tests live in tests/nats_stream_contract.rs. Dev only.
+id-transport-nats = { path = "crates/id-transport-nats" }
 # The versioned config contract (slice 9111-01, #10178); its invariant
 # tests live in tests/config_invariants.rs.
 id-config = { path = "crates/id-config" }

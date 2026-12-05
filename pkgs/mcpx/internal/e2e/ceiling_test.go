@@ -3,11 +3,9 @@ package e2e_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -260,21 +258,4 @@ func TestRepairCannotRaiseAutonomyAboveTheCeiling(t *testing.T) {
 	if !strings.HasPrefix(got.Error, "Invalid params") {
 		t.Errorf("the refusal's own error should still come back:\n%s", b)
 	}
-}
-
-func lookBun(t *testing.T) string {
-	t.Helper()
-	return testsupport.RequireBinary(t, "bun")
-}
-
-func runBun(t *testing.T, bun string, e *env, file string, extra ...string) string {
-	t.Helper()
-	cmd := exec.Command(bun, "test", file)
-	cmd.Dir = repoRoot(t)
-	cmd.Env = append(append([]string{}, e.envVars...), extra...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("bun test %s: %v\n%s", file, err, out)
-	}
-	return string(out)
 }
