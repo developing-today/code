@@ -51,6 +51,15 @@ class PilotReplayContractTest(unittest.TestCase):
             REPLAY.parse_args(["--go-bin", "/bin/true", "--rust-bin", "/bin/true", "--unknown"])
         self.assertEqual(raised.exception.code, 2)
 
+    def test_source_commit_override_rejects_non_sha_before_execution(self):
+        # Oracle: the CLI's full lowercase SHA contract.
+        with self.assertRaises(SystemExit) as raised:
+            REPLAY.parse_args([
+                "--go-bin", str(REPLAY_PATH), "--rust-bin", str(REPLAY_PATH),
+                "--go-source-commit", "not-a-sha",
+            ])
+        self.assertEqual(raised.exception.code, 2)
+
     def test_contract_only_mode_allows_small_request_limits(self):
         executable = str(Path(__file__).resolve())
         args = REPLAY.parse_args([

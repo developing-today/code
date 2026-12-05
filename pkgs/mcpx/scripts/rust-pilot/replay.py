@@ -5,6 +5,8 @@ CLI contract: --go-bin PATH --rust-bin PATH [--clients 1,10,50]
              [--warmup N] [--requests N] [--contract-only]
 Every argument is parsed strictly before opening files, starting processes,
 or listening on a port. The benchmark uses only loopback stub upstreams.
+Optional --go-source-commit supplies the exact Go-source commit when the
+runner checkout is shallow and cannot resolve origin/main.
 """
 
 import argparse
@@ -376,7 +378,10 @@ def parse_args(argv=None):
     parser.add_argument("--warmup", type=int, default=500)
     parser.add_argument("--requests", type=int, default=10_000)
     parser.add_argument("--contract-only", action="store_true", help="run only the response-equivalence corpus")
+    parser.add_argument("--go-source-commit", help="exact Go-source commit for shallow runner checkouts")
     args = parser.parse_args(argv)
+    if args.go_source_commit and (len(args.go_source_commit) != 40 or any(c not in "0123456789abcdef" for c in args.go_source_commit)):
+        parser.error("--go-source-commit must be a full lowercase 40-character commit SHA")
     try:
         args.client_counts = [int(value) for value in args.clients.split(",")]
     except ValueError:
@@ -499,7 +504,7 @@ def main(argv=None):
             p99_improvement = 1 - rust_tool / go_tool if go_tool else 0
             rss_ratio = rust50["peak_rss_bytes"] / go50["peak_rss_bytes"] if go50["peak_rss_bytes"] else 0
             decision = decision_for(throughput_ratio, p99_improvement, rss_ratio)
-            go_source_sha = subprocess.check_output(["git", "merge-base", "HEAD", "origin/main"], cwd=ROOT, text=True).strip()
+            go_source_sha = args.go_source_commit or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
             pilot_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
             workload_sha = hashlib.sha256(WORKLOAD.read_bytes()).hexdigest()
             print(json.dumps({

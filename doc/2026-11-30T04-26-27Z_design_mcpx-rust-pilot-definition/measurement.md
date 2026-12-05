@@ -1,47 +1,43 @@
-# mcpx Rust pilot — measurement and decision (slice 2 of #13669)
+# mcpx Rust pilot — provisional local measurement (#13669)
 
-This note records the pre-registered decision for slice 2 from
-[the definition packet](../2026-11-30T04-26-27Z_design_mcpx-rust-pilot-definition/README.md),
-from a run on the pilot's committed workload against the Go reference.
+**Not a final acceptance result or production recommendation.** The pilot
+remains in draft. These measurements used unoptimized Rust debug binaries
+on a shared local machine, not a controlled release comparison. The
+HTTP-only workload and normalization of embedded JSON text also need to
+be reconciled with the definition's transport and exact-equivalence contract.
 
-## Run identity
+## Recorded run
 
-| Field | Value |
-| --- | --- |
-| Workload | `pkgs/mcpx/scripts/rust-pilot/workload-v1.json` |
-| Workload SHA-256 | `ebdb59e9beb347ad5cb1ec4a22e748f61e10ab7de6ea6f7f0e1236a79061bdab` |
-| Go `mcpserver` source commit | `cddd7aca1befc9d17c93c8ef68189b2c0f9aa240` |
-| Go reference harness commit | `020394e81533ce58aa1afc708ef28dae6fb5fdd6` (`fix(mcpx): make Rust pilot workload protocol-equivalent`) |
-| Rust pilot commit | `020394e81533ce58aa1afc708ef28dae6fb5fdd6` (same pilot branch commit) |
-| Load points | 1, 10, 50 concurrent clients; 500 warm-up + 10,000 measured requests each |
-| Contract equivalence | 20/20 corpus cases byte-identical after canonical JSON sorting |
+Raw data: [`measurement.json`](measurement.json), the second local run.
+The earlier prose quoted a different first run; the values below supersede
+that summary and agree with the raw JSON.
 
-The Go side runs the production `internal/mcpserver.Server` protocol
-handler over a deterministic loopback stub backend; the Rust side
-implements the same JSON-RPC boundary, per-client allowlist, stub
-fan-out, resource read and prompt get. Both read one generated config
-and call the same loopback stubs, isolating the protocol/aggregation hot
-path. No production cutover is performed.
+- Workload: `pkgs/mcpx/scripts/rust-pilot/workload-v1.json`
+- Workload SHA-256: `ebdb59e9beb347ad5cb1ec4a22e748f61e10ab7de6ea6f7f0e1236a79061bdab`
+- Harness/pilot commit: `020394e81533ce58aa1afc708ef28dae6fb5fdd6`
+- 500 warm-up and 10,000 measured requests at 1, 10 and 50 clients.
+- Reported Rust/Go throughput at 50 clients: **0.860×**.
+- Reported tool-call p99 improvement: **3.26%**.
+- Reported peak RSS ratio: **0.678×**.
 
-## Measurements at 50 clients
+The script classified this run as `reject` under its threshold function.
+That classification is **provisional**, not the final design decision:
+release optimization, transport coverage and equivalence must be verified
+before applying the pre-registered thresholds as acceptance evidence.
 
-| | Go reference | Rust pilot |
-| --- | --- | --- |
-| Throughput (req/s) | 2001.4 | 1818.4 |
-| tool-call p99 (ms) | 54.47 | 51.88 |
-| Peak RSS | 34.1 MB | 21.9 MB |
-| Correct contract responses | yes | yes |
+The raw report's `go_mcpserver_source_commit` was calculated as the merge
+base with `origin/main`, not the actual built checkout. That field is not
+reliable provenance for this run; the committed harness SHA above is the
+checkout identity. The replay now defaults to reporting its actual HEAD.
 
-Ratios (Rust ÷ Go): throughput **0.909×**, tool-call p99 improvement
-**4.75%**, peak RSS **0.641×**.
+## Remote verification
 
-## Decision
+- `dezren39/fleet#47547405627` passed the unit tests but failed locating the
+  Rust binary because Fleet sets `CARGO_TARGET_DIR`.
+- `dezren39/fleet#47547924039` passed Go tests, Rust tests, six Python tests
+  and the 20-case normalized response check. Its full workload reached
+  report generation, then failed because the shallow checkout had no
+  `origin/main` merge base. No successful remote benchmark report exists.
 
-**Reject**, per the pre-registered thresholds: the Rust pilot is under
-1.25× throughput and under 15% p99 improvement on the tool-call class,
-which is the band where boilerplate and maintenance costs dominate. Peak
-memory is lower (0.64×), but memory was never the adopt trigger. The full
-per-class metrics (including CPU, cold start and binary size), response
-digests and run metadata are preserved in [`measurement.json`](measurement.json).
-
-This does not authorise a production cutover or a full mcpx rewrite.
+Neither skipped PR checks nor failed remote runs are claimed as acceptance.
+No production cutover or full mcpx rewrite is authorized by this pilot.
