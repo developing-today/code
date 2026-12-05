@@ -623,8 +623,9 @@ in
     ]
     ++ (with inputs; [
       #rose-pine-hyprcursor.packages.${pkgs.system}.default
-      nix-output-monitor.packages.${system}.default
-      ssh-to-age.packages.${system}.default
+      # nix-output-monitor and ssh-to-age now come from the pinned nixpkgs
+      # (the same versions) instead of dedicated flake inputs; see the
+      # notes in flake.nix.
       nix-search.packages.${system}.default
       zenBidi # zen + structural WebDriver BiDi on 127.0.0.1:19226 (code#5924)
       #hyprland-qtutils.packages.${system}.hyprland-qtutils
@@ -669,6 +670,7 @@ in
     # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
     ++ (with pkgs; [
       age
+      ssh-to-age # convert ssh ed25519 keys to age keys
       wpa_supplicant_gui
       # Cloudflare Workers CLI; available as a native nixpkgs package.
       wrangler
@@ -681,7 +683,6 @@ in
       # Embedded development: ESP32/ESP8266, Arduino, RP2040, AVR, ARM and RISC-V
       esptool
       esptool-ck
-      espflash
       espflash # was cargo-espflash, renamed upstream
       cargo-espmonitor
       espup
@@ -1068,10 +1069,8 @@ in
       # kubernetes-helm-wrapped
       # helmfile-wrapped
       helmsman
-      helmsman
       helm-docs
       helm-dashboard
-      helm-docs
       kustomize-sops
       kustomize
       kubernetes-code-generator
@@ -1260,7 +1259,6 @@ in
       neovim
       nerd-font-patcher
       nerdfix
-      nerdfix
       #nerdfonts
       nh
       niv
@@ -1352,7 +1350,6 @@ in
       xwayland
       yazi
       yq
-      zathura
       zathura
       magic-wormhole-rs
       wormhole-william
@@ -1450,9 +1447,6 @@ in
       yad # I use yad-calendar with polybar
       xdotool
       #google-chrome
-
-      # PDF viewer
-      zathura
 
       # Music and entertainment
       spotify

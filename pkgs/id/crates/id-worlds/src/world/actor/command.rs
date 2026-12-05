@@ -76,6 +76,8 @@ impl WorldCommand {
             Self::DeliverPortal { .. } => "DeliverPortal",
             Self::CapsInfo { .. } => "CapsInfo",
             Self::SetIsolation { .. } => "SetIsolation",
+            Self::Expel { .. } => "Expel",
+            Self::Admit { .. } => "Admit",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
             Self::IsolationInfo { .. } => "IsolationInfo",
             Self::SetCrossWorldWrite { .. } => "SetCrossWorldWrite",
@@ -514,6 +516,18 @@ pub(crate) enum WorldCommand {
         authority: Authority,
         act: &'static str,
         reply: oneshot::Sender<Result<()>>,
+    },
+    /// A holder of the governance action expel: expel an account (#18842).
+    Expel {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the governance action admit: lift an expulsion (#18842).
+    Admit {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin or moderator: change the world's isolation.
     SetIsolation {
