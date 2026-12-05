@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-54-51Z_verification_workers-programme-frontier-14866-after-20000/` — #20047 slice of #14866: frontier re-verification after slice #20000 (PR #20009) — frontier UNMOVED since 2026-12-05T03:57:55Z; live roster of 20 sub-issues re-read; wake WAKE-2207N-14866 recorded. Author: Archer lane 2207-N.
+
 - `2026-12-05T04-52-01Z_verification_backup-mesh-frontier-9093-after-19999/` — #20046 slice of #9093: frontier re-verification after slice #19999 (PR #20004) — frontier MOVED: mesh legs #13456 (2026-12-05T03:55:04Z) + #13457 (2026-12-05T04:07:40Z) updated after #19999 closed; wake WAKE-2207N-9093 recorded. Author: Archer lane 2207-N.
 
 - `2026-12-05T04-00-42Z_verification_mcpx-maintenance-frontier-after-19988/` — #20003 slice of #12459: frontier re-verification after slice #19988 — strict wake still not fired (#10471 open, upd 2026-12-04T21:46:40Z, no new sub-issue); current-main `basic: test` timing verdict still outstanding on queue task 23683's parked dispatch path. Author: Archer lane 2107-I.
