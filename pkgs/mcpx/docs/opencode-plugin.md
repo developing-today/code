@@ -8,7 +8,7 @@ id:           the-opencode-plugin
 since:        pre-release
 created:      2026-09-29T17:00:00-05:00
 last-updated: 2026-09-29T17:00:00-05:00
-status:       proposed
+status:       historical V1 design; the V1 adapter was retired by PR #19876
 note:         findings + design sketch
 ```
 
@@ -17,6 +17,9 @@ v1 and v2 (§1–2), sketches the v1 design that follows from it (§3), and
 separates the parts that are about opencode from the parts that are about
 connecting _any_ agent harness to mcpx (§5), because the same plugin is
 wanted for codex, claude, pi and manus.
+
+> Historical record only: the V1 adapter described here is no longer shipped.
+> The supported native integration is the [OpenCode V2 plugin](opencode-plugin-v2.md).
 
 ---
 
