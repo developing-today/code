@@ -208,7 +208,9 @@ The script keeps its watched-workflow lists in sync with
 `main-broken.yml`'s `workflow_run.workflows` list (when that file is
 present in the checkout) and fails when the two disagree; if a watched
 workflow is renamed or its trigger class changes, update both in the
-same change. A failed, cancelled, skipped, or in-progress verdict — or
+same change. The `workflow-lint.yml` `main-broken-contracts` job runs
+`release-gate.sh --self-test`, so list drift fails CI. A failed,
+cancelled, skipped, or in-progress verdict — or
 a workflow with no qualifying runs at all — refuses the release. A tag
 on a stale commit is refused even if its older runs were green. The
 checks use the Actions API and require `actions: read` permission.
