@@ -199,7 +199,12 @@ FALLBACK record, not from Postgres:
   fallback-held issue. No bulk import of fallback labels was
   needed beyond the outbox packets above.
 
-## After cutover: the Postgres gap (manual footnote only)
+## After cutover: the Postgres gap (historical, not executable)
+
+> **Superseded 2026-12-05:** the project was deleted. The PG-return,
+> PG-wins and finalize-script instructions below are historical only.
+> Follow the [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md):
+> preserve verified archive history without replaying stale queue/control state.
 
 The Postgres backfill is DROPPED as the plan of record. If the
 muse-dev2 data plane ever becomes available again, anything
@@ -214,7 +219,12 @@ unrelated to the queue. End state for muse-dev2:
 **decommissioned — left in place, unused — never deleted**
 (Drew's data plan, 2026-11-06 21:49 CST).
 
-## Rollback
+## Rollback (historical PG target, not executable)
+
+> **Superseded 2026-12-05:** `muse-dev2` is deleted, not temporarily down.
+> Do not execute the PG rollback below; it cannot restore service. This
+> record does not prescribe rollback of the current successor deployment.
+> See the [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md).
 
 Remove `30-turso-queue.conf`, daemon-reload, restart
 `queue-broker.service` (returns to the #6450 Postgres build from
