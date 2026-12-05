@@ -3897,10 +3897,13 @@ mod tests {
         assert_eq!(a.next().await.unwrap()["type"], "snapshot");
         assert_eq!(w.next().await.unwrap()["type"], "snapshot");
 
-        // A join-only participant cannot speak; only they hear about it.
+        // Oracle: a join-only participant cannot speak; the scope preflight
+        // rejects before dispatch, and only they hear about it.
         w.say(serde_json::json!({"type":"chat","text":"psst"}))
             .await;
-        assert_eq!(w.next().await.unwrap()["message"], "world event rejected");
+        let refusal = w.next().await.unwrap();
+        assert_eq!(refusal["type"], "error", "{refusal}");
+        assert_eq!(refusal["message"], "join denied", "{refusal}");
 
         // Chat reaches the guest; the join-only watcher hears the next
         // non-chat event instead, past a gap in sequence numbers.
@@ -4127,14 +4130,15 @@ mod tests {
         assert_eq!(frame["event"]["sequence"], 2, "{frame}");
         assert!(!frame.to_string().contains("secret"));
 
-        // A reader may not speak.
+        // Oracle: HISTORY permits reading, not speaking. The CHAT scope
+        // preflight refuses this frame before dispatch.
         reading
             .say(serde_json::json!({"type":"chat","text":"hi"}))
             .await;
-        assert_eq!(
-            reading.next().await.unwrap()["message"],
-            "world event rejected"
-        );
+        let refusal = reading.next().await.unwrap();
+        assert_eq!(refusal["type"], "error", "{refusal}");
+        assert_eq!(refusal["message"], "join denied", "{refusal}");
+        assert_eq!(world.snapshot(guest).await.unwrap().current_sequence, 2);
     }
 
     // ---- Design #835 phase 3 (#8036): joined builder/moderator frames ----
