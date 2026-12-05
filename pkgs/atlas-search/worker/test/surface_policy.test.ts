@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fetchMock } from "./fetch-mock";
 import { searchService } from "../src/service";
 import { ceilingForAgent, corporaForAgent, parseAgentPolicy } from "../src/mcp_policy";
+import { queryKey } from "../src/key";
 import { SURFACE_POLICY, OUT_OF_SCOPE_CORPUS } from "./surface-policy";
 
 // Four-surface policy coverage for #17146. The live issuance/probe is a
@@ -48,6 +49,7 @@ describe("Atlas four-surface policy (#17146)", () => {
 // requested scope, and it must refuse an answer whose reported
 // effective_corpora differs (a backend that ignored or widened the scope).
 let reportedScope: unknown = ["agent-memory"];
+let reportedCeiling: unknown = "personal";
 
 beforeAll(() => {
   fetchMock.activate();
@@ -63,7 +65,7 @@ beforeAll(() => {
       statusCode: 200,
       data: JSON.stringify({
         status: "complete",
-        effective_ceiling: "personal",
+        effective_ceiling: reportedCeiling,
         effective_corpora: reportedScope,
         total_results: 0,
         results: [],
@@ -87,14 +89,48 @@ describe("Atlas four-surface corpus refusal (#17146)", () => {
     expect(result.effective_corpora).toEqual(["repo-docs"]);
   });
 
-  it("refuses a surface when the backend widens the scope to an out-of-allowlist corpus", async () => {
-    // opencode is scoped to repo-docs; a backend that also reports the
-    // out-of-allowlist corpus must be refused, not served.
-    reportedScope = ["repo-docs", OUT_OF_SCOPE_CORPUS];
-    const err = await searchService(env, "q", 5, "personal", "hosted-per-user", ["repo-docs"]).catch(
-      (e: unknown) => e,
-    );
-    expect(err).toMatchObject({ status: 502 });
-    expect((err as Error).message).toContain("effective_corpora");
+  it("refuses an out-of-allowlist corpus for every surface", async () => {
+    for (const [agent, policy] of Object.entries(SURFACE_POLICY)) {
+      const requested = [...policy.corpora];
+      reportedCeiling = policy.ceiling; // serve the correct ceiling so the scope check is what fires
+      reportedScope = [...requested, OUT_OF_SCOPE_CORPUS];
+      const err = await searchService(env, "q", 5, policy.ceiling, "hosted-per-user", requested).catch(
+        (e: unknown) => e,
+      );
+      expect(err, agent).toMatchObject({ status: 502 });
+      expect((err as Error).message, agent).toContain("effective_corpora");
+    }
+  });
+
+  it("keys each surface's cached answer by its own scope, so a wider entry cannot be served narrow", async () => {
+    // The same normalized query under a wider scope must not collide with
+    // the narrow surface's key (KEY_SCHEMA 4 binds corpora into the key).
+    const wide = await queryKey({ q: "lease expiry", ceiling: "personal", context: "hosted-per-user", corpora: ["repo-docs", OUT_OF_SCOPE_CORPUS], k: 5 });
+    const narrow = await queryKey({ q: "lease expiry", ceiling: "personal", context: "hosted-per-user", corpora: ["repo-docs"], k: 5 });
+    expect(wide).not.toBe(narrow);
+  });
+
+  it("derives cache keys from policy scope: shared scopes share, distinct scopes differ", async () => {
+    // The cache key is policy-derived, not identity-derived, so two
+    // surfaces with the same ceiling+scope correctly share an entry,
+    // while every distinct scope is isolated. Oracle: the fixture policy.
+    const keyFor = (agent: keyof typeof SURFACE_POLICY) =>
+      queryKey({
+        q: "probe",
+        ceiling: SURFACE_POLICY[agent].ceiling,
+        context: "hosted-per-user",
+        corpora: [...SURFACE_POLICY[agent].corpora],
+        k: 5,
+      });
+    const [openclaw, opencode, openchamber, muse] = await Promise.all([
+      keyFor("openclaw"),
+      keyFor("opencode"),
+      keyFor("openchamber"),
+      keyFor("muse-lane"),
+    ]);
+    // OpenCode and OpenChamber are the same policy today -> same entry.
+    expect(opencode).toBe(openchamber);
+    // The other three scopes are isolated from one another.
+    expect(new Set([openclaw, opencode, muse]).size).toBe(3);
   });
 });
