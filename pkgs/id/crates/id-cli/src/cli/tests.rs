@@ -2901,6 +2901,36 @@ fn test_world_client_commands_never_dispatch_serve() {
 }
 
 #[test]
+fn world_announce_accepts_complete_pre_join_facts_inputs() {
+    let node = "ab".repeat(32);
+    let parsed = Cli::try_parse_from([
+        "id",
+        "world",
+        "announce",
+        "--key-file",
+        "world.key",
+        "--node",
+        &node,
+        "--name",
+        "Harbor",
+        "--ruleset",
+        "harbor-rules-v1",
+        "--capability",
+        "chat.say",
+        "--capability",
+        "players.list",
+        "--persistence-policy",
+        "local-durable",
+        "--platform",
+        "roc-world",
+        "--facts-epoch",
+        "2",
+    ]);
+
+    assert!(parsed.is_ok(), "pre-join facts flags should parse: {parsed:?}");
+}
+
+#[test]
 fn test_cli_parse_world_roles_and_list_json() {
     let node = "a".repeat(64);
     let cli = Cli::parse_from([
