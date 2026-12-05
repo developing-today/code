@@ -96,7 +96,8 @@ for fragment in (
     "mcpxAtlasSurfaceBindings.openclaw.endpoint",
     "MCPX_PLUGIN_PINNED_ENDPOINT=1",
     "MCPX_SURFACE_BINDING = \"openclaw\"",
-    "openclaw-gateway.Service.Environment",
+    "systemd.user.services.openclaw-gateway = {",
+    "Service.Environment = lib.mkIf atlasSurfaceIsolationEnabled",
     "mcpx-atlas-openclaw.service",
 ):
     if fragment not in openclaw:
