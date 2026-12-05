@@ -1054,7 +1054,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn capacity_metrics_frame_reports_host_and_identity_free_session_metrics() {
+    async fn capacity_metrics_frame_reports_host_metrics_and_overload_state() {
         // F11.7 slice 1: after a scripted session (invite, join, input),
         // the `metrics` frame reads back every host metric `id world
         // stats` surfaces.
@@ -1124,6 +1124,11 @@ mod tests {
         assert!(
             metrics["host_capacity"].is_object(),
             "world stats must include the hub's host-wide snapshot: {metrics}"
+        );
+        assert_eq!(metrics["overload"]["level"], "healthy", "{metrics}");
+        assert_eq!(
+            metrics["overload"]["actions"]["refuse_new_guest_work"], false,
+            "a healthy host does not refuse guest work: {metrics}"
         );
         assert_eq!(metrics["host_capacity"]["active_worlds"], 1, "{metrics}");
         // The invite-only host phase and the rejected stranger are not
