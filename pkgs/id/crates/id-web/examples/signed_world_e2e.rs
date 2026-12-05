@@ -20,15 +20,23 @@ use iroh_gossip::net::Gossip;
 use tokio::net::TcpListener;
 
 const ADMIN: &str = "signed-world-e2e-local-only";
-const WASM: &[u8] = include_bytes!("../../../e2e/fixtures/roc-screen.wasm");
+const SCREEN_WASM: &[u8] = include_bytes!("../../../e2e/fixtures/roc-screen.wasm");
+const TEXT_COUNTER_WASM: &[u8] = include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let port: u16 = std::env::args()
-        .nth(1)
-        .context("usage: signed_world_e2e <loopback-port>")?
+    let mut args = std::env::args().skip(1);
+    let port: u16 = args
+        .next()
+        .context("usage: signed_world_e2e <loopback-port> [screen|text-counter]")?
         .parse()
         .context("parse loopback port")?;
+    let fixture = args.next();
+    let (program_name, wasm) = match fixture.as_deref().unwrap_or("screen") {
+        "screen" => ("roc-screen-e2e", SCREEN_WASM),
+        "text-counter" => ("text-counter-e2e", TEXT_COUNTER_WASM),
+        _ => anyhow::bail!("unknown signed world test fixture"),
+    };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let temp = tempfile::tempdir()?;
     let endpoint = Endpoint::builder(presets::Minimal)
@@ -48,9 +56,9 @@ async fn main() -> Result<()> {
     // A fresh publisher only exists in this disposable fixture process.
     let signer = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     let bundle = export_with_capability_release(
-        WASM.to_vec(),
+        wasm.to_vec(),
         ProgramSpec {
-            name: "roc-screen-e2e",
+            name: program_name,
             version: 1,
             licence: None,
             description: None,

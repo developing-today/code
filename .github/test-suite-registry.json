@@ -189,8 +189,15 @@
     },
     {
       "id": "id.roc.library",
-      "paths": ["pkgs/id/examples/roc-world/**", "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh"],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check)",
+      "paths": [
+        "pkgs/id/examples/roc-world/**",
+        "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh",
+        "pkgs/id/packages/id-currency-quote/Quote.roc",
+        "pkgs/id/packages/id-currency-quote/package.roc",
+        "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
+        "pkgs/id/packages/id-currency-quote/tests/package.roc"
+      ],
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "check_each / roc-test",
@@ -198,8 +205,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957],
-      "notes": "Includes roc-cap-demo-test.sh through scripts/roc-test.sh; fails closed if the pinned Roc compiler is missing (#813)."
+      "related_issues": [5957, 19948],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
     },
     {
       "id": "id.roc.examples",
@@ -703,21 +710,6 @@
       "status": "mapped",
       "related_issues": [6866],
       "reason": "The active scripts-test PR workflow explicitly checks for this file before running the selector regressions; mcpx-test includes a separate dispatch-only step too."
-    },
-    {
-      "id": "mcpx.plugin.v1",
-      "paths": ["pkgs/mcpx/plugin/opencode/mcpx/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/",
-      "venue": {
-        "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "plugin / bun test",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "uncovered-in-fact",
-      "phase3_issue": 6187,
-      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898).",
-      "notes": "Five files; live-daemon ops cases require OPS_LIVE_SOCKET. Root .opencode mirror is diff-checked, not a separate suite."
     },
     {
       "id": "mcpx.plugin.v2",
@@ -1643,6 +1635,7 @@
       "paths": [
         "pm-stack/aggregator/test/*.test.ts",
         "pm-stack/aggregator/src/*.test.ts",
+        "pm-stack/aggregator/tests/*.test.ts",
         "pm-stack/aggregator/src/sources/repo-roadmap.test.ts"
       ],
       "invocation": "cd pm-stack/aggregator && bun test",
@@ -2855,6 +2848,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/memory.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/memory_files.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/producer_metadata.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/notes.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/occurrences.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/permission_model.rs",
@@ -3277,15 +3271,15 @@
     {
       "id": "mcpx.plugin.core",
       "paths": ["pkgs/mcpx/plugin/core/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/ plugin/core/",
+      "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "Plugin tests (bun)",
+        "job_step": "bun test",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Registered 2026-11-14 (#6188 ratchet): the mcpx.yml Plugin tests step already runs plugin/core alongside the v1 plugin suite; the registry named only v1/v2 until now."
+      "notes": "Shared daemon client tests remain active after the v1 OpenCode adapter retirement; the V2 adapter imports this packaged core directly."
     },
     {
       "id": "mcpx.worker",
@@ -3605,7 +3599,8 @@
         "pkgs/id/crates/id-store/tests/related_links.rs",
         "pkgs/id/crates/id-store/tests/talk_page.rs",
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
-        "pkgs/id/crates/id-worlds/tests/kitty_golden.rs"
+        "pkgs/id/crates/id-worlds/tests/kitty_golden.rs",
+        "pkgs/id/crates/id-worlds/tests/replication_chaos_harness.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest run --all-features for default workspace members, which includes every crate listed here)",
       "venue": {
@@ -3616,7 +3611,7 @@
       },
       "status": "mapped",
       "related_issues": [17808],
-      "notes": "Registered by #17808: these 26 member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged all 25 as unwired. Registry-truthing only; no venue change."
+      "notes": "Registered by #17808: these member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged them as unwired. The deterministic replication chaos harness added in #19878 is included in that same invocation; no venue change."
     },
     {
       "id": "id.rust.hw-shell-tests",

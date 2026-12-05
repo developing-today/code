@@ -41,6 +41,11 @@ export function createD1LivePrincipalResolver(database: D1DatabaseLike, door: Id
              WHERE binding.binding_id = role_grant.binding_id
                AND binding.account_id = ?
                AND binding.status = 'active'
+               AND EXISTS (
+                 SELECT 1 FROM account
+                 WHERE account.account_id = binding.account_id
+                   AND account.state = 'active'
+               )
            )`,
       );
       const result = await statement.bind(bindingId, bindingId, accountId).all<RoleGrantRow>();

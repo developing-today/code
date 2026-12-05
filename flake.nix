@@ -56,12 +56,10 @@ rec {
     #rose-pine-hyprcursor.url = "github:ndom91/rose-pine-hyprcursor"; #?shallow=1";
     nixos-facter-modules.url = "github:numtide/nixos-facter-modules"; # ?shallow=1";
     affinity-nix.url = "github:mrshmllow/affinity-nix/c17bda86504d6f8ded13e0520910b067d6eee50f"; # ?shallow=1"; # need 2.5.7 before can update
-    nix-output-monitor = {
-      url = "github:maralorn/nix-output-monitor"; # ?shallow=1";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-    };
+    # NOTE: the nix-output-monitor input was removed 2026-12-05: the pinned
+    # nixpkgs now carries the same 2.2.0, and the flake pulled a separate
+    # git-hooks/pre-commit-hooks subtree for a duplicate of a package that was
+    # already in systemPackages. The package now comes from nixpkgs.
     clan-core.url = "https://git.clan.lol/clan/clan-core/archive/main.tar.gz"; # shallow=1
     # TODO: update! way out of date even as of 2026-03
     server.url = "github:developing-today-forks/server.nix/master"; # ?shallow=1";
@@ -85,7 +83,9 @@ rec {
       inputs.flake-utils.follows = "flake-utils";
     };
     # determinate.url = "https://flakehub.com/f/DeterminateSystems/determinate/0.1"; # "; #?shallow=1
-    ssh-to-age.url = "github:Mic92/ssh-to-age"; # ?shallow=1";
+    # NOTE: the ssh-to-age input was removed 2026-12-05: nixpkgs carries the
+    # same 1.3.0, and the flake input only added a pre-commit-hooks subtree
+    # whose nested nativeBuildInputs tripped the 26.05 deprecation warnings.
     impermanence.url = "github:Nix-community/impermanence"; # ?shallow=1";
     disko = {
       url = "github:nix-community/disko"; # ?shallow=1";

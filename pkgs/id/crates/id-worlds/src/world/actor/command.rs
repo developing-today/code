@@ -11,9 +11,9 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::world_caps::CapsReport;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_function_tick::FunctionTickDriver;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
 impl WorldCommand {
@@ -66,7 +66,7 @@ impl WorldCommand {
             Self::AdminSetScheduleGrant { .. } => "AdminSetScheduleGrant",
             Self::DeliverSchedule { .. } => "DeliverSchedule",
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
@@ -76,6 +76,8 @@ impl WorldCommand {
             Self::DeliverPortal { .. } => "DeliverPortal",
             Self::CapsInfo { .. } => "CapsInfo",
             Self::SetIsolation { .. } => "SetIsolation",
+            Self::Expel { .. } => "Expel",
+            Self::Admit { .. } => "Admit",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
             Self::IsolationInfo { .. } => "IsolationInfo",
             Self::SetCrossWorldWrite { .. } => "SetCrossWorldWrite",
@@ -445,7 +447,7 @@ pub(crate) enum WorldCommand {
     },
     /// Install the host-owned per-user function mapper and resolver for the
     /// next tick.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     InstallFunctionTickRuntime {
         driver: FunctionTickDriver,
         resolver: IntentResolver,
@@ -514,6 +516,18 @@ pub(crate) enum WorldCommand {
         authority: Authority,
         act: &'static str,
         reply: oneshot::Sender<Result<()>>,
+    },
+    /// A holder of the governance action expel: expel an account (#18842).
+    Expel {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the governance action admit: lift an expulsion (#18842).
+    Admit {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin or moderator: change the world's isolation.
     SetIsolation {

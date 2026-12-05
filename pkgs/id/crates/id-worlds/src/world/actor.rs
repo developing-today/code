@@ -8,9 +8,9 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::Instrument;
 
 use crate::world_caps::{CapsReport, Decision, Subscription};
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_function_tick::FunctionTickDriver;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
 mod command;
@@ -137,11 +137,11 @@ pub(crate) struct WorldActor {
     pub(crate) journal: Option<Box<dyn WorldJournal>>,
     /// The per-user function mapper, installed by the world's host
     /// composition when user functions are enabled.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub(crate) function_tick_driver: Option<FunctionTickDriver>,
     /// The configured per-entity resolver for the tick the function
     /// mapper is currently collecting.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub(crate) intent_resolver: Option<IntentResolver>,
     /// Cross-world schedule delivery sink (#1355 part 2), installed by
     /// the composition layer. `None` leaves cross-world schedules
@@ -1973,7 +1973,7 @@ impl WorldActor {
                 self.schedule_delivery = Some(delivery);
                 let _ = reply.send(());
             }
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             WorldCommand::InstallFunctionTickRuntime {
                 driver,
                 resolver,
@@ -2060,6 +2060,36 @@ impl WorldActor {
                 reply,
             } => {
                 let result = self.accept_portal_delivery(&source, message).await;
+                let _ = reply.send(result);
+            }
+            WorldCommand::Expel {
+                authority,
+                subject,
+                reply,
+            } => {
+                let result = self.expel(&authority, &subject);
+                let changed = matches!(result, Ok(true));
+                self.audit_admin_result(
+                    authority_identity(&authority),
+                    "Expel",
+                    serde_json::json!({"subject": subject, "changed": changed}),
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::Admit {
+                authority,
+                subject,
+                reply,
+            } => {
+                let result = self.admit(&authority, &subject);
+                let changed = matches!(result, Ok(true));
+                self.audit_admin_result(
+                    authority_identity(&authority),
+                    "Admit",
+                    serde_json::json!({"subject": subject, "changed": changed}),
+                    result.is_ok(),
+                );
                 let _ = reply.send(result);
             }
             WorldCommand::SetIsolation {
@@ -4638,9 +4668,9 @@ impl WorldActor {
             core,
             program,
             journal,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             function_tick_driver: None,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             intent_resolver: None,
             provider_broker,
             storage_failed: false,

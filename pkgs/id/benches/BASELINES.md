@@ -611,12 +611,14 @@ across machine classes, configurations, units, or workload/interface
 IDs. The legacy `bench` lines and `baseline.txt` remain the
 compatibility view for the `in_process` medians.
 
-Machine classes are #5894's canonical pair: `fleet-laptop` (this
+Machine classes include #5894's canonical pair: `fleet-laptop` (this
 file's reference class; the default when `ID_BENCH_MACHINE_CLASS`
 is unset) and `ci-runner` (relative-only; the `id bench` workflow
-sets it explicitly). The workflow uploads `results.jsonl` with the
-raw bench output in the `bench-output` artifact and links it from
-the job summary, which is an index, not the record.
+sets it explicitly). The #13088 feasibility run adds the design-defined
+`server-class` for the qualified 100x host; it is a separate comparison
+series. The workflow uploads `results.jsonl` with the raw bench output
+in the `bench-output` artifact and links it from the job summary, which
+is an index, not the record.
 
 `baseline.jsonl` beside this file is the committed fleet-laptop
 matrix baseline, produced by the same re-baseline procedure as

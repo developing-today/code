@@ -13,8 +13,9 @@ use std::collections::{BTreeSet, HashMap};
 use tokio::sync::oneshot;
 
 mod delivery;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 mod function_tick;
+mod membership;
 mod moderation;
 mod portal;
 
@@ -1183,7 +1184,7 @@ impl WorldActor {
                 "now": self.core.clock().now_ms(),
             });
             if self.deliver(event.to_string()).await.delivered() {
-                #[cfg(feature = "sandbox")]
+                #[cfg(feature = "sandbox-exec")]
                 self.fire_function_tick().await;
             }
         }

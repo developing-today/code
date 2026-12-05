@@ -50,6 +50,7 @@ members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -75,6 +76,7 @@ default-members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
   "crates/id-cli",
   "crates/id-import-notion",
   "crates/id-import-atproto",
@@ -88,17 +90,25 @@ default-members = [
 # =============================================================================
 
 [features]
-default = ["sandbox", "world"]
-sandbox = [
-  "world",
-  "id-core/sandbox",
-  "id-caps/sandbox",
-  "id-worlds/sandbox",
-  "id-cli/sandbox",
+default = ["world-state", "sandbox-exec"]
+world-state = [
+  "id-core/world-state",
+  "id-worlds/world-state",
+  "id-cli/world-state",
+  "dep:num-bigint",
 ]
-world = ["id-core/world", "id-cli/world", "dep:num-bigint"]
-ssh = ["world", "id-worlds/ssh", "id-cli/ssh"]
-web = ["world", "dep:id-web", "id-core/web", "id-cli/web"]
+sandbox-exec = [
+  "world-state",
+  "id-core/sandbox-exec",
+  "id-caps/sandbox",
+  "id-worlds/sandbox-exec",
+  "id-cli/sandbox-exec",
+]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
+ssh = ["world-state", "id-worlds/ssh", "id-cli/ssh"]
+web = ["world-state", "dep:id-web", "id-core/web", "id-cli/web"]
 # Mainline DHT address lookup (P7.3, decision 15). Off in the default build; the implementation is in id-sync and the command wiring is in id-cli.
 dht = ["id-sync/dht", "id-cli/dht"]
 # Live-cluster binding for the currency PoC (#2289): the official TigerBeetle
@@ -193,7 +203,7 @@ rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tigerbeetle = { version = "=0.17.9", optional = true }
+tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }
 # TOML parser for the server config (P2.9).
 toml = "1"
@@ -259,6 +269,9 @@ id-core = { path = "crates/id-core", default-features = false, features = [
 id-caps = { path = "crates/id-caps", default-features = false, features = [
   "test-provider",
 ] }
+# The NATS JetStream-shaped ordered-stream adapter (slice 9110-08, #10215);
+# its contract tests live in tests/nats_stream_contract.rs. Dev only.
+id-transport-nats = { path = "crates/id-transport-nats" }
 # The versioned config contract (slice 9111-01, #10178); its invariant
 # tests live in tests/config_invariants.rs.
 id-config = { path = "crates/id-config" }
@@ -320,6 +333,12 @@ udp-addr-index = "0.2"
 [[test]]
 name = "dht_testnet"
 required-features = ["dht"]
+
+# The bridge PoC integration fixture uses the root package's optional SQLite
+# edge; keep it out of no-world-state builds.
+[[test]]
+name = "bridge_poc"
+required-features = ["world-state"]
 
 # The world-discovery registry test (#18519) needs the `dht` feature.
 [[test]]

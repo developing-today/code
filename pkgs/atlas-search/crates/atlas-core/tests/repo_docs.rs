@@ -113,12 +113,23 @@ fn four_roots_provenance_replay_and_edit_match_snapshot_oracle() {
     );
     for item in &items {
         let meta: serde_json::Value = serde_json::from_str(item.meta.as_ref().unwrap()).unwrap();
-        assert_eq!(meta["corpus"], "repo-docs");
-        assert_eq!(meta["agent"], "muse");
-        assert_eq!(meta["source_ref"].as_str(), item.source.as_deref());
-        assert_eq!(meta["zone"], "fleet");
-        assert_eq!(meta["sensitivity"], "internal");
-        assert!(meta["updated_at"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["fields"]["kind"], "prose");
+        assert_eq!(meta["fields"]["sensitivity"], "personal");
+        assert_eq!(meta["extras"]["corpus"], "repo-docs");
+        assert_eq!(meta["extras"]["agent"], "muse");
+        assert_eq!(
+            meta["extras"]["source_ref"].as_str(),
+            item.source.as_deref()
+        );
+        assert_eq!(meta["extras"]["zone"], "fleet");
+        assert_eq!(meta["extras"]["sensitivity"], "internal");
+        assert!(
+            meta["extras"]["updated_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
     }
     let before = snapshot(&c, -1);
     assert!(
