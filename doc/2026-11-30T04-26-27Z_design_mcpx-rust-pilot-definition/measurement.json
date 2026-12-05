@@ -1,6 +1,15 @@
 {
   "contract_cases": 20,
-  "decision": "reject",
+  "decision": null,
+  "acceptance_eligible": false,
+  "evidence_status": "archived-exploratory-not-an-acceptance-decision",
+  "exploratory_threshold_outcome": "reject",
+  "ineligibility_reasons": [
+    "Debug Rust build and HTTP-only client workload",
+    "Embedded JSON text was normalized rather than compared exactly",
+    "Warm-up included in throughput timing",
+    "No log-grounded normal-day stdio/HTTP traffic ratio"
+  ],
   "format": "mcpx-rust-pilot-report/v1",
   "go_mcpserver_source_commit": "9cee66f0f8138aca02a010ab397cfa7c5ff6ee7e",
   "go_reference_harness_commit": "020394e81533ce58aa1afc708ef28dae6fb5fdd6",
