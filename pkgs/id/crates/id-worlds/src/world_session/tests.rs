@@ -1770,7 +1770,8 @@ mod tests {
         // Oracle: the real Iroh protocol accepts the first boundary check,
         // then the serialized world actor observes a newly denied policy at
         // commit. The request is refused and no incoming friend is retained.
-        use id_sync::envelope_net::{ENVELOPE_ALPN, EnvelopeProtocol, Outcome, deliver};
+        use id_sync::envelope_net::{ENVELOPE_ALPN, EnvelopeProtocol, deliver};
+        use id_sync::envelope_outbox::Outcome;
         use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
 
         async fn endpoint() -> Endpoint {
