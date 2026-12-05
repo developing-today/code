@@ -309,7 +309,7 @@ describe("MOB-09 JSON values (oracle: design §3.1–3.2 value equality)", () =>
       [{ a: 1, omitted: undefined }, { a: 1 }],
       [[undefined, Number.NaN, Infinity], [null, null, null]],
       [new Array(2), [null, null]],
-      [new Date(ISSUED), ISSUED],
+      [new Date(ISSUED), "2026-11-25T12:00:00.000Z"],
       [{ toJSON: () => ({ b: 2, a: 1 }) }, { a: 1, b: 2 }],
       [undefined, undefined],
       [-0, 0],
