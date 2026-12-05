@@ -27,6 +27,8 @@ Fail-closed rules:
 - External-content FTS5 tables are emitted without their module-owned
   shadow tables, then rebuilt from the exported content table. The later
   vector-index filter records libsql vector-index statements for restore.
+- libsql vector-index shadow tables and their metadata are omitted; the
+  vectors remain, and the recorded index statement rebuilds this derived data.
 - A virtual-table module this layout cannot rebuild (including contentless
   FTS5) is refused with exit 3 instead of being written half-right. Those
   databases keep the `/dump` path.
@@ -40,6 +42,7 @@ The database token is read from the first line of stdin, never from
 argv or the environment, and is never printed.
 
 Usage: paged_dump.py --base URL --out PATH [--deadline-seconds N]
+Optional environment: TURSO_PAGED_PAGE_ROWS (positive integer; default 500).
 Exit: 0 written; 1 failed (network, server or write error); 2 usage;
 3 the schema needs the `/dump` path.
 """
@@ -71,6 +74,10 @@ class ExportError(Exception):
     """The export could not complete."""
 
 
+class IncompletePageError(ExportError):
+    """A pipeline page response remained truncated after transport retries."""
+
+
 class LibsqlHttp:
     """One statement per pipeline request, each retried on its own."""
 
@@ -88,6 +95,7 @@ class LibsqlHttp:
             {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
         ).encode("utf-8")
         last = None
+        last_exception = None
         for attempt in range(REQUEST_ATTEMPTS):
             if time.monotonic() >= self.deadline:
                 break
@@ -101,6 +109,7 @@ class LibsqlHttp:
                         f"HTTP {exc.code} from the pipeline API"
                     ) from None
                 last = f"HTTP {exc.code}"
+                last_exception = exc
             except (
                 urllib.error.URLError,
                 OSError,
@@ -108,10 +117,15 @@ class LibsqlHttp:
                 http.client.HTTPException,
             ) as exc:
                 last = type(exc).__name__
+                last_exception = exc
             else:
                 return _result(data, sql)
             if attempt + 1 < REQUEST_ATTEMPTS:
                 self.sleep(min(RETRY_BASE_DELAY_SECONDS * 2**attempt, 30))
+        if isinstance(last_exception, http.client.IncompleteRead):
+            raise IncompletePageError(
+                "pipeline page response kept truncating"
+            ) from None
         raise ExportError(
             f"pipeline request kept failing ({last or 'deadline reached'})"
         )
@@ -194,6 +208,22 @@ def fts5_shadow_tables(schema):
     return names
 
 
+def is_libsql_vector_index(sql):
+    return "LIBSQL_VECTOR_IDX" in "".join((sql or "").upper().split())
+
+
+def vector_index_shadow_tables(schema):
+    """Libsql vector shadows are derived from the base vectors and index SQL."""
+    index_names = {
+        name
+        for kind, name, _table, sql in schema
+        if kind == "index" and is_libsql_vector_index(sql)
+    }
+    if not index_names:
+        return set(), set()
+    return {f"{name}_shadow" for name in index_names}, {"libsql_vector_meta_shadow"}
+
+
 def read_schema(client):
     _cols, rows = client.execute(
         "SELECT type, name, tbl_name, sql FROM sqlite_schema "
@@ -232,12 +262,29 @@ def table_rows(client, name):
     if not cols:
         raise ExportError(f"table {name!r} reports no columns")
     quoted = ", ".join(f"quote({quote_ident(c)})" for c in cols)
+    page_rows = PAGE_ROWS
+
+    def fetch_page(query, args=()):
+        nonlocal page_rows
+        while True:
+            try:
+                return client.execute(query(page_rows), args)
+            except IncompletePageError:
+                if page_rows <= 1:
+                    raise
+                page_rows = max(1, page_rows // 2)
+
     by_rowid = not any(c.lower() in ("_rowid_", "rowid", "oid") for c in cols)
     if by_rowid:
         try:
-            _c, rows = client.execute(
-                f"SELECT _rowid_, {quoted} FROM {table} ORDER BY _rowid_ LIMIT {PAGE_ROWS}"
+            _c, rows = fetch_page(
+                lambda limit: (
+                    f"SELECT _rowid_, {quoted} FROM {table} "
+                    f"ORDER BY _rowid_ LIMIT {limit}"
+                )
             )
+        except IncompletePageError:
+            raise
         except ExportError:
             # WITHOUT ROWID: the source refuses _rowid_ outright.
             by_rowid = False
@@ -245,23 +292,26 @@ def table_rows(client, name):
         for _page in range(MAX_PAGES):
             for row in rows:
                 yield row[1:]
-            if len(rows) < PAGE_ROWS:
+            if len(rows) < page_rows:
                 return
-            _c, rows = client.execute(
-                f"SELECT _rowid_, {quoted} FROM {table} WHERE _rowid_ > ? "
-                f"ORDER BY _rowid_ LIMIT {PAGE_ROWS}",
-                (rows[-1][0],),
+            last_rowid = rows[-1][0]
+            _c, rows = fetch_page(
+                lambda limit: (
+                    f"SELECT _rowid_, {quoted} FROM {table} "
+                    f"WHERE _rowid_ > ? ORDER BY _rowid_ LIMIT {limit}"
+                ),
+                (last_rowid,),
             )
         raise ExportError(f"table {name!r} exceeded {MAX_PAGES} pages")
     offset = 0
     for _page in range(MAX_PAGES):
-        _c, rows = client.execute(
-            f"SELECT {quoted} FROM {table} LIMIT {PAGE_ROWS} OFFSET {offset}"
+        _c, rows = fetch_page(
+            lambda limit: f"SELECT {quoted} FROM {table} LIMIT {limit} OFFSET {offset}"
         )
         yield from rows
-        if len(rows) < PAGE_ROWS:
+        if len(rows) < page_rows:
             return
-        offset += PAGE_ROWS
+        offset += len(rows)
     raise ExportError(f"table {name!r} exceeded {MAX_PAGES} pages")
 
 
@@ -275,17 +325,22 @@ def write_dump(client, out):
         if kind == "table" and is_external_fts5(sql)
     ]
     fts5_shadows = fts5_shadow_tables(schema)
+    vector_shadows, vector_metadata = vector_index_shadow_tables(schema)
     out.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n")
     has_sequence = False
     for kind, name, _tbl, _sql in schema:
         if kind != "table":
             continue
-        if name in fts5_shadows or any(
-            name == fts_name for fts_name, _sql in fts5_tables
+        if (
+            name in fts5_shadows
+            or any(name == fts_name for fts_name, _sql in fts5_tables)
+            or name in vector_shadows
+            or name in vector_metadata
         ):
             # FTS5 creates its shadow tables from the virtual-table DDL.
             # External-content indexes are rebuilt from their content table
-            # after all ordinary table rows have been restored.
+            # after all ordinary table rows have been restored. Vector index
+            # shadows are derived data; the later filter records index SQL.
             continue
         if name.lower() == "sqlite_sequence":
             has_sequence = True
@@ -313,6 +368,8 @@ def write_dump(client, out):
         out.write(f"INSERT INTO {quoted}({quoted}) VALUES('rebuild');\n")
     for kind, name, _tbl, sql in schema:
         if kind in ("index", "view", "trigger") and not is_internal(name):
+            if _tbl in vector_shadows:
+                continue
             out.write(sql.rstrip().rstrip(";") + ";\n")
     out.write("COMMIT;\n")
     return counts
@@ -324,6 +381,25 @@ def main(argv=None, stdin=None):
     parser.add_argument("--out", required=True, help="where to write the dump")
     parser.add_argument("--deadline-seconds", type=int, default=3600)
     args = parser.parse_args(argv)
+    configured_page_rows = os.environ.get("TURSO_PAGED_PAGE_ROWS")
+    if configured_page_rows is not None:
+        if not configured_page_rows or any(
+            char < "0" or char > "9" for char in configured_page_rows
+        ):
+            print(
+                "paged_dump: TURSO_PAGED_PAGE_ROWS must be a positive integer",
+                file=sys.stderr,
+            )
+            return 2
+        page_rows = int(configured_page_rows)
+        if page_rows < 1:
+            print(
+                "paged_dump: TURSO_PAGED_PAGE_ROWS must be a positive integer",
+                file=sys.stderr,
+            )
+            return 2
+        global PAGE_ROWS
+        PAGE_ROWS = page_rows
     token = (stdin or sys.stdin).readline().strip()
     if not token:
         print("paged_dump: no database token on stdin", file=sys.stderr)

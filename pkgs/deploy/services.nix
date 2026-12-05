@@ -448,6 +448,7 @@
     environment = {
       PM_AGG_PORT = "4870"; # services.pm-stack.aggregatorPort default
       PM_PROJECTOR_URL = "http://127.0.0.1:7801";
+      PM_CORE_PROJECTOR_PORT = "7802"; # private loopback embedded listener
       PM_CORE_PROJECTOR_DATABASE_URL = "file:/home/user/.local/state/pm-projector/projector.db";
       # The package bundles kaneo-projects.json; the module pins the
       # reader at the bundled copy the same way.
@@ -513,6 +514,7 @@
     ports = [
       4870 # dashboard HTTP
       4871 # freshness /publish IPC, loopback
+      7802 # embedded projector listener, loopback
     ];
     restart = "on-failure";
     healthCheck = "http://127.0.0.1:4870/health";

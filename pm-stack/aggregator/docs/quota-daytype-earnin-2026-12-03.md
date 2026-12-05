@@ -6,12 +6,12 @@ live store (22,283 snapshot records, 392 shadow lines recorded since 2026-11-24)
 
 **Verdict: neither adjustment earns promotion.** The published forecast stays unadjusted.
 
-| adjustment | paired records | paired TPs | precision (unadj → adj) | recall (unadj → adj) | median / p90 abs wall error on paired TPs, min (unadj → adj) | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| day_type | 269 | 58 | 21.6% → 21.6% | 100.0% → 100.0% | 194.6 / 446.4 → 199.3 / 451.3 | does_not_beat |
-| spike_day | 0 | 0 | — | — | — | insufficient |
+| adjustment | paired records | paired TPs | precision (unadj → adj) | recall (unadj → adj) | median / p90 abs wall error on paired TPs, min (unadj → adj) | verdict       |
+| ---------- | -------------- | ---------- | ----------------------- | -------------------- | ------------------------------------------------------------ | ------------- |
+| day_type   | 269            | 58         | 21.6% → 21.6%           | 100.0% → 100.0%      | 194.6 / 446.4 → 199.3 / 451.3                                | does_not_beat |
+| spike_day  | 0              | 0          | —                       | —                    | —                                                            | insufficient  |
 
-- **day_type:** the adjusted wall is slightly *worse* (median |error| 199.3 min vs 194.6 min over
+- **day_type:** the adjusted wall is slightly _worse_ (median |error| 199.3 min vs 194.6 min over
   58 paired true positives), with identical precision and recall, so it does not beat the
   unadjusted projection.
 - **spike_day:** no shadow record carried a spike-day adjustment yet, so there is nothing to

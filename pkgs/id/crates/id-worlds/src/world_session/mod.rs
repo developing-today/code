@@ -32,7 +32,7 @@ use crate::world::{
     SessionId, WorldHandle, WorldMetrics, WorldPolicy, WorldScopes, emit_audit_record,
     next_audit_correlation_id,
 };
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_compile::CompileSpec;
 use crate::world_hub::{WorldHub, WorldLease};
 pub(crate) use id_core::json_unique::parse_json_without_duplicate_keys;
@@ -2374,21 +2374,12 @@ pub(crate) fn enqueue_all(
     queue: &mut crate::envelope_outbox::Outbox,
     outbound: Vec<crate::directory_view::Outbound>,
 ) -> anyhow::Result<Vec<String>> {
-    use crate::envelope_outbox::Payload;
-    let mut keys = Vec::with_capacity(outbound.len());
-    for crate::directory_view::Outbound { target, payload } in outbound {
-        let key = payload.key(&target);
-        let queued = match payload {
-            Payload::Envelope(envelope) => queue.enqueue(&target, envelope),
-            Payload::Artifact(artifact) => queue.enqueue_artifact(&target, artifact),
-        };
-        if let Err(error) = queued {
-            withdraw_all(queue, &keys);
-            return Err(error);
-        }
-        keys.push(key);
-    }
-    Ok(keys)
+    queue.enqueue_many(
+        outbound
+            .into_iter()
+            .map(|crate::directory_view::Outbound { target, payload }| (target, payload))
+            .collect(),
+    )
 }
 
 pub(crate) fn withdraw_all(queue: &mut crate::envelope_outbox::Outbox, keys: &[String]) {

@@ -29,3 +29,5 @@ bash web/build.sh
 bash stdio/build.sh
 python3 core/eval_py.py --self-test
 ```
+
+Remove one literal or formula with `UNSET A1` or `{"cmd":"UNSET","cell":"A1"}`. Dependent formulas recalculate using the normal sparse-cell rules. `CLEAR` still empties the whole sheet.

@@ -63,6 +63,7 @@ in
           # default unit's CPU share, like the pm-stack control plane.
           CPUWeight = 900;
           Restart = "on-failure";
+          RestartSec = "5s";
           Environment = [
             "PORT=4801"
             "QUEUE_BROKER_BACKEND=turso"
@@ -83,6 +84,7 @@ in
           # Same contention protection as the queue broker (#13894).
           CPUWeight = 900;
           Restart = "on-failure";
+          RestartSec = "5s";
           Environment = [ "PORT=4800" ];
         };
       };

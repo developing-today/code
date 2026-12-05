@@ -29,13 +29,11 @@ describe("priority mapping", () => {
     expect(resolvePriority(null)).toBe(40);
   });
 
-  test("scale numbers pass through", () => {
-    for (const v of [10, 20, 30, 40, 50, 70, 90]) expect(resolvePriority(v)).toBe(v);
+  test("all in-range integers pass through unchanged", () => {
+    for (let v = 1; v <= 999; v += 1) expect(resolvePriority(v)).toBe(v);
   });
 
-  test("resolve_priority_preserves_ratified_15_25_without_snapping", () => {
-    // DST-02 (#9452): ratified expedite=15 and next-up=25 are preserved
-    // losslessly — never aliased to 10/20 or to each other.
+  test("ratified anchor integers pass through unchanged", () => {
     expect(resolvePriority(15)).toBe(15);
     expect(resolvePriority(25)).toBe(25);
     expect(resolvePriority("15")).toBe(15);
@@ -45,31 +43,22 @@ describe("priority mapping", () => {
   });
 
   test("decimal integer strings follow the numeric scale and validation", () => {
-    for (const v of [10, 15, 20, 25, 30, 40, 50, 70, 90]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
-    for (const v of ["5", "95", "50.5", "", "0x32", "5e1"]) {
+    for (const v of [1, 2, 15, 25, 42, 999]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
+    for (const v of ["0", "1000", "50.5", "", "0x32", "5e1"]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
     }
   });
 
-  test("off-profile integers are rejected, never snapped (fleet.queue v1 shared contract)", () => {
-    // #16859 / #9199: one contract at every producer boundary. The
-    // fleet.queue v1 profile rejects off-profile values
-    // (PriorityError::OffProfile, pkgs/fleet/crates/fleet-queue/src/work/priority.rs)
-    // and the packet validator rejects them identically
-    // (pkgs/fleet/crates/fleet-queue/src/validate.rs). This dispatch
-    // adapter pins the same contract: rejection, never silent snapping.
-    // (16 is the survey case from #16859: it used to snap to 20 here while
-    // both Rust boundaries rejected it.)
-    for (const v of [16, 24, 26, 45, 60, 80, 89]) {
+  test("values outside 1..=999 are rejected", () => {
+    for (const v of [0, 1000, -1]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
-      expect(() => resolvePriority(v)).toThrow(/not on the fleet\.queue v1 profile scale/);
       expect(() => resolvePriority(String(v))).toThrow(ValidationError);
     }
   });
 
   test("out-of-range and non-numeric priorities are rejected", () => {
-    expect(() => resolvePriority(5)).toThrow(ValidationError);
-    expect(() => resolvePriority(95)).toThrow(ValidationError);
+    expect(() => resolvePriority(0)).toThrow(ValidationError);
+    expect(() => resolvePriority(1000)).toThrow(ValidationError);
     expect(() => resolvePriority(40.5)).toThrow(ValidationError);
     expect(() => resolvePriority("urgent")).toThrow(ValidationError);
     expect(() => resolvePriority(true)).toThrow(ValidationError);
@@ -156,11 +145,10 @@ describe("model parsing", () => {
 describe("request validation", () => {
   test("action-shaped priority strings resolve for both request types", () => {
     for (const [priority, expected] of [
-      ["10", 10],
       ["15", 15],
       ["25", 25],
-      ["50", 50],
-      ["90", 90],
+      ["42", 42],
+      ["999", 999],
       ["high", 20],
       [undefined, 40],
     ] as const) {
@@ -169,18 +157,16 @@ describe("request validation", () => {
       expect(parseTaskRequest(payload).priority).toBe(expected);
       expect(parseSessionRequest(payload).priority).toBe(expected);
     }
-    // The dispatch surface carries the same fleet.queue v1 profile
-    // contract as every other producer boundary (#16948): stored
-    // values are exact, never snapped. An off-profile action string
-    // like "45" is rejected by both request parsers, not resolved
-    // to the 40 step.
+    // The dispatch surface carries the free-integer queue contract
+    // (#19177): in-range values pass through exactly and values above
+    // 999 are rejected by both request parsers.
     const offProfile = JSON.parse(
-      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "45" }),
+      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "1000" }),
     );
     expect(() => parseTaskRequest(offProfile)).toThrow(ValidationError);
-    expect(() => parseTaskRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
+    expect(() => parseTaskRequest(offProfile)).toThrow(/integer 1-999/);
     expect(() => parseSessionRequest(offProfile)).toThrow(ValidationError);
-    expect(() => parseSessionRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
+    expect(() => parseSessionRequest(offProfile)).toThrow(/integer 1-999/);
   });
   test("sessions require repo and prompt; defaults issue+wait on", () => {
     const r = parseSessionRequest({

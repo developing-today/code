@@ -4,7 +4,7 @@ Source: `pkgs/id/crates/id-cli/src/cli/world.rs` under https://github.com/develo
 
 Every `id world` subcommand is a client. No `world` subcommand hosts a world: hosting is `id serve --world`, covered in [serve and publications](cli-serve.md). The commands in this chapter are the participant and authoring side: minting an invite, installing and compiling a program, reading records, joining and chatting, mirroring and downloading, and the local-only commands that scaffold, fork and inspect world directories on disk. The operator side — changing capabilities and profiles, drift, fixtures, replicas and journal files — is in [World commands: administering and verifying](cli-worlds-admin.md). The runtime model behind these commands is in [Worlds and the Roc guest runtime](../concepts/worlds.md) and [Capabilities, ceilings and providers](../concepts/capabilities.md).
 
-Feature gating follows one rule: everything parses, and a missing feature fails at dispatch (disagreement CLI-10, resolved — gating was once inconsistent). The whole `world` tree parses in every build: in a build without the `world` feature, `id world --help` prints the full tree, but every `id world` invocation fails at runtime with `this build has no world support`, exit `1`. The four sandbox commands — `id world dev`, `id world measure`, `id world replay`, `id world verify` — likewise parse in every build and fail at dispatch in a build without `sandbox` with `this build has no sandbox support`, exit `1`; `id match-audit` follows the same pattern. The default build (`default = [sandbox, world]`) and both Nix packages (`id-web`, `id-lib`) include both features.
+Feature gating keeps the command tree discoverable. The `world` parser remains present in every build; without `world-state`, `id world --help` still prints the tree and invocation reports `this build has no world-state support`, exit `1`. A `world-state`-only build keeps journal and rendering operations. Program execution commands — `dev`, `measure`, `replay`, `verify`, `template-create`, `template-resume` and `program` — plus `id match-audit` remain visible but report the missing `sandbox-exec` capability. The default build enables both `world-state` and `sandbox-exec`; the Cargo feature names `world` and `sandbox` are compatibility aliases.
 
 Exit behaviour, all `world` commands unless a command states otherwise: success exits `0`; a handler error prints `Error: <message>` to stderr and exits `1`; a clap parse error (unknown subcommand or flag, missing required argument, conflicting flags, bad value) prints the error and usage to stderr and exits `2`. There is no per-command exit-code table in the binary.
 
@@ -251,7 +251,7 @@ Failures: a Roc compile error on the host fails the command, exit `1`. `--native
 
 The offline authoring loop. It compiles a Roc world app locally and launches it in a disposable in-memory scratch world. It is fully offline: no host is contacted, nothing is installed into a named world, and the scratch world is discarded when the session ends. It prints one JSON report: the compiled module's provenance, the initial view, and the view after each `--input`.
 
-This command exists only in `sandbox` builds; see the gating note at the top of this chapter.
+This command requires `sandbox-exec`; a state-only build keeps it in help and reports execution unavailable when invoked.
 
 ```
 id world dev <DIR> [OPTIONS]
@@ -284,7 +284,7 @@ Example — run a toy fuzz campaign instead of a session:
 $ id world dev ./toy-app --fuzz ./toy-fuzz.json --fuzz-seed 42 --fuzz-cases 32
 ```
 
-Failures: a compile error fails the command, exit `1`, and no scratch world is launched. A fixture mismatch fails the command, exit `1`, and the candidate is not launched. In a build without the `sandbox` feature the subcommand does not exist: clap error, exit `2`.
+Failures: a compile error fails the command, exit `1`, and no scratch world is launched. A fixture mismatch fails the command, exit `1`, and the candidate is not launched. Without `sandbox-exec`, the subcommand remains visible and returns an execution-unavailable error, exit `1`.
 
 ## `caps` (read form)
 

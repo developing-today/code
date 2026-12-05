@@ -29,7 +29,7 @@ mod announce;
 mod journal;
 mod manifest_apply;
 mod owner;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 mod program;
 mod scaffold;
 mod template;
@@ -681,11 +681,11 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
         } => {
             bail!("--check and --check-suite cannot be combined");
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         WorldCommand::Measure(_) => {
-            bail!("this build has no sandbox support")
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`")
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         WorldCommand::Measure(args) => {
             let crate::cli::WorldMeasureArgs {
                 module,
@@ -803,11 +803,11 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             ))
             .await
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         WorldCommand::Replay(_) => {
-            bail!("this build has no sandbox support")
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`")
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         WorldCommand::Replay(args) => {
             let crate::cli::WorldReplayArgs {
                 module,
@@ -818,11 +818,11 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             } = args;
             replay_fixture(&module, &fixture, seed, allow_partial)
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         WorldCommand::Verify(_) => {
-            bail!("this build has no sandbox support")
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`")
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         WorldCommand::Verify(args) => {
             let crate::cli::WorldVerifyArgs {
                 module,
@@ -833,11 +833,11 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             } = args;
             verify_fixture(&module, &fixture, seed, allow_partial)
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         WorldCommand::Dev(_) => {
-            bail!("this build has no sandbox support")
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`")
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         WorldCommand::Dev(args) => {
             let crate::cli::WorldDevArgs {
                 dir,
@@ -1073,7 +1073,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             keep_state,
             json,
         } => template::export_world_template(&dir, &out, &keep_state, json),
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         WorldCommand::TemplateCreate {
             template,
             dir,
@@ -1094,7 +1094,11 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             )
             .await
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(not(feature = "sandbox-exec"))]
+        WorldCommand::TemplateCreate { .. } => {
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`")
+        }
+        #[cfg(feature = "sandbox-exec")]
         WorldCommand::TemplateResume {
             dir,
             bundles,
@@ -1102,14 +1106,22 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             seed,
             json,
         } => template::resume_template_world_dir(&dir, &bundles, &trust_keys, seed, json).await,
+        #[cfg(not(feature = "sandbox-exec"))]
+        WorldCommand::TemplateResume { .. } => {
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`")
+        }
         WorldCommand::Provenance { dir, json } => print_world_provenance(&dir, json),
         WorldCommand::Owner { dir, since, json } => owner::print_world_owner(&dir, since, json),
         WorldCommand::Journal(args) => match args.action {
             JournalCommand::Check { dir, json } => print_journal_check(&dir, json),
             JournalCommand::Backup { dir, out } => journal_backup(&dir, &out),
         },
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         WorldCommand::Program(args) => program::run(args.action).await,
+        #[cfg(not(feature = "sandbox-exec"))]
+        WorldCommand::Program(_) => {
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`")
+        }
         WorldCommand::Announce(args) => announce::announce(args).await,
         WorldCommand::Lookup(args) => announce::lookup(args).await,
     }
@@ -1336,7 +1348,7 @@ async fn record_command(
 ///
 /// An unreadable or oversized file, a module the fixture was not recorded
 /// under, a refused replay, or records that differ from the fixture's.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn replay_fixture(
     module: &std::path::Path,
     fixture_path: &std::path::Path,
@@ -1401,7 +1413,7 @@ fn replay_fixture(
 /// An unreadable or oversized file, a module the fixture was not recorded
 /// under, a refused replay, two replays that diverge, or replays that
 /// mismatch the fixture header.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn verify_fixture(
     module: &std::path::Path,
     fixture_path: &std::path::Path,
@@ -1459,7 +1471,7 @@ fn verify_fixture(
 
 /// Render a replay's verdict against the fixture header exactly as
 /// `replay_fixture` renders it (#1539).
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn header_verdict_line(verdict: &id_worlds::world_fixture::Verdict) -> String {
     use id_worlds::world_fixture::Verdict;
     match verdict {
@@ -1470,7 +1482,7 @@ fn header_verdict_line(verdict: &id_worlds::world_fixture::Verdict) -> String {
 }
 
 /// Read a file no larger than `limit` bytes.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn read_bounded(path: &std::path::Path, limit: u64, what: &str) -> Result<Vec<u8>> {
     let metadata =
         std::fs::metadata(path).with_context(|| format!("read {what} {}", path.display()))?;
@@ -1484,7 +1496,7 @@ fn read_bounded(path: &std::path::Path, limit: u64, what: &str) -> Result<Vec<u8
 /// # Errors
 ///
 /// A module that fails to compile, a malformed `--input`, or a call that traps.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn measure_module(
     wasm: &[u8],
     seed: u64,
@@ -2121,8 +2133,41 @@ mod tests {
     use super::{
         PumpLine, check_contract, check_journal_bytes, check_suite_file, journal_backup,
         local_transcript_record, print_journal_check, pump_command, read_execution_profile,
-        read_presentation_policy, scaffold_world, world_list_plain_row, world_provenance,
+        read_presentation_policy, render_view_frame, scaffold_world, world_list_plain_row,
+        world_provenance,
     };
+
+    #[cfg(all(feature = "world-state", not(feature = "sandbox-exec")))]
+    #[tokio::test]
+    async fn template_create_is_visible_and_reports_execution_unavailable() {
+        use clap::Parser;
+
+        // Oracle: in a state-only package build, Clap still recognizes the
+        // execution command and dispatch returns a capability-unavailable
+        // error before reading the template or bundle paths.
+        let parsed = crate::cli::Cli::try_parse_from([
+            "id",
+            "world",
+            "template-create",
+            "template.json",
+            ".",
+            "--bundle",
+            "program.idb",
+        ]);
+        assert!(
+            parsed.is_ok(),
+            "template-create should remain visible: {parsed:?}"
+        );
+        let cli = parsed.unwrap();
+        let Some(crate::cli::Command::World(command)) = cli.command else {
+            panic!("world template-create parsed to a different command");
+        };
+        let error = super::cmd_world(*command).await.unwrap_err();
+        assert!(
+            error.to_string().contains("world execution is unavailable"),
+            "state-only dispatch should explain the unavailable execution capability: {error:#}"
+        );
+    }
 
     #[test]
     fn a_presentation_policy_file_is_read_checked_and_refused_when_bad() {
@@ -2161,6 +2206,62 @@ mod tests {
         std::fs::write(&path, r#"{"x":1,"x":2,"wasm_fuel":1000000}"#).unwrap();
         let error = format!("{:#}", read_execution_profile(&path).unwrap_err());
         assert!(error.contains("parse execution profile"), "{error}");
+    }
+
+    #[test]
+    fn render_view_frame_presents_screen_and_text_and_leaves_other_frames_alone() {
+        let screen_surface = serde_json::json!({
+            "kind": "screen",
+            "version": 1,
+            "width": 2,
+            "height": 1,
+            "cells": [
+                {"symbol": "o", "fg": 0, "bg": 0, "bold": false, "columns": 1, "token": null},
+                {"symbol": "k", "fg": 0, "bg": 0, "bold": false, "columns": 1, "token": null}
+            ]
+        });
+        let screen_frame = serde_json::to_vec(&serde_json::json!({
+            "type": "view",
+            "surface": screen_surface.clone()
+        }))
+        .unwrap();
+        let screen: id_worlds::world_presentation::ScreenSurface =
+            serde_json::from_value(screen_surface).unwrap();
+        let mut screen_presenter = id_worlds::world_terminal::TierPresenter::new(
+            id_worlds::world_terminal::TerminalProfile {
+                cursor_position_report: true,
+                indexed_color: true,
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(
+            render_view_frame(&mut screen_presenter, &screen_frame),
+            screen.render_ansi()
+        );
+        assert_eq!(render_view_frame(&mut screen_presenter, &screen_frame), Some(String::new()));
+
+        let text_frame = serde_json::to_vec(&serde_json::json!({
+            "type": "view",
+            "surface": {"kind": "text", "version": 1, "width": 80, "lines": ["hello", "world"]}
+        }))
+        .unwrap();
+        let mut text_presenter =
+            id_worlds::world_terminal::TierPresenter::new(Default::default());
+        assert_eq!(
+            render_view_frame(&mut text_presenter, &text_frame),
+            Some("hello\r\nworld\r\n".to_owned())
+        );
+        assert_eq!(render_view_frame(&mut text_presenter, &text_frame), Some(String::new()));
+
+        let widget_frame = serde_json::to_vec(&serde_json::json!({
+            "type": "view",
+            "surface": {"kind": "widget", "version": 1, "controls": []}
+        }))
+        .unwrap();
+        assert_eq!(render_view_frame(&mut text_presenter, &widget_frame), None);
+        assert_eq!(render_view_frame(&mut text_presenter, br#"{"type":"event"}"#), None);
+        assert_eq!(render_view_frame(&mut text_presenter, b"not json"), None);
     }
 
     /// #3089: a world name containing LF must not forge an extra row in
@@ -2571,7 +2672,7 @@ mod tests {
         assert!(scaffold_world(&bad, "../escape").is_err());
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn measure_reports_fuel_per_call_kind_for_a_checked_in_module() {
         let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm");
