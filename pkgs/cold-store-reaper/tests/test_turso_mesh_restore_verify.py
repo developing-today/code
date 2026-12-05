@@ -24,7 +24,8 @@ class FakeRestic:
         self.commands = []
         self.fixtures = {}
         self.snapshot_db = {}
-        for db in VERIFY.CLASS_A_DATABASES:
+        self.snapshots = []
+        for index, db in enumerate(VERIFY.CLASS_A_DATABASES):
             fixture = self.root / "fixtures" / db
             fixture.mkdir(parents=True)
             dump = fixture / f"{db}.sql"
@@ -42,13 +43,19 @@ class FakeRestic:
             (fixture / "manifest.json").write_text(json.dumps(manifest))
             self.fixtures[db] = (dump, fixture / "manifest.json")
             self.snapshot_db[f"snapshot-{db}"] = db
+            self.snapshots.append(
+                {
+                    "id": f"snapshot-{db}",
+                    "time": f"2026-12-05T0{index}:00:00Z",
+                    "tags": ["class-a", "mesh=turso-mesh", f"db={db}"],
+                }
+            )
 
     def __call__(self, argv, **kwargs):
         self.commands.append(argv)
         if "snapshots" in argv:
-            db = next(arg.removeprefix("db=") for arg in argv if arg.startswith("db="))
             return subprocess.CompletedProcess(
-                argv, 0, json.dumps([{"id": f"snapshot-{db}"}]), ""
+                argv, 0, json.dumps(self.snapshots), ""
             )
         if "restore" in argv:
             snapshot = argv[argv.index("restore") + 1]

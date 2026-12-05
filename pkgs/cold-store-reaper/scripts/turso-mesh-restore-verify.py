@@ -48,9 +48,10 @@ def _restic_env(env, password_env):
 
 
 def _latest_snapshot(db, repo, restic_bin, child_env, runner):
-    cmd = [restic_bin, "--repo", repo, "snapshots", "--json", "--latest", "1"]
-    for tag in SNAPSHOT_TAGS + (f"db={db}",):
-        cmd += ["--tag", tag]
+    # Keep Restic's server-side filter broad, then apply the full tag set
+    # ourselves. Repeated ``--tag`` flags are ORed by Restic; combining them
+    # with ``--latest 1`` can select a newer snapshot for another database.
+    cmd = [restic_bin, "--repo", repo, "snapshots", "--json", "--tag", "class-a"]
     result = runner(cmd, capture_output=True, text=True, env=child_env, check=False)
     if result.returncode != 0:
         raise VerificationError(
@@ -62,12 +63,46 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
         raise VerificationError(
             f"database {db}: restic returned invalid snapshot JSON"
         ) from exc
-    if not isinstance(snapshots, list) or not snapshots:
+    if not isinstance(snapshots, list):
         raise VerificationError(f"database {db}: no class-a snapshot is available")
-    snapshot_id = snapshots[0].get("id") if isinstance(snapshots[0], dict) else None
-    if not isinstance(snapshot_id, str) or not snapshot_id:
-        raise VerificationError(f"database {db}: newest snapshot has no id")
-    return snapshot_id
+
+    required_tags = set(SNAPSHOT_TAGS + (f"db={db}",))
+    matching = []
+    for index, snapshot in enumerate(snapshots):
+        if not isinstance(snapshot, dict):
+            continue
+        tags = snapshot.get("tags")
+        if (
+            not isinstance(tags, list)
+            or any(not isinstance(tag, str) for tag in tags)
+            or not required_tags.issubset(set(tags))
+        ):
+            continue
+        snapshot_id = snapshot.get("id")
+        if not isinstance(snapshot_id, str) or not snapshot_id:
+            raise VerificationError(
+                f"database {db}: matching snapshot {index} has no non-empty id"
+            )
+        snapshot_time = snapshot.get("time")
+        if not isinstance(snapshot_time, str):
+            raise VerificationError(
+                f"database {db}: matching snapshot {index} has no timestamp"
+            )
+        try:
+            created_at = datetime.fromisoformat(snapshot_time.replace("Z", "+00:00"))
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+        except ValueError as exc:
+            raise VerificationError(
+                f"database {db}: matching snapshot {index} has an invalid timestamp"
+            ) from exc
+        matching.append((created_at.astimezone(timezone.utc), snapshot_id))
+
+    if not matching:
+        raise VerificationError(
+            f"database {db}: no snapshot has the exact class-a mesh tags"
+        )
+    return max(matching, key=lambda item: item[0])[1]
 
 
 def _restore_one(
