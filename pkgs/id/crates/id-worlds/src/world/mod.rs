@@ -60,6 +60,8 @@ mod tests;
 
 #[cfg(test)]
 mod membership_tests;
+#[cfg(test)]
+mod governance_grant_tests;
 
 pub(crate) use actor::{
     AUDIT_TRACE_TARGET, AuditRecord, WorldActor, WorldCommand, emit_audit_record,
