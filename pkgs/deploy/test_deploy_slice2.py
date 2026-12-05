@@ -91,6 +91,10 @@ class RenderTests(unittest.TestCase):
                 "/nix/store/witness/bin/sigterm-witness",
                 "--log",
                 "/home/user/.local/state/pm-aggregator/sigterm-witness.log",
+                "/nix/store/coreutils/bin/env",
+                "PM_AGG_HOSTS=127.0.0.1",
+                "PM_AGG_PORT=14870",
+                "PM_AGG_FRESHNESS_PORT=14871",
             ],
         )
 
@@ -102,9 +106,29 @@ class RenderTests(unittest.TestCase):
         self.assertIn(
             "ExecStart=/nix/store/witness/bin/sigterm-witness --log "
             "/home/user/.local/state/pm-aggregator/sigterm-witness.log "
+            "/nix/store/coreutils/bin/env PM_AGG_HOSTS=127.0.0.1 "
+            "PM_AGG_PORT=14870 PM_AGG_FRESHNESS_PORT=14871 "
             "/profiles/pm-aggregator/current/bin/svc --port 8080 "
             '--greeting "hello world"',
             unit,
+        )
+        self.assertEqual(deploy.validate({"pm-aggregator": defn}), [])
+
+    def test_systemd_renders_backend_readiness_poststart(self):
+        # Oracle: the active socket-proxied pm-aggregator unit waits for
+        # its private backend port before systemd considers it ready.
+        defn = dict(
+            DEFN,
+            execStartPost=[
+                {
+                    "argv": ["/bin/bash", "/nix/store/backend-ready.sh", "14870", "30"],
+                    "ignoreFailure": False,
+                }
+            ],
+        )
+        unit = deploy.render_unit("pm-aggregator", defn, base=BASE)
+        self.assertIn(
+            "ExecStartPost=/bin/bash /nix/store/backend-ready.sh 14870 30", unit
         )
         self.assertEqual(deploy.validate({"pm-aggregator": defn}), [])
 
@@ -334,6 +358,10 @@ class ProcessWrapperValidationTests(unittest.TestCase):
                 ],
             ),
             ("execStartPre", [{"argv": ["/bin/refresh"], "ignoreFailure": "yes"}]),
+            (
+                "execStartPost",
+                [{"argv": ["/bin/ready"], "ignoreFailure": True, "extra": "bad"}],
+            ),
             (
                 "execStartPre",
                 [{"argv": ["/bin/refresh"], "ignoreFailure": True, "shell": True}],
