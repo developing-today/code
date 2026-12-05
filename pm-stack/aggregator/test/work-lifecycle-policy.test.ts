@@ -141,10 +141,11 @@ describe("MOB-02 source observation provenance", () => {
         if (evidence.broker.state !== "present") throw new Error("broker evidence missing");
         expect(evidence.broker.observed_at).toBe(row.observed_at ?? "");
         const view = projectWorkView(input);
-        expect(view.projection.column).toBe(row.fresh ? (hasClaim ? "In Progress" : "Ready") : "Backlog");
+        expect(view.projection.column).toBe(row.fresh
+          ? (hasClaim ? "In Progress" : "Ready")
+          : (hasClaim ? "Inbox/Triage" : "Backlog"));
         if (!row.fresh) {
-          expect(view.projection.reason_codes).toContain("eligibility_stale");
-          if (hasClaim) expect(view.projection.reason_codes).toContain("claim_read_stale");
+          expect(view.projection.reason_codes).toContain(hasClaim ? "claim_read_stale" : "eligibility_stale");
         }
         if (hasClaim) {
           expect(view.facts.claim).toMatchObject({
@@ -157,7 +158,7 @@ describe("MOB-02 source observation provenance", () => {
         // observation nor the compatibility lease encoding may move forward.
         const later = { ...input, generated_at: "2026-11-25T12:20:00Z" };
         expect(buildLifecycleEvidence(later).broker).toEqual(evidence.broker);
-        expect(projectWorkView(later).projection.column).toBe("Backlog");
+        expect(projectWorkView(later).projection.column).toBe(hasClaim ? "Inbox/Triage" : "Backlog");
       }
     });
   }
