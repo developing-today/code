@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-10-09Z_verification_fleet-orchestration-frontier-after-19950/` — #20015 slice of #12950: frontier re-verification after slice #19950 — roster 13 subs unchanged in shape (9 open / 4 closed), newest activity #1334 at 2026-12-05T00:27:00Z (stand-downs confirming a live claim, recorded not disturbed), nothing post-dates the #19950 landing. Wake WAKE-2137I-12950. Author: Archer lane 2137-I.
+
 - `2026-12-05T04-08-09Z_verification_sso-frontier-after-19956/` — #20013 slice of #9086: frontier re-verification after slice #19956 — H roster 8 subs unmoved (H1/H2/H5/H7 closed; H3 #14261 §5(a) live-OAuth stop live-verified standing, upd 2026-12-03T22:40:59Z; H4 #14262 / H6 #14264 downstream). Wake WAKE-2137I-9086. Author: Archer lane 2137-I.
 
 - `2026-12-05T04-04-59Z_verification_pool-routing-frontier-after-19953/` — #20010 slice of #8991: frontier re-verification after slice #19953 — native roster exactly 3 subs, sole open #9563 untouched since 2026-12-02T20:24:50Z, no new sub-issue; #1340 parked recheck state (blocked_by #16904, task 25456) stands. Wake WAKE-2137I-8991. Author: Archer lane 2137-I.
