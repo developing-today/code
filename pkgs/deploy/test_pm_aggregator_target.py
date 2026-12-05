@@ -109,6 +109,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
             "${aggState}": "/home/user/.local/state/pm-aggregator",
             "${projState}": "/home/user/.local/state/pm-projector",
             "${toString cfg.projectorPort}": "7801",
+            "${toString cfg.coreProjectorPort}": "7802",
         }
         mismatched = {}
         for key, value in unit_environment.items():
