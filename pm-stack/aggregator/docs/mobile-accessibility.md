@@ -10,7 +10,13 @@ page does not claim that the whole aggregator is conformant.
 token contrast, visible keyboard focus, reduced motion, target sizes and this
 exception register. The browser contract lives in
 `test/browser/mobile-work-view.spec.ts` and is run with the pinned Playwright
-harness from MOB-00 (#9467).
+harness from MOB-00 (#9467). Run the existing MOB-03/04 contract and the
+MOB-04-specific geometry/keyboard contract:
+
+```sh
+bunx playwright test --config playwright.config.ts --grep "pmo_mob_03/04"
+bunx playwright test --config playwright.config.ts --grep "pmo_mob_04_interaction_geometry_and_keyboard"
+```
 
 The dark and light palette pairs checked by the Bun test are:
 
