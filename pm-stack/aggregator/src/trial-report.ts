@@ -1,4 +1,5 @@
 import type { TrialEvaluation } from "./trial-analysis.ts";
+import type { TrialCoverageReport } from "./trial-coverage.ts";
 import type { TrialRegistration } from "./trial-registry.ts";
 
 /**
@@ -48,6 +49,33 @@ export interface TrialReportInput {
   coverage: TrialCoverageSummary;
   /** Attempt accounting for the assigned cohort. */
   attempts: TrialAttemptTotals;
+}
+
+/**
+ * Adapter (#19940): derive the coverage summary from S4's real
+ * TrialCoverageReport, so callers no longer hand-copy its totals.
+ * The denominator is S4's eligibleDenominator; tested is its
+ * testedEligibleCells; total is its row count.
+ */
+export function coverageSummaryFromCoverageReport(report: TrialCoverageReport): TrialCoverageSummary {
+  return {
+    eligibleCells: report.eligibleDenominator,
+    testedEligibleCells: report.testedEligibleCells,
+    totalCells: report.cells.length,
+  };
+}
+
+/** Build a trial report directly from an S4 coverage report. */
+export function buildTrialReportFromCoverage(
+  registration: TrialRegistration,
+  evaluation: TrialEvaluation,
+  attempts: TrialAttemptTotals,
+  coverageReport: TrialCoverageReport,
+): TrialReport {
+  return buildTrialReport(registration, evaluation, {
+    coverage: coverageSummaryFromCoverageReport(coverageReport),
+    attempts,
+  });
 }
 
 export type TrialRecommendation = "adopt" | "retain_control" | "inconclusive" | "stopped";
