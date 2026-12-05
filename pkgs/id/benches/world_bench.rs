@@ -771,8 +771,12 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     }
     let journal_histogram = merge_histograms(&journal_histograms);
     let command_histogram = merge_histograms(&command_histograms);
+    let host_capacity = hub.capacity_metrics();
+    let machine_class =
+        std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     println!(
-        "profile many_worlds journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={}",
+        "profile many_worlds host_class={} journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={} host_active_worlds={} host_sessions={} host_durable_appends={} host_append_p50_us={} host_append_p95_us={} host_append_p99_us={} host_outbound_queued_bytes={} host_outbound_delivered_bytes={} host_outbound_refused_frames={} host_outbound_sessions={} max_session_queued_bytes={} oldest_session_queue_age_ms={}",
+        machine_class,
         journal_histogram.count,
         histogram_mean_us(&journal_histogram),
         histogram_percentile_field(&journal_histogram, 0.50),
@@ -785,6 +789,18 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         histogram_percentile_field(&command_histogram, 0.99),
         queue_depth_max,
         checkpoints_during_load,
+        host_capacity.active_worlds,
+        host_capacity.sessions,
+        host_capacity.durable_appends_total,
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.50),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.95),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.99),
+        host_capacity.outbound.queued_bytes,
+        host_capacity.outbound.delivered_bytes,
+        host_capacity.outbound.refused_frames,
+        host_capacity.outbound_sessions_count,
+        host_capacity.max_session_queued_bytes,
+        host_capacity.oldest_session_queued_age_ms,
     );
     let burn = burn_budget.snapshot();
     let burn_after = burn_totals(&burn);
