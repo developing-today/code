@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readWithTailnetFallback } from "../public/tailnet-fallback.js";
+import { stripTailscaleIdentity } from "../edge/src/entry.ts";
 import { withTailnetCors } from "../src/server.ts";
 
 const PRIMARY = "https://pm.security.cab";
@@ -102,4 +103,19 @@ test("only the canonical page origin can read an authenticated tailnet response"
   expect(withTailnetCors(request("https://evil.example"), source.clone(), "127.0.0.1").headers.get("access-control-allow-origin")).toBeNull();
   expect(withTailnetCors(request(PRIMARY, "pm.security.cab"), source.clone(), "127.0.0.1").headers.get("access-control-allow-origin")).toBeNull();
   expect(withTailnetCors(request(PRIMARY), source.clone(), "100.99.0.1").headers.get("access-control-allow-origin")).toBeNull();
+});
+
+test("the public edge strips client-supplied Tailscale identity before proxying to the laptop", () => {
+  const request = new Request("https://pm.security.cab/console/api/me", {
+    headers: {
+      "Tailscale-User-Login": "owner@example.com",
+      "Tailscale-User-Name": "Owner",
+      "x-request-id": "keep-this",
+    },
+  });
+  const forwarded = stripTailscaleIdentity(request);
+
+  expect(forwarded.headers.has("Tailscale-User-Login")).toBe(false);
+  expect(forwarded.headers.has("Tailscale-User-Name")).toBe(false);
+  expect(forwarded.headers.get("x-request-id")).toBe("keep-this");
 });
