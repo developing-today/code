@@ -81,6 +81,80 @@ fn test_invalid_or_unknown_binding_leaves_catalog_unchanged() {
     assert_eq!(file, original);
 }
 
+/// Oracle: catalog and durable journal must agree exactly (including None).
+/// Refusal leaves world files unchanged; lifecycle recovery metadata may change.
+#[tokio::test]
+async fn test_catalog_journal_binding_matrix_on_open_start_and_restart() {
+    use id_worlds::host::{LifecycleState, Supervisor, open_in_root};
+
+    for catalog in [None, Some("eu"), Some("us")] {
+        for journal in [None, Some("eu"), Some("us")] {
+            for mode in ["open", "start", "restart"] {
+                let root = tempdir().unwrap();
+                let dir = root.path().join("arena");
+                fs::create_dir(&dir).unwrap();
+                fs::write(dir.join("journal.jsonl"), "").unwrap();
+                if let Some(label) = journal {
+                    fs::write(
+                        dir.join("journal.jsonl.partition.json"),
+                        serde_json::json!({"version": 1, "world_id": "arena", "jurisdiction": label}).to_string(),
+                    ).unwrap();
+                }
+                let mut file = HostFile::empty(root.path());
+                let mut record = WorldRecord::default();
+                if mode == "restart" {
+                    record.state = LifecycleState::Live;
+                }
+                file.worlds.insert("arena".into(), record);
+                if let Some(label) = catalog {
+                    file.bind_jurisdiction("arena", label).unwrap();
+                }
+                file.save(root.path()).unwrap();
+                let result = match mode {
+                    "open" => match open_in_root(root.path(), "arena").await {
+                        Ok((service, _)) => service.world().shutdown().await.map(|_| ()),
+                        Err(error) => Err(error),
+                    },
+                    "start" => {
+                        let mut supervisor = Supervisor::open(root.path()).await.unwrap();
+                        let result = supervisor.start("arena", "test").await.map(|_| ());
+                        supervisor.shutdown().await.unwrap();
+                        result
+                    }
+                    _ => match Supervisor::open(root.path()).await {
+                        Ok(supervisor) => supervisor.shutdown().await,
+                        Err(error) => Err(error),
+                    },
+                };
+                assert_eq!(
+                    result.is_ok(),
+                    catalog == journal,
+                    "{mode}: catalog={catalog:?}, journal={journal:?}: {result:?}"
+                );
+                assert_eq!(
+                    HostFile::load(root.path()).unwrap().worlds["arena"].jurisdiction(),
+                    catalog
+                );
+                if catalog != journal {
+                    assert_eq!(fs::read(dir.join("journal.jsonl")).unwrap(), b"");
+                    for ancillary in ["directory.jsonl", "petnames.jsonl", "outbox.jsonl"] {
+                        assert!(!dir.join(ancillary).exists());
+                    }
+                }
+                if let Some(label) = journal {
+                    let sidecar: serde_json::Value = serde_json::from_slice(
+                        &fs::read(dir.join("journal.jsonl.partition.json")).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(sidecar["jurisdiction"], label);
+                } else {
+                    assert!(!dir.join("journal.jsonl.partition.json").exists());
+                }
+            }
+        }
+    }
+}
+
 proptest! {
     /// Oracle: immutable-binding state model: None -> A; A -> A is identity;
     /// A -> B is refusal with the entire host record unchanged when A != B.
