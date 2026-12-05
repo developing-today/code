@@ -134,12 +134,12 @@ staged, exact-commit Cloudflare versions gate). The four KV settings map
 to their sources as follows — the same split as the "Wire the door"
 table above:
 
-| Setting | Source |
-| ------- | ------ |
-| `KV_LIBSQL_URL` | `[vars]` in `wrangler.toml` (per environment) |
-| `KV_LIBSQL_AUTH_TOKEN` | Worker secret, installed by name at deployment (`wrangler versions secret put`); the value is minted when the primary is provisioned and never lives in a file |
-| `KV_GROUP_LIBSQL_URLS` | `[vars]` in `wrangler.toml` (per environment) |
-| `KV_GROUP_LIBSQL_AUTH_TOKENS` | Worker secret, installed by name at deployment; one entry per provisioned group database |
+| Setting                       | Source                                                                                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KV_LIBSQL_URL`               | `[vars]` in `wrangler.toml` (per environment)                                                                                                                  |
+| `KV_LIBSQL_AUTH_TOKEN`        | Worker secret, installed by name at deployment (`wrangler versions secret put`); the value is minted when the primary is provisioned and never lives in a file |
+| `KV_GROUP_LIBSQL_URLS`        | `[vars]` in `wrangler.toml` (per environment)                                                                                                                  |
+| `KV_GROUP_LIBSQL_AUTH_TOKENS` | Worker secret, installed by name at deployment; one entry per provisioned group database                                                                       |
 
 Before pointing traffic at an environment, run the preflight against
 that environment's exported vars and secrets:

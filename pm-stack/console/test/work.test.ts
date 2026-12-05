@@ -1166,7 +1166,7 @@ describe("what the owner asks for in his own words", () => {
       ),
     );
     expect(enqueue.packet).toMatchObject({
-      priority: 1,
+      priority: 10,
       dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
       payload: { schema: "repo-task/v1", kind: "triage", issue: { number: 12501 } },
     });
@@ -1325,7 +1325,7 @@ describe("what the owner asks for in his own words", () => {
     ]);
     expect(JSON.parse(w.calls[1].stdin ?? "").body).toBe("also do the docs\n\n<!-- owner-reply:v1 -->");
     expect(w.calls[3].packet).toMatchObject({
-      priority: 1,
+      priority: 10,
       dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
     });
     const other = world({ commands: () => issue("open", ["bug"]) });
@@ -1374,7 +1374,7 @@ describe("what the owner asks for in his own words", () => {
     });
     expect(held).toHaveLength(2);
     expect(held[1]).toMatchObject({
-      priority: 1,
+      priority: 10,
       dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
     });
     expect(r.calls.some((c) => c.argv[1] === "queue")).toBe(false);
@@ -1443,7 +1443,7 @@ describe("what the owner asks for in his own words", () => {
     // Whatever it is, it is one task for its issue, first in the queue, for someone to look at.
     for (const sent of [question, directive]) {
       expect(sent.packet).toMatchObject({
-        priority: 1,
+        priority: 10,
         dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
         payload: { kind: "triage" },
       });

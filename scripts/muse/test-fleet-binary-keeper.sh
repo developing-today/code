@@ -21,7 +21,10 @@
 set -uo pipefail
 
 KEEPER="${1:-$(cd "$(dirname "$0")" && pwd)/fleet-binary-keeper.sh}"
-[ -f "$KEEPER" ] || { echo "FAIL: keeper not found at $KEEPER"; exit 1; }
+[ -f "$KEEPER" ] || {
+  echo "FAIL: keeper not found at $KEEPER"
+  exit 1
+}
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/keeper-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -91,7 +94,10 @@ export PATH="$WORK/stub:$PATH"
 export FAKE_GH_TAG="fleet-static-test"
 
 fails=0
-note() { echo "$1: $2"; [ "$1" = "PASS" ] || fails=$((fails + 1)); }
+note() {
+  echo "$1: $2"
+  [ "$1" = "PASS" ] || fails=$((fails + 1))
+}
 sha_of() { sha256sum "$1" | awk '{print $1}'; }
 state_status() { awk '{for (i = 1; i <= NF; i++) if ($i ~ /^status=/) {sub(/^status=/, "", $i); print $i}}' "$1" 2>/dev/null; }
 state_pending() { awk '{for (i = 1; i <= NF; i++) if ($i ~ /^pending=/) {sub(/^pending=/, "", $i); print $i}}' "$1" 2>/dev/null; }
