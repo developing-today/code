@@ -153,9 +153,9 @@ Proposed guidance for app authors, once measured: a world that needs direct mani
 
 **Observed two-machine run (2026-12-04, `ci-runner`, release build, two GitHub-hosted runners, 4 CPUs each):**
 
-| Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | p95 round trip | Minimum round trip |
-| --- | ---: | ---: | ---: | ---: |
-| iroh / internet, n0 relays and discovery | 76,367 µs | 30,723 µs | 30,999 µs | 24,045 µs |
+| Carrier/configuration                    | Join median (5 reps) | Chat round-trip median (500 samples) | p95 round trip | Minimum round trip |
+| ---------------------------------------- | -------------------: | -----------------------------------: | -------------: | -----------------: |
+| iroh / internet, n0 relays and discovery |            76,367 µs |                            30,723 µs |      30,999 µs |          24,045 µs |
 
 The host and client ran as separate jobs on separate runners and met through iroh's default n0 relays and address discovery, so the path is whatever the network allowed; the run does not record whether it ended direct or relayed. A round trip over the internet costs about 27 times the loopback iroh figure above, and the narrow gap between median and p95 says the path was steady. This is one observed point between two cloud VMs, not a budget. Rerun it with a manual `id bench` dispatch with `transport_session_roundtrip_wan` set ([#18619](https://github.com/developing-today/code/issues/18619)); the run record is in [`benches/results/2026-12-04T00-26Z-world-transport-wan-ci/`](../../benches/results/2026-12-04T00-26Z-world-transport-wan-ci/).
 
