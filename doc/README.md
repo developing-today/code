@@ -46,7 +46,7 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 - `2026-12-05T00-41-55Z_verification_sso-frontier-9086-after-h-roster-linkage-2/` — #19956 slice of #9086: Native roster re-read live: exactly the seven H children plus the closed slice #19717 — H1 #14259 CLOSED, H2 #14260 CLOSED, H5 #14263 CLOSED, H7 #14265 CLOSED; open: H3 #14261 (status/blocked, upd 2026-12-03T22:40:59Z), H4 #14262 (status/blocked, upd 2026-12-0
 
-- `2026-12-05T00-38-14Z_verification_pool-routing-frontier-8991-after-1340-recheck/` — #19953 slice of #8991: Native sub-issue roster re-read live: exactly 3 — #19324 (closed), #9563 (open, upd 2026-12-02T20:24:50Z, status/blocked live-dispatch measurement), #19488 (closed). The body's checklist children (#1334/#1335/#1338/#1340/#1342) are members by label/checklist, 
+- `2026-12-05T00-38-14Z_verification_pool-routing-frontier-8991-after-1340-recheck/` — #19953 slice of #8991: Native sub-issue roster re-read live: exactly 3 — #19324 (closed), #9563 (open, upd 2026-12-02T20:24:50Z, status/blocked live-dispatch measurement), #19488 (closed). The body's checklist children (#1334/#1335/#1338/#1340/#1342) are members by label/checklist,
 
 - `2026-12-05T00-33-13Z_verification_fleet-orchestration-frontier-12950-after-1334-standdowns/` — #19950 slice of #12950: The native roster is unchanged in shape since slice #19718's record (2026-12-04T17:10:36Z): 13 native sub-issues, 4 closed / 9 open (roster re-read live this lane).
 
