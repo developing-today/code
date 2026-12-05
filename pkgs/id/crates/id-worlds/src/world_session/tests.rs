@@ -40,6 +40,26 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct AllowIngressThenDenyCommit(Arc<AtomicUsize>);
+
+    impl id_sync::envelope_net::EnvelopeBoundaryGate for AllowIngressThenDenyCommit {
+        fn check_envelope(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                id_core::boundary_surfaces::FrameworkOutcome::Allow
+            } else {
+                id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                }
+            }
+        }
+    }
+
     /// In-memory transport: tests push frames in and read frames out.
     struct ChannelIo {
         inbound: mpsc::Receiver<Inbound>,
@@ -1797,6 +1817,93 @@ mod tests {
         assert_eq!(checks.load(Ordering::SeqCst), 1);
         assert_eq!(friends_of_ann(&service, &ann).await, Some(vec![bo]));
         assert!(!journal.exists());
+    }
+
+    #[tokio::test]
+    async fn signed_envelope_policy_change_between_ingress_and_actor_commit_is_refused() {
+        // Oracle: the real Iroh protocol accepts the first boundary check,
+        // then the serialized world actor observes a newly denied policy at
+        // commit. The request is refused and no incoming friend is retained.
+        use id_sync::envelope_net::{ENVELOPE_ALPN, EnvelopeProtocol, deliver};
+        use id_sync::envelope_outbox::Outcome;
+        use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
+
+        async fn endpoint() -> Endpoint {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .bind()
+                .await
+                .unwrap()
+        }
+
+        fn loopback_addr(endpoint: &Endpoint) -> EndpointAddr {
+            EndpointAddr::from_parts(
+                endpoint.id(),
+                endpoint.bound_sockets().iter().map(|addr| {
+                    let ip = if addr.ip().is_unspecified() {
+                        std::net::Ipv4Addr::LOCALHOST.into()
+                    } else {
+                        addr.ip()
+                    };
+                    TransportAddr::Ip(std::net::SocketAddr::new(ip, addr.port()))
+                }),
+            )
+        }
+
+        let mut recipient_core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let (bo_secret, _) = recipient_core.directory_mut().sign_up("Bo").unwrap();
+        let bo_id = recipient_core.directory().account_for(&bo_secret).unwrap();
+        let bo = crate::directory_auth::Caller::from_secret(&bo_secret);
+        let checks = Arc::new(AtomicUsize::new(0));
+        let gate: Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate> =
+            Arc::new(AllowIngressThenDenyCommit(Arc::clone(&checks)));
+        let service = WorldService::new(WorldHandle::spawn(recipient_core), None)
+            .with_envelope_boundary_gate(Arc::clone(&gate));
+        let hub = WorldHub::single(service);
+
+        let server = endpoint().await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(
+                ENVELOPE_ALPN,
+                EnvelopeProtocol::new(hub.clone()).with_boundary_gate(Arc::clone(&gate)),
+            )
+            .spawn();
+        let client = endpoint().await;
+
+        let mut sender = crate::directory::Directory::new();
+        let (sender_secret, _) = sender.sign_up("Sender").unwrap();
+        let sender_id = sender.account_for(&sender_secret).unwrap();
+        let envelope = sender
+            .prepare_request_friend(&sender_secret, &bo_id, "lobby", unix_ms())
+            .unwrap()
+            .0;
+
+        let outcome = deliver(&client, loopback_addr(&server), &envelope).await;
+        assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
+        assert_eq!(
+            checks.load(Ordering::SeqCst),
+            2,
+            "ingress allow, actor deny"
+        );
+
+        let lease = hub.lease(None, None).await.unwrap();
+        let view = lease
+            .service()
+            .directory(bo, crate::directory_view::DirectoryAction::View)
+            .await
+            .unwrap()
+            .view;
+        let bo_view = view
+            .accounts
+            .iter()
+            .find(|account| account.id == bo_id)
+            .unwrap();
+        assert_eq!(bo_view.incoming.as_deref(), Some(&[][..]));
+        assert!(!view.accounts.iter().any(|account| account.id == sender_id));
+
+        router.shutdown().await.unwrap();
+        client.close().await;
+        server.close().await;
     }
 
     #[tokio::test]
