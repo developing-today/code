@@ -86,10 +86,10 @@ with a raw executor registration for real file access.
 
 The focused integration fixture uses a temporary file tree and starts an
 in-process world host and shell session. It needs no hosted account, live key,
-or hardware action. From `pkgs/id`, run:
+or hardware action. From `pkgs/id`, enter the development shell and run:
 
 ```sh
-cargo test -p id-native-shell --test provider_file_read_e2e
+nix develop --command cargo test -p id-native-shell --test provider_file_read_e2e
 ```
 
 The test source is the executable walkthrough:
