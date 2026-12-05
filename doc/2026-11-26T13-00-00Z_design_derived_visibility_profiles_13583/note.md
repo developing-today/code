@@ -88,5 +88,9 @@ and flipped the table above to match:
   filter present at the statement level, unclassified-chunk caveat recorded).
 
 Open follow-up (not part of #13583 acceptance): production enforcement of the
-cached-derivative serving rule beyond the staged-items filter, and scoping the
-fix for unclassified chunks sharing the tier representative in vector shards.
+cached-derivative serving rule beyond the staged-items filter is tracked by
+[#20040](https://github.com/developing-today/code/issues/20040), with the first
+authenticated staged-summary serving slice in
+[#20044](https://github.com/developing-today/code/issues/20044). The other
+open follow-up is scoping the fix for unclassified chunks sharing the tier
+representative in vector shards.
