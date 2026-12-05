@@ -1962,6 +1962,100 @@ mod tests {
     }
 
     #[test]
+    fn a_multithread_runtime_yields_to_a_queued_victim_before_spinner_fuel_exhausts() {
+        // Oracle (#15577): the runtime path must give the queued light
+        // account a permit at an epoch boundary while two long updates
+        // occupy the shared burn budget. The direct permit tests do not
+        // exercise Tokio's block_in_place/Wasmtime callback integration.
+        const SPIN_FUEL: u64 = 4_000_000_000;
+        let spinner_runner = compile(
+            SPIN,
+            SandboxLimits {
+                fuel: SPIN_FUEL,
+                ..SandboxLimits::default()
+            },
+        )
+        .unwrap();
+        let victim_runner = compile(ECHO, SandboxLimits::default()).unwrap();
+        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
+        let mut spinners = Vec::new();
+        for key in ["spinner-a", "spinner-b"] {
+            let mut spinner = spinner_runner.clone().instantiate(1).unwrap();
+            spinner.set_charge_key(key.to_owned());
+            spinner.set_caller_account(Some("spinner-account".to_owned()));
+            spinner.set_burn_budget(std::sync::Arc::clone(&budget));
+            spinners.push(spinner);
+        }
+        let mut victim = victim_runner.instantiate(2).unwrap();
+        victim.set_charge_key("victim".to_owned());
+        victim.set_caller_account(Some("victim-account".to_owned()));
+        victim.set_burn_budget(std::sync::Arc::clone(&budget));
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let mut spinner_tasks = Vec::new();
+            for mut spinner in spinners {
+                spinner_tasks.push(tokio::spawn(async move {
+                    let message = format!("{:#}", spinner.update(1, b"spin").unwrap_err());
+                    assert!(message.contains("fuel exhausted"), "{message}");
+                }));
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while budget.snapshot().in_flight < 2 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("both spinners entered the budget");
+
+            let mut victim_task = tokio::spawn(async move {
+                victim.update(7, b"light").unwrap();
+                assert_eq!(victim.view().unwrap(), b"hello");
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while budget.waiting() == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the victim queued behind the two active spinners");
+
+            let started = std::time::Instant::now();
+            let completed_before_timeout = tokio::time::timeout(
+                std::time::Duration::from_millis(250),
+                &mut victim_task,
+            )
+            .await
+            .is_ok();
+            let victim_wait = started.elapsed();
+            let spinner_still_burning = spinner_tasks.iter().any(|task| !task.is_finished());
+            let yielded = budget.snapshot().keys["spinner-a"].yields
+                + budget.snapshot().keys["spinner-b"].yields;
+
+            for task in spinner_tasks {
+                task.await.unwrap();
+            }
+            if !victim_task.is_finished() {
+                victim_task.await.unwrap();
+            }
+
+            assert!(
+                completed_before_timeout,
+                "queued victim waited {victim_wait:?} instead of receiving an epoch turn"
+            );
+            assert!(
+                spinner_still_burning,
+                "victim completed only after both spinners exhausted their fuel"
+            );
+            assert!(yielded > 0, "no spinner yielded its permit to the queued victim");
+        });
+    }
+
+    #[test]
     fn a_registry_entry_charges_the_registry_account() {
         // Oracle (#1067 per-account quotas): a world with an admin
         // registry entry is charged to the registry's account, not
