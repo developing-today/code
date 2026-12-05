@@ -46,7 +46,7 @@
 //! recorded in the spec as §6.3. Ingest itself (§6.2 step 4) lives
 //! in [`crate::hosted_ingest`], downstream of a verified import.
 
-use std::fmt;
+use std::fmt as admission_fmt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -914,8 +914,8 @@ pub struct HostedImportAdmission {
     pipeline: AdmissionPipeline,
 }
 
-impl fmt::Debug for HostedImportAdmission {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl admission_fmt::Debug for HostedImportAdmission {
+    fn fmt(&self, f: &mut admission_fmt::Formatter<'_>) -> admission_fmt::Result {
         f.debug_struct("HostedImportAdmission")
             .finish_non_exhaustive()
     }
