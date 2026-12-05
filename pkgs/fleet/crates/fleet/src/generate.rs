@@ -30,9 +30,10 @@
 //! narrow seams so tests can inject deterministic or failing fixtures;
 //! no production path constructs one of those fixtures.
 //!
-//! Out of scope here (later slices): password, passphrase and token
-//! algorithms, encodings, key pairs and formats, CLI or MCP
-//! registration, persistence and provider writes. The existing
+//! The versioned format registry starts with raw bytes and canonical
+//! RFC 4648 Base16-lower and Base64URL-no-pad output. Other encodings,
+//! ID display profiles, key pairs and formats, CLI or MCP registration,
+//! persistence and provider writes remain later slices. The existing
 //! `fleet secrets get/list` resolver is untouched, and the module is
 //! linked only into builds with the `generate` feature (full).
 
@@ -43,6 +44,9 @@ use zeroize::Zeroizing;
 /// The contract version this module implements. A request naming any
 /// other version is refused before entropy is drawn.
 pub const CONTRACT_VERSION: u16 = 1;
+
+/// Version of the stable byte-encoding names returned by [`Format::as_str`].
+pub const ENCODING_REGISTRY_VERSION: u16 = 1;
 
 /// The largest [`Algorithm::RandomBytes`] length accepted, in bytes.
 /// Larger requests are a policy the contract will not satisfy.
@@ -162,7 +166,10 @@ impl Algorithm {
     /// The formats this algorithm can produce.
     fn supports(self, format: Format) -> bool {
         match (self, format) {
-            (Algorithm::RandomBytes { .. }, Format::Raw) => true,
+            (
+                Algorithm::RandomBytes { .. },
+                Format::Raw | Format::Base16Lower | Format::Base64UrlNoPad,
+            ) => true,
             (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
             (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
@@ -177,6 +184,8 @@ impl Algorithm {
 pub enum Format {
     /// The bytes as generated, with no encoding.
     Raw,
+    /// RFC 4648 Base16 encoded as lowercase hexadecimal ASCII.
+    Base16Lower,
     /// RFC 4648 §5 base64url (`A–Z`, `a–z`, `0–9`, `-`, `_`) with
     /// no `=` padding: the explicit `base64url-nopad` profile
     /// (GEN-03 slice 2, #18919).
@@ -188,7 +197,16 @@ impl Format {
     pub fn as_str(self) -> &'static str {
         match self {
             Format::Raw => "raw",
+            Format::Base16Lower => "base16-lower",
             Format::Base64UrlNoPad => "base64url-nopad",
+        }
+    }
+
+    /// The registry version for an encoded format, or `None` for raw bytes.
+    pub const fn encoding_registry_version(self) -> Option<u16> {
+        match self {
+            Format::Raw => None,
+            Format::Base16Lower | Format::Base64UrlNoPad => Some(ENCODING_REGISTRY_VERSION),
         }
     }
 }
@@ -415,6 +433,7 @@ impl GeneratedArtifact {
             "id": self.id.to_string(),
             "algorithm": self.algorithm.as_str(),
             "format": self.format.as_str(),
+            "encoding_registry_version": self.format.encoding_registry_version(),
             "classification": self.classification().as_str(),
             "locator": self.locator,
             "length": self.material.len(),
@@ -510,6 +529,11 @@ pub fn generate(
             "material length differs from the request",
         ));
     }
+    let bytes = match request.format {
+        Format::Raw => bytes,
+        Format::Base16Lower => encode_base16_lower(&bytes),
+        Format::Base64UrlNoPad => Zeroizing::new(encode_base64url_nopad(&bytes).into_bytes()),
+    };
     let material = match request.classification {
         Classification::Secret => Material::Secret(SecretBytes(bytes)),
         Classification::Public => Material::Public(bytes.to_vec()),
@@ -522,6 +546,19 @@ pub fn generate(
         locator: request.locator.clone(),
         material,
     })
+}
+
+/// Encode bytes as lowercase RFC 4648 Base16. The returned buffer is
+/// zeroizing because it may contain a textual representation of secret
+/// material.
+fn encode_base16_lower(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len() * 2));
+    for byte in bytes {
+        out.push(HEX[usize::from(byte >> 4)]);
+        out.push(HEX[usize::from(byte & 0x0f)]);
+    }
+    out
 }
 
 /// What [`materialize`] may hand a sink.
@@ -1265,11 +1302,17 @@ impl SignedBig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// Oracle fixture: deterministic entropy that counts draws, so a
     /// test can prove a refused request drew nothing.
     struct CountingEntropy {
         next: u8,
+        draws: usize,
+    }
+
+    struct InputEntropy {
+        material: Vec<u8>,
         draws: usize,
     }
 
@@ -1288,6 +1331,21 @@ mod tests {
             for b in buf.iter_mut() {
                 *b = self.next;
                 self.next = self.next.wrapping_add(1);
+            }
+            Ok(())
+        }
+    }
+
+    impl EntropySource for InputEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.draws += 1;
+            if self.draws == 1 {
+                if buf.len() != self.material.len() {
+                    return Err(EntropyError);
+                }
+                buf.copy_from_slice(&self.material);
+            } else {
+                buf.fill(0xa5);
             }
             Ok(())
         }
@@ -1385,6 +1443,93 @@ mod tests {
         assert_eq!(a.version(), CONTRACT_VERSION);
         assert!(a.public().is_none());
         assert_eq!(e.draws, 2, "one draw for material, one for the id");
+    }
+
+    fn encoded_random_bytes_request(len: usize, format: Format) -> GenerateRequest {
+        GenerateRequest {
+            format,
+            ..GenerateRequest::secret_random_bytes(len)
+        }
+    }
+
+    fn base16_lower_oracle(bytes: &[u8]) -> Vec<u8> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = Vec::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            out.push(HEX[usize::from(byte >> 4)]);
+            out.push(HEX[usize::from(byte & 0x0f)]);
+        }
+        out
+    }
+
+    /// Oracle: the lowercase RFC 4648 alphabet maps each input nibble
+    /// independently; the fixture bytes make every output digit visible.
+    #[test]
+    fn random_bytes_base16_lower_matches_canonical_vector() {
+        let mut e = CountingEntropy::new(0);
+        let artifact = generate(
+            &encoded_random_bytes_request(4, Format::Base16Lower),
+            &mut e,
+            None,
+        )
+        .unwrap();
+        assert_eq!(artifact.secret().unwrap().expose(), b"00010203");
+        assert_eq!(artifact.format(), Format::Base16Lower);
+        assert_eq!(artifact.receipt()["format"], "base16-lower");
+        assert_eq!(
+            artifact.receipt()["encoding_registry_version"],
+            ENCODING_REGISTRY_VERSION
+        );
+        assert_eq!(artifact.receipt()["length"], 8);
+        assert_eq!(artifact.classification(), Classification::Secret);
+        assert_no_material(
+            &format!("{:?}", artifact),
+            artifact.secret().unwrap().expose(),
+        );
+    }
+
+    /// Oracle: RFC 4648 §5's independent decoder recovers the original
+    /// random bytes from the registry's canonical unpadded Base64URL text.
+    #[test]
+    fn random_bytes_base64url_nopad_round_trip() {
+        let mut e = CountingEntropy::new(0);
+        let artifact = generate(
+            &encoded_random_bytes_request(3, Format::Base64UrlNoPad),
+            &mut e,
+            None,
+        )
+        .unwrap();
+        let encoded = std::str::from_utf8(artifact.secret().unwrap().expose()).unwrap();
+        assert_eq!(encoded, "AAEC");
+        assert_eq!(decode_base64url_nopad(encoded), [0, 1, 2]);
+        assert_eq!(artifact.format(), Format::Base64UrlNoPad);
+    }
+
+    proptest! {
+        /// Invariant: canonical Base16 decodes exactly to the generated bytes.
+        /// Oracle: this test's independent nibble encoder and decoder.
+        #[test]
+        fn random_bytes_base16_round_trip_is_canonical(source in proptest::collection::vec(any::<u8>(), 1..128)) {
+            let mut entropy = InputEntropy { material: source.clone(), draws: 0 };
+            let artifact = generate(
+                &encoded_random_bytes_request(source.len(), Format::Base16Lower),
+                &mut entropy,
+                None,
+            ).expect("valid Base16 request");
+            let encoded = artifact.secret().expect("secret output").expose();
+            let decoded: Result<Vec<u8>, _> = encoded.chunks_exact(2).map(|pair| {
+                let nibble = |c: u8| match c {
+                    b'0'..=b'9' => Ok(c - b'0'),
+                    b'a'..=b'f' => Ok(c - b'a' + 10),
+                    _ => Err(()),
+                };
+                Ok::<u8, ()>((nibble(pair[0])? << 4) | nibble(pair[1])?)
+            }).collect();
+            prop_assert_eq!(decoded.unwrap(), source.clone());
+            prop_assert_eq!(encoded.len(), source.len() * 2);
+            prop_assert_eq!(encoded, base16_lower_oracle(&source));
+            prop_assert_eq!(artifact.format().encoding_registry_version(), Some(ENCODING_REGISTRY_VERSION));
+        }
     }
 
     #[test]

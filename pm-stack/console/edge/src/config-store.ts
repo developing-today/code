@@ -13,7 +13,14 @@ import {
   type OwnerSettings,
 } from "../../src/settings.ts";
 import type { KV } from "./edge-shared.ts";
-import { flipRoute, healthRoutes, type RouteState, routeState } from "./route-state.ts";
+import {
+  flipRoute,
+  healthRoutes,
+  recordHostedSuccess,
+  recordReadFailure,
+  type RouteState,
+  routeState,
+} from "./route-state.ts";
 
 /** Where the settings the owner changed are kept: beside "cfg", never in it. */
 export const OWNER_SETTINGS_KEY = "ownerSettings";
@@ -117,6 +124,38 @@ export class ConfigStore {
     } catch (error) {
       return json({ error: (error as Error).message }, 400);
     }
+  }
+
+  /** A hosted read failed at the stateless front door. Record the
+   * hosted→tunnel fall in the same durable routes key that /health
+   * reads; writes and unknown surfaces are no-ops by the state rules. */
+  async routeReadFailure(req: Request): Promise<Response> {
+    const body = (await req.json().catch(() => null)) as
+      | { surface?: unknown; method?: unknown; at?: unknown }
+      | null;
+    if (
+      !body ||
+      typeof body.surface !== "string" ||
+      typeof body.method !== "string" ||
+      typeof body.at !== "number" ||
+      !Number.isFinite(body.at)
+    )
+      return json({ error: "surface, method and finite at are required" }, 400);
+    const before = await this.routes();
+    const result = recordReadFailure(before, body.surface, body.method, body.at);
+    if (result.fell) await this.host.kv.put("routes", result.state);
+    return json({ ok: true, fell: result.fell, routes: healthRoutes(result.state) });
+  }
+
+  /** A hosted read succeeded again, so a surface that had fallen stands
+   * back up. A tunnel-only or unknown surface remains as it was. */
+  async routeHostedSuccess(req: Request): Promise<Response> {
+    const body = (await req.json().catch(() => null)) as { surface?: unknown } | null;
+    if (!body || typeof body.surface !== "string") return json({ error: "surface is required" }, 400);
+    const before = await this.routes();
+    const result = recordHostedSuccess(before, body.surface);
+    if (result.recovered) await this.host.kv.put("routes", result.state);
+    return json({ ok: true, recovered: result.recovered, routes: healthRoutes(result.state) });
   }
 
   /** What this side goes by; null until a machine has said who may

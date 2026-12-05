@@ -129,13 +129,7 @@
       "failing_oracle": "Add fixture-driven tests before the resolver change: two providers for the same model resolve different native variants for one canonical tier; unknown tier and an explicit unsupported rung are rejected/skipped with a typed unsupported-tier record; current-medium fixtures keep the same provider/model/native-variant sequence.",
       "oracle": "The reference is an explicit per-(door, model, canonical-tier) rung table. Equality is exact for native variant and member identity; the typed result is the expected unsupported-tier outcome.",
       "done_check": "cd packages/core && bun run test test/model-route-effort-tier.test.ts",
-      "statements": [
-        "B4.2",
-        "B4.3",
-        "B4.4",
-        "B4.6",
-        "B4.9"
-      ],
+      "statements": ["B4.2", "B4.3", "B4.4", "B4.6", "B4.9"],
       "dependencies": [],
       "publication": {
         "issue": 20058,
@@ -194,9 +188,7 @@
         "queue_task": 27592,
         "queue_status": "blocked",
         "implementation_repo": "developing-today-forks/opencode",
-        "blocked_by_issues": [
-          20058
-        ],
+        "blocked_by_issues": [20058],
         "blocked_by_tasks": []
       }
     },
@@ -217,10 +209,7 @@
       "failing_oracle": "Use a property test: adding or tightening any applicable cap can never increase an effective limit. Include fixed examples for input, output, cache, and total, null/unknown inputs, invalid zero/negative caps, and a request rejected before any provider call.",
       "oracle": "For each metric the expected result is the minimum of positive known limits; unknown contributes no numeric bound but remains unknown when no known bound exists.",
       "done_check": "cd packages/core && bun run test test/model-route-tier-limits.test.ts",
-      "statements": [
-        "B3.1",
-        "B3.2"
-      ],
+      "statements": ["B3.1", "B3.2"],
       "dependencies": [
         {
           "id": "D1-S2",
@@ -234,9 +223,7 @@
         "queue_task": 27593,
         "queue_status": "blocked",
         "implementation_repo": "developing-today-forks/opencode",
-        "blocked_by_issues": [
-          20059
-        ],
+        "blocked_by_issues": [20059],
         "blocked_by_tasks": []
       }
     },
@@ -256,11 +243,7 @@
       "failing_oracle": "Capture the pre-migration medium expansion for every selectable pool, then make the config checker compare it with the D1 medium expansion and assert all three canonical tiers resolve. The check must fail on an unmarked measurement route advertised as a consumer pool or a changed medium leaf.",
       "oracle": "The before/after pool expansion is the golden corpus; provider, door, model, order, weight, native variant, and existing applicable caps match for medium.",
       "done_check": "node bin/check-opencode-route-rules.mjs",
-      "statements": [
-        "B4.1",
-        "B4.3",
-        "B4.21"
-      ],
+      "statements": ["B4.1", "B4.3", "B4.21"],
       "dependencies": [
         {
           "id": "D1-S1",
@@ -284,16 +267,8 @@
         "queue_task": 27594,
         "queue_status": "blocked",
         "implementation_repo": "developing-today/code",
-        "blocked_by_issues": [
-          20058,
-          20059,
-          20060
-        ],
-        "blocked_by_tasks": [
-          27591,
-          27592,
-          27593
-        ]
+        "blocked_by_issues": [20058, 20059, 20060],
+        "blocked_by_tasks": [27591, 27592, 27593]
       },
       "consumer_pool_rule": "Route IDs directly named by category/agent/task/caller selector fields or explicit pool-key fields; fallback-only internal route nodes excluded unless selector-addressable. Record selector source and route ID in baseline.",
       "medium_baseline": "Capture immediately pre-change main after S1-S3 merge; immutable D1_MEDIUM_BASELINE in checker module; leaf tuple includes pool ID, order, provider/door, model, weight, canonical tier, native variant or explicit omitted, and normalized input/output/cache/total limits (unknown null, legacy context maps total).",
@@ -316,17 +291,7 @@
       "failing_oracle": "Add a completeness check over the resolved consumer-pool leaves. Every low/high row is either an explicit provider mapping with a current catalog/probe source, an evidence-backed equivalence, or a documented inherited-medium decision; every non-identity remap has a reason and every measured label links a D4 trial result.",
       "oracle": "A provider/model/door inventory derived from the current route config is compared to the evidence table; missing mappings and unsupported claims are counted and must be zero for rows declared measured.",
       "done_check": "node --test bin/check-opencode-effort-evidence.test.mjs",
-      "statements": [
-        "B4.5",
-        "B4.6",
-        "B4.14",
-        "B4.15",
-        "B4.16",
-        "B4.17",
-        "B4.18",
-        "B4.19",
-        "B4.20"
-      ],
+      "statements": ["B4.5", "B4.6", "B4.14", "B4.15", "B4.16", "B4.17", "B4.18", "B4.19", "B4.20"],
       "dependencies": [
         {
           "id": "D1-S4",

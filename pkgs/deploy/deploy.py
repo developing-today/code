@@ -548,10 +548,11 @@ def validate(registry):
             errors.append(
                 f"{where}: workingDirectory and environmentFiles require a systemd or sandbox class"
             )
-        if (
-            {"execStartPre", "execStartPrefix", "execStartPost"} & defn.keys()
-            and defn.get("class") != "systemd"
-        ):
+        if {
+            "execStartPre",
+            "execStartPrefix",
+            "execStartPost",
+        } & defn.keys() and defn.get("class") != "systemd":
             errors.append(
                 f"{where}: execStartPre, execStartPrefix, and execStartPost require a systemd class"
             )

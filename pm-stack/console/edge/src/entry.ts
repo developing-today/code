@@ -9,6 +9,8 @@
 // be done late is handed back to the state to hold.
 import { SECURITY, sameEntity } from "../../src/http.ts";
 import { ACT_MS } from "./timings.ts";
+import { isKnownPagePath, notFoundDocument, targetPagesDocument, targetRouteForPath } from "./route-manifest.ts";
+import { mayAutoFall, type RouteState } from "./route-state.ts";
 
 export { ACT_MS } from "./timings.ts";
 
@@ -36,6 +38,13 @@ export interface Io {
   /** Work that may finish after the response has gone. */
   later: (work: Promise<unknown>) => void;
   now: () => number;
+  /** Persisted per-surface route state; missing state declares no tier. */
+  routes?: () => Promise<RouteState>;
+  /** The hosted service binding for a target route, when one exists. */
+  hosted?: (request: Request, ms: number) => Promise<Response | null>;
+  /** Keep automatic falls and recoveries visible on /health. */
+  recordReadFailure?: (surface: string, method: string, at: number) => Promise<void>;
+  recordHostedSuccess?: (surface: string) => Promise<void>;
 }
 
 /** How long the host is given: a read, an action (the longest is a 60
@@ -117,6 +126,98 @@ export async function route(request: Request, io: Io): Promise<Response> {
     return new Response(JSON.stringify({ ...body, version: io.version, deployedAt, ageSeconds, host: io.publicHost }), {
       headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY },
     });
+  }
+
+  if (routed && url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
+    return new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY,
+      },
+    });
+  }
+
+  // Projects is the Program page's pool section now (#1497). Keep its
+  // dashboard query contract at the front door so the redirect applies
+  // even when the laptop tunnel is unavailable.
+  if (routed && url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
+    const keep = new URLSearchParams();
+    const area = url.searchParams.get("area");
+    if (area) keep.set("area", area);
+    for (const facet of ["status", "kind"]) {
+      const value = url.searchParams.get(facet);
+      if (value) keep.set(facet, value);
+    }
+    for (const [key, value] of url.searchParams) {
+      if (key === "view" || key === "viewer" || key.startsWith("vf.")) keep.set(key, value);
+    }
+    const query = keep.toString();
+    const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
+    return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
+  }
+
+  const acceptsHtml = (request.headers.get("accept") ?? "").split(",").some((mediaType) => {
+    const media = mediaType.split(";", 1)[0].trim().toLowerCase();
+    return media === "text/html" || media === "application/xhtml+xml";
+  });
+  const looksLikeFile = /\.[a-z0-9]{1,12}$/i.test(url.pathname);
+  if (
+    routed &&
+    (request.method === "GET" || request.method === "HEAD") &&
+    acceptsHtml &&
+    !looksLikeFile &&
+    !isKnownPagePath(url.pathname)
+  ) {
+    return new Response(request.method === "HEAD" ? null : notFoundDocument(), {
+      status: 404,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY,
+      },
+    });
+  }
+
+  // Only an explicit hosted flip selects a service binding. Missing
+  // route state keeps today's path through the state object and tunnel;
+  // the route table names targets, not current service tiers.
+  const targetRoute = targetRouteForPath(url.pathname);
+  if (routed && targetRoute && io.routes && io.hosted) {
+    let routes: RouteState = {};
+    try {
+      routes = await io.routes();
+    } catch {
+      // A missing state read cannot declare a hosted tier. Continue
+      // through the current host path rather than guessing.
+    }
+    const declared = routes[targetRoute.id];
+    if (declared?.tier === "hosted") {
+      let hosted: Response | null = null;
+      try {
+        hosted = await io.hosted(request.clone() as Request, READ_MS);
+      } catch {
+        hosted = null;
+      }
+      if (hosted !== null && hosted.status < 500) {
+        if (declared.degraded && io.recordHostedSuccess) {
+          await io.recordHostedSuccess(targetRoute.id).catch(() => {});
+        }
+        return hosted;
+      }
+      if (mayAutoFall(request.method)) {
+        if (hosted !== null) await hosted.body?.cancel().catch(() => {});
+        if (io.recordReadFailure) {
+          await io.recordReadFailure(targetRoute.id, request.method, io.now()).catch(() => {});
+        }
+        const tunnel = await io.host(request.clone() as Request, READ_MS);
+        return tunnel ?? (acceptsHtml ? unreachablePage() : offline(`The hosted ${targetRoute.surface} read and tunnel fallback are unavailable.`));
+      }
+      // Writes stay on their declared authority and are never replayed
+      // against the tunnel tier.
+      return hosted ?? offline(`The hosted ${targetRoute.surface} write path is unavailable.`);
+    }
   }
 
   const forHost = request.clone() as Request;

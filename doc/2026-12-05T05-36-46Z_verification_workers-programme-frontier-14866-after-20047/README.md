@@ -29,7 +29,7 @@ Full claim scan this lane before cutting this slice: parent body + all 37 commen
 - #19334 — closed — updated 2026-12-03T19:02:42Z — slice(#14866): frontier re-verification after the 2026-12-02 programme roll-up — 15 children live, dated recor
 - #19409 — closed — updated 2026-12-03T22:39:54Z — slice(#14866): frontier re-verification after the 2026-12-03T19:02:25Z census — CF-11 #14951 cert finding
 - #19716 — closed — updated 2026-12-04T17:07:21Z — slice(#14866): frontier re-verification after the 2026-12-03T22:37:54Z record — CF-9 #14949 + #16850 deferred-
-- #19986 — closed — updated 2026-12-05T03:02:43Z — slice(#14866): frontier re-verification after slice #19928 — CF-5b #14968 PRs merged + deploy succeeded, live 
+- #19986 — closed — updated 2026-12-05T03:02:43Z — slice(#14866): frontier re-verification after slice #19928 — CF-5b #14968 PRs merged + deploy succeeded, live
 - #20000 — closed — updated 2026-12-05T03:57:55Z — slice(#14866): frontier re-verification after slice #19986 — CF-5b #14968 unchanged since 2026-12-05T02:49Z, l
 - #20047 — closed — updated 2026-12-05T04:57:06Z — slice(#14866): frontier re-verification after slice #20000 — recorded by lane 2207-N
 
