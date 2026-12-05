@@ -121,7 +121,9 @@ pub mod version_projection;
 /// Keep this aligned with the service's get-chunk neighbors ceiling.
 pub const MAX_EXPAND_NEIGHBORS: usize = 100;
 
-pub use aggregate::{PromoteReport, embed_unit_into_shard, tier_sensitivity_name};
+pub use aggregate::{
+    PromoteReport, embed_unit_into_shard, tier_sensitivity_name, unclassified_sensitivity_name,
+};
 pub use backend::SearchBackend;
 pub use c8_fingerprint::{
     C8_FINGERPRINT_SCHEMA_VERSION, CandidateChange, EdgeLabel, ErrorFingerprint, ErrorOccurrence,
