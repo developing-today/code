@@ -181,7 +181,9 @@ class PmAggregatorTargetTests(unittest.TestCase):
         # the standalone service. The deploy target must carry the exact
         # listener settings while retaining the standalone fallback.
         start = self.pm_stack.index("systemd.user.services")
-        unit_start = self.pm_stack.index("\n        pm-aggregator = {", start)
+        unit_start = self.pm_stack.index(
+            "pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged) {", start
+        )
         environment_start = self.pm_stack.index("Environment = [", unit_start)
         environment_end = self.pm_stack.index("];", environment_start)
         unit_environment = dict(
