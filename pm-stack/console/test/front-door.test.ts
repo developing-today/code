@@ -98,7 +98,8 @@ test("an unknown browser page gets the front-door 404 with app chrome and servin
   expect(calls.state).toBe(0);
   const page = await response.text();
   expect(page).toContain("404");
-  expect(page).toContain("Serving tier: Hosted front door");
+  expect(page).toContain("Serving tier:");
+  expect(page).toContain("<strong>Hosted front door</strong>");
   expect(page).toContain('href="/pages"');
   expect(page).toContain('href="/health"');
 });
