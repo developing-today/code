@@ -417,7 +417,12 @@ impl ChaosHarness {
             |handle| WorldService::new(handle, None),
         )
         .await?;
-        let snapshot = service.world().snapshot(self.token.clone()).await?;
+        let token = self
+            .tokens
+            .first()
+            .context("lag fixture has no participants")?
+            .clone();
+        let snapshot = service.world().snapshot(token).await?;
         let (sequence, records) = service.world().records();
         let restored = id_worlds::world::restore_replica_journal(
             &self.world_id,
