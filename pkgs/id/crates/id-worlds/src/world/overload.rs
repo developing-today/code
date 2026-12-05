@@ -4,7 +4,7 @@
 //! bounded host/session snapshot. It deliberately sets no host byte or
 //! participant threshold: the design has not selected one. A non-empty live
 //! outbound queue is a host pressure signal, while only the existing sustained
-//! hotness report may escalate a world to critical.
+//! hotness report changes the pressure level.
 
 use serde::{Deserialize, Serialize};
 
@@ -134,9 +134,6 @@ impl OverloadController {
             HotnessBand::Warning => OverloadLevel::Warning,
             HotnessBand::Critical => OverloadLevel::Critical,
         };
-        if has_backlog && target == OverloadLevel::Healthy {
-            target = OverloadLevel::Warning;
-        }
         if has_backlog && target == OverloadLevel::Critical {
             target = OverloadLevel::RefusingNewWork;
         }
@@ -264,12 +261,12 @@ mod tests {
     }
 
     #[test]
-    fn host_backlog_warns_without_inventing_a_numeric_capacity_threshold() {
+    fn host_backlog_is_reported_without_creating_a_second_pressure_window() {
         let mut controller = OverloadController::default();
         let mut host = HostCapacitySnapshot::default();
         host.outbound.queued_bytes = 1;
         let report = controller.observe(&hotness(HotnessBand::Healthy, 8), &host);
-        assert_eq!(report.level, OverloadLevel::Warning);
+        assert_eq!(report.level, OverloadLevel::Healthy);
         assert!(
             report
                 .signals
