@@ -40,7 +40,7 @@ class PmNotifyReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('pm-notify)', SHARED)
         self.assertIn('dir="pm-stack/notify-relay"', SHARED)
         self.assertIn('https://pm-notify.developing-today.workers.dev/status', SHARED)
-        self.assertIn('health_marker="pendingNotify"', SHARED)
+        self.assertIn('health_marker=\'"pendingNotify"\'', SHARED)
         self.assertIn('https://pm-notify.developing-today.workers.dev/version', SHARED)
         self.assertIn("python3 scripts/tests/test_pm_notify_release_workflow.py", SHARED)
 
