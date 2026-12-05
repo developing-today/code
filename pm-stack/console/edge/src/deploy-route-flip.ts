@@ -3,6 +3,7 @@
 // exact main branch deploy workflow is running for the version this Worker
 // serves, then the Durable Object persists the M1 routes in one write.
 import { SECURITY } from "../../src/http.ts";
+import { timed, unread } from "../../src/timed.ts";
 import { M1_FRONT_DOOR_SURFACES, type RouteTier } from "./route-state.ts";
 
 const ISSUER = "https://token.actions.githubusercontent.com";
@@ -57,9 +58,14 @@ function decodeSignature(part: string): Uint8Array | null {
 
 async function fetchGithubJwks(): Promise<RouteFlipJwks> {
   if (jwksCache && Date.now() - jwksCache.at < JWKS_TTL_MS) return jwksCache.jwks;
-  const response = await fetch(JWKS_URL, { signal: AbortSignal.timeout(5_000) });
-  if (!response.ok) throw new Error("GitHub OIDC signing keys are unavailable");
-  const value: unknown = await response.json();
+  const value: unknown = await timed(5_000, async (signal) => {
+    const response = await fetch(JWKS_URL, { signal });
+    if (!response.ok) {
+      unread(response);
+      throw new Error("GitHub OIDC signing keys are unavailable");
+    }
+    return response.json();
+  });
   if (
     typeof value !== "object" ||
     value === null ||

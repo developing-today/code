@@ -1515,7 +1515,7 @@ describe("before the host's first report", () => {
       version: "test",
       deployedAt: null,
       ageSeconds: null,
-      routes: {},
+      routes: { health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" } },
       host: HOST,
     });
   });
@@ -1554,7 +1554,7 @@ describe("before the host's first report", () => {
       workerChecks: null,
       clock: { wanted: false, next: null },
       held: { either: 0, machine: 0, asked: 0 },
-      routes: {},
+      routes: { health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" } },
       host: HOST,
     });
     // The owner's page is the host's own, reached through the edge.
