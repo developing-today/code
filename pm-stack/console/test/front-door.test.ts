@@ -85,3 +85,57 @@ test("workers.dev does not expose the /pages target manifest", async () => {
   expect(response.status).toBe(200);
   expect(calls.state).toBe(1);
 });
+
+test("an unknown browser page gets the front-door 404 with app chrome and serving tier", async () => {
+  const calls = { state: 0 };
+  const response = await route(
+    new Request("https://pm.security.cab/no-such-surface", { headers: { accept: "text/html" } }),
+    io(calls),
+  );
+
+  expect(response.status).toBe(404);
+  expect(response.headers.get("Content-Type") ?? "").toContain("text/html");
+  expect(calls.state).toBe(0);
+  const page = await response.text();
+  expect(page).toContain("404");
+  expect(page).toContain("Serving tier: Hosted front door");
+  expect(page).toContain('href="/pages"');
+  expect(page).toContain('href="/health"');
+});
+
+test("known target pages and API requests keep their existing routing", async () => {
+  const known = { state: 0 };
+  expect(
+    (
+      await route(
+        new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }),
+        io(known),
+      )
+    ).status,
+  ).toBe(200);
+  expect(known.state).toBe(1);
+
+  const api = { state: 0 };
+  expect(
+    (
+      await route(
+        new Request("https://pm.security.cab/api/not-a-page", { headers: { accept: "text/html" } }),
+        io(api),
+      )
+    ).status,
+  ).toBe(200);
+  expect(api.state).toBe(1);
+});
+
+test("workers.dev does not serve the front-door 404", async () => {
+  const calls = { state: 0 };
+  const response = await route(
+    new Request("https://pm-console-edge.developing-today.workers.dev/no-such-surface", {
+      headers: { accept: "text/html" },
+    }),
+    io(calls),
+  );
+
+  expect(response.status).toBe(200);
+  expect(calls.state).toBe(1);
+});
