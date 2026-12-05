@@ -19,6 +19,9 @@ use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
 use tokio::net::TcpListener;
 
+#[path = "support/signed_world_args.rs"]
+mod signed_world_args;
+
 const ADMIN: &str = "signed-world-e2e-local-only";
 const SCREEN_WASM: &[u8] = include_bytes!("../../../e2e/fixtures/roc-screen.wasm");
 const TEXT_COUNTER_WASM: &[u8] = include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
