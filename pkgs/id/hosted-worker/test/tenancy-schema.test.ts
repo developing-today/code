@@ -353,6 +353,28 @@ test("central registry creates an account idempotently and writes its first acti
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 1);
 });
 
+test("the central tenant gate publishes and reads back the per-tenant D1 id", async () => {
+  const db = freshTenancyDb();
+  insertAccount(db);
+  insertBinding(db, BINDING_A, "active", null);
+  const registry = new TenancyRegistry(registryDatabase(db));
+  const databaseId = "11111111-2222-3333-4444-555555555555";
+  await registry.publishTenantGate({
+    tenantId: BINDING_A,
+    participantKind: "user_hosted",
+    jurisdiction: "us",
+    backend: "d1",
+    databaseId,
+    state: "active",
+    schemaVersion: 4,
+    createdAt: NOW,
+    deletedAt: null,
+  });
+  assert.equal((db.prepare("SELECT database_id FROM tenant_db WHERE tenant_id = ?").get(BINDING_A) as { database_id: string }).database_id, databaseId);
+  assert.equal((await registry.binding(BINDING_A))?.tenantDatabaseId, databaseId);
+  assert.equal((await registry.binding(BINDING_A))?.tenantBackend, "d1");
+});
+
 test("central registry refuses an initial binding for a suspended account", async () => {
   const db = freshTenancyDb();
   const registry = new TenancyRegistry(registryDatabase(db)) as unknown as RegistryWriterForTest;

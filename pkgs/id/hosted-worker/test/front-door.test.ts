@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
-import { UserDO } from "../src/user-do.ts";
+import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "../src/persistent-account-directory.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
@@ -267,6 +267,7 @@ test("D1 tenants dispatch to only the Worker bound to their registry database id
     binding_status: "active",
     account_state: "active",
     tenant_state: "active",
+    tenant_backend: "d1",
     tenant_database_id: bindingId === A ? dbA : dbB,
   })));
   Object.assign(env, {
@@ -283,6 +284,7 @@ test("D1 tenants dispatch to only the Worker bound to their registry database id
         "x-binding-id": bindingId,
         "x-jurisdiction": "us",
         authorization: `Bearer ${token}`,
+        "x-tenant-database-id": "attacker-controlled",
       },
     });
   const responseA = await worker.fetch(requestFor("/v1/state", A, CALLER_TOKEN), env as never);
@@ -302,11 +304,44 @@ test("a D1 tenant fails closed when its per-tenant Worker namespace is missing",
     binding_status: "active",
     account_state: "active",
     tenant_state: "active",
+    tenant_backend: "d1",
     tenant_database_id: "11111111-2222-3333-4444-555555555555",
   })));
   const response = await worker.fetch(front("/v1/state"), env as never);
   assert.equal(response.status, 503);
   assert.equal(((await response.json()) as { error: string }).error, "tenant_worker_unavailable");
+  assert.equal(calls.stub, 0);
+});
+
+test("an active D1 registry row without its database id fails closed", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: null,
+  })));
+  const response = await worker.fetch(front("/v1/state"), env as never);
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "invalid_tenancy_registry_record");
+  assert.equal(calls.stub, 0);
+});
+
+test("a tenant Worker rejects a missing or mismatched registry database id before DO access", async () => {
+  const expected = "11111111-2222-3333-4444-555555555555";
+  const { env, calls } = makeEnv();
+  Object.assign(env, { TENANT_DB_ID: expected, TENANT_DB: {} });
+  const request = (databaseId: string | null) => {
+    const headers = new Headers({ [HDR_BINDING]: A, [HDR_JURISDICTION]: "us", [HDR_ROUTED]: "restricted" });
+    if (databaseId !== null) headers.set("x-tenant-database-id", databaseId);
+    return new Request("https://tenant.example/v1/state", { headers });
+  };
+  for (const databaseId of [null, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]) {
+    const response = await worker.fetch(request(databaseId), env as never);
+    assert.equal(response.status, 503);
+    assert.equal(((await response.json()) as { error: string }).error, "tenant_worker_mismatch");
+  }
   assert.equal(calls.stub, 0);
 });
 
