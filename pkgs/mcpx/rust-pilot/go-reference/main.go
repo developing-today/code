@@ -1,5 +1,5 @@
 // Command go-reference runs mcpx's production MCP server with a deterministic
-// HTTP upstream. It is the Go comparison side of the pilot, not a daemon.
+// mixed HTTP/stdio upstreams. It is the Go comparison side of the pilot, not a daemon.
 package main
 
 import (
@@ -27,8 +27,15 @@ type backend struct {
 }
 
 func main() {
-	if len(os.Args) != 1 {
-		fatal(errors.New("go-reference accepts no command-line arguments"))
+	// Strict whole-argv validation precedes config IO or upstream startup.
+	transport := "http"
+	if len(os.Args) == 3 && os.Args[1] == "--transport" {
+		transport = os.Args[2]
+	} else if len(os.Args) != 1 {
+		fatal(errors.New("usage: go-reference [--transport http|stdio|mixed]"))
+	}
+	if transport != "http" && transport != "stdio" && transport != "mixed" {
+		fatal(errors.New("--transport must be http, stdio or mixed"))
 	}
 	path := os.Getenv("MCPX_PILOT_CONFIG")
 	addr := os.Getenv("MCPX_PILOT_ADDR")
@@ -54,8 +61,8 @@ func main() {
 	upstreams := map[string]*pool.Pool{}
 	scopes := map[string]config.ResolvedScope{}
 	for _, name := range []string{"stub", "alpha", "beta"} {
-		if cfg.MCPServers[name] == nil || cfg.MCPServers[name].URL == "" {
-			fatal(fmt.Errorf("pilot config is missing mcpServers.%s.url", name))
+		if cfg.MCPServers[name] == nil {
+			fatal(fmt.Errorf("pilot config is missing mcpServers.%s", name))
 		}
 		resolved, err := cfg.Resolve(name)
 		if err != nil {
@@ -90,6 +97,19 @@ func main() {
 		Call: b.callExtra,
 	}})
 
+	if transport == "stdio" {
+		if err := srv.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
+			fatal(err)
+		}
+		return
+	}
+	if transport == "mixed" {
+		go func() {
+			if err := srv.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
+				fatal(err)
+			}
+		}()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_pilot/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /_pilot/contract", func(w http.ResponseWriter, _ *http.Request) {

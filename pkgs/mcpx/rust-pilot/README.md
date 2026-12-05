@@ -18,11 +18,19 @@ load point against Go and Rust separately on the same host. Throughput timing
 starts only after every client finishes warmup. The tool-call p99 oracle pools
 all `tool-*` request classes; per-class p50/p95/p99 remain in the report.
 
-The current pilot implements HTTP only, while the registered workload requires
-stdio and HTTP. The report therefore marks threshold results as
-`not-evaluable-transport-gap`; the exploratory HTTP comparison cannot be used
-as the pre-registered accept/reject result. The report also records CPU time,
-peak RSS, cold start, binary size, source commits and the workload hash.
+The pilot now serves HTTP and newline JSON stdio in **one process** per
+implementation. The replay multiplexes unique wire IDs over the shared pipe;
+logical clients do not spawn extra daemons. Even corpus request IDs use stdio,
+odd IDs HTTP. The fixed upstream pool also mixes HTTP (stub/alpha) and stdio
+(beta), with the same generated config and stub response bytes on both sides.
+
+The 50:50 client-transport schedule is **provisional, not measured**. A query of
+2026-12-04 structured logs found empty-event 341, daemon.start 336, diagnose.run
+6 and no transport-attributed request events. No normal-lane-day ratio can be
+inferred. Reports remain `not-evaluable-requirement-gap` until that evidence
+exists; implemented transport coverage alone cannot authorize accept/reject.
+The report records idle VmRSS separately from peak VmHWM, CPU time, cold start,
+binary hashes/build mode, source commits and the workload hash.
 
 The decision uses the thresholds registered in
 [`doc/2026-11-30T04-26-27Z_design_mcpx-rust-pilot-definition/README.md`](../../../doc/2026-11-30T04-26-27Z_design_mcpx-rust-pilot-definition/README.md):

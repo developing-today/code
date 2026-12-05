@@ -18,6 +18,7 @@ import http.server
 import json
 import os
 import platform
+import queue
 from pathlib import Path
 import socket
 import subprocess
@@ -57,8 +58,7 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
                 return
             method = request.get("method")
             params = request.get("params") or {}
-            result = self.answer(method, params)
-            body = json.dumps({"jsonrpc": "2.0", "id": request.get("id"), "result": result}, separators=(",", ":")).encode()
+            body = stdio_frame(request).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -95,7 +95,116 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             return {"resources": [{"uri": "stub://doc/1", "name": "doc", "mimeType": "text/plain"}]}
         if method == "prompts/list":
             return {"prompts": [{"name": "summary", "arguments": [{"name": "topic", "required": True}]}]}
-        return {}
+        raise ValueError("unsupported stub method")
+
+
+def stub_response(request):
+    if "id" not in request:
+        return None
+    try:
+        result = StubHandler.answer(None, request.get("method"), request.get("params") or {})
+        return {"jsonrpc": "2.0", "id": request["id"], "result": result}
+    except ValueError:
+        return {"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32601, "message": "unsupported stub method"}}
+
+
+def stdio_frame(request):
+    # Both stubs use exactly the same sorted JSON bytes, including embedded strings.
+    return json.dumps(stub_response(request), sort_keys=True, separators=(",", ":")) + "\n"
+
+
+def upstream_config(urls):
+    config = {name: {"url": url, "protocol": "force-initialize"} for name, url in urls.items()}
+    config["beta"] = {"command": sys.executable, "args": ["-I", str(Path(__file__).resolve()), "--stdio-stub"], "protocol": "force-initialize"}
+    return config
+
+
+def transport_for(index):
+    return "stdio" if index % 2 == 0 else "http"
+
+
+class StdioConnection:
+    """One process/pipe shared by every logical client; IDs multiplex replies."""
+    def __init__(self, process):
+        self.process = process
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.next_id = 0
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        try:
+            for line in self.process.stdout:
+                value = json.loads(line)
+                with self.lock:
+                    waiter = self.pending.get(value.get("id"))
+                if waiter:
+                    waiter.put(value)
+        finally:
+            with self.lock:
+                for waiter in self.pending.values():
+                    waiter.put(RuntimeError("stdio process EOF"))
+
+    def request(self, body):
+        with self.lock:
+            self.next_id += 1
+            wire = {**body}
+            waiter = queue.Queue()
+            if "id" in body:
+                wire["id"] = self.next_id
+                self.pending[self.next_id] = waiter
+            self.process.stdin.write(json.dumps(wire, separators=(",", ":")) + "\n")
+            self.process.stdin.flush()
+        if "id" not in body:
+            return 202, None, None
+        try:
+            value = waiter.get(timeout=30)
+            if isinstance(value, Exception):
+                raise value
+            value["id"] = body["id"]
+            return 200, value, None
+        finally:
+            with self.lock:
+                self.pending.pop(wire["id"], None)
+
+    def close(self):
+        pass  # A logical client must never close the shared daemon pipe.
+
+
+class MixedConnection:
+    def __init__(self, endpoint):
+        self.stdio = endpoint.stdio
+        self.http = http.client.HTTPConnection(endpoint.url.split("://", 1)[-1], timeout=30)
+        self.session = None
+
+    def request(self, body):
+        if body.get("method") == "initialize" or "id" not in body:
+            left = self.stdio.request(body)
+            status, value, self.session = request(self.http, body, self.session)
+            if left[:2] != (status, value):
+                raise RuntimeError("stdio/HTTP initialization mismatch")
+            return status, value, None
+        if transport_for(body["id"]) == "stdio":
+            return self.stdio.request(body)
+        status, value, self.session = request(self.http, body, self.session)
+        return status, value, None
+
+    def close(self):
+        self.http.close()
+
+
+class Endpoint:
+    def __init__(self, url, process, schedule=None):
+        self.url = url
+        self.stdio = StdioConnection(process)
+        self.schedule = schedule
+
+    def connect(self, client_id):
+        selected = self.schedule or transport_for(int(client_id.rsplit("-", 1)[-1]) if "-" in client_id else 0)
+        if selected == "stdio":
+            return self.stdio
+        return MixedConnection(self) if self.schedule == "mixed" else http.client.HTTPConnection(self.url.split("://", 1)[-1], timeout=30)
+
 
 
 def free_addr():
@@ -139,6 +248,8 @@ def encode_header(value):
 
 
 def request(conn, body, session=None):
+    if isinstance(conn, (StdioConnection, MixedConnection)):
+        return conn.request(body)
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
@@ -167,7 +278,7 @@ def request(conn, body, session=None):
 
 
 def initialize(url, client_id):
-    conn = http.client.HTTPConnection(url.split("://", 1)[-1], timeout=30)
+    conn = url.connect(client_id) if isinstance(url, Endpoint) else http.client.HTTPConnection(url.split("://", 1)[-1], timeout=30)
     init = {
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "pilot-replay", "version": "1"}},
@@ -181,6 +292,7 @@ def initialize(url, client_id):
 
 
 def corpus(index, client_id):
+    client_id = client_id.split("-", 1)[0]
     payload = "x" * (1024 if index % 4 == 0 else 32)
     meta = {META_KEY: client_id, META_PROTOCOL: PROTOCOL, META_CAPABILITIES: {}}
     classes = ["tools-list", "resources-list", "prompts-list", "tool-echo-small", "tool-echo-large", "tool-fanout", "tool-upstream-error", "tool-policy-denied", "resource-read", "prompt-get"]
@@ -234,10 +346,12 @@ def compare_results(go_result, rust_result):
     return canonical(go_result) != canonical(rust_result)
 
 
-def contract_check(go_url, rust_url):
+def contract_check(go_endpoint, rust_endpoint):
     corpus_size = 20
-    go_conn, go_session, go_initialize = initialize(go_url, "full")
-    rust_conn, rust_session, rust_initialize = initialize(rust_url, "full")
+    go_endpoint = go_endpoint if isinstance(go_endpoint, Endpoint) else Endpoint(go_endpoint, None, "http")
+    rust_endpoint = rust_endpoint if isinstance(rust_endpoint, Endpoint) else Endpoint(rust_endpoint, None, "http")
+    go_conn, go_session, go_initialize = initialize(go_endpoint, "full")
+    rust_conn, rust_session, rust_initialize = initialize(rust_endpoint, "full")
     try:
         if canonical(go_initialize) != canonical(rust_initialize):
             raise RuntimeError("response mismatch in initialize")
@@ -296,6 +410,8 @@ def missing_required_transports(workload):
 
 def missing_acceptance_requirements(workload, rust_build_mode):
     missing = [f"transport:{name}" for name in missing_required_transports(workload)]
+    if workload["transport_coverage"].get("ratio_source") != "normal-lane-day-logs":
+        missing.append("transport:normal-lane-day-ratio")
     if rust_build_mode != "release":
         missing.append("rust:optimized-release-build")
     return missing
@@ -337,14 +453,15 @@ def client_run(url, client_id, start_index, total, warmup, measured_barrier):
     return started_at, finished_at, latencies, hashes, errors
 
 
-def benchmark_point(url, process, clients, warmup, requests):
+def benchmark_point(endpoint, process, clients, warmup, requests):
+    end = endpoint if isinstance(endpoint, Endpoint) else Endpoint(endpoint, process, "http")
     per_warmup = warmup // clients
     per_request = requests // clients
     before_rss, before_cpu = proc_stats(process)
     measured_barrier = threading.Barrier(clients)
     with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as executor:
         futures = [
-            executor.submit(client_run, url, ("limited" if i % 5 == 4 else "full"), i * (per_warmup + per_request), per_request, per_warmup, measured_barrier)
+            executor.submit(client_run, end, ("limited" if i % 5 == 4 else "full"), i * (per_warmup + per_request), per_request, per_warmup, measured_barrier)
             for i in range(clients)
         ]
         results = [future.result() for future in futures]
@@ -420,7 +537,7 @@ def main(argv=None):
     policy = workload["client_policies"]
     stubs = []
     upstreams = {}
-    for name in ("stub", "alpha", "beta"):
+    for name in ("stub", "alpha"):
         stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StubHandler)
         stub.name = name
         threading.Thread(target=stub.serve_forever, daemon=True).start()
@@ -431,7 +548,7 @@ def main(argv=None):
         root = Path(temp)
         config_path = root / "config.json"
         config_path.write_text(json.dumps({
-            "mcpServers": {name: {"url": url, "protocol": "force-initialize"} for name, url in upstreams.items()},
+            "mcpServers": upstream_config(upstreams),
             "pilot": {"clients": policy},
         }, sort_keys=True))
         processes = []
@@ -447,7 +564,7 @@ def main(argv=None):
                 "no_proxy": "localhost,127.0.0.1",
             })
             go_start = time.perf_counter()
-            go_process = subprocess.Popen([args.go_bin], env=go_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            go_process = subprocess.Popen([args.go_bin, "--transport", "mixed"], env=go_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             processes.append(go_process)
             go_startup = (wait_ready("http://" + go_addr, go_process) - go_start) * 1000
             with urllib.request.urlopen("http://" + go_addr + "/_pilot/contract", timeout=10) as response:
@@ -456,11 +573,11 @@ def main(argv=None):
             contract_path.write_text(json.dumps(contract, sort_keys=True))
             rust_addr = free_addr()
             rust_start = time.perf_counter()
-            rust_process = subprocess.Popen([args.rust_bin, "--addr", rust_addr, "--config", str(config_path), "--contract", str(contract_path)], env=go_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            rust_process = subprocess.Popen([args.rust_bin, "--transport", "mixed", "--addr", rust_addr, "--config", str(config_path), "--contract", str(contract_path)], env=go_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             processes.append(rust_process)
             rust_startup = (wait_ready("http://" + rust_addr, rust_process) - rust_start) * 1000
 
-            corpus_cases = contract_check("http://" + go_addr, "http://" + rust_addr)
+            corpus_cases = contract_check(Endpoint("http://" + go_addr, go_process, "mixed"), Endpoint("http://" + rust_addr, rust_process, "mixed"))
             if args.contract_only:
                 print(json.dumps({
                     "format": "mcpx-rust-pilot-contract/v1",
@@ -477,19 +594,23 @@ def main(argv=None):
                 addr = free_addr()
                 start = time.perf_counter()
                 if name == "go":
-                    process = subprocess.Popen([binary], env={**go_env, "MCPX_PILOT_ADDR": addr}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    process = subprocess.Popen([binary, "--transport", "mixed"], env={**go_env, "MCPX_PILOT_ADDR": addr}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                 else:
-                    process = subprocess.Popen([binary, "--addr", addr, "--config", str(config_path), "--contract", str(contract_path)], env=go_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    process = subprocess.Popen([binary, "--transport", "mixed", "--addr", addr, "--config", str(config_path), "--contract", str(contract_path)], env=go_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                 processes.append(process)
                 startup_ms = (wait_ready("http://" + addr, process) - start) * 1000
+                endpoint = Endpoint("http://" + addr, process, "mixed")
+                idle_status = Path(f"/proc/{process.pid}/status").read_text()
+                idle_rss = int(next(line.split()[1] for line in idle_status.splitlines() if line.startswith("VmRSS:"))) * 1024
                 points = []
                 digests = {}
                 for clients in args.client_counts:
-                    point, hashes = benchmark_point("http://" + addr, process, clients, args.warmup, args.requests)
+                    point, hashes = benchmark_point(endpoint, process, clients, args.warmup, args.requests)
                     points.append(point)
                     digests[clients] = hashes
                 rss, cpu = proc_stats(process)
                 results[name] = {
+                    "idle_rss_bytes": idle_rss,
                     "binary": binary_provenance(binary),
                     "cold_start_ms": round(startup_ms, 3),
                     "peak_rss_bytes": rss,
@@ -566,4 +687,11 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--stdio-stub"]:
+        for line in sys.stdin:
+            frame = json.loads(line)
+            if "id" in frame:
+                sys.stdout.write(stdio_frame(frame))
+                sys.stdout.flush()
+    else:
+        main()
