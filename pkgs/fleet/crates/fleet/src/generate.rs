@@ -34,9 +34,9 @@
 //! RFC 4648 Base16-lower, Base64URL-no-pad and standard padded Base64
 //! output. Other encodings, ID display profiles, key pairs and formats,
 //! CLI or MCP registration, persistence and provider writes remain later
-//! slices. The existing `fleet secrets get/list` resolver is untouched,
-//! and the module is
-//! linked only into builds with the `generate` feature (full).
+//! slices. The existing `fleet secrets get/list` resolver is untouched.
+//! The module is linked only into builds with the `generate` feature
+//! (full).
 
 use std::fmt;
 
@@ -1555,7 +1555,7 @@ mod tests {
             &mut entropy,
             None,
         )
-        .expect("the baseline URL profile is a valid request");
+        .expect("standard padded Base64 is supported for random bytes");
         let encoded = artifact.secret().expect("secret output").expose();
         assert_eq!(encoded, b"+/8=");
         assert_eq!(
