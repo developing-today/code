@@ -137,6 +137,8 @@ if [[ "$*" == *"--add-issue"* && -n ${RECONCILE_TEST_PARTIAL:-} ]]; then
   if [[ $RECONCILE_TEST_PARTIAL == lost ]]; then exit 1; fi
   printf '%s\n' '{"counts":{"applied":1,"already":0,"failed":1},"results":[{"op":"add-issue","outcome":"added","item_id":"PVTI_NEW"},{"op":"set-status","outcome":"failed","error":"kind_failed"}]}'
   exit 1
+elif [[ "$*" == *"--set-item-field"* ]]; then
+  printf '%s\n' '{"counts":{"applied":1,"already":0,"failed":0},"results":[{"op":"set-status","outcome":"status_set","field":"Kind","to":"Task"}]}'
 elif [[ "$*" == *"--add-issue"* ]]; then
   printf '%s\n' '{"counts":{"applied":2,"already":0,"failed":0},"results":[{"op":"add-issue","outcome":"added","item_id":"PVTI_NEW"},{"op":"set-status","outcome":"status_set","field":"Kind","to":"Task"}]}'
 else
@@ -163,13 +165,13 @@ project4_area_proposal_report() { :; }
 STUB
 
 run_reconcile() { # $1 = case name; lease env prepared by the caller
-  local name="$1"
+  local name="$1" mode="${2:---apply}"
   rm -f "$APP/project-reconcile-state.json"
   : >"$TMP/$name.calls"
   FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/$name.calls" \
     PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-12-03" \
     RECONCILE_TEST_ADD="${RECONCILE_TEST_ADD:-0}" \
-    "$BASH_BIN" "$APP/project-reconcile.sh" --apply \
+    "$BASH_BIN" "$APP/project-reconcile.sh" "$mode" \
     >"$TMP/$name.out" 2>"$TMP/$name.err"
   echo "$?" >"$TMP/$name.rc"
 }
@@ -291,6 +293,18 @@ for failure in kind lost; do
   else
     fail "two-pass $failure failure (first rc=$(cat "$TMP/partial-$failure.rc"), retry calls=$(cat "$TMP/retry-$failure.calls"))"
   fi
+  PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/lease-hosted.json" RECONCILE_TEST_ADD=1 run_reconcile "guard-$failure"
+  if [[ "$(write_calls_of "$TMP/guard-$failure.calls")" == 0 ]]; then
+    pass "two-pass $failure: hosted lease still prevents all writes"
+  else
+    fail "two-pass $failure: lease allowed writes"
+  fi
+  RECONCILE_TEST_ADD=1 run_reconcile "dry-$failure" --dry-run
+  if [[ "$(write_calls_of "$TMP/dry-$failure.calls")" == 0 ]] && grep -q 'KIND-PROPOSE.*#424243' "$TMP/dry-$failure.out"; then
+    pass "two-pass $failure: dry-run reports missing Kind without writing"
+  else
+    fail "two-pass $failure: dry-run wrote or omitted Kind proposal"
+  fi
   jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" > "$FIX/items.tmp"
   mv "$FIX/items.tmp" "$FIX/items.json"
   RECONCILE_TEST_ADD=1 run_reconcile "explicit-$failure"
@@ -298,12 +312,6 @@ for failure in kind lost; do
     pass "two-pass $failure: preserves existing explicit Kind"
   else
     fail "two-pass $failure: overwrote explicit Kind"
-  fi
-  PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/lease-hosted.json" RECONCILE_TEST_ADD=1 run_reconcile "guard-$failure"
-  if [[ "$(write_calls_of "$TMP/guard-$failure.calls")" == 0 ]]; then
-    pass "two-pass $failure: hosted lease still prevents all writes"
-  else
-    fail "two-pass $failure: lease allowed writes"
   fi
 done
 

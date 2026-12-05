@@ -62,11 +62,11 @@
 #
 # Project membership, Status, and Kind writes use the hosted sync verb.
 # It resolves Project fields by name, checks current state before each
-# write, and performs GitHub App token rotation server-side. Those writes
-# no longer enter the action outbox; a later hourly pass recomputes any
-# operation the hosted call could not complete. Date proposals remain on
-# the separate `fleet gh` path. RECONCILE_FORCE_LIMIT=1 simulates a hosted
-# sync failure on the first write for fixture tests.
+# write, and performs GitHub App token rotation server-side. Already-present
+# gate-labeled items with missing Kind are repaired on every pass using only
+# the Kind field write; membership and Status are never replayed. Date
+# proposals remain on the separate `fleet gh` path. Hosted write failures
+# return nonzero so orchestration can alert while the next pass recomputes.
 #
 # Credentials: Project reads and date writes go through `fleet gh`
 # (code#8887), which resolves its rotation by name from the fleet secrets
@@ -312,7 +312,7 @@ _cursor=""
 _pages=0
 _total=""
 while :; do
-  _args=(-f query='query($owner:String!,$num:Int!,$after:String){organization(login:$owner){projectV2(number:$num){items(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id statusValue:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} horizonValue:fieldValueByName(name:"Horizon"){... on ProjectV2ItemFieldSingleSelectValue{name}} areaValue:fieldValueByName(name:"Area"){... on ProjectV2ItemFieldSingleSelectValue{name}} startValue:fieldValueByName(name:"Start date"){... on ProjectV2ItemFieldDateValue{date}} targetValue:fieldValueByName(name:"Target date"){... on ProjectV2ItemFieldDateValue{date}} content{... on Issue{number repository{nameWithOwner} parent{number repository{nameWithOwner}}} ... on PullRequest{number repository{nameWithOwner}}}}}}}}' -f owner="$ORG" -F num="$PROJECT_NUMBER")
+  _args=(-f query='query($owner:String!,$num:Int!,$after:String){organization(login:$owner){projectV2(number:$num){items(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id statusValue:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} kindValue:fieldValueByName(name:"Kind"){... on ProjectV2ItemFieldSingleSelectValue{name}} horizonValue:fieldValueByName(name:"Horizon"){... on ProjectV2ItemFieldSingleSelectValue{name}} areaValue:fieldValueByName(name:"Area"){... on ProjectV2ItemFieldSingleSelectValue{name}} startValue:fieldValueByName(name:"Start date"){... on ProjectV2ItemFieldDateValue{date}} targetValue:fieldValueByName(name:"Target date"){... on ProjectV2ItemFieldDateValue{date}} content{... on Issue{number repository{nameWithOwner} parent{number repository{nameWithOwner}}} ... on PullRequest{number repository{nameWithOwner}}}}}}}}' -f owner="$ORG" -F num="$PROJECT_NUMBER")
   [[ -n $_cursor ]] && _args+=(-f after="$_cursor")
   _page="$(ghp api graphql "${_args[@]}" 2>"$TMPD/items.err")" || {
     echo "ERROR: project items page fetch failed: $(head -c 300 "$TMPD/items.err")" >&2
@@ -325,6 +325,7 @@ while :; do
   jq -c '.data.organization.projectV2.items.nodes[]
          | {id: .id}
            + (if .statusValue.name then {status: .statusValue.name} else {} end)
+           + (if .kindValue.name then {kind: .kindValue.name} else {} end)
            + (if .horizonValue.name then {horizon: .horizonValue.name} else {} end)
             + (if .areaValue.name then {area: .areaValue.name} else {} end)
            + (if .startValue.date then {start_date: .startValue.date} else {} end)
@@ -716,6 +717,7 @@ fi
 # remain on the separate fleet gh path.
 APPLIED=0
 ADDED=0
+SYNC_FAILURES=0
 LIMITED=0
 FORCE_FIRED=0
 EDIT_ERR=""
@@ -774,6 +776,7 @@ apply_field() { # $1=item $2=field_name $3=value $4=desc
     return 0
   fi
   FIELD_FAILED=1
+  SYNC_FAILURES=$((SYNC_FAILURES + 1))
   log "FAILED  $desc (hosted sync error: ${EDIT_ERR:0:160})"
   return 1
 }
@@ -826,6 +829,7 @@ add_and_set() { # $1=repo $2=num $3=kind — serialized hosted sync request
   if [[ $rc -ne 0 ]] || ! jq -e '.counts.failed == 0 and (.results | length >= 1)' <<<"$out" >/dev/null 2>&1; then
     err="$(jq -r '.results[]? | select(.outcome == "failed") | .error // "sync_failed"' <<<"$out" 2>/dev/null | head -c 160)"
     [[ -n $err ]] || err="$(head -c 160 "$TMPD/sync.err")"
+    SYNC_FAILURES=$((SYNC_FAILURES + 1))
     log "FAILED-ADD $repo#$num kind=$kind (hosted sync error: ${err:-invalid response})"
     return
   fi
@@ -840,6 +844,7 @@ add_and_set() { # $1=repo $2=num $3=kind — serialized hosted sync request
     kind_outcome="$(jq -r '.results[1].outcome // "missing"' <<<"$out")"
     if [[ $kind_outcome == "failed" || $kind_outcome == "missing" ]]; then
       err="$(jq -r '.results[1].error // "missing Kind result"' <<<"$out")"
+      SYNC_FAILURES=$((SYNC_FAILURES + 1))
       log "FAILED-KIND $repo#$num kind=$kind (${err:0:160})"
     else
       log "APPLIED $repo#$num (Kind -> $kind, outcome $kind_outcome)"
@@ -875,6 +880,20 @@ for repo in "${DISCOVERY_REPOS[@]}"; do
     [[ -n $n ]] || continue
     if grep -Fxq "$n" <<<"$in_project"; then
       already=$((already + 1))
+      item_id="$(jq -r --arg r "$repo" --argjson n "$n" '.items[] | select(.content.repository==$r and .content.number==$n) | .id' <<<"$ITEMS_JSON" | head -n1)"
+      current_kind="$(jq -r --arg r "$repo" --argjson n "$n" '.items[] | select(.content.repository==$r and .content.number==$n) | .kind // ""' <<<"$ITEMS_JSON" | head -n1)"
+      desired_kind="Task"
+      grep -Fxq "$n" "$epic_set" && desired_kind="Epic"
+      if [[ -z $current_kind ]]; then
+        if [[ $MODE != "apply" ]]; then
+          log "KIND-PROPOSE $repo#$n missing Kind -> $desired_kind (mode=$MODE)"
+        elif [[ -z $KIND_FIELD_AVAILABLE || -z ${KIND_OPTION_AVAILABLE[$desired_kind]:-} || -z $item_id ]]; then
+          SYNC_FAILURES=$((SYNC_FAILURES + 1))
+          log "FAILED-KIND $repo#$n kind=$desired_kind (Kind field/option or item id unavailable)"
+        elif apply_field "$item_id" "Kind" "$desired_kind" "$repo#$n missing Kind -> $desired_kind"; then
+          log "APPLIED $repo#$n (Kind -> $desired_kind, existing membership)"
+        fi
+      fi
     else
       new_count=$((new_count + 1))
       echo "$repo#$n labeled, not a project item yet"
@@ -889,4 +908,7 @@ for repo in "${DISCOVERY_REPOS[@]}"; do
   echo "$repo: gate labels present; labeled open issues: ${total_labeled:-0}, already items: $already, new candidates: $new_count"
 done
 
-log "done (mode=$MODE, applied=$APPLIED, added=$ADDED, pending=$PENDING)"
+log "done (mode=$MODE, applied=$APPLIED, added=$ADDED, pending=$PENDING, hosted_sync_failures=$SYNC_FAILURES)"
+if [[ $SYNC_FAILURES -gt 0 ]]; then
+  exit 1
+fi
