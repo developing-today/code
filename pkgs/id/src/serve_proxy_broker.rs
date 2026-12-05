@@ -6,10 +6,13 @@
 //! restored stream registered and its negotiated scheduler priority; this
 //! gives replay the same credit accounting and scheduling path as new DATA.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use ed25519_dalek::VerifyingKey;
+use iroh::endpoint::Connection;
+use iroh::protocol::{AcceptError, ProtocolHandler};
 
 use crate::serve_proxy::{
     ErrorReason, Frame, FrameType, INITIAL_CONNECTION_CREDIT, INITIAL_STREAM_CREDIT,
@@ -17,6 +20,91 @@ use crate::serve_proxy::{
 use crate::serve_proxy_leg::{ServeProxyTransport, flush_live_leg};
 use crate::serve_proxy_route::LiveLeg;
 use crate::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry};
+
+/// Iroh ALPN registered by `id serve` for authenticated serve-proxy legs.
+pub const SERVE_PROXY_ALPN: &[u8] = b"id-serve-proxy/1";
+
+/// The in-memory resume state shared by the serve-proxy acceptor.
+pub type SharedSessionRegistry = Arc<tokio::sync::Mutex<SessionRegistry>>;
+
+/// Authenticated Iroh acceptor for the serve-proxy leg protocol.
+#[derive(Clone)]
+pub struct ServeProxyProtocol {
+    sessions: SharedSessionRegistry,
+    started_at: Instant,
+}
+
+impl std::fmt::Debug for ServeProxyProtocol {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ServeProxyProtocol")
+            .field("sessions", &"<in-memory>")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ServeProxyProtocol {
+    /// Starts an acceptor with a fresh, process-local session registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_sessions(Arc::new(tokio::sync::Mutex::new(SessionRegistry::new())))
+    }
+
+    /// Starts an acceptor that shares the supplied process-local registry.
+    #[must_use]
+    pub fn with_sessions(sessions: SharedSessionRegistry) -> Self {
+        Self {
+            sessions,
+            started_at: Instant::now(),
+        }
+    }
+
+    /// Shared registry for broker session issuance and replay recording.
+    #[must_use]
+    pub fn sessions(&self) -> SharedSessionRegistry {
+        Arc::clone(&self.sessions)
+    }
+
+    /// Monotonic process-local time for resume-window transitions.
+    #[must_use]
+    pub fn now(&self) -> Duration {
+        self.started_at.elapsed()
+    }
+}
+
+impl Default for ServeProxyProtocol {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProtocolHandler for ServeProxyProtocol {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let identity = match VerifyingKey::from_bytes(connection.remote_id().as_bytes()) {
+            Ok(identity) => identity,
+            Err(_invalid_identity) => return Ok(()),
+        };
+        let Ok((send, recv)) = connection.accept_bi().await else {
+            return Ok(());
+        };
+        let stream = tokio::io::join(recv, send);
+        let mut transport = crate::serve_proxy_leg::ByteStreamLeg::new(stream);
+        let mut live_leg = LiveLeg::new();
+        let mut sessions = self.sessions.lock().await;
+        if let Err(error) = handle_authenticated_resume(
+            &mut transport,
+            &mut live_leg,
+            &mut sessions,
+            &identity,
+            self.now(),
+        )
+        .await
+        {
+            tracing::debug!("serve-proxy RESUME leg ended: {error:#}");
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResumeOutcome {

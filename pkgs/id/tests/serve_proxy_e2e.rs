@@ -22,7 +22,9 @@ use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use ed25519_dalek::SigningKey;
 use id::serve_proxy::{ErrorReason, Frame, FrameType, MAX_DATA_PAYLOAD};
-use id::serve_proxy_broker::{ResumeOutcome, handle_authenticated_resume};
+use id::serve_proxy_broker::{
+    ResumeOutcome, SERVE_PROXY_ALPN, ServeProxyProtocol, handle_authenticated_resume,
+};
 use id::serve_proxy_leg::{
     ByteStreamLeg, PairedLegSide, ServeProxyTransport, WebSocketLeg, establish_websocket_leg_over,
     flush_live_leg, receive_typed_frame, route_paired_frame,
@@ -31,6 +33,9 @@ use id::serve_proxy_mux::StreamIdMap;
 use id::serve_proxy_route::LiveLeg;
 use id::serve_proxy_scheduler::StreamPriority;
 use id::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry, SessionToken};
+use iroh::endpoint::{RelayMode, presets};
+use iroh::protocol::Router;
+use iroh::{Endpoint, SecretKey};
 use tokio::net::{TcpListener, TcpStream};
 
 /// Client-leg stream; the broker maps it to `SERVER_STREAM`.
@@ -518,4 +523,78 @@ async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail(
             (5, 2, b"bulk-2".as_slice()),
         ]
     );
+}
+
+/// The registered `id serve` protocol handler gets its identity from Iroh's
+/// authenticated connection, then sends the ACK and exact remaining stream
+/// tail on the real loopback listener.
+#[tokio::test]
+async fn serve_proxy_e2e_id_serve_acceptor_resumes_authenticated_leg() {
+    let owner = SigningKey::from_bytes(&[0x31; 32]);
+    let token = SessionToken::from_bytes([0xa5; 32]);
+    let protocol = ServeProxyProtocol::new();
+    let now = protocol.now();
+    {
+        let sessions = protocol.sessions();
+        let mut sessions = sessions.lock().await;
+        sessions.issue(owner.verifying_key(), token).unwrap();
+        let replay = sessions.replay_mut(&token).unwrap();
+        assert!(replay.open_stream(3));
+        replay
+            .record_sent(Frame::data(3, 1, b"already delivered".to_vec()).unwrap())
+            .unwrap();
+        replay
+            .record_sent(Frame::data(3, 2, b"exact replay tail".to_vec()).unwrap())
+            .unwrap();
+        assert!(sessions.mark_dead(&token, now));
+    }
+
+    let server = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[0x81; 32]))
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let router = Router::builder(server.clone())
+        .accept(SERVE_PROXY_ALPN, protocol)
+        .spawn();
+    let client = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&owner.to_bytes()))
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let connection = client
+        .connect(server.addr(), SERVE_PROXY_ALPN)
+        .await
+        .unwrap();
+    let (send, recv) = connection.open_bi().await.unwrap();
+    let mut leg = ByteStreamLeg::new(tokio::io::join(recv, send));
+    let request = ResumeRequest::sign(token, vec![(3, 1)], &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    leg.send_typed_frame(&request).await.unwrap();
+
+    let ack = leg.recv_typed_frame().await.unwrap().unwrap();
+    assert_eq!(ack.ty, FrameType::ResumeAck);
+    assert_eq!(
+        ResumeAck::from_frame(&ack).unwrap().replay_through(),
+        &[(3, 2)]
+    );
+    let replayed = leg.recv_typed_frame().await.unwrap().unwrap();
+    assert_eq!(
+        (
+            replayed.ty,
+            replayed.stream_id,
+            replayed.seq,
+            replayed.payload.as_slice()
+        ),
+        (FrameType::Data, 3, 2, b"exact replay tail".as_slice())
+    );
+
+    drop(leg);
+    drop(connection);
+    client.close().await;
+    router.shutdown().await.unwrap();
 }
