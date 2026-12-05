@@ -741,7 +741,7 @@ fn chunk_classification_from_json(value: &serde_json::Value) -> ChunkClassificat
         return ChunkClassification {
             start: 0,
             end: 0,
-            sensitivity: Sensitivity::SecretBearing,
+            sensitivity: Sensitivity::Sensitive,
             uncertain: true,
             embed_id: String::new(),
         };
@@ -2949,8 +2949,8 @@ mod tests {
         let deploy = "Deploy: roll out the new queue worker tonight.\n";
         let text = format!("{trip}{deploy}");
         let segments = [
-            ClassificationSegment::certain(0, trip.len(), Sensitivity::Personal),
-            ClassificationSegment::certain(trip.len(), text.len(), Sensitivity::Shareable),
+            ClassificationSegment::certain(0, trip.len(), Sensitivity::Internal),
+            ClassificationSegment::certain(trip.len(), text.len(), Sensitivity::Public),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -2970,8 +2970,8 @@ mod tests {
             .expect("read records")
             .expect("classified item carries records");
         assert_eq!(records.len(), 2);
-        assert_eq!(records[0].sensitivity, Sensitivity::Personal);
-        assert_eq!(records[1].sensitivity, Sensitivity::Shareable);
+        assert_eq!(records[0].sensitivity, Sensitivity::Internal);
+        assert_eq!(records[1].sensitivity, Sensitivity::Public);
         assert_eq!((records[0].start, records[0].end), (0, trip.len()));
         assert_eq!((records[1].start, records[1].end), (trip.len(), text.len()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2991,9 +2991,9 @@ mod tests {
         let secret_start = before.len();
         let secret_end = secret_start + secret.len();
         let segments = [
-            ClassificationSegment::certain(0, secret_start, Sensitivity::Shareable),
-            ClassificationSegment::certain(secret_start, secret_end, Sensitivity::SecretBearing),
-            ClassificationSegment::certain(secret_end, text.len(), Sensitivity::Shareable),
+            ClassificationSegment::certain(0, secret_start, Sensitivity::Public),
+            ClassificationSegment::certain(secret_start, secret_end, Sensitivity::Sensitive),
+            ClassificationSegment::certain(secret_end, text.len(), Sensitivity::Public),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -3016,7 +3016,7 @@ mod tests {
         let records = chunk_classifications(&conn, item_id)
             .expect("read records")
             .expect("classified item carries records");
-        assert_eq!(records[1].sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(records[1].sensitivity, Sensitivity::Sensitive);
         assert!(!records[1].uncertain);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3030,8 +3030,8 @@ mod tests {
         let conn = provisioned_conn(&dir);
         let code = "fn alpha() {}\nfn beta() {}\n";
         let segments = [
-            ClassificationSegment::certain(0, 14, Sensitivity::Shareable),
-            ClassificationSegment::certain(14, code.len(), Sensitivity::Personal),
+            ClassificationSegment::certain(0, 14, Sensitivity::Public),
+            ClassificationSegment::certain(14, code.len(), Sensitivity::Internal),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -3049,8 +3049,8 @@ mod tests {
         let logs = "2026-11-22T09:00:00Z INFO started\n2026-11-22T09:01:00Z ERROR boom\n";
         let first_len = "2026-11-22T09:00:00Z INFO started\n".len();
         let segments = [
-            ClassificationSegment::certain(0, first_len, Sensitivity::Shareable),
-            ClassificationSegment::certain(first_len, logs.len(), Sensitivity::LocalOnly),
+            ClassificationSegment::certain(0, first_len, Sensitivity::Public),
+            ClassificationSegment::certain(first_len, logs.len(), Sensitivity::Private),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -3067,7 +3067,7 @@ mod tests {
         let records = chunk_classifications(&conn, item_id)
             .expect("read records")
             .expect("classified item carries records");
-        assert_eq!(records[1].sensitivity, Sensitivity::LocalOnly);
+        assert_eq!(records[1].sensitivity, Sensitivity::Private);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3085,9 +3085,9 @@ mod tests {
         let conn = provisioned_conn(&dir);
         let text = "aaaaBBBBcccc";
         let segments = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::certain(4, 8, Sensitivity::Personal),
-            ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::certain(4, 8, Sensitivity::Internal),
+            ClassificationSegment::certain(8, 12, Sensitivity::Public),
         ];
         let first = stage_classified_artifact(
             &conn,
@@ -3132,9 +3132,9 @@ mod tests {
         // Revise the middle boundary: only the overlapped chunk
         // changes; neighbours keep exact bytes and hashes.
         let revised = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::certain(4, 8, Sensitivity::LocalOnly),
-            ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::certain(4, 8, Sensitivity::Private),
+            ClassificationSegment::certain(8, 12, Sensitivity::Public),
         ];
         let third = stage_classified_artifact(
             &conn,
@@ -3153,7 +3153,7 @@ mod tests {
         let third_records = chunk_classifications(&conn, third)
             .expect("records")
             .expect("records present");
-        assert_eq!(third_records[1].sensitivity, Sensitivity::LocalOnly);
+        assert_eq!(third_records[1].sensitivity, Sensitivity::Private);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

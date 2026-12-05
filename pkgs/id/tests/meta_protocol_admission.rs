@@ -116,7 +116,10 @@ impl OutboxHook for TraceOutbox {
         &self.id
     }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
-        self.trace.lock().unwrap().push("outbox:deliver".to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push("outbox:deliver".to_string());
         Ok(())
     }
 }
@@ -183,9 +186,21 @@ fn gate_refusals_and_reserved_archive_tags_never_reach_commit() {
     })
     .unwrap();
 
-    let mut forged = carrier(META_PROTOCOL_DOMAIN, "alice", &alice, TENANT_A, list_bytes.clone());
+    let mut forged = carrier(
+        META_PROTOCOL_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        list_bytes.clone(),
+    );
     forged.signature[0] ^= 0xff;
-    let mut tampered = carrier(META_PROTOCOL_DOMAIN, "alice", &alice, TENANT_A, list_bytes.clone());
+    let mut tampered = carrier(
+        META_PROTOCOL_DOMAIN,
+        "alice",
+        &alice,
+        TENANT_A,
+        list_bytes.clone(),
+    );
     tampered.payload = get_bytes;
 
     let cases: [(&str, Envelope, &str, &'static str); 8] = [
@@ -193,13 +208,25 @@ fn gate_refusals_and_reserved_archive_tags_never_reach_commit() {
         ("tampered payload", tampered, "alice", "payload"),
         (
             "unknown signer",
-            carrier(META_PROTOCOL_DOMAIN, "mallory", &mallory, TENANT_A, list_bytes.clone()),
+            carrier(
+                META_PROTOCOL_DOMAIN,
+                "mallory",
+                &mallory,
+                TENANT_A,
+                list_bytes.clone(),
+            ),
             "mallory",
             "signer_binding",
         ),
         (
             "wrong tenant",
-            carrier(META_PROTOCOL_DOMAIN, "alice", &alice, TENANT_B, list_bytes.clone()),
+            carrier(
+                META_PROTOCOL_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_B,
+                list_bytes.clone(),
+            ),
             "alice",
             "unauthorized",
         ),
@@ -211,19 +238,37 @@ fn gate_refusals_and_reserved_archive_tags_never_reach_commit() {
         ),
         (
             "bad postcard",
-            carrier(META_PROTOCOL_DOMAIN, "alice", &alice, TENANT_A, vec![0xff; 6]),
+            carrier(
+                META_PROTOCOL_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_A,
+                vec![0xff; 6],
+            ),
             "alice",
             "malformed",
         ),
         (
             "reserved archive.replace SetTag",
-            carrier(META_PROTOCOL_DOMAIN, "alice", &alice, TENANT_A, reserved_set),
+            carrier(
+                META_PROTOCOL_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_A,
+                reserved_set,
+            ),
             "alice",
             "policy",
         ),
         (
             "reserved archive.owner DelTag",
-            carrier(META_PROTOCOL_DOMAIN, "alice", &alice, TENANT_A, reserved_del),
+            carrier(
+                META_PROTOCOL_DOMAIN,
+                "alice",
+                &alice,
+                TENANT_A,
+                reserved_del,
+            ),
             "alice",
             "policy",
         ),

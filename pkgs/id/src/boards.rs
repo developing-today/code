@@ -2719,7 +2719,10 @@ mod tests {
             (original.clone(), reply.clone()),
         ];
         expected.sort_by(|left, right| left.1.cmp(&right.1));
-        assert_eq!(graph.visible_containment(&board, &layers).unwrap(), expected);
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            expected
+        );
 
         let replacement = graph
             .insert(post(&creator, board.clone(), thread, "replacement"))
@@ -2856,7 +2859,12 @@ mod tests {
         );
 
         layers.host_hidden.insert(board.clone());
-        assert!(graph.visible_containment(&board, &layers).unwrap().is_empty());
+        assert!(
+            graph
+                .visible_containment(&board, &layers)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

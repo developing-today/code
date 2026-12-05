@@ -20,8 +20,18 @@ use tempfile::TempDir;
 
 const MAX_LINK_FRAMES: usize = 16;
 
+/// A stateless checkpoint-capable native fixture, not a Wasm replay fixture.
+struct CheckpointProgram;
+
+impl id_worlds::world::WorldProgram for CheckpointProgram {
+    fn snapshot(&mut self) -> Result<Option<String>> {
+        Ok(Some("{}".to_owned()))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ReplicaObservation {
+    pub session_nonce: [u8; SESSION_NONCE_BYTES],
     pub committed_cursor: Option<ReplicationCursor>,
     pub committed_journal: Vec<u8>,
     pub session_active: bool,
@@ -49,6 +59,7 @@ struct ReplicaLink {
     paused: bool,
     partitioned: bool,
     drop_next: bool,
+    cut_after: Option<usize>,
     withhold_terminal: bool,
     staged_frames: usize,
     staged_bytes: usize,
@@ -74,6 +85,7 @@ impl ReplicaLink {
             paused: false,
             partitioned: false,
             drop_next: false,
+            cut_after: None,
             withhold_terminal: false,
             staged_frames: 0,
             staged_bytes: 0,
@@ -96,6 +108,7 @@ impl ReplicaLink {
 
     fn observe(&self) -> Result<ReplicaObservation> {
         Ok(ReplicaObservation {
+            session_nonce: self.nonce,
             committed_cursor: self.receiver.committed_cursor(),
             committed_journal: self.receiver.read_journal()?,
             session_active: self.receiver.session_active(),
@@ -126,15 +139,35 @@ impl ChaosHarness {
     /// Build a deterministic writer with one participant and one committed
     /// chat event, then install its byte-exact snapshot on two file receivers.
     pub async fn new(world_id: &str) -> Result<Self> {
+        Self::with_checkpoint_every(world_id, 0).await
+    }
+
+    /// Enable real actor-driven compaction using a stateless native program.
+    /// Its module is intentionally unavailable to the Wasm replay loader.
+    pub async fn with_checkpoint_every(world_id: &str, checkpoint_every: u64) -> Result<Self> {
         let writer_dir = TempDir::new()?;
+        let limits = WorldLimits {
+            checkpoint_every,
+            ..WorldLimits::default()
+        };
         let (writer, _) = open_world(
             writer_dir.path(),
             world_id,
-            WorldLimits::default(),
+            limits,
             RuntimeLimits::default(),
             |handle| WorldService::new(handle, Some("chaos-admin".to_owned())),
         )
         .await?;
+        if checkpoint_every > 0 {
+            writer
+                .world()
+                .install_program(
+                    "chaos-native-checkpoint".to_owned(),
+                    0,
+                    Box::new(CheckpointProgram),
+                )
+                .await?;
+        }
         let (participant, token) = writer
             .world()
             .issue("chaos participant", WorldScopes::GUEST)
@@ -219,6 +252,13 @@ impl ChaosHarness {
         self.record("drop-next-frame")
     }
 
+    /// Disconnect after exactly `frames` accepted frames (zero cuts before send).
+    /// The remainder is lost, including future batches until unpartitioned.
+    pub fn cut_after_frames(&mut self, index: usize, frames: usize) -> Result<()> {
+        self.link_mut(index)?.cut_after = Some(frames);
+        self.record("arm-frame-cut")
+    }
+
     pub fn withhold_terminal(&mut self, index: usize, withhold: bool) -> Result<()> {
         self.link_mut(index)?.withhold_terminal = withhold;
         self.record("withhold-terminal")
@@ -252,16 +292,18 @@ impl ChaosHarness {
         let event = self.writer.world().chat(self.token.clone(), text).await?;
         self.source_ack_sequence = event.sequence;
         let mut entry = Vec::new();
-        let header_version = self.header_version;
+        // Actor barrier: compaction runs after the command reply. Capturing a
+        // feed serializes behind it without replacing our existing subscriber.
+        let _ = self.writer.world().replication_feed().await?;
         let first = self
             .updates
             .recv()
             .await
             .context("replication update channel closed")?;
-        Self::append_update(&mut entry, header_version, first)?;
+        let mut pending = vec![first];
         loop {
             match self.updates.try_recv() {
-                Ok(update) => Self::append_update(&mut entry, header_version, update)?,
+                Ok(update) => pending.push(update),
                 Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
                 Err(tokio::sync::broadcast::error::TryRecvError::Lagged(skipped)) => {
                     bail!("replication feed lagged by {skipped} updates; snapshot reset required")
@@ -271,10 +313,29 @@ impl ChaosHarness {
                 }
             }
         }
-        ensure!(
-            !entry.is_empty(),
-            "writer ack produced no replication entries"
-        );
+        for update in pending {
+            match update {
+                ReplicationUpdate::Append { .. } => {
+                    Self::append_update(&mut entry, self.header_version, update)?;
+                }
+                ReplicationUpdate::Reset(snapshot) => {
+                    if !entry.is_empty() {
+                        self.send_tail(std::mem::take(&mut entry))?;
+                    }
+                    self.send_reset(snapshot)?;
+                }
+                ReplicationUpdate::ResetFailed => bail!("source reset capture failed"),
+            }
+        }
+        if !entry.is_empty() {
+            self.send_tail(entry)?;
+        }
+        self.record("writer-sync-ack-and-tail-delivery")?;
+        Ok(event.sequence)
+    }
+
+    fn send_tail(&mut self, entry: Vec<u8>) -> Result<()> {
+        let header_version = self.header_version;
         let next_cursor = chain_payload(self.source_cursor, &entry)?;
         self.source_cursor = next_cursor;
         for link in &mut self.replicas {
@@ -311,45 +372,64 @@ impl ChaosHarness {
             };
             Self::deliver(link, batch)?;
         }
-        self.record("writer-sync-ack-and-tail-delivery")?;
-        Ok(event.sequence)
+        Ok(())
+    }
+
+    fn send_reset(&mut self, snapshot: JournalSnapshot) -> Result<()> {
+        self.header_version = snapshot.header_version;
+        self.source_cursor = chain_payload(
+            chain_base_cursor(&self.world_id, &self.source, snapshot.header_version),
+            &snapshot.bytes,
+        )?;
+        for link in &mut self.replicas {
+            if !link.partitioned {
+                Self::snapshot_frames(
+                    &self.source_key,
+                    &self.world_id,
+                    self.source,
+                    link,
+                    snapshot.clone(),
+                    false,
+                )?;
+            }
+        }
+        self.record("same-session-reset")
     }
 
     /// Start a new session from the writer's current durable image. Reconnect
     /// always begins with a snapshot, then a terminal commit.
     pub async fn resync_snapshot(&mut self, index: usize) -> Result<()> {
+        self.resync(index, false).await
+    }
+
+    /// Stream the snapshot one complete journal line per frame: Snapshot for
+    /// the header, Tail for continuation chunks, then exactly one Terminal.
+    pub async fn resync_snapshot_chunked(&mut self, index: usize) -> Result<()> {
+        self.resync(index, true).await
+    }
+
+    async fn resync(&mut self, index: usize, chunked: bool) -> Result<()> {
         let (_, source, updates) = self.writer.world().replication_feed().await?;
         let snapshot = source.read()?;
         self.header_version = snapshot.header_version;
+        self.source_cursor = chain_payload(
+            chain_base_cursor(&self.world_id, &self.source, snapshot.header_version),
+            &snapshot.bytes,
+        )?;
         self.updates = updates;
         let link = self
             .replicas
             .get_mut(index)
             .context("replica index is out of range")?;
         link.begin_session(&self.world_id, self.source, snapshot.header_version);
-        let envelope = ReplicationEnvelope::snapshot(
+        Self::snapshot_frames(
+            &self.source_key,
             &self.world_id,
             self.source,
-            snapshot.header_version,
-            link.nonce,
-            [0; 32],
-            snapshot.bytes,
+            link,
+            snapshot,
+            chunked,
         )?;
-        let snapshot_cursor = envelope.cursor_after;
-        let frame = Self::sign(&self.source_key, envelope)?;
-        let digest = frame_digest(&frame);
-        let terminal = ReplicationEnvelope::terminal(
-            &self.world_id,
-            self.source,
-            snapshot.header_version,
-            link.nonce,
-            snapshot_cursor,
-            digest,
-        );
-        let terminal_frame = Self::sign(&self.source_key, terminal)?;
-        link.feed_cursor = snapshot_cursor;
-        link.previous_frame = frame_digest(&terminal_frame);
-        Self::deliver(link, vec![frame, terminal_frame])?;
         self.record("reconnect-snapshot")
     }
 
@@ -358,9 +438,30 @@ impl ChaosHarness {
             .replicas
             .get(index)
             .context("replica index is out of range")?;
-        let bytes = link.receiver.read_journal()?;
+        self.hash_receiver(&link.receiver, link._dir.path(), false)
+            .await
+    }
+
+    /// Canonical oracle from the source's exact durable image, independently
+    /// restored through the identical replica loader (not replica agreement).
+    pub async fn source_restored_state_hash(&self) -> Result<[u8; 32]> {
+        let dir = TempDir::new()?;
+        let receiver = DurableReceiver::open(dir.path(), &self.world_id, self.source)?;
+        let bytes = std::fs::read(self.writer_dir.path().join("journal.jsonl"))?;
+        std::fs::write(receiver.journal_path(), bytes)?;
+        let receiver = DurableReceiver::open(dir.path(), &self.world_id, self.source)?;
+        self.hash_receiver(&receiver, dir.path(), true).await
+    }
+
+    async fn hash_receiver(
+        &self,
+        receiver: &DurableReceiver,
+        dir: &std::path::Path,
+        compare_live_source: bool,
+    ) -> Result<[u8; 32]> {
+        let bytes = receiver.read_journal()?;
         let (service, report, cursor) = open_replica(
-            link._dir.path(),
+            dir,
             &self.world_id,
             self.source,
             WorldLimits::default(),
@@ -370,6 +471,38 @@ impl ChaosHarness {
         .await?;
         let snapshot = service.world().snapshot(self.token.clone()).await?;
         let (sequence, records) = service.world().records();
+        if report.module_hash.as_deref() == Some("chaos-native-checkpoint") {
+            ensure!(
+                report.program_error.as_deref() == Some("invalid module hash"),
+                "native fixture must fail only at its explicitly unsupported loader boundary"
+            );
+        } else {
+            ensure!(
+                report.program_error.is_none(),
+                "chat-only fixture must restore without program errors"
+            );
+        }
+        if compare_live_source {
+            let live = self.writer.world().snapshot(self.token.clone()).await?;
+            let (_, live_records) = self.writer.world().records();
+            ensure!(
+                report.sequence == self.source_ack_sequence,
+                "restored source sequence differs from the Sync acknowledgement"
+            );
+            ensure!(
+                snapshot.current_sequence == live.current_sequence,
+                "restored source sequence differs from live writer"
+            );
+            ensure!(
+                records.as_ref() == live_records.as_ref(),
+                "restored records differ from live writer"
+            );
+            ensure!(
+                serde_json::to_value(&snapshot.participants)?
+                    == serde_json::to_value(&live.participants)?,
+                "restored participants differ from live writer"
+            );
+        }
         let restored = id_worlds::world::restore_replica_journal(
             &self.world_id,
             WorldLimits::default(),
@@ -379,7 +512,7 @@ impl ChaosHarness {
         )?;
         let oracle = serde_json::json!({
             "journal_bytes": bytes,
-            "cursor": link.receiver.committed_cursor(),
+            "cursor": receiver.committed_cursor(),
             "replica_cursor": {
                 "entries": cursor.entries,
                 "sequence": cursor.sequence,
@@ -398,6 +531,66 @@ impl ChaosHarness {
         });
         service.world().shutdown().await?;
         Ok(*blake3::hash(&serde_json::to_vec(&oracle)?).as_bytes())
+    }
+
+    fn snapshot_frames(
+        key: &SigningKey,
+        world_id: &str,
+        source: [u8; 32],
+        link: &mut ReplicaLink,
+        snapshot: JournalSnapshot,
+        chunked: bool,
+    ) -> Result<()> {
+        let chunks = if chunked {
+            snapshot
+                .bytes
+                .split_inclusive(|byte| *byte == b'\n')
+                .map(<[u8]>::to_vec)
+                .collect::<Vec<_>>()
+        } else {
+            vec![snapshot.bytes]
+        };
+        let mut frames = Vec::new();
+        for (index, bytes) in chunks.into_iter().enumerate() {
+            let envelope = if index == 0 {
+                ReplicationEnvelope::snapshot(
+                    world_id,
+                    source,
+                    snapshot.header_version,
+                    link.nonce,
+                    link.previous_frame,
+                    bytes,
+                )?
+            } else {
+                ReplicationEnvelope::tail(
+                    world_id,
+                    source,
+                    snapshot.header_version,
+                    link.nonce,
+                    link.feed_cursor,
+                    link.previous_frame,
+                    bytes,
+                )?
+            };
+            link.feed_cursor = envelope.cursor_after;
+            let frame = Self::sign(key, envelope)?;
+            link.previous_frame = frame_digest(&frame);
+            frames.push(frame);
+        }
+        let terminal = Self::sign(
+            key,
+            ReplicationEnvelope::terminal(
+                world_id,
+                source,
+                snapshot.header_version,
+                link.nonce,
+                link.feed_cursor,
+                link.previous_frame,
+            ),
+        )?;
+        link.previous_frame = frame_digest(&terminal);
+        frames.push(terminal);
+        Self::deliver(link, frames)
     }
 
     fn install_initial_snapshot(&mut self, index: usize, snapshot: JournalSnapshot) -> Result<()> {
@@ -466,18 +659,31 @@ impl ChaosHarness {
             link.queued.extend(frames);
             return Ok(());
         }
-        if link.drop_next {
-            link.drop_next = false;
-            return Ok(());
-        }
         let terminal_withheld = link.withhold_terminal;
         for frame in frames {
+            if link.cut_after == Some(0) {
+                link.cut_after = None;
+                link.partitioned = true;
+                break;
+            }
+            if link.drop_next {
+                link.drop_next = false;
+                continue;
+            }
             let signed = SignedReplicationEnvelope::decode_frame(&frame)
                 .context("encoded harness frame must decode")?;
             if terminal_withheld && signed.envelope.kind == ReplicationKind::Terminal {
                 continue;
             }
             Self::accept(link, &frame)?;
+            if let Some(remaining) = &mut link.cut_after {
+                *remaining -= 1;
+                if *remaining == 0 {
+                    link.cut_after = None;
+                    link.partitioned = true;
+                    break;
+                }
+            }
         }
         Ok(())
     }

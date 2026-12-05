@@ -885,10 +885,10 @@ mod tests {
         // Oracle: #13506's four-rung golden map. Each canonical name and
         // retired CLI alias must produce the same effective enum rung.
         let golden = [
-            ("public", "shareable", Sensitivity::Shareable),
-            ("internal", "personal", Sensitivity::Personal),
-            ("private", "local-only", Sensitivity::LocalOnly),
-            ("sensitive", "secret-bearing", Sensitivity::SecretBearing),
+            ("public", "shareable", Sensitivity::Public),
+            ("internal", "personal", Sensitivity::Internal),
+            ("private", "local-only", Sensitivity::Private),
+            ("sensitive", "secret-bearing", Sensitivity::Sensitive),
         ];
 
         let help = SEARCH_USAGE
@@ -905,7 +905,7 @@ mod tests {
         assert_eq!(defaults.max_sensitivity, "internal");
         assert_eq!(
             proto_request(&defaults).unwrap().ceiling,
-            Sensitivity::Personal
+            Sensitivity::Internal
         );
 
         for (canonical, legacy, expected) in golden {
@@ -927,7 +927,7 @@ mod tests {
         // Stored-label interpretation remains on its historical spellings.
         assert_eq!(
             Sensitivity::from_name("personal"),
-            Some(Sensitivity::Personal)
+            Some(Sensitivity::Internal)
         );
         assert_eq!(Sensitivity::from_name("internal"), None);
     }
@@ -943,7 +943,7 @@ mod tests {
         let req = proto_request(&p).unwrap();
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
-        assert_eq!(req.ceiling, Sensitivity::Personal);
+        assert_eq!(req.ceiling, Sensitivity::Internal);
         assert_eq!(req.mode, proto::SearchMode::Hybrid);
         assert_eq!(req.vector_backend, proto::VectorBackend::Scan);
     }
@@ -971,7 +971,7 @@ mod tests {
             vec!["note".to_string(), "decision".to_string()]
         );
         assert_eq!(req.filters.since.as_deref(), Some("2026-01-01"));
-        assert_eq!(req.ceiling, Sensitivity::SecretBearing);
+        assert_eq!(req.ceiling, Sensitivity::Sensitive);
         assert!(req.group_by_session);
         assert_eq!(req.mode, proto::SearchMode::Fts);
         assert_eq!(req.k, 25);
