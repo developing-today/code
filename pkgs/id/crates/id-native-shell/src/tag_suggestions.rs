@@ -24,6 +24,8 @@ const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_CURRENT_TAGS: usize = 64;
 const MAX_CURRENT_TAG_BYTES: usize = 8 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(4);
+const STARTUP_PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// The metadata shown before consent, with no absolute path or file content.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +89,6 @@ impl SelectedFile {
             bail!("selected file exceeds the {MAX_FILE_BYTES}-byte limit");
         }
         let display_name = path
-            .as_ref()
             .file_name()
             .and_then(|name| name.to_str())
             .context("selected file name is not UTF-8")?
@@ -149,31 +150,49 @@ impl LocalOllama {
         let port = reservation.local_addr()?.port();
         drop(reservation);
         let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        let mut child = ollama_command(port)
+        let child = ollama_command(port)
             .spawn()
             .context("start local Ollama; install Ollama and a model first")?;
-        let mut ready = false;
-        for _ in 0..40 {
-            if child.try_wait()?.is_some() {
-                bail!("local Ollama stopped before becoming ready");
+        // Establish the guard before the first await so every early return or
+        // cancellation terminates and reaps the managed child.
+        let local = Self { child, address };
+        let deadline = tokio::time::Instant::now() + STARTUP_TIMEOUT;
+        loop {
+            local.ensure_running()?;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                bail!("local Ollama did not become ready on loopback");
             }
-            if http_get(address, "/api/tags").await.is_ok() {
-                ready = true;
-                break;
+            if let Ok(body) = timeout(
+                remaining.min(STARTUP_PROBE_TIMEOUT),
+                http_get(address, "/api/tags"),
+            )
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("startup probe timed out")))
+            {
+                local.ensure_running()?;
+                let value: Value = serde_json::from_slice(&body)
+                    .context("local Ollama readiness returned invalid model data")?;
+                if value.get("models").and_then(Value::as_array).is_some() {
+                    return Ok(local);
+                }
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        if !ready {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("local Ollama did not become ready on loopback");
+    }
+
+    fn ensure_running(&self) -> Result<()> {
+        if self.child.try_wait()?.is_some() {
+            bail!("managed local Ollama process is no longer running");
         }
-        Ok(Self { child, address })
+        Ok(())
     }
 
     /// Return locally installed model names. No model is downloaded.
     pub async fn installed_models(&self) -> Result<Vec<String>> {
+        self.ensure_running()?;
         let body = http_get(self.address, "/api/tags").await?;
+        self.ensure_running()?;
         let value: Value =
             serde_json::from_slice(&body).context("parse local Ollama model list")?;
         let models = value
@@ -260,7 +279,11 @@ impl LocalOllama {
         if request_body.len() > MAX_REQUEST_BYTES {
             bail!("local Ollama request exceeds its size limit");
         }
+        // Recheck immediately before sending any file-bearing request; a dead
+        // managed child must never fall back to an unrelated loopback listener.
+        self.ensure_running()?;
         let response = http_post(self.address, "/api/chat", &request_body).await?;
+        self.ensure_running()?;
         let value: Value =
             serde_json::from_slice(&response).context("parse local Ollama response")?;
         let message = value
@@ -681,6 +704,30 @@ mod tests {
             address: "127.0.0.1:1".parse()?,
         };
         assert!(local.suggest(&selected, &disclosure, false).await.is_err());
+        drop(local);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn exited_managed_process_is_rejected_before_file_request() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+        let directory =
+            std::env::temp_dir().join(format!("id-tag-suggestion-dead-{}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let path = directory.join("selected.txt");
+        std::fs::write(&path, "private text")?;
+        let (selected, disclosure) = SelectedFile::prepare(&path, vec![], "installed")?;
+        let mut child = Command::new("true").spawn()?;
+        child.wait()?;
+        let local = LocalOllama { child, address };
+
+        assert!(local.suggest(&selected, &disclosure, true).await.is_err());
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
         drop(local);
         std::fs::remove_dir_all(directory)?;
         Ok(())
