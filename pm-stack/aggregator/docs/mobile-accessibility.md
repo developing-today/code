@@ -20,14 +20,14 @@ bunx playwright test --config playwright.config.ts --grep "pmo_mob_04_interactio
 
 The dark and light palette pairs checked by the Bun test are:
 
-| Role | Foreground | Background | Minimum |
-| --- | --- | --- | ---: |
-| Body text | `--text` | `--bg`, `--surface` | 4.5:1 |
-| Muted text | `--text-muted` | `--bg`, `--surface` | 4.5:1 |
-| Links | `--link` | `--bg`, `--surface` | 4.5:1 |
-| Focus indicator | `--focus` | `--bg`, `--surface` | 3:1 |
-| Control border | `--border` | `--bg` | 3:1 |
-| Status text | `--ok`, `--warn`, `--danger` | `--bg` | 4.5:1 |
+| Role            | Foreground                   | Background          | Minimum |
+| --------------- | ---------------------------- | ------------------- | ------: |
+| Body text       | `--text`                     | `--bg`, `--surface` |   4.5:1 |
+| Muted text      | `--text-muted`               | `--bg`, `--surface` |   4.5:1 |
+| Links           | `--link`                     | `--bg`, `--surface` |   4.5:1 |
+| Focus indicator | `--focus`                    | `--bg`, `--surface` |     3:1 |
+| Control border  | `--border`                   | `--bg`              |     3:1 |
+| Status text     | `--ok`, `--warn`, `--danger` | `--bg`              |   4.5:1 |
 
 The shared control border token is intentionally stronger than the older
 decorative card/divider border so a control edge remains perceivable in both
@@ -46,8 +46,8 @@ inline sentence links, which qualify for WCAG 2.5.8 only while their meaning
 and operation remain clear in the surrounding sentence; they are never the
 sole control for an action.
 
-| Selector | Criterion | Reason | Accepted by |
-| --- | --- | --- | --- |
+| Selector          | Criterion                   | Reason                                                                                                        | Accepted by              |
+| ----------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------ |
 | `.ui-inline-link` | WCAG 2.5.8 inline exception | The link is part of a sentence and adjacent words provide its context; it is not a standalone action control. | MOB-04 design record, D2 |
 
 If a future view needs another target-size exception, record its selector,
@@ -61,16 +61,16 @@ Record the date, device/browser version, reviewer and outcome when completing
 them.
 
 - [ ] VoiceOver on iOS: navigate the work list, open an item, operate the
-  filter, open and cancel a confirmation dialog, and hear the result stages.
+      filter, open and cancel a confirmation dialog, and hear the result stages.
 - [ ] TalkBack on Android: repeat the same flow and verify names, roles, states
-  and focus order.
+      and focus order.
 - [ ] Browser zoom at 200%: use a 720 CSS px window (360 CSS px layout width),
-  navigate list and detail, and verify no horizontal page scroll.
+      navigate list and detail, and verify no horizontal page scroll.
 - [ ] Keyboard only: the skip link is first, focus remains visible, dialog
-  focus is contained while open, Escape cancels, and focus returns to the
-  trigger.
+      focus is contained while open, Escape cancels, and focus returns to the
+      trigger.
 - [ ] Reduced motion: enable the operating-system preference and verify no
-  interaction depends on animation or smooth scrolling.
+      interaction depends on animation or smooth scrolling.
 
 Any exception must name the view and selector, criterion, reason and accepting
 reviewer. Do not describe an unchecked manual item as a completed accessibility

@@ -130,8 +130,13 @@ class PreswitchDecisionTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.decide(
                 [valid_record()],
-                manifest({"changed": {"kind": "bogus", "name": "x"}, "path": "/p",
-                          "probe": {"kind": "version", "target": "t", "expected": "e"}}),
+                manifest(
+                    {
+                        "changed": {"kind": "bogus", "name": "x"},
+                        "path": "/p",
+                        "probe": {"kind": "version", "target": "t", "expected": "e"},
+                    }
+                ),
                 set(),
             )
 
@@ -144,8 +149,15 @@ class PreswitchDecisionTests(unittest.TestCase):
             manifest_path.write_text(json.dumps(manifest()))
             # Candidate expresses nothing, no plan: hold -> exit 3.
             self.assertEqual(
-                gate.main(["check", "--ledger-dir", str(ledger_dir),
-                           "--manifest", str(manifest_path)]),
+                gate.main(
+                    [
+                        "check",
+                        "--ledger-dir",
+                        str(ledger_dir),
+                        "--manifest",
+                        str(manifest_path),
+                    ]
+                ),
                 3,
             )
             # Absorbed candidate: exit 0.
@@ -153,15 +165,29 @@ class PreswitchDecisionTests(unittest.TestCase):
                 json.dumps(manifest(expressed_for(valid_record())))
             )
             self.assertEqual(
-                gate.main(["check", "--ledger-dir", str(ledger_dir),
-                           "--manifest", str(manifest_path)]),
+                gate.main(
+                    [
+                        "check",
+                        "--ledger-dir",
+                        str(ledger_dir),
+                        "--manifest",
+                        str(manifest_path),
+                    ]
+                ),
                 0,
             )
             # Malformed manifest: exit 1, fail closed.
             manifest_path.write_text("{not json")
             self.assertEqual(
-                gate.main(["check", "--ledger-dir", str(ledger_dir),
-                           "--manifest", str(manifest_path)]),
+                gate.main(
+                    [
+                        "check",
+                        "--ledger-dir",
+                        str(ledger_dir),
+                        "--manifest",
+                        str(manifest_path),
+                    ]
+                ),
                 1,
             )
 
