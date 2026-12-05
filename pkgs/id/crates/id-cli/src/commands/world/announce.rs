@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{
-    PlatformDeclaration, gemini_platform_declaration, roc_world_platform_declaration,
-    validate_platform_declaration,
+    PlatformDeclaration, SignedPlatformDeclaration, gemini_platform_declaration,
+    roc_world_platform_declaration,
 };
 use id_caps::world_facts::{
     FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
@@ -94,9 +94,11 @@ fn platform_declaration(
         "gemini" => gemini_platform_declaration(identity, 1, issued_at),
         other => bail!("unsupported platform declaration {other}"),
     };
-    validate_platform_declaration(&declaration, None)
+    let signed = SignedPlatformDeclaration::sign(declaration, operator_key);
+    signed
+        .verify_and_validate(None)
         .context("selected platform declaration failed validation")?;
-    Ok(declaration)
+    Ok(signed.declaration)
 }
 
 fn signed_world_facts(
