@@ -267,17 +267,18 @@ export function buildLifecycleEvidence(input: WorkProjectionInput): LifecycleEvi
         : c?.state === "claimed"
           ? "claimed"
           : "queued";
+    // Even a parseable observation can overflow Date when the bound is
+    // added. An unrepresentable compatibility lease cannot prove liveness.
+    const leaseDate = new Date(brokerObservedMs + LIFECYCLE_STALE_AFTER_MS.fleet_broker);
+    const compatibilityLeaseUntil = c?.fresh === true && Number.isFinite(leaseDate.getTime())
+      ? leaseDate.toISOString()
+      : brokerObservedAt;
     const task: BrokerTaskRead = {
       task_id: input.work.work_id,
       status,
       worker_id: c?.worker ?? null,
       lane_id: c?.lane ?? null,
-      lease_until:
-        c?.state === "claimed"
-          ? c.fresh === true && Number.isFinite(brokerObservedMs)
-            ? new Date(brokerObservedMs + LIFECYCLE_STALE_AFTER_MS.fleet_broker).toISOString()
-            : brokerObservedAt
-          : null,
+      lease_until: c?.state === "claimed" ? compatibilityLeaseUntil : null,
       attempts: 0,
       max_attempts: 1,
       manual_only: q?.manual_only === true,

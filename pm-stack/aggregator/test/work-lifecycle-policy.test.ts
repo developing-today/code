@@ -110,6 +110,26 @@ const run = (e: LifecycleEvidence) => projectLifecycleColumn(e, OPTS);
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 describe("MOB-02 source observation provenance", () => {
+  test("work_projection_unrepresentable_compatibility_lease_fails_closed", () => {
+    // Oracle: a compatibility lease that cannot be represented proves no
+    // liveness. Preserve the source timestamp; do not clamp future reads.
+    const input: WorkProjectionInput = {
+      work: WORK,
+      generated_at: NOW,
+      broker_observed_at: "+275760-09-13T00:00:00.000Z",
+      claim: { state: "claimed", worker: "worker", fresh: true, session_binding: "verified" },
+      session: { value: { provider: "opencode", state: "active" }, source: "session_adapter", observed_at: NOW },
+    };
+    const evidence = buildLifecycleEvidence(input);
+    expect(evidence.broker.state).toBe("present");
+    if (evidence.broker.state !== "present") throw new Error("broker evidence missing");
+    expect(evidence.broker.observed_at).toBe(input.broker_observed_at!);
+    expect(evidence.broker.value?.lease_until).toBe(input.broker_observed_at!);
+    const view = projectWorkView(input);
+    expect(view.projection.column).toBe("Backlog");
+    expect(view.projection.reason_codes).toContain("claim_lease_expired_awaiting_reclaim");
+  });
+
   // Oracle: design D4 and §3.1: source age <= 300000 ms is fresh;
   // missing/invalid observations fail closed. Projection time never renews a read.
   const cases = [
