@@ -44,7 +44,11 @@ fn selectorless_pr_closures_never_execute_gh_or_append_closure_records() {
     let invocations = dir.join("invocations.jsonl");
     let config = dir.join("config.toml");
     fs::write(&config, "").unwrap();
-    fs::write(&script, "#!/bin/sh\nprintf 'called\\n' >> \"$FAKE_GH_CALLS\"\nexit 0\n").unwrap();
+    fs::write(
+        &script,
+        "#!/bin/sh\nprintf 'called\\n' >> \"$FAKE_GH_CALLS\"\nexit 0\n",
+    )
+    .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     let cases: &[&[&str]] = &[
         &["pr", "close"],
@@ -69,13 +73,25 @@ fn selectorless_pr_closures_never_execute_gh_or_append_closure_records() {
             .env("FLEET_INVOCATION_LEDGER", &invocations)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("needs an item number or URL"), "{args:?}: {:?}", output);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("needs an item number or URL"),
+            "{args:?}: {:?}",
+            output
+        );
         assert!(!calls.exists(), "gh executed for {args:?}");
         assert!(!closures.exists(), "closure recorded for {args:?}");
     }
-    let rows: Vec<serde_json::Value> = fs::read_to_string(&invocations).unwrap()
-        .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let rows: Vec<serde_json::Value> = fs::read_to_string(&invocations)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
     assert_eq!(rows.len(), cases.len());
     assert!(rows.iter().all(|row| row["exit_code"] == 2));
     fs::remove_dir_all(dir).unwrap();
