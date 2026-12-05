@@ -688,15 +688,15 @@ and AA last-good), dashboard comments, roadmap annotations, and saved
 views use the same `PM_AGG_STORE_BACKEND` switch. It picks exactly one
 active backend:
 
-| Store              | `file` backend                                           | `turso` backend                                |
-| ------------------ | -------------------------------------------------------- | ---------------------------------------------- |
-| Dashboard actions  | `actions.json` (`PM_AGG_ACTIONS_FILE`)                   | `agg_actions` (contract `20261105_0001`)       |
-| Activity ingestion | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)       | `agg_activity_ingestion` + `agg_activity_gaps` |
-| Usage snapshots    | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`) | `agg_usage_snapshots`                          |
-| AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
-| Dashboard comments | `comments.json` (`PM_AGG_COMMENTS_FILE`)                 | `shared_comments` (contract `20261122_0001`)   |
+| Store               | `file` backend                                                 | `turso` backend                                              |
+| ------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| Dashboard actions   | `actions.json` (`PM_AGG_ACTIONS_FILE`)                         | `agg_actions` (contract `20261105_0001`)                     |
+| Activity ingestion  | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)             | `agg_activity_ingestion` + `agg_activity_gaps`               |
+| Usage snapshots     | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`)       | `agg_usage_snapshots`                                        |
+| AA last-good        | `aa-last-good.json` (collector)                                | `agg_store_documents` key `aa-last-good`                     |
+| Dashboard comments  | `comments.json` (`PM_AGG_COMMENTS_FILE`)                       | `shared_comments` (contract `20261122_0001`)                 |
 | Roadmap annotations | `roadmap-annotations.json` (`PM_AGG_ROADMAP_ANNOTATIONS_FILE`) | `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases` |
-| Saved views         | `views.json` (`PM_AGG_VIEWS_FILE`)                         | `agg_views` (contract `20261129_0002`)         |
+| Saved views         | `views.json` (`PM_AGG_VIEWS_FILE`)                             | `agg_views` (contract `20261129_0002`)                       |
 
 Before switching a deployment to `turso`, copy a stable
 `roadmap-annotations.json` snapshot into

@@ -22,14 +22,28 @@ REPO_ROOT = ROOT.parents[1]
 SCRIPT = ROOT / "scripts" / "turso-mesh-restic-class-b-daily.sh"
 RUNNER = ROOT / "scripts" / "turso-mesh-restic-runner.py"
 PLANNER_PATH = ROOT / "scripts" / "turso-mesh-cohorts.py"
-SERVICE = REPO_ROOT / "infra" / "turso-mesh-backup" / "systemd" / "turso-mesh-restic-class-b.service"
-TIMER = REPO_ROOT / "infra" / "turso-mesh-backup" / "systemd" / "turso-mesh-restic-class-b.timer"
+SERVICE = (
+    REPO_ROOT
+    / "infra"
+    / "turso-mesh-backup"
+    / "systemd"
+    / "turso-mesh-restic-class-b.service"
+)
+TIMER = (
+    REPO_ROOT
+    / "infra"
+    / "turso-mesh-backup"
+    / "systemd"
+    / "turso-mesh-restic-class-b.timer"
+)
 SCHEDULE_REGISTRY = REPO_ROOT / "doc" / "fleet-schedule-registry.md"
 DAY = "2026-12-04"
 
 
 def load_planner():
-    spec = importlib.util.spec_from_file_location("turso_mesh_cohorts_test", PLANNER_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "turso_mesh_cohorts_test", PLANNER_PATH
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -82,11 +96,11 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                         self.bin / "turso",
                         "#!/usr/bin/env bash\n"
                         "set -euo pipefail\n"
-                        "printf '%s\\n' \"$*\" >> \"$TURSO_LOG\"\n"
+                        'printf \'%s\\n\' "$*" >> "$TURSO_LOG"\n'
                         "printf 'NAME LOCATIONS URL\\n'\n"
                         "while IFS= read -r db; do\n"
-                        "  printf '%s loc (primary) libsql://%s.turso.io\\n' \"$db\" \"$db\"\n"
-                        "done <<< \"$TURSO_DB_NAMES\"\n",
+                        '  printf \'%s loc (primary) libsql://%s.turso.io\\n\' "$db" "$db"\n'
+                        'done <<< "$TURSO_DB_NAMES"\n',
                     )
                 ),
                 "TURSO_LOG": str(self.turso_log),
@@ -120,7 +134,7 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                         self.bin / "restic",
                         "#!/usr/bin/env bash\n"
                         "set -euo pipefail\n"
-                        "printf '%s\\n' \"$*\" >> \"$RESTIC_LOG\"\n",
+                        'printf \'%s\\n\' "$*" >> "$RESTIC_LOG"\n',
                     )
                 ),
                 "RESTIC_LOG": str(self.restic_log),
@@ -165,8 +179,15 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         backup_calls = [line for line in restic_calls if " backup " in " " + line + " "]
         self.assertEqual(len(backup_calls), len(self.due), restic_calls)
         for db in self.due:
-            self.assertTrue(any("db=" + db in line and "class-b" in line for line in backup_calls))
-        self.assertTrue(any(line.strip() == "db list" for line in self.turso_log.read_text().splitlines()))
+            self.assertTrue(
+                any("db=" + db in line and "class-b" in line for line in backup_calls)
+            )
+        self.assertTrue(
+            any(
+                line.strip() == "db list"
+                for line in self.turso_log.read_text().splitlines()
+            )
+        )
 
     def test_unknown_argument_is_rejected_before_runtime_inventory(self):
         result = self.run_script("--date", DAY, "--unrecognized")

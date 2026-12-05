@@ -21,7 +21,7 @@
 
 use std::path::PathBuf;
 
-use atlas_core::metadata::{project_metadata, Compatibility};
+use atlas_core::metadata::{Compatibility, project_metadata};
 use atlas_core::metadata_identity::metadata_artifact_id;
 use atlas_core::stage::{list_staged_items_in_db, provision_staging_db, schema_version};
 use rusqlite::Connection;
@@ -34,8 +34,12 @@ fn fixture_bytes(name: &str) -> Vec<u8> {
     let vendored = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures")
         .join(name);
-    let bytes = std::fs::read(&vendored)
-        .unwrap_or_else(|e| panic!("conformance fixture unreadable at {}: {e}", vendored.display()));
+    let bytes = std::fs::read(&vendored).unwrap_or_else(|e| {
+        panic!(
+            "conformance fixture unreadable at {}: {e}",
+            vendored.display()
+        )
+    });
     let design = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures")
         .join(name);
@@ -75,7 +79,11 @@ fn temp_db(tag: &str) -> PathBuf {
 fn atlas_metadata_version_conformance_fixtures() {
     let set = fixture_set();
     let cases = set["cases"].as_array().expect("fixture set carries cases");
-    assert_eq!(cases.len(), 7, "fixture set contains all seven oracle cases");
+    assert_eq!(
+        cases.len(),
+        7,
+        "fixture set contains all seven oracle cases"
+    );
     let mut seen = 0;
     let mut staged = 0;
     let mut projected = 0;
@@ -105,7 +113,10 @@ fn atlas_metadata_version_conformance_fixtures() {
             );
             let reason = expected["reason"].as_str().expect("projection reason");
             assert!(
-                projection.reports.iter().any(|report| report.reason.as_str() == reason),
+                projection
+                    .reports
+                    .iter()
+                    .any(|report| report.reason.as_str() == reason),
                 "{id}: projection reports {reason}"
             );
             assert_eq!(
@@ -181,7 +192,9 @@ fn atlas_metadata_digest_vectors_use_the_exact_byte_identity_helper() {
             .unwrap_or_else(|| panic!("{id}: vector has exact input bytes"));
         assert_eq!(
             metadata_artifact_id(bytes.as_bytes()),
-            vector["artifact_id"].as_str().expect("expected artifact id"),
+            vector["artifact_id"]
+                .as_str()
+                .expect("expected artifact id"),
             "{id}: exact bytes reproduce the design digest"
         );
     }
