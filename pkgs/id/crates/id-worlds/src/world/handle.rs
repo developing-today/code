@@ -41,6 +41,12 @@ use crate::world_function_tick::FunctionTickDriver;
 #[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
+#[derive(Default)]
+struct FunctionTickRuntimeInit {
+    #[cfg(feature = "sandbox-exec")]
+    restored: Option<(FunctionTickDriver, IntentResolver)>,
+}
+
 impl WorldHandle {
     /// Spawn a world actor on the current Tokio runtime.
     pub fn spawn(core: WorldCore) -> Self {
@@ -74,6 +80,30 @@ impl WorldHandle {
             HashMap::new(),
             device_manifest,
             true,
+        )
+    }
+
+    /// Spawn a restored writer with its previously installed host-private
+    /// function runtime already attached, before the actor can process its
+    /// next tick.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) fn spawn_restored_with_function_tick_runtime(
+        core: WorldCore,
+        program: Box<dyn WorldProgram>,
+        journal: Option<Box<dyn WorldJournal>>,
+        device_manifest: Option<DeviceManifest>,
+        restored: Option<(FunctionTickDriver, IntentResolver)>,
+    ) -> Self {
+        Self::spawn_durable_inner_gated_with_function_tick_runtime(
+            core,
+            program,
+            journal,
+            false,
+            HashMap::new(),
+            device_manifest,
+            true,
+            None,
+            FunctionTickRuntimeInit { restored },
         )
     }
 
@@ -252,6 +282,30 @@ impl WorldHandle {
     #[allow(clippy::too_many_arguments)]
     fn spawn_durable_inner_gated(
         core: WorldCore,
+        program: Box<dyn WorldProgram>,
+        journal: Option<Box<dyn WorldJournal>>,
+        read_only: bool,
+        presence: HashMap<u64, usize>,
+        device_manifest: Option<DeviceManifest>,
+        restored: bool,
+        admission_gate: Option<ReplicaAdmissionGate>,
+    ) -> Self {
+        Self::spawn_durable_inner_gated_with_function_tick_runtime(
+            core,
+            program,
+            journal,
+            read_only,
+            presence,
+            device_manifest,
+            restored,
+            admission_gate,
+            FunctionTickRuntimeInit::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_durable_inner_gated_with_function_tick_runtime(
+        core: WorldCore,
         mut program: Box<dyn WorldProgram>,
         journal: Option<Box<dyn WorldJournal>>,
         read_only: bool,
@@ -259,6 +313,7 @@ impl WorldHandle {
         device_manifest: Option<DeviceManifest>,
         restored: bool,
         admission_gate: Option<ReplicaAdmissionGate>,
+        function_tick_runtime: FunctionTickRuntimeInit,
     ) -> Self {
         let (commands, receiver) = mpsc::channel(256);
         let (events, _) = broadcast::channel(256);
@@ -297,14 +352,29 @@ impl WorldHandle {
         } else {
             BTreeSet::new()
         };
+        #[cfg(feature = "sandbox-exec")]
+        let (function_tick_driver, intent_resolver) = function_tick_runtime
+            .restored
+            .map_or((None, None), |(driver, resolver)| {
+                (Some(driver), Some(resolver))
+            });
+        #[cfg(not(feature = "sandbox-exec"))]
+        let _ = function_tick_runtime;
+        #[cfg(feature = "sandbox-exec")]
+        let function_tick_runtime_dir = journal
+            .as_ref()
+            .and_then(|journal| journal.host_private_state_dir())
+            .map(std::path::Path::to_path_buf);
         let actor = WorldActor {
             core,
             program,
             journal,
             #[cfg(feature = "sandbox-exec")]
-            function_tick_driver: None,
+            function_tick_driver,
             #[cfg(feature = "sandbox-exec")]
-            intent_resolver: None,
+            intent_resolver,
+            #[cfg(feature = "sandbox-exec")]
+            function_tick_runtime_dir,
             metrics: metrics.clone(),
             audit: audit.clone(),
             provider_broker: provider_broker.clone(),
