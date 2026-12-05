@@ -282,7 +282,7 @@ describe("saved views backend switch (#1744 slice 2)", () => {
 
   test("the Turso batch client accepts successful guarded transactions and rejects step errors", async () => {
     let requestBody: Record<string, unknown> | null = null;
-    const fetchSuccess: typeof fetch = async (_input, init) => {
+    const fetchSuccess = (async (_input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
       requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return Response.json({
         results: [
@@ -296,7 +296,7 @@ describe("saved views backend switch (#1744 slice 2)", () => {
           { type: "ok", response: { type: "close" } },
         ],
       });
-    };
+    }) as typeof fetch;
     const client = createTursoStoreClient("libsql://example.turso.io", "test-token", fetchSuccess);
     await client.batch!([
       { sql: "begin" },
@@ -322,7 +322,7 @@ describe("saved views backend switch (#1744 slice 2)", () => {
       ],
     });
 
-    const fetchFailure: typeof fetch = async () =>
+    const fetchFailure = (async () =>
       Response.json({
         results: [
           {
@@ -334,7 +334,7 @@ describe("saved views backend switch (#1744 slice 2)", () => {
           },
           { type: "ok", response: { type: "close" } },
         ],
-      });
+      })) as typeof fetch;
     const failing = createTursoStoreClient("libsql://example.turso.io", "test-token", fetchFailure);
     await expect(failing.batch!([{ sql: "begin" }, { sql: "bad" }])).rejects.toThrow("Turso store batch failed");
   });
