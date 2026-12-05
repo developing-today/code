@@ -63,7 +63,8 @@
       "source_ids": ["B7.2", "B7.3", "B7.4", "B7.5", "B7.9", "B7.10", "B7.11", "B7.12", "B7.13", "B7.14", "B8.1", "B8.2", "B8.3", "B8.8", "B8.10", "B8.11", "B8.12", "B8.13", "B8.14", "B8.17", "B8.18", "B8.20"],
       "owned_paths": [
         {"path": "pm-stack/aggregator/src/trial-coverage.ts", "state": "new"},
-        {"path": "pm-stack/aggregator/tests/trial-coverage.test.ts", "state": "new"}
+        {"path": "pm-stack/aggregator/tests/trial-coverage.test.ts", "state": "new"},
+        {"path": ".github/test-suite-registry.json", "state": "existing"}
       ],
       "oracle": "A catalog fixture yields one coverage row per exact pool/tier/provider/door/model/variant key; ineligible and 100%-walled cells are excluded with reason; DeepSeek and Luna variant changes remain separate; deterministic priority ordering is stable; report generation never mutates route configuration.",
       "done_check": "bun test pm-stack/aggregator/tests/trial-coverage.test.ts",
