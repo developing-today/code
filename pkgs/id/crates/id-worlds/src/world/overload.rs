@@ -31,7 +31,10 @@ pub enum OverloadLevel {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OverloadSignal {
     /// A signal from the existing sustained per-world hotness window.
-    WorldHotness { signal: HotnessSignal, band: HotnessBand },
+    WorldHotness {
+        signal: HotnessSignal,
+        band: HotnessBand,
+    },
     /// At least one outbound frame is still awaiting transport completion.
     HostOutboundBacklog,
 }
@@ -95,6 +98,7 @@ pub struct OverloadReport {
 #[derive(Clone, Debug, Default)]
 pub struct OverloadController {
     level: OverloadLevel,
+    active_signals: Vec<OverloadSignal>,
     last: OverloadReport,
 }
 
@@ -137,17 +141,25 @@ impl OverloadController {
             target = OverloadLevel::RefusingNewWork;
         }
 
+        let mut recovered = false;
         if target >= self.level {
             self.level = target;
+            self.active_signals.clone_from(&signals);
         } else if hotness.samples >= 8 && !has_backlog {
             // A full healthy window is the recovery hysteresis. The hotness
             // evaluator already requires sustained samples for entry.
             self.level = target;
+            self.active_signals.clone_from(&signals);
+            recovered = true;
+        }
+
+        if self.level == target && !recovered {
+            self.active_signals.clone_from(&signals);
         }
 
         let report = OverloadReport {
             level: self.level,
-            signals,
+            signals: self.active_signals.clone(),
             actions: self.level.actions(),
             hotness_samples: hotness.samples,
         };
@@ -216,7 +228,11 @@ mod tests {
         let refusing = controller.observe(&hotness(HotnessBand::Critical, 8), &backlog());
         assert_eq!(refusing.level, OverloadLevel::RefusingNewWork);
         assert!(refusing.actions.refuse_new_guest_work);
-        assert!(refusing.signals.contains(&OverloadSignal::HostOutboundBacklog));
+        assert!(
+            refusing
+                .signals
+                .contains(&OverloadSignal::HostOutboundBacklog)
+        );
     }
 
     #[test]
@@ -226,13 +242,24 @@ mod tests {
         controller.observe(&critical, &backlog());
         assert_eq!(controller.level, OverloadLevel::RefusingNewWork);
 
-        let short_healthy = controller.observe(&hotness(HotnessBand::Healthy, 3), &HostCapacitySnapshot::default());
+        let short_healthy = controller.observe(
+            &hotness(HotnessBand::Healthy, 3),
+            &HostCapacitySnapshot::default(),
+        );
         assert_eq!(short_healthy.level, OverloadLevel::RefusingNewWork);
+        assert!(
+            short_healthy
+                .signals
+                .contains(&OverloadSignal::HostOutboundBacklog)
+        );
 
         let still_queued = controller.observe(&hotness(HotnessBand::Healthy, 8), &backlog());
         assert_eq!(still_queued.level, OverloadLevel::RefusingNewWork);
 
-        let recovered = controller.observe(&hotness(HotnessBand::Healthy, 8), &HostCapacitySnapshot::default());
+        let recovered = controller.observe(
+            &hotness(HotnessBand::Healthy, 8),
+            &HostCapacitySnapshot::default(),
+        );
         assert_eq!(recovered.level, OverloadLevel::Healthy);
     }
 
@@ -243,13 +270,20 @@ mod tests {
         host.outbound.queued_bytes = 1;
         let report = controller.observe(&hotness(HotnessBand::Healthy, 8), &host);
         assert_eq!(report.level, OverloadLevel::Warning);
-        assert!(report.signals.contains(&OverloadSignal::HostOutboundBacklog));
+        assert!(
+            report
+                .signals
+                .contains(&OverloadSignal::HostOutboundBacklog)
+        );
     }
 
     #[test]
     fn overload_report_is_json_stable_and_contains_no_session_identity() {
         let mut controller = OverloadController::default();
-        let report = controller.observe(&hotness(HotnessBand::Warning, 3), &HostCapacitySnapshot::default());
+        let report = controller.observe(
+            &hotness(HotnessBand::Warning, 3),
+            &HostCapacitySnapshot::default(),
+        );
         let json = serde_json::to_value(report);
         assert!(json.is_ok());
         let json = json.unwrap_or_default();
