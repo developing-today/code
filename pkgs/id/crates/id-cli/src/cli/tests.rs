@@ -1014,25 +1014,28 @@ fn test_cli_peers_depth_rejects_negative_separate_value() {
 
 #[test]
 fn test_cli_peers_depth_repeated_parse_sequence() {
-    eprintln!("depth diagnostic: before inline negative");
-    for argv in [
-        vec!["id", "peers", "--depth=-1"],
-        vec!["id", "peers", "--depth", "-1"],
-    ] {
-        eprintln!("depth diagnostic: parsing {argv:?}");
-        let err = Cli::try_parse_from(argv).unwrap_err();
-        assert!(
-            err.to_string().contains("depth"),
-            "error should name depth: {err}"
-        );
-    }
+    std::thread::Builder::new()
+        .name("id-cli-peers-depth".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            for argv in [
+                vec!["id", "peers", "--depth=-1"],
+                vec!["id", "peers", "--depth", "-1"],
+            ] {
+                let err = Cli::try_parse_from(argv).unwrap_err();
+                assert!(
+                    err.to_string().contains("depth"),
+                    "error should name depth: {err}"
+                );
+            }
 
-    eprintln!("depth diagnostic: before zero");
-    assert_peers_depth("0", 0);
-    eprintln!("depth diagnostic: before one");
-    assert_peers_depth("1", 1);
-    eprintln!("depth diagnostic: before two");
-    assert_peers_depth("2", 2);
+            assert_peers_depth("0", 0);
+            assert_peers_depth("1", 1);
+            assert_peers_depth("2", 2);
+        })
+        .expect("start CLI-sized parser test thread")
+        .join()
+        .expect("CLI depth parser sequence should not overflow its stack");
 }
 
 #[test]
@@ -1048,15 +1051,6 @@ fn test_cli_peers_depth_accepts_one() {
 #[test]
 fn test_cli_peers_depth_accepts_two() {
     assert_peers_depth("2", 2);
-}
-
-#[test]
-fn test_cli_peers_depth_repeated_positive_parses() {
-    eprintln!("depth diagnostic: before zero");
-    for (input, expected) in [("0", 0), ("1", 1), ("2", 2)] {
-        eprintln!("depth diagnostic: parsing {input}");
-        assert_peers_depth(input, expected);
-    }
 }
 
 fn assert_peers_depth(input: &str, expected: i32) {
