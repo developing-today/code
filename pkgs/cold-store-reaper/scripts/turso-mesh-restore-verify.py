@@ -49,8 +49,8 @@ def _restic_env(env, password_env):
 
 def _latest_snapshot(db, repo, restic_bin, child_env, runner):
     cmd = [restic_bin, "--repo", repo, "snapshots", "--json", "--latest", "1"]
-    for tag in SNAPSHOT_TAGS + (f"db={db}",):
-        cmd += ["--tag", tag]
+    # Restic ORs repeated --tag filters; one comma-separated group is AND.
+    cmd += ["--tag", ",".join(SNAPSHOT_TAGS + (f"db={db}",))]
     result = runner(cmd, capture_output=True, text=True, env=child_env, check=False)
     if result.returncode != 0:
         raise VerificationError(
@@ -109,6 +109,8 @@ def _restore_one(
         )
     try:
         expected = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(expected, dict):
+            raise ValueError("manifest must be a JSON object")
         exported_at = expected["exported_at"]
         tables = expected["tables"]
         if (
