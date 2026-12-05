@@ -1014,6 +1014,10 @@ fn test_cli_peers_depth_rejects_negative_separate_value() {
 
 #[test]
 fn test_cli_peers_depth_repeated_parse_sequence() {
+    // A sequence of derived Clap command parses overflows libtest's small
+    // default test-thread stack, although each invocation passes alone. Run
+    // the repeated sequence with an 8 MiB CLI-sized stack so it checks the
+    // parser inputs without failing on the test harness's stack limit.
     std::thread::Builder::new()
         .name("id-cli-peers-depth".into())
         .stack_size(8 * 1024 * 1024)
