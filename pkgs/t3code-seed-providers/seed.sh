@@ -156,7 +156,8 @@ for instance_id, driver, display, var in (
         and env("MUSE_MCPX_DAEMON_ENDPOINT")
     ):
         desired[instance_id]["environment"] = {
-            "MCPX_DAEMON_ENDPOINT": env("MUSE_MCPX_DAEMON_ENDPOINT")
+            "MCPX_DAEMON_ENDPOINT": env("MUSE_MCPX_DAEMON_ENDPOINT"),
+            "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
         }
 
 # Pi, like Grok above, is only enabled when credentials are actually present
@@ -212,11 +213,17 @@ if isinstance(muse_instance, dict):
     muse_environment = muse_instance.setdefault("environment", {})
     if isinstance(muse_environment, dict):
         current_endpoint = muse_environment.get("MCPX_DAEMON_ENDPOINT")
-        if muse_binding_enabled and muse_endpoint and current_endpoint != muse_endpoint:
-            muse_environment["MCPX_DAEMON_ENDPOINT"] = muse_endpoint
-            muse_binding_changed = True
+        if muse_binding_enabled and muse_endpoint:
+            if current_endpoint != muse_endpoint:
+                muse_environment["MCPX_DAEMON_ENDPOINT"] = muse_endpoint
+                muse_binding_changed = True
+            if muse_environment.get("MCPX_PLUGIN_PINNED_ENDPOINT") != "1":
+                muse_environment["MCPX_PLUGIN_PINNED_ENDPOINT"] = "1"
+                muse_binding_changed = True
         elif not muse_binding_enabled and current_endpoint == muse_endpoint and muse_endpoint:
             del muse_environment["MCPX_DAEMON_ENDPOINT"]
+            if muse_environment.get("MCPX_PLUGIN_PINNED_ENDPOINT") == "1":
+                del muse_environment["MCPX_PLUGIN_PINNED_ENDPOINT"]
             if not muse_environment:
                 muse_instance.pop("environment", None)
             muse_binding_changed = True

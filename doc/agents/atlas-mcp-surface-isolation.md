@@ -17,8 +17,9 @@ secret references.
 
     systemctl --user restart opencode openchamber openclaw-gateway t3code
 
-OpenClaw and T3 Muse receive their own endpoint in their process/provider
-configuration. OpenChamber uses its own OpenCode process when isolation is on.
+OpenClaw and T3 Muse receive their own endpoint and pinned-endpoint setting in
+their process/provider configuration. OpenChamber uses its own OpenCode process
+when isolation is on.
 
 ## Rollback
 

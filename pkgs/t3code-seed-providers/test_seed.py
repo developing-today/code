@@ -84,7 +84,11 @@ class SeedTest(unittest.TestCase):
             instances = json.loads(path.read_text())["providerInstances"]
             self.assertEqual(
                 instances["muse"]["environment"],
-                {"CUSTOM": "kept", "MCPX_DAEMON_ENDPOINT": "http://127.0.0.1:34009"},
+                {
+                    "CUSTOM": "kept",
+                    "MCPX_DAEMON_ENDPOINT": "http://127.0.0.1:34009",
+                    "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
+                },
             )
             self.assertNotIn("environment", instances["codex"])
 
@@ -99,6 +103,7 @@ class SeedTest(unittest.TestCase):
                         "environment": {
                             "CUSTOM": "kept",
                             "MCPX_DAEMON_ENDPOINT": "http://127.0.0.1:34009",
+                            "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
                         },
                     }
                 }

@@ -295,6 +295,7 @@ in
   systemd.user.services.openclaw-gateway.Service.Environment =
     lib.mkIf atlasSurfaceIsolationEnabled [
       "MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.openclaw.endpoint}"
+      "MCPX_PLUGIN_PINNED_ENDPOINT=1"
     ];
 
   programs.openclaw = {
@@ -817,6 +818,7 @@ in
           env = {
             MCPX_CONFIG = "${mcpxAtlasOpenClawConfig}";
             MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.openclaw.endpoint;
+            MCPX_PLUGIN_PINNED_ENDPOINT = "1";
             MCPX_SURFACE_BINDING = "openclaw";
           };
         };

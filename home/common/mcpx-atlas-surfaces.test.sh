@@ -86,6 +86,7 @@ if config.count("systemd.user.services.opencode.Unit =") != 1:
     raise SystemExit("OpenCode unit settings must be merged through exactly one Unit definition")
 for fragment in (
     "mcpxAtlasSurfaceBindings.openclaw.endpoint",
+    "MCPX_PLUGIN_PINNED_ENDPOINT=1",
     "MCPX_SURFACE_BINDING = \"openclaw\"",
     "openclaw-gateway.Service.Environment",
     "mcpx-atlas-openclaw.service",
@@ -138,6 +139,7 @@ muse_server = json.loads(result.stdout)
 if muse_server["env"] != {
     "MCPX_CONFIG": "/nix/store/mock-mcpx-atlas-muse-config.json",
     "MCPX_DAEMON_ENDPOINT": "$" + "{MCPX_DAEMON_ENDPOINT}",
+    "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
     "MCPX_SURFACE_BINDING": "muse",
 }:
     raise SystemExit(f"Muse client is not pinned to the Muse endpoint and config: {muse_server!r}")
