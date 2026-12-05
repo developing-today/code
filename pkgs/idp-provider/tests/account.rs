@@ -701,7 +701,10 @@ async fn session_lists_own_doors_including_retained_unlinked_history() {
     );
     // A pending claim for the same account appears in the link read
     // too, distinct from its current doors.
-    register_claim(&h, "google", PENDING_SUB, "drew");
+    // A separately enrolled account must not leak its identity rows.
+    h.identities
+        .enroll("github", "other-account-sub", "test")
+        .unwrap();
 
     let mut req = h.client.get(format!("{}/account/links", h.issuer));
     req = req.header(header::COOKIE, &cookie);
@@ -711,6 +714,10 @@ async fn session_lists_own_doors_including_retained_unlinked_history() {
     assert_eq!(body["account_id"], "drew");
 
     let links = body["links"].as_array().expect("links array");
+    assert!(
+        links.iter().all(|l| l["subject"] != "other-account-sub"),
+        "identity rows belonging to another account are not disclosed"
+    );
     // Local door is active and still a live sign-in path.
     assert!(links.iter().any(|l| l["provider"] == "devtoday-local"
         && l["status"] == "active"
