@@ -21,7 +21,8 @@ use tokio::net::TcpListener;
 
 const ADMIN: &str = "signed-world-e2e-local-only";
 const SCREEN_WASM: &[u8] = include_bytes!("../../../e2e/fixtures/roc-screen.wasm");
-const TEXT_COUNTER_WASM: &[u8] = include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
+const TEXT_COUNTER_WASM: &[u8] =
+    include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -76,7 +77,9 @@ async fn main() -> Result<()> {
     let service = WorldService::new(world, Some(ADMIN.to_owned()))
         .with_blob_store(blobs.clone())
         .with_module_trust_keys(vec![signer.verifying_key().to_bytes()]);
-    service.install_bundle(Some(ADMIN), &bundle.to_bytes(), 1).await?;
+    service
+        .install_bundle(Some(ADMIN), &bundle.to_bytes(), 1)
+        .await?;
 
     let router = web_router(
         blobs,
@@ -96,7 +99,9 @@ async fn main() -> Result<()> {
     )
     .await?;
     axum::serve(listener, router)
-        .with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; })
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
         .await?;
     Ok(())
 }

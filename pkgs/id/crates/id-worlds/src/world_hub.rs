@@ -668,10 +668,12 @@ impl WorldHub {
             if snapshot.hotness.band > hotness.band {
                 hotness.band = snapshot.hotness.band;
             }
-            hotness.fired.extend(snapshot.hotness.fired.iter().map(|fired| FiredSignal {
-                signal: fired.signal,
-                band: fired.band,
-            }));
+            hotness
+                .fired
+                .extend(snapshot.hotness.fired.iter().map(|fired| FiredSignal {
+                    signal: fired.signal,
+                    band: fired.band,
+                }));
         }
         if let Ok(mut controller) = self.inner.overload.lock() {
             controller.observe(&hotness, &host);
@@ -683,10 +685,10 @@ impl WorldHub {
     /// refreshes it from the current shared metrics before this is read.
     #[must_use]
     pub fn overload_report(&self) -> OverloadReport {
-        self.inner
-            .overload
-            .lock()
-            .map_or_else(|_| OverloadReport::default(), |controller| controller.report())
+        self.inner.overload.lock().map_or_else(
+            |_| OverloadReport::default(),
+            |controller| controller.report(),
+        )
     }
 
     /// Claim `name` (default world when `None`) for a session.
