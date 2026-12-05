@@ -55,13 +55,13 @@ are the fleet's daily supply of improvement and design
 work today (not retire). Keep is a disposition, not a
 change: no job here is altered by this record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `opencode-daily-top-issue` | Daily top issue → OpenCode session (rotating fleet repos) | `daily@07:12:00` | enabled | keep | A daily rota entry: one session on the day's top issue across the fleet repos — scheduled work whose subject is chosen at firing time, not an event it polls for (D8 keep). |
-| `opencode-daily-top-issue-code` | Daily top issue → OpenCode session (developing-today/code only) | `daily@07:12:00` | enabled | keep | The code-only twin of the same daily rota — one bounded session per day by design; the bound is the point (D8 keep). |
-| `opencode-bolt-palette` | Bolt + Palette improvement sessions → OpenCode (rotating repos) | `daily@08:12:00` | enabled | keep | A daily improvement rotation across repos — calendar-scheduled agent work, in the design's daily-ideation keep shape (D8 keep). |
-| `repo-design-architect` | Design architect — non-code repos design pass every 12h (register + design issues) | `interval@12h` | enabled | keep | A 12h design pass over the non-code repos — a bounded review sweep over accumulated repo state on cadence, not a reaction to any one change (D8 keep). |
-| `repo-design-architect-code` | Design architect — code (design pass every 4h) | `interval@4h` | enabled | keep | The 4h code-repo form of the same design pass — scheduled design work over accumulated state (D8 keep). |
+| id                              | title (as recorded)                                                                | cadence          | state   | disposition | reason                                                                                                                                                                      |
+| ------------------------------- | ---------------------------------------------------------------------------------- | ---------------- | ------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `opencode-daily-top-issue`      | Daily top issue → OpenCode session (rotating fleet repos)                          | `daily@07:12:00` | enabled | keep        | A daily rota entry: one session on the day's top issue across the fleet repos — scheduled work whose subject is chosen at firing time, not an event it polls for (D8 keep). |
+| `opencode-daily-top-issue-code` | Daily top issue → OpenCode session (developing-today/code only)                    | `daily@07:12:00` | enabled | keep        | The code-only twin of the same daily rota — one bounded session per day by design; the bound is the point (D8 keep).                                                        |
+| `opencode-bolt-palette`         | Bolt + Palette improvement sessions → OpenCode (rotating repos)                    | `daily@08:12:00` | enabled | keep        | A daily improvement rotation across repos — calendar-scheduled agent work, in the design's daily-ideation keep shape (D8 keep).                                             |
+| `repo-design-architect`         | Design architect — non-code repos design pass every 12h (register + design issues) | `interval@12h`   | enabled | keep        | A 12h design pass over the non-code repos — a bounded review sweep over accumulated repo state on cadence, not a reaction to any one change (D8 keep).                      |
+| `repo-design-architect-code`    | Design architect — code (design pass every 4h)                                     | `interval@4h`    | enabled | keep        | The 4h code-repo form of the same design pass — scheduled design work over accumulated state (D8 keep).                                                                     |
 
 ## Basis and limits
 

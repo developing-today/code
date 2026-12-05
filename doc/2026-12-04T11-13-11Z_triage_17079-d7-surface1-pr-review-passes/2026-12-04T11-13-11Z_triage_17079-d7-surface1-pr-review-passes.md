@@ -54,11 +54,11 @@ doing validated work today (not retire). Keep is a
 disposition, not a change: no job here is altered by this
 record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `pr-diff-review` | PR commit/diff review → issues from findings + review-loop Stage B live verdicts on epic #2055 PRs (up to 15 reviewed / 10 filed) | `interval@2h` | enabled | keep | A 2h review pass over the diffs landed in the window, filing issues from validated findings — a bounded state-review sweep on cadence, not a poll for one specific event (D8 keep). |
-| `pr-diff-review-b` | PR commit/diff review — Lane B (offset rotation, up to 15 reviewed / 10 filed) + review-loop Stage B live verdicts on epic #2055 PRs | `interval@2h` | enabled | keep | Lane B of the same sweep on offset rotation (up to 15 reviewed per run) — the rotation and the per-run cap are the recorded design; a batched state review (D8 keep). |
-| `pr-comment-review` | PR comment review → issues for unaddressed validated findings (every 4h) | `interval@4h` | enabled | keep | A 4h pass turning unaddressed validated PR comments into issues — review-loop follow-through over accumulated state, on cadence (D8 keep). |
+| id                  | title (as recorded)                                                                                                                  | cadence       | state   | disposition | reason                                                                                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------- | ------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-diff-review`    | PR commit/diff review → issues from findings + review-loop Stage B live verdicts on epic #2055 PRs (up to 15 reviewed / 10 filed)    | `interval@2h` | enabled | keep        | A 2h review pass over the diffs landed in the window, filing issues from validated findings — a bounded state-review sweep on cadence, not a poll for one specific event (D8 keep). |
+| `pr-diff-review-b`  | PR commit/diff review — Lane B (offset rotation, up to 15 reviewed / 10 filed) + review-loop Stage B live verdicts on epic #2055 PRs | `interval@2h` | enabled | keep        | Lane B of the same sweep on offset rotation (up to 15 reviewed per run) — the rotation and the per-run cap are the recorded design; a batched state review (D8 keep).               |
+| `pr-comment-review` | PR comment review → issues for unaddressed validated findings (every 4h)                                                             | `interval@4h` | enabled | keep        | A 4h pass turning unaddressed validated PR comments into issues — review-loop follow-through over accumulated state, on cadence (D8 keep).                                          |
 
 ## Basis and limits
 

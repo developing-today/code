@@ -43,6 +43,7 @@ mod http_fetch;
 mod journal;
 mod metrics;
 pub mod native_handoff;
+pub mod overload;
 mod provider_broker;
 mod replica;
 mod replication;
@@ -99,12 +100,17 @@ pub use journal::{
     TrustDecision, WorldJournal, journal_version_required_by,
 };
 pub use metrics::{
-    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
+    HistogramSnapshot, HostCapacitySnapshot, MetricsSnapshot, OutboundSnapshot, RegionWrites,
+    SendTicket, SessionQueueMetrics, WorldMetrics, WriteLocalitySnapshot,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
     NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
     serve_native_peer,
+};
+pub use overload::{
+    OverloadActions, OverloadController, OverloadLevel, OverloadReport, OverloadSignal,
+    OVERLOAD_POLICY_VERSION,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{
@@ -2002,7 +2008,7 @@ pub trait WorldProgram: Send + 'static {
     /// function-tick driver has a bound (user, binding); worlds without
     /// a function mapping receive the empty view by default. Implementors
     /// must return only data visible to `user` and must not mutate state.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn function_view(&mut self, _user: &str, _binding: &str) -> Vec<u8> {
         Vec::new()
     }

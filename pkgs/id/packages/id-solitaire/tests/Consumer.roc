@@ -1,6 +1,11 @@
+import sol.Archive
 import sol.Checkpoint
+import sol.Command
 import sol.Deal
 import sol.Game
+import sol.Hints
+import sol.Session
+import sol.Text
 import sol.Stock
 import sol.View
 
@@ -51,3 +56,50 @@ expect match read_saved({ version: Checkpoint.rules_version, deal: [], accepted:
     Err(Checkpoint.Failure.InvalidDeal(Deal.Failure.BadSize(0))) => Bool.True
     _ => Bool.False
 }
+
+parse_player_command : Str -> Try(Game.Move, Command.ParseFailure)
+parse_player_command = |text| Command.parse(text)
+
+expect match parse_player_command("waste-tableau 4") {
+    Ok(Game.Move.WasteToTableau(3)) => Bool.True
+    _ => Bool.False
+}
+
+open_session : List(Str) -> Try(Session.State, Deal.Failure)
+open_session = |deal| Session.start(deal)
+
+expect match open_session(["CA"]) {
+    Err(Deal.Failure.BadSize(1)) => Bool.True
+    _ => Bool.False
+}
+
+read_local_archive : Str -> Try(Checkpoint.Record, Archive.Failure)
+read_local_archive = |text| Archive.decode(text)
+
+expect match read_local_archive("not an archive") {
+    Err(Archive.Failure.BadFrame) => Bool.True
+    _ => Bool.False
+}
+
+show_player : View.Player -> Str
+show_player = |player| Text.render(player)
+
+expect {
+    shown = show_player({
+        tableau: [{ hidden_count: 2, visible: ["HQ"] }],
+        stock_count: 0, waste_count: 1, waste_face: Face("SK"),
+        foundations: [0, 1, 0, 0], sequence: 9, won: Bool.False, can_recycle: Bool.True,
+    })
+    Str.contains(shown, "1: [2 hidden] HQ") and Str.contains(shown, "Waste: SK (1) | Recycle: available")
+}
+
+legal_lines : Session.State -> List(Str)
+legal_lines = |session| Hints.commands(session)
+
+expect legal_lines({
+    position: {
+        piles: [], supply: { stock: ["H3"], waste: [], may_recycle: Bool.True },
+        foundations: [0, 0, 0, 0], sequence: 0, won: Bool.False,
+    },
+    journal: { version: Checkpoint.rules_version, deal: [], accepted: [] },
+}) == ["draw"]

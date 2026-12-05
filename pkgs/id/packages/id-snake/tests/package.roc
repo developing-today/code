@@ -1,0 +1,1 @@
+package [Consumer] { snake: "../package.roc" }
