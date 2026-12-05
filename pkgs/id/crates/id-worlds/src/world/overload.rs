@@ -10,6 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal};
 
+/// Version of the shared hosted and peer-to-peer overload semantics.
+pub const OVERLOAD_POLICY_VERSION: u16 = 1;
+
+fn current_policy_version() -> u16 {
+    OVERLOAD_POLICY_VERSION
+}
+
 /// Current overload level. Levels describe progressively stronger shedding
 /// actions; they do not change authorization or accepted journal state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -80,8 +87,11 @@ impl OverloadLevel {
 }
 
 /// One deterministic decision from the current shared metrics snapshot.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverloadReport {
+    /// Version of the policy that produced this result.
+    #[serde(default = "current_policy_version")]
+    pub policy_version: u16,
     /// Active degradation rung.
     pub level: OverloadLevel,
     /// Signals that explain the active level.
@@ -90,6 +100,18 @@ pub struct OverloadReport {
     pub actions: OverloadActions,
     /// Sample count carried by the existing hotness window.
     pub hotness_samples: usize,
+}
+
+impl Default for OverloadReport {
+    fn default() -> Self {
+        Self {
+            policy_version: OVERLOAD_POLICY_VERSION,
+            level: OverloadLevel::Healthy,
+            signals: Vec::new(),
+            actions: OverloadActions::default(),
+            hotness_samples: 0,
+        }
+    }
 }
 
 /// Stateful pressure controller. Recovery waits for a complete healthy
@@ -155,6 +177,7 @@ impl OverloadController {
         }
 
         let report = OverloadReport {
+            policy_version: OVERLOAD_POLICY_VERSION,
             level: self.level,
             signals: self.active_signals.clone(),
             actions: self.level.actions(),
@@ -285,6 +308,7 @@ mod tests {
         assert!(json.is_ok());
         let json = json.unwrap_or_default();
         assert_eq!(json["level"], "warning");
+        assert_eq!(json["policy_version"], OVERLOAD_POLICY_VERSION);
         assert_eq!(json["actions"]["coalesce_replaceable_presence"], true);
         assert!(json.get("session_id").is_none());
     }
