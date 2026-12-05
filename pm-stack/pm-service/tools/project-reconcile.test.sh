@@ -130,7 +130,14 @@ shift # script path
 [[ "${1:-}" == "sync" && "${2:-}" == "project" ]] || { echo "stub: unhandled node command: $args" >&2; exit 1; }
 shift 2
 printf 'SYNC %s\n' "$*" >> "$RECONCILE_TEST_CALLS"
-if [[ "$*" == *"--add-issue"* ]]; then
+if [[ "$*" == *"--add-issue"* && -n ${RECONCILE_TEST_PARTIAL:-} ]]; then
+  # Membership landed even if the response was lost or Kind failed.
+  jq '.data.organization.projectV2.items |= (.totalCount = 2 | .nodes += [{id:"PVTI_NEW",statusValue:{name:"Todo"},content:{number:424243,repository:{nameWithOwner:"developing-today/code"}}}])' "$FIXTURE_DIR/items.json" > "$FIXTURE_DIR/items.tmp"
+  mv "$FIXTURE_DIR/items.tmp" "$FIXTURE_DIR/items.json"
+  if [[ $RECONCILE_TEST_PARTIAL == lost ]]; then exit 1; fi
+  printf '%s\n' '{"counts":{"applied":1,"already":0,"failed":1},"results":[{"op":"add-issue","outcome":"added","item_id":"PVTI_NEW"},{"op":"set-status","outcome":"failed","error":"kind_failed"}]}'
+  exit 1
+elif [[ "$*" == *"--add-issue"* ]]; then
   printf '%s\n' '{"counts":{"applied":2,"already":0,"failed":0},"results":[{"op":"add-issue","outcome":"added","item_id":"PVTI_NEW"},{"op":"set-status","outcome":"status_set","field":"Kind","to":"Task"}]}'
 else
   printf '%s\n' '{"counts":{"applied":1,"already":0,"failed":0},"results":[{"op":"set-status","outcome":"status_set","field":"Status","from":"Todo","to":"Done"}]}'
@@ -268,6 +275,37 @@ if [[ "$(cat "$TMP/autoadd.rc")" == 0 && "$(syncs_of "$TMP/autoadd.calls")" == 2
 else
   fail "auto-add (rc=$(cat "$TMP/autoadd.rc"), syncs=$(syncs_of "$TMP/autoadd.calls"), raw=$(raw_project_writes_of "$TMP/autoadd.calls"))"
 fi
+
+# Oracle: convergence model — after a partial add, the next board snapshot
+# contains membership but no Kind. A second pass repairs Kind without another
+# add or a Todo reset, while an explicit Kind is never overwritten.
+cp "$FIX/items.json" "$FIX/original-items.json"
+for failure in kind lost; do
+  cp "$FIX/original-items.json" "$FIX/items.json"
+  RECONCILE_TEST_ADD=1 RECONCILE_TEST_PARTIAL="$failure" run_reconcile "partial-$failure"
+  RECONCILE_TEST_ADD=1 run_reconcile "retry-$failure"
+  if [[ "$(cat "$TMP/partial-$failure.rc")" != 0 && "$(cat "$TMP/retry-$failure.rc")" == 0 ]] &&
+    grep -q -- '--set-item-field PVTI_NEW=Kind=Task' "$TMP/retry-$failure.calls" &&
+    ! grep -q -- '--add-issue' "$TMP/retry-$failure.calls"; then
+    pass "two-pass $failure failure: reports failure then repairs Kind without duplicate membership"
+  else
+    fail "two-pass $failure failure (first rc=$(cat "$TMP/partial-$failure.rc"), retry calls=$(cat "$TMP/retry-$failure.calls"))"
+  fi
+  jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" > "$FIX/items.tmp"
+  mv "$FIX/items.tmp" "$FIX/items.json"
+  RECONCILE_TEST_ADD=1 run_reconcile "explicit-$failure"
+  if ! grep -q 'PVTI_NEW' "$TMP/explicit-$failure.calls"; then
+    pass "two-pass $failure: preserves existing explicit Kind"
+  else
+    fail "two-pass $failure: overwrote explicit Kind"
+  fi
+  PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/lease-hosted.json" RECONCILE_TEST_ADD=1 run_reconcile "guard-$failure"
+  if [[ "$(write_calls_of "$TMP/guard-$failure.calls")" == 0 ]]; then
+    pass "two-pass $failure: hosted lease still prevents all writes"
+  else
+    fail "two-pass $failure: lease allowed writes"
+  fi
+done
 
 echo
 if [[ $FAILURES -gt 0 ]]; then
