@@ -110,9 +110,6 @@ python3 -m unittest discover -s infra/tigerbeetle/tests -p 'test_*.py'
 ```
 
 No third-party dependencies. Tests name the complete-directed-graph,
-nearest-rank, inclusive-policy, and permutation-invariance oracles. The first
-commit intentionally contains only tests: before implementation it fails to
-import the absent module, rather than exhibiting a runtime missing-edge failure.
-The missing-reverse-edge acceptance test exercises that behavior once the
-module exists. Local unit execution is intentionally deferred to remote
-verification by the lane owner.
+nearest-rank, inclusive-policy, and permutation-invariance oracles. The
+missing-reverse-edge acceptance test verifies that healthy forward paths cannot
+hide an absent reverse measurement.
