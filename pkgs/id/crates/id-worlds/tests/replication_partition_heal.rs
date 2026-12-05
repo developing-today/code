@@ -95,9 +95,64 @@ async fn snapshot_chunk_cut_matrix() {
             harness.unpartition(replica).unwrap();
             harness.resync_snapshot(replica).await.unwrap();
             assert_source(&harness, replica).await;
+            let healed = harness.observations().last().unwrap().replicas[replica].clone();
+            let healed_hash = harness.restored_state_hash(replica).await.unwrap();
+            harness.resync_snapshot_chunked(replica).await.unwrap();
+            let repeated = &harness.observations().last().unwrap().replicas[replica];
+            assert_ne!(
+                healed.session_nonce, repeated.session_nonce,
+                "reconnect uses a fresh nonce"
+            );
+            assert_eq!(healed.committed_cursor, repeated.committed_cursor);
+            assert_eq!(healed.committed_journal, repeated.committed_journal);
+            assert_eq!(
+                harness.restored_state_hash(replica).await.unwrap(),
+                healed_hash,
+                "repeated snapshot is state-idempotent"
+            );
+            assert_source(&harness, replica).await;
             harness.append_chat("tail-after-heal").await.unwrap();
             assert_source(&harness, 0).await;
             assert_source(&harness, 1).await;
+        }
+    }
+}
+
+/// Oracle: exhaust all tail batch boundaries, independently of generated
+/// schedules. A frame cut after Terminal is durable even across restart.
+#[tokio::test]
+async fn tail_terminal_cut_matrix() {
+    for replica in 0..2 {
+        for cut in 0..=2 {
+            let mut harness = ChaosHarness::new("tail-boundaries").await.unwrap();
+            let old = harness.observations().last().unwrap().replicas[replica].clone();
+            let old_hash = harness.restored_state_hash(replica).await.unwrap();
+            harness.cut_after_frames(replica, cut).unwrap();
+            harness.append_chat("tail-boundary").await.unwrap();
+            assert_source(&harness, 1 - replica).await;
+            if cut < 2 {
+                let current = &harness.observations().last().unwrap().replicas[replica];
+                assert_eq!(current.committed_cursor, old.committed_cursor);
+                assert_eq!(current.committed_journal, old.committed_journal);
+                assert_eq!(
+                    harness.restored_state_hash(replica).await.unwrap(),
+                    old_hash
+                );
+            } else {
+                assert_source(&harness, replica).await;
+            }
+            harness.restart_receiver(replica).unwrap();
+            if cut < 2 {
+                assert_eq!(
+                    harness.restored_state_hash(replica).await.unwrap(),
+                    old_hash
+                );
+            } else {
+                assert_source(&harness, replica).await;
+            }
+            harness.unpartition(replica).unwrap();
+            harness.resync_snapshot(replica).await.unwrap();
+            assert_source(&harness, replica).await;
         }
     }
 }

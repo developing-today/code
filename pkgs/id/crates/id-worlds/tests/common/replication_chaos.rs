@@ -31,6 +31,7 @@ impl id_worlds::world::WorldProgram for CheckpointProgram {
 
 #[derive(Clone, Debug)]
 pub struct ReplicaObservation {
+    pub session_nonce: [u8; SESSION_NONCE_BYTES],
     pub committed_cursor: Option<ReplicationCursor>,
     pub committed_journal: Vec<u8>,
     pub session_active: bool,
@@ -107,6 +108,7 @@ impl ReplicaLink {
 
     fn observe(&self) -> Result<ReplicaObservation> {
         Ok(ReplicaObservation {
+            session_nonce: self.nonce,
             committed_cursor: self.receiver.committed_cursor(),
             committed_journal: self.receiver.read_journal()?,
             session_active: self.receiver.session_active(),
@@ -436,7 +438,8 @@ impl ChaosHarness {
             .replicas
             .get(index)
             .context("replica index is out of range")?;
-        self.hash_receiver(&link.receiver, link._dir.path()).await
+        self.hash_receiver(&link.receiver, link._dir.path(), false)
+            .await
     }
 
     /// Canonical oracle from the source's exact durable image, independently
@@ -447,13 +450,14 @@ impl ChaosHarness {
         let bytes = std::fs::read(self.writer_dir.path().join("journal.jsonl"))?;
         std::fs::write(receiver.journal_path(), bytes)?;
         let receiver = DurableReceiver::open(dir.path(), &self.world_id, self.source)?;
-        self.hash_receiver(&receiver, dir.path()).await
+        self.hash_receiver(&receiver, dir.path(), true).await
     }
 
     async fn hash_receiver(
         &self,
         receiver: &DurableReceiver,
         dir: &std::path::Path,
+        compare_live_source: bool,
     ) -> Result<[u8; 32]> {
         let bytes = receiver.read_journal()?;
         let (service, report, cursor) = open_replica(
@@ -467,6 +471,38 @@ impl ChaosHarness {
         .await?;
         let snapshot = service.world().snapshot(self.token.clone()).await?;
         let (sequence, records) = service.world().records();
+        if report.module_hash.as_deref() == Some("chaos-native-checkpoint") {
+            ensure!(
+                report.program_error.as_deref() == Some("invalid module hash"),
+                "native fixture must fail only at its explicitly unsupported loader boundary"
+            );
+        } else {
+            ensure!(
+                report.program_error.is_none(),
+                "chat-only fixture must restore without program errors"
+            );
+        }
+        if compare_live_source {
+            let live = self.writer.world().snapshot(self.token.clone()).await?;
+            let (_, live_records) = self.writer.world().records();
+            ensure!(
+                report.sequence == self.source_ack_sequence,
+                "restored source sequence differs from the Sync acknowledgement"
+            );
+            ensure!(
+                snapshot.current_sequence == live.current_sequence,
+                "restored source sequence differs from live writer"
+            );
+            ensure!(
+                records.as_ref() == live_records.as_ref(),
+                "restored records differ from live writer"
+            );
+            ensure!(
+                serde_json::to_value(&snapshot.participants)?
+                    == serde_json::to_value(&live.participants)?,
+                "restored participants differ from live writer"
+            );
+        }
         let restored = id_worlds::world::restore_replica_journal(
             &self.world_id,
             WorldLimits::default(),
