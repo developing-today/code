@@ -328,9 +328,9 @@ working set:
   `--since` / `--until` (session dates), `--mode hybrid|fts|vector`,
   `--group-by-session`, `--expand N` (neighboring chunks),
   `--hydrate N` (full content for the top N), `--with-message`.
-- Retrieval controls (#5774): `--shard-top-k N` and `--global-top-k N`
+- Retrieval controls (#5774): `--shard_top_k N` and `--global_top_k N`
   bound vector candidates per shard and globally (1–400, default 100);
-  `--rrf-k N` sets the reciprocal-rank fusion constant (1–10000, default 10).
+  `--rrf_k N` sets the reciprocal-rank fusion constant (1–10000, default 10).
   The CLI forwards the corresponding `shard_top_k`, `global_top_k`, and
   `rrf_k` JSON fields to the service; standalone/fallback passes the same
   flags through. Invalid values fail before a service attempt. These limits

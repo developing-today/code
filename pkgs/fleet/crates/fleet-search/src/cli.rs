@@ -84,9 +84,9 @@ Search options (the subset of `atlas-search search` that
 translates to the wire request or to routing):
   --k N                 final results (default 10)
   --pool N              per-branch candidates, 1..=400 (default 100)
-  --shard-top-k N       per-shard vector limit, 1..=400 (default 100)
-  --global-top-k N      global vector limit, 1..=400 (default 100)
-  --rrf-k N             reciprocal-rank fusion constant, 1..=10000 (default 10)
+  --shard_top_k N       per-shard vector limit, 1..=400 (default 100)
+  --global_top_k N      global vector limit, 1..=400 (default 100)
+  --rrf_k N             reciprocal-rank fusion constant, 1..=10000 (default 10)
   --mode MODE           hybrid | fts | vector (default hybrid)
   --kind CSV            classification kind filter
   --topic CSV           topic filter
@@ -392,12 +392,12 @@ fn parse_search_args(args: &[String]) -> Result<SearchArgs, CliError> {
                 let v = flag_value(args, &mut i, "--pool", inline)?;
                 out.pool = parse_i64("--pool", &v)?;
             }
-            "--shard-top-k" | "--global-top-k" | "--rrf-k" => {
+            "--shard_top_k" | "--global_top_k" | "--rrf_k" => {
                 let v = flag_value(args, &mut i, arg, inline)?;
                 let value = parse_i64(arg, &v)?;
                 match arg {
-                    "--shard-top-k" => out.shard_top_k = value,
-                    "--global-top-k" => out.global_top_k = value,
+                    "--shard_top_k" => out.shard_top_k = value,
+                    "--global_top_k" => out.global_top_k = value,
                     _ => out.rrf_k = value,
                 }
             }
@@ -531,9 +531,9 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
     let k = count("--k", parsed.k, 1, None)?;
     let pool = count("--pool", parsed.pool, 1, Some(400))?;
     // Mirror SearchParametersV1::validate; parity tests use that type as oracle.
-    let shard_top_k = count("--shard-top-k", parsed.shard_top_k, 1, Some(400))?;
-    let global_top_k = count("--global-top-k", parsed.global_top_k, 1, Some(400))?;
-    let rrf_k = count("--rrf-k", parsed.rrf_k, 1, Some(10_000))?;
+    let shard_top_k = count("--shard_top_k", parsed.shard_top_k, 1, Some(400))?;
+    let global_top_k = count("--global_top_k", parsed.global_top_k, 1, Some(400))?;
+    let rrf_k = count("--rrf_k", parsed.rrf_k, 1, Some(10_000))?;
     let expand = count("--expand", parsed.expand, 0, Some(100))?;
     let hydrate = count("--hydrate", parsed.hydrate, 0, Some(1000))?;
     let raw_mode = match parsed.raw_rows.as_deref() {
@@ -878,14 +878,14 @@ mod tests {
         for flags in [
             args(&[
                 "q",
-                "--shard-top-k",
+                "--shard_top_k",
                 "17",
-                "--global-top-k",
+                "--global_top_k",
                 "23",
-                "--rrf-k",
+                "--rrf_k",
                 "61",
             ]),
-            args(&["q", "--shard-top-k=17", "--global-top-k=23", "--rrf-k=61"]),
+            args(&["q", "--shard_top_k=17", "--global_top_k=23", "--rrf_k=61"]),
         ] {
             let parsed = parse_search_args(&flags).unwrap();
             let wire = serde_json::to_value(proto_request(&parsed).unwrap()).unwrap();
@@ -919,9 +919,9 @@ mod tests {
         // Oracle: the shared Atlas bounds; cmd_search must return usage before
         // touching even a deliberately invalid service URL or spawning fallback.
         for (flag, values) in [
-            ("--shard-top-k", vec!["0", "-1", "401", "abc"]),
-            ("--global-top-k", vec!["0", "-1", "401", "abc"]),
-            ("--rrf-k", vec!["0", "-1", "10001", "abc"]),
+            ("--shard_top_k", vec!["0", "-1", "401", "abc"]),
+            ("--global_top_k", vec!["0", "-1", "401", "abc"]),
+            ("--rrf_k", vec!["0", "-1", "10001", "abc"]),
         ] {
             for value in values {
                 let argv = args(&[
@@ -958,9 +958,9 @@ mod tests {
             };
             let parsed = parse_search_args(&args(&[
                 "q",
-                &format!("--shard-top-k={shard_top_k}"),
-                &format!("--global-top-k={global_top_k}"),
-                &format!("--rrf-k={rrf_k}"),
+                &format!("--shard_top_k={shard_top_k}"),
+                &format!("--global_top_k={global_top_k}"),
+                &format!("--rrf_k={rrf_k}"),
             ])).unwrap();
             let actual = proto_request(&parsed);
             proptest::prop_assert_eq!(actual.is_ok(), oracle.validate(0).is_ok());
