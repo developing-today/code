@@ -19,6 +19,7 @@ use std::collections::{BTreeSet, VecDeque};
 use tempfile::TempDir;
 
 const MAX_LINK_FRAMES: usize = 16;
+const LAG_FIXTURE_PARTICIPANTS: usize = 8;
 
 #[derive(Clone, Debug)]
 pub struct ReplicaObservation {
@@ -111,7 +112,7 @@ pub struct ChaosHarness {
     world_id: String,
     writer_dir: TempDir,
     writer: WorldService,
-    token: id_worlds::world::JoinCapability,
+    tokens: Vec<id_worlds::world::JoinCapability>,
     updates: tokio::sync::broadcast::Receiver<ReplicationUpdate>,
     source_key: SigningKey,
     source: [u8; 32],
@@ -140,6 +141,14 @@ impl ChaosHarness {
             .issue("chaos participant", WorldScopes::GUEST)
             .await?;
         let first_event = writer.world().chat(token.clone(), "baseline").await?;
+        let mut tokens = vec![token];
+        for index in 1..LAG_FIXTURE_PARTICIPANTS {
+            let (_, token) = writer
+                .world()
+                .issue(format!("chaos participant {index}"), WorldScopes::GUEST)
+                .await?;
+            tokens.push(token);
+        }
         let (feed_world_id, snapshot_source, updates) = writer.world().replication_feed().await?;
         ensure!(
             feed_world_id == world_id,
@@ -169,7 +178,7 @@ impl ChaosHarness {
             world_id: world_id.to_owned(),
             writer_dir,
             writer,
-            token,
+            tokens,
             updates,
             source_key,
             source,
@@ -249,7 +258,16 @@ impl ChaosHarness {
     /// Commit one writer-side chat; its return is the Sync-mode local ack.
     /// The resulting signed tail is sent through each link's current cut.
     pub async fn append_chat(&mut self, text: &str) -> Result<u64> {
-        let event = self.writer.world().chat(self.token.clone(), text).await?;
+        self.append_chat_as(0, text).await
+    }
+
+    async fn append_chat_as(&mut self, participant: usize, text: &str) -> Result<u64> {
+        let token = self
+            .tokens
+            .get(participant)
+            .context("participant index is out of range")?
+            .clone();
+        let event = self.writer.world().chat(token, text).await?;
         self.source_ack_sequence = event.sequence;
         let mut entry = Vec::new();
         let header_version = self.header_version;
@@ -322,7 +340,11 @@ impl ChaosHarness {
         let mut slow = self.updates.resubscribe();
         self.partition(index)?;
         for update in 0..count {
-            self.append_chat(&format!("unconsumed-{update}")).await?;
+            // Exercise channel capacity without tripping the independent
+            // per-participant abuse burst limit (50 chats per 10 seconds).
+            let participant = update % self.tokens.len();
+            self.append_chat_as(participant, &format!("unconsumed-{update}"))
+                .await?;
         }
         match slow.recv().await {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
