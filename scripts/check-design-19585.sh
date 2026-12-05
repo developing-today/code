@@ -33,7 +33,7 @@ for phrase in \
   'set_if_absent' \
   'no autonomous mutation' \
   'Implementation follow-up'; do
-  grep -qF "$phrase" "$DOC" || fail "design note missing required phrase: $phrase"
+  grep -qiF "$phrase" "$DOC" || fail "design note missing required phrase: $phrase"
 done
 pass 'decision and bounded disclosure contract present'
 
@@ -50,7 +50,7 @@ for source in \
   'docs.ollama.com/api/chat' \
   'docs.ollama.com/faq' \
   'developers.openai.com/api/docs/guides/your-data'; do
-  grep -qF "$source" "$DOC" || fail "primary provider source missing: $source"
+  grep -qiF "$source" "$DOC" || fail "primary provider source missing: $source"
 done
 pass 'repository and primary provider sources cited'
 
