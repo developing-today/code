@@ -48,6 +48,8 @@ export type RouteState = Record<string, SurfaceRoute>;
 
 /** M1 routes enabled only after the console edge's exact-SHA health gate. */
 export const M1_FRONT_DOOR_SURFACES = ["pages", "projects", "not-found"] as const;
+/** Health is served by the front door itself and cannot be flipped away. */
+export const FIXED_HOSTED_SURFACES = ["health"] as const;
 
 /** A surface name: a short identifier with no whitespace. Names are
  * the surface identifiers of the design's route table (for example
@@ -93,6 +95,8 @@ export function servingTier(entry: SurfaceRoute | undefined): RouteTier | null {
 export function flipRoute(state: RouteState, surface: string, tier: RouteTier): RouteState {
   if (typeof surface !== "string" || !SURFACE_NAME.test(surface))
     throw new Error(`route state: ${JSON.stringify(surface)} is not a surface name`);
+  if (FIXED_HOSTED_SURFACES.includes(surface as (typeof FIXED_HOSTED_SURFACES)[number]))
+    throw new Error(`route state: ${JSON.stringify(surface)} is fixed at the hosted front door`);
   if (!isTier(tier)) throw new Error(`route state: ${JSON.stringify(tier)} is not a tier`);
   return { ...state, [surface]: { tier, degraded: false, fellAt: null } };
 }
@@ -146,8 +150,12 @@ export function recordHostedSuccess(state: RouteState, surface: string): { state
  * state holds no secrets and no content. */
 export function healthRoutes(state: RouteState): Record<string, SurfaceRoute & { serving: RouteTier }> {
   const out: Record<string, SurfaceRoute & { serving: RouteTier }> = {};
-  for (const surface of Object.keys(state).sort()) {
-    const entry = state[surface];
+  const reported: RouteState = { ...state };
+  for (const surface of FIXED_HOSTED_SURFACES) {
+    reported[surface] = { tier: "hosted", degraded: false, fellAt: null };
+  }
+  for (const surface of Object.keys(reported).sort()) {
+    const entry = reported[surface];
     out[surface] = { ...entry, serving: servingTier(entry) as RouteTier };
   }
   return out;

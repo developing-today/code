@@ -73,11 +73,18 @@ test("only an exact-SHA OIDC release on workers.dev can invoke the route flip", 
     },
   };
   const request = (host: string, method = "POST", bodySha = sha) =>
-    new Request(`https://${host}/internal/deploy-route-flip`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: method === "POST" ? JSON.stringify({ sha: bodySha }) : undefined,
-    });
+    (() => {
+      const body = method === "POST" ? JSON.stringify({ sha: bodySha }) : undefined;
+      return new Request(`https://${host}/internal/deploy-route-flip`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...(body === undefined ? {} : { "content-length": String(body.length) }),
+        },
+        body,
+      });
+    })();
 
   expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev"), deps))?.status).toBe(200);
   expect(flips).toHaveLength(1);
@@ -86,4 +93,40 @@ test("only an exact-SHA OIDC release on workers.dev can invoke the route flip", 
   expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "POST", "b".repeat(40)), deps))?.status).toBe(409);
   expect((await handleDeployRouteFlip(request("pm-console-edge.account.workers.dev", "GET"), deps))?.status).toBe(404);
   expect(flips).toHaveLength(1);
+});
+
+test("the public callback bounds requests before parsing or fetching signing keys", async () => {
+  const { key, token } = await makeClaims();
+  let jwksReads = 0;
+  const deps = {
+    publicHost: "pm.security.cab",
+    version: sha,
+    jwksSource: async () => {
+      jwksReads++;
+      return { keys: [key.jwk] };
+    },
+    flip: async () => ({ ok: true }),
+  };
+  const largeBody = "x".repeat(1_025);
+  const oversized = await handleDeployRouteFlip(
+    new Request("https://pm-console-edge.account.workers.dev/internal/deploy-route-flip", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-length": String(largeBody.length) },
+      body: largeBody,
+    }),
+    deps,
+  );
+  expect(oversized?.status).toBe(413);
+  expect(jwksReads).toBe(0);
+
+  const unauthenticated = await handleDeployRouteFlip(
+    new Request("https://pm-console-edge.account.workers.dev/internal/deploy-route-flip", {
+      method: "POST",
+      headers: { "content-length": "10" },
+      body: "{not json}",
+    }),
+    deps,
+  );
+  expect(unauthenticated?.status).toBe(401);
+  expect(jwksReads).toBe(0);
 });

@@ -11,6 +11,8 @@ const REPOSITORY = "developing-today/code";
 const REF = "refs/heads/main";
 const WORKFLOW_REF = `${REPOSITORY}/.github/workflows/pm-console-edge-deploy.yml@${REF}`;
 const JWKS_URL = `${ISSUER}/.well-known/jwks`;
+const JWKS_TTL_MS = 5 * 60_000;
+let jwksCache: { at: number; jwks: RouteFlipJwks } | null = null;
 
 export interface RouteFlipClaims {
   repository: string;
@@ -54,6 +56,7 @@ function decodeSignature(part: string): Uint8Array | null {
 }
 
 async function fetchGithubJwks(): Promise<RouteFlipJwks> {
+  if (jwksCache && Date.now() - jwksCache.at < JWKS_TTL_MS) return jwksCache.jwks;
   const response = await fetch(JWKS_URL, { signal: AbortSignal.timeout(5_000) });
   if (!response.ok) throw new Error("GitHub OIDC signing keys are unavailable");
   const value: unknown = await response.json();
@@ -65,7 +68,9 @@ async function fetchGithubJwks(): Promise<RouteFlipJwks> {
   ) {
     throw new Error("GitHub OIDC signing keys are malformed");
   }
-  return value as RouteFlipJwks;
+  const jwks = value as RouteFlipJwks;
+  jwksCache = { at: Date.now(), jwks };
+  return jwks;
 }
 
 /** Verify GitHub's signature and bind every authority claim to this release. */
@@ -140,22 +145,30 @@ export async function handleDeployRouteFlip(request: Request, deps: RouteFlipHan
   if (request.method !== "POST" || url.hostname === deps.publicHost || !url.hostname.endsWith(".workers.dev")) {
     return new Response("not found", { status: 404, headers: SECURITY });
   }
+  const rawLength = request.headers.get("content-length");
+  if (rawLength === null || !/^\d+$/.test(rawLength)) {
+    return new Response("content length required", { status: 411, headers: SECURITY });
+  }
+  const contentLength = Number(rawLength);
+  if (contentLength < 1 || contentLength > 1_024) {
+    return new Response("request too large", { status: 413, headers: SECURITY });
+  }
   const bearer = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]?.trim();
   if (!bearer) return new Response("unauthorized", { status: 401, headers: SECURITY });
   try {
-    const body: unknown = await request.json();
-    if (
-      typeof body !== "object" ||
-      body === null ||
-      (body as { sha?: unknown }).sha !== deps.version
-    ) {
-      return new Response("release SHA mismatch", { status: 409, headers: SECURITY });
-    }
     const claims = await verifyRouteFlipToken(bearer, {
       version: deps.version,
       jwksSource: deps.jwksSource,
       now: deps.now,
     });
+    const body: unknown = await request.json();
+    if (
+      typeof body !== "object" ||
+      body === null ||
+      (body as { sha?: unknown }).sha !== claims.sha
+    ) {
+      return new Response("release SHA mismatch", { status: 409, headers: SECURITY });
+    }
     const routes = await deps.flip(M1_FRONT_DOOR_SURFACES, "hosted");
     return new Response(JSON.stringify({ ok: true, sha: claims.sha, routes }), {
       status: 200,
