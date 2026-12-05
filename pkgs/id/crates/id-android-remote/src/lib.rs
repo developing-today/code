@@ -169,6 +169,24 @@ pub enum RemoteSessionUpdate {
 ///
 /// Returns the same contract and session errors as [`parse_view_frame`].
 pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>> {
+    let contract = ShellContract::embedded().map_err(anyhow::Error::msg)?;
+    let kind = contract
+        .check_server_frame(frame)
+        .map_err(anyhow::Error::msg)?;
+    if kind == "input_refused" {
+        return Ok(Some(RemoteSessionUpdate::InputRefused(
+            RemoteInputRefusal {
+                event: frame["event"]
+                    .as_str()
+                    .context("host refusal has no event")?
+                    .to_owned(),
+                reason: frame["reason"]
+                    .as_str()
+                    .context("host refusal has no reason")?
+                    .to_owned(),
+            },
+        )));
+    }
     Ok(parse_view_frame(frame)?.map(RemoteSessionUpdate::View))
 }
 
@@ -328,17 +346,32 @@ impl RemoteWorldSession {
         Ok(refusals)
     }
 
-    /// Wait for the host's next view frame and decode it.
-    pub async fn next_view(&mut self) -> Result<RemoteView> {
+    /// Wait for the host's next view or explicit input refusal.
+    ///
+    /// Refusals are nonfatal and leave the session available for later
+    /// updates. Unknown and malformed frames retain contract validation.
+    pub async fn next_update(&mut self) -> Result<RemoteSessionUpdate> {
         loop {
             let frame = self
                 .client
                 .recv_json()
                 .await
                 .context("receive world-session frame")?
-                .context("world host closed before sending a view")?;
+                .context("world host closed before sending an update")?;
             self.record("server", &frame);
-            if let Some(view) = parse_view_frame(&frame)? {
+            if let Some(update) = parse_session_update(&frame)? {
+                return Ok(update);
+            }
+        }
+    }
+
+    /// Wait for the host's next view frame and decode it.
+    ///
+    /// Host input refusals are ignored for compatibility with existing
+    /// view-only callers; Android shells should use [`Self::next_update`].
+    pub async fn next_view(&mut self) -> Result<RemoteView> {
+        loop {
+            if let RemoteSessionUpdate::View(view) = self.next_update().await? {
                 return Ok(view);
             }
         }
@@ -518,19 +551,30 @@ mod tests {
             "type": "view", "sequence": 7, "view_revision": 1,
             "data": "still connected",
         });
-        let updates = [&refused, &view].map(|frame| {
-            super::parse_session_update(frame).expect("contract-valid update")
-        });
-        assert_eq!(updates[0], Some(super::RemoteSessionUpdate::InputRefused(
-            super::RemoteInputRefusal {
-                event: "secondary_press".to_owned(),
-                reason: "no_secondary_button".to_owned(),
-            }
-        )));
-        assert!(matches!(&updates[1], Some(super::RemoteSessionUpdate::View(view))
-            if view.data == "still connected"));
-        // View-only callers retain their old behavior.
+        let updates = [&refused, &view]
+            .map(|frame| super::parse_session_update(frame).expect("contract-valid update"));
+        assert_eq!(
+            updates[0],
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "secondary_press".to_owned(),
+                    reason: "no_secondary_button".to_owned(),
+                }
+            ))
+        );
+        assert!(
+            matches!(&updates[1], Some(super::RemoteSessionUpdate::View(view))
+            if view.data == "still connected")
+        );
+        // View-only callers retain their old behavior; malformed and
+        // unknown server frames remain contract errors.
         assert_eq!(parse_view_frame(&refused).unwrap(), None);
+        let malformed = json!({
+            "type": "input_refused", "event": "secondary_press",
+            "reason": "not_a_contract_reason",
+        });
+        assert!(super::parse_session_update(&malformed).is_err());
+        assert!(super::parse_session_update(&json!({"type": "future_frame"})).is_err());
     }
 
     #[test]

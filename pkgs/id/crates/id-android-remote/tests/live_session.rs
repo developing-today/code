@@ -142,6 +142,37 @@ async fn translated_drag_and_tap_reach_the_live_host() {
     .expect("Android bridge joins before the deadline")
     .expect("the capability-authorized Iroh session succeeds");
 
+    // Oracle: the host's documented Android secondary-button refusal
+    // (`no_secondary_button`) is a nonfatal update, and the joined stream
+    // still supplies its next view afterwards.
+    session
+        .send_pointer_frame(&serde_json::json!({
+            "type": "pointer", "event": "secondary_press",
+            "environment": "android", "pointer_id": 99, "x": 0, "y": 0,
+        }))
+        .await
+        .expect("the refusal-triggering pointer frame conforms");
+    let refusal = tokio::time::timeout(TIMEOUT, session.next_update())
+        .await
+        .expect("host refusal arrives before the deadline")
+        .expect("refusal does not disconnect the session");
+    assert_eq!(
+        refusal,
+        id_android_remote::RemoteSessionUpdate::InputRefused(
+            id_android_remote::RemoteInputRefusal {
+                event: "secondary_press".to_owned(),
+                reason: "no_secondary_button".to_owned(),
+            }
+        )
+    );
+    assert!(matches!(
+        tokio::time::timeout(TIMEOUT, session.next_update())
+            .await
+            .expect("view arrives after refusal")
+            .expect("session remains connected"),
+        id_android_remote::RemoteSessionUpdate::View(_)
+    ));
+
     let mut gestures = AndroidGestures::new();
     let mut outputs = Vec::new();
     // A drag from cell 0 to cell 1, then a quick tap on the centre cell.
