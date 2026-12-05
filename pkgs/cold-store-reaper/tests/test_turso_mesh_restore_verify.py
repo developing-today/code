@@ -141,6 +141,45 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             self.assertEqual(len(restore_commands), 3)
             self.assertTrue(all("--verify" in cmd for cmd in restore_commands))
 
+    def test_invalid_manifest_json_shapes_replace_prior_success_receipt(self):
+        # Oracle: an invalid export-manifest shape must fail closed and replace
+        # persisted success evidence. Cover every JSON kind, including both
+        # number representations; malformed objects exercise existing checks.
+        invalid_shapes = (
+            None,
+            False,
+            True,
+            0,
+            1.5,
+            "",
+            "manifest",
+            [],
+            ["tables"],
+            {},
+            {"exported_at": None, "tables": None},
+        )
+        for db, shape in itertools.product(VERIFY.CLASS_A_DATABASES, invalid_shapes):
+            with (
+                self.subTest(database=db, shape=shape),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                fake = FakeRestic(tmp)
+                code, successful = self.run_verify(tmp, fake)
+                self.assertEqual(code, 0)
+                self.assertEqual(successful["result"], "ok")
+                record = Path(tmp) / "records" / "class-a.r2.json"
+                self.assertEqual(json.loads(record.read_text()), successful)
+
+                fake.fixtures[db][1].write_text(json.dumps(shape))
+                code, failed = self.run_verify(tmp, fake)
+
+                self.assertEqual(code, 1)
+                self.assertEqual(failed["result"], "failed")
+                self.assertIn(db, failed["detail"])
+                self.assertIn("manifest is unreadable", failed["detail"])
+                self.assertNotIn(db, failed["snapshots"])
+                self.assertEqual(json.loads(record.read_text()), failed)
+
     def test_manifest_mismatch_writes_failed_receipt_naming_database(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = FakeRestic(tmp, corrupt_db="fleet-platform")
