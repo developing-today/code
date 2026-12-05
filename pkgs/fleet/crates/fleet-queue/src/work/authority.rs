@@ -124,12 +124,42 @@ pub struct FieldOwnershipRequest<'a> {
 /// Pure ownership preflight, deliberately stopping before AUTH-01 §5 step 5.
 /// Does not fetch policy, check grants, plan writes, or enforce adapters.
 pub fn check_field_ownership(
-    _policy: &FieldOwnershipPolicy<'_>,
-    _request: &FieldOwnershipRequest<'_>,
+    policy: &FieldOwnershipPolicy<'_>,
+    request: &FieldOwnershipRequest<'_>,
 ) -> OwnershipDecision {
+    use OwnershipDisposition::{Refused, RequiresAuthorization, Routed};
+    use OwnershipRefusal::*;
+    let disposition = match request.principal {
+        None => Refused(Unauthenticated),
+        Some(principal) if principal.principal_ref.trim().is_empty() => Refused(Unauthenticated),
+        Some(_)
+            if !request.dry_run && request.operation_id.is_none_or(|id| id.trim().is_empty()) =>
+        {
+            Refused(OperationIdRequired)
+        }
+        Some(principal) => match request.field_class {
+            None => Refused(FieldUnclassified),
+            Some(FieldClass::FleetLifecycle) => Routed(FieldOwner::Lifecycle),
+            Some(FieldClass::FleetPriority) => Routed(FieldOwner::Priority),
+            Some(FieldClass::FleetRelation) => Routed(FieldOwner::Relations),
+            Some(FieldClass::GitHubManagedSection) => Routed(FieldOwner::ManagedSection),
+            Some(FieldClass::GitHubManagedComment) => Routed(FieldOwner::ManagedComment),
+            Some(FieldClass::CreationProvenance) if !request.at_creation => {
+                Refused(ProvenanceWriteOnce)
+            }
+            Some(FieldClass::ProjectField)
+                if !policy.project_writer_principal_ref.is_some_and(|writer| {
+                    !writer.trim().is_empty() && writer == principal.principal_ref
+                }) =>
+            {
+                Refused(ProjectSoleWriter)
+            }
+            Some(_) => RequiresAuthorization,
+        },
+    };
     OwnershipDecision {
         matrix_version: FIELD_AUTHORITY_SCHEMA_VERSION,
-        disposition: OwnershipDisposition::RequiresAuthorization,
+        disposition,
     }
 }
 
