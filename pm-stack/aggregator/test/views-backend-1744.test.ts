@@ -7,12 +7,12 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ViewsStore, type SavedView } from "../src/views.ts";
+import { ViewsStore, type SavedView, type ViewsRuntimeRemote } from "../src/views.ts";
 import { createTursoViewsRemote } from "../src/remote-stores.ts";
 import type { SqlBatchCondition, SqlClient } from "../src/sql-client.ts";
 import { createTursoStoreClient, decodeStoreRow, storeStatement } from "../src/turso-stores.ts";
 
-class FakeViewsRemote {
+class FakeViewsRemote implements ViewsRuntimeRemote {
   rows: SavedView[];
   calls: string[] = [];
   failNext: string | null = null;
@@ -224,7 +224,7 @@ describe("saved views backend switch (#1744 slice 2)", () => {
     const initial = saved();
     const remote = new FakeViewsRemote([initial, saved({ id: "view-b", name: "Beta" })]);
     try {
-      const store = new ViewsStore(f.file, remote as never);
+      const store = new ViewsStore(f.file, remote);
       expect(await store.all()).toEqual(remote.rows);
       expect(await store.defaultFor(initial.owner)).toBeNull();
 
@@ -254,7 +254,7 @@ describe("saved views backend switch (#1744 slice 2)", () => {
     const existing = saved();
     const remote = new FakeViewsRemote([existing]);
     try {
-      const store = new ViewsStore(f.file, remote as never);
+      const store = new ViewsStore(f.file, remote);
       expect(await store.all()).toEqual([existing]);
 
       remote.failNext = "insertView";
