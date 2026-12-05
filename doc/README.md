@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-08-09Z_verification_sso-frontier-after-19956/` — #20013 slice of #9086: frontier re-verification after slice #19956 — H roster 8 subs unmoved (H1/H2/H5/H7 closed; H3 #14261 §5(a) live-OAuth stop live-verified standing, upd 2026-12-03T22:40:59Z; H4 #14262 / H6 #14264 downstream). Wake WAKE-2137I-9086. Author: Archer lane 2137-I.
+
 - `2026-12-05T04-04-59Z_verification_pool-routing-frontier-after-19953/` — #20010 slice of #8991: frontier re-verification after slice #19953 — native roster exactly 3 subs, sole open #9563 untouched since 2026-12-02T20:24:50Z, no new sub-issue; #1340 parked recheck state (blocked_by #16904, task 25456) stands. Wake WAKE-2137I-8991. Author: Archer lane 2137-I.
 
 - `2026-12-05T04-00-15Z_verification_seat-binary-convergence-frontier-after-19927/` — #19998 slice of #18344: frontier re-verification after slice (a) (PR #19927, merged 2026-12-04T23:48:50Z) — fleet-binary keeper landed (retain-prior, post-swap health, census state); remaining frontier is convergence for the other named pinned binaries (tailscale/tailscaled, bws, op, restic), incl. the secrets-broker refresh deferral. Wake WAKE-2107O-18344. Author: Archer lane 2107-O.
