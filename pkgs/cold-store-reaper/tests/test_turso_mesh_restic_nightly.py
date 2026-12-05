@@ -83,7 +83,10 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                         "#!/usr/bin/env bash\n"
                         "set -euo pipefail\n"
                         "printf '%s\\n' \"$*\" >> \"$TURSO_LOG\"\n"
-                        "printf '%s\\n' \"$TURSO_DB_NAMES\"\n",
+                        "printf 'NAME LOCATIONS URL\\n'\n"
+                        "while IFS= read -r db; do\n"
+                        "  printf '%s loc (primary) libsql://%s.turso.io\\n' \"$db\" \"$db\"\n"
+                        "done <<< \"$TURSO_DB_NAMES\"\n",
                     )
                 ),
                 "TURSO_LOG": str(self.turso_log),

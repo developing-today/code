@@ -98,8 +98,28 @@ if [[ -z ${inventory//[[:space:]]/} ]]; then
   exit 1
 fi
 
+# `turso db list` prints a human-readable table (NAME, LOCATIONS, URL),
+# not the planner's one-name-per-line format. Keep only the first column,
+# and require the expected header so an output-format change fails closed.
+if ! inventory_names=$(printf '%s\n' "$inventory" | "$python_bin" -c '
+import sys
+
+lines = [line.split() for line in sys.stdin if line.strip()]
+if not lines or lines[0][0] != "NAME":
+    raise SystemExit("unexpected turso db list output: missing NAME header")
+for fields in lines[1:]:
+    print(fields[0])
+'); then
+  printf 'turso-mesh-restic-class-b-daily: could not parse Turso database inventory\n' >&2
+  exit 1
+fi
+if [[ -z ${inventory_names//[[:space:]]/} ]]; then
+  printf 'turso-mesh-restic-class-b-daily: Turso database inventory contains no databases\n' >&2
+  exit 1
+fi
+
 export_cmd="\"${export_one}\" --class b --db \"{db}\" --dump \"{dump}\" --sqlite \"{sqlite}\""
-if printf '%s\n' "$inventory" | "$python_bin" "$runner" run \
+if printf '%s\n' "$inventory_names" | "$python_bin" "$runner" run \
   --inventory - \
   --date "$date_value" \
   --repo "$repository" \
