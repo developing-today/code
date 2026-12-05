@@ -15,8 +15,9 @@
 # No GitHub or Project is touched: `fleet`, `gh`, and `node` are
 # replaced by PATH stubs. Project reads use canned fixtures, hosted
 # sync requests are recorded, and raw Project item-edit/item-add calls
-# are treated as failures. The two sourced sibling files
-# (project4-*.sh, not yet imported to this repo) are no-op stubs.
+# are treated as failures. The real checked-in project4-*.sh helpers
+# run in the fixture bundle; calendar, date protection, and parent Area
+# mapping are checked against the documented #1219/#3860 contracts.
 #
 # Run from anywhere: bash pm-stack/pm-service/tools/project-reconcile.test.sh
 set -uo pipefail
@@ -156,6 +157,37 @@ for helper in project4-date-proposals.sh project4-area-proposals.sh; do
     exit 1
   fi
 done
+source "$APP/project4-date-proposals.sh"
+source "$APP/project4-area-proposals.sh"
+# Oracle: #1219 calendar offsets and pair protection, not a second mapper.
+for spec in 'Today 2026-12-03' 'Week 2026-12-10' 'Month 2027-01-02' 'Quarter 2027-03-03'; do
+  read -r horizon target <<<"$spec"
+  actual="$(project4_date_proposal Todo "$horizon" '' '' 2026-12-03)"
+  if [[ $actual == $'PROPOSE\t'"$horizon"$'\t2026-12-03\t'"$target" ]]; then
+    pass "real helper: $horizon calendar mapping"
+  else
+    fail "real helper: $horizon calendar mapping ($actual)"
+  fi
+done
+if [[ $(project4_date_proposal Todo Today 2026-12-01 '' 2026-12-03) == $'SKIP\tprotected_dates' &&
+      $(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
+      $(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
+  pass 'real helper: either explicit date protects the pair; Done is skipped'
+else
+  fail 'real helper: date protection'
+fi
+# Oracle: only unset child Areas inherit from an explicit native parent.
+area_result="$(project4_area_proposals_json '{"items":[
+  {"id":"parent","area":"fleet-ops","content":{"repository":"o/r","number":1}},
+  {"id":"child","content":{"repository":"o/r","number":2,"parent":{"repository":"o/r","number":1}}},
+  {"id":"explicit","area":"lab-cluster","content":{"repository":"o/r","number":3,"parent":{"repository":"o/r","number":1}}},
+  {"id":"orphan","content":{"repository":"o/r","number":4,"parent":{"repository":"o/r","number":99}}}
+]}')"
+if jq -e '.proposals == [{id:"child",child:"o/r#2",parent:"o/r#1",area:"fleet-ops"}]' <<<"$area_result" >/dev/null; then
+  pass 'real helper: parent Area mapping preserves explicit children and ignores missing parents'
+else
+  fail "real helper: parent Area mapping ($area_result)"
+fi
 : >"$TMP/invalid-date.calls"
 FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/invalid-date.calls" \
   PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-02-30" \
