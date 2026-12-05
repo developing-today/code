@@ -203,6 +203,8 @@ proptest! {
 /// Oracle: actual actor compaction emits Reset and rebases the source chain.
 /// A healthy same-session receiver replaces (never merges) its old image;
 /// the disconnected peer converges by snapshot, then both accept further tails.
+/// A retained empty fetch declaration keeps the header stable: header downgrade
+/// rejection is tested separately, not relaxed to accommodate compaction.
 /// The native stateless fixture has no Wasm module artifact: the canonical hash
 /// includes the same explicit loader result/error on source and replicas; this
 /// test does not claim successful Wasm execution or module-sidecar coverage.
@@ -211,6 +213,16 @@ async fn partition_heal_then_live_compaction_reset() {
     let mut harness = ChaosHarness::with_checkpoint_every("compaction-heal", 4)
         .await
         .unwrap();
+    let header_version = harness
+        .observations()
+        .last()
+        .unwrap()
+        .source_cursor
+        .header_version;
+    assert_eq!(
+        header_version, 21,
+        "retained fetch declaration sets the header"
+    );
     harness.partition(1).unwrap();
     let old = harness.observations().last().unwrap().replicas[1].clone();
     for step in 0..12 {
@@ -256,6 +268,13 @@ async fn partition_heal_then_live_compaction_reset() {
     harness.restart_receiver(1).unwrap();
     assert_source(&harness, 0).await;
     assert_source(&harness, 1).await;
+    assert!(
+        harness
+            .observations()
+            .iter()
+            .all(|observation| { observation.source_cursor.header_version == header_version }),
+        "compaction must retain the fixture's header requirement"
+    );
 }
 
 /// Oracle: a supported header bump is a same-session signed snapshot reset,
