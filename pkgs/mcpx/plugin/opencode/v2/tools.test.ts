@@ -233,6 +233,33 @@ describe("discovery ladder wiring", () => {
     await select.execute({ candidate: idx } as never, { sessionID: "s1" });
     expect(targets).toEqual([socketTarget, other]);
   });
+
+  test("a pinned session cannot select a different daemon endpoint", async () => {
+    const other: Target = { kind: "url", base: "http://127.0.0.1:9" };
+    let permissionChecks = 0;
+    const rt = runtime({
+      options: {
+        backend: "auto",
+        remember: "session",
+        annotate: true,
+        endpoint: targetKey(socketTarget),
+        pinnedEndpoint: true,
+      },
+      discoverFn: async () => discoveryWith([candidate(socketTarget), candidate(other)]),
+      assertPermission: async () => {
+        permissionChecks += 1;
+      },
+    });
+    const select = rt.daemonTools().find((t) => t.name === "daemon_select")!;
+    const idx = rank([candidate(socketTarget), candidate(other)], "/work").findIndex(
+      (c) => targetKey(c.target) === targetKey(other),
+    );
+
+    const out = await select.execute({ candidate: idx } as never, { sessionID: "s1" });
+
+    expect(out.content).toContain("pinned to its configured endpoint");
+    expect(permissionChecks).toBe(0);
+  });
 });
 
 describe("rediscovery precedence", () => {
