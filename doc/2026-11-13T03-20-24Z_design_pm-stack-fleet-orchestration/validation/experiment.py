@@ -797,6 +797,29 @@ def run(args: argparse.Namespace) -> dict:
         "completion_hold_release_allows_verified_finalize",
         held.finalize("held-op") and held.state == "completed",
     )
+    # Independently isolate newer-work veto; hold and missing receipts
+    # must not hide its removal. Restart must retain the veto unchanged.
+    newer = CompletionModel()
+    newer.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="newer-op")
+    newer.send("worker-A", 1)
+    newer.apply_remote("newer-op")
+    newer.readback("newer-op")
+    newer.newer_work = True
+    for restart in (False, True):
+        if restart:
+            newer = CompletionModel.reload(newer.serialize())
+        before_newer_finalize = newer.serialize()
+        checks.ok(
+            "completion_newer_work_prevents_finalize",
+            newer.newer_work
+            and not newer.finalize("newer-op")
+            and newer.serialize() == before_newer_finalize,
+        )
+    newer.newer_work = False
+    checks.ok(
+        "completion_newer_work_cleared_allows_verified_finalize",
+        newer.finalize("newer-op") and newer.state == "completed",
+    )
     wrong = CompletionModel()
     wrong.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="op-A")
     wrong.send("worker-A", 1)
