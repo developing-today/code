@@ -1014,10 +1014,12 @@ fn test_cli_peers_depth_rejects_negative_separate_value() {
 
 #[test]
 fn test_cli_peers_depth_repeated_parse_sequence() {
+    eprintln!("depth diagnostic: before inline negative");
     for argv in [
         vec!["id", "peers", "--depth=-1"],
         vec!["id", "peers", "--depth", "-1"],
     ] {
+        eprintln!("depth diagnostic: parsing {argv:?}");
         let err = Cli::try_parse_from(argv).unwrap_err();
         assert!(
             err.to_string().contains("depth"),
@@ -1025,8 +1027,11 @@ fn test_cli_peers_depth_repeated_parse_sequence() {
         );
     }
 
+    eprintln!("depth diagnostic: before zero");
     assert_peers_depth("0", 0);
+    eprintln!("depth diagnostic: before one");
     assert_peers_depth("1", 1);
+    eprintln!("depth diagnostic: before two");
     assert_peers_depth("2", 2);
 }
 
