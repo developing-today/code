@@ -189,8 +189,13 @@
     },
     {
       "id": "id.roc.library",
-      "paths": ["pkgs/id/examples/roc-world/**", "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh"],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check)",
+      "paths": [
+        "pkgs/id/examples/roc-world/**",
+        "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh",
+        "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
+        "pkgs/id/packages/id-currency-quote/tests/package.roc"
+      ],
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/Consumer.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "check_each / roc-test",
@@ -198,8 +203,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957],
-      "notes": "Includes roc-cap-demo-test.sh through scripts/roc-test.sh; fails closed if the pinned Roc compiler is missing (#813)."
+      "related_issues": [5957, 19948],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate importing fixture through scripts/roc-test.sh; fails closed if the pinned Roc compiler is missing (#813). The Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
     },
     {
       "id": "id.roc.examples",
