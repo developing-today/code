@@ -899,7 +899,7 @@ for repo in "${DISCOVERY_REPOS[@]}"; do
       echo "$repo#$n labeled, not a project item yet"
       if [[ $MODE == "apply" ]]; then
         kind="Task"
-        grep -Fxq "$n" <<<"$epic_set" && kind="Epic"
+        grep -Fxq "$n" "$epic_set" && kind="Epic"
         add_and_set "$repo" "$n" "$kind"
       fi
     fi
