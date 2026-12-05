@@ -213,16 +213,6 @@ async fn partition_heal_then_live_compaction_reset() {
     let mut harness = ChaosHarness::with_checkpoint_every("compaction-heal", 4)
         .await
         .unwrap();
-    let header_version = harness
-        .observations()
-        .last()
-        .unwrap()
-        .source_cursor
-        .header_version;
-    assert_eq!(
-        header_version, 21,
-        "retained fetch declaration sets the header"
-    );
     harness.partition(1).unwrap();
     let old = harness.observations().last().unwrap().replicas[1].clone();
     for step in 0..12 {
@@ -268,13 +258,20 @@ async fn partition_heal_then_live_compaction_reset() {
     harness.restart_receiver(1).unwrap();
     assert_source(&harness, 0).await;
     assert_source(&harness, 1).await;
-    assert!(
-        harness
-            .observations()
-            .iter()
-            .all(|observation| { observation.source_cursor.header_version == header_version }),
-        "compaction must retain the fixture's header requirement"
-    );
+    for observation in harness.observations() {
+        let header = observation
+            .source_journal
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap();
+        let created: serde_json::Value = serde_json::from_slice(header).unwrap();
+        assert_eq!(created["entry"], "created");
+        assert_eq!(
+            created["version"],
+            id_worlds::world::JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+            "compaction must retain the fixture's header requirement"
+        );
+    }
 }
 
 /// Oracle: a supported header bump is a same-session signed snapshot reset,
