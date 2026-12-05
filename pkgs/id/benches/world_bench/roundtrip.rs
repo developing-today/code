@@ -274,9 +274,14 @@ pub(super) async fn bench_capacity_transport_iroh(root: &Path) -> Result<()> {
                 TransportAddr::Ip(std::net::SocketAddr::new(ip, socket.port()))
             }),
         );
-        let client_endpoint = loopback_endpoint().await?;
+        // Give every simulated recipient its own endpoint identity. Reusing
+        // one endpoint for hundreds of connections to the same peer hits
+        // Iroh's per-peer transport cap and does not model independent
+        // participants.
+        let mut client_endpoints = Vec::with_capacity(recipients);
         let mut clients = Vec::with_capacity(recipients);
         for index in 0..recipients {
+            let client_endpoint = loopback_endpoint().await?;
             let mut client = WorldClient::connect(&client_endpoint, addr.clone()).await?;
             let (_, capability) = lobby
                 .world()
@@ -293,6 +298,7 @@ pub(super) async fn bench_capacity_transport_iroh(root: &Path) -> Result<()> {
                 }))
                 .await?;
             await_capacity_frame(&mut client, "snapshot", "", Instant::now()).await?;
+            client_endpoints.push(client_endpoint);
             clients.push(client);
         }
 
@@ -352,7 +358,9 @@ pub(super) async fn bench_capacity_transport_iroh(root: &Path) -> Result<()> {
         );
         drop(clients);
         drop(lobby);
-        client_endpoint.close().await;
+        for endpoint in client_endpoints {
+            endpoint.close().await;
+        }
         router.shutdown().await?;
         host_endpoint.close().await;
         drop(hub);
