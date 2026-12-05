@@ -1643,6 +1643,7 @@
       "paths": [
         "pm-stack/aggregator/test/*.test.ts",
         "pm-stack/aggregator/src/*.test.ts",
+        "pm-stack/aggregator/tests/*.test.ts",
         "pm-stack/aggregator/src/sources/repo-roadmap.test.ts"
       ],
       "invocation": "cd pm-stack/aggregator && bun test",

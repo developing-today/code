@@ -150,6 +150,7 @@ pub fn render_file_list(page: &FileListPage) -> String {
     );
     html.push_str("</form>");
     html.push_str("</div>");
+    html.push_str("<p id=\"new-file-status\" role=\"status\" class=\"px-3 text-xs text-error\"></p>");
     html.push_str("</div>");
 
     // File list card
