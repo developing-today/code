@@ -67,6 +67,10 @@
 //!   `ID_BENCH_MACHINE_CLASS` to name the runner class; each line explicitly
 //!   labels the measurement as `in_process_broadcast` and the backlog model
 //!   as encoded event bytes multiplied by recipient count.
+//! - `capacity_transport_iroh` — repeats the same 32/256/320 fan-out sizes
+//!   over real loopback Iroh client sessions, not the in-process broadcast
+//!   adapter. It reports client-observed and server-send latency, backlog,
+//!   refusals, thread count and host class separately from `capacity_profile`.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -1974,7 +1978,7 @@ mod roundtrip;
 use roundtrip::bench_session_roundtrip_ssh;
 #[cfg(feature = "web")]
 use roundtrip::bench_session_roundtrip_ws;
-use roundtrip::{bench_session_roundtrip_iroh, wan};
+use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan};
 
 /// Loadgen-core workloads (split from this file, #19013 S5).
 #[path = "world_bench/load_workloads.rs"]
@@ -2003,7 +2007,7 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 18] = [
+    const BENCHMARKS: [&str; 19] = [
         "journal_append_fsync",
         "checkpoint_compaction",
         "guest_replay",
@@ -2011,6 +2015,7 @@ fn main() -> Result<()> {
         "session_fanout",
         "hot_world_sustained",
         "capacity_profile",
+        "capacity_transport_iroh",
         "session_roundtrip",
         "session_roundtrip_wan_host",
         "session_roundtrip_wan_client",
@@ -2077,6 +2082,14 @@ fn main() -> Result<()> {
     }
     if run("capacity_profile") {
         bench_capacity_profile(&dir, quick)?;
+    }
+    if run("capacity_transport_iroh") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(bench_capacity_transport_iroh(
+            &dir.join("capacity-transport-iroh"),
+        ))?;
     }
     if run("session_roundtrip") {
         let runtime = tokio::runtime::Builder::new_multi_thread()
