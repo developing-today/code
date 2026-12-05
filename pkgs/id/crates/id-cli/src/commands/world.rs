@@ -2813,6 +2813,20 @@ mod tests {
             "unrecorded"
         );
         assert!(incomplete["checks"][0]["evidence"].is_null());
+
+        let malformed_session = "{\"from\":\"server\",\"frame\":{\"type\":\"teleport\"}}\n";
+        std::fs::write(dir.path().join("session.jsonl"), malformed_session).unwrap();
+        std::fs::write(&manifest, manifest_text).unwrap();
+        let rejected: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(rejected["passed"], false);
+        assert_eq!(rejected["checks"][0]["checks"][0]["outcome"], "fail");
+        assert!(
+            !rejected["checks"][0]["checks"][0]["failures"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
