@@ -82,6 +82,14 @@ python3 pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run \
 ```
 
 The command reads the selected repository and writes only temporary
-restore data plus the receipt. This first slice covers class-A/R2
-verification; it does not schedule the remaining leg/store rotation or
-enable the mesh watchdog.
+restore data plus the receipt.
+
+The repo-shipped `systemd/turso-mesh-restore-verify-class-a-r2.service`
+and `.timer` schedule this class-A/R2 verification for Tuesday at 08:10
+with a 30-minute randomized delay, after the class-A snapshot stagger and
+the daily class-B job. The service reads the R2 repository URL and the
+Restic password-variable name from the local-only environment file. It
+writes `class-a.r2.json` under `~/backups/mesh/restore-verification` and
+uses the user's runtime directory for temporary restore data. The timer
+is not installed or enabled by this slice; the remaining leg/store pairs
+are unscheduled, and the mesh watchdog stays disabled.

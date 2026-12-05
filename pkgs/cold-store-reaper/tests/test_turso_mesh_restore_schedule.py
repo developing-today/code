@@ -42,7 +42,7 @@ class ClassAR2RestoreScheduleTests(unittest.TestCase):
         self.assertIn(f"`{SERVICE_NAME}.timer` (repo-shipped, not yet installed)", registry)
         self.assertIn("OnCalendar=Tue *-*-* 08:10:00", registry)
         self.assertIn(f"{SERVICE_NAME}.service", registry)
-        self.assertIn("class-A — R2", registry)
+        self.assertIn("mesh class A — R2", registry)
 
 
 if __name__ == "__main__":
