@@ -972,12 +972,12 @@ impl ModuleDir {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 const FUNCTION_TICK_RUNTIME_FILE: &str = "function-tick-runtime.json";
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 const FUNCTION_TICK_MODULE_DIR: &str = "function-tick-modules";
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FunctionTickRuntimeSidecar {
@@ -990,7 +990,7 @@ struct FunctionTickRuntimeSidecar {
 /// participant-visible world journal. Module artifacts are stored separately
 /// under their BLAKE3 content hashes before the checkpoint is atomically
 /// installed.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub(crate) fn save_function_tick_runtime(
     world_dir: &Path,
     driver: &crate::world_function_tick::FunctionTickDriver,
@@ -1014,7 +1014,7 @@ pub(crate) fn save_function_tick_runtime(
 /// startup. Missing artifacts, malformed state and content-hash mismatches
 /// are errors, so the actor cannot silently invoke a different or absent
 /// function version after restart.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub(crate) fn load_function_tick_runtime(
     world_dir: &Path,
     limits: crate::sandbox::SandboxLimits,
@@ -1053,7 +1053,7 @@ pub(crate) fn load_function_tick_runtime(
     Ok(Some((driver, resolver)))
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn function_tick_module_path(dir: &Path, hash: &str) -> Result<PathBuf> {
     ensure!(
         hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
@@ -1062,7 +1062,7 @@ fn function_tick_module_path(dir: &Path, hash: &str) -> Result<PathBuf> {
     Ok(dir.join(format!("{hash}.wasm")))
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn store_function_tick_module(world_dir: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
     ensure!(
         crate::world_cache::artifact_hash(bytes) == hash,
@@ -1098,7 +1098,7 @@ fn store_function_tick_module(world_dir: &Path, hash: &str, bytes: &[u8]) -> Res
         .with_context(|| format!("sync function module directory {}", dir.display()))
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn write_function_tick_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path
         .parent()
@@ -1295,9 +1295,9 @@ async fn open_world_inner(
         },
     };
     report.sequence = restored.core.current_sequence();
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     let function_tick_runtime = load_function_tick_runtime(dir, runtime.sandbox)?;
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     let handle = WorldHandle::spawn_restored_with_function_tick_runtime(
         restored.core,
         program,
@@ -1305,7 +1305,7 @@ async fn open_world_inner(
         Some(WorldHandle::host_device_manifest()),
         function_tick_runtime,
     );
-    #[cfg(not(feature = "sandbox"))]
+    #[cfg(not(feature = "sandbox-exec"))]
     let handle = WorldHandle::spawn_restored(
         restored.core,
         program,
@@ -5071,7 +5071,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn world_actor_function_runtime_survives_restart() {
         // Oracle: the function tick state machine's contract from #5964
