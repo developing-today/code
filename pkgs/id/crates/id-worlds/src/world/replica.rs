@@ -1198,8 +1198,9 @@ mod tests {
         // Oracle: replica scopes project to JOIN, so the session's CHAT
         // preflight refuses before dispatch. The actor remains read-only too.
         assert!(
-            frames.iter().any(|frame| frame["type"] == "error"
-                && frame["message"] == "join denied"),
+            frames
+                .iter()
+                .any(|frame| frame["type"] == "error" && frame["message"] == "join denied"),
             "spectator chat refuses: {frames:?}"
         );
         assert!(!frames.iter().any(|frame| frame["type"] == "event"));
@@ -1209,7 +1210,11 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("read-only"), "{error:#}");
         assert_eq!(
-            replica.snapshot(token.clone()).await.unwrap().current_sequence,
+            replica
+                .snapshot(token.clone())
+                .await
+                .unwrap()
+                .current_sequence,
             initial_sequence
         );
 
