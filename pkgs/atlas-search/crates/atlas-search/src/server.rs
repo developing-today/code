@@ -2878,6 +2878,19 @@ mod tests {
         );
         assert_eq!(other_tenant.status, 403);
 
+        // Oracle: a caller cannot disable the hosted tenant boundary by
+        // naming a broader destination context. The personal grant limits
+        // sensitivity, but ownership remains tied to the authenticated
+        // principal for non-public rows.
+        let context_bypass = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=fleet-internal",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(context_bypass.status, 403);
+
         let unauthenticated = http(
             addr,
             "GET",
