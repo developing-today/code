@@ -11,8 +11,9 @@ test("the laptop conductor holds the hosted lease around its session cycle", () 
   const lease = prompt.indexOf("HOSTED CONTROL-PLANE LEASE");
   const sweep = prompt.indexOf("PHASE 1 — SWEEP");
   const dispatch = prompt.indexOf("PHASE 2 — DISPATCH");
-  const record = prompt.indexOf("record-cycle");
-  const release = prompt.indexOf("release laptop");
+  const finalize = prompt.indexOf("FINALIZE LAPTOP CYCLE");
+  const record = prompt.indexOf("conductor.ts record-cycle", finalize);
+  const release = prompt.indexOf("conductor.ts release laptop", finalize);
 
   expect(lease).toBeGreaterThanOrEqual(0);
   expect(lease).toBeLessThan(sweep);
@@ -22,6 +23,7 @@ test("the laptop conductor holds the hosted lease around its session cycle", () 
   expect(prompt).toContain("renew the lease immediately before every action");
   expect(prompt).toContain("driver: \"laptop\"");
   expect(prompt).toContain("finished_at");
-  expect(record).toBeGreaterThan(lease);
+  expect(finalize).toBeGreaterThan(lease);
+  expect(record).toBeGreaterThan(finalize);
   expect(release).toBeGreaterThan(record);
 });

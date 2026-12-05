@@ -430,28 +430,53 @@ above).
 
 ## Surface 2 — OpenCode schedules
 
-### 2a. OpenChamber scheduledTasks (16 tasks, laptop stores)
+### 2a. OpenChamber scheduledTasks (33 tasks, 27 enabled; laptop stores)
 
-Execution route/pool is recorded separately from work scope: the repo-health queue named in a queue-lane task's name is its work queue (scope), not its execution route/pool. Where a task's actual execution route/pool is known it is listed in the table's execution route / pool column; where it is not known, that column says `not recorded` instead of substituting a queue name. The claimant/executor task drives the #3026 execution-lane system and runs on `opencode-route` / `workhorse` (per `pm-stack/opencode-claimant/install.mjs`). Prompt/brief pointers are the task records in the named project store.
+Execution route/pool is recorded separately from work scope: the repo-health queue named in a queue-lane task's name is its work queue (scope), not its execution route/pool. Where a task's actual execution route/pool is known it is listed in the table; where it is not known, that column says `not recorded`. Prompt/brief pointers are the task records in the named project store.
 
-| id                                     | name                                    | cadence (cron, America/Chicago) | enabled | project store                                                         | execution route / pool     | budget       | kill criteria | created      | last review |
-| -------------------------------------- | --------------------------------------- | ------------------------------- | ------- | --------------------------------------------------------------------- | -------------------------- | ------------ | ------------- | ------------ | ----------- |
-| `3fe37e8a-c61b-419c-9e97-769ecd264d5d` | Queue lane (scheduled) - opencode       | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlcg.json`             | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `46984602-51a3-438c-b3a5-f2857811adb1` | Queue lane (scheduled) - openchamber    | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlcg.json`             | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `8d133595-c60c-4dcb-8e82-59b7d0ac9b5a` | Queue lane (scheduled) - nix            | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlcg.json`             | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `8ac61616-3815-4e7b-b33d-840a3829154a` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `9aca43b4-5439-4939-9f71-323f5d32521b` | Queue lane (scheduled) - code           | `20,40 * * * *`                 | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `c29174f1-48e0-4b13-b4ff-9b73ab67e9ab` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `262eb403-3347-4a7c-ba6b-e7bc263ca853` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `335a5d1f-bfc1-4831-99ea-850c8939a727` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `7b47536b-c162-444c-be8a-3a9538cc4cb5` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `1a180ae5-384f-4e71-8d77-08f7b1652c75` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `02cafe76-eafd-4d0b-aaa6-2b7a737d68dc` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `bf419306-c4ef-470f-a553-beabf93239de` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `ec118cad-0fd3-4652-91c4-27432f2f2efd` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `c8b9355e-319a-4640-8096-7ad19480d151` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `aea12c82-c5af-4e5a-9b66-f8e360f87177` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `f1b4a33b-14d5-4a69-9ad6-d221e42e3ac9` | Opencode lane claimant/executor - #3026 | `*/5 * * * *`                   | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded  | not recorded | 2026-12-05  |
+| id | name | cadence (cron, America/Chicago) | enabled | project store | execution route / pool | budget | kill criteria | created | last review |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `not-code-f` | Queue lane (scheduled) - not-code-f | `*/40 * * * *` | False | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-10-29 | 2026-12-05 |
+| `any-n` | Queue lane (scheduled) - any-n | `20,40 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-10-29 | 2026-12-05 |
+| `any-q` | Queue lane (scheduled) - any-q | `*/40 * * * *` | False | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-10-31 | 2026-12-05 |
+| `code-h` | Queue lane (scheduled) - code-h | `*/40 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-10-31 | 2026-12-05 |
+| `code-i` | Queue lane (scheduled) - code-i | `*/40 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-10-31 | 2026-12-05 |
+| `code-j` | Queue lane (scheduled) - code-j | `*/40 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-10-31 | 2026-12-05 |
+| `code-g` | Queue lane (scheduled) - code-g | `*/40 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-01 | 2026-12-05 |
+| `code-f` | Queue lane (scheduled) - code-f | `*/40 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-01 | 2026-12-05 |
+| `any-p` | Queue lane (scheduled) - any-p | `*/40 * * * *` | False | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-01 | 2026-12-05 |
+| `any-s` | Queue lane (scheduled) - any-s | `*/40 * * * *` | False | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-01 | 2026-12-05 |
+| `any-r` | Queue lane (scheduled) - any-r | `*/40 * * * *` | False | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-01 | 2026-12-05 |
+| `any-o` | Queue lane (scheduled) - any-o | `*/40 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-01 | 2026-12-05 |
+| `9b450f41-69ec-4dfd-9717-c48f2d89d446` | Fleet conductor — session sweep + dispatch | `*/20 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `8314fa09-2091-4f86-a449-fe857e0807c8` | Improvement issue creator | `15,45 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `8560b7ff-bcbc-4e6a-9247-2858aa0442c3` | Improvement issue creator — lane B | `*/30 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `6cda82a6-74fa-480a-9c4b-83cd75883f2e` | Issue sweep — developing-today/code | `7 */2 * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `54560cc4-bf31-4b60-a683-385578e6f0a2` | Daily top issue — session launch | `daily@07:12:00` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `fc933664-7985-4521-8562-8004725ce491` | Bolt + Palette improvement sessions | `daily@08:12:00` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `af87eec9-97ea-4392-ac44-f187be3d6e02` | Main CI failure — fix trigger | `*/10 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `53a85e72-e076-4fe6-98db-5a9b588ba4ca` | Session-set monitor — mind long-running session sets to completion | `*/20 * * * *` | False | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `4d98d7a0-4e74-4058-895d-3b284199cc7e` | Builder's advocate — inside the fleet | `0 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `7142d25c-0eba-4670-8ce9-4043f02dacb9` | Quota gatherer guardian — keep the quota record fresh | `*/20 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `2778b851-63d3-46b8-9ee8-81c41d1f63b0` | Plans Space freshness keeper — complete + fresh quota picture | `23 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-08 | 2026-12-05 |
+| `oc-code-01` | Queue lane (scheduled) - oc-code-01 | `2,32 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `oc-code-02` | Queue lane (scheduled) - oc-code-02 | `6,36 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `oc-code-03` | Queue lane (scheduled) - oc-code-03 | `10,42 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `oc-code-04` | Queue lane (scheduled) - oc-code-04 | `14,46 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `oc-code-05` | Queue lane (scheduled) - oc-code-05 | `18,50 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `oc-code-06` | Queue lane (scheduled) - oc-code-06 | `22,54 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `oc-code-07` | Queue lane (scheduled) - oc-code-07 | `26,58 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `oc-code-08` | Queue lane (scheduled) - oc-code-08 | `28,38 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-18 | 2026-12-05 |
+| `36b3df2f-f78f-4645-bd57-cfdf8536733c` | Orchestration pass — queue triage, tiers, Turso publish | `12 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-20 | 2026-12-05 |
+| `f1b4a33b-14d5-4a69-9ad6-d221e42e3ac9` | Opencode lane claimant/executor - #3026 | `*/5 * * * *` | True | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded | 2026-11-09 | 2026-12-05 |
+
+Surface 2a reconciled 2026-12-05 by task 26871 for issue #16851 from
+the live code-project schedule list: 33 tasks were present (27 enabled,
+6 disabled). The earlier table IDs were stale and have been replaced by
+the live set. The active conductor task
+`9b450f41-69ec-4dfd-9717-c48f2d89d446` uses the hosted lease and cycle
+door; its versioned prompt is
+`doc/fleet-schedules/openchamber-conductor.prompt.md`.
 
 Claimant launch contract (#20225): `pm-stack/opencode-claimant/install.mjs`
 installs the executable bootstrap in sibling `prompt.md`. Each fire fetches
@@ -460,12 +485,12 @@ from a unique clean token-owned task worktree, and removes only that owned
 clean tree. Primary-clone refusal (#8170), existing mode, lock and atomic
 binding remain unchanged; refresh preserves the existing enabled state.
 
-Surface 2a amended 2026-11-23: the 15 enabled queue-lane prompts in the
-`code` project store now use `fleet agent next` as their intake front door,
-with existing unfiltered versus `repo = code` designations and cadences
-preserved. OpenChamber scheduled tasks remain on the configured
-`opencode-route` / `workhorse` route. The separate #3026 claimant /
-executor remains on its own protocol.
+Surface 2a amended 2026-11-23: the then-current enabled queue-lane prompts
+in the `code` project store switched to `fleet agent next` as their intake
+front door, with the existing unfiltered versus `repo = code` designations
+and cadences preserved. OpenChamber scheduled tasks remain on the configured
+`opencode-route` / `workhorse` route. The separate #3026 claimant / executor
+remains on its own protocol.
 
 Surface 1 shift roster reconciled 2026-11-26 (#15341): the 22
 `repo-queue-worker-shift*` rows in Surface 1 are the pilot-project
