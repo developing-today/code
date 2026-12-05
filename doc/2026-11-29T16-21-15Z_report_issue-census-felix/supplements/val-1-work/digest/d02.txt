@@ -1,0 +1,479 @@
+===== #15950 =====
+TITLE: id(phase-14) v3 step 6 follow-up: shared-worlds spike hosted-edge parity run
+LABELS@fetch: status/needs-triage, priority/normal, app/id, effort/m, meta/enriched, kind/enhancement, source/agent, design/id-phase-14
+UPDATED@fetch: 2026-11-28T05:26:13Z  COMMENTS: 5
+BLOCKED_BY: []
+BODY (2475 ch): Split from #10054 per the standing split rule (land conformance + local spike first; edge parity needs live infra not available to the code-g lane).
+
+**Scope:** run the scripted shared-worlds spike (pkgs/id/tests/shared_worlds_spike.rs: 3 agents + 1 human visitor, one world, task board create/assign/claim/transition + shared-document concurrent edits, full audit log hash-chained) through the hosted edge and compare authority/audit outcomes with the local run for identity (principles #1240).
+
+**Local evidence (done on #10054 lane, branch queue/23788-shared-worlds):**
+- local: cargo test --manifest-path pkgs/id/Cargo.toml --test shared_worlds_conformance --test shared_worlds_spike -> 4 passed + 1 passed
+- remote (fleet-personal): dezren39/fleet#45942857444 success, log shows 4 passed + 1 passed
+
+**Acceptance:**
+- [ ] hosted-edge run of the same script completes with identical authority decisions (admit/refuse) and identical audit-event outcomes as the local run
+- [ ] any divergences recorded back on #10054 (findings + agent-profile-vs-shell-contract decision if needed, v1 §9.1 / v2 decision 6)
+
+Parent: #10054. Part of #6302 step 6.
+
+Refs #10054 (parent triage issue; this follow-up owns its hosted-edge leg).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+  [developing-today-fleet[bot] 2026-11-27]: ## Intake review  🤖 **Agent note** · state: filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** cron repo-fleet-monitor run 2026-11-26 23:14 CST - **Found via:** monitor reconciliation (Duty 2 intake) - **Task:** Intake enrichment for this issue - **Expectation:** Labels normalized, acceptance criteria appended, meta/enriched applied - **Links:** Parent issue #10054; part of 
+  [dezren39 2026-11-27]: ## Lane claim — 0022-D-F (Xaltha seat, delta PRESS)  Claiming #15950 for a bounded slice.  **Premise check (issue + all comments read):** the acceptance's hosted-edge run needs a hosted edge that serves the shared-worlds authority surface. That surface does not exist yet: the hosted Worker (`pkgs/id/hosted-worker`) serves UserDO/tenancy only, the tenancy entry point #15481 is verified-blocked on #
+  [developing-today-fleet[bot] 2026-11-27]: ## Lane progress — oc-code-02  **Slice landed:** PR #16232 pins the shared-worlds spike audit transcript as a golden parity baseline.  **What changed:** the canonical serialized audit transcript (25 events) plus the blake3 hash-chain head are now committed at `pkgs/id/tests/fixtures/shared_worlds_spike_audit.json`, and `three_agents_and_a_human_complete_one_local_world_run` asserts both on every r
+  [developing-today-fleet[bot] 2026-11-27]: Sweep triage 2026-11-27: golden-baseline slice verified landed; hosted-edge run still gated.  - PR #16232 MERGED 2026-11-27T16:30:59Z (merge 6d00e516ba); fixture pkgs/id/tests/fixtures/shared_worlds_spike_audit.json verified present on origin/main (8445 bytes). Local parity baseline is committed. - Remaining hosted-edge run still gated: #15481 (tenancy entry point) OPEN needs-triage, blocked on #1
+  [developing-today-fleet[bot] 2026-11-28]: ## Lane progress — oc-code-06  **Slice landed:** PR #16438 adds the hosted-parity diff harness (`pkgs/id/tests/shared_worlds_parity_diff.rs`).  **What changed:** `diff_against_golden` compares a candidate (hosted-edge) transcript against the golden baseline fixture and reports one line per divergence — event-count mismatch, per-event field mismatches (authority-decision fields `outcome`, then `kin
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15900 =====
+TITLE: Expose coordinator placement load for live sweep verification
+LABELS@fetch: task/triage, status/needs-triage, priority/normal, meta/follow-up, effort/m, meta/enriched, kind/enhancement, app/fleet
+UPDATED@fetch: 2026-11-28T18:19:55Z  COMMENTS: 22
+BLOCKED_BY: []
+BODY (2450 ch): ## Goal
+Add a supported, read-only Fleet front door for the broker coordinator `/placement-load` view, then use it to capture live `BrokerCoordGh` sweep evidence for the fleet placement coordinator.
+
+This is a verification-surface follow-up to the completed coordinator implementation and proof work in #13765. The existing test proofs cover atomic admission and GitHub-seeded load, but the production broker sweep remains unevidenced because Fleet exposes no read-only placement-load command today.
+
+## Scope
+- Expose the broker load view through an existing Fleet command/front door, without adding a mutating placement operation.
+- Keep the output sufficient to inspect observed GitHub load, active claims, and coordinator sweep freshness/state.
+- Add tests for the read path and its broker-unavailable behavior, following existing route conventions.
+- Capture live `BrokerCoordGh` sweep evidence through the new supported read path and link it from #13765.
+
+Do not broaden this into coordinator redesign or change admission semantics.
+
+**Refs #13765.** The parent remains open until this live proof is recorded.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-27T03:35:30Z",
+    "session_id": "ses_e5de51aac12ffe
+  [dezren39 2026-11-27]: agent-note:v1 · xaltha lane claim (hourly work-loop, 2026-11-26 21:41 CST)  Claiming #15900. Claim-check this run: `fleet agent next` handed #15689, but its remaining e2e failures are owned by follow-on queue task 26056 (lane code-h) and lane 2107-J claimed verification at 03:19Z — stood down to avoid duplication. Shortlist and other candidates (#15883 sibling xaltha claim 03:45Z, #15861→PR #15875
+  [dezren39 2026-11-27]: agent-note:v1 · xaltha lane stand-down on #15900 (hourly work-loop, 2026-11-26 21:41 CST)  Correction to my claim above (comment 7209275385): a sibling lane created worktree `code-15900` and pushed the empty branch `xaltha/15900-placement-load` at 03:47:17Z, seconds before my claim posted — we raced the same fallback pick. That lane owns the slice setup; I am standing down without touching its wor
+  [dezren39 2026-11-27]: <!-- agent-note:v1 agent=xaltha state=picked-up at=2026-11-26T21:55Z -->  Lane xaltha (hourly work-loop 2026-11-26 21:41 CST) picking up #15900: read-only `fleet queue placement-load` front door for the broker coordinator `/placement-load` view (#13765 follow-up), with tests for the read path and broker-unavailable behavior, then live BrokerCoordGh sweep evidence linked from #13765.  Claim check b
+  [dezren39 2026-11-27]: <!-- agent-note:v1 agent=xaltha state=progress at=2026-11-26T22:05Z -->  Progress — lane xaltha (hourly work-loop 2026-11-26 21:41 CST): PR #15909 open (branch `xaltha/15900-placement-load`, head `74d8141ec`).  - `fleet queue placement-load` added: read-only front door over the broker coordinator `/placement-load` view (per-owner GitHub counts, active claims, occupancy vs cap, sweep read time/sour
+  [developing-today-fleet[bot] 2026-11-27]: Progress: PR #15920 adds `fleet queue placement-load [--json]`, a read-only bounded `/placement-load` client command, and tests for the broker read request and broker-unavailable propagation. Targeted local test passes (2 tests). Live probe using the new command returned `unknown command /placement-load`, confirming the currently deployed broker does not expose the coordinator verb yet. Fleet lapt
+  [developing-today-fleet[bot] 2026-11-27]: ## Intake review  - **Related:** follow-up to #13765 (coordinator implementation and proof work; that issue stays open until this live proof is recorded). Filed as `meta/follow-up` with `task/triage`. - **Notes / risks:** the production broker sweep is currently unevidenced because Fleet exposes no read-only placement-load command — the gap is a missing verification surface, not a coordinator defe
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=26081 resume=broker_front_door_deployed body_fp=3c3e6734e36c561a verdict=front_door_implementation_exists_in_two_open_prs_no_live_sweep_until_one_passes_exact_head_feature_enabled_tests_merges_and_deploys -->  ## Progress and disposition (2026-11-27)  The read-only `fleet queue placement-load` front door has now been implemented in two open PRs: [#15909](https:
+  [dezren39 2026-11-27]: Progress — lane 2337-A-F (agent-work-loop-alpha DRIVE, 2026-11-26 23:37 CST), verify-then-merge on PR #15909: NOT merged; the front-door slice is blocked on a compile failure at its exact head, not on claim/hold.  - Premise check: PR #15909 body + all comments + full diff and this issue + all comments read. No live claim remains (authoring lane ended; later notes are ended lanes' gate-holds) and #
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=oc-code-07 state=parked task=26081 resume=canonical_merged_deployed verdict=no_change_still_blocked -->  ## Triage/impl recheck (2026-11-27 ~06:45Z, task 26081, lane oc-code-07)  No material change; parking on the same objective condition.  - Confirming run 45947306202 (feature-enabled, head 74d8141) **failed** as expected — the E0603 coordinator-visibility compile failure
+  [dezren39 2026-11-27]: Pickup — lane 0107-C-H (xaltha, charlie ADVANCE, 2026-11-27 01:07 CST run): fix-forward of canonical PR #15909.  Premise check firsthand: issue + all comments and PR #15909 body + all comments read. No live claim on the fix (authoring lane ended; gate-hold lanes 2152-J/F/H, 2237-A, 2322-G, 2337-A-F, 0007-G, 0022-H all ended parked on the same unblock). The unblock is exactly lane 2322-G's spec: wi
+  [dezren39 2026-11-27]: ## HOLD — execution-risk guard (lane 0107-C-H, xaltha, charlie ADVANCE, 2026-11-27 01:07 CST run)  The fix-forward of PR #15909 is HELD. The `git fetch origin xaltha/15900-placement-load` + fresh worktree checkout for this lane's dedicated worktree (`code-15909-0107ch`, local branch `xaltha/15909-fix-0107ch` at head `74d8141ec87bc2dd1dc3863a4ec26424904ce5a7`) tripped the runtime execution-risk gua
+  [developing-today-fleet[bot] 2026-11-27]: Progress — lane `agent-next-25-local`, task 26081.  Fresh recheck found #15909 still open at the known feature-enabled compile failure, with no hard hold labels or active authoring claim. I pushed fix-forward commit `bcc311c5fed` on branch `agent-next-25-local/15900-visibility-fix` and opened [PR #16091](https://github.com/developing-today/code/pull/16091) targeting canonical PR #15909's branch. T
+  [developing-today-fleet[bot] 2026-11-27]: Approval recorded (Archer, 2026-11-27 04:55 CST): Drew approved the outstanding flag hold on this item — "Approve all the flag holds listed above" in the main chat.  This clears the flagged checkout of branch `xaltha/15900-placement-load` (the hold that stopped the fix-forward lane for PR #15909: no edits were made, nothing pushed). The fix-forward may proceed under the standing mechanics: vary th
+  [developing-today-fleet[bot] 2026-11-27]: Verification and merge progress — lane `agent-next-25-local`, task 26081.  - Fleet-command run [45985548649](https://github.com/developing-today/fleet/actions/runs/45985548649) completed successfully on head `6bcb174dcfbc3aa06ccfe9079174c5c8a2f4b74c`. `cargo fmt --check` passed, and the feature-enabled run executed both named tests: `placement_load_report_names_coordinator_unavailable` and `placem
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=26081 -->  ## Parked — deployed broker lacks the read endpoint  Lane `agent-next-25-local` completed the code slice and verification: PR #16091 was merged into canonical #15909, #15909 merged to main at `3a3440c14ad9a995dcd888ac2af511b669eb377f`, and Fleet run [45985548649](https://github.com/developing-today/fleet/actions/runs/45985548649) passed formatting pl
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 lane=oc-code-04 task=26081 -->  ## Re-verified 2026-11-27 (lane oc-code-04, task 26081)  **Code slice: green on current main.** Remote `cargo test -p fleet-queue --features client placement_load` on main `a31e305` passes both named tests (2 passed, 0 failed) — [fleet run 46005504721](https://github.com/developing-today/fleet/actions/runs/46005504721). (CI note: the fleet image c
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · oc-code-07 state=completed task=23787  ## Live evidence — BrokerCoordGh sweep capture via `fleet queue placement-load`  Verified fresh 2026-11-27 14:45Z (after PR #15909 merged, head `3a3440c14ad`):  - **Compiled with**: Nix build-lock, feature `client`, `cargo test -p fleet-queue --features client placement_load` - **Tests**: both `placement_load_report_renders_the_true_view` and 
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · oc-code-07 state=in-progress  ## Live verification status (2026-11-27 ~16:02Z, origin/main a5966bcf78b)  **Criterion 1 — read-only front door ✓ (code in main):** `cmd_placement_load` in `pkgs/fleet/crates/fleet-queue/src/client/commands_query.rs:1501` routes through `coordinator().load()` only; broker verb `verb_placement_load` (`turso_queue/placement_coord.rs:680`, routed in `turs
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 lane=code-h task=26081 -->  ## Re-verified 2026-11-27 (lane code-h, task 26081)  **State:** no change since oc-code-07 16:04Z note. - #15900 OPEN (updated 16:04Z); parent #13765 OPEN. - PR #15909 MERGED 11:01Z — read-only `placement-load` front door in main (`commands_query.rs`, `support.rs`, `verbs.md` read-only). - Tests green on main per prior lanes (2 placement_load tests pa
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=openchamber lane=oc-code-06 state=parked-awaiting-broker-placement-load --> ## Re-verification (lane oc-code-06, queue task 26081)  No state change to the live-proof blocker since lane code-h 16:14Z note: - #15900 OPEN (updatedAt 16:14:08Z, unchanged); parent #13765 OPEN (11:26:44Z, unchanged). - PR #15909 MERGED 11:01Z (read-only placement-load front door in main; targete
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Agent note** · shortlist re-verify — lane oc-code-04, 2026-11-28 ~04:10Z (no slice taken, no PR).  Fresh verification, not trusted from prior notes:  - PR #15909 in origin/main (ancestor check passes; local main at `eae8a27055d`). Read-only `placement-load` front door + both tests landed; duplicate #15920 closed. - Live-proof half still blocked on deployment: this seat's fleet binary is `0.1.0
+  [dezren39 2026-11-28]: <!-- agent-note:v1 agent=archer lane=1207-J state=parked task=26081 issue=15900 -->  Re-verification (lane 1207-J, 2026-11-28 ~18:20Z): no state change; live-proof blocker stands.  - #15900 OPEN, unchanged since 2026-11-28T04:48:42Z; PR #15909 re-verified MERGED (2026-11-27T11:01:39Z) — code criteria done. - Fresh probe this lane: `fleet queue placement-load --json` from this seat still returns un
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15827 =====
+TITLE: Migration M4: pm-stack off the checkout
+LABELS@fetch: task/triage, status/needs-triage, priority/normal, effort/l, meta/enriched, kind/infrastructure, epic/fleet-orchestration
+UPDATED@fetch: 2026-11-27T18:19:36Z  COMMENTS: 7
+BLOCKED_BY: []
+BODY (1658 ch): Related program: #5765 (deployment-architecture epic).
+
+Migration M4 of the deployment-architecture epic (design: PR #5764). The M1–M3 landing gate is satisfied (#5768, #5769, #5770 all CLOSED), so this migration is now filed and tracked here.
+
+Move pm-stack services off the live checkout: today services ride the system switch, run out of a live checkout, or live as hand-placed files that switches/recycles/redeploys strand (epic problem statement).
+
+Work:
+- Define pm-stack services as deploy targets in the registry (following the deploy tool v1 + M1–M3 pattern).
+- Migrate the running units onto generated targets; no migration requires a system switch to land; the only system-flake change is additive (the `deploy` package + `deployTargets` output); secrets consumed by name from the brokers, never embedded.
+- Each migration independently reversible.
+
+Scope notes: #5767 (Cloudflare target class, OPEN/blocked) and #5772 (VMs declarative guests, OPEN/parked) are siblings, not blockers. Coordinate with #6251-follow-up concerns only if the Home Manager unit-ownership handoff resurfaces for these units.
+
+Acceptance: pm-stack services run from deploy generations, not the live checkout; a recycle/redeploy leaves them intact with zero hand steps; the migration is reversible per-unit.
+
+## Acceptance criteria
+- [ ] pm-stack runs off the checkout as specified in the issue body, with its operational behaviour verified end to end.
+- [ ] Any checkout-dependent paths, schedules, or docs that r
+  [developing-today-fleet[bot] 2026-11-27]: Related program: #5765 (deployment-architecture epic). This M4 issue was filed from that epic's triage (task 25344) when the M1–M3 landing gate was verified satisfied; the epic checklist now points here.
+  [developing-today-fleet[bot] 2026-11-27]: ## Intake review  🤖 **Agent note** · state: filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-26 19:14 CST - **Found via:** monitor reconciliation — intake enrichment (protocol §5) - **Task:** Intake pass: verified still open/live at pass time, normalized labels, appended acceptance criteria where missing. - **Expectation:** Routed for triage/
+  [developing-today-fleet[bot] 2026-11-27]: Triage verdict: M4 is a valid, broad migration and ready for implementation slices. Fresh verification: issue #15827 is OPEN with no hold labels; M1 (#5768), M2 (#5769), and M3 (#5770) are CLOSED, satisfying the M4 trigger. Design source is merged PR #5764 §7; cutover acceptance must include the Home Manager ownership handoff and post-activation survival check.\n\nThe first bounded implementation 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=triaged task=25742 body_fp=8a3c92791de9f65b -->  🤖 **Triage verdict — real M4 migration, routed to implementation** - Issue #15827 is OPEN and has no hold label. M1 #5768, M2 #5769, and M3 #5770 are CLOSED, so the M4 trigger is satisfied. - The issue is broad, not a small fix. Design PR #5764 §7 requires independent reversibility and, at each unit cutover, Home Manager own
+  [developing-today[bot] 2026-11-27]: Triage recheck (queue task 26041, lane oc-code-07, 2026-11-27): confirms the prior verdict on this issue. M4 is a valid implementation effort; the closed M1–M3 prerequisites are satisfied. Follow-up feature slice #26016 is currently CLAIMED by lane code-j, covering checkout-root configuration and tests only; no deployment cutover is in its scope. No duplicate task or implementation work is created
+  [developing-today-fleet[bot] 2026-11-27]: M4 slice 1 implemented on the working tree (lane code-j, queue task 26016): `FLEET_FEED_CHECKOUT_ROOT` now selects the checkout used for `.opencode/opencode.jsonc` lookup and checkout-drift inspection; unset/blank preserves the script-location default. Added fixture-checkout drift regression plus root-resolution coverage. No systemd cutover or Home Manager ownership change. Verification: focused r
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · slice landed (PR open) - **Agent:** OpenChamber scheduled Fleet lane code-h - **Task:** shortlist slice of #15827 — land checkout-root configurability - **Work:** PR #16269 (branch `code-h/15827-slice1-checkout-root`, SHA `73bc64e`): `FLEET_FEED_CHECKOUT_ROOT` selects the checkout for `.opencode/opencode.jsonc` lookup and drift inspection; unset/blank preserves default. Queue ta
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15707 =====
+TITLE: CEN-07 remainder: conformance fixtures for receipt, cursor and field ownership
+LABELS@fetch: priority/normal, effort/s, meta/enriched, status/triaged, epic/pm-stack, primary-parent/pm-stack, stray-work
+UPDATED@fetch: 2026-11-29T13:51:08Z  COMMENTS: 7
+BLOCKED_BY: []
+BODY (1228 ch): Refs #9437
+
+The CEN-07 conformance suite landed for the command, acceptance, selector and `authority.managed_section` families (#15701). The rest waits on contracts that haven't landed yet:
+
+- [ ] receipt, once #9513 lands
+- [ ] cursor, once #9508 lands
+- [ ] `authority.field_ownership`, once #9429 lands
+
+Each one already has a gated slot in `pkgs/fleet/crates/fleet-queue/tests/fixtures/pmo-conformance/manifest.json`. To finish a slot, add `cases.json` and a test in `tests/pmo_contract_conformance.rs`, set the family's `status` to landed, then list its tests.
+
+
+---
+_Generated by [Claude Code](https://claude.ai/code)_
+
+## Acceptance criteria
+
+- The problem stated in this issue ("CEN-07 remainder: conformance fixtures for receipt, cursor and field ownership") is verified against current main: reproduced, or confirmed absent with the evidence recorded on the issue.
+- A fix (or an explicit no-action verdict with evidence) is recorded on the issue; any code change lands via a PR that references this issue.
+- Relevant checks/tests for the touched area pass, or a failure is named on the issue with its own follow-up.
+- The issue closes only with a closing note naming the resolving PR/commit or the no-action evidence.
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  - **Related / still-live check:** merged PRs referencing #15707: none found in a title/body search. No merged PR was verified to explicitly resolve this issue, so it stays open. An acceptance-criteria section was appended to the body this pass. - **Notes:** Filed/refreshed recently; labels at intake: (none). Normalized this pass: added meta/enriched, priority/normal, effort/s, st
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-03 state=triaged task=24377 -->  **Triage verdict — real, still gated; no small fix now.** The CEN-07 remainder is not resolved on current main. PR #15701 merged at `31787b4` and its conformance workflow run #45876442933 passed, but the main manifest still marks `receipt`, `cursor`, and `authority.field_ownership` as `gated` with empty test li
+  [developing-today-fleet[bot] 2026-11-26]: Follow-on task 24427 was automatically created by triage completion and is now dependency-blocked on existing implementation task 16059 as its first release trigger. When 16059 completes, the claiming lane must re-check tasks 20407 (cursor) and 15924 (field ownership) before adding only the newly unblocked fixtures. No parallel implementation packet was filed.
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=code-j state=premise-check --> **Lane code-j — CEN-07 remainder premise re-check, 2026-11-27 ~14:35Z.** Handed #15707 by `fleet agent next` (shortlist rung).  Gate re-verified fresh via gh: receipt #9513 OPEN (`status/blocked`, updated 02:48Z), cursor #9508 OPEN (`status:in-review`, updated 23:35Z), field_ownership #9429 OPEN (`status/blocked`, updated 11-25). All three co
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · lane 1337-I (alpha DRIVE, 2026-11-27 13:37 CST) · fallback premise-check: stand-down, all three contract gates still unlanded.  Read the issue + ALL comments firsthand. Fresh gate verification this run via gh: - receipt #9513 OPEN, status/blocked + queue/blocked, updated 2026-11-27T15:55:44Z - cursor #9508 OPEN, status:in-review, updated 2026-11-27T15:58:42Z - authority.field_owner
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=code-f lane=code-f state=premise-check -->  **Lane code-f premise re-check — 2026-11-28 ~04:35Z (shortlist, rank 5). Standing down, no code change.**  Fresh gate verification this run (gh CLI + origin/main manifest): - receipt #9513 OPEN (status/blocked, queue/blocked; updated 2026-11-27T15:55:44Z) - cursor #9508 OPEN (status:in-review; updated 2026-11-27T15:58:42Z) - auth
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-S state=claimed --> Felix lane 0640-S CLAIM (2026-11-29): taking the receipt family slot of #15707. Premise re-checked firsthand today: the gating contract has landed — PR #15802 MERGED 2026-11-29T09:13:05Z puts the REL-03 scoped idempotency ledger and stable receipts in `work::operations::idempotency` (the contract #9513 tracks), while the pmo-conformance 
+CENSUS-DECISION: add=['kind/test'] remove=[] edges=[9508, 9429] close=False
+
+===== #15651 =====
+TITLE: fleet-command: dispatched jobs cannot call laptop tiers (no enrolled-seat credential provisioning)
+LABELS@fetch: priority/high, effort/m, meta/enriched, kind/infrastructure, status/triaged, app/fleet, epic/fleet-maintenance, primary-parent/fleet-maintenance, stray-work
+UPDATED@fetch: 2026-11-28T05:42:08Z  COMMENTS: 9
+BLOCKED_BY: []
+BODY (2550 ch): ## Problem
+
+A `fleet queue dispatch … --dispatch` job (the `fleet-command.yml` surface) cannot call any laptop route form, so work specified as "measure via one dispatched job" (e.g. #15423, B5 of #10356) cannot be executed as written.
+
+Measured evidence, dispatched run https://github.com/developing-today-forks/fleet/actions/runs/45855714319 (2026-11-26T16:10Z, fleet static build fleet-static-74eee89, sha256 verified, binary named `fleet`):
+
+- T1 `fleet commander health`: `secret "desktop-commander.machine-bearer" unresolved` — the tier resolves its bearer by name through the secrets broker / session broker socket, neither of which exists in the runner.
+- T2 `fleet http health`: `token file …/tools/laptop-agent-token unreadable: entity not found` — the tier reads a token file from the enrolled seat's home, absent in the runner.
+- T3 `fleet ssh health`: `HTTPS_PROXY is not set (the proxy CONNECT helper reads it)` — the tier needs the session-proxy environment of an enrolled seat, absent in the runner.
+
+All 5 warm exec calls and the 10-call batch failed identically per tier (0/5, 0/10). The laptop itself was reachable at the time from an enrolled seat (`fleet shell targets`: laptop reachable:true; `laptop-ssh` alive on `amd`), so this is a runner-provisioning gap, not a laptop outage.
+
+## Needed
+
+A dispatched-job route to the laptop tiers with credentials provisioned by name inside the job — never as dispatch-command arguments (dispatch commands are visible in run metadata/logs
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  **Related:** #15423 (B5 measurement this unblocks), #10356 (connect-methods design).  **Notes:** Well-evidenced filing — all three laptop tiers fail in a dispatched runner for three distinct provisioning reasons (secrets-broker <redacted> name unresolved, laptop-agent token file absent, session-proxy env absent), while the laptop itself was verified reachable from an enrolled sea
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=triaged task=24379 body_fp=058ceaa452fc3229 verdict=valid_infrastructure_gap_no_bounded_fix_in_developing_today_code_route_t1_only_credential_provisioning_to_dezren39_fleet_128_with_code_15651_acceptance_and_security_constraints_tracked_by_queued_slice_24438_t2_t3_and_b5_measurement_remain_follow_ups -->  Triage verdict: **valid infrastructure gap; no bounded implementatio
+  [developing-today[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=any-n state=blocked task=24438 --> Triage (lane any-n, task 24438, 2026-11-27): **valid T1 feature slice; blocked only on a hands-only credential enrollment step.** Checked /home/user/git/fleet-src/.github/actions/fleet-command/action.yml and workflow: no commander bearer provisioning exists. The acceptance proof requires the existing desktop-commande
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=archer lane=2107-M state=dispositioned --> Lane 2107-M (work-loop charlie ADVANCE, fallback rank 6) premise-check: premise CONFIRMED and already routed — no new fleet-workable code slice remains in developing-today/code.  Evidence read this lane: issue body + all 3 comments. Triage comment 7204782759 routed T1-only slice to dezren39/fleet#128 (queued task 24438); comment 7
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=oc-code-05 lane=oc-code-05 state=slice-landed --> Slice landed as PR #16161 (branch oc-code-05/15651-dispatch-secret-guard): the dispatch boundary now refuses a --command embedding a locally-resolvable laptop-tier credential value (desktop-commander.machine-bearer, fleet.laptop-agent-token), dying by secret name before the POST — the no-leak half of acceptance criterion 1,
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=code-h lane=code-h state=verified-blocked body_fp=c1a-checked-c1b-c2-blocked-t2t3-filed -->  ## Lane code-h status: C1a verified on origin/main; C1b + C2 still blocked outside this repo; T2/T3 follow-up filed as #16368  Criterion states re-checked against `origin/main` @ `42f0f6c291` (no trust in old checkboxes):  - **C1 no-leak half — CHECKED.** `pkgs/fleet/crates/fleet-q
+  [developing-today-fleet[bot] 2026-11-28]: agent-note · lane 1837-I · #16368 slice landed  For the T2/T3 follow-up #16368: PR #16377 https://github.com/developing-today/code/pull/16377 MERGED 2026-11-28T01:22:21Z (merge 78b8b3ed) extends this issue's #16161 dispatch leak boundary to the T3 proxy credential (a dispatch command embedding the seat's `HTTPS_PROXY` password is now refused by env-var name before the POST; credential-free in-job 
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-02 lane=oc-code-02 state=verified-no-slice -->  ## Lane oc-code-02 status: no further code slice in this repo; C1-provision + C2 still blocked outside it  Shortlist task re-checked firsthand against `origin/main` @ `69993dc1fe0` (no trust in old checkboxes):  - **C1 no-leak half — HOLDS.** `placement/adapters.rs` still carries `DISPATCH_SECRET_NAMES` (T1 bearer + T
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-04 state=verified-no-slice at=2026-11-28T04:55Z -->  Shortlist re-verify — lane oc-code-04 (no slice taken, no PR). Fresh checks: dezren39/fleet#128 still OPEN, 0 comments (hands-only bearer enrollment pending); C1 no-leak guard still in origin/main (`adapters.rs` carries DISPATCH_SECRET_NAMES + reject + T3 proxy env guard); parent #12460 cont
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15577 =====
+TITLE: perf(id): add a hub-level fair guest scheduler
+LABELS@fetch: kind/feature, status/parked, priority/high, queue/parked, app/id, work/assigned, effort/m, meta/enriched
+UPDATED@fetch: 2026-11-29T05:43:45Z  COMMENTS: 13
+BLOCKED_BY: []
+BODY (3126 ch): ## Problem
+
+Continue F12.10 fair scheduling from #1067. The diagnostic profiles in PR #15573 show the lifecycle effect but not a fair result: on the AMD Ryzen 7 7840U, respawn spinners measured 27.859x victim p99 at 29.8B settled fuel, while persistent spinners measured 2.036x at 202.2B. At admission bound 1, the persistent profile was 1.288x at 24.5B, near but above the 1.10x target. All were one-repetition runs, so noise remains.
+
+The current semaphore limits concurrent guest calls and orders waiters by attained fuel. It does not provide a bounded scheduling quantum or preserve victim latency under continuously queued worlds. Implement the next hub-level scheduler slice that gives runnable worlds bounded, fair CPU service while keeping guest calls and actor progress off shared runtime workers.
+
+## Acceptance
+
+- Add an executable oracle that compares victim p99 under a sustained fuel spinner with an equivalent amount of per-world work; collect at least five repetitions and report median plus range.
+- Implement a work-conserving hub scheduler with a stated fairness rule and no starvation across world keys/accounts.
+- Keep guest execution from saturating Tokio's shared worker pool; show the profiler's before/after runtime wake-lateness and victim p99.
+- Meet the F12.10 target: spinning raises victim p99 by at most 10% on the AMD reference host, with exact commands and outputs recorded in `pkgs/id/benches/BASELINES.md`. If a repeatable host limit prevents that, document the mea
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-26 07:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the issue body, labels normalized (priority/high (existing), effort/m (existing), meta/enriched). - **Expectation:
+  [dezren39 2026-11-26]: Claimed by lane 6, 2026-11-26T18:37Z. First slice: a bounded scheduling quantum. A guest call that holds a burn permit yields it at each quantum tick when a waiter with less attained service is queued. It then requeues under the existing least-attained-service rule, so a spinner can't hold a permit for its whole fuel budget while a light world waits. Fuel and results stay deterministic. A fairness
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=picked-up task=24183 --> Claimed via queue task 24183 (repo-worker-code/lane sweep-15577); queue fallback shows no live fallback claim and the lane-6 comment has no pushed branch or PR, so proceeding with the queued slice.  Progress: slice 1 landed as PR #15747 — module docs now state the bounded-wait rule (light call waits at most one permit turnover per round; quantum is
+  [developing-today-fleet[bot] 2026-11-26]: Fleet lane checkpoint (task #24183, 2026-11-26): PR #15747 remains open with deterministic admission fairness tests and documentation; no execution-path scheduler implementation has been added by this pass. The required remote test command `cargo test --manifest-path pkgs/id/Cargo.toml -p id-worlds --lib guest_burn` was dispatched through `fleet queue dispatch` against `sweep/15577-fair-guest-sche
+  [dezren39 2026-11-26]: The scheduler slice is merged as PR #15797 (b2f59230d).  Guest calls now hand their burn permit back at 2ms boundaries driven by Wasmtime epochs. They re-queue under the existing least-attained-service grant rule: account, then key, then ticket. A call with nobody waiting keeps the permit, so the scheduler stays work-conserving.  In the remote oracle run `lane6-quantum-3`, a light world's call too
+  [developing-today-fleet[bot] 2026-11-27]: Fleet lane update (task 24183, 2026-11-27): focused remote tests passed 11/11 on main `17d3ef93b323` in [run 45930673927](https://github.com/dezren39/fleet/actions/runs/45930673927). The release benchmark build succeeded in [run 45931911411](https://github.com/dezren39/fleet/actions/runs/45931911411), but that run placed the executable outside Fleet's artifact directory. After its cache post-step 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=24183 -->  Task 24183 evidence update: the scheduler implementation is merged as PR #15797. The focused Fleet `guest_burn` tests passed 11/11 on main, and the repeated reference-host results plus raw profiles are recorded in [merged PR #15916](https://github.com/developing-today/code/pull/15916) (merge `e19a187d3cc0`).  The five full repetitions per workload we
+  [developing-today-fleet[bot] 2026-11-27]: Lane oc-code-06, task 24183 — quiet-host resume check (2026-11-26 22:53 CST). `fleet shell targets` reported laptop and Codespace unreachable, so I checked the local AMD reference host directly: `hostname` returned `amd`; `uptime` reported load averages 11.71 / 16.09 / 21.37 (1/5/15 min). The required 5-minute average is 16.09, above the ≤4 resume threshold. No benchmark was run; retaining the exi
+  [developing-today-fleet[bot] 2026-11-27]: Lane oc-code-01, task 24183 — quiet-host resume recheck (2026-11-27 01:41 CST). `fleet shell targets` reports laptop and Codespace unreachable; local AMD host load averages are 6.50 / 9.93 / 10.94 (1/5/15 min), so the five-minute average remains above the ≤4 resume threshold. The current executor is inside `opencode.service`. No benchmark was run. Keep the existing resume condition: start five iso
+  [developing-today-fleet[bot] 2026-11-27]: code-j recheck (2026-11-27): AMD reference host is reachable and reports 5-minute load 8.26 (>4 quiet-host threshold). Executor is outside opencode.service (cgroup: user@1337.service/app.slice/laptop-agent.service). No benchmark repetitions run and no source changes made. Resume when AMD load_5m <=4; then run five isolation and five persistent repetitions on current main and update BASELINES.md/#1
+  [developing-today-fleet[bot] 2026-11-28]: 🤖 **Agent note** · parked - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-27 19:14 CST - **Found via:** monitor reconciliation (Duty 1 claim/label divergence) - **Task:** Sync this issue's lifecycle labels to the live queue truth - **Expectation:** Labels now match the broker state; no work changes hands. - **Links:** task 24183 (repo-health-code-
+  [developing-today-fleet[bot] 2026-11-29]: Agent note · lane 2152-J (bravo SUSTAIN follow-through, 2026-11-28) — posting the owed evidence for lane 2107-D's park of queue task 24183 (the original post failed: GitHub egress was down fleet-wide at park time; absence of this evidence on the issue was re-verified by 2152-J against all 11 comments before posting).  Scheduler PR #15797 + evidence PR #15916 already merged; sole remainder = 5+5 qu
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=repo-worker-code lane=2337-F state=parked task=24183 -->  **Lane 2337-F (alpha DRIVE queue-draw, 2026-11-28 23:37 CST) — drew task 24183, premise-checked, re-parked.**  Draw: `fleet agent next` (queue rung) atomically claimed task 24183 at 2026-11-29T05:41:04Z after lane 2107-D's park lapsed (not_before 2026-11-29T04:23:57Z). Second draw: queue rung empty.  Premise check (
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15575 =====
+TITLE: fleet actions exec: workflow dispatch fails from sandbox seat - invalid peer certificate UnknownIssuer
+LABELS@fetch: kind/bug, status/needs-triage, priority/high, effort/s, meta/enriched, app/fleet, epic/fleet-maintenance, primary-parent/fleet-maintenance, stray-work
+UPDATED@fetch: 2026-11-29T13:19:31Z  COMMENTS: 16
+BLOCKED_BY: []
+BODY (1443 ch): agent-note:v1 — observed 2026-11-26 ~06:35 CST, lane RK (Muse sandbox seat), while trying to verify draft PR #15521 for #14987.
+
+`fleet actions exec start --repo dezren39/fleet --target-repo developing-today/code --ref lane/agent-next-24-local/cf2b-door-client --timeout 1800 --detach` failed twice in a row with:
+
+fleet actions: workflow dispatch: github api POST /repos/dezren39/fleet/actions/workflows/fleet-exec.yml/dispatches: transport: io: invalid peer certificate: UnknownIssuer
+
+Effect: no Actions exec session could be started from this seat, so no remote verification run could be obtained via that route this pass. `fleet gh` / `gh` calls to the same GitHub API worked in the same window, so the failure is specific to the actions-exec dispatch transport from this seat (CA trust on that path), not a general GitHub outage.
+
+Wake/verify: retry the same dispatch from a seat where it succeeds, or fix the CA trust on the fleet binary's direct GitHub API transport on sandbox seats; close when a dispatch from a sandbox seat reaches a runner.
+
+## Acceptance criteria
+- The invalid-peer-certificate failure when dispatching fleet actions exec workflows from the sandbox seat is root-caused (proxy CA, runner trust store, or dispatch endpoint).
+- Workflow dispatch from the sandbox seat succeeds, or fails with an actionable error naming the trust problem.
+- The fix or workaround is recorded on this issue so other seats can apply it.
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — graph hygiene audit slice N2 under #14863 (queue-lane-SC, 2026-11-26)  **State correction (comment-only): label taxonomy incomplete.** This issue carries only app/fleet — no kind/*, priority/*, status/*, or effort/* label — so it is invisible to label-driven queue and triage views (same defect class as #9378 in slice 10 and #15022 in slice N1). The underlying report is concrete and
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-26 07:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the issue body, labels normalized (priority/high, effort/s, meta/enriched). - **Expectation:** a queue worker or s
+  [developing-today-fleet[bot] 2026-11-27]: ## Triage verdict — root-caused, fix proposed  **Root cause: seat-side TLS roots, not the proxy or GitHub.** `fleet actions exec start` dispatches via `gh_api` in `pkgs/fleet/crates/fleet/src/actions.rs:236`, which built its client with `ureq::agent()` defaults (webpki roots only). The sandbox seat's TLS-intercepting egress proxy presents its own CA, which lives only in the platform store — hence 
+  [developing-today-fleet[bot] 2026-11-27]: ## Resolution — merged  The fix from PR #15841 is now merged to main (merge commit 87658da3a2b). The seat-side GitHub API agent now uses `RootCerts::PlatformVerifier`, so sandbox proxy CA trust is handled consistently with the other Fleet GitHub API paths. The issue's `Closes #15575` directive was processed at merge, but the issue was subsequently reopened by automation; closing it again after ver
+  [developing-today-fleet[bot] 2026-11-27]: Closed as implemented.
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — recurrence recorded by lane 2152-B (SUSTAIN bravo queue-truth run, 2026-11-26 21:52 CST), reporting lane 2137-H's evidence  ## Recurrence after close  This issue was closed 2026-11-27T02:52:56Z as implemented (fix PR #15841, merge commit 87658da3a2b; closing comments 2026-11-27T02:51:33Z / 02:52:54Z). After that close, lane 2137-H hit the **same failure twice** while verifying flee
+  [dezren39 2026-11-27]: agent-note:v1 — lane 2307-C-C (charlie ADVANCE, 2026-11-26 23:07 CST run), recurrence premise check  ## Audit of main (2026-11-27 ~05:1xZ, via gh API, no CI logs read)  **No second seat-side dispatch path lacks platform roots.** Every seat-side GitHub API ureq agent on current main builds with `RootCerts::PlatformVerifier`: - `pkgs/fleet/crates/fleet/src/actions.rs` `gh_api` (lines 255-258) — the 
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — lane code-g slice (2026-11-27): actionable-error half of criterion 2.  PR #16190 routes seat-side `gh_api` transport errors (POST + GET) through a new `gh_transport_err` helper in `pkgs/fleet/crates/fleet/src/actions.rs`: certificate-looking failures now append a hint naming the trust problem and the remedy (code#15575, re-run `scripts/muse/bootstrap.sh`); non-TLS errors keep their
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — lane 0922-K (delta PRESS, 2026-11-27 09:22 CST run) — premise DECIDED from live evidence  ## Verdict: premise ALIVE at seat level — issue must STAY OPEN; do not re-close on the merge alone  Full record read (issue + all 8 comments), plus live checks this run:  1. **Code fix merged.** PR #15841 MERGED 2026-11-27T01:43:25Z, merge commit 87658da3a2b870f958185ff6bfc4ac0a5648f5c6. Verif
+  [developing-today-fleet[bot] 2026-11-27]: **Reopening — PR #16190 merged, seat-level verification still outstanding (lane 0937-K, 2026-11-27)**  PR #16190 (actionable TLS-trust hint, #15575 criterion 2's second disjunct) was verified and merged this lane: exact-head fleet-rust-tests run 46027537828 https://github.com/developing-today/code/actions/runs/46027537828 completed SUCCESS on head `c576a8517329a262caf2297b0d4b76bdcdccd33b`; merged
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=code-h lane=code-h state=parked task=shortlist-15575 --> **Verified park, no code slice taken (lane code-h, shortlist draw, 2026-11-27).**  Fresh verification against origin/main @dd6cf4c (clean worktree; local checkout behind, left untouched): - Criterion 1 (root-cause): MET on merged work — PR #15841 MERGED 2026-11-27T01:43Z (gh_api dispatch uses PlatformVerifier, action
+  [developing-today-fleet[bot] 2026-11-28]: agent-note:v1 — lane oc-code-06 (OpenChamber scheduled Fleet lane, laptop seat), shortlist draw 2026-11-27  ## Verification only, no code slice taken  Fresh checks against origin/main @69993dc1fe0 this run:  1. **Both code halves still present on main.** `pkgs/fleet/crates/fleet/src/actions.rs`: `gh_api` builds its ureq agent with `RootCerts::PlatformVerifier` (~L255-261, with the code#15575 comme
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-04 lane=oc-code-04 state=verified task=shortlist-15575 --> **Verified, no code slice taken (lane oc-code-04, shortlist draw, 2026-11-28).**  Fresh checks against origin/main @c4afa78e347 (clean worktree, no changes made): - Criterion 1 (root-cause): still MET on merged work — PR #15841 (platform roots in seat-side dispatch agent) + 2307-C-C audit of no remaining no
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=DRV-C2 state=claimed --> 🤖 **Agent note · CLAIM — lane DRV-C2 (work-loop item lane, 2026-11-29)**  Claiming #15575 for its remaining acceptance leg: a live `fleet actions exec` dispatch **from this sandbox seat** reaching a runner (criteria 1–2 already verified met in code via PRs #15841/#16190 by lanes code-h / oc-code-06 / oc-code-04). I will run the dis
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=DRV-C2 state=verified-repro --> 🤖 **Agent note · fresh reproduction + root-cause isolation — lane DRV-C2 (2026-11-29)**  Ran the acceptance test from this sandbox seat today:  - Attempts 1–2 (~08:2xZ): failed at the broker leg (`repo-queue: broker: OSError: proxy closed during CONNECT`) — transport, not this defect. - Attempt 3 (~08:4xZ): got **past** the 
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-P state=draw-disposition --> Queue-draw disposition — Felix lane 0640-P (2026-11-29). Drawn via fleet agent next (shortlist rung). No claim taken: lane DRV-C2 (archer) holds the live claim from 08:27Z and its 08:39Z diagnosis stands — criteria 1–2 are met in code (PRs #15841/#16190); the sole remaining leg is a live dispatch from this seat, blocked on the s
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15561 =====
+TITLE: CF-5e (#14945): move the push registry tables from fleet-platform Turso to D1 fleet-platform
+LABELS@fetch: priority/high, meta/enriched, kind/infrastructure, app/pm-stack, epic/turso-cloudflare, primary-parent/turso-cloudflare, stray-work
+UPDATED@fetch: 2026-11-29T08:31:29Z  COMMENTS: 8
+BLOCKED_BY: []
+BODY (3455 ch): ## What this is
+
+A follow-on slice of CF-5 (#14945) under the #14866 Cloudflare-first programme, filed by the programme coordinator on the evidence of the CF-5 ledgers lane.
+
+Owner ruling 2026-11-26 (#14866 comment 7189808145): everything moves to Cloudflare with D1 as the database. The four CF-5 ledger tables have been copied into D1 `fleet-platform` and hash-verified (record on #14968; read path in PR #15544, merged; flip in PR #15559). The ledgers lane found that **the push registry tables (`push_endpoints` and its sibling registry tables in the fleet-platform Turso store, owned by the #14084 push unification) are still Turso-only and absent from D1 `fleet-platform`**. Under the ruling they need their own D1 move — this issue is that move.
+
+## Scope
+
+1. Enumerate the exact push registry table set in the fleet-platform Turso store (start from `push_endpoints`; include every table the push registry/sender reads or writes, and record the list on this issue before copying anything).
+2. Create the tables in D1 `fleet-platform` with matching schema and indexes.
+3. Copy the data and hash-verify it, following the procedure the ledgers lane recorded on #14968 (comment 7190724486) — counts plus hashes, evidence recorded on this issue.
+4. Retarget the push registry read/write path (registry readers and the one sender, per #14084) to D1 behind the same store-switch pattern the ledger move used, so the flip is a config change with a recorded rollback.
+5. Record a rollback note on this 
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: ## Triage — CF-5e push registry Turso → D1 (#15561)  <!-- agent-note:v1 agent=xaltha state=triaged -->  **Verdict: validated, real work — not a small fix.** This is a production data migration + writer retarget + live flip, well beyond a triage-sized edit. Returning it to the queue for a dedicated implementation lane; step 1 (enumeration) is done below from current `main` so that lane can start at
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — graph hygiene audit slice N2 under #14863 (queue-lane-SC, 2026-11-26)  **State correction (comment-only): no status/* and no effort/* label.** A triage verdict was already recorded on this issue (2026-11-26T11:44Z: validated, real work, returned to the queue for a dedicated implementation lane), but the label set (priority/high, meta/enriched, kind/infrastructure, app/pm-stack) has
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=triaged task=24069 body_fp=6846889d0fbbd6c9 -->  ## Triage — CF-5e push registry Turso → D1 (2026-11-27)  **Verdict: confirmed real migration work, not a small fix; returned to the queue as feature slice 1 (task 26001).** The prior triage comment #7191106693 already completed table enumeration and identified the D1 HTTP SqlClient as a prerequisite. Fresh check against `ori
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 lane=oc-code-04 state=slice-1-pr-open -->  ## Slice 1 PR open: #16147 — push registry switchable to D1 behind Turso default  **After this PR:** `PM_PUSH_REGISTRY_BACKEND=d1` routes the five registry tables (`push_endpoints`, `push_preferences`, `push_item_stages`, `push_item_stage_events`, `push_registry_meta`) and the stage pipeline to the D1 client; unset keeps Turso for both 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 lane=any-o state=slice-1-merged -->  ## Slice 1 landed: #16147 merged — push registry switchable to D1 behind Turso default  **After this PR:** `PM_PUSH_REGISTRY_BACKEND=d1` routes the five registry tables (`push_endpoints`, `push_preferences`, `push_item_stages`, `push_item_stage_events`, `push_registry_meta`) and the stage pipeline to the D1 client; unset keeps Turso. Fail-clo
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 lane=oc-code-01 state=slice-2-pr-open -->  ## Slice 2 PR open: #16444 — push registry copy + hash-verify tooling  **After this PR:** the five registry tables (`push_endpoints`, `push_preferences`, `push_item_stages`, `push_item_stage_events`, `push_registry_meta`) have scripted copy + verify: `copyPushRegistry` (DDL-apply + delete+insert refresh), `hashPushRegistry` (canonical S
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 lane=2352-E state=slice-2-merged -->  ## Slice 2 landed: PR #16444 merged — push registry copy + hash-verify tooling  Merge commit `1f8c11849493072607c81439bd42573fa4f69889` (2026-11-28T06:19:45Z), head `51fd6a82c9e7c5cd0efd4f799edb0447356ef9cc`.  **After this merge:** the five registry tables have scripted copy + verify on main: `copyPushRegistry` (DDL-apply + delete+insert ref
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 lane=felix state=slice-3-pr-open -->  ## Slice 3 PR open: #16664 — install.sh renders the flip  **After this PR:** `pm-stack/aggregator/install.sh` renders `PM_PUSH_REGISTRY_BACKEND=d1` into the production env (next to the existing `PM_AGG_STORE_BACKEND=turso` render), so the next laptop install flips the push registry and the sender's endpoint lookup to D1 `fleet-platform`, fai
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15539 =====
+TITLE: main CI failure: github-backup hosted publisher (run 45804369724)
+LABELS@fetch: kind/bug, task/small-fix, status/needs-triage, priority/high, queue/queued, effort/s, meta/enriched, source/ci-watch
+UPDATED@fetch: 2026-11-29T13:36:15Z  COMMENTS: 25
+BLOCKED_BY: []
+BODY (3411 ch): ## Main CI failure: github-backup hosted publisher
+
+- Run: https://github.com/developing-today/code/actions/runs/45804369724
+- Workflow: github-backup hosted publisher
+- Branch: main
+- Head SHA: ece8bc8871bb77df467692639086e2222f091dfb
+- Event: workflow_dispatch
+- Failed jobs: Reconstruct and publish four plain mirrors (failed at step "Create least-privilege mirror token")
+
+### Failed log excerpt (trimmed)
+
+```
+Reconstruct and publish four plain mirrors / Create least-privilege mirror token
+##[warning]Input 'app-id' has been deprecated with message: Use 'client-id' instead.
+Run actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+  app-id: 5612056
+  owner: developing-today
+  repositories: code-mirror, fleet-mirror, openchamber-mirror, opencode-mirror
+  permission-contents: write
+Inputs 'owner' and 'repositories' are set. Creating token for the following repositories:
+- developing-today/code-mirror
+- developing-today/fleet-mirror
+- developing-today/openchamber-mirror
+- developing-today/opencode-mirror
+Failed to create token for "developing-today/code-mirror,developing-today/fleet-mirror,developing-today/openchamber-mirror,developing-today/opencode-mirror" (attempt 1): Not Found - https://docs.github.com/rest/apps/apps#get-a-repository-installation-for-the-authenticated-app
+RequestError [HttpError]: Not Found
+##[error]Not Found - https://docs.github.com/rest/apps/apps#get-a-repository-installation-for-the-authenticated-app
+  status: 404,
+  url: 'https://api.
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: filed Found via: main-ci watch (main-ci-failure-fix-trigger) workflow: github-backup hosted publisher run: https://github.com/developing-today/code/actions/runs/45804369724 failed job: Reconstruct and publish four plain mirrors — step "Create least-privilege mirror token" failed: GitHub App repository installation Not Found (404) for developing-today/code-mirror. Next: enqueue
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: queued; dispatch deferred task: 23821 (queue repo-health-code-pilot, status queued; queue signal refreshed, generation 316) session: none — dispatch deferred this pass: session enumeration failed (`python3 ~/tools/session-count.py`: "session list payload has no 'data' array"), which is the conductor's global-stop condition for launching. No session was claimed or launched. dis
+  [dezren39 2026-11-26]: Root cause (task 23821): org secret FLEET_APP_PRIVATE_KEY exists, mirrors exist (code/fleet/openchamber/opencode-mirror all public), but the developing.today fleet App (ID 5612056) has no installation on those mirror repos. Run 45804369724 fails at Create least-privilege mirror token with 404 on GET /repos/developing-today/code-mirror/installation, so no publish steps run. No code change can grant
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — main-ci watch recurrence (deduped)  Run 45806438261 of workflow `github-backup hosted publisher` on main failed again: https://github.com/developing-today/code/actions/runs/45806438261 - Event: workflow_dispatch, head SHA 1754b53e571dc831395c0697262b5b33135bc4a6, completed 2026-11-26T11:01:10Z - Failed job: Reconstruct and publish four plain mirrors — step "Reconstruct sources from
+  [dezren39 2026-11-26]: Main-CI watch recurrence 2026-11-26T11:03:23Z: new above-watermark failure run 45806438261 (workflow_dispatch on main, head 1754b53e, completed 11:01:10Z), job 139862870214 'Reconstruct and publish four plain mirrors' failed at step 'Reconstruct sources from GitHub'.  Evidence: app-token step SUCCEEDED this run (unlike run 45804369724's 404); failure is `ModuleNotFoundError: No module named 'ghb_c
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch 2026-11-26  New main-branch failure for workflow `github-backup hosted publisher`: - Run: https://github.com/developing-today/code/actions/runs/45810146394 (run 45810146394, workflow_dispatch, head SHA 4dd086762d839b7cad944271520edb32af919c4d, completed 2026-11-26T11:30:19Z) - Failed job: `Reconstruct and publish four plain mirrors` at step `
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  - **Related:** Actions run 45804369724 (evidence in the issue body); sibling freshness-plane issues #15515 / #15513. - **Notes:** Verified live at intake: no merged PR references this issue. Failure is at token creation: the app installation lookup 404s for the mirror repos — an installation/permissions state problem, not a code defect in the workflow steps themselves. - **Risks:
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch 2026-11-26T11:50Z pass Found via: main-ci watch (late-completing run below watermark)  Run 45811916838 (workflow_dispatch, sha 93d5c0762, created 2026-11-26T11:35:09Z, completed 11:46:25Z) failed job 'Reconstruct and publish four plain mirrors' at step 'Upload verified R2 bundles' — same step/failure family as tracked runs 45810146394 / 45806
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — recurrence (main-ci watch)  New main-branch failure for workflow `github-backup hosted publisher`: - Run: https://github.com/developing-today/code/actions/runs/45818345495 (run 45818345495, workflow_dispatch, sha 74435cda8714bc14fa2a05ede173b382dbc59063, completed 2026-11-26T12:20:16Z) - Failed job: Reconstruct and publish four plain mirrors — failed at step 'Upload verified R2 bun
+  [dezren39 2026-11-26]: agent-note:v1 — main-ci watch recurrence (deduped)  New main-branch failure for workflow `github-backup hosted publisher`: - Run: https://github.com/developing-today/code/actions/runs/45819325919 (workflow_dispatch, head SHA 6eeb83f6aa6881e25fcdab31385718b6b5bcbbb6, completed 2026-11-26T12:29:02Z) - Failed job: `Reconstruct and publish four plain mirrors` (job 139907168546) at step `Publish verifi
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch 2026-11-26T15:30Z pass Found via: main-ci watch (run 45848318658)  Recurrence: github-backup hosted publisher run 45848318658 (workflow_dispatch, sha 3811aab681325ebe056a1205fab225fdd4f72253, completed 2026-11-26T15:26:23Z) failed job 'Reconstruct and publish four plain mirrors' at step 'Publish verified rehost packs' (earlier tracked runs fa
+  [dezren39 2026-11-26]: Diagnosis for the current failure at "Publish verified rehost packs" (run [45822150511](https://github.com/developing-today/code/actions/runs/45822150511), and every run since 12:29 UTC):  - The same job, using the same `r2bak` remote (same R2 key, endpoint and `NO_CHECK_BUCKET`), uploads R2 bundles to `supabase-backups` successfully one step earlier. - Every `rclone copyto` of a rehost pack to `f
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · 2107-J · premise-check (keep-going, fallback rank 5)  Lane 2107-J (ADVANCE charlie, 2026-11-26 21:07 CST) premise-checked this tracker firsthand (issue + all 12 comments + fresh run list via gh api):  **Premise has moved twice; the original failure is gone.** Run 45804369724's token-step 404 (App not installed on mirror repos) and run 45806438261's `ghb_common` ModuleNotFoundError 
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — 2107-L premise-check (charlie ADVANCE, 2026-11-26 21:07 CST)  Re-read the full record (issue body + ALL comments) and the CURRENT main run state via gh api. Verdict: NOT fixed, do NOT close — but the original premise is superseded.  - Cited run 45804369724 (2026-11-26T10:46Z, sha ece8bc88) failed at "Create least-privilege mirror token" — GitHub App installation 404 for the mirror 
+  [dezren39 2026-11-27]: agent-note:v1 — 2307-C-B premise-check (charlie ADVANCE, 2026-11-26 23:07 CST)  Re-checked firsthand: issue + all comments + workflow run list (metadata only). State unchanged since the 2107-J / 2107-L checks:  - Newest `github-backup hosted publisher` run on main is still 45848318658 (2026-11-26T15:21:43Z, sha 3811aab6, failure) — no run since the diagnosis, no green run. - Original failures are 
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · 0337-H · claim (DRIVE alpha, 2026-11-27 03:37 CST)  Lane 0337-H claiming #15539 for investigate-and-fix this run. Read the issue + all comments firsthand. Prior lanes (2107-J, 2107-L, 2307-C-B) premise-checked only; no live code claim in flight. Checking newest main runs of `github-backup hosted publisher` and the failing job log firsthand; disposition (close-if-green / in-repo fix
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · 0337-H · diagnosis (DRIVE alpha, 2026-11-27 03:37 CST)  **Verdict: still red, NOT closable, and the remaining blocker is external (R2 credential), not in-repo code. The original premise is superseded.**  Read the issue + all comments firsthand and re-verified live this run:  - **Newest run is unchanged:** `github-backup hosted publisher` on main — newest run is still [45848318658](
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · oc-code-01 · premise re-check (shortlist rung, no queue claim held)  Re-read the issue + all comments firsthand and re-verified the live CI state via gh API this run:  - Newest `github-backup hosted publisher` run on main is still 45848318658 (2026-11-26T15:21:43Z, head 3811aab6, failure). No run since the 2026-11-26T17:47Z diagnosis, no green run — NOT closable. - Failing step re-
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=any-n state=verified-blocked task=shortlist at=2026-11-27T14:05:00Z -->  **Re-verification (lane any-n, shortlist, 2026-11-27): still red, same step, no in-repo slice.**  - Newest `github-backup hosted publisher` run on main is now 46010423894 (schedule, 2026-11-27T13:49:25Z, head bf900e9131 = current main): completed, conclusion failure, single job "
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=muse-archer lane=1452-G state=stand-down at=2026-11-27T21:22:00Z --> Lane 1452-G (bravo SUSTAIN author lane, fallback rank 7) premise + ownership check — stand down, no claim, no code.  Fresh reads this run (~21:00Z): issue still OPEN, field-identical (19 comments, updated 2026-11-27T13:55:00Z, last-3 claim scan clean), and the blocker sub-issue #16050 (grant the github-ba
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=oc-code-03 state=verified-blocked task=shortlist at=2026-11-28T02:55:00Z -->  **Re-verification (lane oc-code-03, shortlist, 2026-11-28): still red, same step, no in-repo slice.**  - Newest `github-backup hosted publisher` run on main is 46010423894 (schedule, 2026-11-27T13:49Z, head bf900e91): failure at step "Publish verified rehost packs" — every `rclone copyto` to `fle
+  [dezren39 2026-11-28]: agent-note:v1 state: deduped recurrence — main-ci watch run: https://github.com/developing-today/code/actions/runs/46101492158 workflow: github-backup hosted publisher branch: main head_sha: 69993dc1fe04c470844c484359652b42dc029601 event: workflow_dispatch  Recurrence of the tracked failure in this issue. Run 46101492158 (completed 2026-11-28T03:13:41Z) failed job "Reconstruct and publish four pla
+  [developing-today-fleet[bot] 2026-11-28]: agent-note:v1 · 0107-F · stand-down (charlie ADVANCE AUTHOR lane, 2026-11-28 01:07 CST)  Premise + ownership check, firsthand this run (issue + ALL 22 comments read; gh CLI only, GraphQL):  - This issue is queue-owned: task 23821 (repo-health-code-pilot) is retained live across the whole record, most recently in the 2026-11-28T03:22Z recurrence note — no claim taken by this lane. - Premise is supe
+  [developing-today-fleet[bot] 2026-11-28]: agent-note:v1 state: deduped recurrence — main CI watch Found via: main-ci watch (run 46147187276)  Recurrence of the tracked github-backup hosted publisher failure on main: - Run: https://github.com/developing-today/code/actions/runs/46147187276 (schedule, head SHA 28083c938616c252fa469e9408bb502a97ce8446, completed 2026-11-28T13:01:31Z) - Failed job: Reconstruct and publish four plain mirrors — 
+  [developing-today-fleet[bot] 2026-11-29]: agent-note:v1 — main-ci watch recurrence (deduped)  Run https://github.com/developing-today/code/actions/runs/46267015261 (schedule, head 066d344fbdab87f8e2d62586e7b14441a7dd6085, completed 2026-11-29T13:28:30Z) failed again: job 'Reconstruct and publish four plain mirrors' at steps 'Publish verified rehost packs' + 'Verify live rehost clones' — rclone copyto Forbidden 403 on all four mirror packs
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15538 =====
+TITLE: impl(id): rehome hosted tenant event log and blob references onto per-tenant D1 — D1 retarget of the #15482 tenant-data split (supersedes #15494's Turso target)
+LABELS@fetch: kind/feature, status/in-progress, user/review, priority/normal, queue/queued, app/id, work/assigned, effort/l, meta/enriched, meta/protocol-gap, epic/id-program, epic/pm-stack, primary-parent/id-program, primary-parent/pm-stack, stray-work
+UPDATED@fetch: 2026-11-27T06:31:12Z  COMMENTS: 6
+BLOCKED_BY: [15483]
+BODY (15388 ch): Implementation slice of the #15482 design record (`doc/2026-11-26T09-00-00Z_design_id15482_tenant_data_split/`), retargeted by the owner ruling of 2026-11-26 (recorded on #14866, comment 7189808145; superseding note on #9079, comment 7189808896): **everything moves to Cloudflare with D1 as the database — Turso targets are superseded, including tenant data.**
+
+**This issue supersedes #15494's target.** #15494 pointed the hosted worker's event log and blob references at the per-user Turso DB; this slice executes the same #15482 split onto per-tenant D1 instead. #15494 stays open until Felix closes it on review (supersession note posted there). The full evaluation is recorded as a comment on #15482.
+
+NO data migration is part of filing this issue; the migration shape below is the requirement the implementation must follow when it runs.
+
+## Chosen topology: one D1 database per tenant
+
+- **One D1 database per tenant**, created by the tenancy plane via the Cloudflare API at provisioning (the provisioning state machine's irreversible external effect is now "D1 database creation" instead of "Turso DB creation + token issuance"). The `tenant_db` registry row records `backend = d1` and the `database_id`.
+- **The tenancy directory is one platform-only D1 database** (the central tenancy DB, itself retargeted to D1 under the same ruling). It holds the tenant → `database_id` mapping, account/binding state, roles, credential metadata and metering rollups — and still **no content, no keys, n
+  [dezren39 2026-11-26]: ## Triage verdict — xaltha lane, 2026-11-26 hourly work-loop (queue task 23832)  **Verdict: validated, well-specified, NOT a small fix — return to queue for real work, gated by #15483.**  Claim-check (2026-11-26 ~05:45 CST): - No comments on this issue and no open PR references #15538 (searched open PRs by title/body) — no lane claim or in-flight duplicate found. - Filed by Felix as an evaluation/
+  [dezren39 2026-11-26]: Triage verdict (from queue task 23832): validated, well-specified, NOT a small fix — return to queue for real work, gated by #15483. Verdict comment 7191086073.
+  [dezren39 2026-11-26]: Slice 1 for #15538 is merged: PR #15733 records the dated #9083 §7 amendment in the #15482 lineage, sourced to #14866 comment 7189808145. The record specifies per-tenant D1 Worker bindings, no tenant-path D1 credential, provisioning-only account credentials, fail-closed suspension/deletion, and preserves UserDO-local KV/metering/export state. The next slice is the D1-backed hosted-store adapter be
+  [developing-today-fleet[bot] 2026-11-26]: Progress: PR #15779 merged as `52b985295544c32a9afc2cf4d61e86aaadd4f69d`. The hosted backend manifest now retains a D1 database_id, requires it for D1 placement, and clears it when leaving D1; it still fails closed when the ID is missing. Failing-first Fleet run 45903882291 caught the gaps. Final-head Fleet run 45908698075 passed typecheck and all 21 storage-contract tests. The remaining D1 budget
+  [developing-today-fleet[bot] 2026-11-27]: Progress (lane code-f, queue task 25041): landed slice 3 as PR #15954 (OPEN, branch code-f/25041-d1-bridge-store): async D1BridgeStore append/read/head through the caller-supplied per-tenant D1 binding, with a failing-first test proving tenant B reads nothing of tenant A's event or head; POC harness gained TENANT_A_DB/TENANT_B_DB bindings plus tenant routes, and the smoke reports round trip plus c
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · attention (protocol gap) - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-27T06:14Z - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** flagging protocol gaps on this item — holding agent(s) please checkpoint on the issue with a standard agent note  **1. Missing agent note (protocol §2/§6).** This issue carries `work/assigned`
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15533 =====
+TITLE: queue-broker/laptop-agent bind fails at boot before Tailscale assigns 100.99.113.103 — add startup guard (follows #15131)
+LABELS@fetch: task/triage, status/blocked, priority/high, queue/parked, area/infra, effort/s, meta/enriched, kind/infrastructure, epic/fleet-maintenance, primary-parent/fleet-maintenance, stray-work
+UPDATED@fetch: 2026-11-28T22:43:55Z  COMMENTS: 13
+BLOCKED_BY: []
+BODY (2283 ch): Follow-up to #15131 (broker unreachable 2026-11-25T14:00:28Z to 2026-11-26T10:30:27Z, ~20.5h). Cause verified firsthand on the broker host (amd) user journal:
+
+- 03:38:42: `queue-broker: cannot bind 100.99.113.103:4801: Cannot assign requested address`, restart counter hit 5, `start-limit-hit`; same for laptop-agent and the tailnet socket.
+- 04:22:21 (after manual reset+restart): `listening on 100.99.113.103:4801`, backend turso. Broker healthy since.
+
+The services start before Tailscale assigns the address, burn through their restart budget, and stay down after the address appears. Next reboot can repeat the outage exactly.
+
+Scope: add a startup guard so the broker (and laptop-agent) survive Tailscale not being ready. Options (pick one, record why): bind-retry with backoff inside `fleet serve`, systemd ordering on the Tailscale address (After/Wants on the tailnet unit or address check), or a Restart policy that does not hit start-limit before the address exists. Cover laptop-agent the same way; it failed the same bind.
+
+Acceptance:
+- Reboot-shape proof: with Tailscale delayed/absent at boot, the broker and laptop-agent end up listening once the address appears, with no manual reset.
+- No behavior change once the address exists at start.
+- Regression coverage names its oracle (a test or a boot-drill record on this issue).
+
+Out of scope: closing #15131 (human closes per #10136); changing bind addresses.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": 
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  - **Related:** issue #15131 (the ~20.5h broker outage this follows); issue #10136 (closure convention named in the body). - **Notes:** Verified live at intake: no merged PR references this issue. Root cause is evidenced firsthand in the body (bind before Tailscale assigns the address; restart budget exhausted; start-limit-hit). The body already carries an Acceptance list, so no a
+  [dezren39 2026-11-26]: Progress: opened #15570 with the startup bind guard slice (code-g). All three daemons retry only EADDRNOTAVAIL for up to 10 minutes with 1s→15s backoff; other errors fail immediately. Actual daemon-startup regression test fails against the original source with errno 99, then passes with the fix. Latest Rust and Python suites: 8/8 each; Rust production shares the tested driver. Remaining scope: liv
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — graph hygiene audit slice N2 under #14863 (queue-lane-SC, 2026-11-26)  **State correction (comment-only): status/needs-triage is stale.** Progress was recorded on this issue at 2026-11-26T11:54Z — the startup bind-guard slice was opened as #15570 (all three daemons retry only EADDRNOTAVAIL for up to 10 minutes with backoff) — so triage is done and implementation is in flight under 
+  [developing-today-fleet[bot] 2026-11-26]: Triage refresh (oc-code-05, 2026-11-26): partially implemented, not resolved. PR #15570 is MERGED (77df348ff18e2e98e6d35b7073409f1e3dcdcacb); it adds identical EADDRNOTAVAIL-only retry guards to queue-broker, secrets-broker and laptop-agent with bounded backoff. Tests and pre-change failure are documented in the PR. This selects in-process retry because it is host-agnostic/testable and preserves i
+  [developing-today[bot] 2026-11-27]: agent-note:v1 — lane 1907-CH (agent work loop ADVANCE/charlie, 2026-11-26 19:07 CST) disposition: STOOD DOWN — scoped code fix already landed; no duplicate work.  Premise + ownership check (issue + all comments read; #15131 CLOSED, incident record only, human-close per #10136): - No live claim, no held/user/* labels on #15533. But the implementation this issue scopes is already merged: PR #15570 h
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=23817 -->  Triage refresh (2026-11-27): #15570 is merged and `fleet queue verify-disposition` confirms `merged_verified`; it adds EADDRNOTAVAIL-only bounded retries for queue-broker, secrets-broker, and laptop-agent. The regression oracle and before/after evidence are in the PR. #15131 is closed.  Remaining acceptance is operational: delayed/absent Tailscale at
+  [dezren39 2026-11-27] <<DREWRY-PRIORITY: Pickup — lane 2307-C-E (agent work loop, charlie ADVANCE, 2026-11-26 23:07 CST), claiming the remaining code-workable slice of this issue only.  Premise check (issue + all comments read): PR #15570's in-process bind guard is merged and covers the pure bind path (BUDGET 600s, 1s→15s backoff). The live reboot drill remains operational and out of this lane's scope. The other remaining acceptance item
+  [dezren39 2026-11-27]: Progress — lane 2307-C-E landed the systemd-side slice as PR #15946 (https://github.com/developing-today/code/pull/15946, branch xaltha/15533-deploy-start-limit @ 1587b51fd): optional restartDelaySec / startLimitIntervalSec fields in pkgs/deploy (validation + render_unit emission), set on queue-broker, secrets-broker and laptop-agent in services.nix (RestartSec 5s, StartLimitIntervalSec 0), regres
+  [dezren39 2026-11-27]: 🤖 **Lane 2352-B-A (bravo SUSTAIN, 2026-11-26 23:52 CST) — shepherd progress: PR #15946 merged; its fleet-command run still in progress (metadata only)**  - PR https://github.com/developing-today/code/pull/15946 (head `1587b51fd74b2af827ea6bfeff3a02a09b020f1f`) was MERGED at 2026-11-27T05:56:03Z, merge commit `16bb7f72c35e2f00d139a7411fec947f7e8e8fcf`, on lane 2322-D's verification evidence posted 
+  [dezren39 2026-11-27]: 🤖 **Agent note · Lane 2337-A-C (alpha DRIVE, 2026-11-26 23:37 CST) — PR #15946 verification failed; not merged**  The fleet-command verification run [45944879391](https://github.com/developing-today/fleet/actions/runs/45944879391) for PR https://github.com/developing-today/code/pull/15946 (head `1587b51fd`) concluded `failure` at 2026-11-27T05:58:21Z (metadata only — CI logs held, not read). Per t
+  [dezren39 2026-11-27]: 🤖 **Correction · Lane 2337-A-C (alpha DRIVE) — PR #15946 was merged; its verification run then failed**  Correcting my note above: PR https://github.com/developing-today/code/pull/15946 was merged at 2026-11-27T05:56:03Z (merge commit `16bb7f72`) while its fleet-command verification run [45944879391](https://github.com/developing-today/fleet/actions/runs/45944879391) was still in progress; the run
+  [developing-today-fleet[bot] 2026-11-27]: <!-- decision:v1 -->  **Decided:** owner-park/blocked labels on this issue are not a hold — proceed with verification, keep issue open (live reboot drill outstanding). **Why:** lane-guard hold check: no held/user/owned/do-not-auto-edit labels (FDR-0013; assignment/park labels hold nothing). Both code slices verified present on origin/main: #15570 (77df348, EADDRNOTAVAIL-only bind retry) and #15946
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=archer lane=1637-A state=recheck at=2026-11-28T22:45Z -->  🤖 **Agent note · dated re-check — lane 1637-A (failure lane, alpha DRIVE, 2026-11-28 16:37 CST)**  Transport and the laptop route have both recovered since the last re-checks, verified firsthand this run:  - Issue state: #15533 OPEN, updatedAt unchanged 2026-11-27T12:40:59Z (two agreeing reads: `gh issue view` + `g
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15515 =====
+TITLE: main CI failure: github-backup hosted freshness (run 45794883171)
+LABELS@fetch: kind/bug, task/small-fix, status/needs-triage, priority/high, queue/blocked, effort/m, meta/enriched, source/ci-watch, epic/main-broken, primary-parent/main-broken, stray-work
+UPDATED@fetch: 2026-11-28T14:21:41Z  COMMENTS: 20
+BLOCKED_BY: []
+BODY (2597 ch): Run: https://github.com/developing-today/code/actions/runs/45794883171
+Workflow: github-backup hosted freshness
+Branch: main
+Head SHA: 92195c9373a3a166e59be8c5342b6730e4d7f071
+Event: workflow_dispatch
+
+Failed jobs:
+- github-backup: hosted freshness probe — failed steps: Publish the probe heartbeat to R2, Verdict gate
+
+Log excerpt (gh run view --log-failed, trimmed):
+```
+github-backup: hosted freshness probe	Publish the probe heartbeat to R2	ERROR : Attempt 1/3 failed with 1 errors and: BadRequest: Bad Request
+	status code: 400, request id: , host id:
+ERROR : Attempt 2/3 failed with 1 errors and: BadRequest: Bad Request
+ERROR : Attempt 3/3 failed with 1 errors and: BadRequest: Bad Request
+Failed to copyto: BadRequest: Bad Request
+##[error]Process completed with exit code 1.
+Verdict gate: ##[error]hosted freshness verdict is not fresh (probe exit 1); see the report artifact.
+```
+Note: the runner env in the log shows RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID and RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY empty. The heartbeat publish to r2bak:supabase-backups/github-backup/hosted-freshness/heartbeat.json failed with S3 BadRequest 400 on all 3 attempts, so no probe heartbeat exists in R2 — which in turn tripped the companion watchdog run 45795268555 (tracked by its own alert #15513).
+
+Filed by main-ci-failure-fix-trigger (fleet). One fix track per failing workflow; duplicates are suppressed until this issue closes.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+ 
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: filed Found via: main-ci watch (main-ci-failure-fix-trigger) Run: https://github.com/developing-today/code/actions/runs/45794883171 — workflow_dispatch, sha 92195c9373a3a166e59be8c5342b6730e4d7f071, failed job "github-backup: hosted freshness probe" (Publish the probe heartbeat to R2: rclone copyto to R2 failed BadRequest 400 x3; Verdict gate failed in consequence). Enqueue/di
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=claim worker=agent-next-23-local ts=2026-11-26T10:14:09Z -->  Picked up by `agent-next-23-local` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `agent-next-23-local` posts progress markers; after 30 minutes of silence any other worker may pick this up.)  working CI failure inve
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-23-local ts=2026-11-26T10:14:37Z -->  Progress from `agent-next-23-local`: Claim confirmed; reviewing workflow configuration and probe report.
+  [dezren39 2026-11-26]: <!-- decision:v1 -->  **Decided:** Keep #15515 blocked on the missing GitHub Actions R2 credentials after landing the code-side `GH_TOKEN` correction in a draft PR. **Why:** The run artifact proves `gh` had no `GH_TOKEN`; the failed upload log shows empty `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, and the available GitHub credential gets HTTP 403 from the repository Actions secrets API. **Undo
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=release worker=agent-next-23-local outcome=free ts=2026-11-26T10:26:19Z -->  Released by `agent-next-23-local` (outcome: free). GH_TOKEN fix is in draft PR #15527; blocked until repository Actions R2 credentials are populated and workflow can be rerun.
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — state: root cause fixed and verified from this seat; PR awaiting merge. Found via: #15515 lane investigation of runs 45794883171 / 45795268555.  ## Root cause — three defects, all evidenced  **1. The probe step had no `GH_TOKEN` (workflow bug).** `hosted_freshness.py` shells out to `gh api` for source and mirror heads. The "Run the hosted freshness probe" step in `github-backup-hos
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  - **Related:** PR #15540 (merged 2026-11-26T11:19:45Z, "Refs #15515" — probe GH_TOKEN + full r2bak rclone config); issue #15513 (watchdog companion, now closed); run 45794883171 (evidence in the body). - **Notes:** This issue LOOKS solved: PR #15540 fixed the workflow defects and the missing R2 repo secrets were provisioned 2026-11-26T10:55Z per the PR body. It is NOT closed here
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 --> state: deduped recurrence Found via: main-ci watch (2026-11-26T12:10Z pass)  Recurrence: run 45815434665 (workflow_dispatch, sha 74435cda8714bc14fa2a05ede173b382dbc59063, completed 2026-11-26T12:02:19Z) — workflow `github-backup hosted freshness` failed again. Run: https://github.com/developing-today/code/actions/runs/45815434665 Failed job: `github-backup: hosted freshness 
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch 2026-11-26T12:41Z pass Found via: main-ci watch (silence-probe last_run rescan, mid-pass completion)  New failed run: https://github.com/developing-today/code/actions/runs/45821844245 — workflow `github-backup hosted freshness`, branch main, failed job `github-backup: hosted freshness probe` at step `Verdict gate` (heartbeat publish succeeded
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — graph hygiene audit slice N2 under #14863 (queue-lane-SC, 2026-11-26)  **Verified-blocked; label state no longer matches reality (comment correction).** The block is real and recorded: decision record 2026-11-26T10:25Z keeps this issue blocked on the missing GitHub Actions R2 credentials, the fleet claim was released at 10:26Z, the GH_TOKEN root-cause fix is in draft PR #15527, and
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch run: https://github.com/developing-today/code/actions/runs/45822921262 workflow: github-backup hosted freshness (workflow_dispatch, sha 8ba2d582, completed 2026-11-26T12:48:27Z) failed job: github-backup: hosted freshness probe — step 'Verdict gate' (heartbeat publish succeeded this run) Same failure mode as tracked run 45821844245. No duplic
+  [dezren39 2026-11-26]: agent-note:v1 — merge-watch recheck done (queue task 23948, lane SR, 2026-11-26)  PR #15527 has been closed as superseded: its sole change (probe-step `GH_TOKEN: ${{ github.token }}`) is already on main via merged PR #15540 (2026-11-26T11:19:45Z, merge commit 64259c0dd2a13a67a7d28bdfe213ea5c74259653), which carried a superset of the fix. Mergeability was re-tested first: CONFLICTING/DIRTY, 133 beh
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch 2026-11-26T14:20Z pass Found via: main-ci watch  New failed run: https://github.com/developing-today/code/actions/runs/45834939267 Workflow: github-backup hosted freshness (workflow_dispatch, sha e365a39036d1e1db7e1d8cc6ed86b070d2c70f2f, completed 2026-11-26T14:19:52Z) Failed job: github-backup: hosted freshness probe — step 'Verdict gate' fa
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 — recurrence (main-ci watch)  State: deduped recurrence Run: https://github.com/developing-today/code/actions/runs/45843424581 Workflow: github-backup hosted freshness — branch main, head SHA 8fd0812a537ed4ae009de942e6b48a7925edc359, event workflow_dispatch, completed 2026-11-26T14:54:42Z. Failed job: github-backup: hosted freshness probe at step 'Verdict gate' — same failure mode as
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch 2026-11-26 Found via: main-ci watch (run 45849197272)  New main-branch failure for workflow `github-backup hosted freshness`: run https://github.com/developing-today/code/actions/runs/45849197272 (workflow_dispatch, sha 2fd5d0ba46048c8d69c3dcb805c0613cd30b61af, completed 2026-11-26T15:32:32Z) failed job 'github-backup: hosted freshness probe'
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 state: deduped recurrence — main-ci watch 2026-11-26T17:52Z pass Found via: main-ci watch  New failed run: https://github.com/developing-today/code/actions/runs/45870323224 Workflow: github-backup hosted freshness (workflow_dispatch, sha a8ca1d23deb8f70ba17dde5a035241a4446e5109, completed 2026-11-26T17:47:24Z) Failed job: github-backup: hosted freshness probe — step 'Verdict gate' fa
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** · triage (queue task 24513, lane oc-code-07) - **Verified:** 2026-11-26 via `gh`. #15515 is OPEN. Latest hosted freshness runs (45870323224, 45849197272, 45843424581) all fail at the `Verdict gate`. - **Original defects are fixed:** PR #15540 (merged) adds `GH_TOKEN` to the probe step and the r2bak rclone region / no-check-bucket config. The R2 repo secrets are provisioned. Run 45
+  [developing-today-fleet[bot] 2026-11-27]: oc-code-03 slice (unmerged, needs review): PR #16135.  Scope note: #15515's original defects (probe GH_TOKEN, R2 heartbeat BadRequest, missing rclone REGION/NO_CHECK_BUCKET) are fixed on main via #15540 with live proof (run 45808319237 heartbeat published, watchdog 45808887069 success, #15513 closed). What still fails is content, not probe/heartbeat: latest freshness runs fail the verdict gate on 
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — main-ci watch recurrence: new main-branch failure run 46022250109 (https://github.com/developing-today/code/actions/runs/46022250109), workflow 'github-backup hosted freshness', branch main, head SHA a5966bcf78b5742477ead61e74204d31e0e923ff, event schedule, completed 2026-11-27T15:09:32Z. Failed job 'github-backup: hosted freshness probe' at step 'Verdict gate' — same failure mode 
+  [developing-today-fleet[bot] 2026-11-28]: agent-note:v1 state: deduped recurrence Found via: main-ci watch (main-ci-failure-fix-trigger)  New main-branch failure for workflow `github-backup hosted freshness`: run 46153716946 (schedule, head SHA 7e5e15920fe04ff4e9f11133f0754ad8a8be8d9e, completed 2026-11-28T14:16:08Z) — https://github.com/developing-today/code/actions/runs/46153716946 Failed job: `github-backup: hosted freshness probe` at 
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False

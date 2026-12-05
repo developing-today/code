@@ -11,7 +11,7 @@ platform ""
             restore : Str -> model,
         }
     }
-    exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText]
+    exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText, Term, Ui, Line]
     packages {}
     provides {
         "roc_init": init_for_host,
@@ -30,11 +30,14 @@ platform ""
     }
 
 import Screen
+import Term
 import Key
 import RocJson
 import RocGrid
 import RocCap
 import RocText
+import Ui
+import Line
 
 init_for_host : U64 -> Box(Model)
 init_for_host = |seed| Box.box((program.init)(seed))

@@ -27,9 +27,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+pub mod actions_exec;
 mod commands_lifecycle;
 mod commands_query;
 mod fallback_stack;
+mod mode_report;
+pub(crate) mod placement_emit;
+mod replica;
 mod support;
 mod transport;
 mod verify_disposition;
@@ -37,6 +41,7 @@ mod verify_disposition;
 pub(crate) use self::commands_lifecycle::*;
 pub(crate) use self::commands_query::*;
 pub(crate) use self::fallback_stack::*;
+pub(crate) use self::mode_report::*;
 pub(crate) use self::support::*;
 pub(crate) use self::transport::*;
 pub(crate) use self::verify_disposition::*;
@@ -61,6 +66,10 @@ pub fn run(args: &[String]) -> i32 {
     match sub {
         "validate" => cmd_validate(rest),
         "enqueue" => cmd_enqueue(rest),
+        "meta" => cmd_meta(rest),
+        "staleness" => cmd_staleness(rest),
+        "lane-share" => cmd_lane_share(rest),
+        "needs-user" => cmd_needs_user(rest),
         "list" => cmd_list(rest),
         "claim" => cmd_claim(rest),
         "release" => cmd_release(rest),
@@ -69,19 +78,27 @@ pub fn run(args: &[String]) -> i32 {
         "heartbeat" => cmd_heartbeat(rest),
         "checkpoint" => cmd_checkpoint(rest),
         "park" => cmd_park(rest),
+        "reprioritize" => cmd_reprioritize(rest),
+        "resume-update" => cmd_resume_update(rest),
+        "manual-only-update" => cmd_manual_only_update(rest),
         "wake" => cmd_wake(rest),
         "block" => cmd_block(rest),
         "unblock" => cmd_unblock(rest),
         "dep-recheck" => cmd_dep_recheck(rest),
         "quarantine-recheck" => cmd_quarantine_recheck(rest),
+        "time-recheck" => cmd_time_recheck(rest),
+        "repair" => cmd_repair(rest),
         "cancel" => cmd_cancel(rest),
         "revive" => cmd_revive(rest),
         "fail" => cmd_fail(rest),
         "complete" => cmd_complete(rest),
+        "resolution-backfill" => cmd_resolution_backfill(rest),
         "verify-disposition" => cmd_verify_disposition(rest),
         "timeline" => cmd_timeline("timeline", rest),
         "history" => cmd_timeline("history", rest),
         "show" => cmd_show(rest),
+        "note" => cmd_note(rest),
+        "link" => cmd_link(rest),
         "models" => cmd_models(rest),
         "health" => cmd_health(rest),
         "signal" => cmd_signal(rest),
@@ -89,6 +106,7 @@ pub fn run(args: &[String]) -> i32 {
         "dispatch" => crate::placement::cmd_dispatch(rest),
         "session" => crate::placement::cmd_session(rest),
         "surfaces" => crate::placement::cmd_surfaces(rest),
+        "placement-load" => cmd_placement_load(rest),
         "outbox" => cmd_outbox(rest),
         "stack" => cmd_stack(rest),
         _ => {
@@ -98,10 +116,103 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// #9177 close-guard lookup: every `claimed` and `parked` task row
+/// (the statuses whose live binding makes an issue's close or
+/// status:done write a guarded one), across all queues, in the
+/// rich /list form that carries each row's `payload` and
+/// `dedupe_key` for client-side issue matching. Paged exactly like
+/// `repo-queue list`. Library-shaped — never prints, never exits:
+/// Err means the broker path was unavailable and the caller owns
+/// the fail-open decision (fleet gh's standing rule: the guard
+/// fails open, the sweep's detective check is the net).
+///
+/// A rejected client token still exits 3 from the session-proxy
+/// leg, exactly like any queue verb: an auth wall is a wall, not a
+/// fail-open condition.
+pub fn guard_rows(limit: i64) -> Result<Vec<Value>, String> {
+    let limit = validate_list_limit(limit).map_err(|e| e)?;
+    let mut rows: Vec<Value> = Vec::new();
+    for status in ["claimed", "parked"] {
+        for (offset, page_limit) in list_pages(limit) {
+            let resp = call_result(
+                "/list",
+                &json!({
+                    "rich": true,
+                    "status": status,
+                    "limit": page_limit,
+                    "offset": offset,
+                }),
+            )
+            .map_err(|(_, msg)| msg)?;
+            if resp.get("ok").and_then(|o| o.as_bool()) != Some(true) {
+                let msg = resp
+                    .get("error")
+                    .and_then(|e| e.as_str())
+                    .unwrap_or("queue-broker /list error")
+                    .to_string();
+                return Err(msg);
+            }
+            let page = list_rows(&resp)?;
+            let short_page = (page.len() as i64) < page_limit;
+            rows.extend(page);
+            if short_page {
+                break;
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// #14716 (1c): the broker's live overlay selection view for one
+/// host — the offers fresh at the broker's clock, parsed back into
+/// the overlay's own shape. Best-effort by design, on the bounded
+/// roundtrip (#13146): any failure — no route, a non-ok envelope,
+/// a malformed entry — is `None`, and the caller falls back to
+/// deciding without the overlay rather than failing its own verb.
+/// Library-shaped: never prints, never exits.
+pub fn overlay_view(
+    host_id: &str,
+    budget: Duration,
+) -> Option<Vec<crate::live_overlay::OfferLiveness>> {
+    let resp = broker_roundtrip_bounded("/overlay", &json!({"host": host_id}), budget).ok()?;
+    if resp.get("ok").and_then(|o| o.as_bool()) != Some(true) {
+        return None;
+    }
+    let offers = resp.get("offers")?.as_array()?;
+    offers
+        .iter()
+        .map(|entry| crate::live_overlay::OfferLiveness::from_wire(entry).ok())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn meta_without_subcommand_is_usage_error_not_panic_18249() {
+        // Oracle (#18249): bare `fleet queue meta` used to panic at
+        // commands_query.rs (`&rest[1..]` on an empty rest, exit 101).
+        // It must print usage and return the usage-error code 2;
+        // `meta --help` prints usage and returns 0. Neither may reach
+        // a broker call.
+        assert_eq!(cmd_meta(&[]), 2);
+        assert_eq!(cmd_meta(&["--help".to_string()]), 0);
+    }
+
+    #[test]
+    fn list_marks_manual_only_rows_9178() {
+        let cells = list_row_cells(&json!({
+            "id": 7,
+            "priority": 10,
+            "status": "queued",
+            "manual_only": true,
+            "created_at": "2026-11-25T00:00:00Z",
+            "title": "manual item",
+        }));
+        assert_eq!(cells[2], "queued (manual-only)");
+    }
 
     #[test]
     fn execution_lane_split_7598() {
@@ -170,6 +281,72 @@ mod tests {
     }
 
     #[test]
+    fn timeline_surfaces_staleness_autocomplete_14268() {
+        // #14268: a claim-time staleness retirement writes exactly
+        // one event, `staleness_autocomplete`, and no `claimed`
+        // event. While the history kind lists omitted it, four
+        // retired tasks read as "zero history events, no result"
+        // through every client surface and were misdiagnosed as
+        // silent completions. Both surfaces that assemble a task's
+        // history query the kind now.
+        let src = include_str!("client/commands_query.rs");
+        let timeline_seg = src
+            .split("fn cmd_timeline(")
+            .nth(1)
+            .and_then(|s| s.split("let resp = call(").next())
+            .unwrap_or("");
+        assert!(
+            timeline_seg.contains("\"staleness_autocomplete\""),
+            "cmd_timeline queries staleness_autocomplete so retirements are visible"
+        );
+        let show_seg = src
+            .split("fn cmd_show(")
+            .nth(1)
+            .and_then(|s| s.split("fn cmd_timeline(").next())
+            .unwrap_or("");
+        assert!(
+            show_seg.contains("\"staleness_autocomplete\""),
+            "cmd_show queries staleness_autocomplete so retirements are visible"
+        );
+    }
+
+    #[test]
+    fn show_and_timeline_surface_suspect_completions_14268() {
+        // #14268 ask 2: the broker stamps a suspect completion and
+        // writes a suspect_completion event, but that only surfaces
+        // if the read paths query the kind — the same blind-spot
+        // shape as #6985 and the staleness_autocomplete half of
+        // #14292. Both per-task surfaces must ask for it.
+        let src = [
+            include_str!("client/transport.rs"),
+            include_str!("client/support.rs"),
+            include_str!("client/commands_query.rs"),
+            include_str!("client/commands_lifecycle.rs"),
+            include_str!("client/fallback_stack.rs"),
+            include_str!("client.rs"),
+        ]
+        .concat();
+        let show = src
+            .split("fn cmd_show(")
+            .nth(1)
+            .and_then(|s| s.split("fn cmd_timeline(").next())
+            .unwrap_or("");
+        assert!(
+            show.contains("\"suspect_completion\""),
+            "cmd_show queries suspect_completion so a suspect completion is visible in a task's history"
+        );
+        let timeline = src
+            .split("fn cmd_timeline(")
+            .nth(1)
+            .and_then(|s| s.split("let resp = call(").next())
+            .unwrap_or("");
+        assert!(
+            timeline.contains("\"suspect_completion\""),
+            "cmd_timeline queries suspect_completion so a suspect completion is visible on the timeline"
+        );
+    }
+
+    #[test]
     fn collapse_timeline_9046_drops_only_duplicate_writes() {
         // #9046 oracle: same (kind, session, leaf, trigger) inside
         // 120 s = one record written by two surfaces; a changed
@@ -193,6 +370,55 @@ mod tests {
         ]);
         let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
         assert_eq!(ids, vec![1, 3, 4]);
+    }
+
+    #[test]
+    fn fold_task_events_16383_keeps_only_history_kinds_in_id_order() {
+        // #16383 oracle: the batched show/timeline read folds one
+        // unfiltered /events-list page client-side — history kinds
+        // survive (with timeline_event's normalization:
+        // lane_session_bound reads as session_bound), every other
+        // recorded kind stays out, and the result is in event-id
+        // order regardless of page order.
+        let rows = vec![
+            json!({"id": 3, "kind": "heartbeat", "detail": {}, "created_at": "2026-11-28T00:00:03Z"}),
+            json!({"id": 2, "kind": "lane_session_bound", "detail": {"session_id": "ses_a"}, "created_at": "2026-11-28T00:00:02Z"}),
+            json!({"id": 1, "kind": "claimed", "detail": {"session_id": "ses_a"}, "created_at": "2026-11-28T00:00:01Z"}),
+            json!({"id": 4, "kind": "note_added", "detail": {}, "created_at": "2026-11-28T00:00:04Z"}),
+        ];
+        let out = fold_task_events(&rows, &["claimed", "lane_session_bound", "session_bound"]);
+        let kinds: Vec<&str> = out.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["claimed", "session_bound"]);
+        let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![1, 2]);
+    }
+
+    #[test]
+    fn show_and_timeline_batch_events_list_16383() {
+        // #16383: show and timeline assemble a task's history
+        // through the batched fetch_task_events (one unfiltered
+        // /events-list call + the client-side fold) instead of
+        // looping one call per kind; the per-kind loop survives
+        // only inside fetch_task_events as its saturation fallback.
+        let src = include_str!("client/commands_query.rs");
+        let show = src
+            .split("fn cmd_show(")
+            .nth(1)
+            .and_then(|s| s.split("fn cmd_timeline(").next())
+            .unwrap_or("");
+        assert!(
+            show.contains("fetch_task_events(task_id, &history_kinds)"),
+            "cmd_show reads its history through the batched fetch"
+        );
+        let timeline = src
+            .split("fn cmd_timeline(")
+            .nth(1)
+            .and_then(|s| s.split("pub(super) fn rollup_event(").next())
+            .unwrap_or("");
+        assert!(
+            timeline.contains("fetch_task_events(task_id, &timeline_kinds)"),
+            "cmd_timeline reads its history through the batched fetch"
+        );
     }
 
     #[test]
@@ -234,6 +460,7 @@ mod tests {
                     "lease-seconds",
                     "lane",
                     "task",
+                    "tasks",
                     "count",
                     "from-session",
                     "platform",
@@ -245,8 +472,9 @@ mod tests {
                     "pool",
                     "launched-by",
                     "remaining-budget-minutes",
+                    "manual-override",
                 ],
-                &["handoff", "bind"],
+                &["handoff", "bind", "take-over"],
             )
         };
         // Bare: no arguments at all — the probing shape.
@@ -277,6 +505,7 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--task", "123"]), &None).is_none());
+        assert!(bare_claim_refusal(&mk(&["--tasks", "123,124"]), &None).is_none());
         assert!(bare_claim_refusal(&mk(&["--filter", "repo = code"]), &None).is_none());
         assert!(
             bare_claim_refusal(
@@ -286,6 +515,15 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--handoff"]), &None).is_none());
+        // #19313: a directed claim that carries a manual override is
+        // still claim intent, not a bare claim.
+        assert!(
+            bare_claim_refusal(
+                &mk(&["--task", "123", "--manual-override", "verified"]),
+                &None
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -302,6 +540,36 @@ mod tests {
         assert_eq!(re.ev.session_id.as_deref(), Some("ses_a1"));
         let no_task = json!({"id": 8, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"});
         assert!(rollup_event(&no_task).is_none());
+    }
+
+    #[test]
+    fn events_list_rows_reads_the_broker_envelope() {
+        // #16904 item 3 oracle: the broker's verb_events_list
+        // envelope — {"ok": true, "row": {"rows": [...],
+        // "task_id": ...}} — is the only shape cmd_models may
+        // read. A flat {"events": [...]} body is not a broker
+        // shape (it was the stale read that made `fleet queue
+        // models` report every broker as not serving the
+        // cross-task read), and an error envelope from an older
+        // broker that hard-requires task_id must stay None so
+        // cmd_models keeps its not-served exit.
+        let resp = json!({
+            "ok": true,
+            "row": {"rows": [
+                {"id": 7, "task_id": 42, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"},
+                {"id": 8, "task_id": 43, "kind": "completed", "detail": "{}", "created_at": "2026-11-14T17:14:09Z"},
+            ], "task_id": null},
+        });
+        let rows = events_list_rows(&resp).expect("broker envelope parses");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("task_id").and_then(|v| v.as_i64()), Some(42));
+
+        let flat = json!({"events": [{"id": 7, "task_id": 42}]});
+        assert!(events_list_rows(&flat).is_none());
+        let err = json!({"ok": false, "error": "task_id is required"});
+        assert!(events_list_rows(&err).is_none());
+        let no_rows = json!({"ok": true, "row": {"task_id": null}});
+        assert!(events_list_rows(&no_rows).is_none());
     }
 
     #[test]
@@ -364,6 +632,52 @@ mod tests {
     fn iso_utc_formats_the_store_shape() {
         assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_utc(1_794_676_389), "2026-11-14T17:13:09Z");
+    }
+
+    #[test]
+    fn timeline_interleaves_notes_into_one_story_14170_q4() {
+        // #14170 Q4 oracle: notes and events render as one
+        // chronological story; each keeps its own order, and a
+        // same-second tie puts the event first.
+        let ev = |id: i64, us: i64| TimelineEvent {
+            id,
+            kind: "claimed".to_string(),
+            session_id: None,
+            provider: None,
+            model: None,
+            variant: None,
+            trigger: None,
+            created_at: format!("e{id}"),
+            created_us: us,
+        };
+        let note = |id: i64, us: i64| TimelineNote {
+            id,
+            author: "w".to_string(),
+            author_kind: "agent".to_string(),
+            session_id: None,
+            provider: None,
+            model: None,
+            variant: None,
+            body: format!("n{id}\nsecond line"),
+            created_at: format!("n{id}"),
+            created_us: us,
+            edited_at: None,
+            deleted_at: None,
+        };
+        let events = [ev(1, 10), ev(2, 20), ev(3, 40)];
+        let notes = [note(7, 5), note(8, 20), note(9, 30), note(10, 50)];
+        let story: Vec<String> = interleave_notes(&events, &notes)
+            .iter()
+            .map(|e| match e {
+                TimelineEntry::Event(ev) => ev.created_at.clone(),
+                TimelineEntry::Note(n) => n.created_at.clone(),
+            })
+            .collect();
+        assert_eq!(story, ["n7", "e1", "e2", "n8", "n9", "e3", "n10"]);
+        let line = format_timeline_note(&note(7, 5));
+        assert!(line.starts_with("n7  note #7  by w"), "{line}");
+        assert!(line.ends_with("\n    n7\n    second line"), "{line}");
+        assert!(interleave_notes(&[], &[]).is_empty());
     }
 
     #[test]
@@ -502,6 +816,50 @@ mod tests {
     }
 
     #[test]
+    fn profile_model_stamp_reads_the_enrolled_record() {
+        // #16904 oracle: the claim stamp of last resort is the
+        // profile's recorded model (#14843) — provider and id
+        // together, variant optional, exactly as enrolment writes
+        // it. A record naming only one half stamps nothing, and a
+        // profile with no model (the common enrolment) stamps
+        // nothing rather than inventing a leaf.
+        let full = json!({
+            "name": "felix", "kind": "muse",
+            "model": {"provider": "anthropic", "id": "claude-opus-4-1", "variant": "high"},
+        });
+        assert_eq!(
+            profile_model_stamp(&full),
+            Some((
+                "anthropic".to_string(),
+                "claude-opus-4-1".to_string(),
+                Some("high".to_string()),
+            ))
+        );
+        let no_variant = json!({
+            "name": "w", "kind": "opencode",
+            "model": {"provider": "opencode-route", "id": "workhorse"},
+        });
+        assert_eq!(
+            profile_model_stamp(&no_variant),
+            Some(("opencode-route".to_string(), "workhorse".to_string(), None))
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "anthropic"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"id": "claude-opus-4-1"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "  ", "id": "x"}})),
+            None
+        );
+        assert_eq!(profile_model_stamp(&json!({"name": "felix"})), None);
+        assert_eq!(profile_model_stamp(&json!({})), None);
+    }
+
+    #[test]
     fn b64_encode_matches_the_standard_alphabet() {
         // The server's Basic auth is the only consumer; vectors
         // are the RFC 4648 canonical set.
@@ -530,12 +888,83 @@ mod tests {
         assert_eq!(batch_count_flag(Some(1)), Ok(1));
         assert_eq!(batch_count_flag(Some(2)), Ok(2));
         assert_eq!(
-            batch_count_flag(Some(crate::turso_queue::BATCH_CLAIM_MAX)),
-            Ok(crate::turso_queue::BATCH_CLAIM_MAX)
+            batch_count_flag(Some(crate::BATCH_CLAIM_MAX)),
+            Ok(crate::BATCH_CLAIM_MAX)
         );
         assert!(batch_count_flag(Some(0)).is_err());
         assert!(batch_count_flag(Some(-3)).is_err());
-        assert!(batch_count_flag(Some(crate::turso_queue::BATCH_CLAIM_MAX + 1)).is_err());
+        assert!(batch_count_flag(Some(crate::BATCH_CLAIM_MAX + 1)).is_err());
+    }
+
+    #[test]
+    fn repeated_task_flag_accumulates_for_batch_by_id_9178() {
+        // #9178 §3 (ported from PR #16396): --task repeats to name
+        // a batch. Oracle: every occurrence is kept (repeated and
+        // comma-joined forms read alike), while any other repeated
+        // flag stays a usage error.
+        let argv = |words: &[&str]| words.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let args = parse_args_inner_multi(
+            &argv(&["--task", "11", "--task", "22"]),
+            &["task"],
+            &[],
+            &["task"],
+        )
+        .unwrap();
+        assert_eq!(args.get_list("task"), vec!["11", "22"]);
+        assert_eq!(args.get("task").as_deref(), Some("11,22"));
+        let args = parse_args_inner_multi(
+            &argv(&["--task", "11,22", "--task", "33"]),
+            &["task"],
+            &[],
+            &["task"],
+        )
+        .unwrap();
+        assert_eq!(args.get_list("task"), vec!["11", "22", "33"]);
+        let single =
+            parse_args_inner_multi(&argv(&["--task", "11"]), &["task"], &[], &["task"]).unwrap();
+        assert_eq!(single.get_i64("task"), Some(11));
+        // A repeated non-repeatable flag is still rejected.
+        assert!(
+            parse_args_inner_multi(
+                &argv(&["--worker", "a", "--worker", "b"]),
+                &["worker"],
+                &[],
+                &[]
+            )
+            .is_err()
+        );
+        // A repeatable boolean is still a duplicate-flag error.
+        assert!(
+            parse_args_inner_multi(
+                &argv(&["--bind", "--bind"]),
+                &["task"],
+                &["bind"],
+                &["bind"],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn task_ids_flag_parses_the_named_batch_9178() {
+        // #9178 §3 oracle: --tasks names the batch explicitly —
+        // a comma-separated list of positive ids, whitespace
+        // tolerated; an absent flag is no batch; anything else
+        // is a usage error, never a silent pick.
+        assert_eq!(parse_task_ids_flag(None), Ok(vec![]));
+        assert_eq!(
+            parse_task_ids_flag(Some("12,34".to_string())),
+            Ok(vec![12, 34])
+        );
+        assert_eq!(
+            parse_task_ids_flag(Some(" 7 , 8 ,9".to_string())),
+            Ok(vec![7, 8, 9])
+        );
+        assert!(parse_task_ids_flag(Some("".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("0".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("-3".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("12,x".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("12,".to_string())).is_err());
     }
 
     #[test]
@@ -681,6 +1110,106 @@ mod tests {
         assert_eq!(v["verb"], json!("/claim"));
         assert_eq!(v["broker_exit"], json!(4));
         assert_eq!(FALLBACK_SWITCH_EXIT, 6);
+    }
+
+    #[test]
+    fn mode_line_reports_the_route_the_verb_actually_used() {
+        // #8581 oracle: the client adapter selects through
+        // route_for — a served verb on a healthy store reports
+        // normal/cloud; a failed GitHub leg degrades the mode,
+        // not the route (writes before reads); a dead store with
+        // no client-held replica lands on the marker fallback,
+        // db-degraded.
+        let v = mode_line_for("claim", legs_served(true, true)).json_value();
+        assert_eq!(
+            v,
+            json!({"verb": "claim", "mode": "normal", "route": "cloud"})
+        );
+        let v = mode_line_for("claim", legs_served(true, false)).json_value();
+        assert_eq!(
+            v,
+            json!({"verb": "claim", "mode": "gh-read-degraded", "route": "cloud"})
+        );
+        let v = mode_line_for("claim", legs_served(false, true)).json_value();
+        assert_eq!(
+            v,
+            json!({"verb": "claim", "mode": "gh-write-degraded", "route": "cloud"})
+        );
+        let v = mode_line_for("/claim", legs_store_down()).json_value();
+        assert_eq!(
+            v,
+            json!({"verb": "claim", "mode": "db-degraded", "route": "github-markers"})
+        );
+        // The bind path is the claim verb served in one round
+        // trip: /claim-flow reports as "claim".
+        let v = mode_line_for("/claim-flow", legs_store_down()).json_value();
+        assert_eq!(v["verb"], json!("claim"));
+        assert_eq!(v["route"], json!("github-markers"));
+    }
+
+    #[test]
+    fn fallback_switch_json_carries_the_contract_mode_line() {
+        // #8581: the switch envelope names the mode and route the
+        // contract assigns to a primary-store failure with no
+        // local replica: db-degraded on github-markers, under the
+        // same mode_line shape the served path prints.
+        let v = fallback_switch_json("/heartbeat", 3, "broker unreachable");
+        assert_eq!(
+            v["mode_line"],
+            json!({"verb": "heartbeat", "mode": "db-degraded", "route": "github-markers"})
+        );
+    }
+
+    #[test]
+    fn attach_mode_line_adds_the_key_to_objects_only() {
+        // #8581: the mode line rides the verb's printed object
+        // under `mode_line` (the guard_warning /
+        // claim_flow_partial additive-key pattern); a non-object
+        // output has nowhere to carry it and is left untouched.
+        let mut row = json!({"id": 7, "status": "claimed"});
+        attach_mode_line(&mut row, "heartbeat", legs_served(true, true));
+        assert_eq!(
+            row["mode_line"],
+            json!({"verb": "heartbeat", "mode": "normal", "route": "cloud"})
+        );
+        assert_eq!(row["id"], json!(7));
+        let mut scalar = json!(5);
+        attach_mode_line(&mut scalar, "heartbeat", legs_served(true, true));
+        assert_eq!(scalar, json!(5));
+    }
+
+    #[test]
+    fn served_lifecycle_verbs_report_normal_cloud() {
+        // #8581 acceptance remainder: every task-row lifecycle
+        // verb whose served path prints the broker's row carries
+        // the contract mode line — a broker-served verb on a
+        // healthy store reports normal/cloud under its own CLI
+        // verb name (claim/heartbeat/checkpoint wire their legs
+        // explicitly and are covered above).
+        for verb in [
+            "release",
+            "lane",
+            "bind",
+            "park",
+            "wake",
+            "block",
+            "unblock",
+            "dep-recheck",
+            "quarantine-recheck",
+            "time-recheck",
+            "cancel",
+            "revive",
+            "fail",
+            "complete",
+        ] {
+            let row = served_row(json!({"id": 7, "status": "claimed"}), verb);
+            assert_eq!(
+                row["mode_line"],
+                json!({"verb": verb, "mode": "normal", "route": "cloud"}),
+                "served_row for {verb}"
+            );
+            assert_eq!(row["id"], json!(7));
+        }
     }
 
     #[test]
@@ -860,6 +1389,27 @@ mod tests {
         let truncated = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[]";
         let error = finish_direct_response(truncated).unwrap_err();
         assert!(error.contains("response truncated"), "{error}");
+    }
+
+    #[test]
+    fn finish_direct_response_http_errors_are_errs_not_dies() {
+        // #17074 oracle: the recorded laptop-down error shape — a
+        // native leg answering HTTP 500 with the broker's own error
+        // text — must come back as an Err carrying that text, so
+        // broker_roundtrip can fall through to the hosted door
+        // instead of the process dying inside the native leg.
+        let body = "{\"error\":\"broker: TimeoutError: timed out\"}";
+        let response = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let error = finish_direct_response(response.as_bytes()).unwrap_err();
+        assert_eq!(error, "broker: TimeoutError: timed out");
+
+        let unauthorized = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
+        let error = finish_direct_response(unauthorized).unwrap_err();
+        assert!(error.contains("rejected the client token"), "{error}");
     }
 
     #[test]
@@ -1227,6 +1777,172 @@ mod tests {
         assert_eq!(unknown["truncated"], json!(false));
         assert_eq!(list_total(&limited), Some(5));
         assert_eq!(list_total(&json!({"rows": []})), None);
+    }
+
+    #[test]
+    fn exact_status_found_on_the_exact_match() {
+        // #8581 pilot oracle: the authoritative reply carrying
+        // the exact task is `found`; the row rides attributed to
+        // the cloud source with the row's own timestamp, and the
+        // mode/route are the contract's served values.
+        let resp = Ok(json!({
+            "ok": true, "total": 1, "truncated": false,
+            "rows": [{"id": 7, "queue": "repo-health", "status": "claimed",
+                      "updated_at": "2026-11-23T12:00:00Z"}],
+        }));
+        let (rec, code) = exact_task_status("repo-health", 7, resp, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 0);
+        assert_eq!(rec["verb"], json!("list"));
+        assert_eq!(rec["mode"], json!("normal"));
+        assert_eq!(rec["route"], json!("cloud"));
+        assert_eq!(rec["result"], json!("found"));
+        assert_eq!(rec["source"], json!("cloud"));
+        assert_eq!(rec["as_of"], json!("2026-11-23T12:05:00Z"));
+        assert_eq!(rec["task"]["status"], json!("claimed"));
+        assert_eq!(rec["task_as_of"], json!("2026-11-23T12:00:00Z"));
+    }
+
+    #[test]
+    fn exact_status_not_found_only_on_a_complete_authoritative_zero() {
+        // #8581 pilot oracle: `not_found` is reserved for the
+        // certified zero — ok reply, empty rows, total reported
+        // as 0, no truncation.
+        let resp = Ok(json!({"ok": true, "total": 0, "truncated": false, "rows": []}));
+        let (rec, code) = exact_task_status("repo-health", 7, resp, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 1);
+        assert_eq!(rec["result"], json!("not_found"));
+        assert_eq!(rec["mode"], json!("normal"));
+        assert_eq!(rec["route"], json!("cloud"));
+        assert!(rec.get("task").is_none());
+    }
+
+    #[test]
+    fn exact_status_zero_without_a_total_is_partial() {
+        // A zero the broker never certified (pre-#10376 reply, no
+        // total) cannot be told apart from an unread window:
+        // partial, never absence.
+        let resp = Ok(json!({"ok": true, "rows": []}));
+        let (rec, code) = exact_task_status("repo-health", 7, resp, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("partial"));
+        assert_eq!(rec["detail"], json!("total_unreported"));
+    }
+
+    #[test]
+    fn exact_status_truncated_window_is_partial_never_absence() {
+        // The matching set is larger than the window — the task
+        // may sit beyond it, flagged or merely implied by total.
+        let flagged = Ok(json!({"ok": true, "total": 5, "truncated": true, "rows": []}));
+        let (rec, code) = exact_task_status("repo-health", 7, flagged, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("partial"));
+        assert_eq!(rec["detail"], json!("truncated_reply"));
+        let implied = Ok(json!({
+            "ok": true, "total": 9, "truncated": false,
+            "rows": [{"id": 8, "queue": "repo-health"}],
+        }));
+        let (rec, code) = exact_task_status("repo-health", 7, implied, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("partial"));
+        assert_eq!(rec["detail"], json!("truncated_reply"));
+    }
+
+    #[test]
+    fn exact_status_complete_reply_naming_other_tasks_is_partial() {
+        // A complete, certified reply that names a different task
+        // means the broker did not scope the read; its silence
+        // about our task certifies nothing.
+        let resp = Ok(json!({
+            "ok": true, "total": 1, "truncated": false,
+            "rows": [{"id": 8, "queue": "repo-health"}],
+        }));
+        let (rec, code) = exact_task_status("repo-health", 7, resp, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("partial"));
+        assert_eq!(rec["detail"], json!("unscoped_reply"));
+    }
+
+    #[test]
+    fn exact_status_row_for_a_different_queue_is_unknown() {
+        // Identity mismatch: the matching id arrived wearing a
+        // different queue than the one asked about — the answer
+        // is not about the task this seat scoped, so the state
+        // is unknown, not found.
+        let resp = Ok(json!({
+            "ok": true, "total": 1, "truncated": false,
+            "rows": [{"id": 7, "queue": "someone-elses", "status": "claimed"}],
+        }));
+        let (rec, code) = exact_task_status("repo-health", 7, resp, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("unknown"));
+        assert_eq!(rec["detail"], json!("identity_mismatch"));
+        assert!(rec.get("task").is_none());
+    }
+
+    #[test]
+    fn exact_status_malformed_reply_is_unknown() {
+        // No rows array, or no ok flag at all: nothing readable
+        // was learned, and neither shape may read as absence.
+        let no_rows = Ok(json!({"ok": true, "total": 0}));
+        let (rec, code) = exact_task_status("repo-health", 7, no_rows, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("unknown"));
+        assert_eq!(rec["detail"], json!("malformed_reply"));
+        let no_ok = Ok(json!({"rows": [], "total": 0, "truncated": false}));
+        let (rec, code) = exact_task_status("repo-health", 7, no_ok, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("unknown"));
+        assert_eq!(rec["detail"], json!("malformed_reply"));
+    }
+
+    #[test]
+    fn exact_status_transport_failure_is_unknown_unavailable() {
+        // No envelope at all: the record names the attempted
+        // route family as unavailable and claims no fallback —
+        // this slice attempts none.
+        let resp = Err((3, "queue-broker socket missing".to_string()));
+        let (rec, code) = exact_task_status("repo-health", 7, resp, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("unknown"));
+        assert_eq!(rec["detail"], json!("unavailable"));
+        assert_eq!(rec["mode"], json!("db-degraded"));
+        assert_eq!(rec["route"], json!("unavailable"));
+        assert!(rec.get("source").is_none());
+    }
+
+    #[test]
+    fn exact_status_denial_is_unknown_denied_and_never_absence() {
+        // Denied at the transport leg and denied by envelope are
+        // the same outcome class, distinct from unavailable —
+        // and a denial is never retried under another identity.
+        let at_transport = Err((3, "session proxy: unauthorized token".to_string()));
+        let (rec, code) = exact_task_status("repo-health", 7, at_transport, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 3);
+        assert_eq!(rec["result"], json!("unknown"));
+        assert_eq!(rec["detail"], json!("denied"));
+        let by_envelope =
+            Ok(json!({"ok": false, "error": "permission denied for this queue", "exit": 4}));
+        let (rec, code) = exact_task_status("repo-health", 7, by_envelope, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 4);
+        assert_eq!(rec["result"], json!("unknown"));
+        assert_eq!(rec["detail"], json!("denied"));
+    }
+
+    #[test]
+    fn exact_status_broker_error_envelope_is_unknown_with_its_exit() {
+        // {ok:false} without its own exit defaults to 4, the
+        // unwrap parity of the text verbs; an envelope exit is
+        // carried through untouched.
+        let plain = Ok(json!({"ok": false, "error": "store exploded"}));
+        let (rec, code) = exact_task_status("repo-health", 7, plain, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 4);
+        assert_eq!(rec["result"], json!("unknown"));
+        assert_eq!(rec["detail"], json!("broker_error"));
+        assert_eq!(rec["error"], json!("store exploded"));
+        let exited = Ok(json!({"ok": false, "error": "store exploded", "exit": 9}));
+        let (rec, code) = exact_task_status("repo-health", 7, exited, "2026-11-23T12:05:00Z");
+        assert_eq!(code, 9);
+        assert_eq!(rec["detail"], json!("broker_error"));
     }
 
     #[test]
@@ -2136,6 +2852,28 @@ esac
     }
 
     #[test]
+    fn completion_telemetry_route_claim_model_is_the_pool_not_the_model() {
+        // A transfer-stamped claim through the route provider: its
+        // claim_model holds the route id (the pool), never a serving
+        // leaf, so the session's leaf supplies the model — and with
+        // no session record the model is an honest null rather than
+        // the route alias.
+        let claim = json!({"claim_provider": "opencode-route", "claim_model": "workhorse"});
+        let session = json!({"data": {
+            "model": {"providerID": "opencode-route", "id": "workhorse"},
+            "route_usage": {"lastServing": {
+                "providerID": "anthropic", "modelID": "claude-opus-4-1", "variant": "medium"
+            }},
+        }});
+        let derived = derive_completion_telemetry(&claim, Some(&session));
+        assert_eq!(derived["model"], json!("claude-opus-4-1"));
+        assert_eq!(derived["effort"], json!("medium"));
+        assert_eq!(derived["pool"], json!("workhorse"));
+        let derived = derive_completion_telemetry(&claim, None);
+        assert_eq!(derived["model"], Value::Null);
+    }
+
+    #[test]
     fn completion_telemetry_always_carries_all_four_keys() {
         let derived = derive_completion_telemetry(&json!({}), None);
         for field in TELEMETRY_FIELDS {
@@ -2166,6 +2904,32 @@ esac
             Some("ses_row")
         );
         assert_eq!(completion_session_id(None, &json!({})), None);
+    }
+
+    #[test]
+    fn drop_dep_list_parses_the_block_ref_forms() {
+        // #12777 oracle (client half): --drop-dep takes the
+        // refs block's --blocked-by-* flags take, kind-prefixed,
+        // and refuses anything else before a byte is sent.
+        let deps = parse_drop_dep_list(
+            "issue:developing-today/code#9513, task:20408, ci:developing-today/code#777, pr:developing-today/code#9513",
+        )
+        .expect("the four ref forms parse");
+        assert_eq!(
+            deps,
+            vec![
+                json!({"kind": "issue", "repo": "developing-today/code", "number": 9513}),
+                json!({"kind": "task", "task_id": 20408}),
+                json!({"kind": "ci", "repo": "developing-today/code", "run_id": 777}),
+                json!({"kind": "pr", "repo": "developing-today/code", "number": 9513}),
+            ]
+        );
+        assert_eq!(parse_drop_dep_list("").expect("empty"), Vec::<Value>::new());
+        assert!(parse_drop_dep_list("issue:9513").is_err());
+        assert!(parse_drop_dep_list("issue:developing-today/code").is_err());
+        assert!(parse_drop_dep_list("bogus:developing-today/code#1").is_err());
+        assert!(parse_drop_dep_list("task:abc").is_err());
+        assert!(parse_drop_dep_list("9513").is_err());
     }
 
     // ---- #10838: per-verb --help, usage-on-error, bare-list note ----
@@ -2336,9 +3100,106 @@ esac
                     .count();
                 assert_eq!(positionals, n, "usage for {verb:?} positionals: {synopsis}");
             }
+            // Required-vs-optional is part of the contract (#13174): a
+            // flag the handler dies without must be written bare in the
+            // synopsis, and a flag written bare must be one the handler
+            // dies without. The requirement is read from the handlers'
+            // own die(2, ...) messages — "<verb>: --<flag> ... is
+            // required" and the "<verb> requires --<flag>" form — so a
+            // requirement added without its usage (or the reverse)
+            // fails here. Conditional requirements are phrased
+            // differently in the source (claim --bind's --session-id,
+            // lane's --limit-reason) and stay out of this set.
+            let mut source_required: Vec<String> = want
+                .iter()
+                .filter(|flag| {
+                    let colon_form = format!("{verb}: --{flag}");
+                    let requires_form = format!("{verb} requires --{flag}");
+                    if src.contains(&requires_form) {
+                        return true;
+                    }
+                    src.match_indices(&colon_form).any(|(at, _)| {
+                        let rest = &src[at + colon_form.len()..];
+                        let literal = &rest[..rest.find('"').unwrap_or(rest.len())];
+                        literal.contains("is required")
+                    })
+                })
+                .cloned()
+                .collect();
+            source_required.sort();
+            // Flags written outside any [...] group in the synopsis.
+            let mut depth = 0i32;
+            let mut documented_required: Vec<String> = Vec::new();
+            let mut chars = synopsis.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '[' => depth += 1,
+                    ']' => depth -= 1,
+                    '-' if depth == 0 && chars.peek() == Some(&'-') => {
+                        chars.next();
+                        let name: String = chars
+                            .by_ref()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                            .collect();
+                        if !name.is_empty() {
+                            documented_required.push(name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            documented_required.sort();
+            documented_required.dedup();
+            assert_eq!(
+                documented_required, source_required,
+                "usage for {verb:?} must write required flags bare and optional flags bracketed: {synopsis}"
+            );
             checked += 1;
         }
         assert!(checked >= 30, "scanned only {checked} verbs");
+    }
+
+    /// #13175: the parity test above cross-checks the per-verb
+    /// usages against the parsers, but TOP_USAGE — the text a cold
+    /// session reads first — drifted on its own (its fallback line
+    /// omitted `complete`; its lifecycle lines omitted `[--lane
+    /// <id>]`). Every single-verb TOP_USAGE line must list exactly
+    /// the flags of that verb's own usage synopsis. Group lines
+    /// (ending in `...`) summarize multi-verb surfaces whose own
+    /// usages carry the flags, and stay out of this check.
+    #[test]
+    fn top_usage_lines_match_per_verb_usage() {
+        let flags = |text: &str| -> Vec<String> {
+            let mut out: Vec<String> = text
+                .split(|c: char| c == ' ' || c == '[' || c == ']' || c == '|')
+                .filter_map(|w| w.strip_prefix("--"))
+                .map(|w| w.split('=').next().unwrap().to_string())
+                .collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        let mut checked = 0;
+        for line in TOP_USAGE.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.ends_with("...") {
+                continue;
+            }
+            let verb = line.split_whitespace().next().unwrap_or("");
+            let text = usage(verb);
+            if text == TOP_USAGE {
+                // Not a verb with its own usage (header lines).
+                continue;
+            }
+            let synopsis = text.lines().next().unwrap();
+            assert_eq!(
+                flags(line),
+                flags(synopsis),
+                "TOP_USAGE line for {verb:?} must list exactly the flags of its usage: {line}"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 25, "checked only {checked} TOP_USAGE lines");
     }
 
     #[test]

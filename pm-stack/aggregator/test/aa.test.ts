@@ -27,6 +27,7 @@ import {
   testRunsFromSheetRows,
   type AaRawPayload,
 } from "../src/aa.ts";
+import { toggleCompareSelection } from "../src/assets/aa-explorer-computations.js";
 import { PAGES } from "../src/pages.ts";
 import { renderAa } from "../src/render.ts";
 import { FIXTURE_AA, fixtureSource } from "../src/sources/fixtures.ts";
@@ -339,7 +340,9 @@ describe("explorer points (charts + perspectives)", () => {
   // cost frontier, off the time frontier, beaten by nobody on all
   // three axes at once (A costs more). The reference design's exact
   // semantics, in data form.
-  function sectionWith(rows: { family: string; score: number; cost: number; time: number }[]): AaSection {
+  type FixtureRow = { family: string; score: number | null; cost: number | null; time: number | null };
+
+  function sectionWith(rows: FixtureRow[]): AaSection {
     const rankings: AaRanking[] = rows.map((r, i) => ({
       rowIndex: i,
       testRunKey: `k${i}`,
@@ -434,6 +437,105 @@ describe("explorer points (charts + perspectives)", () => {
     expect(ghost.frontierCostTime).toBe(false);
     expect(ghost.beatenBy).toEqual([]);
   });
+
+  test("Pareto sweep preserves equal-coordinate duplicates and same-axis domination", () => {
+    const pts = aaPoints(
+      sectionWith([
+        { family: "higher-y", score: 50, cost: 1, time: 5 },
+        { family: "same-x-min", score: 50, cost: 1, time: 3 },
+        { family: "duplicate", score: 50, cost: 1, time: 3 },
+        { family: "same-y-later-x", score: 50, cost: 2, time: 3 },
+        { family: "dominated", score: 50, cost: 2, time: 4 },
+        { family: "lower-y", score: 50, cost: 3, time: 2 },
+      ]),
+    );
+    expect(pts.filter((p) => p.frontierCostTime).map((p) => p.family)).toEqual(["same-x-min", "duplicate", "lower-y"]);
+  });
+
+  test("AA and CAI Pareto flags match the all-pairs dominance oracle under generated inputs", () => {
+    // Independent model: a point is dominated iff another point is no
+    // worse on either axis and strictly better on at least one axis.
+    type Pair = readonly [number | null, number | null];
+    const nonDominated = (pairs: Pair[], i: number): boolean => {
+      const [x, y] = pairs[i];
+      if (x === null || y === null) return false;
+      return !pairs.some(([a, b]) => a !== null && b !== null && a <= x && b <= y && (a < x || b < y));
+    };
+
+    let state = 0x50415245; // fixed seed; a failure names its generated case
+    const draw = (limit: number): number => {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      return Math.floor((state / 2 ** 32) * limit);
+    };
+    // A small domain makes ties common. Non-finite numbers exercise the
+    // pure projection APIs directly (feed decoding normalizes them to null).
+    const values = [null, -0, 0, 1, 2, 3, 5, 8, NaN, -Infinity, Infinity];
+    const value = () => values[draw(values.length)];
+    const negated = (n: number | null) => (n === null ? null : -n);
+
+    for (let sample = 0; sample < 2_048; sample++) {
+      const rows: FixtureRow[] = Array.from({ length: draw(24) }, (_, i) => ({
+        family: `row-${i}`,
+        score: value(),
+        cost: value(),
+        time: value(),
+      }));
+      for (let i = rows.length - 1; i > 0; i--) {
+        const j = draw(i + 1);
+        [rows[i], rows[j]] = [rows[j], rows[i]];
+      }
+
+      const costScore = rows.map((r): Pair => [r.cost, negated(r.score)]);
+      const timeScore = rows.map((r): Pair => [r.time, negated(r.score)]);
+      const costTime = rows.map((r): Pair => [r.cost, r.time]);
+      const expected = rows.map((r, i) => ({
+        family: r.family,
+        frontierCost: nonDominated(costScore, i),
+        frontierTime: nonDominated(timeScore, i),
+        frontierCostTime: nonDominated(costTime, i),
+      }));
+
+      const aa = sectionWith(rows);
+      // Exercise AA's joined cost/time fallback as well as direct metrics.
+      for (let i = 0; i < rows.length; i++) {
+        if (i % 2 === 0) aa.rankings[i].costTask = null;
+        if (i % 3 === 0) aa.rankings[i].timeTaskSec = null;
+      }
+
+      const cai = rows.map(
+        (r): AaCaiRow => ({
+          modelName: r.family,
+          family: r.family,
+          creator: "Test",
+          effort: null,
+          version: "v1.5",
+          score: r.score,
+          cost: r.cost,
+          wallSec: r.time,
+          tokensPerTask: null,
+          harness: null,
+          deepSwe: null,
+          terminalBench: null,
+          sweAtlas: null,
+          snapshotDate: null,
+          sourceUrl: null,
+        }),
+      );
+
+      for (const [source, points] of [
+        ["AA", aaPoints(aa)],
+        ["CAI", aaCaiPoints(cai)],
+      ] as const) {
+        const flags = points.map(({ family, frontierCost, frontierTime, frontierCostTime }) => ({
+          family,
+          frontierCost,
+          frontierTime,
+          frontierCostTime,
+        }));
+        expect(flags, `${source} generated case ${sample}`).toEqual(expected);
+      }
+    }
+  });
 });
 
 describe("fleet catalog (Model Explorer)", () => {
@@ -496,6 +598,51 @@ describe("fleet catalog (Model Explorer)", () => {
     expect(muse.goCapUsd).toBe(12);
     const gemini = catalog!.find((e) => e.id === "opencode-go.popesdrew/gemini-4-argon-contributor")!;
     expect(gemini.goCapUsd).toBe(12);
+  });
+
+  test("aaCatalogFromConfig includes ranking-only Carbon as measured/estimated non-routable rows", () => {
+    const carbonRows: [string, string, number][] = [
+      ["low", "google|gemini-4-carbon|low|reasoning|fallback-na|aa-v5|snapshot-2026-11-12", 54.2],
+      ["medium", "google|gemini-4-carbon|medium|reasoning|fallback-na|aa-v5|snapshot-2026-11-12", 58.3],
+      ["high", "google|gemini-4-carbon|high|reasoning|fallback-na|aa-v5|snapshot-2026-10-31", 60],
+      ["xhigh", "google|gemini-4-carbon|xhigh|reasoning|fallback-na|aa-v5|snapshot-2026-11-12|estimated", 61],
+    ];
+    const rankings: AaRanking[] = carbonRows.map(([effort, testRunKey, score], rowIndex) => ({
+      rowIndex,
+      testRunKey,
+      modelVariantKey: `google|gemini-4-carbon|${effort}|reasoning|fallback-na`,
+      family: "Gemini 4 Carbon",
+      creator: "Google",
+      effort,
+      benchmarkVersionKey: "AA|v5",
+      rawScore: score,
+      adjustedScore: score,
+      costTask: 7.19,
+      timeTaskSec: null,
+      speedTps: null,
+      qualStatus: "Contender",
+      availability: "yes",
+      eligible: true,
+      intelEffPerUsd: null,
+      usdPerUsableUnit: null,
+      pointsPerDollar: null,
+      pointsPerSecond: null,
+      balancedValue: null,
+      smartValue: null,
+      speedValue: null,
+      rankBalanced: null,
+      rankSmart: null,
+      rankSpeed: null,
+      rankIntelligence: null,
+      rankLowCost: null,
+    }));
+    const catalog = aaCatalogFromConfig('{"provider":{}}', { configs: [], rankings });
+    expect(catalog).not.toBeNull();
+    const carbon = catalog!.filter((entry) => entry.model === "Gemini 4 Carbon");
+    expect(carbon.map((entry) => entry.effort)).toEqual(["high", "low", "medium", "xhigh"]);
+    expect(carbon.every((entry) => entry.configured === false && entry.routes.length === 0)).toBe(true);
+    expect(carbon.map((entry) => entry.estimated)).toEqual([false, false, false, true]);
+    expect(carbon.map((entry) => entry.aaScore)).toEqual([60, 54.2, 58.3, 61]);
   });
 
   test("null on unparseable config", () => {
@@ -688,6 +835,12 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain("Scored configurations without a published cost");
     expect(html).toContain("unpricedScoredPoints"); // the explorer script wires the button list from the computations module
     expect(html).toContain('data-sizeby="xpl-c1"');
+    expect(html).toContain('data-labelby="xpl-c1"'); // #1400: per-chart key/all/none label modes, key by default
+    expect(html).toContain('data-labelby="xpl-c2"');
+    expect(html).toContain('data-labelby="xpl-c3"');
+    expect(html).toContain('<option value="key" selected>Key</option>');
+    expect(html).toContain("resolveLabelMode"); // the draw gate normalizes S.labelBy through the computations module
+    expect(html).toContain("shouldLabelPoint");
     expect(html).toContain('data-dl="xpl-c2"');
     expect(html).toContain('data-tmode="tot"');
     expect(html).toContain('id="xf-baseline"');
@@ -712,6 +865,14 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('id="xpl-recs"'); // recommendations engine
     expect(html).toContain('data-rec="speedPriority"');
     expect(html).toContain('data-recpreset="fast"');
+    expect(html).toContain("function tuneBlock(band)"); // per-band tuning (#1400)
+    expect(html).toContain("S.recBand");
+    expect(html).toContain("data-band-split");
+    expect(html).toContain("data-band-merge");
+    expect(html).toContain("Use even widths");
+    expect(html).toContain("xpl-band-topology-status");
+    expect(html).toContain("bandFractions: S.bandFractions"); // custom boundaries round-trip in saved setups
+    expect(html).toContain("st.bandFractions === undefined ? null"); // older setups restore uniform bands
     expect(html).toContain('id="xpl-bandgroups"'); // band comparisons
     expect(html).toContain('id="xf-bandscale"');
     expect(html).toContain('bandGroup("Fastest within each score band"');
@@ -722,6 +883,11 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('g5, "time", "Time / task (lower is faster)"');
     expect(html).toContain("g6Lanes.push"); // group 6 charts reuse the table's same qualifying choices
     expect(html).toContain('data-pj="inputTokens"'); // task-assumptions projection
+    expect(html).toContain('data-pj="throughputFactor" min="0.5" max="2" step="0.1" value="1"');
+    expect(html).toContain('data-pj="latencyFactor" min="0.5" max="2" step="0.1" value="1"');
+    expect(html).toContain('id="pj-throughput-factor-val">1×</span>');
+    expect(html).toContain('id="pj-latency-factor-val">1×</span>');
+    expect(html).toContain("measured throughput × throughput factor");
     expect(html).toContain('data-pjpreset="repo"');
     expect(html).toContain("Proj. $/task");
     expect(html).toContain('id="xf-ineq-mode"'); // inequality filters with Pareto gaps
@@ -731,6 +897,18 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('id="xf-dl-csv"');
     expect(html).toContain("8152e746"); // batch provenance
     expect(html).toContain("/api/aa.json");
+  });
+
+  test("Site 2 renders an empty six-model comparison tray and catalog controls", () => {
+    const html = renderAa(FIXTURE_AA, PROV);
+    expect(html).toContain('id="xpl-compare-tray"');
+    expect(html).toContain("Compare up to six catalog models side by side");
+    expect(html).toContain("data-compare-model");
+    expect(html).toContain("data-compare-remove");
+    expect(html).toContain("aria-pressed=");
+    expect(html).toContain("The tray is full; remove a model to add another");
+    expect(html).toContain("Add to compare");
+    expect(html).toContain("Side-by-side model comparison, in selected order");
   });
 
   test("null and absent sections render honest banners, no tables", () => {
@@ -771,6 +949,42 @@ describe("aa-explorer manifest + render", () => {
   test("fixtureSource().aa() returns the fixture section", async () => {
     const section = await fixtureSource().aa();
     expect(section?.status).toBe("ok");
+  });
+});
+
+describe("Site 2 compare-tray selection model", () => {
+  test("generated toggle traces match an ordered reference model and never exceed six distinct catalog keys", () => {
+    const referenceToggle = (selected: string[], id: string, limit: number): string[] => {
+      const index = selected.indexOf(id);
+      if (index >= 0) return selected.filter((candidate) => candidate !== id);
+      return selected.length < limit ? [...selected, id] : selected;
+    };
+    let seed = 0x53495432;
+    const draw = (limit: number) => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * limit);
+    };
+    const ids = Array.from({ length: 9 }, (_, index) => `provider/model-${index}`);
+    let observed: string[] = [];
+    let expected: string[] = [];
+
+    for (let step = 0; step < 1_000; step++) {
+      const id = ids[draw(ids.length)];
+      observed = toggleCompareSelection(observed, id, 6);
+      expected = referenceToggle(expected, id, 6);
+      expect(observed).toEqual(expected);
+      expect(observed.length).toBeLessThanOrEqual(6);
+      expect(new Set(observed).size).toBe(observed.length);
+    }
+
+    expect(toggleCompareSelection(["a", "a", "b", "c", "d", "e", "f", "g"], "h", 6)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+    ]);
   });
 });
 
@@ -906,6 +1120,21 @@ describe("aa chart expand + zoom/pan (#3298)", () => {
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     expect(scripts.length).toBeGreaterThan(0);
     for (const script of scripts) expect(() => new Function(script)).not.toThrow();
+  });
+
+  test("band-scale redraws re-run the chart enhancer (#14479)", () => {
+    const html = renderAa(FIXTURE_AA, PROV);
+    // renderBandComparisons() rebuilds #xpl-bandgroups via innerHTML,
+    // destroying the injected Expand / Zoom controls — so the band-scale
+    // handler must re-run enhanceCharts(), like the band-count handler.
+    const scaleHandler = html.match(
+      /getElementById\("xf-bandscale"\)[\s\S]*?renderBandComparisons\(\); enhanceCharts\(\);/,
+    );
+    expect(scaleHandler).not.toBeNull();
+    const countHandler = html.match(
+      /getElementById\("xf-bands"\)[\s\S]*?renderBandComparisons\(\); enhanceCharts\(\);/,
+    );
+    expect(countHandler).not.toBeNull();
   });
 
   test("the enhancer delegates its viewBox math to the tested computations module (#9581)", () => {

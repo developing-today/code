@@ -1,0 +1,21 @@
+[app]
+id = "instagram"
+name = "Photo Feed"
+version = "0.1.0"
+description = "Photo and media feed with albums, BLAKE3 media hash refs, captions, likes/comments, and strict MIME validation."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/instagram"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/instagram-web.wasm"
+purity = "impure"
+permissions = ["media.put"]

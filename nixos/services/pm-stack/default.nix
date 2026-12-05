@@ -59,6 +59,20 @@
 # Cloudflare: kaneo.security.cab -> http://localhost:5173 and
 # dispatch.security.cab -> http://localhost:4879.)
 #
+# CF-8 (code#14948, 2026-11-25): the beside-products joined the tunnel
+# tier at their canonical names — pad.security.cab ->
+# http://localhost:7777, grist.security.cab -> http://localhost:8484,
+# ready-for-agent.security.cab -> http://localhost:6056 (the pm-apps
+# module's ports; their stores did not move — #6816/#3142 own those).
+# All four beside-product names sit behind one Cloudflare Access
+# application, "PM beside-products" (the beside-products name class,
+# per the #14107 design's D4 ruling: one application per name class),
+# with the same identity providers and owner allow policy as the
+# "PM stack" application; each app's own login stays as the second
+# door. Tunnel configuration version 6 carries the three new ingress
+# rules; the proxied CNAMEs point at the amd-6-pm-stack tunnel like
+# the names above.
+#
 # The projector is ENABLED: the aggregator's environment pins
 # PM_PROJECTOR_URL to the local projector service (the env file said
 # "off" from the install.sh era, when no projector had ever been
@@ -113,12 +127,14 @@ let
   pmGitSync = pkgs.callPackage ../../../pkgs/pm-git-sync/package.nix { };
   sigtermWitness = pkgs.callPackage ../../../pkgs/sigterm-witness/package.nix { };
 
-  projectorReconcile = pkgs.writeShellScript "pm-projector-reconcile" ''
-    # PM_PROJECTOR_API_TOKEN arrives via the unit's EnvironmentFile.
-    exec ${pkgs.curl}/bin/curl -fsS -X POST \
-      -H "Authorization: Bearer $PM_PROJECTOR_API_TOKEN" \
-      http://127.0.0.1:${toString cfg.projectorPort}/reconcile
-  '';
+  projectorReconcile =
+    mode:
+    pkgs.writeShellScript "pm-projector-reconcile-${mode}" ''
+      # PM_PROJECTOR_API_TOKEN arrives via the unit's EnvironmentFile.
+      exec ${pkgs.curl}/bin/curl -fsS -X POST \
+        -H "Authorization: Bearer $PM_PROJECTOR_API_TOKEN" \
+        "http://127.0.0.1:${toString cfg.projectorPort}/reconcile?mode=${mode}"
+    '';
 
   # The port cloudflared serves its metrics + /ready endpoint on
   # (loopback only). The watchdog below reads /ready from it (#6992).
@@ -155,32 +171,33 @@ let
     echo "pm-wait-for-dns: region1.v2.argotunnel.com unresolvable after 180s; starting anyway" >&2
   '';
 
-  tunnelWatchdog = pkgs.writeShellScript "pm-tunnel-watchdog" ''
-    # pm-tunnel can stay process-alive with no live edge connections:
-    # exactly the state in which the edge answered 502 for days while
-    # pm-dispatch was healthy (#6992). cloudflared's own /ready
-    # endpoint is the truth (200 = at least one live edge connection).
-    # Three consecutive failures (the timer runs every 2 minutes)
-    # restart pm-tunnel; any success resets the counter.
-    stateDir="$HOME/.local/state/pm-tunnel-watchdog"
-    mkdir -p "$stateDir"
-    countFile="$stateDir/consecutive-failures"
-    count=0
-    if [ -f "$countFile" ]; then
-      count=$(cat "$countFile")
-    fi
-    if ${pkgs.curl}/bin/curl -fsS -m 10 "http://127.0.0.1:${toString tunnelMetricsPort}/ready" >/dev/null 2>&1; then
-      echo 0 > "$countFile"
-      exit 0
-    fi
-    count=$((count + 1))
-    echo "$count" > "$countFile"
-    echo "pm-tunnel-watchdog: /ready failed ($count consecutive)" >&2
-    if [ "$count" -ge 3 ]; then
-      echo 0 > "$countFile"
-      exec /run/current-system/sw/bin/systemctl --user restart pm-tunnel.service
-    fi
-  '';
+  # The origin socket units the watchdog repairs when they enter the
+  # failed state (#17145): only the ones this host actually enables,
+  # mirroring the WantedBy gates on systemd.user.sockets below.
+  originSockets =
+    lib.optional cfg.projectorSocketActivation "pm-projector.socket"
+    ++ lib.optionals cfg.aggregatorSocketActivation [
+      "pm-aggregator.socket"
+      "pm-aggregator-freshness.socket"
+    ]
+    ++ lib.optional cfg.dispatchSocketActivation "pm-dispatch.socket";
+
+  # The watchdog script and its rationale live in
+  # pm-tunnel-watchdog.sh (#6992 /ready signal, #18494 end-to-end
+  # signal); pm-tunnel-watchdog.test.sh exercises it with stubs.
+  tunnelWatchdog = pkgs.writeShellScript "pm-tunnel-watchdog" (
+    lib.replaceStrings
+      [ "@curl@" "@systemctl@" "@readyUrl@" "@edgeUrl@" "@edgeCurlConfig@" "@originSockets@" ]
+      [
+        "${pkgs.curl}/bin/curl"
+        "/run/current-system/sw/bin/systemctl"
+        "http://127.0.0.1:${toString tunnelMetricsPort}/ready"
+        cfg.tunnelWatchdogEdgeUrl
+        cfg.tunnelWatchdogEdgeCurlConfig
+        (lib.concatStringsSep " " originSockets)
+      ]
+      (builtins.readFile ./pm-tunnel-watchdog.sh)
+  );
 in
 {
   options.services.pm-stack = {
@@ -198,16 +215,79 @@ in
       description = "Port the pm-projector listens on (loopback only).";
     };
 
+    coreProjectorPort = lib.mkOption {
+      type = lib.types.port;
+      default = 7802;
+      description = "Private loopback port for the embedded pm-aggregator projector listener.";
+    };
+
+    projectorBackendPort = lib.mkOption {
+      type = lib.types.port;
+      default = 17801;
+      description = "Private loopback port for pm-projector behind its socket-activated proxy.";
+    };
+
+    projectorSocketActivation = lib.mkEnableOption "the pm-projector socket-proxy listener";
+
     aggregatorPort = lib.mkOption {
       type = lib.types.port;
       default = 4870;
       description = "Port the pm-aggregator listens on (its PM_AGG_PORT default; the deployed state .env may override it — the #1822 socket unit mirrors this value, so keep the two in step).";
     };
 
+    aggregatorBackendPort = lib.mkOption {
+      type = lib.types.port;
+      default = 14870;
+      description = "Private loopback port for pm-aggregator behind its socket-activated proxy.";
+    };
+
+    aggregatorFreshnessBackendPort = lib.mkOption {
+      type = lib.types.port;
+      default = 14871;
+      description = "Private loopback port for the pm-aggregator freshness publisher listener behind its socket-activated proxy.";
+    };
+
+    aggregatorSocketActivation = lib.mkEnableOption "the pm-aggregator socket-proxy listeners";
+
+    # M4 (#15827): leave only the aggregator service unit out of Home
+    # Manager after the deploy generation takes ownership; its sockets
+    # and proxies remain managed here.
+    aggregatorDeployManaged = lib.mkEnableOption "pm-aggregator user service managed by the deploy target";
+
     dispatchPort = lib.mkOption {
       type = lib.types.port;
       default = 4879;
       description = "Port pm-dispatch listens on (its DISPATCH_PORT default; the deployed env files may override it — the #1822 socket unit mirrors this value, so keep the two in step).";
+    };
+
+    dispatchBackendPort = lib.mkOption {
+      type = lib.types.port;
+      default = 14879;
+      description = "Private loopback port for pm-dispatch behind its socket-activated proxy.";
+    };
+
+    dispatchSocketActivation = lib.mkEnableOption "the pm-dispatch socket-proxy listeners";
+
+    tunnelWatchdogEdgeUrl = lib.mkOption {
+      type = lib.types.str;
+      default = "https://queue-broker.security.cab/healthz";
+      description = ''
+        Public URL the pm-tunnel watchdog requests end to end through the
+        tunnel, alongside cloudflared's local /ready (#18494). Only a 2xx
+        counts as a pass. An empty string disables the end-to-end check.
+      '';
+    };
+
+    tunnelWatchdogEdgeCurlConfig = lib.mkOption {
+      type = lib.types.str;
+      default = "${home}/.config/pm-tunnel-watchdog/edge.curlrc";
+      defaultText = lib.literalExpression ''"/home/''${cfg.user}/.config/pm-tunnel-watchdog/edge.curlrc"'';
+      description = ''
+        curl config file (read with -K) carrying the Cloudflare Access
+        service-token headers for the end-to-end check. Rendered by the
+        operator outside the Nix store; when it is absent the end-to-end
+        check is skipped and the watchdog uses /ready alone.
+      '';
     };
 
     tailnetAddress = lib.mkOption {
@@ -218,6 +298,25 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # U2 (#18338): converge the full laptop to reviewed main once daily,
+    # after the 01:23 America/Chicago flake-input update. The shared
+    # agent-rebuild-switch service resolves one main revision and applies
+    # the same time/session, build, dry-activation, and health gates to
+    # timer and manual starts. Persistent catch-up is safe because the
+    # service defers outside the 04:00–06:00 maintenance window.
+    systemd.timers.pm-stack-follow-main = lib.mkIf (config.networking.hostName == "amd") {
+      description = "Gated daily NixOS rebuild from reviewed main";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "15min";
+        OnCalendar = "*-*-* 05:00:00";
+        AccuracySec = "1min";
+        RandomizedDelaySec = "5min";
+        Persistent = true;
+        Unit = "agent-rebuild-switch.service";
+      };
+    };
+
     home-manager.users.${cfg.user} = {
       systemd.user.services = {
         pm-projector = {
@@ -231,7 +330,12 @@ in
             # state dir as cwd also keeps the code's cwd-relative
             # fallback (file:data/projector.db) out of any checkout.
             WorkingDirectory = projState;
-            ExecStart = "${pmProjector}/bin/pm-projector";
+            # Bun 1.4.4 cannot adopt a systemd-passed listener. Preserve
+            # the direct public bind until the socket is explicitly
+            # enabled; the socket and backend port switch together (#1822).
+            ExecStart = "${pkgs.coreutils}/bin/env PORT=${
+              toString (if cfg.projectorSocketActivation then cfg.projectorBackendPort else cfg.projectorPort)
+            } ${pmProjector}/bin/pm-projector";
             EnvironmentFile = "${projState}/.env";
             Environment = [ "PM_AGG_FRESHNESS_URL=http://127.0.0.1:4871/publish" ];
             Restart = "on-failure";
@@ -240,7 +344,7 @@ in
           Install.WantedBy = [ "default.target" ];
         };
 
-        pm-aggregator = {
+        pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged) {
           Unit = {
             Description = "PM aggregator — board / roadmap / quota / needs-you (NixOS; packaged, pkgs/pm-aggregator)";
             After = [ "pm-projector.service" ];
@@ -248,6 +352,10 @@ in
           };
           Service = {
             Type = "simple";
+            # The management plane has to answer while the fleet is
+            # compiling (load average 75 on 16 cores, 2026-11-22): under
+            # contention this unit gets nine times a default unit's share.
+            CPUWeight = 900;
             # Every state file is env-pinned below or in the .env
             # file; the state dir as cwd makes any unpinned cwd
             # default in the config land in state too, never in a
@@ -257,8 +365,34 @@ in
             # signal delivered to this service is attributed in
             # ${aggState}/sigterm-witness.log before it is
             # forwarded to the app.
-            ExecStart = "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log ${pmAggregator}/bin/pm-aggregator";
-            EnvironmentFile = "${aggState}/.env";
+            # Refresh the collector's local OpenCode password when possible;
+            # a missing/failing helper must not take the board offline.
+            ExecStartPre = "-${home}/.local/bin/fleet-feed-oc-password.sh";
+            # Bun 1.4.4 cannot adopt a systemd-passed listener.
+            # Preserve the direct public binds until the socket is
+            # explicitly enabled; with aggregatorSocketActivation the
+            # env wrapper pins the app to the private loopback backend
+            # ports and the sockets + socket-proxyd own the public
+            # addresses (#1822, same pattern as the projector). The
+            # wrapper is needed because PM_AGG_HOSTS/PM_AGG_PORT also
+            # live in the state .env (EnvironmentFile), which must not
+            # win over the backend pin.
+            ExecStart =
+              "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log "
+              + (lib.optionalString cfg.aggregatorSocketActivation "${pkgs.coreutils}/bin/env PM_AGG_HOSTS=127.0.0.1 PM_AGG_PORT=${toString cfg.aggregatorBackendPort} PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} ")
+              + "${pmAggregator}/bin/pm-aggregator";
+            # Type=simple becomes active before pm-aggregator binds its
+            # private listener. The public socket stays open across a
+            # restart, so keep the proxy's After dependency pending until
+            # the backend accepts; otherwise its first cold connection is
+            # reset by socket-proxyd (observed on #10383).
+            ExecStartPost = lib.optional cfg.aggregatorSocketActivation "${pkgs.bash}/bin/bash ${./pm-aggregator-backend-ready.sh} ${toString cfg.aggregatorBackendPort} 30";
+            # The in-process quota job also needs the optional Antigravity
+            # credential file previously loaded by quota-gatherer.service.
+            EnvironmentFile = [
+              "${aggState}/.env"
+              "-%h/.local/state/opencode/mistral-api-key.env"
+            ];
             # The projector is a deployed service of this stack — never
             # render it off (see the header note). The coverage snapshot
             # is runtime state: keep it in the state dir, not the
@@ -268,6 +402,10 @@ in
             # PM_AGG_COVERAGE_SNAPSHOT_FILE for exactly this).
             Environment = [
               "PM_PROJECTOR_URL=http://127.0.0.1:${toString cfg.projectorPort}"
+              # #8570: read the same local projection database in-process;
+              # leave PM_PROJECTOR_URL as the fallback for standalone runs.
+              "PM_CORE_PROJECTOR_PORT=${toString cfg.coreProjectorPort}"
+              "PM_CORE_PROJECTOR_DATABASE_URL=file:${projState}/projector.db"
               # The Kaneo projects registry used to be reached through
               # the checkout working directory (../kaneo-projects.json
               # from pm-stack/aggregator); the package bundles the
@@ -306,16 +444,65 @@ in
               # switching this back to "file" is the rollback.
               "PM_AGG_STORE_BACKEND=turso"
               "PM_AGG_STORE_WRITER=pm-aggregator.service"
+              # DNS publication (#14968): D1 identifiers for the DNS snapshot publisher
+              "CLOUDFLARE_ACCOUNT_ID=234b866b99ce2b142d7963d8d139cbfa"
+              "PM_AGG_D1_DATABASE_ID=57d15925-b0b8-4466-a92c-c200a6af4c45"
+              # #8570: preserve the old quota-gatherer service's state paths
+              # when its main() runs inside pm-aggregator.
+              "QUOTA_CURRENT_PATH=${aggState}/quota-current.json"
+              "QUOTA_HEARTBEAT_PATH=${aggState}/quota-gatherer-heartbeat.json"
+              "QUOTA_GATHERER_STATE_PATH=${aggState}/quota-gatherer-state.json"
+              "QUOTA_SNAPSHOTS_DIR=${aggState}/snapshots"
+              "POOL_STATE_PATH=${home}/.local/state/opencode-claimant/pool-state.json"
+              # #8570: preserve the collector's source paths and runtime
+              # credentials when it runs inside pm-aggregator rather than its
+              # former oneshot unit.
+              "QUOTA_VIEW_PATH=${home}/hatch-personal/workspace/goals/stewardship-commission-recurring-review-and-dispatch/hidden_files/visibility/quota-view.md"
+              "QUOTA_REGISTRY_PATH=${home}/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/provider-quota-registry.md"
+              "ORCHESTRATION_PATH=${home}/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/orchestration.json"
+              "DNS_REGISTER_PATH=${home}/hatch-personal/workspace/goals/stand-up-lab-cluster-talm-talos-cozystack-postgres-rustfs/files/dns-domain-register.md"
+              "AA_OPENCODE_CONFIG_PATH=${home}/git/code/.opencode/opencode.jsonc"
+              "CHARGE_CANDIDATES_PATH=${home}/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/charges-candidates.json"
+              "CHARGES_SURFACED_STATE_PATH=${home}/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/charges-surfaced-state.json"
+              "CLAUDE_LAUNCH_RECORDS_PATH=${home}/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/claude-launch-records.jsonl"
+              "USAGE_SNAPSHOT_OUTBOX_PATH=${aggState}/usage-snapshot-outbox.jsonl"
+              "SANDBOX_OPENCODE_URL=http://127.0.0.1:13420"
+              "OPENCODE_SERVER_URL=http://127.0.0.1:13420"
+              "OPENCODE_SESSION_SOURCE=opencode-laptop"
+              "OPENCODE_SERVER_PASSWORD_FILE=${aggState}/opencode-server-password"
+              "PM_AGG_FRESHNESS_URL=http://127.0.0.1:4871/publish"
               "BWS_BIN=/run/current-system/sw/bin/bws"
               "BWS_ACCESS_TOKEN_FILE=${home}/.config/bws/access-token"
               # The digest archive (#1278) is runtime state too: one
               # JSON per day, rendered verbatim by /digest?date=<date>.
               "PM_AGG_DIGESTS_DIR=${aggState}/digests"
             ];
-            Restart = "on-failure";
+            Restart = "always"; # #8777: SIGTERM reads as a clean exit, so on-failure never self-healed the 2026-11-11 mid-session kill; always + RestartSec is the self-heal the live drop-ins carry until they retire
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];
+        };
+
+        design-register-audit = {
+          Unit = {
+            Description = "Read-only design-register audit (#8986, slice 5)";
+            After = [
+              "network-online.target"
+              "pm-aggregator.service"
+            ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 20 * 60;
+            WorkingDirectory = aggState;
+            # The projector App is read-only for repository issues; the
+            # CLI only uses its installation token for GET requests. If
+            # credentials are unavailable, the audit writes an incomplete
+            # report and exits nonzero rather than claiming a clean run.
+            EnvironmentFile = "-${projState}/.env";
+            UMask = "0077";
+            ExecStart = "${pkgs.bun}/bin/bun run ${pmAggregator}/libexec/pm-aggregator/scripts/design-register-audit.ts --feed ${aggState}/fleet-feed.json --repo-root ${home}/git/code --out-dir ${aggState}/design-register-audits";
+          };
         };
 
         pm-dispatch = {
@@ -329,6 +516,10 @@ in
           };
           Service = {
             Type = "simple";
+            # The management plane has to answer while the fleet is
+            # compiling (load average 75 on 16 cores, 2026-11-22): under
+            # contention this unit gets nine times a default unit's share.
+            CPUWeight = 900;
             # The app has no cwd-relative access of its own (its
             # paths come from the env files below); the deployment
             # dir stays as cwd because that is where its rendered
@@ -345,7 +536,19 @@ in
             # (the witness log's home); the app keeps no state
             # there itself.
             StateDirectory = "pm-dispatch";
-            ExecStart = "${sigtermWitness}/bin/sigterm-witness --log ${disState}/sigterm-witness.log ${pmDispatch}/bin/pm-dispatch";
+            # Bun 1.4.4 cannot adopt a systemd-passed listener.
+            # Preserve the direct public binds until the socket is
+            # explicitly enabled; with dispatchSocketActivation the
+            # env wrapper pins the app to the private loopback backend
+            # port and the socket + socket-proxyd own the public
+            # addresses (#1822, same pattern as the aggregator). The
+            # wrapper is needed because DISPATCH_HOSTS/DISPATCH_PORT
+            # also live in the env files (EnvironmentFile), which must
+            # not win over the backend pin.
+            ExecStart =
+              "${sigtermWitness}/bin/sigterm-witness --log ${disState}/sigterm-witness.log "
+              + (lib.optionalString cfg.dispatchSocketActivation "${pkgs.coreutils}/bin/env DISPATCH_HOSTS=127.0.0.1 DISPATCH_PORT=${toString cfg.dispatchBackendPort} ")
+              + "${pmDispatch}/bin/pm-dispatch";
             # The env files stay outside the module, exactly like the
             # aggregator's: install.sh renders the sops-derived file
             # (GitHub App + queue broker URL), and the operator file is
@@ -359,7 +562,7 @@ in
               "${stackDir}/dispatch/.env"
               "-${home}/secrets/dispatch.env"
             ];
-            Restart = "on-failure";
+            Restart = "always"; # #8777: SIGTERM reads as a clean exit, so on-failure never self-healed the 2026-11-11 mid-session kill; always + RestartSec is the self-heal the live drop-ins carry until they retire
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];
@@ -383,8 +586,28 @@ in
           };
           Service = {
             Type = "oneshot";
+            # #10305: the timer fires every 15 minutes. Leave a minute of
+            # slack so a stalled/backfill poll cannot hold this unit for hours.
+            # The projector's single-flight pass may still finish server-side;
+            # completed streams have persisted cursors for its next pass.
+            TimeoutStartSec = 14 * 60;
             EnvironmentFile = "${projState}/.env";
-            ExecStart = "${projectorReconcile}";
+            ExecStart = "${projectorReconcile "steady_state"}";
+          };
+        };
+
+        # Explicit, manually triggerable full-history pass. It shares the
+        # projector's single-flight gate and has no timer by design.
+        pm-projector-backfill = {
+          Unit = {
+            Description = "PM projector full-history backfill — poll GitHub without stored cursors";
+            After = [ "pm-projector.service" ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 6 * 60 * 60;
+            EnvironmentFile = "${projState}/.env";
+            ExecStart = "${projectorReconcile "backfill"}";
           };
         };
 
@@ -405,6 +628,10 @@ in
               "QUOTA_HEARTBEAT_PATH=${aggState}/quota-gatherer-heartbeat.json"
               "QUOTA_GATHERER_STATE_PATH=${aggState}/quota-gatherer-state.json"
               "QUOTA_SNAPSHOTS_DIR=${aggState}/snapshots"
+              # #1338: the claimant babysitter's pool-state.json — pinned
+              # explicitly (the gather-quota.ts default is the same path)
+              # so the writer/reader contract survives a HOME change.
+              "POOL_STATE_PATH=${home}/.local/state/opencode-claimant/pool-state.json"
             ];
             ExecStart = "${pmAggregator}/bin/pm-aggregator-gather-quota";
           };
@@ -452,6 +679,58 @@ in
           };
         };
 
+        # #13983: hourly mirror of the pending-questions ledger into the
+        # standing open-questions decision set (the #9360 refresh path).
+        # Reads the ledger, writes only the aggregator's decisions store.
+        pm-standing-refresh = {
+          Unit = {
+            Description = "Standing decision-set refresh: mirror the pending-questions ledger hourly (NixOS; packaged pm-aggregator, #13983)";
+            After = [
+              "network-online.target"
+              "pm-aggregator.service"
+            ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 300;
+            WorkingDirectory = aggState;
+            Environment = [
+              "PM_AGG_DECISIONS_FILE=${aggState}/decisions.json"
+              "PM_AGG_PENDING_QUESTIONS_FILE=${home}/hatch-personal/workspace/goals/pending-decisions-hourly-questions-for-drew/hidden_files/pending-questions.json"
+            ];
+            ExecStart = "${pmAggregator}/bin/pm-aggregator-refresh-standing-decision-sets";
+          };
+        };
+
+        quota-weekly-review = {
+          Unit = {
+            Description = "Quota weekly review — Stage-3 S7 forecast-accuracy report to epic #12694 (NixOS; packaged pm-aggregator, #12701)";
+            After = [ "network-online.target" ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 900;
+            WorkingDirectory = aggState;
+            # The job reads the snapshot store + S1/S3 products from
+            # the aggregator state dir, and — like the fleet-feed
+            # collector — the route config and git operations from
+            # the checkout: S6 proposal PRs are opened from the
+            # checkout and NEAR_PCT is read from its derive.ts.
+            ExecStart = builtins.concatStringsSep " " [
+              "${pmAggregator}/bin/pm-aggregator-quota-weekly-review"
+              "--store-dir ${aggState}/snapshots"
+              "--route-config ${home}/git/code/.opencode/opencode.jsonc"
+              "--forecast ${aggState}/quota-forecast.json"
+              "--shadow ${aggState}/quota-shadow-placement.json"
+              "--out-dir ${aggState}/weekly-review"
+              "--repo-root ${home}/git/code"
+              "--gh /etc/profiles/per-user/user/bin/gh"
+              "--open-prs"
+              "--post"
+            ];
+          };
+        };
+
         # fleet-feed-collector is the one unit still running from
         # the checkout, deliberately (code#8171 follow-up): its script
         # derives repo-root paths from its own file location — it
@@ -480,6 +759,7 @@ in
               "PM_AGG_STORE_BACKEND=turso"
               "PM_AGG_STORE_WRITER=fleet-feed-collector"
               "FLEET_FEED_OUT=${aggState}/fleet-feed.json"
+              "PM_CORE_FEED_CREDENTIAL_REFRESH=${home}/.local/bin/fleet-feed-oc-password.sh"
               "PM_AGG_FRESHNESS_URL=http://127.0.0.1:4871/publish"
               "QUOTA_VIEW_PATH=${home}/hatch-personal/workspace/goals/stewardship-commission-recurring-review-and-dispatch/hidden_files/visibility/quota-view.md"
               "QUOTA_REGISTRY_PATH=${home}/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/provider-quota-registry.md"
@@ -513,6 +793,10 @@ in
           };
           Service = {
             Type = "simple";
+            # The management plane has to answer while the fleet is
+            # compiling (load average 75 on 16 cores, 2026-11-22): under
+            # contention this unit gets nine times a default unit's share.
+            CPUWeight = 900;
             WorkingDirectory = "${stackDir}";
             # tunnel.token is rendered by the pm-kaneo deploy flow
             # (deploy.sh) from the same SOPS secret as the old
@@ -538,12 +822,38 @@ in
 
         pm-tunnel-watchdog = {
           Unit = {
-            Description = "pm-tunnel watchdog — restart pm-tunnel when its edge connections stay down (#6992)";
+            Description = "pm-tunnel watchdog — restart pm-tunnel when its edge connections stay down or unroutable, and restart a failed origin socket (#6992, #18494, #17145)";
             After = [ "pm-tunnel.service" ];
           };
           Service = {
             Type = "oneshot";
             ExecStart = "${tunnelWatchdog}";
+          };
+        };
+
+        # The independent watchdog heartbeat checker (#14388, #14005
+        # item 1): a separate oneshot process on its own timer, never
+        # part of the aggregator process, so it still runs — and still
+        # pages — while the aggregator is down. It reads only the SLO
+        # journal. Its stdout IS the delivered report: systemd appends
+        # it to the report file under the aggregator state dir (the
+        # PAGE_DREW / NEEDS_ORCHESTRATOR lines the main-chat report
+        # surfaces), instead of losing it in the journal.
+        pm-watchdog-heartbeat-check = {
+          Unit = {
+            Description = "PM-stack watchdog heartbeat checker — independent five-minute check of the SLO journal (#14388)";
+            After = [ "network-online.target" ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 120;
+            WorkingDirectory = aggState;
+            Environment = [
+              "PM_AGG_SLO_JOURNAL_FILE=${aggState}/slo-journal.jsonl"
+            ];
+            ExecStart = "${pmAggregator}/bin/pm-aggregator-check-watchdog-heartbeat";
+            StandardOutput = "append:${aggState}/watchdog-heartbeat-report.log";
+            StandardError = "append:${aggState}/watchdog-heartbeat-report.log";
           };
         };
 
@@ -603,17 +913,6 @@ in
           Install.WantedBy = [ "timers.target" ];
         };
 
-        quota-gatherer = {
-          Unit.Description = "Run the quota gatherer every 15 minutes (pm-stack, #1151)";
-          Timer = {
-            OnCalendar = "*:0/15";
-            RandomizedDelaySec = 20;
-            Persistent = true;
-            Unit = "quota-gatherer.service";
-          };
-          Install.WantedBy = [ "timers.target" ];
-        };
-
         pm-digest-daily = {
           Unit.Description = "Run the PM daily digest every morning at 07:00 local (pm-stack, #1278)";
           Timer = {
@@ -636,12 +935,35 @@ in
           Install.WantedBy = [ "timers.target" ];
         };
 
-        fleet-feed-collector = {
-          Unit.Description = "Collect the fleet feed for the laptop aggregator every ~5 minutes";
+        design-register-audit = {
+          Unit.Description = "Run the read-only design-register audit every Sunday at 03:45 local (#8986)";
           Timer = {
-            OnBootSec = "2min";
-            OnUnitActiveSec = "5min";
-            Unit = "fleet-feed-collector.service";
+            OnCalendar = "Sun *-*-* 03:45:00";
+            RandomizedDelaySec = 600;
+            Persistent = true;
+            Unit = "design-register-audit.service";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+
+        pm-standing-refresh = {
+          Unit.Description = "Run the standing decision-set refresh every hour (pm-stack, #13983)";
+          Timer = {
+            OnCalendar = "hourly";
+            RandomizedDelaySec = 120;
+            Persistent = true;
+            Unit = "pm-standing-refresh.service";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+
+        quota-weekly-review = {
+          Unit.Description = "Run the Stage-3 weekly forecast-accuracy review on Mondays at 07:20 local (pm-stack, #12701)";
+          Timer = {
+            OnCalendar = "Mon *-*-* 07:20:00";
+            RandomizedDelaySec = 60;
+            Persistent = true;
+            Unit = "quota-weekly-review.service";
           };
           Install.WantedBy = [ "timers.target" ];
         };
@@ -657,7 +979,7 @@ in
         };
 
         pm-tunnel-watchdog = {
-          Unit.Description = "Check pm-tunnel edge readiness every 2 minutes (#6992)";
+          Unit.Description = "Check pm-tunnel edge readiness and routing every 2 minutes (#6992, #18494)";
           Timer = {
             OnBootSec = "2min";
             OnUnitActiveSec = "2min";
@@ -665,16 +987,29 @@ in
           };
           Install.WantedBy = [ "timers.target" ];
         };
+
+        pm-watchdog-heartbeat-check = {
+          Unit.Description = "Run the independent watchdog heartbeat checker every 5 minutes (#14388)";
+          Timer = {
+            OnBootSec = "2min";
+            OnUnitActiveSec = "5min";
+            Unit = "pm-watchdog-heartbeat-check.service";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
       };
 
-      # Socket activation for the PM HTTP services (#1822, slice 1 of
-      # task 15848): the socket units are DEFINED here but deliberately
-      # NOT enabled (no Install.WantedBy) — today each service still
-      # binds its own ports, and enabling a socket for a port the
-      # service also binds would race it. Slice 2 teaches each service
-      # to accept the systemd-passed fd (LISTEN_FDS); slice 3 enables
-      # these sockets (Install.WantedBy = [ "sockets.target" ]) and
-      # drops each service's own bind in the same switch. Listen
+      # Socket activation for the PM HTTP services (#1822, task 15848):
+      # the socket units are DEFINED here but deliberately NOT enabled by
+      # default. pm-projector's socket is enabled only by
+      # projectorSocketActivation, which also switches its app to the
+      # private backend port; this socket targets socket-proxyd because
+      # Bun 1.4.4 cannot consume LISTEN_FDS. pm-aggregator follows the
+      # same arrangement behind aggregatorSocketActivation (its freshness
+      # publisher listener gets a separate socket + proxy because it
+      # forwards to a different backend port). pm-dispatch follows
+      # the same arrangement behind dispatchSocketActivation.
+      # Listen
       # addresses mirror the services' live binds, verified on the
       # laptop 2026-11-14: projector 127.0.0.1:7801; aggregator
       # 127.0.0.1:4870 + tailnet:4870 + 127.0.0.1:4871 (the freshness
@@ -685,33 +1020,91 @@ in
           Unit.Description = "PM projector listener (#1822; inactive until slice 3)";
           Socket = {
             ListenStream = "127.0.0.1:${toString cfg.projectorPort}";
-            Service = "pm-projector.service";
+            Service = "pm-projector-proxy.service";
           };
+          Install.WantedBy = lib.optionals cfg.projectorSocketActivation [ "sockets.target" ];
         };
 
         pm-aggregator = {
-          Unit.Description = "PM aggregator listeners (#1822; inactive until slice 3)";
+          Unit.Description = "PM aggregator listeners (#1822; inactive unless aggregatorSocketActivation)";
           Socket = {
             ListenStream = [
               "127.0.0.1:${toString cfg.aggregatorPort}"
               "${cfg.tailnetAddress}:${toString cfg.aggregatorPort}"
-              # The freshness publisher listener (loopback only);
-              # mirrors PM_AGG_FRESHNESS_PORT in the service env above.
-              "127.0.0.1:4871"
             ];
-            Service = "pm-aggregator.service";
+            Service = "pm-aggregator-proxy.service";
           };
+          Install.WantedBy = lib.optionals cfg.aggregatorSocketActivation [ "sockets.target" ];
+        };
+
+        # The freshness publisher listener (loopback only; mirrors
+        # PM_AGG_FRESHNESS_PORT in the service env above) gets its own
+        # socket + proxy: it forwards to a different backend port than
+        # the main listeners, and one socket-proxyd instance serves one
+        # backend address.
+        pm-aggregator-freshness = {
+          Unit.Description = "PM aggregator freshness publisher listener (#1822; inactive unless aggregatorSocketActivation)";
+          Socket = {
+            ListenStream = "127.0.0.1:4871";
+            Service = "pm-aggregator-freshness-proxy.service";
+          };
+          Install.WantedBy = lib.optionals cfg.aggregatorSocketActivation [ "sockets.target" ];
         };
 
         pm-dispatch = {
-          Unit.Description = "pm-dispatch listeners (#1822; inactive until slice 3)";
+          Unit.Description = "pm-dispatch listeners (#1822; inactive unless dispatchSocketActivation)";
           Socket = {
             ListenStream = [
               "127.0.0.1:${toString cfg.dispatchPort}"
               "${cfg.tailnetAddress}:${toString cfg.dispatchPort}"
             ];
-            Service = "pm-dispatch.service";
+            Service = "pm-dispatch-proxy.service";
           };
+          Install.WantedBy = lib.optionals cfg.dispatchSocketActivation [ "sockets.target" ];
+        };
+      };
+
+      systemd.user.services.pm-projector-proxy = {
+        Unit = {
+          Description = "PM projector socket proxy (#1822)";
+          Requires = [ "pm-projector.service" ];
+          After = [ "pm-projector.service" ];
+        };
+        Service = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.projectorBackendPort}";
+        };
+      };
+
+      systemd.user.services.pm-aggregator-proxy = {
+        Unit = {
+          Description = "PM aggregator socket proxy (#1822)";
+          Requires = [ "pm-aggregator.service" ];
+          After = [ "pm-aggregator.service" ];
+        };
+        Service = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.aggregatorBackendPort}";
+        };
+      };
+
+      systemd.user.services.pm-aggregator-freshness-proxy = {
+        Unit = {
+          Description = "PM aggregator freshness publisher socket proxy (#1822)";
+          Requires = [ "pm-aggregator.service" ];
+          After = [ "pm-aggregator.service" ];
+        };
+        Service = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.aggregatorFreshnessBackendPort}";
+        };
+      };
+
+      systemd.user.services.pm-dispatch-proxy = {
+        Unit = {
+          Description = "PM dispatch socket proxy (#1822)";
+          Requires = [ "pm-dispatch.service" ];
+          After = [ "pm-dispatch.service" ];
+        };
+        Service = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.dispatchBackendPort}";
         };
       };
     };

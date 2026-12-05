@@ -42,6 +42,16 @@ type env struct {
 
 func newEnv(t *testing.T, cfgBody string) *env {
 	t.Helper()
+	// Remote mode (#13386): the suite runs against a shared daemon the
+	// test did not start. Selection fails closed — a test that is not in
+	// remote_safe_tests.txt never gets an env, so a full-suite remote run
+	// skips it instead of pointing host-local fixtures at the daemon.
+	if remoteMode() {
+		if !remoteSafeTest(t.Name()) {
+			t.Skipf("remote mode: %s is not declared remote-safe in remote_safe_tests.txt", t.Name())
+		}
+		return newRemoteEnv(t, cfgBody)
+	}
 	// Outside $HOME: the daemon finds scripts and recipes by walking up
 	// from here, and must not reach the user's own (testsupport.TempDir).
 	dir := testsupport.TempDir(t)
@@ -106,6 +116,11 @@ func newEnv(t *testing.T, cfgBody string) *env {
 	}
 	recordSettingProbes(t)
 	t.Cleanup(func() {
+		// Snapshot this env's daemons before stopping anything: the wait
+		// below can only vouch for daemons it can name. The records live
+		// in the env's own state directory, so this is scoped to the test
+		// exactly the way `stop --all` is.
+		started := liveDaemons(e.dir)
 		// `stop --all` rather than `stop`: plain `stop` dials the socket
 		// path recomputed from the environment, and a long state path moves
 		// the real socket to a private runtime directory keyed to the
@@ -113,14 +128,27 @@ func newEnv(t *testing.T, cfgBody string) *env {
 		// survives. `--all` reads the daemon-<key>.json info files instead,
 		// which record the path the daemon actually bound. Each env has its
 		// own MCPX_STATE_DIR, so `--all` is scoped to this test.
-		if out, err := e.tryUnrecorded("stop", "--all"); err != nil {
+		stopOut, stopErr := e.tryUnrecorded("stop", "--all")
+		if stopErr != nil {
 			// Logged, not fatal: a test that has already passed should not
 			// be failed by its own teardown, but a teardown that silently
 			// fails is how the leak went unnoticed for so long.
-			t.Logf("cleanup: mcpx stop --all failed: %v\n%s", err, out)
+			t.Logf("cleanup: mcpx stop --all failed: %v\n%s", stopErr, stopOut)
 		}
 		if err := testsupport.StopSupervisors(filepath.Join(e.dir, "state")); err != nil {
 			t.Errorf("cleanup: stop supervised servers: %v", err)
+		}
+		// `stop` returns once a daemon stops answering, but the process
+		// exits later — it saves its cache and drains its pools first —
+		// and under full-suite load that tail runs past any fixed grace a
+		// caller might allow, so daemons outlived their tests and were
+		// found still running hours later (#13481). Cleanup is not done
+		// until the daemons this env started are actually gone; a daemon
+		// still alive at the bound is a leak, reported with its pid while
+		// the owning test can still be named.
+		if survivors := waitForDaemonsToExit(started, cleanupWaitBound); len(survivors) > 0 {
+			t.Errorf("cleanup: %d daemon(s) still alive %s after stop: %s\nstop --all output:\n%s",
+				len(survivors), cleanupWaitBound, describeDaemons(survivors), stopOut)
 		}
 	})
 	return e
@@ -130,6 +158,53 @@ func newEnv(t *testing.T, cfgBody string) *env {
 // do. Short enough that a leak clears itself before the next run, long enough
 // that it cannot expire in the middle of a slow test.
 const testIdleExit = "60s"
+
+// cleanupWaitBound bounds how long env cleanup waits for the daemons it
+// stopped to finish exiting. A graceful stop is a few seconds even loaded
+// (settle, cache save, pool drain); the bound is several times that, and a
+// daemon past it is reported as leaked rather than waited on forever.
+const cleanupWaitBound = 30 * time.Second
+
+// liveDaemons returns the daemons recorded in dir's state directory whose
+// processes are still alive — the set cleanup is responsible for ending.
+func liveDaemons(dir string) []daemon.Info {
+	paths := daemon.PathsAt(filepath.Join(dir, "state"), filepath.Join(dir, "cache"))
+	var out []daemon.Info
+	for _, info := range paths.ListDaemons() {
+		if info.PID > 0 && daemon.ProcessAlive(info.PID) {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// waitForDaemonsToExit polls until every daemon in started has exited —
+// process gone and socket refusing — and returns the ones still alive when
+// the bound runs out. Exits are polled, not slept: the common case, a daemon
+// already gone or going within a second or two, costs one pass.
+func waitForDaemonsToExit(started []daemon.Info, bound time.Duration) []daemon.Info {
+	deadline := time.Now().Add(bound)
+	for {
+		var alive []daemon.Info
+		for _, info := range started {
+			if daemonAlive(info.Socket, info.PID) {
+				alive = append(alive, info)
+			}
+		}
+		if len(alive) == 0 || time.Now().After(deadline) {
+			return alive
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func describeDaemons(infos []daemon.Info) string {
+	parts := make([]string, len(infos))
+	for i, info := range infos {
+		parts[i] = fmt.Sprintf("pid %d on %s", info.PID, info.Socket)
+	}
+	return strings.Join(parts, ", ")
+}
 
 // toolCache is where deno or bun caches, named absolutely so moving HOME
 // does not move it. A per-test cache is correct but cold, and these runtimes
@@ -254,6 +329,22 @@ func TestLsStartsDaemonAndListsNamespaces(t *testing.T) {
 	}
 	if !strings.Contains(out, "a fake server") {
 		t.Fatalf("description missing:\n%s", out)
+	}
+}
+
+func TestIdenticalUpstreamsNeverMerge(t *testing.T) {
+	// The oracle is the configured upstream identity: alpha and beta have
+	// identical command definitions, but the visible namespace set must keep
+	// both names instead of collapsing them into one server.
+	e := newEnv(t, twoVisibleServers)
+	out := e.run("ls")
+	for _, namespace := range []string{"alpha", "beta"} {
+		if !strings.Contains(out, namespace) {
+			t.Errorf("identical upstream namespace %q was lost:\n%s", namespace, out)
+		}
+	}
+	if strings.Contains(out, "namespace collision") {
+		t.Fatalf("identical upstreams must receive distinct namespaces, not collide:\n%s", out)
 	}
 }
 
@@ -1339,7 +1430,16 @@ export default function main() { return "done"; }
 `), 0o644)
 	// A static import would be hoisted and run the module first whatever the
 	// prefix said; the launcher imports dynamically so ordering is real.
-	out := e.run("run", "--format", "bare", "--prefix", `log.info("PREFIX");`, script)
+	//
+	// The marker rides console.log, the module's own channel. A log record
+	// would cross channels: records leave the script on stderr and reach
+	// the terminal through a relay goroutine in the parent, so their merged
+	// order against stdout is a scheduling race -- on a loaded builder the
+	// record landed after the module and its result even though the prefix
+	// had executed first (the amd system build, 2026-11-21). Execution
+	// order is what this test is about, so it is observed on the one
+	// channel where execution order is the only thing that can produce it.
+	out := e.run("run", "--format", "bare", "--prefix", `console.log("PREFIX");`, script)
 	pi, ti := strings.Index(out, "PREFIX"), strings.Index(out, "TOP-LEVEL")
 	if pi < 0 || ti < 0 {
 		t.Fatalf("both should appear:\n%s", out)
@@ -2862,20 +2962,22 @@ func TestEnvCleanupStopsTheDaemonItStarted(t *testing.T) {
 			_ = conn.Close()
 			t.Errorf("daemon %d still listening on %s after cleanup", d.pid, d.socket)
 		}
-		if syscall.Kill(d.pid, 0) == nil {
+		if !exited(d.pid) {
 			t.Errorf("daemon pid %d still alive after cleanup", d.pid)
 		}
 	}
 }
 
 // daemonAlive reports whether either half of a daemon survives: the listener
-// or the process.
+// or the process. A zombie process is not survival: it has exited and holds
+// no listener, and where PID 1 does not reap orphans it would read as alive
+// under signal 0 for the whole cleanup bound (#16312).
 func daemonAlive(socket string, pid int) bool {
 	if conn, err := net.Dial("unix", socket); err == nil {
 		_ = conn.Close()
 		return true
 	}
-	return syscall.Kill(pid, 0) == nil
+	return syscall.Kill(pid, 0) == nil && !exited(pid)
 }
 
 // TestResolveTellsAPluginWhichDaemonServesADirectory is the no-binary case
@@ -3325,6 +3427,23 @@ func TestMain(m *testing.M) {
 
 func guardedMain(m *testing.M) int {
 	before := callerDaemonSet()
+	// The suite must not publish into the caller's real state directory: a
+	// daemon record the suite writes there is indistinguishable from a
+	// daemon the caller owns, and the before/after snapshot below reports a
+	// successful run as a disturbance. Child daemons already get their own
+	// XDG_STATE_HOME; point this process at one too before any test resolves
+	// daemon.Paths().
+	state := os.Getenv("XDG_STATE_HOME")
+	stateDir, err := os.MkdirTemp("", "mcpx-e2e-state-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: making an isolated state dir: %v\n", err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(stateDir) }()
+	if err := os.Setenv("XDG_STATE_HOME", stateDir); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: isolating XDG_STATE_HOME: %v\n", err)
+		return 1
+	}
 	for _, name := range []string{"MCPX_DAEMON_ENDPOINT", "MCPX_SOCKET"} {
 		if v := os.Getenv(name); v != "" && childWouldInherit(name) {
 			fmt.Fprintf(os.Stderr,
@@ -3335,6 +3454,12 @@ func guardedMain(m *testing.M) int {
 		}
 	}
 	code := m.Run()
+	if state == "" {
+		_ = os.Unsetenv("XDG_STATE_HOME")
+	} else if err := os.Setenv("XDG_STATE_HOME", state); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: restoring XDG_STATE_HOME: %v\n", err)
+		return 1
+	}
 	after := callerDaemonSet()
 	if !slices.Equal(before, after) {
 		fmt.Fprintf(os.Stderr,

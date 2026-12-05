@@ -3,6 +3,7 @@
 // dedupe_key) around a repo-task/v1 payload. Dispatch adds `origin`,
 // `caller`, `model_hint` and `directory` as extra payload fields (the
 // schema is additionalProperties: true).
+import { createHash } from "node:crypto";
 import type { CallerIdentity } from "./auth.ts";
 import type { ModelRef, TaskKind } from "./validate.ts";
 
@@ -30,6 +31,24 @@ export function canonicalDedupeKey(kind: TaskKind, repo: string, issueNumber: nu
       // there is no canonical key — caller falls back to a dispatch key.
       return null;
   }
+}
+
+/** Broker-compatible issue identity: request keys are scoped to an existing
+ * issue and hashed, while new issues always use their canonical key (#12527). */
+export function issueDispatchDedupeKey(
+  kind: TaskKind,
+  repo: string,
+  issueNumber: number,
+  callerKey?: string,
+  attaching = false,
+): string | null {
+  const canonical = canonicalDedupeKey(kind, repo, issueNumber);
+  if (!canonical) return null;
+  if (attaching && callerKey !== undefined) {
+    const suffix = createHash("sha256").update(callerKey).digest("hex").slice(0, 16);
+    return `${canonical}:dispatch:${suffix}`;
+  }
+  return canonical;
 }
 
 export interface PacketInput {
@@ -91,7 +110,7 @@ export function buildPacket(input: PacketInput, dedupeKey: string): Packet {
     },
     tests: ["As described in the task body; otherwise the repo's standard checks for the touched area"],
     risk: { level: "low", flags: [] },
-    priority_reason: `Caller-supplied dispatch priority (resolved to ${input.priority} on the queue design scale).`,
+    priority_reason: `Caller-supplied dispatch priority (resolved to ${input.priority}; lower values claim sooner).`,
     timebox_minutes: isTriage ? 20 : 45,
     max_attempts: 1000, // #8973: Drew order 2026-11-12 - new tasks default to 1000 on every creation path
     // #3418: explicit requirement only; see PacketInput.requiredBudgetMinutes.

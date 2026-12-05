@@ -5,6 +5,9 @@ name: atlas-search
 # No `cargo fmt --check` step: the policy is that formatting is not a
 # merge gate (formatting is auto-fixed on main by auto-format.yml), so
 # this basic-tier job runs tests only.
+#
+# Despite the filename, there is no pull-request trigger: this runs
+# nightly and on dispatch only (the -pr suffix is historical).
 
 on:
   schedule:
@@ -28,23 +31,79 @@ jobs:
     name: "basic: atlas-search Rust checks"
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # atlas-core alone links about 57 test and bin targets against
+    # lancedb; with full debug info they leave the runner under the
+    # sweep guardrail's 10% free-space floor, so chats_cli's run
+    # pauses with guardrail/src-space (run 47224088317). Line tables
+    # keep backtraces readable at a fraction of the size.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
 
+      # atlas-search then atlas-core (with lancedb) together fill the
+      # runner disk: run 47192951193 died in the atlas-core step with
+      # "No space left on device". Same reclaim as id-e2e-nightly.
+      - name: Reclaim disk space (unused preinstalled toolchains)
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
+      # Toolchain pin lives in pkgs/atlas-search/rust-toolchain.toml;
+      # keep this install in step with its channel.
       - name: Install Rust toolchain
-        run: rustup toolchain install 1.99.0 --profile minimal
+        run: rustup toolchain install 1.99.1 --profile minimal
+
+      # atlas-core's native LanceDB reader (the `lancedb` feature, PR
+      # #14492) pulls in lance, whose lance-encoding build script
+      # (prost) requires protoc.
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
 
       - name: Test atlas-search
-        run: cargo +1.99.0 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-search --all-targets
+        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-search --all-targets --features lancedb
 
       - name: Test atlas-core
-        run: cargo +1.99.0 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --all-targets
+        run: |
+          df -h /
+          cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --all-targets --features lancedb
 
       - name: Test atlas-proto
-        run: cargo +1.99.0 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-proto --all-targets
+        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-proto --all-targets
+
+      # The GitHub-comments checkpoint oracle (#17794) is a Python
+      # script that takes the built collector CLI as argv[1]; it
+      # cannot run bare, so atlas-search-python-tests.yml does not
+      # run it. This venue builds atlas-core anyway: build just the
+      # collector binary (no lancedb feature — the collector does
+      # not use the LanceDB reader) and run the oracle against it.
+      # The oracle asserts internally and prints nothing on success;
+      # a non-zero exit fails this step.
+      - name: Build the atlas-github-comments collector
+        run: cargo +1.99.1 build --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --bin atlas-github-comments
+
+      - name: Run the GitHub-comments checkpoint oracle against the built collector
+        run: |
+          set -e
+          if [ ! -f pkgs/atlas-search/tests/test_github_comments_checkpoint.py ]; then
+            echo "::error::pkgs/atlas-search/tests/test_github_comments_checkpoint.py is missing — the oracle was not run."
+            exit 1
+          fi
+          if [ ! -x pkgs/atlas-search/target/debug/atlas-github-comments ]; then
+            echo "::error::the built atlas-github-comments collector is missing — the oracle was not run."
+            exit 1
+          fi
+          python3 -I pkgs/atlas-search/tests/test_github_comments_checkpoint.py pkgs/atlas-search/target/debug/atlas-github-comments
+          echo "github-comments checkpoint oracle: completed (exit 0)"
 
       # gate_a's model test stays #[ignore]d here: it requires
       # ATLAS_ORT_LIB and the pinned model snapshot (see the test's
       # file docs) — the venue runs the crate's remaining targets.
       - name: Test atlas-embed
-        run: cargo +1.99.0 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-embed --all-targets
+        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-embed --all-targets

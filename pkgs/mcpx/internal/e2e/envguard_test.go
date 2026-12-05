@@ -32,7 +32,9 @@ import (
 // harnessSetMCPX is every registry variable the harness sets: newEnv for
 // every child, or a test's withEnv/append for its own.
 var harnessSetMCPX = map[string]struct{}{
+	"MCPX_ADAPTERS_ALLOW_BARE":          {},
 	"MCPX_ARTIFACTS_MAX_BYTES":          {},
+	"MCPX_AUTH_MODE":                    {},
 	"MCPX_AUTONOMY_MAX":                 {},
 	"MCPX_AUTOSTART_ARGS":               {},
 	"MCPX_AUTOSTART_IDLE_EXIT":          {},
@@ -64,6 +66,7 @@ var harnessSetMCPX = map[string]struct{}{
 	"MCPX_POOL_SHARING":                 {},
 	"MCPX_PRESET":                       {},
 	"MCPX_PROMPT_AUTONOMY":              {},
+	"MCPX_PROMPT_MODEL":                 {},
 	"MCPX_PROTO_NATIVE":                 {},
 	"MCPX_PROTO_TASKS_POLL_INTERVAL":    {},
 	"MCPX_PROXY_TIMEOUT":                {},
@@ -72,6 +75,7 @@ var harnessSetMCPX = map[string]struct{}{
 	"MCPX_REGISTRY_PAGE_SIZE":           {},
 	"MCPX_REGISTRY_URL":                 {},
 	"MCPX_SCRIPT_CAPTURE_CONSOLE":       {},
+	"MCPX_SCRIPT_CHECK_JS":              {},
 	"MCPX_SCRIPT_CWD":                   {},
 	"MCPX_SCRIPT_DEVSHELL":              {},
 	"MCPX_SCRIPT_ENV":                   {},
@@ -106,6 +110,7 @@ var safeMCPX = map[string]struct{}{
 	"MCPX_ARTIFACTS_MAX_AGE":                    {},
 	"MCPX_ARTIFACTS_QUOTA":                      {},
 	"MCPX_ARTIFACTS_TTL":                        {},
+	"MCPX_AUTH_CAPABILITY_CEILINGS":             {},
 	"MCPX_AUTOSTART_BIN":                        {},
 	"MCPX_AUTOSTART_CONNECT_TIMEOUT":            {},
 	"MCPX_AUTOSTART_LOG_TAIL":                   {},
@@ -206,8 +211,6 @@ var safeMCPX = map[string]struct{}{
 	"MCPX_PLUGIN_DAEMON_TOOLS":                  {},
 	"MCPX_PLUGIN_DISABLED_TOOLS":                {},
 	"MCPX_PLUGIN_DISCOVERY_RETRY":               {},
-	"MCPX_PLUGIN_ENV":                           {},
-	"MCPX_PLUGIN_HEADLESS":                      {},
 	"MCPX_PLUGIN_INSTRUCTIONS":                  {},
 	"MCPX_PLUGIN_REMEMBER":                      {},
 	"MCPX_PLUGIN_TOOLS":                         {},

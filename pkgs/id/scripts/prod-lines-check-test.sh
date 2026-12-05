@@ -92,6 +92,19 @@ printf 'line1\nline2\nline3\nline4\n' >"$tmp/crates/id-cli/src/cli/tests.rs"
 printf 'line1\nline2\nline3\n#[cfg(test)]\nmod tests { }\n' >"$tmp/src/web/markdown.rs"
 check_pass 3 'clean tree passes'
 
+# A test module gated with extra conditions (#[cfg(all(test, ...))],
+# the world_compile.rs shape, #16632) is a test boundary too: lines
+# after it are test code, not production. A production cfg gate
+# (#[cfg(feature = ...)]) is NOT a boundary and keeps counting.
+reset_tree
+write_small src
+printf 'pub fn a() {}\npub fn b() {}\npub fn c() {}\n#[cfg(all(test, feature = "sandbox"))]\nmod tests { }\nmod tests2 { }\nmod tests3 { }\n' >"$tmp/src/gated.rs"
+check_pass 3 'cfg(all(test, ...)) module is a test boundary'
+reset_tree
+write_small src
+printf 'pub fn a() {}\n#[cfg(feature = "sandbox")]\npub fn b() {}\npub fn c() {}\npub fn d() {}\n' >"$tmp/src/feature_gated.rs"
+check_fail 3 'cfg(feature) attribute is not a test boundary' 'src/feature_gated.rs has 5 production lines (limit 3)'
+
 # New over-limit production file fails and is named with its count — in the
 # pre-split layout and under a crate.
 reset_tree

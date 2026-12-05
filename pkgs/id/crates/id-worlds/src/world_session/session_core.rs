@@ -9,34 +9,48 @@ use super::*;
 
 /// Serve one session against its resolved world, starting from its first frame.
 pub(crate) async fn run_world_session<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     frame: ClientFrame,
     world_name: &str,
     documents_store: Option<Store>,
+    caller_account: Option<String>,
 ) {
     match frame {
         ClientFrame::Join {
             capability,
+            expected_module_hash,
+            expected_release_identity,
             after,
             screen_patches,
+            screen_msgpack,
+            screen_compress,
             resume_token,
             agent_profile,
+            device_input,
         } => {
             if capability.len() > MAX_CAPABILITY_BYTES {
                 let _ = send_error(service.frame_meter(), io, "invalid join capability").await;
                 return;
             }
             joined(
+                hub,
                 service,
                 io,
                 world_name,
                 JoinCapability::from_wire(capability),
+                expected_module_hash,
+                expected_release_identity,
                 after,
                 screen_patches,
+                screen_msgpack,
+                screen_compress,
                 resume_token,
                 agent_profile,
+                device_input,
                 documents_store,
+                caller_account,
             )
             .await;
         }
@@ -110,7 +124,16 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         | ClientFrame::Documents { .. }
         | ClientFrame::Document { .. }
         | ClientFrame::DownloadModule { .. } => {
-            query_session(service, io, frame, world_name, documents_store).await;
+            query_session(
+                hub,
+                service,
+                io,
+                frame,
+                world_name,
+                documents_store,
+                caller_account,
+            )
+            .await;
         }
         ClientFrame::InstallBegin {
             admin_token,
@@ -259,6 +282,56 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 let _ = send_error(service.frame_meter(), io, &format!("{error:#}")).await;
             }
         },
+        ClientFrame::SetPresentationPolicy {
+            admin_token,
+            policy,
+        } => match service
+            .set_presentation_policy(Some(&admin_token), policy)
+            .await
+        {
+            Ok(policy) => {
+                let _ = send_json(
+                    service.frame_meter(),
+                    io,
+                    &ServerFrame::PresentationPolicy {
+                        policy,
+                        message: PRESENTATION_POLICY_SAVED,
+                    },
+                )
+                .await;
+                audit_admin_frame(
+                    world_name,
+                    "SetPresentationPolicy",
+                    "accepted",
+                    serde_json::json!({}),
+                );
+            }
+            Err(error) => {
+                audit_admin_frame(
+                    world_name,
+                    "SetPresentationPolicy",
+                    "refused",
+                    serde_json::json!({}),
+                );
+                let _ = send_error(service.frame_meter(), io, &format!("{error:#}")).await;
+            }
+        },
+        ClientFrame::PresentationPolicyInfo {} => match service.presentation_policy().await {
+            Ok(policy) => {
+                let _ = send_json(
+                    service.frame_meter(),
+                    io,
+                    &ServerFrame::PresentationPolicy {
+                        policy,
+                        message: PRESENTATION_POLICY_CURRENT,
+                    },
+                )
+                .await;
+            }
+            Err(error) => {
+                let _ = send_error(service.frame_meter(), io, &format!("{error:#}")).await;
+            }
+        },
         ClientFrame::SetSchedule {
             admin_token,
             id,
@@ -389,7 +462,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         ClientFrame::Compile {
             admin_token,
             files,
@@ -425,7 +498,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         ClientFrame::Compile { .. } => {
             audit_admin_frame(world_name, "Compile", "refused", serde_json::json!({}));
             let _ = send_error(
@@ -474,11 +547,13 @@ pub(crate) async fn run_world_session<I: SessionIo>(
 /// denies, or sends a frame that
 /// ends the session. A `join` frame switches to the joined session.
 async fn query_session<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     first: ClientFrame,
     world_name: &str,
     documents_store: Option<Store>,
+    caller_account: Option<String>,
 ) {
     let mut next = Some(first);
     loop {
@@ -499,7 +574,7 @@ async fn query_session<I: SessionIo>(
                     let _ = send_error(service.frame_meter(), io, "world frame is too large").await;
                     return;
                 }
-                Inbound::Unsupported => {
+                Inbound::Unsupported | Inbound::Bytes(_) => {
                     let _ =
                         send_error(service.frame_meter(), io, "frames must be UTF-8 text").await;
                     return;
@@ -510,25 +585,37 @@ async fn query_session<I: SessionIo>(
         match frame {
             ClientFrame::Join {
                 capability,
+                expected_module_hash,
+                expected_release_identity,
                 after,
                 screen_patches,
+                screen_msgpack,
+                screen_compress,
                 resume_token,
                 agent_profile,
+                device_input,
             } => {
                 if capability.len() > MAX_CAPABILITY_BYTES {
                     let _ = send_error(service.frame_meter(), io, "invalid join capability").await;
                     return;
                 }
                 joined(
+                    hub,
                     service,
                     io,
                     world_name,
                     JoinCapability::from_wire(capability),
+                    expected_module_hash,
+                    expected_release_identity,
                     after,
                     screen_patches,
+                    screen_msgpack,
+                    screen_compress,
                     resume_token,
                     agent_profile,
+                    device_input,
                     documents_store.clone(),
+                    caller_account.clone(),
                 )
                 .await;
                 return;
@@ -564,7 +651,9 @@ async fn query_session<I: SessionIo>(
                     Ok(_) => {
                         io.mark_authorized();
                         match service.world().metrics().await {
-                            Ok(metrics) => {
+                            Ok(mut metrics) => {
+                                metrics.host_capacity = Some(hub.capacity_metrics());
+                                metrics.overload = Some(hub.overload_report());
                                 if !send_json(
                                     service.frame_meter(),
                                     io,

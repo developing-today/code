@@ -36,6 +36,10 @@ use anyhow::Result;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::world_caps::{CapsReport, DeviceManifest};
+#[cfg(feature = "sandbox-exec")]
+use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox-exec")]
+use crate::world_intent::IntentResolver;
 
 impl WorldHandle {
     /// Spawn a world actor on the current Tokio runtime.
@@ -297,6 +301,10 @@ impl WorldHandle {
             core,
             program,
             journal,
+            #[cfg(feature = "sandbox-exec")]
+            function_tick_driver: None,
+            #[cfg(feature = "sandbox-exec")]
+            intent_resolver: None,
             metrics: metrics.clone(),
             audit: audit.clone(),
             provider_broker: provider_broker.clone(),
@@ -314,6 +322,8 @@ impl WorldHandle {
             presence,
             active_subs: BTreeSet::new(),
             handled_requests: BTreeSet::new(),
+            pending_results: std::collections::VecDeque::new(),
+            fuel_retry_not_before: None,
             pending_forms: BTreeMap::new(),
             denied_subs: BTreeSet::new(),
             ticks: BTreeMap::new(),
@@ -321,6 +331,8 @@ impl WorldHandle {
             stale_wants_at_open,
             acting: None,
             acting_session: None,
+            acting_account: None,
+            acting_device_input: None,
             device_manifest,
             location_consent: crate::world_caps::LocationConsent::ConsentRequired,
             location_fix: None,
@@ -598,7 +610,7 @@ impl WorldHandle {
         &self,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
-        self.submit_form_result_with_session(None, None, result)
+        self.submit_form_result_with_session(None, None, None, result)
             .await
     }
 
@@ -608,9 +620,10 @@ impl WorldHandle {
         &self,
         token: JoinCapability,
         session_id: crate::world::SessionId,
+        caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
-        self.submit_form_result_with_session(Some(token), Some(session_id), result)
+        self.submit_form_result_with_session(Some(token), Some(session_id), caller_account, result)
             .await
     }
 
@@ -618,6 +631,7 @@ impl WorldHandle {
         &self,
         token: Option<JoinCapability>,
         session_id: Option<crate::world::SessionId>,
+        caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
         let (reply, response) = oneshot::channel();
@@ -625,6 +639,7 @@ impl WorldHandle {
             .send(WorldCommand::SubmitFormResult {
                 token,
                 session_id,
+                caller_account,
                 result,
                 reply,
             })
@@ -687,6 +702,126 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped execution profile response")?
+    }
+
+    /// Durably replace this world's presentation policy (#14731 slice
+    /// 2b) and return the stored policy.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a policy past its size bounds, on a read-only world, or on
+    /// world storage failure.
+    pub async fn set_presentation_policy(
+        &self,
+        policy: id_core::presentation_policy::PresentationPolicy,
+    ) -> Result<id_core::presentation_policy::PresentationPolicy> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::SetPresentationPolicy { policy, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped presentation policy response")?
+    }
+
+    /// Read this world's presentation policy. It is public pre-join
+    /// metadata (#5970 §5).
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn presentation_policy(
+        &self,
+    ) -> Result<id_core::presentation_policy::PresentationPolicy> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::PresentationPolicyInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped presentation policy")
+    }
+
+    /// Replace the active program's declared `http.fetch` source set
+    /// (#18746) and journal it when it changes (#18887). `None` clears
+    /// the declaration. Returns whether the stored set changed; an
+    /// unchanged declaration journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a source entry that is not a host with an optional
+    /// port, a set over the source limit, a read-only world, or world
+    /// storage failure.
+    pub async fn set_http_fetch_sources(
+        &self,
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::SetHttpFetchSources { sources, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped http fetch sources response")?
+    }
+
+    /// Read the active program's declared `http.fetch` source set:
+    /// `None` when no declaration is in force.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn http_fetch_sources(
+        &self,
+    ) -> Result<Option<Vec<crate::world_caps::HttpFetchSource>>> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::HttpFetchSourcesInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped http fetch sources")
+    }
+
+    /// Change how the active bundle install follows later versions
+    /// (#8546), journaled before the reply. Returns whether the policy
+    /// changed; the current policy journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no program is installed, the active program is not a
+    /// bundle install, the world is read-only, or storage fails.
+    pub async fn set_install_policy(&self, policy: crate::world::InstallPolicy) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::SetInstallPolicy { policy, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped install policy response")?
+    }
+
+    /// Read the active install as the world journaled it (#8546): the
+    /// active module hash and the provenance its install event recorded.
+    /// Both survive a restart, unlike what a service observed in-process.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn active_install(&self) -> Result<(Option<String>, Option<ModuleProvenance>)> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::ActiveInstallInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped active install response")
     }
 
     /// Read this world's currently requested resource profile.
@@ -814,6 +949,34 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped delivery-install response")
+    }
+
+    /// Install the host-owned per-user function mapper and its configured
+    /// intent resolver for this live world. The actor runs them after each
+    /// successfully delivered `time.tick` event. The installation is
+    /// in-memory; actor restart persistence is a separate integration step.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the actor is closed or the world is not writable.
+    #[cfg(feature = "sandbox-exec")]
+    pub async fn install_function_tick_runtime(
+        &self,
+        driver: FunctionTickDriver,
+        resolver: IntentResolver,
+    ) -> Result<()> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped function-driver install response")?
     }
 
     /// Admin: set this world's F12.14 portal grant for one peer world
@@ -1082,6 +1245,30 @@ impl WorldHandle {
             .context("world actor dropped schedule response")?
     }
 
+    /// Whether `authority` may change this world's lifecycle: `act` names
+    /// the change ("wakes the world", "pauses the world", "archives the
+    /// world") for the refusal. Only the world's owner (an admin seat in
+    /// one of its groups) or the operator may (#10694); nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// Fails with a forbidden refusal for any other authority, or if the
+    /// world actor is closed.
+    pub async fn authorize_lifecycle(&self, authority: Authority, act: &'static str) -> Result<()> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::AuthorizeLifecycle {
+                authority,
+                act,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped lifecycle authorization response")?
+    }
+
     /// Change the world's isolation.
     ///
     /// # Errors
@@ -1226,9 +1413,38 @@ impl WorldHandle {
 
     /// Resolve the participant authorized by a join capability.
     pub async fn participant_id(&self, token: JoinCapability) -> Result<u64> {
+        self.participant_id_inner(token, None, None, false).await
+    }
+
+    /// Resolve a join capability while requiring the active module to match
+    /// the identity the client verified before connecting. The actor performs
+    /// the comparison with authorization in one serialized command.
+    pub async fn participant_id_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<u64> {
+        self.participant_id_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn participant_id_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<u64> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ParticipantId { token, reply })
+            .send(WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -1351,12 +1567,29 @@ impl WorldHandle {
         action: crate::directory_view::DirectoryAction,
         outbox: bool,
     ) -> Result<crate::directory_view::DirectoryOutcome> {
+        self.directory_with_boundary_gate(caller, action, outbox, None)
+            .await
+    }
+
+    /// Read or change the directory as the caller, with the shared boundary
+    /// evaluator available to the actor before outbound actions can mutate
+    /// the directory.
+    pub(crate) async fn directory_with_boundary_gate(
+        &self,
+        caller: crate::directory_auth::Caller,
+        action: crate::directory_view::DirectoryAction,
+        outbox: bool,
+        envelope_boundary_gate: Option<
+            std::sync::Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>,
+        >,
+    ) -> Result<crate::directory_view::DirectoryOutcome> {
         let (reply, response) = oneshot::channel();
         self.commands
             .send(WorldCommand::Directory {
                 caller,
                 action,
                 outbox,
+                envelope_boundary_gate,
                 reply,
             })
             .await
@@ -1464,7 +1697,8 @@ impl WorldHandle {
 
     /// Submit bounded opaque game input.
     pub async fn input(&self, token: JoinCapability, input: Vec<u8>) -> Result<WorldEvent> {
-        self.input_with_session(token, input, None).await
+        self.input_with_session(token, input, None, None, None)
+            .await
     }
 
     /// Submit bounded opaque game input from a live session connection.
@@ -1473,8 +1707,10 @@ impl WorldHandle {
         token: JoinCapability,
         input: Vec<u8>,
         session_id: SessionId,
+        device_input: Option<serde_json::Value>,
+        caller_account: Option<String>,
     ) -> Result<WorldEvent> {
-        self.input_with_session(token, input, Some(session_id))
+        self.input_with_session(token, input, Some(session_id), device_input, caller_account)
             .await
     }
 
@@ -1483,6 +1719,8 @@ impl WorldHandle {
         token: JoinCapability,
         input: Vec<u8>,
         session_id: Option<SessionId>,
+        device_input: Option<serde_json::Value>,
+        caller_account: Option<String>,
     ) -> Result<WorldEvent> {
         let (reply, response) = oneshot::channel();
         self.commands
@@ -1490,6 +1728,8 @@ impl WorldHandle {
                 token,
                 input,
                 session_id,
+                caller_account,
+                device_input,
                 signed_move: None,
                 reply,
             })
@@ -1536,6 +1776,8 @@ impl WorldHandle {
                 token,
                 input,
                 session_id: None,
+                caller_account: None,
+                device_input: None,
                 signed_move: Some(signed_move),
                 reply,
             })
@@ -1664,11 +1906,124 @@ impl WorldHandle {
             .context("world actor dropped lease handoff response")?
     }
 
-    /// Read a world snapshot.
-    pub async fn snapshot(&self, token: JoinCapability) -> Result<WorldSnapshot> {
+    /// Recover an expired native lease back to the DO (#13938 slice 1).
+    /// The actor journals `LeaseRevoked` for the expired holder and then
+    /// `LeaseGranted` for the DO before reopening DO mutations; between
+    /// the two journaled transitions the world has no holder and refuses
+    /// writes. Only an expired native term may recover this way.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the term has not expired, when no native holder stands,
+    /// or on world storage failure (including a failed grant append after
+    /// a durable revoke, which leaves the world holder-less and read-only).
+    pub async fn recover_expired_lease(&self) -> Result<u64> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::Snapshot { token, reply })
+            .send(WorldCommand::RecoverExpiredLease { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped lease recovery response")?
+    }
+
+    /// Run a spill v2 automatic failover (design #5787 §1, #7572).
+    /// The actor plans from its journaled lease and the supplied
+    /// grantor-side pool and journals the revoke/grant pair in plan
+    /// order; the returned execution names the successor, its epoch,
+    /// and the grant position it must replay through before writing.
+    /// The host adapter must authenticate the caller and supply pool
+    /// observations gathered from the roster's readers.
+    pub async fn failover_write_lease(
+        &self,
+        pool: spill_pool::SpillPool,
+        journal_tip: u64,
+        max_catch_up_lag: u64,
+        term_ms: u64,
+    ) -> Result<spill_pool::FailoverExecution> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::FailoverWriteLease {
+                pool,
+                journal_tip,
+                max_catch_up_lag,
+                term_ms,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped lease failover response")?
+    }
+
+    /// Release a journal copy for a spilled holder only after the holder's
+    /// verified replay cursor reaches the current grant boundary. The
+    /// serialized authority actor rechecks holder, epoch, term, and boundary
+    /// immediately before returning the bytes; callers must authenticate the
+    /// holder and cursor and pass the residency gate before invoking this
+    /// method, then send only returned bytes. A refused copy is never
+    /// released for dispatch. The sanctioned production caller is
+    /// [`super::spill_controller::SpillController`], which fixes that
+    /// authenticate → residency → dispatch order with no bypass.
+    pub async fn dispatch_spill_copy(
+        &self,
+        holder: impl Into<String>,
+        epoch: u64,
+        replayed_position: u64,
+        journal_copy: Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::DispatchSpillCopy {
+                holder: holder.into(),
+                epoch,
+                replayed_position,
+                journal_copy,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped spill dispatch response")?
+    }
+
+    /// Read a world snapshot.
+    pub async fn snapshot(&self, token: JoinCapability) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, None, None, false).await
+    }
+
+    /// Take a join snapshot only if the active module still matches the
+    /// identity the client verified before connecting. Comparison and snapshot
+    /// happen in the world's serialized actor command.
+    pub async fn snapshot_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn snapshot_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<WorldSnapshot> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -1731,9 +2086,31 @@ impl WorldHandle {
     /// Render the current world for an authorized participant. A chat-only
     /// world returns `None`.
     pub async fn view(&self, token: JoinCapability) -> Result<Option<String>> {
+        self.view_with_caller(token, None).await
+    }
+
+    /// Render the current world for a joined session using its server supplied
+    /// billing account for the duration of this guest call.
+    pub(crate) async fn view_from_session(
+        &self,
+        token: JoinCapability,
+        caller_account: Option<String>,
+    ) -> Result<Option<String>> {
+        self.view_with_caller(token, caller_account).await
+    }
+
+    async fn view_with_caller(
+        &self,
+        token: JoinCapability,
+        caller_account: Option<String>,
+    ) -> Result<Option<String>> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::View { token, reply })
+            .send(WorldCommand::View {
+                token,
+                caller_account,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -1749,12 +2126,36 @@ impl WorldHandle {
         width: u16,
         height: u16,
     ) -> Result<Option<String>> {
+        self.view_at_with_caller(token, width, height, None).await
+    }
+
+    /// Render a joined session at a viewport using its server supplied billing
+    /// account for the duration of the layout and any fallback view call.
+    pub(crate) async fn view_at_from_session(
+        &self,
+        token: JoinCapability,
+        width: u16,
+        height: u16,
+        caller_account: Option<String>,
+    ) -> Result<Option<String>> {
+        self.view_at_with_caller(token, width, height, caller_account)
+            .await
+    }
+
+    async fn view_at_with_caller(
+        &self,
+        token: JoinCapability,
+        width: u16,
+        height: u16,
+        caller_account: Option<String>,
+    ) -> Result<Option<String>> {
         let (reply, response) = oneshot::channel();
         self.commands
             .send(WorldCommand::ViewAt {
                 token,
                 width,
                 height,
+                caller_account,
                 reply,
             })
             .await
@@ -1863,6 +2264,42 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped install response")?
+    }
+
+    /// Replace the running program with `program`, carrying the running
+    /// program's state into it instead of starting it fresh (#8546).
+    ///
+    /// The running program's verified snapshot becomes the replacement's
+    /// starting state, journaled with the install so a restart restores
+    /// the same state. The upgrade is refused, and the old program keeps
+    /// running byte for byte, when the running program cannot snapshot,
+    /// the replacement cannot start from that state, or the state does
+    /// not carry across exactly.
+    pub async fn upgrade_program(
+        &self,
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        upgraded_by: Option<u64>,
+        trust: Option<TrustDecision>,
+        program: Box<dyn WorldProgram>,
+    ) -> Result<WorldEvent> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::UpgradeProgram {
+                module_hash,
+                seed,
+                provenance,
+                upgraded_by,
+                trust,
+                program,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped upgrade response")?
     }
 
     /// Stop the actor after processing all commands queued before shutdown.

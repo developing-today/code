@@ -5,8 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 /// Get the path to the built binary
@@ -69,6 +70,207 @@ fn apps_dir() -> PathBuf {
     std::env::var_os("ID_TEST_APPS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("apps"))
+}
+
+#[test]
+fn mcp_serve_stdio_answers_initialize_and_tools_list() {
+    let mut child = Command::new(get_binary_path())
+        .args(["mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start id mcp serve");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n",
+    );
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .expect("id mcp serve should exit at EOF");
+    assert!(
+        output.status.success(),
+        "id mcp serve failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let mut lines = stdout.lines();
+    let initialized: serde_json::Value =
+        serde_json::from_str(lines.next().expect("initialize response line")).unwrap();
+    let listed: serde_json::Value =
+        serde_json::from_str(lines.next().expect("tools/list response line")).unwrap();
+    assert_eq!(initialized["id"], 1);
+    assert_eq!(initialized["result"]["serverInfo"]["name"], "id");
+    assert_eq!(
+        initialized["result"]["capabilities"]["tools"]["listChanged"].as_bool(),
+        Some(true)
+    );
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    for expected in ["id_mcp_attach", "id_mcp_detach", "id_mcp_status"] {
+        assert!(
+            tools.iter().any(|tool| tool["name"] == expected),
+            "missing {expected} in {tools:?}"
+        );
+    }
+    assert!(lines.next().is_none(), "unexpected extra stdio output");
+}
+
+#[test]
+fn mcp_serve_forwards_to_a_configured_stdio_endpoint() {
+    // The endpoint is another `id mcp serve`, so its admin tools come
+    // back through the outer gateway as `inner_id_mcp_*`.
+    let binary = get_binary_path();
+    let inner = format!("inner='{}' mcp serve", binary.display());
+    let mut child = Command::new(&binary)
+        .args(["mcp", "serve", "--stdio", &inner])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start id mcp serve");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"inner_id_mcp_status\",\"arguments\":{}}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"id_mcp_attach\",\"arguments\":{\"targets\":[\"stdio:not-configured\"]}}}\n",
+    );
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .expect("id mcp serve should exit at EOF");
+    assert!(
+        output.status.success(),
+        "id mcp serve failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let by_id = |id: u64| {
+        responses
+            .iter()
+            .find(|message| message["id"] == id)
+            .unwrap_or_else(|| panic!("no response {id} in {stdout}"))
+    };
+    let tools = by_id(2)["result"]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "inner_id_mcp_status"),
+        "the inner endpoint's tools are missing from {tools:?}"
+    );
+    let status = by_id(3);
+    assert!(
+        status.get("error").is_none() && status["result"]["isError"] != true,
+        "forwarded call failed: {status}"
+    );
+    let refused = by_id(4).to_string();
+    assert!(
+        refused.contains("no stdio endpoint named not-configured"),
+        "a runtime attach must not start an unconfigured command: {refused}"
+    );
+}
+
+#[test]
+fn mcp_serve_relays_an_endpoint_tool_list_change() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // A shell MCP server whose `grow` tool adds a second tool and then
+    // sends its own tools/list_changed.
+    const GROWING: &str = r#"grown=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"growing"}}}\n' "$id" ;;
+    *'"tools/list"'*)
+      if [ "$grown" = 1 ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"grow"},{"name":"two"}]}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"grow"}]}}\n' "$id"
+      fi ;;
+    *'"grow"'*)
+      grown=1
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"grown"}]}}\n{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n' "$id" ;;
+  esac
+done"#;
+
+    let binary = get_binary_path();
+    let mut child = Command::new(&binary)
+        .args(["mcp", "serve", "--stdio", &format!("growing={GROWING}")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start id mcp serve");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (lines_tx, lines) = mpsc::channel::<serde_json::Value>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(message) = serde_json::from_str(&line)
+                && lines_tx.send(message).is_err()
+            {
+                return;
+            }
+        }
+    });
+    let mut seen = Vec::new();
+    let mut wait_for = |what: &str, matches: &dyn Fn(&serde_json::Value) -> bool| {
+        loop {
+            let message = lines
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("no {what}; saw {seen:?}"));
+            seen.push(message.clone());
+            if matches(&message) {
+                return message;
+            }
+        }
+    };
+
+    stdin
+        .write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\
+              {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
+              {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"growing_grow\",\"arguments\":{}}}\n",
+        )
+        .expect("write requests");
+    stdin.flush().expect("flush requests");
+    let grown = wait_for("grow result", &|m| m["id"] == 2);
+    assert!(grown.get("error").is_none(), "grow failed: {grown}");
+    // Nothing more is written to the gateway, so this can only come from
+    // the endpoint's own notification.
+    wait_for("relayed list_changed", &|m| {
+        m["method"] == "notifications/tools/list_changed"
+    });
+
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{}}\n")
+        .expect("write tools/list");
+    stdin.flush().expect("flush tools/list");
+    let listed = wait_for("tools/list result", &|m| m["id"] == 3);
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"growing_two"),
+        "the endpoint's new tool is missing from {names:?}"
+    );
+
+    drop(stdin);
+    let status = child.wait().expect("id mcp serve should exit at EOF");
+    assert!(status.success(), "id mcp serve failed: {status}");
 }
 
 /// How long one CLI invocation may run before its test fails. A client stuck
@@ -399,7 +601,55 @@ mod cli_tests {
         assert!(stdout.contains("id"));
     }
 
-    #[cfg(feature = "sandbox")]
+    /// Item 9-7 of the #796 verification-debt inventory: `--world-source-only`
+    /// startup must refuse when no Roc compiler is configured.
+    ///
+    /// Oracle: the startup contract in `cmd_serve`
+    /// (`crates/id-cli/src/commands/serve.rs`) — a source-only world can only
+    /// ever be compiled from source, so with no compiler the serve could
+    /// never build its world; startup must fail fast with the guard message
+    /// instead of serving a world that can never exist. The service-level
+    /// source-only policy tests in `id-worlds` do not exercise this CLI
+    /// guard; this test runs the real binary against it.
+    ///
+    /// The child runs in an empty temp dir with `ID_ROC_PLATFORM` /
+    /// `ID_ROC_BIN` removed, so no platform can be found: not from the
+    /// flags, not from the environment, and not from the
+    /// `examples/roc-world` working-directory fallback (neither the temp
+    /// dir nor its parent contains one).
+    #[test]
+    fn serve_source_only_without_a_compiler_refuses_to_start() {
+        let tmp = TempDir::new().unwrap();
+        let data_dir = tmp.path().join("node");
+        let output = Command::new(get_binary_path())
+            .args([
+                "--data-dir",
+                data_dir.to_str().unwrap(),
+                "serve",
+                "--world",
+                "--world-admin-token",
+                "test-admin-token",
+                "--world-source-only",
+            ])
+            .current_dir(tmp.path())
+            .env_remove("ID_ROC_PLATFORM")
+            .env_remove("ID_ROC_BIN")
+            .output_within(std::time::Duration::from_secs(60))
+            .expect("Failed to execute command");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "serve --world-source-only with no compiler must refuse to start; \
+             status: {:?}, stderr: {stderr}",
+            output.status
+        );
+        assert!(
+            stderr.contains("--world-source-only requires a configured Roc compiler"),
+            "the refusal must name the missing compiler; stderr: {stderr}"
+        );
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn match_audit_cli_exports_verifies_and_rejects_tampered_inputs_and_checkpoints() {
         let tmp = TempDir::new().unwrap();
@@ -600,8 +850,8 @@ mod cli_tests {
         // Tamper only the header records: both replays still agree with
         // each other, but they now mismatch the fixture header.
         let tampered = fixture_text.replace(
-            r#""records":{"board":"XXXOO----","plays":5,"winner":"X"}"#,
-            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X"}"#,
+            r#""records":{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
+            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 9 plays"}}"#,
         );
         assert_ne!(tampered, fixture_text);
         let bad = tmp.path().join("tampered.jsonl");
@@ -2238,8 +2488,29 @@ mod serve_tests {
             String::from_utf8_lossy(&installed.stderr)
         );
 
+        // Program installation changes the world state; mint the join
+        // capability after that transition so this test exercises the
+        // retained event log with a capability for the installed world.
+        let refreshed_invite = world.output(&[
+            "invite",
+            &world.node,
+            "--admin-token",
+            "adm",
+            "--name",
+            "guest",
+        ]);
+        assert!(
+            refreshed_invite.status.success(),
+            "invite after install failed: {}",
+            String::from_utf8_lossy(&refreshed_invite.stderr)
+        );
+        let capability = String::from_utf8(refreshed_invite.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
+
         let mut joined = world
-            .command(&["join", &world.node, "--capability", &world.capability])
+            .command(&["join", &world.node, "--capability", &capability])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2265,7 +2536,7 @@ mod serve_tests {
             "logs",
             &world.node,
             "--capability",
-            &world.capability,
+            &capability,
             "--seconds",
             "1",
         ]);
@@ -3235,8 +3506,14 @@ mod serve_tests {
         let journal =
             fs::read_to_string(server_dir.path().join(".id-worlds/lobby/journal.jsonl")).unwrap();
         assert!(journal.contains("\"entry\":\"checkpoint\""), "{journal}");
+        // Append stamps (#13938) precede each commit after the checkpoint,
+        // so count only the entries that carry world history.
         assert!(
-            journal.lines().count() < 6,
+            journal
+                .lines()
+                .filter(|line| !line.contains("\"entry\":\"append_stamp\""))
+                .count()
+                < 6,
             "history behind the checkpoint is gone:\n{journal}"
         );
         assert!(
@@ -4089,7 +4366,7 @@ mod serve_tests {
         session(&node, &addr, &capability, 2, 2);
         let namespace_path = server_dir.path().join(".id-worlds/lobby/records.namespace");
         let namespace_before = fs::read(&namespace_path).unwrap();
-        assert!(!namespace_before.is_empty());
+        assert_ne!(namespace_before, [] as [u8; 0]);
         server.stop();
 
         // Same data directory, same module flag: the module is not re-installed
@@ -4594,6 +4871,313 @@ mod serve_tests {
         }
 
         server.stop();
+    }
+
+    /// Standalone HTML, Gopher, Gemini (TLS + TOFU SHA-256), and Telnet
+    /// listeners bind ephemeral ports before `.iroh-serve.lock` is published,
+    /// serve real apps over loopback, shut down cleanly on SIGINT, and enforce
+    /// the `#13929 Q4` non-loopback plaintext Telnet gate before binding.
+    #[test]
+    fn test_serve_protocol_listeners_lifecycle_and_q4_gate() {
+        use rustls::client::danger::{
+            HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+        };
+        use rustls::crypto::WebPkiSupportedAlgorithms;
+        use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+        use rustls::{DigitallySignedStruct, Error as RustlsError, SignatureScheme};
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write as _;
+
+        #[derive(Debug)]
+        struct CaptureLeafSha256 {
+            algs: WebPkiSupportedAlgorithms,
+            sha256: Arc<Mutex<Option<String>>>,
+        }
+
+        impl ServerCertVerifier for CaptureLeafSha256 {
+            fn verify_server_cert(
+                &self,
+                end_entity: &CertificateDer<'_>,
+                _intermediates: &[CertificateDer<'_>],
+                _server_name: &ServerName<'_>,
+                _ocsp_response: &[u8],
+                _now: UnixTime,
+            ) -> Result<ServerCertVerified, RustlsError> {
+                let mut hex = String::with_capacity(64);
+                for byte in Sha256::digest(end_entity.as_ref()) {
+                    let _ = write!(hex, "{byte:02x}");
+                }
+                *self.sha256.lock().unwrap() = Some(hex);
+                Ok(ServerCertVerified::assertion())
+            }
+
+            fn verify_tls12_signature(
+                &self,
+                message: &[u8],
+                cert: &CertificateDer<'_>,
+                dss: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, RustlsError> {
+                rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algs)
+            }
+
+            fn verify_tls13_signature(
+                &self,
+                message: &[u8],
+                cert: &CertificateDer<'_>,
+                dss: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, RustlsError> {
+                rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algs)
+            }
+
+            fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+                self.algs.supported_schemes()
+            }
+        }
+
+        let tmp = TempDir::new().unwrap();
+        let apps_path = apps_dir();
+        let apps_str = apps_path.to_str().unwrap();
+        let mut server = ServerHandle::spawn_with_args(
+            tmp.path(),
+            &[
+                "--apps-dir",
+                apps_str,
+                "--html-port",
+                "0",
+                "--gopher-port",
+                "0",
+                "--gemini-port",
+                "0",
+                "--telnet-port",
+                "0",
+                "--telnet-line-mode",
+                "--telnet-app",
+                "tic-tac-toe",
+            ],
+        );
+        server.wait_ready();
+
+        let lock_content = fs::read_to_string(server.lock_file_path()).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&lock_content).unwrap();
+        let html_addr: std::net::SocketAddr = json["html_addr"]
+            .as_str()
+            .expect("html_addr in lock")
+            .parse()
+            .unwrap();
+        let gopher_addr: std::net::SocketAddr = json["gopher_addr"]
+            .as_str()
+            .expect("gopher_addr in lock")
+            .parse()
+            .unwrap();
+        let gemini_addr: std::net::SocketAddr = json["gemini_addr"]
+            .as_str()
+            .expect("gemini_addr in lock")
+            .parse()
+            .unwrap();
+        let gemini_fp = json["gemini_fingerprint"]
+            .as_str()
+            .expect("gemini_fingerprint in lock")
+            .to_owned();
+        let telnet_addr: std::net::SocketAddr = json["telnet_addr"]
+            .as_str()
+            .expect("telnet_addr in lock")
+            .parse()
+            .unwrap();
+        assert_ne!(html_addr.port(), 0);
+        assert_ne!(gopher_addr.port(), 0);
+        assert_ne!(gemini_addr.port(), 0);
+        assert_eq!(gemini_fp.len(), 64);
+        assert_ne!(telnet_addr.port(), 0);
+
+        // 1. HTML probe
+        {
+            let mut stream =
+                StdTcpStream::connect_timeout(&html_addr, Duration::from_secs(5)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .write_all(
+                    b"GET /native/tic-tac-toe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            let mut body = String::new();
+            stream.read_to_string(&mut body).unwrap();
+            assert!(body.starts_with("HTTP/1.1 200 OK\r\n"), "got: {body}");
+            assert!(!body.contains("<script"));
+            assert!(!body.contains("WebAssembly"));
+            #[cfg(feature = "sandbox-exec")]
+            assert!(body.contains("---------  plays=0 next=X"), "got: {body}");
+        }
+
+        // 2. Gopher probe (root menu + /doc/1 dot-stuffing)
+        {
+            let mut stream =
+                StdTcpStream::connect_timeout(&gopher_addr, Duration::from_secs(5)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream.write_all(b"\r\n").unwrap();
+            let mut root = String::new();
+            stream.read_to_string(&mut root).unwrap();
+            assert!(root.ends_with("\r\n.\r\n"));
+            assert!(!root.contains('\x1b'));
+            assert!(root.contains("1tic-tac-toe\t/apps/tic-tac-toe\t"));
+
+            let mut doc_stream =
+                StdTcpStream::connect_timeout(&gopher_addr, Duration::from_secs(5)).unwrap();
+            doc_stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            doc_stream.write_all(b"/doc/1\r\n").unwrap();
+            let mut doc = String::new();
+            doc_stream.read_to_string(&mut doc).unwrap();
+            assert!(doc.contains("\r\n..leading-dot\r\n"));
+            assert!(doc.ends_with("\r\n.\r\n"));
+        }
+
+        // 3. Gemini live TLS + SHA-256 TOFU fingerprint probe
+        {
+            let provider = rustls::crypto::ring::default_provider();
+            let algs = provider.signature_verification_algorithms;
+            let _ = provider.install_default();
+            let captured = Arc::new(Mutex::new(None));
+            let verifier = Arc::new(CaptureLeafSha256 {
+                algs,
+                sha256: Arc::clone(&captured),
+            });
+            let config = rustls::ClientConfig::builder()
+                .dangerous()
+                .with_custom_certificate_verifier(verifier)
+                .with_no_client_auth();
+            let sni = ServerName::try_from("localhost".to_owned()).unwrap();
+            let conn = rustls::ClientConnection::new(Arc::new(config), sni).unwrap();
+            let tcp = StdTcpStream::connect_timeout(&gemini_addr, Duration::from_secs(5)).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            let req = format!("gemini://{gemini_addr}/\r\n");
+            tls.write_all(req.as_bytes()).unwrap();
+            tls.flush().unwrap();
+            let mut gem_bytes = Vec::new();
+            if let Err(err) = tls.read_to_end(&mut gem_bytes) {
+                assert!(
+                    err.kind() == std::io::ErrorKind::UnexpectedEof && !gem_bytes.is_empty(),
+                    "unexpected TLS read error: {err}"
+                );
+            }
+            let leaf_sha = captured
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("captured leaf sha256");
+            assert_eq!(leaf_sha, gemini_fp);
+            let gem_text = String::from_utf8(gem_bytes).unwrap();
+            assert!(
+                gem_text.starts_with("20 text/gemini\r\n"),
+                "got: {gem_text}"
+            );
+            assert!(gem_text.contains("# id Gemini Platform"));
+            assert!(gem_text.contains("=> /apps/tic-tac-toe tic-tac-toe"));
+        }
+
+        // 4. Telnet probe (RFC 1073 NAWS 80x24 + RFC 1091 TTYPE SEND/IS + live input + zero ESC)
+        {
+            const IAC: u8 = 255;
+            const WILL: u8 = 251;
+            const SB: u8 = 250;
+            const SE: u8 = 240;
+            const OPT_TTYPE: u8 = 24;
+            const OPT_NAWS: u8 = 31;
+            const TTYPE_IS: u8 = 0;
+            const TTYPE_SEND: u8 = 1;
+
+            let mut stream =
+                StdTcpStream::connect_timeout(&telnet_addr, Duration::from_secs(5)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            let read_until = |s: &mut StdTcpStream, acc: &mut Vec<u8>, needle: &[u8]| {
+                let mut buf = [0u8; 1024];
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !acc.windows(needle.len()).any(|w| w == needle) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "timed out waiting for {needle:?}, got {:?}",
+                        String::from_utf8_lossy(acc)
+                    );
+                    let n = s.read(&mut buf).unwrap();
+                    assert!(n > 0, "EOF before {needle:?}");
+                    acc.extend_from_slice(&buf[..n]);
+                }
+            };
+
+            let mut acc = Vec::new();
+            read_until(&mut stream, &mut acc, b"WELCOME ID-TELNET\r\n");
+
+            stream
+                .write_all(&[
+                    IAC, WILL, OPT_NAWS, IAC, SB, OPT_NAWS, 0, 80, 0, 24, IAC, SE, IAC, WILL,
+                    OPT_TTYPE,
+                ])
+                .unwrap();
+            read_until(
+                &mut stream,
+                &mut acc,
+                &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
+            );
+            read_until(&mut stream, &mut acc, b"NAWS=80x24\r\n");
+
+            let mut ttype = vec![IAC, SB, OPT_TTYPE, TTYPE_IS];
+            ttype.extend_from_slice(b"xterm-256color");
+            ttype.extend_from_slice(&[IAC, SE]);
+            stream.write_all(&ttype).unwrap();
+            read_until(&mut stream, &mut acc, b"TTYPE=xterm-256color\r\n");
+
+            stream.write_all(b"0\r\n/quit\r\n").unwrap();
+            read_until(&mut stream, &mut acc, b"ECHO:0\r\n");
+            #[cfg(feature = "sandbox-exec")]
+            read_until(&mut stream, &mut acc, b"X--------  plays=1 next=O\r\n");
+            assert!(!acc.contains(&0x1b), "line_mode must emit zero ESC bytes");
+        }
+
+        // Clean SIGINT shutdown removes .iroh-serve.lock
+        let lock_path = server.lock_file_path();
+        server.stop();
+        assert!(
+            !lock_path.exists(),
+            "lock file should be removed after SIGINT shutdown"
+        );
+
+        // 5. #13929 Q4 gate: non-loopback Telnet bind fails fast without creating a lock file
+        let q4_tmp = TempDir::new().unwrap();
+        let output = run_cmd(
+            &[
+                "serve",
+                "--ephemeral",
+                "--no-relay",
+                "--no-gossip",
+                "--no-mdns",
+                "--telnet-port",
+                "0",
+                "--telnet-bind",
+                "203.0.113.10",
+            ],
+            q4_tmp.path(),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "non-loopback plaintext telnet must fail under #13929 Q4: {stderr}"
+        );
+        assert!(
+            stderr.contains("#13929 Q4 plaintext gate"),
+            "stderr must mention #13929 Q4 plaintext gate, got: {stderr}"
+        );
+        assert!(
+            !q4_tmp.path().join(SERVE_LOCK).exists(),
+            "failed Q4 gate startup must not leave a lock file"
+        );
     }
 
     /// A later bind failure aborts startup before any listener is served or
@@ -5159,6 +5743,109 @@ mod serve_tests {
             "Lock file PID should match actual server PID"
         );
 
+        server.stop();
+    }
+
+    // =========================================================================
+    // #796 item 9-7: source-only requires a configured compiler
+    // =========================================================================
+
+    /// The message `cmd_serve` refuses startup with when a source-only
+    /// world has no configured compiler (#796 item 9-7).
+    const SOURCE_ONLY_COMPILER_GUARD: &str =
+        "--world-source-only requires a configured Roc compiler and platform";
+
+    /// Bound for a refused startup to exit. The guard sits in `cmd_serve`
+    /// after the store and endpoint open, so refusal is slower than an
+    /// argument error but lands far inside the file-wide process timeout.
+    const SOURCE_ONLY_REFUSAL_TIMEOUT: Duration = Duration::from_secs(120);
+
+    /// A source-only `serve` invocation with no compiler reachable: the
+    /// `ID_ROC_*` environment is stripped and the working directory is a
+    /// bare temp dir holding no conventional `examples/roc-world`, so the
+    /// startup compiler resolution finds nothing unless flags provide one.
+    fn source_only_command(work_dir: &std::path::Path) -> StdCommand {
+        let mut command = StdCommand::new(get_binary_path());
+        command
+            .args([
+                "serve",
+                "--ephemeral",
+                // Hermetic: no relay, no gossip/DHT, no mDNS (as spawn_inner).
+                "--no-relay",
+                "--no-gossip",
+                "--no-mdns",
+                "--world",
+                "--world-admin-token",
+                "adm",
+                "--world-source-only",
+            ])
+            .current_dir(work_dir)
+            .env_remove("ID_ROC_PLATFORM")
+            .env_remove("ID_ROC_BIN");
+        command
+    }
+
+    /// Oracle (#796 item 9-7): whole startup — the real binary running
+    /// the real `serve` path — refuses a source-only world when no Roc
+    /// compiler is configured. This is deliberately not a parse-level or
+    /// helper-level check: the guard sits deep in `cmd_serve`, after the
+    /// store and endpoint open, and only a startup run substantiates it.
+    #[test]
+    fn test_serve_source_only_without_compiler_is_refused_at_startup() {
+        let work_dir = TempDir::new().unwrap();
+        let mut command = source_only_command(work_dir.path());
+        let output = command.output_within(SOURCE_ONLY_REFUSAL_TIMEOUT).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "source-only serve without a compiler must refuse startup, \
+             but it exited with {}\n--- stderr ---\n{stderr}",
+            output.status
+        );
+        assert!(
+            stderr.contains(SOURCE_ONLY_COMPILER_GUARD),
+            "the refusal must name the missing compiler (the 9-7 guard), \
+             got:\n--- stderr ---\n{stderr}"
+        );
+    }
+
+    /// Control for the 9-7 oracle: with a compiler configured — a minimal
+    /// platform directory is all `Compiler::new` asks for — the same
+    /// startup is not refused and the server comes up. The pair pins the
+    /// refusal on the missing compiler, not on source-only mode itself.
+    #[test]
+    fn test_serve_source_only_with_compiler_configured_starts() {
+        // The smallest directory accepted as a configured platform:
+        // a `platform.roc` file and the wasm32 host artifact.
+        let platform_dir = TempDir::new().unwrap();
+        fs::write(platform_dir.path().join("platform.roc"), "").unwrap();
+        let wasm_dir = platform_dir.path().join("targets").join("wasm32");
+        fs::create_dir_all(&wasm_dir).unwrap();
+        fs::write(wasm_dir.join("host.wasm"), "").unwrap();
+
+        let work_dir = TempDir::new().unwrap();
+        let mut server = ServerHandle::spawn_with_args(
+            work_dir.path(),
+            &[
+                "--world",
+                "--world-admin-token",
+                "adm",
+                "--world-source-only",
+                "--roc-platform",
+                platform_dir.path().to_str().unwrap(),
+                "--roc-bin",
+                "roc",
+            ],
+        );
+        let node = server.wait_ready_within(false, SOURCE_ONLY_REFUSAL_TIMEOUT);
+        assert!(!node.is_empty(), "server should report its node id");
+        assert!(
+            !server
+                .captured_stderr()
+                .contains(SOURCE_ONLY_COMPILER_GUARD),
+            "a configured compiler must not trip the 9-7 guard:\n{}",
+            server.captured_stderr()
+        );
         server.stop();
     }
 }

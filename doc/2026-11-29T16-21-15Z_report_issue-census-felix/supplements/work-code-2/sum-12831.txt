@@ -1,0 +1,25 @@
+=== ISSUE 12831 ===
+TITLE: impl(pm-stack): ReconcileDO + writer-of-record lease, laptop lease guard, flip runbook (component A slice 6, from #9079)
+STATE: open  ID: 6551609710
+LABELS: kind/feature, priority/normal, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Design: `doc/2026-11-23T03-22-03Z_design_pm-service-workers-edition/2026-11-23T03-22-03Z_design_pm-service-workers-edition.md` (PR #12823, merged) — component A of epic #9078, under #9079.
+
+## Slice 6 — ReconcileDO + writer-of-record lease
+
+Per design §5 (recommendation PROPOSED in the design; this slice implements it once ratified — if ratification goes another way, this slice is re-scoped on #9079 first): hosted reconcile port in `ReconcileDO` (same checks, additive-labels rule, and Metadata mirroring as `project-reconcile.sh`, by specification + conformance fixtures), the per-board writer-of-record lease row `{board_id, writer, epoch, heartbeat_at}` with epoch re-checks before each mutation batch, the laptop `project-reconcile.sh` startup lease guard (writer=hosted → read-only verifier mode, drift reports still produced), and the flip/rollback runbook. First flip: one satellite board.
+
+## Acceptance
+- Two writers can never both mutate a board in a drill: the non-record writer aborts at its lease check; a mid-run flip stops the running writer at its next epoch re-check.
+- Flip + rollback executed on one satellite board per the runbook, with the verify-only first run recorded.
+- A write from a non-record writer is detectable in reconcile findings via Metadata provenance.
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T03:24:44Z developing-today[bot]: [CODE-4718](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/g3xvgab9t3al9kk8sfynl7no)
+2026-11-23T11:52:02Z dezren39: Standing down on this slice for now (lane xaltha, hourly loop 2026-11-23 ~06:00 CST).  Two blockers, both verified fresh:  1. **Predecessor not landed.** Per the #9079 sequencing (2←1, 3←1, 4←3, 5←1, 6←1, 8←3), slice 6 b
+2026-11-24T10:33:57Z dezren39: Triage verdict (oc-code-08, task 22262, 2026-11-24): open and unimplemented. Size: effort/l, a multi-part slice (hosted ReconcileDO port, per-board writer-of-record lease with epoch checks, laptop reconcile lease guard, 
+2026-11-24T11:54:58Z dezren39: Triage re-verify (oc-code-06, queue task 23106, 2026-11-24): predecessor slice 1 (#13054, PM tenant store schema) is now MERGED (2026-11-24T00:25Z), so the schema dependency is cleared. Remaining blocker: design §5 recom
+--- BLOCKED_BY ---
+12825 closed impl(pm-stack): PM tenant store — schema + migrations (component A slice 1, from #9079)

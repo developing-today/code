@@ -1,0 +1,24 @@
+=== ISSUE 12538 ===
+TITLE: Fleet unification slices (#8581 #8583 #8584)
+STATE: open  ID: 6542434092
+LABELS: status/needs-triage, priority/normal, queue/queued, source/dispatch, kind/tracker, epic/fleet-tool, primary-parent/fleet-tool, stray-work
+ASSIGNEES: 
+BODY:
+Repository: developing-today/code.
+Before acting, read AGENTS.md and the task-specific instructions; run scripts/worker-preflight.sh from this worktree before relying on origin/main. This session has its own linked worktree and branch.
+Priority context: GitHub meta issue #12238 and planning/plans/2026-11-21_results-first.md are the newer Nov. 21 top list. The ranked label order in pkgs/fleet/crates/fleet-agent/src/next.rs is expedite, priority/critical, now, priority/high, next. This dispatch is the assigned work; do not replace it by taking a different issue with fleet agent next.
+Inspect the target issues, linked PRs, current queue records, prior worktrees/branches, and live repo state first. Continue or reconcile existing work where possible; do not duplicate an in-review change or create competing branches. Keep issue and PR state accurate.
+Complete the assigned scope end to end: make the implementation or decision artifact, run the narrowest meaningful verification required by AGENTS.md and the issue, and prepare a PR that references the target issue(s). Use fleet shell/build lanes for heavy builds. Report exact verification and any remaining blocker; do not claim completion without evidence. Do not merge the PR.
+
+Work assignment: complete fleet-unification slices #8581, #8583, and #8584 under the governing unification design/parent issue #8575.
+Inspect the existing parked queue tasks, issue history, and related branches/PRs before editing; continue useful work and avoid duplicates. Implement in dependency order: #8581 defines the verb routes/degraded-mode contract; #8583 adds database-down coordination through the local replica using that contract; #8584 completes the specified Turso-to-D1 and three-repository backup/restore work. Keep the operational mode and failure behavior observable. Respect existing restore, rollout, and production-change gates; test restore paths as the issues require, and do not mark success from a backup write alone.
+
+---
+Launched by pm-dispatch for developing-today/code. Queue task and OpenCode session ids follow in a comment below.
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:29:51Z dezren39: agent-note:v1 | oc-code-06 · scheduled triage of #12538 (2026-11-24). State: #8581 is closed by merged PR #12756 (served-path mode lines on lifecycle verbs). #8583 and #8584 remain OPEN. Those are the database-down coord
+2026-11-26T12:28:43Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-26 06:14 CST; task 22218 - **Found via:** monitor reconciliation - **Task:** Claim-evaporation repair: the 
+2026-11-26T22:35:55Z developing-today-fleet[bot]: Triage refresh (2026-11-26): #12538 remains OPEN as the tracker; the implementation issues are not all complete.  - #8584 is CLOSED as implemented. Its closure record names the D1 export/restore drill, Turso-to-D1 backup
+2026-11-27T03:38:07Z developing-today-fleet[bot]: Triage refresh (queue task 24442, lane any-n; 2026-11-27): #12538 remains OPEN because #8581/#8583 acceptance is not complete. #8584 is CLOSED as implemented. The remaining #8581 drill depends on #8583. The stale blocker
+--- BLOCKED_BY ---

@@ -16,7 +16,7 @@ older clients, but in production only two of its five branches can fire; what de
 `mcpx_call` renders every upstream result to one text block (dropping images, audio, resources, `_meta` and `isError`),
 so the only non-text block mcpx ever sends is the `resource_link` for an `mcpx_exec` artifact.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID    | Difference                                                        | Labels                                                       | Where it exists                                                                       | mcpx @ 05c78b2                                              | Value   | Effort | Risk |
 | ----- | ----------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------- | ------ | ---- |

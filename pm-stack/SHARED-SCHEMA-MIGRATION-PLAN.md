@@ -33,9 +33,36 @@ namespaced-table decision or the #3142 storage choice.
   group now has a column contract and reversible, locally tested DDL for
   `public.agg_actions` and action outcomes in `public.shared_events`
   ([contract](shared-schema/README.md)). This specifies the target but
-  does not apply it to `muse-dev2`. P1 remains open for the other
-  `agg_*` / `shared_*` groups and the projector `pmp_*` location decision
-  (recorded in the move-2 slice).
+  does not apply it to `muse-dev2`. The roadmap-annotations group now
+  has its contract too (`migrations/20261129_0001_roadmap_annotations`:
+  `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases`, same
+  pattern), and the views group followed the same way
+  (`migrations/20261129_0002_agg_views`: `agg_views`), and the alerts
+  group followed the same way (`migrations/20261129_0003_agg_alerts`:
+  `agg_alerts_incidents` + `agg_alerts_incident_events` +
+  `agg_alerts_notification_sends`; the push-subscription registry stays
+  out of the shared schema — it holds Web Push key material). The
+  projector's shared side followed the same way
+  (`migrations/20261129_0004_shared_items_links`: `shared_items` +
+  `shared_links`), and that slice records the projector `pmp_*`
+  location decision: shared entity tables land in the shared PM
+  database alongside `shared_comments` / `shared_events`, while the
+  projector's operational `pmp_*` tables stay in the projector's own
+  libSQL database (Move 2 step 4) with no shared contract. The quota
+  cache followed the same way (`migrations/20261129_0005_agg_quota_current`:
+  `agg_quota_current_entries` + `agg_quota_current_windows`, Move 1
+  step 3's first refreshable cache), and the coverage snapshot
+  followed (`migrations/20261129_0006_agg_coverage`:
+  `agg_coverage_reports` + `agg_coverage_repos`), the fleet
+  feed followed the same way (`migrations/20261129_0007_agg_feed`:
+  `agg_feed_snapshots`, Move 1 step 3's third refreshable cache —
+  one row per published snapshot under its (generated_at, hash)
+  identity, the document carried whole as the collector writes
+  it), and the identity registry followed the same way
+  (`migrations/20261129_0008_agg_identity_registry`:
+  `agg_identity_sessions`, Move 1 step 2's durable store — one row
+  per SessionRecord under its (source, id) identity). Every
+  `agg_*` group in the map now carries a vetted P1 contract.
 
 ## Moves (ordered)
 
@@ -61,6 +88,20 @@ aggregator output. Per store, in this order inside the move:
 Rollback per store: writer points back at the file; files are retained
 until the move's stability window closes. Reversibility is per store,
 so Move 1 itself ships as a sequence of small PRs.
+
+For saved views (`views.json` → `agg_views`, issue #1744 slice 2),
+`PM_AGG_STORE_BACKEND=file` remains the default and rollback target. Before
+flipping a deployment to `turso`, pause the aggregator, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` as a dry-run, then
+apply only after reviewing the validated source; require its fresh readback
+to verify every imported row. The runtime then reads and mutates only
+`agg_views`, with no file dual-write or outage fallback. Before rollback,
+export the current remote rows and restore `views.json` while the aggregator
+is paused with `bun run scripts/export-views-from-turso.ts --output PATH`
+for the default dry-run, then
+`bun run scripts/export-views-from-turso.ts --output PATH --apply --replace`
+to write and verify the current rows, then switch to `file`. The pre-cutover
+file is stale after remote mutations and is not a rollback copy.
 
 For the actions slice, `actions.json` and `events.json` remain the read
 fallback and source of truth until a separate Move 1 execution slice
@@ -115,7 +156,17 @@ DB filename/schema/restore path not evidenced in checked-in code).
 
 - **Backup-leg slice** (P0): `pmp_links` export on all three archive
   legs, verified.
-- **Move-1 execution slices**: one per store group above.
+- **Move-1 execution slices**: one per store group above. The roadmap-
+  annotations runtime adapter now follows `PM_AGG_STORE_BACKEND` and
+  uses `agg_roadmap_annotations` plus `agg_roadmap_annotation_aliases`
+  in Turso mode. The explicit dry-run-first importer remains the copy
+  step; this code path does not claim a live copy, deployment, or stable
+  Move-1 window.
+- **Rollback for a Turso-backed store**: `file` remains an explicit
+  backend, not an automatic fallback. After remote writes, restore a
+  verified remote snapshot into the configured file before selecting
+  `file`; otherwise the retained pre-cutover JSON can be stale. Never
+  dual-write just to keep a rollback file current.
 - **Move-2 execution slice**: gated on P0 + Move-1 stability.
 - **Moves-3+ slices**: one per native service, #3142-gated.
 - **Criterion-3 slice**: after all moves, verify no private

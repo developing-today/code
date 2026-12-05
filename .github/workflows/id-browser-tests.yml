@@ -1,0 +1,54 @@
+# CI tier policy: see .github/ci-policy.md
+#
+# Runs the pkgs/id/browser IndexedDB conformance suite (#9082) on
+# dispatch and nightly, following the house pattern for test
+# workflows (pkarr-worker-tests.yml). Main tier only: not a merge
+# gate. Filed from issue #17818: the suite previously had no
+# workflow running it at all.
+#
+# The suite's verdict requires a real browser engine: it drives
+# headless Chromium over CDP and throws when no Chromium binary is
+# found. Its findChromium accepts google-chrome / google-chrome-stable,
+# which the GitHub-hosted ubuntu image ships preinstalled, so this
+# venue needs no browser install and no nix shell. The run step
+# first fails if the suite file or any accepted browser binary is
+# missing, so a green run can never be a silently skipped suite or
+# a browser-less false pass.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "23 7 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: id-browser-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-tests:
+    name: "full (main tier): id browser indexeddb conformance"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Run the id browser IndexedDB conformance suite
+        working-directory: pkgs/id/browser
+        run: |
+          if [ ! -f test/indexeddb_conformance.test.ts ]; then
+            echo "::error::pkgs/id/browser/test/indexeddb_conformance.test.ts is missing — the conformance suite was not run."
+            exit 1
+          fi
+          if ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1 && ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then
+            echo "::error::No Chromium/Chrome binary on PATH — the conformance verdict requires a real browser engine; refusing to report a pass."
+            exit 1
+          fi
+          npm test

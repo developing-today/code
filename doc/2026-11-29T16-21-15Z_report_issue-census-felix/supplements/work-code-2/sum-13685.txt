@@ -1,0 +1,68 @@
+=== ISSUE 13685 ===
+TITLE: fleet-ca: broker TLS — fleet brokers on the program CA (long-term design line)
+STATE: open  ID: 6568248026
+LABELS: status:in-review, priority/normal, queue/parked, epic/fleet-ca-secrets
+ASSIGNEES: 
+BODY:
+Program epic: #9155 (Fleet CA, credentials & secrets). Filed 2026-11-23 under Drew's ruling — see the rulings comment on #9155.
+
+## The gap
+
+The CA-RECON sweep of the fleet CA design (2026-11-23, recorded on #13658 and #9155) found **no broker-TLS provision anywhere in the governing spec**: the fleet brokers (secrets broker, queue broker, laptop-agent) appear in the design only as existing token-auth domains. Nothing in the design puts the fleet's own control plane on the program CA — no broker server certificates, no client certificates, no mTLS between fleet components.
+
+## Drew's ruling (2026-11-23)
+
+Broker TLS joins the design as a **long-term plan line**. It is not a Phase 1 blocker and does not gate the `fleet cert` build-out, custody, or publication phases.
+
+## Scope (design line — activates in the program's later order)
+
+- Broker TLS identity: server (and where appropriate client) certificates for the secrets broker, queue broker, and laptop-agent, issued from the fleet CA (issuer set choice and profile recorded as an ADR when this activates).
+- mTLS posture between fleet components: where token auth remains, where certificates replace or augment it, and the migration path that never locks out the control plane mid-transition.
+- Trust distribution for broker clients rides the program's trust-bundle machinery (#9164 publication; spec §27.3 trust-bundle controller), not a side channel.
+- Interim state is explicit: today's token auth stands unchanged until this line activates; nothing here authorizes changing live broker configuration.
+
+## Acceptance seed
+
+- A design record (dated folder under `doc/`, indexed) covering the three brokers' TLS identity, the mTLS migration path, and the failure/rollback story — reviewed against #9158's custody policy and #9164's publication design.
+- Granular implementation issues filed under this issue when the design is accepted; production rollout of broker TLS is a production action and follows the program's production gate on #9155.
+
+Related: #9158 (canonical secrets model & custody), #9164 (issuer lifecycle & publication), #13658 (the IdP CA — the classical companion hierarchy whose relying parties are today's SAML/OIDC stacks).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T20:32:06Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T13:52:28Z developing-today-fleet[bot]: <!-- agent-note:v1 state=parked task=24571 --> **Triage recheck (2026-11-27, lane any-o; task 24571): design accepted, implementation sequence still in flight — no duplicate packet.**  Fresh reads just now: - Design PR #
+2026-11-27T14:15:41Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=oc-code-04 state=parked task=24571 --> **Triage recheck (2026-11-27 ~14:20Z, lane oc-code-04; task 24571): design accepted, implementation sequence still in flight — no duplicate packet.**  Fresh
+2026-11-27T16:16:26Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=oc-code-02 state=parked task=24571 --> **Triage recheck (2026-11-27 ~16:15Z, lane oc-code-02; task 24571): design accepted, implementation sequence still in flight — no duplicate packet.**  Fresh
+2026-11-28T18:53:22Z dezren39: <!-- agent-note:v1 agent=archer lane=1237-D task=24571 state=parked -->  **Agent note — lane 1237-D verified park (alpha DRIVE 2026-11-28): design line in flight under its children, no duplicate packet.**  - Read the iss
+--- BLOCKED_BY ---

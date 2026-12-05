@@ -272,4 +272,27 @@ set -e
 }
 echo "pass: a package with no crate exits 2"
 
+# --- 11. A vendored crate is out of scope: its root is upstream's, and
+# the workspace excludes it. An unreached file inside a `vendor/` copy
+# is not reported, while the first-party crate beside it still passes.
+T="$TMP/vendored"
+crate "$T" good
+put "$T/pkgs/demo/good/src/lib.rs" <<<"pub mod wired;"
+put "$T/pkgs/demo/good/src/wired.rs" <<<"// wired"
+put "$T/pkgs/demo/vendor/bad/Cargo.toml" <<<"[package]"
+mkdir -p "$T/pkgs/demo/vendor/bad/src"
+put "$T/pkgs/demo/vendor/bad/src/lib.rs" <<<"// upstream root, modules disabled"
+put "$T/pkgs/demo/vendor/bad/src/disabled.rs" <<<"// not declared upstream"
+if ! bash "$SCRIPT" "$T" pkgs/demo >"$TMP/vendored.out"; then
+  echo "FAIL: vendored crate: expected exit 0"
+  cat "$TMP/vendored.out"
+  exit 1
+fi
+if grep -q "vendor/bad" "$TMP/vendored.out"; then
+  echo "FAIL: vendored crate: the vendored copy was reported"
+  cat "$TMP/vendored.out"
+  exit 1
+fi
+echo "pass: a vendored crate under vendor/ is out of scope"
+
 echo "check-rust-module-reach: all contract tests passed"

@@ -12,9 +12,91 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeSet, HashMap};
 use tokio::sync::oneshot;
 
+mod delivery;
+#[cfg(feature = "sandbox-exec")]
+mod function_tick;
+mod moderation;
+mod portal;
+
+// Re-exported so `execution::DeliveryOutcome` paths keep working (#16255 slice 8).
+pub(in crate::world::actor) use delivery::DeliveryOutcome;
+
 impl WorldActor {
-    /// Durably record `entry`, or turn the world read-only.
-    pub(super) fn persist(&mut self, entry: JournalEntry) -> Result<()> {
+    /// Recheck a participant's authority after program preparation and
+    /// immediately before a retained event reaches the journal.
+    pub(super) fn reauthorize_event(
+        &self,
+        token: &JoinCapability,
+        required: WorldScopes,
+        event: &WorldEvent,
+    ) -> Result<()> {
+        let participant = self.core.authorize(token, required)?;
+        ensure!(
+            participant == event.participant_id,
+            "prepared event participant changed during admission"
+        );
+        Ok(())
+    }
+
+    /// Repeat the complete input validation at commit time, including the
+    /// signed-move check when the client supplied a signed move.
+    pub(super) fn reauthorize_input(
+        &self,
+        token: &JoinCapability,
+        input: &[u8],
+        signed_move: Option<&[u8]>,
+        event: &WorldEvent,
+    ) -> Result<()> {
+        let checked = match signed_move {
+            Some(bytes) => self
+                .core
+                .prepare_input_signed(token, input, bytes)
+                .map(|(event, _)| event)?,
+            None => self.core.prepare_input(token, input)?,
+        };
+        ensure!(
+            checked == *event,
+            "prepared world input changed during admission"
+        );
+        Ok(())
+    }
+
+    /// Repeat entity reference, scope, capability and input-bound validation
+    /// at the commit boundary.
+    pub(super) fn reauthorize_entity_input(
+        &self,
+        token: &JoinCapability,
+        entity_ref: &str,
+        input: &[u8],
+        event: &WorldEvent,
+    ) -> Result<()> {
+        let checked = self.core.prepare_entity_input(token, entity_ref, input)?;
+        ensure!(
+            checked == *event,
+            "prepared entity input changed during admission"
+        );
+        Ok(())
+    }
+
+    /// Fixed journal commit gate shared by append, batch and transaction
+    /// paths. Validate the replay fence, actor state, write lease and
+    /// prepared sequence before any append stamp or event is written.
+    fn check_commit_gate(&self, entries: &[JournalEntry]) -> Result<()> {
+        let mut next_sequence = self.core.sequence;
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+            if let JournalEntry::Committed { event } = entry {
+                next_sequence = next_sequence
+                    .checked_add(1)
+                    .context("world sequence exhausted")?;
+                ensure!(
+                    event.sequence == next_sequence,
+                    "prepared world event is stale"
+                );
+            }
+        }
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -23,6 +105,26 @@ impl WorldActor {
             !self.storage_failed,
             "world storage failed; the world is read-only"
         );
+        let lease_control_only = !entries.is_empty()
+            && entries.iter().all(|entry| {
+                matches!(
+                    entry,
+                    JournalEntry::LeaseGranted { .. }
+                        | JournalEntry::LeaseRenewed { .. }
+                        | JournalEntry::LeaseHandedOff { .. }
+                        | JournalEntry::LeaseRevoked { .. }
+                        | JournalEntry::LeaseWriteRejected { .. }
+                )
+            });
+        if !lease_control_only {
+            self.check_do_lease()?;
+        }
+        Ok(())
+    }
+
+    /// Durably record `entry`, or turn the world read-only.
+    pub(super) fn persist(&mut self, entry: JournalEntry) -> Result<()> {
+        self.check_commit_gate(std::slice::from_ref(&entry))?;
         let world_id = self.core.world_id().to_owned();
         let replication_sender = self.replication_sender.clone();
         if let Some(journal) = self.journal.as_mut() {
@@ -30,7 +132,17 @@ impl WorldActor {
             // cost of the entry (F11.7 journal append + fsync latency).
             let started = std::time::Instant::now();
             let version_before = journal.replication_header_version();
-            if let Err(error) = journal.append(&entry) {
+            // Every mutation append carries the append funnel's stamp
+            // (#13938 item 1): writer, epoch and operation ID from the
+            // write lease in force, journaled immediately ahead of the
+            // entry it covers. A crash between the two appends leaves
+            // a trailing stamp, which replay tolerates; a failed entry
+            // append fails the world read-only exactly as before, and
+            // the stamp sequence is only advanced once both appends
+            // are durable, so a retry after restart re-derives the
+            // same sequence from the journal.
+            let stamp = self.core.append_stamp();
+            if let Err(error) = journal.append(&stamp).and_then(|()| journal.append(&entry)) {
                 self.storage_failed = true;
                 tracing::error!("world journal append failed: {error:#}");
                 if version_before != journal.replication_header_version() {
@@ -38,6 +150,7 @@ impl WorldActor {
                 }
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
             // Write locality (#2275): an entity-addressed input is a
             // region-scoped write, so it lands in the locality table
@@ -62,6 +175,10 @@ impl WorldActor {
                 } else {
                     let _ = replication_sender.send(ReplicationUpdate::Append {
                         header_version,
+                        entry: journal_entry_line(&stamp),
+                    });
+                    let _ = replication_sender.send(ReplicationUpdate::Append {
+                        header_version,
                         entry: journal_entry_line(&entry),
                     });
                 }
@@ -76,20 +193,22 @@ impl WorldActor {
     /// feed from a snapshot; otherwise each entry is appended to the
     /// feed in order.
     pub(super) fn persist_batch(&mut self, entries: &[JournalEntry]) -> Result<()> {
-        ensure!(
-            !self.read_only,
-            "world is read-only (replica); local mutations are refused"
-        );
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
+        self.check_commit_gate(entries)?;
         let world_id = self.core.world_id().to_owned();
         let replication_sender = self.replication_sender.clone();
         if let Some(journal) = self.journal.as_mut() {
             let started = std::time::Instant::now();
             let version_before = journal.replication_header_version();
-            if let Err(error) = journal.append_batch(entries) {
+            // One stamp covers the whole batch (#13938 item 1): the
+            // batch is one append operation at the funnel, admitted
+            // under the lease in force, so it carries one operation
+            // ID. The stamp rides inside the batch, so the batch's
+            // single sync covers it too.
+            let stamp = self.core.append_stamp();
+            let mut stamped: Vec<JournalEntry> = Vec::with_capacity(entries.len() + 1);
+            stamped.push(stamp.clone());
+            stamped.extend_from_slice(entries);
+            if let Err(error) = journal.append_batch(&stamped) {
                 self.storage_failed = true;
                 tracing::error!("world journal batch append failed: {error:#}");
                 if version_before != journal.replication_header_version() {
@@ -97,6 +216,7 @@ impl WorldActor {
                 }
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
             if let Some(header_version) = journal.replication_header_version() {
                 if version_before != Some(header_version) {
@@ -111,7 +231,7 @@ impl WorldActor {
                         });
                     let _ = replication_sender.send(update);
                 } else {
-                    for entry in entries {
+                    for entry in &stamped {
                         let _ = replication_sender.send(ReplicationUpdate::Append {
                             header_version,
                             entry: journal_entry_line(entry),
@@ -138,6 +258,8 @@ impl WorldActor {
             JoinCapability,
             Vec<u8>,
             Option<SessionId>,
+            Option<String>,
+            Option<serde_json::Value>,
             oneshot::Sender<Result<WorldEvent>>,
         );
         let mut items: std::collections::VecDeque<InputParts> = batch
@@ -147,21 +269,32 @@ impl WorldActor {
                     token,
                     input,
                     session_id,
+                    caller_account,
+                    device_input,
                     signed_move: None,
                     reply,
-                } => Some((token, input, session_id, reply)),
+                } => Some((
+                    token,
+                    input,
+                    session_id,
+                    caller_account,
+                    device_input,
+                    reply,
+                )),
                 // The run loop only drains unsigned Inputs into a batch.
                 _ => None,
             })
             .collect();
         if let Err(error) = self.check_writable() {
             let message = format!("{error:#}");
-            for (_, _, _, reply) in items {
+            for (_, _, _, _, _, reply) in items {
                 let _ = reply.send(Err(anyhow::anyhow!(message.clone())));
             }
             return;
         }
         struct Staged {
+            token: JoinCapability,
+            input: Vec<u8>,
             candidate: WorldEvent,
             records: Option<Records>,
             reply: oneshot::Sender<Result<WorldEvent>>,
@@ -169,7 +302,9 @@ impl WorldActor {
         let mut staged: Vec<Staged> = Vec::new();
         let mut staged_spends: HashMap<u64, u32> = HashMap::new();
         let mut failed: Option<(oneshot::Sender<Result<WorldEvent>>, anyhow::Error)> = None;
-        while let Some((token, input, session_id, reply)) = items.pop_front() {
+        while let Some((token, input, session_id, caller_account, device_input, reply)) =
+            items.pop_front()
+        {
             let sequence = self.core.sequence + staged.len() as u64 + 1;
             let candidate =
                 match self
@@ -198,23 +333,36 @@ impl WorldActor {
             }
             self.acting = Some(candidate.participant_id);
             self.acting_session = session_id;
-            match self
-                .program
-                .update(&candidate)
-                .and_then(|()| program_records(self.program.as_mut()))
-            {
+            self.acting_account = caller_account;
+            self.acting_device_input = device_input;
+            match self.update_for_caller(&candidate) {
                 Ok(records) => {
                     self.core
                         .note_staged_spend(candidate.participant_id, &mut staged_spends);
                     staged.push(Staged {
+                        token,
+                        input,
                         candidate,
                         records,
                         reply,
                     });
                 }
                 Err(error) => {
-                    self.program_healthy = false;
-                    failed = Some((reply, error.context("world program rejected input")));
+                    if super::is_fuel_rate_refusal(&error) {
+                        // Recoverable admission refusal (#1067): the
+                        // program never ran and stays healthy, so the
+                        // failing input is answered with the refusal and
+                        // the inputs after it go through the single
+                        // path, where the same refusal — not an
+                        // unavailable program — answers them too.
+                        failed = Some((
+                            reply,
+                            error.context("world program refused input at its fuel rate"),
+                        ));
+                    } else {
+                        self.program_healthy = false;
+                        failed = Some((reply, error.context("world program rejected input")));
+                    }
                     break;
                 }
             }
@@ -226,7 +374,28 @@ impl WorldActor {
                     event: staged.candidate.clone(),
                 })
                 .collect();
-            match self.persist_batch(&entries) {
+            let mut staged_spends = HashMap::new();
+            let reauthorized = staged.iter().try_for_each(|staged| {
+                let checked = self.core.prepare_input_staged(
+                    &staged.token,
+                    &staged.input,
+                    staged.candidate.sequence,
+                    &staged_spends,
+                )?;
+                ensure!(
+                    checked == staged.candidate,
+                    "prepared world input changed during admission"
+                );
+                self.core
+                    .note_staged_spend(staged.candidate.participant_id, &mut staged_spends);
+                Ok(())
+            });
+            if reauthorized.is_err() {
+                // The staged prefix has already run through the program;
+                // don't serve that uncommitted state after policy changed.
+                self.program_healthy = false;
+            }
+            match reauthorized.and_then(|()| self.persist_batch(&entries)) {
                 Ok(()) => {
                     for staged in staged {
                         match self.core.commit_prepared(staged.candidate) {
@@ -243,18 +412,32 @@ impl WorldActor {
                     }
                 }
                 Err(error) => {
-                    // persist_batch has marked storage failed; no staged
-                    // input may be acknowledged. The first reply carries
-                    // the append error itself, the rest the storage state
-                    // every later command will also see.
-                    let mut replies = staged.into_iter();
-                    if let Some(first) = replies.next() {
-                        let _ = first.reply.send(Err(error));
-                    }
-                    for staged in replies {
-                        let _ = staged.reply.send(Err(anyhow::anyhow!(
-                            "world storage failed; the world is read-only"
-                        )));
+                    // The staged prefix ran through the program but was not
+                    // committed, regardless of whether admission or journal
+                    // persistence refused it.
+                    self.program_healthy = false;
+                    if self.storage_failed {
+                        // persist_batch has marked storage failed; no staged
+                        // input may be acknowledged. The first reply carries
+                        // the append error itself, the rest the storage state
+                        // every later command will also see.
+                        let mut replies = staged.into_iter();
+                        if let Some(first) = replies.next() {
+                            let _ = first.reply.send(Err(error));
+                        }
+                        for staged in replies {
+                            let _ = staged.reply.send(Err(anyhow::anyhow!(
+                                "world storage failed; the world is read-only"
+                            )));
+                        }
+                    } else {
+                        // A batch is one admission transaction: if any
+                        // staged participant is no longer authorized, none
+                        // of its prepared events may reach the journal.
+                        let message = format!("{error:#}");
+                        for staged in staged {
+                            let _ = staged.reply.send(Err(anyhow::anyhow!(message.clone())));
+                        }
                     }
                 }
             }
@@ -264,11 +447,13 @@ impl WorldActor {
         }
         // Whatever the batch did not stage goes through the single-command
         // path, in order, with its semantics untouched.
-        for (token, input, session_id, reply) in items {
+        for (token, input, session_id, caller_account, device_input, reply) in items {
             self.handle(WorldCommand::Input {
                 token,
                 input,
                 session_id,
+                caller_account,
+                device_input,
                 signed_move: None,
                 reply,
             })
@@ -280,17 +465,22 @@ impl WorldActor {
     /// read-only. Builder install events and their audit attribution must never
     /// be split across a crash.
     pub(super) fn persist_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
+        self.check_commit_gate(entries)?;
         if let Some(journal) = self.journal.as_mut() {
             let started = std::time::Instant::now();
-            if let Err(error) = journal.append_transaction(entries) {
+            // The transaction is one append operation at the funnel:
+            // its stamp rides inside the transaction, so the pair is
+            // still all-or-nothing (#13938 item 1).
+            let stamp = self.core.append_stamp();
+            let mut stamped: Vec<JournalEntry> = Vec::with_capacity(entries.len() + 1);
+            stamped.push(stamp.clone());
+            stamped.extend_from_slice(entries);
+            if let Err(error) = journal.append_transaction(&stamped) {
                 self.storage_failed = true;
                 tracing::error!("world journal transaction failed: {error:#}");
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
         }
         Ok(())
@@ -681,95 +871,9 @@ impl WorldActor {
     pub(super) fn republished(&mut self, records: Records, sequence: u64) {
         publish_records(&self.records_sender, sequence, records);
     }
+}
 
-    /// Deliver a host-originated event to the program: journal it first is
-    /// impossible (the program must accept it for the journal to be true), so
-    /// the order is update, then journal, exactly like participant input.
-    /// Returns whether the program accepted the event and it was journaled.
-    /// A read-only replica never delivers: host events are authoritative
-    /// program effects and must not originate from a replica.
-    pub(super) async fn deliver(&mut self, text: String) -> bool {
-        self.deliver_system(text, None).await
-    }
-
-    /// Deliver a form response and durably spend the authenticated submitter's
-    /// use budget only after the system event was accepted and journaled.
-    pub(super) async fn deliver_form_result(
-        &mut self,
-        text: String,
-        participant_id: Option<u64>,
-    ) -> bool {
-        self.deliver_system(text, participant_id).await
-    }
-
-    pub(super) async fn deliver_system(
-        &mut self,
-        text: String,
-        participant_id: Option<u64>,
-    ) -> bool {
-        if self.read_only {
-            return false;
-        }
-        if !self.program_healthy || self.storage_failed {
-            return false;
-        }
-        if text.len() > crate::world_caps::MAX_EVENT_BYTES {
-            tracing::error!("world event exceeds the delivery bound; dropped");
-            return false;
-        }
-        let event = WorldEvent {
-            sequence: 0,
-            participant_id: 0,
-            kind: WorldEventKind::System { event: text },
-        };
-        if let Err(error) = self.program.update(&event) {
-            self.program_healthy = false;
-            tracing::error!("world program rejected a host event: {error:#}");
-            return false;
-        }
-        match program_records(self.program.as_mut()) {
-            Ok(records) => {
-                let records = records.unwrap_or_default();
-                publish_records(&self.records_sender, self.core.sequence, records);
-            }
-            Err(error) => {
-                self.program_healthy = false;
-                tracing::error!("world program records failed: {error:#}");
-                return false;
-            }
-        }
-        let journaled = self
-            .persist(JournalEntry::System {
-                event: event.clone(),
-            })
-            .is_ok();
-        if journaled {
-            if let Some(participant_id) = participant_id {
-                self.core.spend(participant_id);
-            }
-            self.core.record_admin_history(event);
-            self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
-        }
-        let _ = self.view_changed.send(self.core.sequence);
-        journaled
-    }
-
-    /// Pending forms intentionally are not durable. On reopen, tell a program
-    /// that had form authority to clear stale views and re-present them with
-    /// fresh tokens; otherwise it could leave an unanswerable form on screen.
-    pub(super) async fn invalidate_restored_form_presentations(&mut self) {
-        if !self.core.ledger.is_granted("form.result") {
-            return;
-        }
-        let event = serde_json::json!({
-            "cap": "form.result",
-            "event": "invalidated",
-            "reason": "restarted",
-        })
-        .to_string();
-        let _ = self.deliver(event).await;
-    }
-
+impl WorldActor {
     /// Recompute the program's `wants` and serve the delta: new subscriptions
     /// (armed or refused), new requests (executed, result delivered). Passes
     /// repeat while the program reacts to delivered results, so a chain of
@@ -782,6 +886,10 @@ impl WorldActor {
         if self.read_only || !self.holds_live_do_lease() {
             return;
         }
+        // Capability results a fuel-rate refusal queued (see
+        // `deliver_result`) go first, so the program reacts to them
+        // in this same pass.
+        self.retry_pending_results().await;
         for _ in 0..64 {
             if !self.program_healthy || self.storage_failed {
                 break;
@@ -858,7 +966,7 @@ impl WorldActor {
                         &request.id,
                         Err(CapError::actor_denied_with("restarted")),
                     );
-                    self.deliver(refusal).await;
+                    self.deliver_result(refusal).await;
                     continue;
                 }
                 if crate::world_caps::PROVIDER_REGISTRY
@@ -876,13 +984,13 @@ impl WorldActor {
                         Ok(()) => {}
                         Err(error) => {
                             let refusal = crate::world_caps::result_event(&request.id, Err(error));
-                            self.deliver(refusal).await;
+                            self.deliver_result(refusal).await;
                         }
                     }
                     continue;
                 }
                 let outcome = self.execute(&request);
-                self.deliver(crate::world_caps::result_event(&request.id, outcome))
+                self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
                     .await;
             }
         }
@@ -943,7 +1051,7 @@ impl WorldActor {
                     &completion.guest_request_id,
                     completion.outcome,
                 );
-                self.deliver(event).await;
+                self.deliver_result(event).await;
             }
             self.after_change().await;
         }
@@ -1074,7 +1182,10 @@ impl WorldActor {
                 // clock drives the payload as well as the deadline.
                 "now": self.core.clock().now_ms(),
             });
-            self.deliver(event.to_string()).await;
+            if self.deliver(event.to_string()).await.delivered() {
+                #[cfg(feature = "sandbox-exec")]
+                self.fire_function_tick().await;
+            }
         }
     }
 
@@ -1127,9 +1238,19 @@ impl WorldActor {
     /// fire is delivered as a tick is, and its schedule is consumed only after
     /// that delivery is journaled. A refused fire, or one that could not be
     /// journaled, leaves its schedule pending, so the next run delivers it.
-    /// A read-only replica never fires: schedules are writer authority.
+    /// A fuel-rate refusal backs the next attempt off until the window
+    /// rolls (see `fuel_retry_not_before`): without the backoff the run
+    /// loop would retry the same refused fire on every pass until
+    /// rollover. A read-only replica never fires: schedules are writer
+    /// authority.
     pub(crate) async fn fire_schedules(&mut self) {
         if self.read_only || !self.holds_live_do_lease() {
+            return;
+        }
+        if self
+            .fuel_retry_not_before
+            .is_some_and(|deadline| self.core.clock().now_instant() < deadline)
+        {
             return;
         }
         let now = self.core.clock().now_ms();
@@ -1148,7 +1269,14 @@ impl WorldActor {
                 continue;
             };
             let delivered = match &schedule.target {
-                None => self.deliver(schedule_fired_event(&id, late)).await,
+                None => match self.deliver(schedule_fired_event(&id, late)).await {
+                    DeliveryOutcome::Delivered => true,
+                    DeliveryOutcome::FuelRefused => {
+                        self.note_fuel_refusal();
+                        false
+                    }
+                    DeliveryOutcome::Failed => false,
+                },
                 Some(target) => {
                     // Cross-world (#1355 part 2): consent is re-checked at
                     // fire time — a grant revoked or an isolation change
@@ -1266,6 +1394,14 @@ impl WorldActor {
                 }))
             }
             "records.read" => self.execute_records_read(&request.args),
+            "kv.get" => self.execute_kv_get(&request.args),
+            "kv.set" => self.execute_kv_set(&request.args),
+            "kv.delete" => self.execute_kv_delete(&request.args),
+            "blob.put" => self.execute_blob_put(&request.args),
+            "blob.get" => self.execute_blob_get(&request.args),
+            "blob.delete" => self.execute_blob_delete(&request.args),
+            "http.fetch" => self.execute_http_fetch(&request.args),
+            "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
             _ => Err(CapError::unknown()),
@@ -1398,13 +1534,18 @@ impl WorldActor {
         if args_size > crate::world_caps::MAX_ARGS_BYTES {
             return Err(CapError::bad_args_with("args_too_large"));
         }
-        if let Some(manifest) = &self.device_manifest
-            && manifest
-                .display
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                != Some("headless")
-            && let Err(error) = form.validate_device_input(&manifest.input)
+        let presenter_input = self.acting_device_input.as_ref().or_else(|| {
+            self.device_manifest.as_ref().and_then(|manifest| {
+                (manifest
+                    .display
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("headless"))
+                .then_some(&manifest.input)
+            })
+        });
+        if let Some(input) = presenter_input
+            && let Err(error) = form.validate_device_input(input)
         {
             let reason = if format!("{error:#}").contains("text entry unavailable") {
                 "text_entry_unavailable"
@@ -1475,6 +1616,7 @@ impl WorldActor {
         &mut self,
         token: Option<JoinCapability>,
         session_id: Option<SessionId>,
+        caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
         let participant_id = if let Some(token) = token {
@@ -1561,8 +1703,11 @@ impl WorldActor {
         );
         self.acting = participant_id;
         self.acting_session = participant_id.and(session_id);
+        self.acting_account = caller_account;
         ensure!(
-            self.deliver_form_result(event, participant_id).await,
+            self.deliver_form_result(event, participant_id)
+                .await
+                .delivered(),
             "form.result event was not delivered"
         );
         if valid {
@@ -1706,6 +1851,278 @@ impl WorldActor {
         }))
     }
 
+    /// `kv.get` (#1062): the value stored under the key, or `null`
+    /// when the key is absent. The store keeps each value's JSON
+    /// encoding; a stored encoding that no longer parses means the
+    /// journal is corrupt, so it fails rather than answering `null`.
+    pub(super) fn execute_kv_get(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let key = args
+            .get("key")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CapError::bad_args())?;
+        if crate::world_caps::validate_kv_key(key).is_err() {
+            return Err(CapError::bad_args());
+        }
+        let value = match self.core.kv.get(key) {
+            None => serde_json::Value::Null,
+            Some(stored) => {
+                serde_json::from_str(stored).map_err(|_| CapError::failed_with("kv_corrupt"))?
+            }
+        };
+        Ok(serde_json::json!({"key": key, "value": value}))
+    }
+
+    /// `kv.set` (#1062): store a JSON value under a key, replacing any
+    /// value already there. The write is journaled before the result
+    /// is delivered, and bounds are checked against the store as it
+    /// will be after the write.
+    pub(super) fn execute_kv_set(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let key = args
+            .get("key")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CapError::bad_args())?;
+        let value = args.get("value").ok_or(CapError::bad_args())?;
+        let encoded = serde_json::to_string(value).map_err(|_| CapError::failed())?;
+        if let Err(error) = self.core.check_kv_set(key, encoded.len()) {
+            tracing::debug!("world {}: kv set refused: {error:#}", self.core.world_id);
+            return Err(CapError::bad_args_with(format!("{error:#}")));
+        }
+        let value_bytes = encoded.len();
+        if self
+            .persist(JournalEntry::KvSet {
+                key: key.to_owned(),
+                value: encoded.clone(),
+            })
+            .is_err()
+        {
+            return Err(CapError::failed());
+        }
+        self.core.kv.insert(key.to_owned(), encoded);
+        Ok(serde_json::json!({"key": key, "value_bytes": value_bytes}))
+    }
+
+    /// `kv.delete` (#1062): remove the entry under a key. `deleted` is
+    /// false when nothing was stored under it, and nothing is
+    /// journaled in that case.
+    pub(super) fn execute_kv_delete(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let key = args
+            .get("key")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CapError::bad_args())?;
+        if crate::world_caps::validate_kv_key(key).is_err() {
+            return Err(CapError::bad_args());
+        }
+        if !self.core.kv.contains_key(key) {
+            return Ok(serde_json::json!({"key": key, "deleted": false}));
+        }
+        if self
+            .persist(JournalEntry::KvDeleted {
+                key: key.to_owned(),
+            })
+            .is_err()
+        {
+            return Err(CapError::failed());
+        }
+        self.core.kv.remove(key);
+        Ok(serde_json::json!({"key": key, "deleted": true}))
+    }
+
+    /// `blob.put` (#1062): store content under its iroh-blobs
+    /// address. The write is journaled before the result is
+    /// delivered; putting content the world already holds is a
+    /// no-op that journals nothing, because the address is the same.
+    pub(super) fn execute_blob_put(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let encoded = args
+            .get("data")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CapError::bad_args())?;
+        let bytes = super::super::blob_decode(encoded).ok_or(CapError::bad_args())?;
+        let hash = super::super::blob_id(&bytes);
+        self.check_blob_boundary()?;
+        if let Err(error) = self.core.check_blob_put(&hash, bytes.len()) {
+            tracing::debug!("world {}: blob put refused: {error:#}", self.core.world_id);
+            return Err(CapError::bad_args_with(format!("{error:#}")));
+        }
+        let size = bytes.len();
+        if !self.core.blobs.contains_key(&hash) {
+            if self
+                .persist(JournalEntry::BlobStored {
+                    hash: hash.clone(),
+                    data: super::super::blob_encode(&bytes),
+                })
+                .is_err()
+            {
+                return Err(CapError::failed());
+            }
+            self.core.blobs.insert(hash.clone(), bytes);
+        }
+        Ok(serde_json::json!({"hash": hash, "size": size}))
+    }
+
+    /// `blob.get` (#1062): the content stored under the address, or
+    /// `null` data when the world holds no such blob.
+    pub(super) fn execute_blob_get(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let hash = args
+            .get("hash")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CapError::bad_args())?;
+        if crate::world_caps::validate_blob_hash(hash).is_err() {
+            return Err(CapError::bad_args());
+        }
+        self.check_blob_boundary()?;
+        let data = match self.core.blobs.get(hash) {
+            None => serde_json::Value::Null,
+            Some(bytes) => serde_json::json!(super::super::blob_encode(bytes)),
+        };
+        Ok(serde_json::json!({"hash": hash, "data": data}))
+    }
+
+    /// `blob.delete` (#1062): remove the blob under an address.
+    /// `deleted` is false when the world held no such blob, and
+    /// nothing is journaled in that case.
+    pub(super) fn execute_blob_delete(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let hash = args
+            .get("hash")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CapError::bad_args())?;
+        if crate::world_caps::validate_blob_hash(hash).is_err() {
+            return Err(CapError::bad_args());
+        }
+        self.check_blob_boundary()?;
+        if !self.core.blobs.contains_key(hash) {
+            return Ok(serde_json::json!({"hash": hash, "deleted": false}));
+        }
+        if self
+            .persist(JournalEntry::BlobRemoved {
+                hash: hash.to_owned(),
+            })
+            .is_err()
+        {
+            return Err(CapError::failed());
+        }
+        self.core.blobs.remove(hash);
+        Ok(serde_json::json!({"hash": hash, "deleted": true}))
+    }
+
+    fn check_blob_boundary(&self) -> Result<(), CapError> {
+        self.core
+            .check_blob_boundary_for(self.acting)
+            .map_err(|error| CapError::bad_args_with(format!("{error:#}")))
+    }
+
+    /// `http.fetch` (#1062): a GET of an allowlisted URL. The core
+    /// check refuses a malformed URL, a host outside the admin
+    /// allowlist, and an exhausted rate window before any
+    /// connection is made; the attempt is then recorded (failed
+    /// fetches spend the budget too) and the fetch runs on its own
+    /// thread. No fetch state is journaled: a fetch is an effect
+    /// against the live network, not world state, so replay
+    /// applies nothing for one.
+    pub(super) fn execute_http_fetch(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let url = args
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(CapError::bad_args())?;
+        if let Err(error) = self.core.check_http_fetch(url) {
+            tracing::debug!(
+                "world {}: http fetch refused: {error:#}",
+                self.core.world_id
+            );
+            return Err(CapError::bad_args_with(format!("{error:#}")));
+        }
+        self.core.note_http_fetch_attempt();
+        let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
+        let outcome = super::super::http_fetch::fetch(url, &allowed_hosts)?;
+        // The capture record (#18993): journaled before the result is
+        // delivered, in the `notify` discipline, so a delivered
+        // capture is a durable fact #18888's lifetime enforcement can
+        // attach to. Metadata only — the body reaches the journal
+        // through this request's `System` delivery event.
+        let captured_at_ms = self.core.clock().now_ms();
+        let capture_lifetime_ms = self.core.http_fetch_capture_lifetime(url);
+        if self
+            .persist(JournalEntry::HttpFetchCapture {
+                url: url.to_owned(),
+                captured_at_ms,
+                capture_lifetime_ms,
+            })
+            .is_err()
+        {
+            return Err(CapError::failed());
+        }
+        self.core
+            .record_http_fetch_capture(url, captured_at_ms, capture_lifetime_ms);
+        Ok(serde_json::json!({
+            "url": outcome.url,
+            "status": outcome.status,
+            "body": super::super::blob_encode(&outcome.body),
+            "body_bytes": outcome.body.len(),
+        }))
+    }
+
+    /// `notify` (#1062): a user-visible outbound notification,
+    /// committed to the world's event stream as a `Notification`
+    /// event. The core check refuses an oversized or
+    /// empty-after-sanitizing text and an exhausted rate window
+    /// before anything is committed; the attempt is then recorded
+    /// (a notification whose commit fails spends the budget too)
+    /// and the event is journaled before the result is delivered,
+    /// in the `chat.say` discipline — so a sent notification is a
+    /// durable fact of the world's history, and the stale-wants
+    /// rule keeps it at-most-once across a reopen.
+    pub(super) fn execute_notify(
+        &mut self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CapError> {
+        let Some(text) = args.get("text").and_then(serde_json::Value::as_str) else {
+            return Err(CapError::bad_args());
+        };
+        if let Err(error) = self.core.check_notify(text) {
+            tracing::debug!("world {}: notify refused: {error:#}", self.core.world_id);
+            return Err(CapError::bad_args_with(format!("{error:#}")));
+        }
+        self.core.note_notify_attempt();
+        match self.core.prepare_notification(text) {
+            Ok(event) => {
+                if self
+                    .persist(JournalEntry::Committed {
+                        event: event.clone(),
+                    })
+                    .is_err()
+                {
+                    return Err(CapError::failed());
+                }
+                if self.core.commit_prepared(event.clone()).is_err() {
+                    return Err(CapError::failed());
+                }
+                let _ = self.event_sender.send(event.clone());
+                Ok(serde_json::json!({"sequence": event.sequence}))
+            }
+            Err(_) => Err(CapError::bad_args()),
+        }
+    }
+
     /// `chat.say` commits a host chat line; its result is the new sequence.
     pub(super) fn execute_chat(
         &mut self,
@@ -1769,6 +2186,7 @@ impl WorldActor {
         if !self
             .deliver(schedule_fired_event_from(id, late, Some(source)))
             .await
+            .delivered()
         {
             return false;
         }
@@ -1784,257 +2202,6 @@ impl WorldActor {
         }
         self.core.schedule_receipts.insert(key);
         true
-    }
-
-    /// Record one F12.14 portal audit shape (code#1068 wiring
-    /// slice) in this world's retained audit log, in the exact
-    /// fields the kernel built it in.
-    pub(super) fn audit_portal_shape(&self, shape: &id_caps::portal::PortalAuditShape) {
-        self.audit_record(
-            "portal",
-            shape.action,
-            shape.parameters.clone(),
-            shape.outcome,
-        );
-    }
-
-    /// Refuse a portal send on this (sending) world: record the
-    /// refusal shape in this world's audit log and return it.
-    pub(super) fn refuse_portal_send(
-        &self,
-        refusal: id_caps::portal::PortalRefusal,
-        from_world: &str,
-        to_world: &str,
-        message_bytes: usize,
-    ) -> PortalSendError {
-        self.audit_portal_shape(&id_caps::portal::audit_for_refusal(
-            id_caps::portal::PORTAL_SEND_ACTION,
-            &refusal,
-            from_world,
-            to_world,
-            message_bytes,
-        ));
-        PortalSendError::Refused(refusal)
-    }
-
-    /// Phase 1 of a portal send (F12.14, code#1068 wiring slice):
-    /// this world must be writable — a read-only replica, a
-    /// storage-failed writer, or an actor that handed off its write
-    /// lease originates no portal effects (CodeRabbit finding on
-    /// PR #10840) — and must itself grant `target`. Writability is a
-    /// transport/fencing fact, so it answers `Unavailable` (no
-    /// policy decision, no audit entry); a missing or revoked local
-    /// grant is the kernel's refusal, audited here. This phase is
-    /// actor-local: it runs no cross-world await, so the command
-    /// loop is never held while waiting on a peer actor.
-    pub(super) fn portal_send_precheck(
-        &self,
-        target: &str,
-        bytes: usize,
-    ) -> Result<(), PortalSendError> {
-        if let Err(error) = self.check_writable() {
-            return Err(PortalSendError::Unavailable(format!(
-                "portal send fenced: {error}"
-            )));
-        }
-        let from_world = self.core.world_id().to_owned();
-        match self.core.portal_grants.state(target) {
-            Some(id_caps::portal::PortalGrantState::Granted) => Ok(()),
-            Some(id_caps::portal::PortalGrantState::Revoked) => Err(self.refuse_portal_send(
-                id_caps::portal::PortalRefusal::SenderRevoked {
-                    peer: target.to_owned(),
-                },
-                &from_world,
-                target,
-                bytes,
-            )),
-            None => Err(self.refuse_portal_send(
-                id_caps::portal::PortalRefusal::SenderNotGranted {
-                    peer: target.to_owned(),
-                },
-                &from_world,
-                target,
-                bytes,
-            )),
-        }
-    }
-
-    /// Phase 3 of a portal send: the full mutual check, run by the
-    /// actor against the peer book the handle fetched through the
-    /// transport while this loop was free (phase 2). Re-runs the
-    /// writability fence and the local grant check (a revocation
-    /// between phases refuses here), then `check_portal_message`
-    /// in full, then the delivered-envelope bound, then the
-    /// per-ordered-pair rate admission. On success replies with
-    /// this world's id, the source name the transport delivers
-    /// under. Every refusal is audited as `portal.send` refused.
-    pub(super) fn portal_send_admit(
-        &mut self,
-        target: &str,
-        peer_grants: &id_caps::portal::PortalGrants,
-        message: &str,
-    ) -> Result<String, PortalSendError> {
-        let from_world = self.core.world_id().to_owned();
-        let bytes = message.len();
-        if let Err(error) = self.check_writable() {
-            return Err(PortalSendError::Unavailable(format!(
-                "portal send fenced: {error}"
-            )));
-        }
-        if let Err(refusal) = id_caps::portal::check_portal_message(
-            &self.core.portal_grants,
-            peer_grants,
-            &from_world,
-            target,
-            bytes,
-        ) {
-            return Err(self.refuse_portal_send(refusal, &from_world, target, bytes));
-        }
-        // The 16 KiB bound is on the raw message; the delivered
-        // envelope is the serialized host event, whose escaping can
-        // carry it past the world event ceiling (a 16 KiB message
-        // of control characters escapes to ~96 KiB). Measure the
-        // envelope here so an undeliverable message refuses as
-        // message-too-large on the send side, with the envelope
-        // size and the event ceiling it exceeded, instead of being
-        // dropped by delivery as a bare Unavailable.
-        let envelope_bytes = portal_message_event(&from_world, message).len();
-        if envelope_bytes > crate::world_caps::MAX_EVENT_BYTES {
-            return Err(self.refuse_portal_send(
-                id_caps::portal::PortalRefusal::MessageTooLarge {
-                    bytes: envelope_bytes,
-                    max: crate::world_caps::MAX_EVENT_BYTES,
-                },
-                &from_world,
-                target,
-                bytes,
-            ));
-        }
-        let now_ms = self.core.clock().now_ms();
-        if let Err(refusal) = self
-            .portal_rate
-            .entry(target.to_owned())
-            .or_default()
-            .admit(now_ms)
-        {
-            return Err(self.refuse_portal_send(refusal, &from_world, target, bytes));
-        }
-        Ok(from_world)
-    }
-
-    /// Phase 5 of a portal send: record the send-side audit shape
-    /// for the delivery outcome the handle observed in phase 4.
-    /// `None` records `portal.send` accepted; `Some(refusal)`
-    /// records the refusal shape and replies `Refused`, mirroring
-    /// the target's verdict back to the caller.
-    pub(super) fn portal_send_record(
-        &self,
-        target: &str,
-        bytes: usize,
-        refusal: Option<id_caps::portal::PortalRefusal>,
-    ) -> Result<(), PortalSendError> {
-        let from_world = self.core.world_id().to_owned();
-        match refusal {
-            Some(refusal) => Err(self.refuse_portal_send(refusal, &from_world, target, bytes)),
-            None => {
-                self.audit_portal_shape(&id_caps::portal::audit_for_send(
-                    &from_world,
-                    target,
-                    bytes,
-                ));
-                Ok(())
-            }
-        }
-    }
-
-    /// Accept (or refuse) one portal message arriving from `source`
-    /// (F12.14, code#1068 wiring slice). The receiving side re-checks
-    /// its own book — the send-side check read a snapshot, and a
-    /// grant revoked in between must refuse here as revoked — and
-    /// the size bound, then delivers the message to the program as a
-    /// host event naming its source. Acceptance records
-    /// `portal.deliver` accepted in this world's audit log; refusal
-    /// records `portal.deliver` refused with the refusal's code.
-    pub(super) async fn accept_portal_delivery(
-        &mut self,
-        source: &str,
-        message: String,
-    ) -> Result<(), PortalSendError> {
-        let to_world = self.core.world_id().to_owned();
-        let bytes = message.len();
-        let refuse = |actor: &Self, refusal: id_caps::portal::PortalRefusal| {
-            actor.audit_portal_shape(&id_caps::portal::audit_for_refusal(
-                id_caps::portal::PORTAL_DELIVER_ACTION,
-                &refusal,
-                source,
-                &to_world,
-                bytes,
-            ));
-            PortalSendError::Refused(refusal)
-        };
-        match self.core.portal_grants.state(source) {
-            Some(id_caps::portal::PortalGrantState::Granted) => {}
-            Some(id_caps::portal::PortalGrantState::Revoked) => {
-                return Err(refuse(
-                    self,
-                    id_caps::portal::PortalRefusal::PeerRevoked {
-                        peer: source.to_owned(),
-                    },
-                ));
-            }
-            None => {
-                return Err(refuse(
-                    self,
-                    id_caps::portal::PortalRefusal::PeerNotGranted {
-                        peer: source.to_owned(),
-                    },
-                ));
-            }
-        }
-        if bytes > id_caps::portal::MAX_PORTAL_MESSAGE_BYTES {
-            return Err(refuse(
-                self,
-                id_caps::portal::PortalRefusal::MessageTooLarge {
-                    bytes,
-                    max: id_caps::portal::MAX_PORTAL_MESSAGE_BYTES,
-                },
-            ));
-        }
-        // The delivered envelope is the serialized host event: a
-        // raw message inside the 16 KiB bound can still escape past
-        // the world event ceiling, in which case delivery would
-        // drop it and misreport the cause as Unavailable. Refuse
-        // it here as message-too-large, carrying the envelope size
-        // and the event ceiling it exceeded (the send side runs
-        // the same measurement in PortalSendAdmit).
-        let event = portal_message_event(source, &message);
-        if event.len() > crate::world_caps::MAX_EVENT_BYTES {
-            return Err(refuse(
-                self,
-                id_caps::portal::PortalRefusal::MessageTooLarge {
-                    bytes: event.len(),
-                    max: crate::world_caps::MAX_EVENT_BYTES,
-                },
-            ));
-        }
-        // Full writability fence, not just the replica flag: an
-        // actor that handed off its write lease (or whose storage
-        // failed) must not acknowledge a mutation past the
-        // ownership boundary (CodeRabbit finding on PR #10840).
-        if let Err(error) = self.check_writable() {
-            return Err(PortalSendError::Unavailable(format!(
-                "portal delivery fenced: {error}"
-            )));
-        }
-        if !self.deliver(event).await {
-            return Err(PortalSendError::Unavailable(
-                "target program did not accept the portal message".to_owned(),
-            ));
-        }
-        self.audit_portal_shape(&id_caps::portal::audit_for_deliver(
-            source, &to_world, bytes,
-        ));
-        Ok(())
     }
 
     /// `schedule.at`: pend a fire of `id` at `at` (unix ms). With
@@ -2213,176 +2380,5 @@ impl WorldActor {
             self.deliver(presence_event(participant, &name, now_present))
                 .await;
         }
-    }
-
-    pub(super) fn require_moderation(&self, authority: &Authority, what: &str) -> Result<()> {
-        let directory = self.core.directory();
-        let allowed = match authority {
-            Authority::Admin => true,
-            Authority::Signed(key) => directory
-                .account_for_key(key)
-                .is_some_and(|account| directory.is_moderator(&account)),
-        };
-        if allowed {
-            Ok(())
-        } else {
-            Err(crate::directory::Refusal::Forbidden(format!(
-                "only an admin or a moderator {what}"
-            ))
-            .into())
-        }
-    }
-
-    pub(super) fn set_isolation(
-        &mut self,
-        authority: &Authority,
-        isolation: Isolation,
-    ) -> Result<Isolation> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes isolation")?;
-        self.persist(JournalEntry::Isolation { isolation })?;
-        self.core.isolation = isolation;
-        Ok(isolation)
-    }
-
-    pub(super) fn set_cross_world_write(
-        &mut self,
-        authority: &Authority,
-        enabled: bool,
-    ) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes cross-world writes")?;
-        if !enabled && self.core.cross_world_forced && *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "the admin forced cross-world writes on; only the admin can turn them off"
-                    .to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::CrossWorldWrite { enabled })?;
-        self.core.cross_world_write = enabled;
-        if !enabled {
-            self.core.cross_world_forced = false;
-        }
-        Ok(self.core.policy())
-    }
-
-    pub(super) fn force_cross_world_write(&mut self, authority: &Authority) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        if *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "only the admin forces cross-world writes".to_owned(),
-            )
-            .into());
-        }
-        if self.core.isolation == Isolation::Isolated {
-            return Err(crate::directory::Refusal::Forbidden(
-                "an isolated world cannot be forced to accept cross-world writes; unisolate it first"
-                    .to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::CrossWorldWriteForced)?;
-        self.core.cross_world_write = true;
-        self.core.cross_world_forced = true;
-        Ok(self.core.policy())
-    }
-
-    pub(super) fn set_file_scope(
-        &mut self,
-        authority: &Authority,
-        scope: FileScope,
-        write_override: Option<bool>,
-    ) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes the file scope")?;
-        if write_override.is_some() && *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "only the admin sets the file write override".to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::FileScope { scope })?;
-        self.core.file_scope = scope;
-        if let Some(enabled) = write_override {
-            self.persist(JournalEntry::FileWriteOverride { enabled })?;
-            self.core.file_write_override = enabled;
-        }
-        Ok(self.core.policy())
-    }
-
-    /// Replace the world's capability ceiling. It takes effect now: uses and
-    /// subscriptions the ceiling excludes are refused from here on. Grants are
-    /// kept, so lifting the ceiling again restores them.
-    pub(super) fn set_caps_ceiling(&mut self, ceiling: Vec<String>) -> Result<CapsReport> {
-        self.check_writable()?;
-        crate::world_caps::validate_ceiling_names(&ceiling)?;
-        let ceiling: BTreeSet<String> = ceiling.into_iter().collect();
-        self.persist(JournalEntry::CapsCeiling {
-            ceiling: ceiling.iter().cloned().collect(),
-        })?;
-        self.core.caps_ceiling = ceiling;
-        self.core.sync_ledger_ceiling();
-        self.reconcile_subscriptions();
-        self.caps_report()
-    }
-
-    /// Re-check subscriptions after an authority change. An armed one that is
-    /// no longer granted is dropped and its tick disarmed. Every refused one is
-    /// dropped too, so the next pass decides it again: a refusal that still
-    /// holds is announced again, and one the change now grants is armed.
-    pub(super) fn reconcile_subscriptions(&mut self) {
-        let ledger = &self.core.ledger;
-        let refused = &self.denied_subs;
-        self.active_subs
-            .retain(|sub| !refused.contains(&sub.spec()) && ledger.is_granted(sub.cap()));
-        self.denied_subs.clear();
-        let active = &self.active_subs;
-        self.ticks
-            .retain(|ms, _| active.contains(&Subscription::Tick(*ms)));
-        // Location watches disarm alongside ticks (#2341, PR #8643
-        // Codex P1): a watch whose capability authority was removed
-        // must stop delivering readings, not merely lose its
-        // subscription record.
-        self.loc_watches
-            .retain(|ms, _| active.contains(&Subscription::LocWatch(*ms)));
-    }
-
-    /// The capability report an admin sees.
-    pub(super) fn caps_report(&mut self) -> Result<CapsReport> {
-        let requested = match self.program.wants() {
-            Ok(Some(text)) => crate::world_caps::parse_wants(&text)
-                .map(|wants| wants.caps().into_iter().collect::<Vec<_>>())
-                .unwrap_or_default(),
-            Ok(None) => Vec::new(),
-            Err(_) => Vec::new(),
-        };
-        let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
-        let effective: Vec<String> = self.core.ledger.effective().into_iter().collect();
-        let missing: Vec<String> = requested
-            .iter()
-            .filter(|cap| !effective.contains(cap))
-            .cloned()
-            .collect();
-        Ok(CapsReport {
-            granted,
-            requested,
-            missing,
-            usage: self.core.ledger.usage().clone(),
-            policy: if self.core.ledger.grant_on_use() {
-                "grant-on-use"
-            } else {
-                "deny"
-            }
-            .to_owned(),
-            catalog: crate::world_caps::PROVIDER_REGISTRY
-                .ordered_names()
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            ceiling: self.core.caps_ceiling.iter().cloned().collect(),
-            effective,
-            view_failures: self.view_failures,
-        })
     }
 }

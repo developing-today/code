@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete design scope (identity propagation per layer, role model, audit identity) with the dependent issues mapped — #1255 now carries a native blocked_by edge to this issue (added in this pass), and #9608 is gated on this design per the programme record.
+PRIORITY VALIDATION: priority/normal, single, correct — sound design work at the default band; its dependents are low/normal band, so no inherited escalation.
+FIXES I APPLIED: none needed here.
+REMAINS: FOR DREWRY — design question 4 on this issue is yours and gates #9608; the rest of the design can proceed around it.

@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: the dependency is named in text and triage; status/blocked is accurate.
+GAPS: carried the legacy label `status:to-do` (not in the current label set), and the text-named blocker #1810 had no native blocked_by edge.
+FIXES I APPLIED: removed legacy `status:to-do`; added the native blocked_by edge to #1810 (verified open).
+REMAINS: work after #1810's physical inventory pass (Drewry hands).

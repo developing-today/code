@@ -58,11 +58,19 @@ DEFAULT_THRESHOLD_HOURS = 6.0
 # quietest normal gap between completed runs; 6h is the fleet default
 # from code#10917. Repos that legitimately run less often get a wider
 # window here rather than training operators to ignore the alert.
+# darwin-nix is 9h (darwin-nix#2369, measured 2026-11-30): GitHub
+# delivers this repo's scheduled runs sparsely (auto-format's */15
+# cron and the hourly renovate-bun sync each land only a few runs a
+# day), and over the newest 100 completed runs the largest normal
+# gap was 6.63h — over the old 6h threshold, which fired a false
+# silence. 9h clears the observed normal tail while still catching
+# a repo-level Actions disable (the 2026-11-11 openchamber blackout
+# ran ~2 days) within the same day.
 REPO_THRESHOLDS_HOURS = {
     "developing-today/code": 6.0,
     "developing-today-forks/opencode": 6.0,
     "developing-today-forks/openchamber": 6.0,
-    "dezren39/darwin-nix": 6.0,
+    "dezren39/darwin-nix": 9.0,
 }
 
 # Every gh call is bounded (code#11468): a hung gh would otherwise hang

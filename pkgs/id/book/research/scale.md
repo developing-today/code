@@ -1,0 +1,158 @@
+# Scale measurements and the remaining dependency chains
+
+_Research snapshot of November 23, 2026. Code and issue observations refer to the cited revisions and collection times._
+
+> **Live reconciliation (`2026-11-30T10:26:14Z`, see [Current ID issue map](current-issue-map.md)):** The historical November 23 benchmark tables below remain unchanged, while several dependency chains listed in this snapshot have since closed: `#13087` (10× run, closed `2026-11-26`), `#6377` (Web UI decoupling), hosted-worlds v1 `#10693–#10696` and `#10698`, discovery `#10705–#10709`, and jurisdiction `#3399–#3404` plus `#2285`. Remaining open work includes the `#6281 → #6304 → #6305 → #6306 → #6307` scale spine, `#13088` (100× feasibility), new hub-ceiling trackers `#15056` (256 open-worlds cap) and `#16266` (1,024 session cap), `#10697`, `#10712` (unblocked), `#5528`, `#3898 → #3899`, and `#9935`.
+
+The [What the scale measurements establish and which experiment comes next](research-measurement.md) distinguishes the process-lifetime high-water mark from the cost of an individual phase and records the historical join-time approval boundary.
+
+This review used main `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`, the GitHub REST issue census, and the linked issue comments on November 23, 2026. The benchmark values are previously recorded results. This review ran no benchmarks, approved no held work and made no production change.
+
+## What the measured tiers establish
+
+The reference laptop is a Ryzen 7 7840U with 16 threads, 123 GB RAM and NixOS. The frame profile instantiates a Territory guest with two seats and applies alternating cursor moves. It measures the time to render the resulting view and layout five times at each history length. Fuel is the corresponding dedicated call’s last measured consumption. A constant fuel value describes render work for this fixed-state shape; this workload says little about an expanding map, more visible entities, hundreds of participants or the cost of replaying the complete journal. [Benchmark implementation](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/benches/world_bench.rs#L2537) · [Limits table](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md#L185)
+
+| Applied input events | View fuel per call | Layout fuel per call | View time, median of 5 | Layout time, median of 5 |
+| -------------------: | -----------------: | -------------------: | ---------------------: | -----------------------: |
+|               10,000 |            958,616 |              958,683 |                ≈134 µs |                  ≈138 µs |
+|              100,000 |            958,616 |              958,683 |                ≈128 µs |                  ≈126 µs |
+|            1,000,000 |            958,616 |              958,683 |                ≈145 µs |                  ≈148 µs |
+
+The memory profile measures baseline-relative RSS of a population of idle worlds, then active worlds with 100 events each, then one hot world. The blended value divides the process RSS increase by all successfully held worlds. The total RSS column includes the process baseline. The 10× population held 10,000 idle worlds, 1,000 active worlds and its capped hot world. Dividing total RSS by count computes a different statistic. The reported tier values are medians of five runs on the same reference machine. [Measurement code](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/benches/world_bench.rs#L2423) · [Results](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md#L195)
+
+| Measurement                   |                        1× |                         10× |
+| ----------------------------- | ------------------------: | --------------------------: |
+| Worlds actually held          |                     1,101 |                      11,001 |
+| Baseline-relative blended RSS |            21,834 B/world |              18,320 B/world |
+| Idle / active increments      |   11,350 / 93,593 B/world |      9,334 / 87,945 B/world |
+| Hot world incremental RSS     |               3,280,896 B |                20,250,624 B |
+| Hot world actually measured   | 10,000 events, 32 members | 100,000 events, 256 members |
+| Final process RSS             |                 28.56 MiB |                  197.90 MiB |
+
+The process high-water mark after journal recovery, world restore and compaction to a 64-entry checkpoint set, minus pre-operation RSS, was **5.59 MiB at 2,000 entries** and **89.34 MiB at 100,000 entries**. Fixture construction ran earlier in the same process. Each figure is a median across five runs; the measurement does not isolate the compaction phase. The memory sweep encountered no resident-set wall at the measured populations on that host. The full 10× stress program is still outstanding: join latency, sustained concurrent actors and the requested hot-world population have separate evidence requirements. The earlier 5,180 µs per sequential journal append/fsync implied about 193 unbatched appends/s per world. [#8239](https://github.com/developing-today/code/issues/8239) has since closed; current main contains a batched append path, so the earlier estimate cannot serve as the achieved throughput of that path. [Limits table](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md#L193) · [FileJournal batching](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-worlds/src/world_store.rs#L493)
+
+## Hot-world fan-out by member count (cliff 1, measured 2026-12-03)
+
+The `hot_world_sustained` workload (#18847) was swept at 64, 128
+and 256 members and 20, 200 and 1,000 inputs/s, with spot checks
+at 1,024 and 4,096 members, on a journaled world (`FileJournal`,
+ack mode selectable through `ID_BENCH_HWS_JOURNAL_ACK_MODE`). Full
+record:
+[results file](../../benches/results/2026-12-03T20-30Z-hot-world-sustained-cliff1.md).
+
+No cliff appeared between 64 and 4,096 members: median fan-out
+grew linearly at about 0.14 µs per member per input. Under the
+default batched ack mode the journal sets the p99 tail (roughly
+0.4–0.6 ms at 256 members and 1,000 inputs/s), and append
+throughput kept pace with the offered load (about 966 appends/s).
+Low-rate medians run higher than high-rate ones, consistent with
+wake-up cost rather than load. The wall in this range is policy,
+not performance: senders count against the default 256-participant
+limit, so a 275-sender run is refused with "world participant
+limit reached". These are CI-class dispatch-runner numbers, not
+the reference laptop: they establish the curve's shape, not
+latency commitments.
+
+## Long-history journal replay (cliff 3, measured 2026-12-03)
+
+The `journal_replay_long` workload (#18847) extends the replay
+measurement past the 10,000-entry tier: a journal of N guest
+input events restored and folded through a counting program,
+with the seen count and the FNV digest of the replay stream as
+the oracle. Full record:
+[results file](../../benches/results/2026-12-03T11-20Z-journal-replay-long-cliff3.md).
+
+Two findings. First, the cliff under default limits is an
+admission wall, not a slowdown: restore charges every journal
+entry against the world's logical memory budget (#557), and at
+the default 64 MiB runtime ceiling a history of this shape is
+refused just under 10⁶ entries (≈67 B charged per entry).
+Second, past the wall — restoring under an explicitly sized
+ceiling — per-entry restore cost is flat (≈8.8 µs/entry at both
+10⁵ and 10⁶ entries) and per-entry replay cost is flat
+(≈2.1 µs/entry); the tail-length sweep is likewise flat
+(≈8.6–9.5 µs/entry). No superlinear term was observed in
+restore or replay across two decades of history length. These
+are debug-build numbers from a CI-class dispatch runner, not
+the reference laptop: they establish the curve's shape, not
+latency commitments.
+
+## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
+
+The `many_worlds` workload (#18847) was swept by active world
+count on a 4-vCPU CI-class dispatch runner (release bench
+profile). Full record:
+[results file](../../benches/results/2026-12-03T18-50Z-many-worlds-cliff6-sweep.md).
+
+The cliff is sharp, not gradual. Up to 270 active worlds the
+p99 command latency stays near 2.5 ms; between 270 and 280
+throughput collapses to tens of acknowledged inputs per second
+and most inputs miss the run window. Three controls separate the
+cause: the collapse follows world count rather than offered load
+(300 worlds at a lower event rate still collapses, 200 worlds at
+a higher rate does not), it appears in sync, batched and async
+journal ack modes alike, and it sits well above the 256-world
+open limit, so admission is not the wall. The cause was
+contention on the shared guest burn budget: every waiter parked
+on one condition variable woken with `notify_all` and re-ran a
+linear grant scan under the lock, while holding a runtime thread
+through `block_in_place`. Waking only the entitled waiter
+(#19336) removed the cliff: 300 and 400 active worlds now finish
+on time with p99 near 2.4–2.6 ms
+([re-run](../../benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
+At 1,000 active worlds the run completes but sustains only about
+820 inputs/s, so a smaller superlinear cost remains between 400
+and 1,000 worlds. These numbers establish the curve's shape on
+this host class, not a product limit.
+
+## What can move on the scale chain
+
+| Issue                                                                                                                            | Current evidence                                                                                                                                                                                                                                                      | Smallest next action                                                                                                                                                                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [#6304](https://github.com/developing-today/code/issues/6304)                                                                    | Open parent; native blocking relation names [#6281](https://github.com/developing-today/code/issues/6281). The stress-program design, breakdown and first table exist. Review status and the completeness of its first findings separately from the nominal relation. | Update the priority ledger with measured frame/memory rows, requested versus achieved participant counts, and the later approved join result.                                                                                                    |
+| [#13083](https://github.com/developing-today/code/issues/13083)                                                                  | Seeded generator issue closed Nov 23 at 09:45 UTC; it records workload limits in the manifest.                                                                                                                                                                        | Reference its manifest and expected state hashes. No new generator is needed.                                                                                                                                                                    |
+| [#13085](https://github.com/developing-today/code/issues/13085), [#13086](https://github.com/developing-today/code/issues/13086) | Frame and memory issues closed 11:19 and 11:47 UTC. The [#13087 dependency comment](https://github.com/developing-today/code/issues/13087#issuecomment-7098060142) predates both closures.                                                                            | Replace those two obsolete “in flight” edges in the ledger. Retain the separate join and participant-limit annotations.                                                                                                                          |
+| [#13084](https://github.com/developing-today/code/issues/13084)                                                                  | The [morning approval hold](https://github.com/developing-today/code/issues/13084#issuecomment-7097341046) was released before the issue closed with [join benchmark PR #13424](https://github.com/developing-today/code/pull/13424).                                 | Use the linked result and its reported input tiers, machine, checkpoint and state-hash oracle when reconciling downstream claims.                                                                                                                |
+| [#13087](https://github.com/developing-today/code/issues/13087)                                                                  | Open. Lane RE stood down on prerequisites; the named prerequisite #13084 has since closed through [join benchmark PR #13424](https://github.com/developing-today/code/pull/13424). The target calls for five repetitions.                                             | Publish the existing per-axis evidence and resolved join prerequisite in the book. Preserve an explicit 320 requested/256 attained row until a separate measured policy supports more. No 10× run is required for this documentation correction. |
+| [#13088](https://github.com/developing-today/code/issues/13088)                                                                  | Open. Its named prerequisites are the full 10× run and group-commit [#8239](https://github.com/developing-today/code/issues/8239); the latter closed November 17.                                                                                                     | Keep #13087 first. Preserve “unmeasured” for 100× memory, join and whole-workload wall. Document the server-class manifest requirement; start no 100× run in this pass.                                                                          |
+
+**Participant policy recommendation.** Keep 256 as the default, retain the program’s 320/3,200 stress targets, and store requested and attained counts side by side. The [world limits](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-worlds/src/world/mod.rs#L155) call this the maximum number of active capabilities. The [generator](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/benches/world_bench.rs#L2209) applies `min(target, default)` and emits the wall. A separately named opt-in profile would allow a future cap experiment without altering admission for every installation. Raising the product default would require acceptance evidence for issuance, restore, checkpoint limits, revocation, memory, broadcast fan-out and tail latency at the new population. Reducing the published tier targets would change the question being measured. A capped configuration can give useful full-tier results on the other axes as long as each row records the actual population.
+
+## Web assets and the AI file-management dependency
+
+[#6377’s latest completion record](https://github.com/developing-today/code/issues/6377#issuecomment-7091441313) states that [#12874](https://github.com/developing-today/code/pull/12874) merged and verified the web/dist build-script dependency. Main includes the [build.rs directive](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/build.rs) and [id-web asset handler](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-web/src/assets.rs) serving rust-embed assets. The completion record calls out the remaining scope decision and labels the CI criterion partly evidenced.
+
+| Owner choice                                                    | Consequence                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accept compile-time embedding as the intended deployed behavior | Preserves the documented single-binary distribution and the independently built web assets. Update the acceptance sentence to describe that behavior. Before closing, link the CI evidence for the criterion recorded as partial. **Recommended given the currently documented deployment model.**                              |
+| Require runtime asset loading                                   | Specify whether directories, packages or signed bundles are valid sources; decide precedence and the response to a missing or incompatible UI. Keep embedded assets as a candidate fallback if that is the approved behavior. The code change then has a precise deployment contract and an executable fallback/version oracle. |
+
+[#6381](https://github.com/developing-today/code/issues/6381) explicitly depends on #6377 and carries blocked and assigned labels. Record its intended connection to Atlas-derived file-tag/search projections; reuse the scoped query and provenance contracts once the owner decision and live claim permit implementation. The release of a build.rs slice alone does not discharge the issue’s declared dependency. A fresh ownership and later-decision read is required before surfacing the choice again.
+
+## Discovery depends on more than its schema
+
+[The v1 design](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-16_design_id6287_discovery_registry_federation_v1.md) defines ordered discovery, authenticated announcements, maximum seven-day lifetime, and republishing at half the effective lifetime. The signed list is a curator’s inclusion decision; the included announcement retains its own world signature. A registry entry does not confer a world join capability. [The publisher schema](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-sync/src/announcement.rs) and [the registry list](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-sync/src/registry.rs) are present at the inspected commit.
+
+| Issue                                                                                                                             | Verified state and dependency                                                                                                                             | Smallest next action and oracle                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [#10705](https://github.com/developing-today/code/issues/10705) / [#10707](https://github.com/developing-today/code/issues/10707) | Both closed, covering announcement schema/signing and registry list/publisher/mirroring.                                                                  | Treat them as available inputs. Preserve both signatures through import.                                                                                                                                                                   |
+| [#10706](https://github.com/developing-today/code/issues/10706)                                                                   | Open, blocked and assigned. Its body names #10705 as predecessor, which has closed. Current queue/claim cause needs a fresh owner read.                   | Assigned route should reconcile the blocker and test an operator-signed record, fake-clock half-life republish, then publisher shutdown/expiry against a controlled pkarr receiver. The world key stays on the publishing node.            |
+| [#10708](https://github.com/developing-today/code/issues/10708)                                                                   | Open, blocked and assigned. Schema and registry records exist; #10706 stays open.                                                                         | Resolver fixture: a stale registry entry and fresher valid pkarr record must yield the fresher sequence, with expired entries excluded. Cover invite-only and unlisted worlds and the policy for directly conflicting signed observations. |
+| [#10709](https://github.com/developing-today/code/issues/10709)                                                                   | Open. Its body depends on the resolver.                                                                                                                   | Once ready, verify private-world visibility, empty subscriptions on a fresh self-host and that relay-required mode opens no direct connection.                                                                                             |
+| [#10712](https://github.com/developing-today/code/issues/10712)                                                                   | Open, blocked and assigned. Its entry condition names the registry-list publisher and client subscription setting. The first closed; #10709 remains open. | The existing route can document query cases now, including local unions and independently signed delistings; defer the gated endpoint design phase until client-setting evidence exists.                                                   |
+
+## Jurisdiction-bound hosting and migration
+
+The following are engineering properties for the existing design and tests. Actual provider availability is an operational input to the program. No production jurisdiction was certified or probed in this pass. The [provisioning guard](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/hosted-worker/src/provisioning.ts) consumes account evidence and checks configured namespace and bucket restrictions before enablement. [The authoritative design](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-01_jurisdiction_aware_user_store_design.md) and [the world-specific design](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-01_design_id3397.md) establish the user/world separation.
+
+| Route                                                                                                                                         | Current state and smallest safe continuation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [#3399](https://github.com/developing-today/code/issues/3399) authoritative directory                                                         | [#13223](https://github.com/developing-today/code/pull/13223) merged Nov 23 at 11:22 UTC. The [new constructor](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/hosted-worker/src/account-directory.ts) validates explicit jurisdiction, starts in stable phase and leaves migration fields unset. Persistence and unique-subject transactions lie outside that change. The issue is assigned. Its existing route can prove concurrent duplicate signup returns the same immutable row, conflicting choices preserve the original, and invalid input leaves no account record/object. |
+| [#3400](https://github.com/developing-today/code/issues/3400) restricted entry routing                                                        | Open with assigned/blocked queue markers. Existing [routing.ts](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/hosted-worker/src/routing.ts) fails closed without validated scope. Follow the guard across every identity-bearing entry, including alarms/bridges. A synthetic missing/mismatched binding must derive no destination object and cause no writes.                                                                                                                                                                                                                     |
+| [#3403](https://github.com/developing-today/code/issues/3403) provisionability                                                                | In review. Link the existing guard and accepted evidence profile. Unknown/unavailable DO support, absent/mismatched bucket or unrestricted fallback leaves a jurisdiction disabled. Deployed evidence [#2285](https://github.com/developing-today/code/issues/2285) is an independent dependency for enabling real service.                                                                                                                                                                                                                                                                                                          |
+| [#3401](https://github.com/developing-today/code/issues/3401) user blobs and directory minimization                                           | Blocked and assigned; depends on hosted routing and #2285. Compare the same content bytes in two synthetic partitions. Reference visibility and local reachability use only the selected partition, and a missing binding cannot read through to another.                                                                                                                                                                                                                                                                                                                                                                            |
+| [#3404](https://github.com/developing-today/code/issues/3404) fenced migration                                                                | Open [PR #13167](https://github.com/developing-today/code/pull/13167) already implements a proposed pure phase machine and explicitly leaves persistence, production orchestration and runtime fencing outside the slice. Leave its ownership intact. Review oracle: stale epoch/fence requests fail, a source-freeze acknowledgement precedes CAS switch, the target serves only after switch, and post-switch recovery moves forward.                                                                                                                                                                                              |
+| [#3402](https://github.com/developing-today/code/issues/3402) resumable transfer                                                              | Depends on the fenced control plane. Use signed synthetic fixtures to compare export/import manifests at interrupted and completed copies. Shared source references survive cleanup policy. No live migration or deletion is part of this review.                                                                                                                                                                                                                                                                                                                                                                                    |
+| [#5528](https://github.com/developing-today/code/issues/5528) and [#9935](https://github.com/developing-today/code/issues/9935) world storage | #5528 tracks world-specific deliverables. #9935 already owns partition-local world references, deduplication and safe GC and is blocked. Attach world-specific assertions to that issue after #3401. Before deletion in a fixture, prove there are no remaining authorized world references or retention pins in that partition under concurrent changes.                                                                                                                                                                                                                                                                            |
+
+Issue labels and recorded PR activity demonstrate existing routes, but a complete read of the latest comments on every discovery/jurisdiction child was unavailable under the unauthenticated REST core quota. Those rows therefore make no assertion that an assigned worker is idle or that a blocked issue may be reclaimed. Fresh issue/claim reads remain required before a repository change.

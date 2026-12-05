@@ -32,7 +32,7 @@ and costs an agent the ability to restart a server that has wedged. What they
 carry instead is a description that says so and MCP annotations
 (`readOnlyHint`, `destructiveHint`) for a client that wants to scope on them.
 
-## /v1 operations (96)
+## /v1 operations (98)
 
 | Operation | Route | CLI | MCP tool | Plugin | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -72,6 +72,7 @@ carry instead is a description that says so and MCP annotations
 | `events` | `GET /v1/events` | `mcpx events` *generated* | none: a stream; MCP carries it as `subscriptions/listen` | `ops.events()` | Never ends; read it until you are done. |
 | `exec` | `POST /v1/exec` | `mcpx exec` | `mcpx_exec` | `ops.exec()`, `exec()` | Privileged. |
 | `feedback` | `POST /v1/feedback` | `mcpx feedback` | `mcpx_feedback` | `ops.feedback()` |  |
+| `generate` | `POST /v1/generate` | `mcpx generate` *generated* | `mcpx_generate` | `ops.generate()` |  |
 | `globals` | `GET /v1/globals.d.ts` | `mcpx globals` *generated* | `mcpx_globals` | `ops.globals()` |  |
 | `health` | `GET /v1/health` | `mcpx health` *generated* | `mcpx_health` | `ops.health()`, `health()` |  |
 | `intent` | `POST /v1/intent` | `mcpx prompt` | `mcpx_intent` | `ops.intent()` |  |
@@ -115,6 +116,7 @@ carry instead is a description that says so and MCP annotations
 | `servers_add` | `POST /v1/servers` | `mcpx servers add` | `mcpx_servers_add` | `ops.serversAdd()` | Privileged. |
 | `servers_remove` | `DELETE /v1/servers/{name}` | `mcpx servers remove` | `mcpx_servers_remove` | `ops.serversRemove()` | Privileged. Destructive. |
 | `servers_get` | `GET /v1/servers/{name}` | `mcpx servers show` | `mcpx_servers_get` | `ops.serversGet()` |  |
+| `session_kill` | `POST /v1/session/kill` | `mcpx session kill` *generated* | `mcpx_session_kill` | `ops.sessionKill()` | Privileged. Destructive. |
 | `session_release` | `POST /v1/session/release` | `mcpx session release` *generated* | `mcpx_session_release` | `ops.sessionRelease()` | Privileged. |
 | `sessions_read` | `GET /v1/sessions` | `mcpx sessions read` *generated* | `mcpx_sessions_read` | `ops.sessionsRead()` |  |
 | `settings_list` | `GET /v1/settings` | `mcpx settings list` | `mcpx_settings_list` | `ops.settingsList()` |  |
@@ -133,7 +135,7 @@ carry instead is a description that says so and MCP annotations
 | `types` | `GET /v1/types` | `mcpx types` | `mcpx_types` | `ops.types()`, `types()` |  |
 | `writes_clear` | `POST /v1/writes/{server}/clear` | `mcpx writes clear` *generated* | `mcpx_writes_clear` | `ops.writesClear()` | Privileged. |
 
-## CLI commands (75)
+## CLI commands (77)
 
 Every command the binary dispatches, with the operations it reaches. A command
 that reaches none says why: those are decisions, not gaps.
@@ -144,6 +146,7 @@ that reaches none says why: those are decisions, not gaps.
 | `api` | `apis_add`, `apis_remove` |  |
 | `artifact` / `artifacts` | `artifacts_list`, `artifact_put`, `artifact_delete`, `artifact_get` | Generated from the operation table. |
 | `ask` | `ask_begin`, `ask_poll`, `ask_abandon`, `ask_answers` | Generated from the operation table. |
+| `auth` | – | Manages keys in the local daemon state directory; no HTTP endpoint provisions, lists, or revokes credentials. |
 | `authz` | `authz_decisions_clear`, `authz_decisions` | Generated from the operation table. |
 | `batch` | `batch` |  |
 | `cache` | – | Reads and prunes the cache directory on this machine; no daemon is involved. |
@@ -165,6 +168,7 @@ that reaches none says why: those are decisions, not gaps.
 | `exec` | `exec` |  |
 | `explore` | – | An interactive interface over the reads above; it consumes the API rather than extending it. |
 | `feedback` | `feedback` |  |
+| `generate` | `generate` | Generated from the operation table. |
 | `globals` | `globals` | Generated from the operation table. |
 | `health` | `health` | Generated from the operation table. |
 | `help` | – | Text about the binary, produced by the binary. |
@@ -198,7 +202,7 @@ that reaches none says why: those are decisions, not gaps.
 | `secrets` | `secret_requests_list`, `secret_request_decline`, `secret_request_get`, `secrets_list`, `secrets_unset`, `secrets_set` |  |
 | `serve` | – | It is the MCP surface: a stdio shim over the daemon, which serves the same tools at `/mcp` itself. |
 | `servers` | `servers_list`, `servers_add`, `servers_remove`, `servers_get` |  |
-| `session` | `session_release` | Generated from the operation table. |
+| `session` | `session_kill`, `session_release` | Generated from the operation table. |
 | `sessions` | `sessions_read` | Generated from the operation table. |
 | `settings` | `settings_list`, `settings_unset`, `settings_get`, `settings_set` |  |
 | `skills` | – | Manages embedded agent skills. |

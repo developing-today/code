@@ -1,4 +1,4 @@
-{ pkgs, inputs, ... }:
+{ pkgs, ... }:
 {
   # solaar module was upstreamed into nixpkgs (programs.solaar); flake input removed
   services = {
@@ -6,10 +6,9 @@
     gvfs.enable = true;
 
     # Removable-media mounting (needed by gvfs/MTP phone mounting).
-    # Mirrors modules/shared.nix, which is only imported by the clan machine
-    # path (machines/user/configuration.nix) and so does not reach this host.
-    # NB: shared.nix writes `programs.gvfs.enable`; the real option is
-    # `services.gvfs.enable`, set above.
+    # modules/shared.nix sets the same `services.gvfs.enable` for the clan
+    # machine path (machines/user/configuration.nix), which does not reach
+    # this host; keep both in sync.
     udisks2.enable = true;
 
     # mDNS / service discovery on the local network.
@@ -107,6 +106,8 @@
         "/nix/store"
         "/nix/var/log/nix"
         "/home/user/git/fleet"
+        # Persistent home is the backing path for the bind-mounted git tree.
+        "/nix/persistent/home/user/git/fleet"
       ];
       #localuser = null;
     };

@@ -32,10 +32,12 @@
  * ## Portability
  *
  * Nothing here imports from opencode. The only runtime affordances used are
- * `fetch` (with Bun's `unix` option), `node:fs`, `node:os`, `node:path` and
- * `node:child_process` -- deliberately, because the same core is wanted for
- * codex, claude, pi and manus, each of which will bring its own thin adapter.
- * `mcpx-session.ts` is opencode's adapter; this file is the part that ports.
+ * `node:fs`, `node:os`, `node:path`, `node:child_process` and the transport
+ * in `transport.ts` (Bun's `fetch` with its `unix` option, or `node:http`
+ * where there is no Bun) -- deliberately, because the same core is wanted
+ * for codex, claude, pi and manus, each of which will bring its own thin
+ * adapter. The OpenCode V2 adapter imports this shared client; this file is the part
+ * that ports.
  */
 
 import { execFile } from "node:child_process";
@@ -44,6 +46,15 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { DaemonOps, OPERATION_FINGERPRINT, OpError } from "./ops.gen.ts";
+import { fetchTransport, socketTransport, type Transport } from "./transport.ts";
+
+export {
+  bunSocketTransport,
+  isBunRuntime,
+  nodeSocketTransport,
+  socketTransport,
+  type Transport,
+} from "./transport.ts";
 
 /**
  * Every tunable in one place.
@@ -174,6 +185,83 @@ export type Resolution = {
   running: boolean;
   sources?: string[];
 };
+
+/**
+ * The top-level shape a caller dereferences in a daemon answer.
+ *
+ * `array` reads a JSON null as an empty list, because the daemon is Go and a
+ * nil slice encodes as null; anything else that is not the named shape is
+ * refused, so a wrong answer fails at the boundary with the route in the
+ * message rather than later as a property read on undefined (#7983).
+ */
+export type AnswerShape = "object" | "array";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Check a parsed answer against its shape; throws naming the route. */
+export function checkAnswer(path: string, value: unknown, shape?: AnswerShape): unknown {
+  if (shape === "array") {
+    if (value === null) return [];
+    if (Array.isArray(value)) return value;
+    throw new Error(`mcpx ${path}: expected a JSON array from the daemon, got ${describeJson(value)}`);
+  }
+  if (shape === "object" && !isRecord(value)) {
+    throw new Error(`mcpx ${path}: expected a JSON object from the daemon, got ${describeJson(value)}`);
+  }
+  return value;
+}
+
+const describeJson = (v: unknown): string => (v === null ? "null" : Array.isArray(v) ? "an array" : typeof v);
+
+const optional = (v: Record<string, unknown>, key: string, type: "string" | "number" | "boolean"): boolean =>
+  v[key] === undefined || typeof v[key] === type;
+
+/**
+ * A /v1/resolve answer, or undefined when it is not one.
+ *
+ * Discovery acts on `socket` and `running`, so both must be there with the
+ * right types. The other strings are read as empty when absent, and refused
+ * when present with another type. `sources` is a Go slice, so null is absent.
+ */
+export function parseResolution(value: unknown): Resolution | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.socket !== "string" || typeof value.running !== "boolean") return undefined;
+  for (const key of ["endpoint", "configPath", "configHash"]) {
+    if (!optional(value, key, "string")) return undefined;
+  }
+  const sources = value.sources;
+  if (sources !== undefined && sources !== null) {
+    if (!Array.isArray(sources) || !sources.every((s) => typeof s === "string")) return undefined;
+  }
+  return {
+    socket: value.socket,
+    endpoint: (value.endpoint as string | undefined) ?? "",
+    configPath: (value.configPath as string | undefined) ?? "",
+    configHash: (value.configHash as string | undefined) ?? "",
+    running: value.running,
+    ...(Array.isArray(sources) ? { sources: sources as string[] } : {}),
+  };
+}
+
+/** What GET /v1/health answers. */
+export type Health = {
+  status: string;
+  version?: string;
+  pid?: number;
+  uptime?: string;
+  endpoint?: string;
+  operationFingerprint?: string;
+};
+
+/** A /v1/health answer, or undefined when it is not one. */
+export function parseHealth(value: unknown): Health | undefined {
+  if (!isRecord(value) || typeof value.status !== "string") return undefined;
+  if (!optional(value, "pid", "number")) return undefined;
+  for (const key of ["version", "uptime", "endpoint", "operationFingerprint"]) {
+    if (!optional(value, key, "string")) return undefined;
+  }
+  return value as Health;
+}
 
 /**
  * What POST /v1/exec answers with `output: "structured"` -- the daemon's own
@@ -412,16 +500,24 @@ export const withDaemonAuth = (init: RequestInit): RequestInit => {
 };
 
 /**
- * A client that reuses its connection.
+ * A client for one daemon.
  *
- * Bun dials a unix socket by passing `unix` to fetch, so there is one code
- * path for both transports and no hand-rolled HTTP.
+ * Every request goes through a `Transport` (see `transport.ts`): plain
+ * fetch for a URL target, and for a socket target the runtime's own way
+ * of dialing one -- Bun's `fetch` with its `unix` option, or `node:http`
+ * with `socketPath` where there is no Bun. A caller may hand in a
+ * transport to override the choice; the tests do, to exercise both.
  */
 export class DaemonClient {
   readonly ops: DaemonOps;
+  private readonly transport: Transport;
   private operationCompatibility?: Promise<void>;
 
-  constructor(readonly target: Target) {
+  constructor(
+    readonly target: Target,
+    transport?: Transport,
+  ) {
+    this.transport = transport ?? (target.kind === "socket" ? socketTransport(target.path) : fetchTransport);
     this.ops = new DaemonOps((path, init) => this.operationFetch(path, init));
   }
 
@@ -469,24 +565,15 @@ export class DaemonClient {
     return this.target.kind === "socket" ? `http://mcpx${path}` : this.target.base + path;
   }
 
-  private init(extra: RequestInit = {}): RequestInit {
-    if (this.target.kind !== "socket") return extra;
-    // Bun's fetch takes `unix`. opencode runs plugins under Bun, so that is
-    // the one that matters here. Node's fetch ignores the option and would
-    // dial the placeholder host instead -- a URL target is the way to reach
-    // a daemon from Node.
-    return { ...extra, unix: this.target.path } as RequestInit;
-  }
-
   /** The raw response, for the few callers that need the status code. */
   async raw(path: string, init: RequestInit = {}): Promise<Response> {
-    return fetch(this.url(path), this.init(withDaemonAuth(init)));
+    return this.transport(this.url(path), withDaemonAuth(init));
   }
 
-  async get<T>(path: string, timeoutMs?: number): Promise<T> {
+  async get<T>(path: string, timeoutMs?: number, shape?: AnswerShape): Promise<T> {
     const res = await this.raw(path, timeoutMs ? withTimeout(timeoutMs) : {});
     if (!res.ok) throw new Error(`mcpx ${path}: ${res.status} ${res.statusText}`);
-    return (await res.json()) as T;
+    return checkAnswer(path, await res.json(), shape) as T;
   }
 
   /** A text/plain endpoint: /v1/types, /v1/catalog, /v1/client.ts. */
@@ -496,10 +583,10 @@ export class DaemonClient {
     return await res.text();
   }
 
-  async post<T>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
+  async post<T>(path: string, body: unknown, timeoutMs?: number, shape?: AnswerShape): Promise<T> {
     const res = await this.postRaw(path, body, timeoutMs);
     if (!res.ok) throw new Error(`mcpx ${path}: ${res.status} ${res.statusText}`);
-    return (await res.json()) as T;
+    return checkAnswer(path, await res.json(), shape) as T;
   }
 
   /** POST without throwing on status, so a 404 can be handled as a fact. */
@@ -527,19 +614,9 @@ export class DaemonClient {
    *
    * @op health
    */
-  async health(timeoutMs = TUNING.healthTimeoutMs): Promise<
-    | {
-        status: string;
-        version?: string;
-        pid?: number;
-        uptime?: string;
-        endpoint?: string;
-        operationFingerprint?: string;
-      }
-    | undefined
-  > {
+  async health(timeoutMs = TUNING.healthTimeoutMs): Promise<Health | undefined> {
     try {
-      return await this.get("/v1/health", timeoutMs);
+      return parseHealth(await this.get("/v1/health", timeoutMs));
     } catch {
       return undefined;
     }
@@ -556,7 +633,7 @@ export class DaemonClient {
    * @op status
    */
   status(): Promise<DaemonStatus> {
-    return this.get("/v1/status");
+    return this.get("/v1/status", undefined, "object");
   }
 
   /**
@@ -568,7 +645,7 @@ export class DaemonClient {
     try {
       const res = await this.raw(`/v1/resolve?dir=${encodeURIComponent(dir)}`, withTimeout(TUNING.resolveTimeoutMs));
       if (!res.ok) return undefined;
-      return (await res.json()) as Resolution;
+      return parseResolution(await res.json());
     } catch {
       return undefined;
     }
@@ -580,7 +657,7 @@ export class DaemonClient {
    * @op namespaces
    */
   namespaces(): Promise<Array<{ namespace: string; tools: number; description?: string }>> {
-    return this.get("/v1/namespaces?_");
+    return this.get("/v1/namespaces?_", undefined, "array");
   }
 
   /**
@@ -650,7 +727,7 @@ export class DaemonClient {
    */
   pendingElicitations(session?: string): Promise<unknown[]> {
     const q = session ? `?session=${encodeURIComponent(session)}` : "";
-    return this.get(`/v1/elicit${q}`);
+    return this.get(`/v1/elicit${q}`, undefined, "array");
   }
 
   /**
@@ -676,7 +753,7 @@ export class DaemonClient {
    * @op log_query
    */
   logQuery(filter: LogFilter = {}): Promise<{ records: LogRecord[]; chain?: LogChainLevel[] }> {
-    return this.get(`/v1/log${query(filter)}`);
+    return this.get(`/v1/log${query(filter)}`, undefined, "object");
   }
 
   /**
@@ -685,7 +762,7 @@ export class DaemonClient {
    * @op stats_query
    */
   stats(opts: StatsQuery = {}): Promise<{ dimension: string; rows: unknown }> {
-    return this.get(`/v1/stats${query(opts)}`);
+    return this.get(`/v1/stats${query(opts)}`, undefined, "object");
   }
 
   /**
@@ -695,7 +772,7 @@ export class DaemonClient {
    * @op registry_search
    */
   registrySearch(q: string, limit?: number): Promise<{ servers: RegistryEntry[]; truncated: boolean }> {
-    return this.get(`/v1/registry/search${query({ q, limit })}`);
+    return this.get(`/v1/registry/search${query({ q, limit })}`, undefined, "object");
   }
 
   /**
@@ -709,7 +786,7 @@ export class DaemonClient {
    * @op complete
    */
   complete(req: CompleteRequest): Promise<{ completion: Completion; upstream: boolean }> {
-    return this.post("/v1/complete", req);
+    return this.post("/v1/complete", req, undefined, "object");
   }
 
   /**
@@ -726,13 +803,18 @@ export class DaemonClient {
     args: Record<string, unknown>,
     opts: { ttl?: number; session?: string } = {},
   ): Promise<{ task: Task }> {
-    return this.post("/v1/call", {
-      server: namespace,
-      tool,
-      args,
-      session: opts.session,
-      task: { ttl: opts.ttl },
-    });
+    return this.post(
+      "/v1/call",
+      {
+        server: namespace,
+        tool,
+        args,
+        session: opts.session,
+        task: { ttl: opts.ttl },
+      },
+      undefined,
+      "object",
+    );
   }
 
   /**
@@ -741,7 +823,7 @@ export class DaemonClient {
    * @op tasks_list
    */
   tasks(): Promise<{ tasks: Task[] }> {
-    return this.get("/v1/tasks");
+    return this.get("/v1/tasks", undefined, "object");
   }
 
   /**
@@ -750,7 +832,7 @@ export class DaemonClient {
    * @op task_get
    */
   task(id: string): Promise<Task> {
-    return this.get(`/v1/tasks/${encodeURIComponent(id)}`);
+    return this.get(`/v1/tasks/${encodeURIComponent(id)}`, undefined, "object");
   }
 
   /**
@@ -759,7 +841,7 @@ export class DaemonClient {
    * @op task_result
    */
   taskResult(id: string, waitMs?: number): Promise<{ result: unknown }> {
-    return this.get(`/v1/tasks/${encodeURIComponent(id)}/result${query({ waitMs })}`);
+    return this.get(`/v1/tasks/${encodeURIComponent(id)}/result${query({ waitMs })}`, undefined, "object");
   }
 
   /**
@@ -768,7 +850,7 @@ export class DaemonClient {
    * @op task_cancel
    */
   cancelTask(id: string): Promise<Task> {
-    return this.post(`/v1/tasks/${encodeURIComponent(id)}/cancel`, {});
+    return this.post(`/v1/tasks/${encodeURIComponent(id)}/cancel`, {}, undefined, "object");
   }
 
   /**
@@ -1326,7 +1408,7 @@ export type Remembered = {
  *
  * v1 server plugins have no storage API at all -- `ctx.storage` arrives in
  * v2 -- so a file under mcpx's own state directory is the only durable place
- * a v1 plugin has. Keying by directory rather than by project id keeps it
+ * the legacy V1 adapter had. Keying by directory rather than by project id keeps it
  * usable from a harness that has no notion of a project.
  */
 export const rememberPath = (env: Record<string, string | undefined>): string =>

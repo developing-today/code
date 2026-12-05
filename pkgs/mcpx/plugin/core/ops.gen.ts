@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "dfe97845b14e07ac3974e1beb9aa85d32219b0d99ce4493f9dad624ffd83d2a0"
+export const OPERATION_FINGERPRINT = "fadd706e9714c00044e41239f8a75c9865f5a4c838d466815c837e7dd9e3f1b1"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -380,6 +380,22 @@ export const OPS: Record<string, OpSpec> = {
       retrievalScore: { in: "body" },
       executionScore: { in: "body" },
       notes: { in: "body" },
+    },
+    response: "json",
+  },
+  generate: {
+    method: "POST",
+    path: "/v1/generate",
+    params: {
+      prompt: { in: "body", required: true },
+      system: { in: "body" },
+      model: { in: "body" },
+      maxTokens: { in: "body" },
+      stop: { in: "body" },
+      timeout: { in: "body" },
+      schema: { in: "body" },
+      session: { in: "body" },
+      context: { in: "body" },
     },
     response: "json",
   },
@@ -756,6 +772,14 @@ export const OPS: Record<string, OpSpec> = {
     params: {
       name: { in: "path", required: true },
       scope: { in: "query" },
+    },
+    response: "json",
+  },
+  session_kill: {
+    method: "POST",
+    path: "/v1/session/kill",
+    params: {
+      session: { in: "body", required: true },
     },
     response: "json",
   },
@@ -1266,6 +1290,13 @@ export class DaemonOps {
   }
 
   /**
+   * Ask the configured model for text from a script. `POST /v1/generate`.
+   */
+  generate(args: { prompt: string; system?: string; model?: string; maxTokens?: number; stop?: unknown[]; timeout?: string; schema?: Record<string, unknown>; session?: string; context?: Record<string, unknown> }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("generate", args, opts) as Promise<unknown>
+  }
+
+  /**
    * Ambient declarations for the installed globals. `GET /v1/globals.d.ts`.
    */
   globals(args: { ns?: string; profile?: string; skipDefault?: "0" | "1"; allProfiles?: "0" | "1" } = {}, opts: CallOptions = {}): Promise<Response> {
@@ -1578,6 +1609,15 @@ export class DaemonOps {
    */
   serversRemove(args: { name: string; scope?: "project" | "user" }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("servers_remove", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * End the instances a session created, even when busy. `POST /v1/session/kill`.
+   * Privileged: it changes the daemon rather than reading it.
+   * Destructive: it cannot be undone, and other callers are affected.
+   */
+  sessionKill(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("session_kill", args, opts) as Promise<unknown>
   }
 
   /**

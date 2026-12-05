@@ -3,7 +3,9 @@
 //! A world directory holds:
 //!
 //! ```text
-//! <dir>/journal.jsonl            one JournalEntry per line, fsynced per append
+//! <dir>/journal.jsonl            one JournalEntry per line, synced per the
+//!                                journal's ack mode (fsynced per append
+//!                                in the default mode)
 //! <dir>/modules/<blake3>.wasm    every module the world has installed
 //! ```
 //!
@@ -21,17 +23,25 @@
 //!
 //! The journal records capability digests, never the bearer secrets.
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::thread::{self, JoinHandle};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use crate::world::{
-    JOURNAL_VERSION, JournalEntry, WorldCore, WorldEventKind, WorldHandle, WorldJournal,
-    WorldLimits, WorldProgram, journal_version_required_by,
+    JOURNAL_VERSION, JournalAckMode, JournalEntry, WorldCore, WorldEventKind, WorldHandle,
+    WorldJournal, WorldLimits, WorldProgram, journal_version_required_by,
 };
 use crate::world_session::{WorldService, module_hash};
 
@@ -50,10 +60,22 @@ use crate::world_session::{WorldService, module_hash};
 /// is back under the cap.
 pub const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Append-only, fsynced JSON-lines journal.
+/// Appends per sync in [`JournalAckMode::Batched`]: the journal issues
+/// one `sync_data` per this many appends (counted across `append` and
+/// `append_batch` entries), so at most `JOURNAL_ACK_BATCH_SIZE - 1`
+/// acknowledged appends are ever waiting on their batch's sync. The
+/// bound is the mode's whole loss window — an OS crash can drop the
+/// unsynced tail, never more than one partial batch — so it is a
+/// durability choice, not a tuning knob: 64 inputs is ~3 s of one
+/// world's F12.12 input rate (20 ev/s), small enough to lose, large
+/// enough to cut syncs per input by ~64x where sync latency binds.
+pub const JOURNAL_ACK_BATCH_SIZE: u64 = 64;
+
+/// Append-only JSON-lines journal, synced per its [`JournalAckMode`]
+/// (fsynced per append in the default mode).
 #[derive(Debug)]
 pub struct FileJournal {
-    writer: JournalWriter,
+    file: File,
     path: PathBuf,
     /// Set when a compaction left durability uncertain; appends then fail so
     /// no acknowledged event can be lost.
@@ -66,78 +88,76 @@ pub struct FileJournal {
     bytes: u64,
     /// The byte cap this journal enforces (see [`MAX_JOURNAL_BYTES`]).
     max_bytes: u64,
+    /// When appends are acknowledged relative to the sync that makes
+    /// them durable, chosen at open (see [`JournalAckMode`]). Never
+    /// changes over the journal's life and never affects how existing
+    /// bytes are read back.
+    ack_mode: JournalAckMode,
+    /// Appends written since the last completed sync. Always zero in
+    /// [`JournalAckMode::Sync`]; in the relaxed modes it is exactly
+    /// the set of acknowledged appends an OS crash could still lose,
+    /// and it returns to zero at every sync point (a batch-boundary
+    /// sync, [`WorldJournal::sync`], a transaction, a compaction).
+    unsynced_appends: u64,
     /// Lock on a stable sibling file. The journal itself is replaced by
     /// compaction, so locking its inode would not protect the path lifetime.
-    /// Keep this last so the writer is shut down before ownership is released.
+    /// Keep this last so the journal file is closed before ownership is
+    /// released.
     _lock: File,
 }
 
-#[derive(Debug)]
-struct JournalWriter {
-    sender: Option<Sender<JournalWriterRequest>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-#[derive(Debug)]
-enum JournalWriterRequest {
-    Append {
-        line: Vec<u8>,
-        reply: SyncSender<std::io::Result<()>>,
-    },
-    Replace {
-        file: File,
-        reply: SyncSender<()>,
-    },
-}
-
-impl JournalWriter {
-    fn new(file: File) -> Result<Self> {
-        let (sender, receiver) = mpsc::channel();
-        let thread = thread::Builder::new()
-            .name("world-journal-writer".to_owned())
-            .spawn(move || journal_writer_loop(file, receiver))
-            .context("spawn world journal writer")?;
-        Ok(Self {
-            sender: Some(sender),
-            thread: Some(thread),
-        })
-    }
-
-    fn append(&self, line: Vec<u8>) -> Result<()> {
-        let (reply, result) = mpsc::sync_channel(0);
-        self.send(JournalWriterRequest::Append { line, reply })?;
-        result
-            .recv()
-            .context("world journal writer stopped before append completed")?
-            .context("write and sync world journal")
-    }
-
-    fn replace(&self, file: File) -> Result<()> {
-        let (reply, result) = mpsc::sync_channel(0);
-        self.send(JournalWriterRequest::Replace { file, reply })?;
-        result
-            .recv()
-            .context("world journal writer stopped before replacing its file")
-    }
-
-    fn send(&self, request: JournalWriterRequest) -> Result<()> {
-        self.sender
-            .as_ref()
-            .context("world journal writer is stopped")?
-            .send(request)
-            .context("world journal writer stopped")
+/// Run `op` under the worker-parking guard the first #557 fix
+/// established for journal I/O: on a multi-thread runtime the
+/// blocking I/O runs under `block_in_place`, so the runtime hands
+/// this worker's other tasks to a replacement thread while the caller
+/// waits; everywhere else (plain threads, `spawn_blocking`,
+/// current-thread test runtimes) it is direct. Without this, W
+/// runtime workers cap the whole hub at W appends per sync latency —
+/// the #557 many-worlds profile measured exactly that ceiling
+/// (4 workers / 46 ms ≈ 87 appends/s against 2,000 offered).
+fn in_durability_guard<T>(op: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+    if tokio::runtime::Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+    {
+        tokio::task::block_in_place(op)
+    } else {
+        op()
     }
 }
 
-impl Drop for JournalWriter {
-    fn drop(&mut self) {
-        // Closing the channel lets the writer finish any queued request and
-        // exit before its file descriptor is released.
-        drop(self.sender.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
+/// Write `line` to the journal file and sync it durable — the whole
+/// durable cost of one append (one `write_all` + one `sync_data`).
+///
+/// The write+sync runs inline in the caller, under the
+/// [`in_durability_guard`] worker-parking guard.
+///
+/// The journal used to hand each append to a dedicated writer thread
+/// over a channel and rendezvous on its reply. That hop bought
+/// nothing: the journal's only producer is its owning actor, which
+/// reaches it through `&mut` and cannot have a second append in flight
+/// while one waits for durability, so the writer's queue was empty at
+/// every dequeue by construction and each append paid a channel send,
+/// a thread wake, and a rendezvous reply around the same sync. Writing
+/// inline removes those hops (and one thread per world) with no
+/// durability or ordering change: an append is still acknowledged
+/// only after the sync that covers its bytes completes.
+fn sync_journal_write(file: &mut File, line: &[u8]) -> std::io::Result<()> {
+    in_durability_guard(|| file.write_all(line).and_then(|()| file.sync_data()))
+}
+
+/// Write `line` to the journal file WITHOUT syncing it — the relaxed
+/// [`JournalAckMode`]s' half of an append. The bytes are in the OS
+/// (and survive a process crash) but are not durable until a later
+/// sync covers them.
+fn write_journal_line(file: &mut File, line: &[u8]) -> std::io::Result<()> {
+    in_durability_guard(|| file.write_all(line))
+}
+
+/// Sync the journal file, making every byte written so far durable —
+/// the deferred half of a relaxed-mode append, run at the mode's sync
+/// points.
+fn sync_journal_file(file: &mut File) -> std::io::Result<()> {
+    in_durability_guard(|| file.sync_data())
 }
 
 fn acquire_journal_lock(path: &Path) -> Result<File> {
@@ -171,22 +191,122 @@ fn acquire_journal_lock(path: &Path) -> Result<File> {
     }
 }
 
-fn journal_writer_loop(mut file: File, receiver: Receiver<JournalWriterRequest>) {
-    while let Ok(request) = receiver.recv() {
-        match request {
-            JournalWriterRequest::Append { line, reply } => {
-                let result = file.write_all(&line).and_then(|()| file.sync_data());
-                let _ = reply.send(result);
-            }
-            JournalWriterRequest::Replace {
-                file: replacement,
-                reply,
-            } => {
-                file = replacement;
-                let _ = reply.send(());
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JournalPartition {
+    version: u32,
+    world_id: String,
+    jurisdiction: String,
+}
+
+/// Nearest ancestor of `parent` that already exists (#16131). Snapshotted
+/// BEFORE `create_dir_all`, so the post-creation sync covers exactly the
+/// directories this open created. `Ok(None)` means nothing up to the
+/// filesystem root exists yet (the creation then fails loudly below).
+fn nearest_existing_ancestor(parent: &Path) -> Result<Option<PathBuf>> {
+    let mut probe = Some(parent);
+    while let Some(dir) = probe {
+        if dir.try_exists()? {
+            return Ok(Some(dir.to_path_buf()));
+        }
+        probe = dir.parent().filter(|p| !p.as_os_str().is_empty());
+    }
+    Ok(None)
+}
+
+/// Sync the journal's parent directory and every ancestor directory created
+/// by this open, innermost first (#16131). A newly created journal filename
+/// is not durable until its directory entry is synced: file-content syncing
+/// alone does not survive an OS/power crash on filesystems that require a
+/// parent-directory fsync. Syncing stops before `existing_ancestor`, whose
+/// own entry was already durable. Failures propagate: a directory-sync
+/// failure must never report a successful creation.
+fn sync_created_journal_dirs(parent: &Path, existing_ancestor: Option<&Path>) -> Result<()> {
+    let mut dir = Some(parent);
+    while let Some(current) = dir {
+        if Some(current) == existing_ancestor {
+            break;
+        }
+        File::open(current)
+            .with_context(|| format!("open {} for sync", current.display()))?
+            .sync_all()
+            .with_context(|| format!("sync {}", current.display()))?;
+        dir = current.parent().filter(|p| !p.as_os_str().is_empty());
+    }
+    Ok(())
+}
+
+// Caller holds the stable journal lock. Never infer a binding for a legacy
+// journal; the sidecar is committed before the first journal bytes exist.
+fn check_journal_partition(path: &Path, world_id: &str, jurisdiction: Option<&str>) -> Result<()> {
+    let mut metadata_path = path.as_os_str().to_owned();
+    metadata_path.push(".partition.json");
+    let metadata_path = PathBuf::from(metadata_path);
+    match std::fs::symlink_metadata(&metadata_path) {
+        Ok(metadata) => {
+            ensure!(
+                metadata.file_type().is_file(),
+                "world partition unavailable"
+            );
+            let stored: JournalPartition = serde_json::from_slice(&std::fs::read(&metadata_path)?)
+                .map_err(|_| anyhow::anyhow!("world partition unavailable"))?;
+            ensure!(
+                stored.version == 1
+                    && stored.world_id == world_id
+                    && jurisdiction == Some(stored.jurisdiction.as_str()),
+                "world partition unavailable"
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(jurisdiction) = jurisdiction {
+                ensure!(!path.try_exists()?, "world partition unavailable");
+                let record = JournalPartition {
+                    version: 1,
+                    world_id: world_id.to_owned(),
+                    jurisdiction: jurisdiction.to_owned(),
+                };
+                let parent = metadata_path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let mut file = tempfile::NamedTempFile::new_in(parent)?;
+                file.write_all(&serde_json::to_vec(&record)?)?;
+                file.as_file().sync_all()?;
+                file.persist_noclobber(&metadata_path)?;
+                #[cfg(unix)]
+                File::open(parent)?.sync_all()?;
             }
         }
+        Err(error) => return Err(error.into()),
     }
+    Ok(())
+}
+
+/// Whether the durable world at `dir` is bound to `jurisdiction`
+/// (#3898). This is a read-only peek for discovery (existence checks
+/// and listings), so a partition-scoped server can treat a world bound
+/// elsewhere, an unassigned legacy world, a malformed binding and a
+/// missing world exactly alike: as not there. It takes no lock and
+/// grants nothing; [`FileJournal::open_in_partition`] still re-checks
+/// the binding under the journal lock before any byte is read.
+#[must_use]
+pub fn world_bound_to_partition(dir: &Path, world_id: &str, jurisdiction: &str) -> bool {
+    let journal = dir.join("journal.jsonl");
+    let sidecar = dir.join("journal.jsonl.partition.json");
+    let is_plain_file = |path: &Path| {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+    };
+    if !is_plain_file(&journal) || !is_plain_file(&sidecar) {
+        return false;
+    }
+    std::fs::read(&sidecar)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<JournalPartition>(&bytes).ok())
+        .is_some_and(|stored| {
+            stored.version == 1
+                && stored.world_id == world_id
+                && stored.jurisdiction == jurisdiction
+        })
 }
 
 impl FileJournal {
@@ -200,7 +320,13 @@ impl FileJournal {
     ///
     /// I/O failures, or a malformed entry before the last line.
     pub fn open(path: &Path, world_id: &str) -> Result<(Self, Vec<JournalEntry>)> {
-        Self::open_with_max_bytes(path, world_id, MAX_JOURNAL_BYTES)
+        Self::open_impl(
+            path,
+            world_id,
+            MAX_JOURNAL_BYTES,
+            JournalAckMode::Sync,
+            None,
+        )
     }
 
     /// Open (or create) a journal enforcing an explicit byte cap.
@@ -214,15 +340,97 @@ impl FileJournal {
         world_id: &str,
         max_bytes: u64,
     ) -> Result<(Self, Vec<JournalEntry>)> {
-        if let Some(parent) = path.parent() {
+        Self::open_impl(path, world_id, max_bytes, JournalAckMode::Sync, None)
+    }
+
+    /// Open (or create) a journal running the given acknowledgement
+    /// mode (see [`JournalAckMode`]) under the production byte cap.
+    /// The mode governs only what future appends promise; the entries
+    /// already in the journal are read back exactly as any other mode
+    /// would read them.
+    pub fn open_with_ack_mode(
+        path: &Path,
+        world_id: &str,
+        ack_mode: JournalAckMode,
+    ) -> Result<(Self, Vec<JournalEntry>)> {
+        Self::open_impl(path, world_id, MAX_JOURNAL_BYTES, ack_mode, None)
+    }
+
+    /// Open a journal with an immutable, explicitly supplied jurisdiction.
+    /// The caller must resolve this value from trusted account/partition
+    /// configuration, not a client-supplied header. This is a storage fence,
+    /// not account admission or proof that a partition is provisioned.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid labels, unassigned existing journals, different stored
+    /// world/partition bindings, malformed metadata, or I/O failures. Refusal
+    /// happens before journal reads, tail repair or append access.
+    pub fn open_in_partition(
+        path: &Path,
+        world_id: &str,
+        jurisdiction: &str,
+        ack_mode: JournalAckMode,
+    ) -> Result<(Self, Vec<JournalEntry>)> {
+        // Same label syntax as hosted_migration; provisioning is caller-owned.
+        ensure!(
+            !jurisdiction.is_empty()
+                && jurisdiction.len() <= 63
+                && jurisdiction
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "world partition unavailable"
+        );
+        Self::open_impl(
+            path,
+            world_id,
+            MAX_JOURNAL_BYTES,
+            ack_mode,
+            Some(jurisdiction),
+        )
+    }
+
+    fn open_impl(
+        path: &Path,
+        world_id: &str,
+        max_bytes: u64,
+        ack_mode: JournalAckMode,
+        jurisdiction: Option<&str>,
+    ) -> Result<(Self, Vec<JournalEntry>)> {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        // Snapshot the nearest already-durable ancestor BEFORE creating
+        // anything (#16131): the post-creation sync below must cover exactly
+        // the directories this open creates, innermost first.
+        let existing_ancestor = parent.map(nearest_existing_ancestor).transpose()?.flatten();
+        if let Some(parent) = parent {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
         }
         let lock = acquire_journal_lock(path)?;
+        // All opens reject aliases: an unscoped symlink would otherwise look
+        // beside the alias rather than beside the assigned target journal.
+        ensure!(
+            !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()),
+            "world partition unavailable"
+        );
+        #[cfg(unix)]
+        if let Ok(metadata) = std::fs::metadata(path) {
+            use std::os::unix::fs::MetadataExt;
+            ensure!(metadata.nlink() == 1, "world partition unavailable");
+        }
+        check_journal_partition(path, world_id, jurisdiction)?;
         let mut options = OpenOptions::new();
         options.read(true).append(true).create(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        // Under the journal lock, so no racing creator can slip a journal
+        // in between this probe and the create below; a stale `true` only
+        // costs a redundant sync, never a missed one.
+        let journal_existed = path
+            .try_exists()
+            .with_context(|| format!("stat world journal {}", path.display()))?;
         let mut file = options
             .open(path)
             .with_context(|| format!("open world journal {}", path.display()))?;
@@ -246,12 +454,14 @@ impl FileJournal {
             _ => JOURNAL_VERSION,
         };
         let mut journal = Self {
-            writer: JournalWriter::new(file)?,
+            file,
             path: path.to_owned(),
             broken: false,
             version,
             bytes: good_len,
             max_bytes,
+            ack_mode,
+            unsynced_appends: 0,
             _lock: lock,
         };
         if entries.is_empty() {
@@ -261,6 +471,20 @@ impl FileJournal {
             };
             journal.append(&header)?;
             entries.push(header);
+        }
+        // A newly created journal filename is durable only once its
+        // directory entry is synced (#16131): without this, an OS/power
+        // crash could lose the entry and a reopen would create a fresh
+        // header, losing acknowledged history. This runs before any
+        // successful return, and only on the creation path — steady-state
+        // opens and appends pay no extra directory fsync.
+        if !journal_existed {
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                sync_created_journal_dirs(parent, existing_ancestor.as_deref())?;
+            }
         }
         // Journals written before the issue-#227 contract can already hold
         // an entry a version-1 binary cannot read under a version-1 header.
@@ -378,9 +602,69 @@ impl FileJournal {
         }
         Ok(total)
     }
+
+    /// The acknowledgement mode this journal was opened with (see
+    /// [`JournalAckMode`]).
+    #[must_use]
+    pub fn ack_mode(&self) -> JournalAckMode {
+        self.ack_mode
+    }
+
+    /// Appends acknowledged since the last completed sync — exactly
+    /// the acknowledged history an OS crash could still lose. Always
+    /// zero in [`JournalAckMode::Sync`].
+    #[must_use]
+    pub fn unsynced_appends(&self) -> u64 {
+        self.unsynced_appends
+    }
+
+    /// Write one already-encoded append payload (`appends` counts the
+    /// entries in it: 1 for `append`, the batch length for
+    /// `append_batch`) and treat it per this journal's ack mode: sync
+    /// it durable before returning ([`JournalAckMode::Sync`]), or
+    /// write it and count it toward the next sync point (the relaxed
+    /// modes), flushing when a `Batched` batch fills.
+    fn append_write(&mut self, payload: &[u8], appends: u64) -> std::io::Result<()> {
+        match self.ack_mode {
+            JournalAckMode::Sync => sync_journal_write(&mut self.file, payload),
+            JournalAckMode::Batched | JournalAckMode::Async => {
+                write_journal_line(&mut self.file, payload)?;
+                self.unsynced_appends += appends;
+                if self.ack_mode == JournalAckMode::Batched
+                    && self.unsynced_appends >= JOURNAL_ACK_BATCH_SIZE
+                {
+                    self.sync_durable()?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Sync the journal file if any acknowledged append is still
+    /// uncovered; on success every append so far is durable and
+    /// [`Self::unsynced_appends`] is zero. A failed sync leaves the
+    /// count standing — the appends are still uncovered — and reports
+    /// the error, so the caller fails the current append rather than
+    /// acknowledging past a sync point that did not happen.
+    fn sync_durable(&mut self) -> std::io::Result<()> {
+        if self.unsynced_appends == 0 {
+            return Ok(());
+        }
+        sync_journal_file(&mut self.file)?;
+        self.unsynced_appends = 0;
+        Ok(())
+    }
 }
 
 impl WorldJournal for FileJournal {
+    fn ack_mode(&self) -> JournalAckMode {
+        self.ack_mode
+    }
+
+    fn sync(&mut self) -> Result<()> {
+        self.sync_durable().context("sync world journal")
+    }
+
     fn append(&mut self, entry: &JournalEntry) -> Result<()> {
         ensure!(
             !self.broken,
@@ -408,7 +692,8 @@ impl WorldJournal for FileJournal {
             self.path.display(),
             self.max_bytes
         );
-        self.writer.append(line)?;
+        self.append_write(&line, 1)
+            .context("write world journal append")?;
         self.bytes = new_bytes;
         Ok(())
     }
@@ -448,9 +733,11 @@ impl WorldJournal for FileJournal {
             self.path.display(),
             self.max_bytes
         );
-        // JournalWriter::append is one write_all + one sync_data, so the
-        // concatenated batch is durable after a single sync.
-        self.writer.append(batch)?;
+        // The concatenated batch is ONE journal write: in Sync mode a
+        // single sync_data makes it durable as a whole; the relaxed
+        // modes count its entries toward their next sync point.
+        self.append_write(&batch, entries.len() as u64)
+            .context("write world journal batch")?;
         self.bytes = new_bytes;
         Ok(())
     }
@@ -577,10 +864,7 @@ impl WorldJournal for FileJournal {
         // The new file is now the journal, and the open handle follows its
         // inode. If the directory entry cannot be made durable, a crash could
         // resurrect the old journal and lose later appends: refuse them.
-        if let Err(error) = self.writer.replace(file) {
-            self.broken = true;
-            return Err(error.context("replace world journal writer file"));
-        }
+        self.file = file;
         let synced = self.path.parent().map_or(Ok(()), |parent| {
             File::open(parent).and_then(|dir| dir.sync_all())
         });
@@ -595,6 +879,10 @@ impl WorldJournal for FileJournal {
         // (this is how a checkpoint trim brings an over-cap journal back
         // under its cap, and how transactions account for their bytes).
         self.bytes = compacted_bytes;
+        // The replacement was built, synced and renamed before this
+        // point, so every entry it holds is durable: a compaction is a
+        // sync point in every ack mode.
+        self.unsynced_appends = 0;
         Ok(())
     }
 }
@@ -622,10 +910,12 @@ impl ModuleDir {
 
     /// Durably store `wasm` and return its hash. Writes to a temporary file
     /// and renames, so a crash never leaves a partial module under its hash.
+    /// The directory entry is synced before returning: a crash after `Ok`
+    /// never leaves *no* module under a hash the journal references.
     ///
     /// # Errors
     ///
-    /// I/O failures.
+    /// I/O failures, including a directory-sync failure.
     pub fn save(&self, wasm: &[u8]) -> Result<String> {
         let hash = module_hash(wasm);
         let path = self.path(&hash)?;
@@ -641,9 +931,15 @@ impl ModuleDir {
             file.sync_all()?;
         }
         std::fs::rename(&tmp, &path)?;
-        if let Ok(dir) = File::open(&self.dir) {
-            let _ = dir.sync_all();
-        }
+        // The rename is not durable until the directory entry is synced: a
+        // crash in between would leave the journal referencing a hash with
+        // no module behind it. Sibling paths (journal compaction, partition
+        // metadata) treat this as fatal; do the same here instead of
+        // recording an install that may not survive a crash.
+        File::open(&self.dir)
+            .with_context(|| format!("open {} for sync", self.dir.display()))?
+            .sync_all()
+            .with_context(|| format!("sync {}", self.dir.display()))?;
         Ok(hash)
     }
 
@@ -716,12 +1012,81 @@ pub async fn open_world(
     runtime: crate::world_limits::RuntimeLimits,
     service: impl FnOnce(WorldHandle) -> WorldService,
 ) -> Result<(WorldService, OpenReport)> {
+    open_world_inner(dir, world_id, None, limits, runtime, None, service).await
+}
+
+/// Open a durable world and install its runtime account and world-membership
+/// boundary gate before the restored core is moved into the world actor.
+///
+/// The gate is runtime wiring and is deliberately not journaled. Callers
+/// without an operator boundary configuration should use [`open_world`].
+pub async fn open_world_with_directory_gate(
+    dir: &Path,
+    world_id: &str,
+    limits: WorldLimits,
+    runtime: crate::world_limits::RuntimeLimits,
+    gate: Option<std::sync::Arc<dyn id_directory::directory::BoundaryGate>>,
+    service: impl FnOnce(WorldHandle) -> WorldService,
+) -> Result<(WorldService, OpenReport)> {
+    open_world_inner(dir, world_id, None, limits, runtime, gate, service).await
+}
+
+/// Open a durable world inside one partition (#3898): the journal is
+/// opened through [`FileJournal::open_in_partition`], so a new world is
+/// bound to `jurisdiction` before its first journal byte, and a world
+/// bound elsewhere, an unassigned legacy world or a malformed binding is
+/// refused before the journal is read and before its directory, petname
+/// or outbox files are touched.
+///
+/// `jurisdiction` must come from trusted server or account configuration,
+/// never from a client request.
+///
+/// # Errors
+///
+/// As [`open_world_with_directory_gate`], plus every refusal of
+/// [`FileJournal::open_in_partition`].
+pub async fn open_world_in_partition(
+    dir: &Path,
+    world_id: &str,
+    jurisdiction: &str,
+    limits: WorldLimits,
+    runtime: crate::world_limits::RuntimeLimits,
+    gate: Option<std::sync::Arc<dyn id_directory::directory::BoundaryGate>>,
+    service: impl FnOnce(WorldHandle) -> WorldService,
+) -> Result<(WorldService, OpenReport)> {
+    open_world_inner(
+        dir,
+        world_id,
+        Some(jurisdiction),
+        limits,
+        runtime,
+        gate,
+        service,
+    )
+    .await
+}
+
+async fn open_world_inner(
+    dir: &Path,
+    world_id: &str,
+    jurisdiction: Option<&str>,
+    limits: WorldLimits,
+    runtime: crate::world_limits::RuntimeLimits,
+    gate: Option<std::sync::Arc<dyn id_directory::directory::BoundaryGate>>,
+    service: impl FnOnce(WorldHandle) -> WorldService,
+) -> Result<(WorldService, OpenReport)> {
     let journal_path = dir.join("journal.jsonl");
     let id = world_id.to_owned();
-    let (journal, entries) =
-        tokio::task::spawn_blocking(move || FileJournal::open(&journal_path, &id))
-            .await
-            .context("journal open task")??;
+    let ack_mode = limits.journal_ack_mode;
+    let jurisdiction = jurisdiction.map(str::to_owned);
+    let (journal, entries) = tokio::task::spawn_blocking(move || match jurisdiction {
+        Some(jurisdiction) => {
+            FileJournal::open_in_partition(&journal_path, &id, &jurisdiction, ack_mode)
+        }
+        None => FileJournal::open_with_ack_mode(&journal_path, &id, ack_mode),
+    })
+    .await
+    .context("journal open task")??;
     let journal_entries = entries.len();
     let mut restored = WorldCore::restore_with_runtime(world_id, limits, runtime, entries)?;
     let directory_path = dir.join("directory.jsonl");
@@ -730,6 +1095,7 @@ pub async fn open_world(
             .await
             .context("directory open task")??;
     *restored.core.directory_mut() = directory;
+    install_world_boundary_gate(&mut restored.core, gate);
     let petnames_path = dir.join("petnames.jsonl");
     let petnames =
         tokio::task::spawn_blocking(move || crate::petname::Petnames::open(&petnames_path))
@@ -755,6 +1121,7 @@ pub async fn open_world(
         None => Box::new(EmptyProgram),
         Some(spec) => match restore_program(
             &modules,
+            world_id,
             spec,
             &restored.replay,
             restored.core.execution_profile().resolve(runtime)?,
@@ -786,6 +1153,17 @@ pub async fn open_world(
         service.adopt_module(wasm).await?;
     }
     Ok((service, report))
+}
+
+fn install_world_boundary_gate(
+    core: &mut WorldCore,
+    gate: Option<std::sync::Arc<dyn id_directory::directory::BoundaryGate>>,
+) {
+    if let Some(gate) = gate {
+        core.directory_mut()
+            .set_boundary_gate(std::sync::Arc::clone(&gate));
+        core.set_world_boundary_gate(gate);
+    }
 }
 
 /// Open a read-only replica world rooted at `dir` (F12.13 phase 4).
@@ -993,6 +1371,7 @@ async fn open_replica_impl(
         None => Box::new(EmptyProgram),
         Some(spec) => match restore_program(
             &modules,
+            world_id,
             spec,
             &restored.replay,
             core.execution_profile().resolve(runtime)?,
@@ -1127,19 +1506,49 @@ fn read_journal_entries(path: &Path) -> Result<Vec<JournalEntry>> {
     Ok(entries)
 }
 
+/// Sync a directory so the entries inside it are durable: a file-data
+/// fsync alone does not promise the directory entry itself survives a
+/// crash. Sibling paths (journal compaction, [`ModuleDir::save`]) treat
+/// a failure here as fatal; callers propagate it the same way.
+///
+/// # Errors
+///
+/// The directory cannot be opened, or its sync fails.
+fn sync_directory(dir: &Path) -> Result<()> {
+    File::open(dir)
+        .with_context(|| format!("open {} for sync", dir.display()))?
+        .sync_all()
+        .with_context(|| format!("sync {}", dir.display()))
+}
+
 /// Fork a durable world: copy the source's journal and modules into `dst_dir`
 /// under a new world id, and record the fork provenance (F12.2).
 ///
 /// The copied entries reproduce the parent's state exactly — the fork replays
 /// to the parent's records at the fork point. The `Created` header is
 /// rewritten to the new id, a [`JournalEntry::Forked`] records the origin, and
-/// the module files are copied unchanged.
+/// the module files are copied unchanged. Success is reported only once
+/// the destination is crash-durable (#16140): the journal and each copied
+/// module are synced, then the destination directory, its `modules`
+/// directory, and the destination's parent are synced.
 ///
 /// # Errors
 ///
 /// A missing or corrupt source journal, a source journal that belongs to a
-/// different world, or I/O failures writing the destination.
+/// different world, or I/O failures writing or syncing the destination.
 pub fn fork_world(src_dir: &Path, dst_dir: &Path, spec: &ForkSpec) -> Result<()> {
+    fork_world_with_dir_sync(src_dir, dst_dir, spec, &sync_directory)
+}
+
+/// [`fork_world`] with the directory-sync step supplied, split out so
+/// tests can fault-inject a sync failure (the same shape as the
+/// #16058/#16131 durability tests).
+fn fork_world_with_dir_sync(
+    src_dir: &Path,
+    dst_dir: &Path,
+    spec: &ForkSpec,
+    sync_dir: &dyn Fn(&Path) -> Result<()>,
+) -> Result<()> {
     let mut entries = read_journal_entries(&src_dir.join("journal.jsonl"))?;
     let Some(JournalEntry::Created {
         world_id,
@@ -1199,7 +1608,11 @@ pub fn fork_world(src_dir: &Path, dst_dir: &Path, spec: &ForkSpec) -> Result<()>
         at_sequence,
     });
 
-    // Write the destination journal, fsynced.
+    // Write the destination journal, fsynced. The file-data sync alone
+    // is not the durability promise the caller reads into `Ok(())`
+    // (#16140): the journal's directory entry, the copied modules and
+    // their directory, and the destination directory's own entry in
+    // its parent are all synced below before success is reported.
     std::fs::create_dir_all(dst_dir).with_context(|| format!("create {}", dst_dir.display()))?;
     let path = dst_dir.join("journal.jsonl");
     let mut file = OpenOptions::new()
@@ -1212,20 +1625,658 @@ pub fn fork_world(src_dir: &Path, dst_dir: &Path, spec: &ForkSpec) -> Result<()>
         file.write_all(serde_json::to_string(entry)?.as_bytes())?;
         file.write_all(b"\n")?;
     }
-    file.sync_all()?;
+    file.sync_all().context("sync forked journal")?;
+    drop(file);
 
     // Copy the module files, content-addressed under the same hashes.
+    // Each copy is synced before its directory entry is: a synced entry
+    // pointing at torn content would still be a torn module.
     let src_modules = src_dir.join("modules");
-    if src_modules.is_dir() {
-        let dst_modules = dst_dir.join("modules");
+    let dst_modules = dst_dir.join("modules");
+    let copied_modules = src_modules.is_dir();
+    if copied_modules {
         std::fs::create_dir_all(&dst_modules)
             .with_context(|| format!("create {}", dst_modules.display()))?;
         for entry in std::fs::read_dir(&src_modules)? {
             let entry = entry?;
-            std::fs::copy(entry.path(), dst_modules.join(entry.file_name()))?;
+            let copied = dst_modules.join(entry.file_name());
+            std::fs::copy(entry.path(), &copied)
+                .with_context(|| format!("copy module {}", copied.display()))?;
+            File::open(&copied)
+                .with_context(|| format!("open {} for sync", copied.display()))?
+                .sync_all()
+                .with_context(|| format!("sync {}", copied.display()))?;
         }
+        sync_dir(&dst_modules)?;
+    }
+
+    // Make the destination itself durable: `dst_dir`'s sync covers the
+    // journal (and `modules/`) entries inside it, and its parent's sync
+    // covers the new `dst_dir` entry `create_dir_all` made there. Any
+    // failure is fatal — reporting success for a fork a crash can lose
+    // is the defect — so propagate instead of returning `Ok`.
+    sync_dir(dst_dir)?;
+    if let Some(parent) = dst_dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        sync_dir(parent)?;
     }
     Ok(())
+}
+
+/// Project a durable world on disk into a template source (#8282).
+///
+/// Reads `dir/journal.jsonl` as [`fork_world`] does, tolerating a torn
+/// final entry, and hands the entries to
+/// [`crate::world_template::template_source_from_journal`]. Only the
+/// `kv` keys in `keep_state` become template state.
+///
+/// # Errors
+///
+/// A missing or corrupt journal, or any refusal of the projection.
+pub fn template_source_from_dir(
+    dir: &Path,
+    keep_state: &[String],
+) -> Result<crate::world_template::TemplateSource> {
+    let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
+    Ok(crate::world_template::template_source_from_journal(
+        &entries, keep_state,
+    )?)
+}
+
+/// The file in a template-created world's directory that records the
+/// program references the importer did not hold (v1 record §5: the
+/// world is created with the gap recorded). Absent when there were
+/// none.
+pub const TEMPLATE_GAPS_FILE: &str = "template-gaps.json";
+
+/// Write `bytes` to the template-gaps file at `path` crash-durably
+/// (#16274): stage in a sibling temp file, sync the file, rename over
+/// the final name, then sync the parent directory — the same idiom as
+/// `program_registry::write_atomically`. A bare `fs::write` reports
+/// success for a record a crash can tear or lose, and the only reader
+/// hard-fails on a torn or absent gaps file.
+#[cfg(feature = "sandbox-exec")]
+fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_template_gaps_with_dir_sync(path, bytes, &sync_directory)
+}
+
+/// [`write_template_gaps`] with the directory-sync step supplied, so a
+/// test can inject the post-rename sync failure that must be reported
+/// instead of acknowledged as durable.
+#[cfg(feature = "sandbox-exec")]
+fn write_template_gaps_with_dir_sync(
+    path: &Path,
+    bytes: &[u8],
+    sync_dir: &dyn Fn(&Path) -> Result<()>,
+) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("{} has no parent", path.display()))?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("stage template gaps in {}", dir.display()))?;
+    staged
+        .write_all(bytes)
+        .with_context(|| format!("write {}", path.display()))?;
+    staged
+        .as_file()
+        .sync_all()
+        .with_context(|| format!("sync {}", path.display()))?;
+    staged
+        .persist(path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("replace {}", path.display()))?;
+    sync_dir(dir).with_context(|| {
+        format!(
+            "{}: sync after rename; the write at {} is not durable",
+            dir.display(),
+            path.display()
+        )
+    })
+}
+
+/// Remove the template-gaps file at `path` and sync its parent
+/// directory (#16274): without the directory sync a crash can
+/// resurrect an already-cleared gaps file.
+#[cfg(feature = "sandbox-exec")]
+fn remove_template_gaps(path: &Path) -> Result<()> {
+    remove_template_gaps_with_dir_sync(path, &sync_directory)
+}
+
+/// [`remove_template_gaps`] with the directory-sync step supplied, for
+/// fault injection in tests.
+#[cfg(feature = "sandbox-exec")]
+fn remove_template_gaps_with_dir_sync(
+    path: &Path,
+    sync_dir: &dyn Fn(&Path) -> Result<()>,
+) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("{} has no parent", path.display()))?;
+    std::fs::remove_file(path).with_context(|| format!("remove {}", path.display()))?;
+    sync_dir(dir).with_context(|| {
+        format!(
+            "{}: sync after remove; the removal of {} is not durable",
+            dir.display(),
+            path.display()
+        )
+    })
+}
+
+/// What [`create_world_from_template`] made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TemplateWorld {
+    /// The new world's id.
+    pub world_id: String,
+    /// Module hashes installed from held bundles, in template order.
+    pub installed: Vec<String>,
+    /// References the importer did not hold, also written to
+    /// [`TEMPLATE_GAPS_FILE`] so a later install can finish them.
+    pub gaps: Vec<crate::program_bundle::ProgramIdentity>,
+    /// Template state keys the new world starts with.
+    pub state_keys: Vec<String>,
+}
+
+/// Create a new durable world in `dir` from a resolved template import
+/// (#8282, design D5).
+///
+/// The world gets the import's fresh id and starts with the template
+/// state as its `kv` store. Each held bundle installs through the
+/// ordinary bundle path ([`WorldService::install_bundle`]), so its hash,
+/// signature and the world's trust list (`trusted_keys`, empty for
+/// none) are checked exactly as for a sideloaded file. Unresolved
+/// references are recorded in [`TEMPLATE_GAPS_FILE`]. No network is
+/// used.
+///
+/// `dir` must be absent or empty. On any refusal the directory is left
+/// as it was found, so a failed create never leaves half a world.
+///
+/// # Errors
+///
+/// A non-empty `dir`, a template naming more than one program (a world
+/// runs one program), template state the world store refuses, a bundle
+/// the install path refuses, and I/O failures.
+#[cfg(feature = "sandbox-exec")]
+pub async fn create_world_from_template(
+    dir: &Path,
+    import: &crate::world_template::TemplateImport,
+    trusted_keys: Vec<[u8; 32]>,
+    seed: u64,
+) -> Result<TemplateWorld> {
+    let existed = dir.exists();
+    if existed {
+        ensure!(
+            std::fs::read_dir(dir)?.next().is_none(),
+            "{} is not empty",
+            dir.display()
+        );
+    }
+    let programs = import.installs.len() + import.gaps.len();
+    ensure!(
+        programs <= 1,
+        "a world runs one program, and the template names {programs}"
+    );
+    let result = populate_template_world(dir, import, trusted_keys, seed).await;
+    if result.is_err() {
+        // The directory was absent or empty: put it back that way.
+        let _ = std::fs::remove_dir_all(dir);
+        if existed {
+            let _ = std::fs::create_dir_all(dir);
+        }
+    }
+    result
+}
+
+#[cfg(feature = "sandbox-exec")]
+async fn populate_template_world(
+    dir: &Path,
+    import: &crate::world_template::TemplateImport,
+    trusted_keys: Vec<[u8; 32]>,
+    seed: u64,
+) -> Result<TemplateWorld> {
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    {
+        let (mut journal, _) = FileJournal::open(&dir.join("journal.jsonl"), &import.world_id)?;
+        if !import.roles.is_empty() {
+            journal.append(&JournalEntry::TemplateRolesSet {
+                roles: import.roles.clone(),
+            })?;
+        }
+        for (key, value) in &import.state {
+            journal.append(&JournalEntry::KvSet {
+                key: key.clone(),
+                value: value.clone(),
+            })?;
+        }
+    }
+
+    // Opening re-checks every seeded entry against the store's bounds,
+    // so template state the world could not hold refuses here.
+    let admin = {
+        use rand::RngExt as _;
+        format!("{:032x}", rand::rng().random::<u128>())
+    };
+    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+    let service_admin = admin.clone();
+    let (service, _) = open_world(
+        dir,
+        &import.world_id,
+        WorldLimits::default(),
+        crate::world_limits::RuntimeLimits::default(),
+        move |handle| {
+            WorldService::new(handle, Some(service_admin))
+                .with_blob_store(blobs)
+                .with_module_trust_keys(trusted_keys)
+        },
+    )
+    .await
+    .context("open the new world")?;
+
+    let mut installed = Vec::new();
+    for bundle in &import.installs {
+        let identity = bundle.identity();
+        let (hash, _) = service
+            .install_bundle(Some(&admin), &bundle.to_bytes(), seed)
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "install {}/{}@{}: {error}",
+                    identity.author,
+                    identity.name,
+                    identity.version
+                )
+            })?;
+        installed.push(hash);
+    }
+    // Stop the actor rather than only dropping the service, so its
+    // journal lock is released and the world can be opened again.
+    service
+        .world()
+        .shutdown()
+        .await
+        .context("close the world")?;
+
+    if !import.gaps.is_empty() {
+        let path = dir.join(TEMPLATE_GAPS_FILE);
+        let mut text = serde_json::to_vec_pretty(&import.gaps)?;
+        text.push(b'\n');
+        write_template_gaps(&path, &text)?;
+    }
+    Ok(TemplateWorld {
+        world_id: import.world_id.clone(),
+        installed,
+        gaps: import.gaps.clone(),
+        state_keys: import.state.keys().cloned().collect(),
+    })
+}
+
+/// What [`resume_template_world`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TemplateResume {
+    /// Module hashes installed from bundles that filled a gap.
+    pub installed: Vec<String>,
+    /// References still unresolved; [`TEMPLATE_GAPS_FILE`] now lists
+    /// exactly these, and is removed when none are left.
+    pub gaps: Vec<crate::program_bundle::ProgramIdentity>,
+}
+
+/// Finish a template-created world's recorded gaps from bundles the
+/// importer now holds (v1 record §5: a gap is resumable).
+///
+/// Each gap resolves exactly as at create time
+/// ([`crate::world_template::TemplateImport::resolve_gaps`]): only an
+/// exact identity match fills it, and the same version under another
+/// hash is refused as a provenance violation. Filled gaps install
+/// through [`WorldService::install_bundle`] with the world's trust list
+/// (`trusted_keys`). A world that already runs a program is refused,
+/// because an install would replace it.
+///
+/// # Errors
+///
+/// A directory with no recorded gaps, a world that already runs a
+/// program, a provenance violation, a bundle the install path refuses,
+/// and I/O failures.
+#[cfg(feature = "sandbox-exec")]
+pub async fn resume_template_world(
+    dir: &Path,
+    held: &[crate::program_bundle::ProgramBundle],
+    trusted_keys: Vec<[u8; 32]>,
+    seed: u64,
+) -> Result<TemplateResume> {
+    let gaps_path = dir.join(TEMPLATE_GAPS_FILE);
+    let text = std::fs::read(&gaps_path)
+        .with_context(|| format!("{} records no template gaps", dir.display()))?;
+    let gaps: Vec<crate::program_bundle::ProgramIdentity> = serde_json::from_slice(&text)
+        .with_context(|| format!("{} is corrupt", gaps_path.display()))?;
+    let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
+    let Some(JournalEntry::Created { world_id, .. }) = entries.first() else {
+        bail!("{} has no Created header", dir.display());
+    };
+    let mut import = crate::world_template::TemplateImport {
+        world_id: world_id.clone(),
+        roles: Vec::new(),
+        state: std::collections::BTreeMap::new(),
+        installs: Vec::new(),
+        gaps,
+    };
+    import.resolve_gaps(held)?;
+    if import.installs.is_empty() {
+        return Ok(TemplateResume {
+            installed: Vec::new(),
+            gaps: import.gaps,
+        });
+    }
+
+    let admin = {
+        use rand::RngExt as _;
+        format!("{:032x}", rand::rng().random::<u128>())
+    };
+    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+    let service_admin = admin.clone();
+    let (service, report) = open_world(
+        dir,
+        &import.world_id,
+        WorldLimits::default(),
+        crate::world_limits::RuntimeLimits::default(),
+        move |handle| {
+            WorldService::new(handle, Some(service_admin))
+                .with_blob_store(blobs)
+                .with_module_trust_keys(trusted_keys)
+        },
+    )
+    .await
+    .context("open the world")?;
+    if let Some(active) = report.module_hash {
+        bail!("the world already runs program {active}, and installing a gap would replace it");
+    }
+    let mut installed = Vec::new();
+    for bundle in &import.installs {
+        let identity = bundle.identity();
+        let (hash, _) = service
+            .install_bundle(Some(&admin), &bundle.to_bytes(), seed)
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "install {}/{}@{}: {error}",
+                    identity.author,
+                    identity.name,
+                    identity.version
+                )
+            })?;
+        installed.push(hash);
+    }
+    // Stop the actor rather than only dropping the service, so its
+    // journal lock is released and the world can be opened again.
+    service
+        .world()
+        .shutdown()
+        .await
+        .context("close the world")?;
+
+    if import.gaps.is_empty() {
+        remove_template_gaps(&gaps_path)?;
+    } else {
+        let mut text = serde_json::to_vec_pretty(&import.gaps)?;
+        text.push(b'\n');
+        write_template_gaps(&gaps_path, &text)?;
+    }
+    Ok(TemplateResume {
+        installed,
+        gaps: import.gaps,
+    })
+}
+
+/// A durable world opened offline for one owner act on its program
+/// install (#8546): the service and the one-off admin secret it accepts.
+#[cfg(feature = "sandbox-exec")]
+struct OfflineWorld {
+    service: WorldService,
+    admin: String,
+}
+
+#[cfg(feature = "sandbox-exec")]
+impl OfflineWorld {
+    /// Open the world in `dir` with a fresh admin secret, trusting
+    /// `trusted_keys` for bundle installs. A world that a running host
+    /// holds is refused by the journal lock.
+    async fn open(dir: &Path, trusted_keys: Vec<[u8; 32]>) -> Result<Self> {
+        let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
+        let Some(JournalEntry::Created { world_id, .. }) = entries.first() else {
+            bail!("{} has no Created header", dir.display());
+        };
+        let admin = {
+            use rand::RngExt as _;
+            format!("{:032x}", rand::rng().random::<u128>())
+        };
+        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+        let service_admin = admin.clone();
+        let (service, _) = open_world(
+            dir,
+            world_id,
+            WorldLimits::default(),
+            crate::world_limits::RuntimeLimits::default(),
+            move |handle| {
+                WorldService::new(handle, Some(service_admin))
+                    .with_blob_store(blobs)
+                    .with_module_trust_keys(trusted_keys)
+            },
+        )
+        .await
+        .context("open the world")?;
+        Ok(Self { service, admin })
+    }
+
+    /// Stop the actor rather than only dropping the service, so its
+    /// journal lock is released and the world can be opened again.
+    async fn close(self) -> Result<()> {
+        self.service
+            .world()
+            .shutdown()
+            .await
+            .context("close the world")
+    }
+}
+
+/// Apply a program bundle update to a durable world on disk (#8546),
+/// offline: the same verification, envelope decision and carried-state
+/// upgrade as [`WorldService::update_bundle`]. Without `approved`, a
+/// pinned install or an out-of-envelope candidate returns
+/// [`crate::program_update::BundleUpdate::ApprovalRequired`] and changes
+/// nothing.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, or the update is refused or
+/// rolled back ([`crate::program_update::BundleUpdateError`]); every
+/// refusal leaves the running program and its install record as they
+/// were.
+#[cfg(feature = "sandbox-exec")]
+pub async fn update_world_program(
+    dir: &Path,
+    bundle: &[u8],
+    trusted_keys: Vec<[u8; 32]>,
+    seed: u64,
+    approved: bool,
+) -> Result<crate::program_update::BundleUpdate> {
+    let world = OfflineWorld::open(dir, trusted_keys).await?;
+    let result = world
+        .service
+        .update_bundle(Some(&world.admin), bundle, seed, approved)
+        .await;
+    world.close().await?;
+    Ok(result?)
+}
+
+/// Change how a durable world's bundle install follows later versions
+/// (#8546), offline and journaled. Returns whether the policy changed.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, runs no bundle install, or the
+/// journal write fails.
+#[cfg(feature = "sandbox-exec")]
+pub async fn set_world_install_policy(
+    dir: &Path,
+    policy: crate::world::InstallPolicy,
+) -> Result<bool> {
+    let world = OfflineWorld::open(dir, Vec::new()).await?;
+    let result = world
+        .service
+        .set_install_policy(Some(&world.admin), policy)
+        .await;
+    world.close().await?;
+    result
+}
+
+/// What a durable world's bundle install is and which offered records
+/// are later releases of its line (#8546), offline. Changes nothing.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, or runs no bundle install.
+#[cfg(feature = "sandbox-exec")]
+pub async fn discover_world_updates(
+    dir: &Path,
+    offered: &[crate::program_bundle::BundleRecord],
+) -> Result<(
+    crate::world::BundleProvenance,
+    crate::program_update::Discovery,
+)> {
+    let world = OfflineWorld::open(dir, Vec::new()).await?;
+    let installed = world.service.active_bundle_provenance().await;
+    let discovery = world.service.discover_updates(offered).await;
+    world.close().await?;
+    let discovery = discovery?;
+    let installed = installed.ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
+    Ok((installed, discovery))
+}
+
+/// One bundle install a world's journal records (#8546).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleInstallRecord {
+    /// The install event's journal sequence, or `None` for the active
+    /// install a checkpoint names when its install event was compacted
+    /// away.
+    pub sequence: Option<u64>,
+    /// The install record as written: identity, ABI, lineage, signature
+    /// and the policy chosen at that install.
+    pub provenance: crate::world::BundleProvenance,
+}
+
+/// A world's bundle install history as its journal still holds it (#8546).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BundleInstallHistory {
+    /// Bundle installs, oldest first.
+    pub installs: Vec<BundleInstallRecord>,
+    /// Whether the history reaches back to the world's creation. A
+    /// checkpoint keeps only a bounded window of earlier events, so after
+    /// compaction older installs may be missing.
+    pub complete: bool,
+}
+
+/// The bundle installs, oldest first, that a journal's entries record.
+///
+/// Live install events are read in order. A checkpoint replaces what came
+/// before it with its retained admin-history window; when that window
+/// holds no record of the checkpoint's active bundle install, the active
+/// install is listed without a sequence. Reads only.
+#[must_use]
+pub fn bundle_install_history(entries: &[JournalEntry]) -> BundleInstallHistory {
+    use crate::world::{ModuleProvenance, WorldEvent};
+
+    fn bundle_install(event: &WorldEvent) -> Option<BundleInstallRecord> {
+        match &event.kind {
+            WorldEventKind::ProgramInstalled {
+                provenance: Some(ModuleProvenance::Bundle(provenance)),
+                ..
+            } => Some(BundleInstallRecord {
+                sequence: Some(event.sequence),
+                provenance: provenance.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    let mut history = BundleInstallHistory {
+        installs: Vec::new(),
+        complete: true,
+    };
+    for entry in entries {
+        match entry {
+            JournalEntry::Committed { event } | JournalEntry::System { event } => {
+                if let Some(record) = bundle_install(event) {
+                    history.installs.push(record);
+                }
+            }
+            JournalEntry::Checkpoint {
+                sequence,
+                provenance,
+                admin_history,
+                ..
+            } => {
+                history.installs = admin_history
+                    .as_ref()
+                    .map(|window| {
+                        window
+                            .events()
+                            .iter()
+                            .filter(|event| event.sequence <= *sequence)
+                            .filter_map(bundle_install)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                history.complete = admin_history
+                    .as_ref()
+                    .is_some_and(crate::world::JournalAdminHistory::is_complete);
+                if let Some(ModuleProvenance::Bundle(active)) = provenance {
+                    let recorded = history
+                        .installs
+                        .last()
+                        .is_some_and(|last| last.provenance.program == active.program);
+                    if !recorded {
+                        history.installs.push(BundleInstallRecord {
+                            sequence: None,
+                            provenance: active.clone(),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    history
+}
+
+/// The bundle install history of the durable world in `dir` (#8546),
+/// read from its journal without opening the world.
+///
+/// # Errors
+///
+/// The journal cannot be read or does not parse.
+pub fn world_bundle_install_history(dir: &Path) -> Result<BundleInstallHistory> {
+    Ok(bundle_install_history(&read_journal_entries(
+        &dir.join("journal.jsonl"),
+    )?))
+}
+
+/// Put `guest` under the hub's guest burn admission (#1067): the
+/// burn budget the runtime configures, its per-account bound (the
+/// bound applies to the shared budget itself; 0 = none, the budget's
+/// own configuration point), and the account registry the serve path
+/// installed, which the guest resolves its charge account against.
+/// Every path that builds a sandboxed world program goes through
+/// here, so a freshly installed program and the same program
+/// restored on reopen are admitted alike (#19350).
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn admit_guest_under(
+    guest: &mut crate::sandbox::WorldInstance,
+    runtime: &crate::world_limits::RuntimeLimits,
+) {
+    let burn_budget =
+        crate::guest_burn::GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
+    if runtime.guest_burn_per_account_concurrency > 0 {
+        burn_budget.set_account_bound(Some(runtime.guest_burn_per_account_concurrency));
+    }
+    guest.set_burn_budget(burn_budget);
+    guest.set_account_registry(crate::account_charge::WorldAccountRegistry::shared());
 }
 
 #[derive(Debug, Default)]
@@ -1237,11 +2288,13 @@ impl WorldProgram for EmptyProgram {}
 /// start from the checkpoint snapshot when the journal has one.
 async fn restore_program(
     modules: &ModuleDir,
+    world_id: &str,
     spec: &crate::world::RestoredProgram,
     replay: &[crate::world::WorldEvent],
     runtime: crate::world_limits::RuntimeLimits,
 ) -> Result<(Box<dyn WorldProgram>, Vec<u8>)> {
     let modules = modules.clone();
+    let world_id = world_id.to_owned();
     let spec = spec.clone();
     let replay = replay.to_vec();
     tokio::task::spawn_blocking(move || {
@@ -1256,10 +2309,20 @@ async fn restore_program(
                 spec.snapshot.as_deref(),
             )?)
         } else {
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             {
                 let mut guest =
                     crate::sandbox::Sandbox::compile(&wasm, runtime.sandbox)?.instantiate(seed)?;
+                // Charge this world's burns to its world id, against
+                // the hub's configured burn budget (#1067). The
+                // per-account bound and the admin account registry
+                // ride along (#1067 per-account quotas): the bound
+                // applies to the shared budget itself (0 = none, the
+                // budget's own configuration point), and the guest
+                // resolves its charge account against the registry
+                // the serve path installed.
+                guest.set_charge_key(world_id.clone());
+                admit_guest_under(&mut guest, &runtime);
                 if let Some(snapshot) = &spec.snapshot {
                     guest
                         .restore(snapshot.as_bytes())
@@ -1267,7 +2330,7 @@ async fn restore_program(
                 }
                 Box::new(guest)
             }
-            #[cfg(not(feature = "sandbox"))]
+            #[cfg(not(feature = "sandbox-exec"))]
             anyhow::bail!("wasm modules need a build with the `sandbox` feature");
         };
         for event in &replay {
@@ -1281,14 +2344,161 @@ async fn restore_program(
     .context("program restore task")?
 }
 
+
+/// Signing domain of the world-journal admission carrier (P-WR-03,
+/// issue #10192): the payload is the UTF-8 JSON encoding of one
+/// [`JournalEntry`].
+pub const WORLD_JOURNAL_DOMAIN: &str = "id/worlds/journal";
+
+/// World journal append ingress routed through the fixed admission
+/// pipeline (P-WR-03, issue #10192).
+///
+/// The carrier gate enforces domain separation and JSON decoding of
+/// [`JournalEntry`] before any prepare hook runs or any replay-ledger
+/// entry is written; the commit step appends the entry to the target
+/// [`WorldJournal`] (such as [`FileJournal`]).
+pub struct WorldJournalAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for WorldJournalAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJournalAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorldJournalAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`WORLD_JOURNAL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`JournalEntry`] carrier through the fixed
+    /// pipeline and appends it to `journal` at commit time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_append<J: WorldJournal>(
+        &self,
+        journal: &mut J,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+    ) -> Result<WorldJournalAdmissionOutcome, LifecycleRejection> {
+        let entry = check_journal_carrier(envelope)?;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                journal
+                    .append(&entry)
+                    .map_err(|err| format!("world journal append failed: {err}"))
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => Ok(WorldJournalAdmissionOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+                entry,
+            }),
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(WorldJournalAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed world-journal append admission.
+#[derive(Debug)]
+pub enum WorldJournalAdmissionOutcome {
+    /// The entry was appended to the journal in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded journal entry that was appended.
+        entry: JournalEntry,
+    },
+    /// The operation was already committed earlier; no hook ran and
+    /// nothing was appended again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_journal_carrier(envelope: &Envelope) -> Result<JournalEntry, LifecycleRejection> {
+    if envelope.body.domain != WORLD_JOURNAL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the world-journal carrier domain",
+            },
+        )));
+    }
+    serde_json::from_slice::<JournalEntry>(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable world JournalEntry JSON payload",
+        }))
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use std::sync::Arc;
+
     use tempfile::TempDir;
 
     use super::*;
     use crate::world::{Authority, CapabilityBounds, FileScope, Isolation, WorldScopes};
     use crate::world_limits::RuntimeLimits;
+    use id_core::boundary::EnforcementPoint;
+    use id_core::boundary_surfaces::FrameworkOutcome;
+    use id_directory::directory::BoundaryGate;
 
     // #8728: the journal scan reports a malformed complete line
     // without reading the rest of the journal. The oracle is a
@@ -1313,6 +2523,914 @@ mod tests {
         let mut line = serde_json::to_vec(entry).unwrap();
         line.push(b'\n');
         line
+    }
+
+    fn fork_fixture(root: &Path) -> (PathBuf, PathBuf, ForkSpec) {
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("modules")).unwrap();
+        drop(FileJournal::open(&src.join("journal.jsonl"), "src-world").unwrap());
+        std::fs::write(
+            src.join("modules").join(format!("{}.wasm", "a".repeat(64))),
+            b"wasm-bytes",
+        )
+        .unwrap();
+        let dst = root.join("nested").join("dst");
+        let spec = ForkSpec {
+            from_world_id: "src-world".to_owned(),
+            to_world_id: "dst-world".to_owned(),
+            template: false,
+        };
+        (src, dst, spec)
+    }
+
+    // #16140 oracle: a fork reported as done is complete on disk — the
+    // destination journal carries the new header plus the Forked
+    // provenance entry, and the module copy is byte-identical.
+    #[test]
+    fn fork_world_copies_the_journal_and_modules_under_the_new_id() {
+        let root = TempDir::new().unwrap();
+        let (src, dst, spec) = fork_fixture(root.path());
+        fork_world(&src, &dst, &spec).unwrap();
+        let entries = read_journal_entries(&dst.join("journal.jsonl")).unwrap();
+        assert!(matches!(
+            entries.first(),
+            Some(JournalEntry::Created { world_id, .. }) if world_id == "dst-world"
+        ));
+        assert!(matches!(
+            entries.last(),
+            Some(JournalEntry::Forked { from_world_id, .. }) if from_world_id == "src-world"
+        ));
+        let copied =
+            std::fs::read(dst.join("modules").join(format!("{}.wasm", "a".repeat(64)))).unwrap();
+        assert_eq!(copied, b"wasm-bytes");
+    }
+
+    // #16140 oracle: a directory-sync failure is fatal, not a successful
+    // fork — `fork_world` must propagate it instead of returning `Ok`
+    // for a destination a crash could lose.
+    #[test]
+    fn fork_world_propagates_a_directory_sync_failure() {
+        let root = TempDir::new().unwrap();
+        let (src, dst, spec) = fork_fixture(root.path());
+        let failing_sync =
+            |_: &Path| -> Result<()> { Err(anyhow::anyhow!("injected directory sync failure")) };
+        let error = fork_world_with_dir_sync(&src, &dst, &spec, &failing_sync).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected directory sync failure"),
+            "unexpected error: {error:#}"
+        );
+    }
+
+    // #16274 oracle: a template-gaps write reported as done installs
+    // the exact bytes under the final name and leaves no staging file.
+    #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn template_gaps_write_installs_exact_bytes_and_leaves_no_staging_file() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join(TEMPLATE_GAPS_FILE);
+        write_template_gaps(&path, b"[\"gap\"]\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"[\"gap\"]\n");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        // A replace over an existing file is the same durable path.
+        write_template_gaps(&path, b"[]\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"[]\n");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    // #16274 oracle: a post-rename directory-sync failure is fatal,
+    // not a successful gaps write — the caller must not be told the
+    // resumable record is durable when a crash can lose the rename.
+    #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn template_gaps_write_propagates_a_directory_sync_failure() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join(TEMPLATE_GAPS_FILE);
+        let failing_sync =
+            |_: &Path| -> Result<()> { Err(anyhow::anyhow!("injected directory sync failure")) };
+        let error = write_template_gaps_with_dir_sync(&path, b"[]\n", &failing_sync).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected directory sync failure"),
+            "unexpected error: {error:#}"
+        );
+    }
+
+    // #16274 oracle: removing the gaps file syncs the parent, and a
+    // sync failure there is likewise reported instead of success.
+    #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn template_gaps_remove_propagates_a_directory_sync_failure() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join(TEMPLATE_GAPS_FILE);
+        std::fs::write(&path, b"[]\n").unwrap();
+        remove_template_gaps(&path).unwrap();
+        assert!(!path.exists());
+        std::fs::write(&path, b"[]\n").unwrap();
+        let failing_sync =
+            |_: &Path| -> Result<()> { Err(anyhow::anyhow!("injected directory sync failure")) };
+        let error = remove_template_gaps_with_dir_sync(&path, &failing_sync).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected directory sync failure"),
+            "unexpected error: {error:#}"
+        );
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    mod from_template {
+        use super::*;
+        use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
+        use crate::world_template::{
+            RoleDefinition, TemplateImport, TemplateSource, export_template, import_template,
+        };
+        use ed25519_dalek::SigningKey;
+        use std::collections::BTreeMap;
+
+        fn counter(author: &SigningKey) -> ProgramBundle {
+            let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
+            export(
+                wasm,
+                ProgramSpec {
+                    name: "counter",
+                    version: 1,
+                    licence: None,
+                    description: None,
+                    categories: &[],
+                    http_fetch_sources: &[],
+                    level: None,
+                },
+                author,
+            )
+            .unwrap()
+        }
+
+        fn template_import(
+            bundle: &ProgramBundle,
+            state: &[(&str, &str)],
+            held: &[ProgramBundle],
+        ) -> TemplateImport {
+            let source = TemplateSource {
+                programs: vec![bundle.identity()],
+                roles: Vec::new(),
+                credentials: Vec::new(),
+                per_user_data: Vec::new(),
+                grants: Vec::new(),
+                state: state
+                    .iter()
+                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                    .collect(),
+            };
+            import_template(&export_template(&source).unwrap(), "copy", held).unwrap()
+        }
+
+        #[tokio::test]
+        async fn a_template_world_starts_with_its_state_and_installs_the_held_bundle() {
+            // Oracle: exporting the new world again yields the template's
+            // own program reference and state, so the install recorded
+            // the bundle's identity and the state survived the install.
+            let author = SigningKey::from_bytes(&[51; 32]);
+            let bundle = counter(&author);
+            let mut import =
+                template_import(&bundle, &[("layout", "1")], std::slice::from_ref(&bundle));
+            import.roles.push(RoleDefinition {
+                name: "editor".to_owned(),
+                description: "Can edit shared notes".to_owned(),
+            });
+            let dir = TempDir::new().unwrap();
+            let world = create_world_from_template(
+                dir.path(),
+                &import,
+                vec![author.verifying_key().to_bytes()],
+                5,
+            )
+            .await
+            .unwrap();
+            assert_eq!(world.installed, vec![bundle.identity().content_hash]);
+            assert!(world.gaps.is_empty());
+            assert!(!dir.path().join(TEMPLATE_GAPS_FILE).exists());
+
+            let again = template_source_from_dir(dir.path(), &["layout".to_owned()]).unwrap();
+            assert_eq!(again.programs, vec![bundle.identity()]);
+            assert_eq!(
+                again
+                    .roles
+                    .iter()
+                    .map(|role| &role.definition)
+                    .collect::<Vec<_>>(),
+                vec![&RoleDefinition {
+                    name: "editor".to_owned(),
+                    description: "Can edit shared notes".to_owned(),
+                }]
+            );
+            assert_eq!(
+                again.state,
+                BTreeMap::from([("layout".to_owned(), "1".to_owned())])
+            );
+        }
+
+        #[tokio::test]
+        async fn an_unheld_reference_creates_the_world_with_the_gap_recorded() {
+            let bundle = counter(&SigningKey::from_bytes(&[52; 32]));
+            let import = template_import(&bundle, &[("layout", "1")], &[]);
+            let dir = TempDir::new().unwrap();
+            let world = create_world_from_template(dir.path(), &import, Vec::new(), 5)
+                .await
+                .unwrap();
+            assert!(world.installed.is_empty());
+            assert_eq!(world.gaps, vec![bundle.identity()]);
+            let recorded: Vec<crate::program_bundle::ProgramIdentity> = serde_json::from_slice(
+                &std::fs::read(dir.path().join(TEMPLATE_GAPS_FILE)).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(recorded, vec![bundle.identity()]);
+            let again = template_source_from_dir(dir.path(), &["layout".to_owned()]).unwrap();
+            assert!(again.programs.is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_refused_create_leaves_the_directory_as_it_found_it() {
+            let author = SigningKey::from_bytes(&[53; 32]);
+            let stranger = SigningKey::from_bytes(&[54; 32]);
+            let bundle = counter(&author);
+            let held = std::slice::from_ref(&bundle);
+            let cases = [
+                // The trust list governs whose bundles install.
+                (
+                    template_import(&bundle, &[], held),
+                    vec![stranger.verifying_key().to_bytes()],
+                ),
+                // State the world store would refuse to hold.
+                (
+                    template_import(&bundle, &[("layout", "{")], held),
+                    Vec::new(),
+                ),
+            ];
+            for (import, trusted) in cases {
+                let dir = TempDir::new().unwrap();
+                assert!(
+                    create_world_from_template(dir.path(), &import, trusted, 5)
+                        .await
+                        .is_err()
+                );
+                assert!(dir.path().is_dir());
+                assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+            }
+
+            let absent = TempDir::new().unwrap();
+            let target = absent.path().join("new-world");
+            let import = template_import(&bundle, &[("layout", "{")], held);
+            assert!(
+                create_world_from_template(&target, &import, Vec::new(), 5)
+                    .await
+                    .is_err()
+            );
+            assert!(!target.exists());
+        }
+
+        #[tokio::test]
+        async fn a_non_empty_directory_or_a_second_program_is_refused() {
+            let bundle = counter(&SigningKey::from_bytes(&[55; 32]));
+            let dir = TempDir::new().unwrap();
+            std::fs::write(dir.path().join("mine"), b"x").unwrap();
+            let import = template_import(&bundle, &[], &[]);
+            assert!(
+                create_world_from_template(dir.path(), &import, Vec::new(), 5)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(dir.path().join("mine")).unwrap(), b"x");
+
+            let mut two = import.clone();
+            two.gaps.push(bundle.identity());
+            let empty = TempDir::new().unwrap();
+            let error = create_world_from_template(empty.path(), &two, Vec::new(), 5)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("one program"), "{error:#}");
+            assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(), 0);
+        }
+
+        #[tokio::test]
+        async fn a_recorded_gap_resumes_once_the_bundle_is_held() {
+            let author = SigningKey::from_bytes(&[56; 32]);
+            let bundle = counter(&author);
+            let import = template_import(&bundle, &[("layout", "1")], &[]);
+            let dir = TempDir::new().unwrap();
+            create_world_from_template(dir.path(), &import, Vec::new(), 5)
+                .await
+                .unwrap();
+            let gaps_file = dir.path().join(TEMPLATE_GAPS_FILE);
+            let recorded = std::fs::read(&gaps_file).unwrap();
+
+            // Nothing held yet: the gap stays as it was.
+            let nothing = resume_template_world(dir.path(), &[], Vec::new(), 5)
+                .await
+                .unwrap();
+            assert!(nothing.installed.is_empty());
+            assert_eq!(nothing.gaps, vec![bundle.identity()]);
+            assert_eq!(std::fs::read(&gaps_file).unwrap(), recorded);
+
+            // The same version under other content is a violation, not a fill.
+            let impostor = export(
+                b"not the counter".to_vec(),
+                ProgramSpec {
+                    name: "counter",
+                    version: 1,
+                    licence: None,
+                    description: None,
+                    categories: &[],
+                    http_fetch_sources: &[],
+                    level: None,
+                },
+                &author,
+            )
+            .unwrap();
+            assert!(
+                resume_template_world(dir.path(), &[impostor], Vec::new(), 5)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(&gaps_file).unwrap(), recorded);
+
+            let resumed = resume_template_world(
+                dir.path(),
+                std::slice::from_ref(&bundle),
+                vec![author.verifying_key().to_bytes()],
+                5,
+            )
+            .await
+            .unwrap();
+            assert_eq!(resumed.installed, vec![bundle.identity().content_hash]);
+            assert!(resumed.gaps.is_empty());
+            assert!(!gaps_file.exists());
+            let again = template_source_from_dir(dir.path(), &["layout".to_owned()]).unwrap();
+            assert_eq!(again.programs, vec![bundle.identity()]);
+
+            // With the gap filled there is nothing left to resume.
+            assert!(
+                resume_template_world(dir.path(), std::slice::from_ref(&bundle), Vec::new(), 5)
+                    .await
+                    .is_err()
+            );
+        }
+
+        /// #8282 acceptance: export world W, import it as W', and W' has
+        /// the same program (hash-verified on install), the template
+        /// state and its own identity, and none of W's people or grants.
+        #[tokio::test]
+        async fn a_world_round_trips_through_a_template_without_its_people() {
+            use crate::world_limits::RuntimeLimits;
+            use iroh_blobs::store::mem::MemStore;
+
+            let author = SigningKey::from_bytes(&[57; 32]);
+            let bundle = counter(&author);
+            let role_definitions = vec![
+                crate::world_template::RoleDefinition {
+                    name: "editor".to_owned(),
+                    description: "Can edit shared notes".to_owned(),
+                },
+                crate::world_template::RoleDefinition {
+                    name: "reader".to_owned(),
+                    description: "Can read shared notes".to_owned(),
+                },
+            ];
+            let source_dir = TempDir::new().unwrap();
+            {
+                let (mut journal, _) =
+                    FileJournal::open(&source_dir.path().join("journal.jsonl"), "w").unwrap();
+                for entry in [
+                    JournalEntry::TemplateRolesSet {
+                        roles: role_definitions.clone(),
+                    },
+                    JournalEntry::KvSet {
+                        key: "layout".to_owned(),
+                        value: "1".to_owned(),
+                    },
+                    JournalEntry::KvSet {
+                        key: "scratch".to_owned(),
+                        value: "2".to_owned(),
+                    },
+                    JournalEntry::PortalGrantSet {
+                        peer: "north".to_owned(),
+                        granted: true,
+                    },
+                ] {
+                    journal.append(&entry).unwrap();
+                }
+            }
+            let blobs: iroh_blobs::api::Store = MemStore::new().into();
+            let (service, _) = open_world(
+                source_dir.path(),
+                "w",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                move |handle| {
+                    WorldService::new(handle, Some("admin".to_owned())).with_blob_store(blobs)
+                },
+            )
+            .await
+            .unwrap();
+            service
+                .install_bundle(Some("admin"), &bundle.to_bytes(), 3)
+                .await
+                .unwrap();
+            for name in ["alice", "bob"] {
+                service
+                    .world()
+                    .issue(name, WorldScopes::GUEST)
+                    .await
+                    .unwrap();
+            }
+            drop(service);
+
+            let source =
+                template_source_from_dir(source_dir.path(), &["layout".to_owned()]).unwrap();
+            // The source's role definitions project into the template
+            // source with no membership attached (#8282 slice, #18323).
+            let projected: Vec<&crate::world_template::RoleDefinition> =
+                source.roles.iter().map(|role| &role.definition).collect();
+            assert_eq!(projected, role_definitions.iter().collect::<Vec<_>>());
+            assert!(source.roles.iter().all(|role| role.members.is_empty()));
+            let template = export_template(&source).unwrap();
+            assert_eq!(template.manifest.roles, role_definitions);
+            for stripped in ["credentials:2", "grants:1"] {
+                assert!(
+                    template
+                        .manifest
+                        .stripped
+                        .iter()
+                        .any(|entry| entry == stripped),
+                    "{stripped} missing from {:?}",
+                    template.manifest.stripped
+                );
+            }
+
+            let import =
+                import_template(&template, "w-prime", std::slice::from_ref(&bundle)).unwrap();
+            let copy_dir = TempDir::new().unwrap();
+            create_world_from_template(copy_dir.path(), &import, Vec::new(), 3)
+                .await
+                .unwrap();
+
+            let entries = read_journal_entries(&copy_dir.path().join("journal.jsonl")).unwrap();
+            assert!(matches!(
+                entries.first(),
+                Some(JournalEntry::Created { world_id, .. }) if world_id == "w-prime"
+            ));
+            assert!(
+                !entries
+                    .iter()
+                    .any(|entry| matches!(entry, JournalEntry::Issued { .. })),
+                "the copy holds no capability of the source's people"
+            );
+            let text = std::fs::read_to_string(copy_dir.path().join("journal.jsonl")).unwrap();
+            for leaked in ["alice", "bob", "north", "scratch"] {
+                assert!(!text.contains(leaked), "{leaked} reached the copy");
+            }
+            let copy = template_source_from_dir(copy_dir.path(), &["layout".to_owned()]).unwrap();
+            assert_eq!(copy.programs, source.programs);
+            assert_eq!(copy.state, source.state);
+            assert!(copy.credentials.is_empty() && copy.grants.is_empty());
+            // The created world holds the same role definitions, empty
+            // of members: the durable round-trip carries roles end to
+            // end (#8282 acceptance, #18323).
+            let copy_roles: Vec<&crate::world_template::RoleDefinition> =
+                copy.roles.iter().map(|role| &role.definition).collect();
+            assert_eq!(copy_roles, role_definitions.iter().collect::<Vec<_>>());
+            assert!(copy.roles.iter().all(|role| role.members.is_empty()));
+        }
+    }
+
+    #[test]
+    fn a_world_on_disk_projects_its_kept_state_into_a_template_source() {
+        // Oracle: the store reads the journal as fork does, a torn
+        // final entry included, and only the named kv keys come along.
+        let dir = TempDir::new().unwrap();
+        let mut bytes = Vec::new();
+        for entry in [
+            JournalEntry::Created {
+                world_id: "w".to_owned(),
+                version: JOURNAL_VERSION,
+            },
+            JournalEntry::KvSet {
+                key: "layout".to_owned(),
+                value: "1".to_owned(),
+            },
+            JournalEntry::KvSet {
+                key: "scratch".to_owned(),
+                value: "2".to_owned(),
+            },
+        ] {
+            bytes.extend(journal_line(&entry));
+        }
+        bytes.extend_from_slice(b"{torn");
+        std::fs::write(dir.path().join("journal.jsonl"), bytes).unwrap();
+
+        let source = template_source_from_dir(dir.path(), &["layout".to_owned()]).unwrap();
+        assert!(source.programs.is_empty());
+        assert_eq!(
+            source.state.into_iter().collect::<Vec<_>>(),
+            vec![("layout".to_owned(), "1".to_owned())]
+        );
+        assert!(template_source_from_dir(dir.path(), &["absent".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn partition_fence_unscoped_open_refuses_before_tail_repair() {
+        // Oracle: an assigned journal is inaccessible without trusted partition
+        // context, and refusal preserves even an unacknowledged torn tail.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        drop(FileJournal::open(&path, "w").unwrap());
+        std::fs::write(
+            dir.path().join("journal.jsonl.partition.json"),
+            br#"{"version":1,"world_id":"w","jurisdiction":"eu"}"#,
+        )
+        .unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{torn")
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(FileJournal::open(&path, "w").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn partition_fence_matching_reopen_can_append_foreign_cannot() {
+        // Oracle: the creation binding survives handle drops and only that
+        // partition can acquire an append-capable journal.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let (mut journal, _) =
+            FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).unwrap();
+        journal
+            .append(&JournalEntry::CapsGranted {
+                granted: vec!["a".into()],
+            })
+            .unwrap();
+        drop(journal);
+        let before = std::fs::read(&path).unwrap();
+        for world_id in ["w", "other"] {
+            assert!(
+                FileJournal::open_in_partition(&path, world_id, "us", JournalAckMode::Sync)
+                    .is_err()
+            );
+        }
+        assert!(
+            FileJournal::open_in_partition(&path, "other", "eu", JournalAckMode::Sync).is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let (mut journal, entries) =
+            FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).unwrap();
+        assert_eq!(entries.len(), 2);
+        journal.compact(&entries).unwrap();
+        journal
+            .append(&JournalEntry::CapsGranted {
+                granted: vec!["b".into()],
+            })
+            .unwrap();
+        drop(journal);
+        let (_, entries) =
+            FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).unwrap();
+        assert_eq!(entries.len(), 3);
+    }
+
+    #[test]
+    fn partition_fence_never_adopts_legacy_or_creates_for_invalid_context() {
+        // Oracle: explicit local/unassigned history is never relabelled; bad
+        // trusted context refuses before any directory or journal side effect.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        drop(FileJournal::open(&path, "w").unwrap());
+        let before = std::fs::read(&path).unwrap();
+        assert!(FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!dir.path().join("journal.jsonl.partition.json").exists());
+        FileJournal::open(&path, "w").unwrap();
+        let absent = dir.path().join("absent/journal.jsonl");
+        for invalid in ["", "EU", "../eu", "eu/us"] {
+            assert!(
+                FileJournal::open_in_partition(&absent, "w", invalid, JournalAckMode::Sync)
+                    .is_err()
+            );
+        }
+        assert!(!absent.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn partition_fence_malformed_metadata_denies_without_repair() {
+        // Oracle: corrupt/unknown-version bindings never downgrade to local.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        drop(FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).unwrap());
+        let before = std::fs::read(&path).unwrap();
+        for corrupt in ["{", r#"{"version":2,"world_id":"w","jurisdiction":"eu"}"#] {
+            std::fs::write(dir.path().join("journal.jsonl.partition.json"), corrupt).unwrap();
+            assert!(FileJournal::open(&path, "w").is_err());
+            assert!(
+                FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).is_err()
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[tokio::test]
+    async fn partition_fence_production_world_open_cannot_bypass_binding() {
+        // Oracle: the production service opener inherits the same fence and
+        // never reaches restoration/directory/outbox creation for a scoped world.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        drop(FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).unwrap());
+        let result = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |handle| WorldService::new(handle, None),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(!dir.path().join("directory.jsonl").exists());
+        assert!(!dir.path().join("outbox.jsonl").exists());
+    }
+
+    #[tokio::test]
+    async fn partition_scoped_world_open_binds_and_refuses_other_scopes() {
+        // Oracle: a world created through the scoped opener is bound to its
+        // partition, reopens there, and every other scope (another partition
+        // or the unscoped opener) is refused before directory/outbox files
+        // are created.
+        let dir = TempDir::new().unwrap();
+        let open = |jurisdiction: &'static str| {
+            open_world_in_partition(
+                dir.path(),
+                "w",
+                jurisdiction,
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                None,
+                |handle| WorldService::new(handle, None),
+            )
+        };
+        let (service, _) = open("eu").await.unwrap();
+        service.world().shutdown().await.unwrap();
+        drop(service);
+        assert!(world_bound_to_partition(dir.path(), "w", "eu"));
+        assert!(!world_bound_to_partition(dir.path(), "w", "us"));
+        assert!(!world_bound_to_partition(dir.path(), "other", "eu"));
+        assert!(open("us").await.is_err());
+        assert!(
+            open_world(
+                dir.path(),
+                "w",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                |handle| WorldService::new(handle, None),
+            )
+            .await
+            .is_err()
+        );
+        let (service, _) = open("eu").await.unwrap();
+        service.world().shutdown().await.unwrap();
+
+        let fresh = TempDir::new().unwrap();
+        assert!(
+            open_world_in_partition(
+                fresh.path(),
+                "w",
+                "EU",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                None,
+                |handle| WorldService::new(handle, None),
+            )
+            .await
+            .is_err()
+        );
+        assert!(!fresh.path().join("directory.jsonl").exists());
+        assert!(!fresh.path().join("journal.jsonl").exists());
+    }
+
+    #[tokio::test]
+    async fn partition_scoped_world_open_never_adopts_a_legacy_world() {
+        // Oracle: an unassigned local world is invisible to a partition and
+        // is not relabelled by a scoped open; it still opens unscoped.
+        let dir = TempDir::new().unwrap();
+        let (service, _) = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |handle| WorldService::new(handle, None),
+        )
+        .await
+        .unwrap();
+        service.world().shutdown().await.unwrap();
+        drop(service);
+        assert!(!world_bound_to_partition(dir.path(), "w", "eu"));
+        assert!(
+            open_world_in_partition(
+                dir.path(),
+                "w",
+                "eu",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                None,
+                |handle| WorldService::new(handle, None),
+            )
+            .await
+            .is_err()
+        );
+        assert!(!dir.path().join("journal.jsonl.partition.json").exists());
+        let (service, _) = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |handle| WorldService::new(handle, None),
+        )
+        .await
+        .unwrap();
+        service.world().shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn partition_visibility_treats_bad_bindings_as_absent() {
+        // Oracle: discovery never reveals a world through a malformed,
+        // aliased or missing binding; only an exact v1 record is visible.
+        let dir = TempDir::new().unwrap();
+        assert!(!world_bound_to_partition(dir.path(), "w", "eu"));
+        let path = dir.path().join("journal.jsonl");
+        drop(FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).unwrap());
+        assert!(world_bound_to_partition(dir.path(), "w", "eu"));
+        let sidecar = dir.path().join("journal.jsonl.partition.json");
+        for corrupt in [
+            "{",
+            r#"{"version":2,"world_id":"w","jurisdiction":"eu"}"#,
+            r#"{"version":1,"world_id":"w","jurisdiction":"eu","extra":1}"#,
+        ] {
+            std::fs::write(&sidecar, corrupt).unwrap();
+            assert!(!world_bound_to_partition(dir.path(), "w", "eu"));
+        }
+        std::fs::write(
+            &sidecar,
+            br#"{"version":1,"world_id":"w","jurisdiction":"eu"}"#,
+        )
+        .unwrap();
+        assert!(world_bound_to_partition(dir.path(), "w", "eu"));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!world_bound_to_partition(dir.path(), "w", "eu"));
+        #[cfg(unix)]
+        {
+            let real = TempDir::new().unwrap();
+            let real_path = real.path().join("journal.jsonl");
+            drop(
+                FileJournal::open_in_partition(&real_path, "w", "eu", JournalAckMode::Sync)
+                    .unwrap(),
+            );
+            std::os::unix::fs::symlink(&real_path, &path).unwrap();
+            assert!(!world_bound_to_partition(dir.path(), "w", "eu"));
+        }
+    }
+
+    #[test]
+    fn partition_fence_concurrent_creation_has_one_binding() {
+        // Oracle: exactly one of two competing first jurisdiction assignments
+        // succeeds; the other cannot replace it, even after the lock is freed.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let tasks: Vec<_> = ["eu", "us"]
+            .into_iter()
+            .map(|jurisdiction| {
+                let path = path.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    (
+                        jurisdiction,
+                        FileJournal::open_in_partition(
+                            &path,
+                            "w",
+                            jurisdiction,
+                            JournalAckMode::Sync,
+                        )
+                        .is_ok(),
+                    )
+                })
+            })
+            .collect();
+        let results: Vec<_> = tasks.into_iter().map(|task| task.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|(_, opened)| *opened).count(), 1);
+        for (jurisdiction, won) in results {
+            assert_eq!(
+                FileJournal::open_in_partition(&path, "w", jurisdiction, JournalAckMode::Sync)
+                    .is_ok(),
+                won
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn partition_fence_symlinks_are_not_authority() {
+        // Oracle: a symlink cannot supply a trusted creation record or make a
+        // scoped open create/mutate a journal through an alias.
+        let dir = TempDir::new().unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::write(
+            &outside,
+            br#"{"version":1,"world_id":"w","jurisdiction":"eu"}"#,
+        )
+        .unwrap();
+        let path = dir.path().join("journal.jsonl");
+        std::os::unix::fs::symlink(&outside, dir.path().join("journal.jsonl.partition.json"))
+            .unwrap();
+        assert!(FileJournal::open_in_partition(&path, "w", "eu", JournalAckMode::Sync).is_err());
+        assert!(!path.exists());
+        let alias = dir.path().join("alias.jsonl");
+        std::os::unix::fs::symlink(&outside, &alias).unwrap();
+        let before = std::fs::read(&outside).unwrap();
+        assert!(FileJournal::open_in_partition(&alias, "w", "eu", JournalAckMode::Sync).is_err());
+        assert_eq!(std::fs::read(&outside).unwrap(), before);
+
+        let assigned = dir.path().join("assigned.jsonl");
+        drop(FileJournal::open_in_partition(&assigned, "w", "eu", JournalAckMode::Sync).unwrap());
+        OpenOptions::new()
+            .append(true)
+            .open(&assigned)
+            .unwrap()
+            .write_all(b"{torn")
+            .unwrap();
+        let before = std::fs::read(&assigned).unwrap();
+        let unscoped_alias = dir.path().join("unscoped.jsonl");
+        std::os::unix::fs::symlink(&assigned, &unscoped_alias).unwrap();
+        assert!(FileJournal::open(&unscoped_alias, "w").is_err());
+        let hard_alias = dir.path().join("hard.jsonl");
+        std::fs::hard_link(&assigned, &hard_alias).unwrap();
+        assert!(FileJournal::open(&hard_alias, "w").is_err());
+        assert_eq!(std::fs::read(&assigned).unwrap(), before);
+    }
+
+    #[test]
+    fn partition_fence_bare_relative_path() {
+        // Oracle: relative and absolute journal paths have identical creation
+        // semantics. A subprocess avoids changing the other tests' cwd.
+        const CHILD: &str = "ID_PARTITION_RELATIVE_TEST";
+        if std::env::var_os(CHILD).is_some() {
+            drop(
+                FileJournal::open_in_partition(
+                    Path::new("journal.jsonl"),
+                    "w",
+                    "eu",
+                    JournalAckMode::Sync,
+                )
+                .unwrap(),
+            );
+            FileJournal::open_in_partition(
+                Path::new("journal.jsonl"),
+                "w",
+                "eu",
+                JournalAckMode::Sync,
+            )
+            .unwrap();
+            return;
+        }
+        let dir = TempDir::new().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "world_store::tests::partition_fence_bare_relative_path",
+            ])
+            .env(CHILD, "1")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(dir.path().join("journal.jsonl").exists());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn partition_fence_binding_is_immutable(home in "[a-z]{1,8}", foreign in "[a-z]{1,8}") {
+            // Oracle: immutable binding invariant for every distinct label pair.
+            proptest::prop_assume!(home != foreign);
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("journal.jsonl");
+            drop(FileJournal::open_in_partition(&path, "w", &home, JournalAckMode::Sync).unwrap());
+            let metadata = dir.path().join("journal.jsonl.partition.json");
+            let before = std::fs::read(&metadata).unwrap();
+            proptest::prop_assert!(FileJournal::open_in_partition(&path, "w", &foreign, JournalAckMode::Sync).is_err());
+            proptest::prop_assert!(FileJournal::open(&path, "w").is_err());
+            proptest::prop_assert_eq!(std::fs::read(&metadata).unwrap(), before);
+            proptest::prop_assert!(FileJournal::open_in_partition(&path, "w", &home, JournalAckMode::Sync).is_ok());
+        }
     }
 
     #[test]
@@ -1406,6 +3524,261 @@ mod tests {
             }
         ));
         assert!(matches!(entries[2], JournalEntry::ExecutionProfile { .. }));
+    }
+
+    // #557 (ack modes): the default journal is Sync, and its on-disk
+    // image is byte-for-byte the pre-mode contract — the header and
+    // each entry as one JSON line, every append synced before it
+    // returns (unsynced_appends never leaves zero).
+    #[test]
+    fn journal_default_ack_mode_is_sync_and_writes_the_exact_old_bytes() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let entries: Vec<JournalEntry> = (0..3)
+            .map(|n| JournalEntry::CapsGranted {
+                granted: vec![format!("cap-{n}")],
+            })
+            .collect();
+        let mut expected = journal_line(&JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version: JOURNAL_VERSION,
+        });
+        {
+            let (mut journal, _) = FileJournal::open(&path, "w").unwrap();
+            assert_eq!(journal.ack_mode(), JournalAckMode::Sync);
+            assert_eq!(
+                <FileJournal as WorldJournal>::ack_mode(&journal),
+                JournalAckMode::Sync
+            );
+            assert_eq!(journal.unsynced_appends(), 0, "the header append syncs");
+            for entry in &entries {
+                journal.append(entry).unwrap();
+                assert_eq!(
+                    journal.unsynced_appends(),
+                    0,
+                    "a sync-mode append is durable when it returns"
+                );
+                expected.extend_from_slice(&journal_line(entry));
+            }
+        }
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            expected,
+            "the default mode writes exactly the bytes the old code wrote"
+        );
+    }
+
+    // #16131 (creation durability): a newly created journal filename is
+    // durable before `open` reports success — the parent directory entry
+    // (and any ancestor entries this open created) is synced after the
+    // header append and before the successful return. This exercises the
+    // full creation path through nested new directories, then proves the
+    // returned journal replays.
+    #[test]
+    fn new_journal_creation_syncs_parent_dirs_before_success() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("a").join("b").join("journal.jsonl");
+        let (mut journal, opened) = FileJournal::open(&path, "w").unwrap();
+        assert!(
+            matches!(
+                opened.first(),
+                Some(JournalEntry::Created { world_id, .. }) if world_id == "w"
+            ),
+            "creation writes the header before returning success"
+        );
+        let entry = JournalEntry::CapsGranted {
+            granted: vec!["chat".to_owned()],
+        };
+        journal.append(&entry).unwrap();
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed.len(), 2);
+        assert_eq!(&replayed[1..], &[entry]);
+    }
+
+    // #16131 (creation durability): a directory-sync failure cannot report
+    // success. Fault injection at the sync helper: a directory entry that
+    // vanishes before its sync must surface as an error, never `Ok`.
+    #[test]
+    fn created_journal_dir_sync_failure_is_not_success() {
+        let dir = TempDir::new().unwrap();
+        let existing = dir.path().join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        let missing_child = existing.join("vanished");
+        let error = sync_created_journal_dirs(&missing_child, Some(dir.path()))
+            .expect_err("syncing a missing directory must fail");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("vanished"),
+            "the failure names the unsyncable directory, got: {message}"
+        );
+    }
+
+    // #16131 (creation durability): the ancestor snapshot stops the sync
+    // walk before already-durable directories — pre-existing parents are
+    // left alone while newly created ones sync innermost-first.
+    #[test]
+    fn created_journal_dir_sync_covers_only_new_dirs() {
+        let dir = TempDir::new().unwrap();
+        let parent = dir.path().join("new-parent");
+        std::fs::create_dir_all(&parent).unwrap();
+        sync_created_journal_dirs(&parent, Some(dir.path()))
+            .expect("a created parent under a durable ancestor syncs cleanly");
+        let ancestor = nearest_existing_ancestor(&parent.join("deeper").join("x"))
+            .expect("ancestor probe reads metadata cleanly");
+        assert_eq!(ancestor.as_deref(), Some(parent.as_path()));
+    }
+    // #557 (ack modes): WorldLimits carries the mode and defaults to
+    // Sync, so every existing world keeps the old contract.
+    #[test]
+    fn world_limits_default_ack_mode_is_sync() {
+        assert_eq!(
+            WorldLimits::default().journal_ack_mode,
+            JournalAckMode::Sync
+        );
+    }
+
+    // #557 (ack modes): Async acknowledges after the write and before
+    // any sync — the journal's own accounting shows the appends
+    // uncovered — and an explicit sync point flushes them; everything
+    // written replays on reopen, in order.
+    #[test]
+    fn journal_async_mode_acks_before_sync_and_sync_point_flushes() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let entries: Vec<JournalEntry> = (0..3)
+            .map(|n| JournalEntry::CapsGranted {
+                granted: vec![format!("cap-{n}")],
+            })
+            .collect();
+        {
+            let (mut journal, _) =
+                FileJournal::open_with_ack_mode(&path, "w", JournalAckMode::Async).unwrap();
+            assert_eq!(journal.ack_mode(), JournalAckMode::Async);
+            assert_eq!(
+                journal.unsynced_appends(),
+                1,
+                "even the header waits for a sync point in async mode"
+            );
+            for entry in &entries {
+                journal.append(entry).unwrap();
+            }
+            assert_eq!(
+                journal.unsynced_appends(),
+                1 + entries.len() as u64,
+                "no append synced on the ack path"
+            );
+            // The bytes are written (a reopen would read them); they
+            // are simply not durable yet.
+            assert_eq!(journal_entries(dir.path()).len(), 1 + entries.len());
+            <FileJournal as WorldJournal>::sync(&mut journal).unwrap();
+            assert_eq!(journal.unsynced_appends(), 0, "the sync point flushes");
+        }
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(&replayed[1..], entries.as_slice());
+    }
+
+    // #557 (ack modes): Batched syncs exactly when the pending count
+    // reaches JOURNAL_ACK_BATCH_SIZE — never before — counted across
+    // append and append_batch entries; the loss window is the partial
+    // batch, and a sync point flushes it early.
+    #[test]
+    fn journal_batched_mode_syncs_once_per_batch() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let entry = JournalEntry::CapsGranted {
+            granted: vec!["chat".to_owned()],
+        };
+        let (mut journal, _) =
+            FileJournal::open_with_ack_mode(&path, "w", JournalAckMode::Batched).unwrap();
+        assert_eq!(journal.unsynced_appends(), 1, "the header is pending");
+        // Fill to one short of the bound: still no sync.
+        for _ in 1..JOURNAL_ACK_BATCH_SIZE - 1 {
+            journal.append(&entry).unwrap();
+        }
+        assert_eq!(journal.unsynced_appends(), JOURNAL_ACK_BATCH_SIZE - 1);
+        // The append that fills the batch flushes it.
+        journal.append(&entry).unwrap();
+        assert_eq!(
+            journal.unsynced_appends(),
+            0,
+            "the batch boundary syncs exactly once"
+        );
+        // A batch append counts its entries toward the same bound:
+        // BATCH-1 entries pend without flushing, and one more single
+        // append crosses the bound and flushes for all of them.
+        let batch = vec![entry.clone(); (JOURNAL_ACK_BATCH_SIZE - 1) as usize];
+        journal.append_batch(&batch).unwrap();
+        assert_eq!(journal.unsynced_appends(), JOURNAL_ACK_BATCH_SIZE - 1);
+        journal.append(&entry).unwrap();
+        assert_eq!(journal.unsynced_appends(), 0);
+        // A partial batch waits, and sync() flushes it early.
+        journal.append(&entry).unwrap();
+        assert_eq!(journal.unsynced_appends(), 1);
+        <FileJournal as WorldJournal>::sync(&mut journal).unwrap();
+        assert_eq!(journal.unsynced_appends(), 0);
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(
+            replayed.len() as u64,
+            1 + 2 * JOURNAL_ACK_BATCH_SIZE,
+            "every batched append replayed: {replayed:?}"
+        );
+    }
+
+    // #557 (ack modes): the mode never reinterprets existing state —
+    // a journal written under one mode replays identically under any
+    // other, including async appends that never reached a sync point
+    // (written bytes survive a process exit; only an OS crash could
+    // have dropped them, which is the mode's documented window).
+    #[test]
+    fn journal_mode_switch_on_reopen_replays_identically() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let entries: Vec<JournalEntry> = (0..4)
+            .map(|n| JournalEntry::CapsGranted {
+                granted: vec![format!("cap-{n}")],
+            })
+            .collect();
+        {
+            let (mut journal, _) =
+                FileJournal::open_with_ack_mode(&path, "w", JournalAckMode::Async).unwrap();
+            for entry in &entries {
+                journal.append(entry).unwrap();
+            }
+            // No sync point: drop is a process exit, not an OS crash.
+        }
+        {
+            let (mut journal, replayed) = FileJournal::open(&path, "w").unwrap();
+            assert_eq!(&replayed[1..], entries.as_slice());
+            journal.append(&entries[0]).unwrap();
+        }
+        let (_journal, replayed) =
+            FileJournal::open_with_ack_mode(&path, "w", JournalAckMode::Batched).unwrap();
+        assert_eq!(replayed.len(), 1 + entries.len() + 1);
+        assert_eq!(&replayed[1..=entries.len()], entries.as_slice());
+    }
+
+    // #557 (ack modes): a compaction is a sync point in every mode —
+    // the rewrite is built, synced and renamed, so afterwards nothing
+    // acknowledged is left uncovered.
+    #[test]
+    fn journal_async_mode_compaction_is_a_sync_point() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let (mut journal, mut entries) =
+            FileJournal::open_with_ack_mode(&path, "w", JournalAckMode::Async).unwrap();
+        let entry = JournalEntry::CapsGranted {
+            granted: vec!["chat".to_owned()],
+        };
+        journal.append(&entry).unwrap();
+        entries.push(entry);
+        assert!(journal.unsynced_appends() > 0);
+        journal.compact(&entries).unwrap();
+        assert_eq!(journal.unsynced_appends(), 0);
+        drop(journal);
+        let (_journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed, entries);
     }
 
     // #560 (option B): appends refuse at the byte cap, the file never
@@ -1670,6 +4043,43 @@ mod tests {
         move |handle| WorldService::new(handle, admin)
     }
 
+    struct DenyAccountAndMembershipGate;
+
+    impl BoundaryGate for DenyAccountAndMembershipGate {
+        fn check(&self, point: EnforcementPoint, _: &str) -> FrameworkOutcome {
+            match point {
+                EnforcementPoint::AccountCreation
+                | EnforcementPoint::WorldMembership
+                | EnforcementPoint::BlobStorage => FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                },
+                _ => FrameworkOutcome::Allow,
+            }
+        }
+    }
+
+    #[test]
+    fn world_store_gate_installer_applies_account_and_world_membership_guards() {
+        // Oracle: id-directory's BoundaryGate contract refuses signup for a
+        // Deny outcome. The same configured gate must protect account signup
+        // and account-bound world membership before the core is spawned.
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let (credential, _) = core.directory_mut().sign_up("ann").unwrap();
+        install_world_boundary_gate(&mut core, Some(Arc::new(DenyAccountAndMembershipGate)));
+        assert!(core.directory_mut().sign_up("bo").is_err());
+        assert!(
+            core.issue_for_account(
+                &credential,
+                WorldScopes::JOIN,
+                CapabilityBounds::default(),
+                "ann",
+            )
+            .is_err()
+        );
+        assert!(core.check_blob_boundary_for(None).is_err());
+    }
+
     #[tokio::test]
     async fn replication_feed_snapshots_exact_bytes_and_follows_durable_appends() {
         let dir = TempDir::new().unwrap();
@@ -1703,31 +4113,49 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.bytes, durable_bytes);
         assert!(first.bytes.ends_with(b"\n"));
+        // The persist journals its append stamp ahead of the entry
+        // (#13938 item 1), and the stamp raises the journal's header
+        // version to the append-stamp version — a header version
+        // change resets each feed from a snapshot, so both feeds
+        // receive one Reset whose bytes are the whole journal after
+        // the durable appends: header at version 19, the stamp, then
+        // the isolation entry.
+        let durable_after = std::fs::read(dir.path().join("journal.jsonl")).unwrap();
         for update in [
             first_updates.recv().await.unwrap(),
             second_updates.recv().await.unwrap(),
         ] {
             match update {
-                crate::world::ReplicationUpdate::Append {
-                    header_version,
-                    entry,
-                } => {
-                    assert_eq!(header_version, first.header_version);
-                    assert!(entry.ends_with(b"\n"));
+                crate::world::ReplicationUpdate::Reset(snapshot) => {
+                    assert_eq!(
+                        snapshot.header_version,
+                        crate::world::JOURNAL_VERSION_APPEND_STAMP
+                    );
+                    assert_eq!(snapshot.bytes, durable_after);
+                    let lines: Vec<JournalEntry> = snapshot
+                        .bytes
+                        .split(|byte| *byte == b'\n')
+                        .filter(|line| !line.is_empty())
+                        .map(|line| serde_json::from_slice(line).unwrap())
+                        .collect();
                     assert!(matches!(
-                        serde_json::from_slice::<JournalEntry>(&entry).unwrap(),
-                        JournalEntry::Isolation {
+                        lines[lines.len() - 2],
+                        JournalEntry::AppendStamp { .. }
+                    ));
+                    assert!(matches!(
+                        lines.last(),
+                        Some(JournalEntry::Isolation {
                             isolation: Isolation::Unisolated
-                        }
+                        })
                     ));
                 }
-                other => panic!("expected durable append, got {other:?}"),
+                other => panic!("expected a reset snapshot, got {other:?}"),
             }
         }
         world.shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn verified_replica_opens_offline_and_matches_writer_records_without_mutating_journal() {
         use crate::world::{
@@ -2359,11 +4787,12 @@ mod tests {
     #[test]
     fn write_lease_entries_survive_jsonl_reopen_with_epoch_intact() {
         // Design #2819 phase 2 (#3804): lease entries appended to a
-        // fresh (version 1) journal bump its header to version 7 on
-        // first write, and a reopen + replay rebuilds the same lease:
-        // holder, monotonic epoch, term, and transition history.
+        // fresh (version 1) journal bump its header to version 16 on
+        // first write (#13711: stamped positions), and a reopen +
+        // replay rebuilds the same lease: holder, monotonic epoch,
+        // term, and transition history.
         use crate::world::{
-            JOURNAL_VERSION_WRITE_LEASE, JournalEntry as Entry, WorldCore, WorldJournal,
+            JOURNAL_VERSION_LEASE_POSITION, JournalEntry as Entry, WorldCore, WorldJournal,
             WorldLimits,
         };
         let dir = TempDir::new().unwrap();
@@ -2375,6 +4804,7 @@ mod tests {
                 to: "native-1".to_owned(),
                 epoch: 1,
                 expires_at_ms: Some(30_000),
+                position: 1,
             })
             .unwrap();
         journal
@@ -2382,6 +4812,7 @@ mod tests {
                 holder: "native-1".to_owned(),
                 epoch: 1,
                 expires_at_ms: 40_000,
+                position: 2,
             })
             .unwrap();
         drop(journal);
@@ -2390,7 +4821,7 @@ mod tests {
         assert!(matches!(
             entries[0],
             Entry::Created {
-                version: JOURNAL_VERSION_WRITE_LEASE,
+                version: JOURNAL_VERSION_LEASE_POSITION,
                 ..
             }
         ));
@@ -2555,7 +4986,50 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn presentation_policy_is_admin_only_and_survives_restart() {
+        // #14731 slice 2b: the policy is journaled before the reply, the
+        // journal header is raised to the version that names the entry,
+        // and a reopened world reads the same policy.
+        let dir = TempDir::new().unwrap();
+        let open = || {
+            open_world(
+                dir.path(),
+                "presented",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                |handle| WorldService::new(handle, Some("admin".to_owned())),
+            )
+        };
+        let policy = id_core::presentation_policy::PresentationPolicy::from_json(
+            r#"{"filters":{"disguise":"allow"},"shaders":{"enabled":true}}"#,
+        )
+        .unwrap();
+        let (service, _) = open().await.unwrap();
+        let refused = service
+            .set_presentation_policy(Some("wrong"), policy.clone())
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("admin denied"), "{refused:#}");
+        assert_eq!(
+            service.presentation_policy().await.unwrap(),
+            id_core::presentation_policy::PresentationPolicy::default()
+        );
+        assert_eq!(
+            service
+                .set_presentation_policy(Some("admin"), policy.clone())
+                .await
+                .unwrap(),
+            policy
+        );
+        service.world().shutdown().await.unwrap();
+
+        let (service, _) = open().await.unwrap();
+        assert_eq!(service.presentation_policy().await.unwrap(), policy);
+        service.world().shutdown().await.unwrap();
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_lower_server_ceiling_refuses_a_restored_grant_and_the_default_keeps_it() {
         // Lounge subscribes to `time.tick` in every `wants`, so the restored
@@ -2628,7 +5102,7 @@ mod tests {
         service.world().shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn restored_program_uses_the_current_server_runtime_ceiling() {
         use iroh_blobs::store::mem::MemStore;
@@ -2983,7 +5457,22 @@ mod tests {
         assert!(modules.load("../../etc/passwd").is_err());
     }
 
-    #[cfg(feature = "sandbox")]
+    #[test]
+    fn module_dir_save_round_trips_across_handles() {
+        let dir = TempDir::new().unwrap();
+        let modules = ModuleDir::new(dir.path().join("modules"));
+        let wasm = b"\0asm\x01\0\0\0";
+        let hash = modules.save(wasm).unwrap();
+        // A fresh handle over the same directory observes the save. This is
+        // the post-crash restore shape: `Ok(hash)` means the module is
+        // loadable, never a journal reference to a missing file.
+        let reopened = ModuleDir::new(dir.path().join("modules"));
+        assert_eq!(reopened.load(&hash).unwrap(), wasm);
+        // Re-saving an installed module is idempotent.
+        assert_eq!(modules.save(wasm).unwrap(), hash);
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn roc_program_state_is_rebuilt_by_replay() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -3045,7 +5534,7 @@ mod tests {
         assert!(view(&svc, &ann).await.contains("count=4"));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_native_world_installs_and_plays_in_process() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter-native").to_vec();
@@ -3096,7 +5585,7 @@ mod tests {
             .collect()
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_journal_is_trimmed_behind_a_checkpoint_and_restart_resumes_from_it() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -3317,6 +5806,8 @@ mod tests {
             execution_profile: None,
             caps_ceiling: None,
             schedules: None,
+            kv: None,
+            blobs: None,
             transfers: None,
             lease: None,
             snapshot: "s".to_owned(),
@@ -3601,7 +6092,7 @@ mod tests {
         WorldCore::restore("w", WorldLimits::default(), committed).unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_missing_module_leaves_chat_working_and_the_program_unavailable() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -3647,7 +6138,7 @@ mod tests {
         svc.world().chat(ann, "still here").await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn view(svc: &WorldService, token: &crate::world::JoinCapability) -> String {
         svc.world().view(token.clone()).await.unwrap().unwrap()
     }
@@ -3728,7 +6219,10 @@ mod tests {
             .unwrap()
             .view;
         let me = view.accounts.iter().find(|a| a.name == "Ann").unwrap();
-        assert!(me.outgoing.as_deref().unwrap_or_default().is_empty());
+        assert_eq!(
+            me.outgoing.as_deref().unwrap_or_default(),
+            [] as [String; 0]
+        );
     }
 
     #[tokio::test]
@@ -3762,5 +6256,225 @@ mod tests {
         let me = view.accounts.iter().find(|a| a.name == "Ann").unwrap();
         assert_eq!(me.outgoing, Some(vec![bo]));
         assert_eq!(view.deliveries.len(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod offline_update_tests {
+    use ed25519_dalek::SigningKey;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
+    use crate::program_update::{BundleUpdate, BundleUpdateError};
+    use crate::world::{InstallPolicy, WorldScopes};
+
+    const COUNTER: &[u8] = include_bytes!("../../../examples/roc-counter/counter.wasm");
+
+    fn release(author: &SigningKey, version: u64, wasm: Vec<u8>) -> ProgramBundle {
+        export(
+            wasm,
+            ProgramSpec {
+                name: "counter",
+                version,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            author,
+        )
+        .unwrap()
+    }
+
+    fn counter_v2() -> Vec<u8> {
+        let mut wasm = COUNTER.to_vec();
+        // An empty custom section: a new module hash, the same program.
+        wasm.extend_from_slice(b"\x00\x05\x04test");
+        wasm
+    }
+
+    /// A durable world in a fresh directory running version 1 of the
+    /// counter line, counted up twice.
+    async fn counted_world_dir(author: &SigningKey) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        drop(FileJournal::open(&dir.path().join("journal.jsonl"), "w").unwrap());
+        let world = OfflineWorld::open(dir.path(), vec![author.verifying_key().to_bytes()])
+            .await
+            .unwrap();
+        world
+            .service
+            .install_bundle(
+                Some(&world.admin),
+                &release(author, 1, COUNTER.to_vec()).to_bytes(),
+                5,
+            )
+            .await
+            .unwrap();
+        let (_, guest) = world
+            .service
+            .world()
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            world
+                .service
+                .world()
+                .input(guest.clone(), b"inc".to_vec())
+                .await
+                .unwrap();
+        }
+        world.close().await.unwrap();
+        dir
+    }
+
+    async fn installed(dir: &Path) -> (Option<String>, Option<crate::world::BundleProvenance>) {
+        let world = OfflineWorld::open(dir, Vec::new()).await.unwrap();
+        let hash = world.service.active_module_hash().await;
+        let record = world.service.active_bundle_provenance().await;
+        world.close().await.unwrap();
+        (hash, record)
+    }
+
+    /// #8546: the offline owner acts on a world directory. Discovery
+    /// reports the later release and changes nothing; a pinned install
+    /// waits for approval; after the owner switches the policy to
+    /// tracking, the update applies and the reopened world runs the new
+    /// release with the policy kept.
+    #[tokio::test]
+    async fn an_offline_world_discovers_switches_policy_and_updates() {
+        let author = SigningKey::from_bytes(&[51; 32]);
+        let trusted = vec![author.verifying_key().to_bytes()];
+        let dir = counted_world_dir(&author).await;
+        let v1 = release(&author, 1, COUNTER.to_vec());
+        let v2 = release(&author, 2, counter_v2());
+        let (v1_hash, before) = installed(dir.path()).await;
+
+        let (record, discovery) = discover_world_updates(dir.path(), &[v2.record(), v1.record()])
+            .await
+            .unwrap();
+        assert_eq!(record.program, v1.identity());
+        assert_eq!(discovery.candidates, vec![v2.identity()]);
+        assert_eq!(
+            installed(dir.path()).await,
+            (v1_hash.clone(), before.clone())
+        );
+
+        let waiting = update_world_program(dir.path(), &v2.to_bytes(), trusted.clone(), 5, false)
+            .await
+            .unwrap();
+        assert!(matches!(waiting, BundleUpdate::ApprovalRequired(_)));
+        assert_eq!(installed(dir.path()).await, (v1_hash, before));
+
+        assert!(
+            set_world_install_policy(dir.path(), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+        let applied = update_world_program(dir.path(), &v2.to_bytes(), trusted, 5, false)
+            .await
+            .unwrap();
+        let BundleUpdate::Applied { module_hash, .. } = applied else {
+            panic!("a tracked in-envelope update applies");
+        };
+        let (hash, record) = installed(dir.path()).await;
+        assert_eq!(hash, Some(module_hash));
+        let record = record.unwrap();
+        assert_eq!(record.program, v2.identity());
+        assert_eq!(record.policy, InstallPolicy::Tracking);
+
+        let history = world_bundle_install_history(dir.path()).unwrap();
+        assert!(history.complete);
+        let lines: Vec<_> = history
+            .installs
+            .iter()
+            .map(|install| {
+                (
+                    install.provenance.program.clone(),
+                    install.provenance.policy,
+                )
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (v1.identity(), InstallPolicy::Pinned),
+                (v2.identity(), InstallPolicy::Tracking),
+            ]
+        );
+        let sequences: Vec<_> = history.installs.iter().map(|i| i.sequence).collect();
+        assert!(
+            sequences[0].unwrap() < sequences[1].unwrap(),
+            "installs are listed oldest first"
+        );
+    }
+
+    /// #8546: a world with no bundle install has no line, so the offline
+    /// acts refuse it and change nothing.
+    #[tokio::test]
+    async fn an_offline_world_without_a_bundle_install_has_no_line() {
+        let author = SigningKey::from_bytes(&[52; 32]);
+        let dir = TempDir::new().unwrap();
+        drop(FileJournal::open(&dir.path().join("journal.jsonl"), "w").unwrap());
+        let v2 = release(&author, 2, counter_v2());
+
+        let error = update_world_program(dir.path(), &v2.to_bytes(), Vec::new(), 5, true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<BundleUpdateError>(),
+            Some(&BundleUpdateError::NotABundleInstall)
+        );
+        assert!(
+            set_world_install_policy(dir.path(), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+        assert!(
+            discover_world_updates(dir.path(), &[v2.record()])
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            world_bundle_install_history(dir.path()).unwrap(),
+            BundleInstallHistory {
+                installs: Vec::new(),
+                complete: true,
+            }
+        );
+    }
+}
+
+#[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod guest_admission_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::guest_burn::GuestBurnBudget;
+    use crate::world_limits::RuntimeLimits;
+
+    const COUNTER: &[u8] = include_bytes!("../../../examples/roc-counter/counter.wasm");
+
+    /// The install and restore paths share one admission setup
+    /// (#19350): the runtime's burn budget and the shared account
+    /// registry, which a bare instance does not carry.
+    #[test]
+    fn a_guest_admitted_under_the_runtime_gets_its_budget_and_registry() {
+        let runtime = RuntimeLimits::default();
+        let mut guest = crate::sandbox::Sandbox::compile(COUNTER, runtime.sandbox)
+            .unwrap()
+            .instantiate(1)
+            .unwrap();
+        assert!(!guest.has_account_registry());
+        admit_guest_under(&mut guest, &runtime);
+        assert!(guest.has_account_registry());
+        assert!(Arc::ptr_eq(
+            guest.burn_budget(),
+            &GuestBurnBudget::shared_for(runtime.guest_burn_concurrency)
+        ));
     }
 }

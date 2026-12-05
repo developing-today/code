@@ -1,0 +1,35 @@
+=== ISSUE 12677 ===
+TITLE: quota surface: /api/quota/pools returns 'Unsupported provider' — conductor measurement gate closes all pools, dispatch launches 0
+STATE: closed  ID: 6547598824
+LABELS: status/needs-triage, queue/queued, epic/opencode-platform, primary-parent/opencode-platform, stray-work
+ASSIGNEES: 
+BODY:
+<!-- agent-note:v1 agent=archer state=filed -->
+
+## Problem
+
+The session conductor's dispatch currently yields 0 launches because per-pool quota attribution is unavailable from the quota surface it consumes:
+
+- `/api/quota/pools` returns "Unsupported provider"
+- `/api/quota/` 404s
+- the census reports `unlisted 1`
+
+With no pool attribution readable, the measurement gate closes all pools and dispatch launches nothing (observed in the conductor's latest cycles, 2026-11-22T00:20Z and 00:40Z).
+
+## Source
+
+Surfaced by the #1187 closeout verification (2026-11-22, Lane AH record: https://github.com/developing-today/code/issues/1187#issuecomment-7085559465), where it is named as a live-operations gap in the quota surface — explicitly NOT a #1187 dispatch defect; #1187's own criteria are all verified and the issue is being closed on that evidence.
+
+Adjacent but distinct: #10630 covers console-scrape resilience for scraped pools; this issue is the pools API's provider attribution that the conductor's measurement gate reads.
+
+## Done when
+
+`/api/quota/pools` returns per-pool attribution for the pools the conductor routes to (no "Unsupported provider" for a held provider), and a conductor cycle with quota headroom launches again — or the surface's intended replacement is named here and the conductor is pointed at it.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T11:53:02Z dezren39: Triage verdict (lane code-h, 2026-11-24): still open, diagnosis already recorded by lane AK (2026-11-22) and mitigation by Decision 009. Fresh read: no fix has landed. The endpoint itself belongs to the OpenChamber fork 
+2026-11-25T15:35:18Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** task 23086 — live claimed task in repo-health-code-pilot - **Found via:** monitor reconciliation - **Task:** Reverse claim
+2026-11-26T12:32:02Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-26 06:14 CST; task 23086 - **Found via:** monitor reconciliation - **Task:** Claim-evaporation repair: the 
+2026-11-29T12:47:50Z dezren39: <!-- agent-note:v1 agent=xaltha lane=0647-L05 state=claimed -->  Lane 0647-L05 (Xaltha seat) claiming the build half of this issue: implement `GET /api/quota/pools` in developing-today-forks/openchamber (`packages/web/se
+--- BLOCKED_BY ---

@@ -22,6 +22,7 @@
 
 pub mod abuse;
 pub mod access;
+pub mod admission_gate;
 pub mod append_list;
 pub mod append_list_client;
 pub mod array_address;
@@ -33,9 +34,12 @@ pub mod boundary_surfaces;
 pub mod canonical_cbor;
 pub mod connectivity;
 pub mod content_id;
+pub mod custody;
 pub mod discovery;
 pub mod durable_write;
+pub mod existence_receipt;
 pub mod frames;
+pub mod freshness;
 pub mod graph;
 pub mod hash_profile;
 pub mod hex;
@@ -45,16 +49,28 @@ pub mod id_shape;
 pub mod id_uri;
 pub mod id_uri_format;
 pub mod id_uri_parse;
+pub mod id_uri_v2;
+pub mod idbundle;
 pub mod intranet;
 pub mod ip_evidence;
 pub mod iroh_hash;
 pub mod json_unique;
 pub mod key_envelope;
+pub mod layout;
+pub mod location_ref;
+pub mod login_binding;
 pub mod membership;
+pub mod migration_control;
 pub mod namespace_definition;
 pub mod numeric_order;
 pub mod numeric_value;
+pub mod oidc_login;
+pub mod opaque_login;
 pub mod port;
+pub mod presentation_asset;
+pub mod presentation_fallback;
+pub mod presentation_filter;
+pub mod presentation_policy;
 pub mod rejection;
 pub mod residency;
 pub mod residency_inventory;
@@ -62,6 +78,8 @@ pub mod sanctions;
 pub mod sanctions_store;
 pub mod seed_phrase;
 pub mod signed_envelope;
+pub mod social_object;
+pub mod stream_record;
 pub mod swarm;
 pub mod sync_method;
 pub mod text;
@@ -72,14 +90,19 @@ pub mod tuple;
 pub mod typed_value;
 mod unicode;
 pub use unicode::is_format_char;
+pub mod vfs_location;
 pub mod waiting;
+pub mod world_definition;
+pub mod world_key_status;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_forgeries;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod petname;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
+pub mod screen_codec;
+#[cfg(feature = "world-state")]
 pub mod world_presentation;
 
 #[cfg(feature = "web")]

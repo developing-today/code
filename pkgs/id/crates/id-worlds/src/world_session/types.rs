@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 use crate::directory_auth::Signed;
+use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
 use crate::world::{
     CapabilityBounds, FileScope, Isolation, MetricsSnapshot, SessionId, WorldEvent, WorldHandle,
     WorldMetrics, WorldPolicy, WorldSnapshot,
@@ -36,6 +37,12 @@ pub const MAX_ADMIN_TOKEN_BYTES: usize = 256;
 /// Sent with a capability ceiling change: unlike a profile, it takes effect now.
 pub(crate) const CAPS_CEILING_NOTICE: &str =
     "ceiling saved; it applies immediately to new uses and active subscriptions";
+/// Sent with a presentation policy change: it applies at once, to the
+/// next render.
+pub(crate) const PRESENTATION_POLICY_SAVED: &str =
+    "presentation policy saved; it applies to the next render";
+/// Sent with a presentation policy read.
+pub(crate) const PRESENTATION_POLICY_CURRENT: &str = "current presentation policy";
 
 /// Simultaneous bounded module uploads accepted by a world service.
 pub(crate) const MAX_CONCURRENT_MODULE_UPLOADS: usize = 2;
@@ -45,6 +52,12 @@ pub(crate) const MAX_CONCURRENT_MODULE_UPLOADS: usize = 2;
 pub enum Inbound {
     /// A complete text frame no larger than [`MAX_FRAME_BYTES`].
     Text(String),
+    /// A complete binary frame no larger than [`MAX_FRAME_BYTES`], on a
+    /// transport that carries bytes. Client frames are text by protocol,
+    /// so the driver fails a binary frame safely, exactly like
+    /// [`Inbound::Unsupported`]; the variant exists so byte-capable
+    /// transports can report the frame instead of discarding it.
+    Bytes(Vec<u8>),
     /// A frame larger than [`MAX_FRAME_BYTES`] (its contents are discarded).
     Oversized,
     /// A frame that is not UTF-8 text.
@@ -53,18 +66,45 @@ pub enum Inbound {
     Closed,
 }
 
-/// Moves whole text frames for one session.
+/// Moves whole frames for one session.
 ///
 /// `recv` must be cancel-safe: the driver races it against world events and a
 /// cancelled call must not lose or split a frame.
 pub trait SessionIo: Send {
     /// Next inbound frame.
     fn recv(&mut self) -> impl Future<Output = Inbound> + Send;
-    /// Send one frame. Returns `false` when the peer is gone.
+    /// Send one text frame. Returns `false` when the peer is gone.
     fn send(&mut self, frame: String) -> impl Future<Output = bool> + Send;
+    /// Whether this transport can carry binary frames. Only a session
+    /// on a byte-capable transport may negotiate binary screen patches
+    /// (F12.11 phase 3); on any other transport the negotiation falls
+    /// back to the JSON patch path.
+    fn supports_bytes(&self) -> bool {
+        false
+    }
+    /// Send one binary frame. Returns `false` when the peer is gone —
+    /// and on transports that cannot carry bytes, which never send.
+    fn send_bytes(&mut self, frame: Vec<u8>) -> impl Future<Output = bool> + Send {
+        let _ = frame;
+        std::future::ready(false)
+    }
     /// Mark this session authorized after its application-level
     /// capability or admin credential has been validated.
     fn mark_authorized(&mut self) {}
+
+    /// An authenticated account supplied by the server-side transport.
+    /// This is billing context only; it never grants world authority and
+    /// must not be derived from a client frame. Capability-only transports
+    /// leave it unset.
+    fn authenticated_caller_account(&self) -> Option<&str> {
+        None
+    }
+
+    /// Identity-free outbound send counters for this connection, when the
+    /// session runner provides them.
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        None
+    }
 }
 
 /// Tunables for [`run_session_with`].
@@ -72,18 +112,40 @@ pub trait SessionIo: Send {
 pub struct SessionConfig {
     /// How long a peer may take to send its first frame.
     pub join_timeout: Duration,
+    /// How long a joined session may go with no activity before the
+    /// server ends it. The main loop re-arms this deadline on every
+    /// iteration, so any inbound frame, world event, or view send
+    /// counts as activity; only a session silent for the whole window
+    /// is reaped — its presence clears and its hub permit is released.
+    /// The default matches the SSH transport's inactivity timeout
+    /// (`world_ssh::INACTIVITY_TIMEOUT`, 10 minutes), so both session
+    /// transports reap idle peers on the same posture.
+    pub idle_timeout: Duration,
     /// The server blob store documents are served from, when the
     /// transport holds one the world service does not (the SSH shell
     /// receives the store directly; D1-040 decision 7). Falls back to
     /// the world service's own blob store when `None`.
     pub documents_store: Option<Store>,
+    /// The carrier this session arrives on, when the transport declares
+    /// one (#18621). Paired with `join_policy`, it gates `join` frames:
+    /// transports that cannot name their carrier (in-memory tests, the
+    /// WebSocket front door) leave it `None` and are not gated.
+    pub carrier: Option<CarrierKind>,
+    /// The world's declared minimum-carrier join policy (#18621). When
+    /// both this and `carrier` are set, a `join` below the minimum tier
+    /// is refused with the policy's named reason, or admitted read-only
+    /// when the policy allows read-only joins below the minimum.
+    pub join_policy: Option<WorldJoinPolicy>,
 }
 
 impl Default for SessionConfig {
     fn default() -> Self {
         Self {
             join_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         }
     }
 }
@@ -182,16 +244,42 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
 ];
 
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ClientFrame {
     Join {
         capability: String,
+        /// The module identity verified by the client before opening this
+        /// session. Required whenever the world currently has an active
+        /// module; the actor compares it at the snapshot/admission point.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_module_hash: Option<String>,
+        /// SHA-256 identity of the exact signed release manifest. This binds
+        /// the capability declaration and publisher to the same preflight.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_release_identity: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]
         screen_patches: bool,
+        /// Opt in to negotiated binary screen patches (F12.11 phase 3,
+        /// contract revision 12): when `screen_patches` is also set and
+        /// the transport carries bytes, patch frames arrive as versioned
+        /// MessagePack binary frames instead of JSON `view` frames.
+        /// Anywhere else — no patch opt-in, a text-only transport — the
+        /// session keeps the JSON patch path unchanged. Omitted by
+        /// clients that predate the revision.
+        #[serde(default)]
+        screen_msgpack: bool,
+        /// Opt in to compressed binary screen patches (F12.11 phase 4,
+        /// contract revision 16): when `screen_msgpack` is also set,
+        /// patch frames arrive as compressed version-2 MessagePack
+        /// frames whenever compression makes the complete frame
+        /// smaller, and as version-1 frames otherwise. Omitted by
+        /// clients that predate the revision.
+        #[serde(default)]
+        screen_compress: bool,
         /// Resume token from this client's last applied view. A cursor, not a
         /// credential: the join capability above still authorizes the session,
         /// and an unknown, stale or foreign token simply gets a full view.
@@ -204,6 +292,10 @@ pub(crate) enum ClientFrame {
         /// it and serves full views at reduced fidelity, same authority.
         #[serde(default)]
         agent_profile: bool,
+        /// Input affordances of this presenter. This is descriptive session
+        /// metadata, not an authority grant; omitted by older clients.
+        #[serde(default)]
+        device_input: Option<serde_json::Value>,
     },
     Info {
         capability: String,
@@ -366,6 +458,16 @@ pub(crate) enum ClientFrame {
         admin_token: Option<String>,
         capability: Option<String>,
     },
+    /// Admin: replace the world's presentation policy (design #5970 slice
+    /// 2b). The policy is validated, journaled and applies at once.
+    SetPresentationPolicy {
+        admin_token: String,
+        policy: id_core::presentation_policy::PresentationPolicy,
+    },
+    /// Read the world's presentation policy. It needs no token: the
+    /// policy is public pre-join metadata (#5970 §5), so a client can
+    /// see what a world allows before it joins.
+    PresentationPolicyInfo {},
     /// Show this world's capability grants, wants and usage.
     Caps {
         capability: String,
@@ -546,7 +648,7 @@ pub struct ModuleSignature {
 }
 
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ServerFrame<'a> {
@@ -728,6 +830,11 @@ pub(crate) enum ServerFrame<'a> {
         update: crate::world::ExecutionProfileUpdate,
         message: &'static str,
     },
+    /// The world's presentation policy, after a change or on request.
+    PresentationPolicy {
+        policy: id_core::presentation_policy::PresentationPolicy,
+        message: &'static str,
+    },
     /// The capability report after a ceiling change, and a notice that the
     /// change applied immediately.
     CapsCeiling {
@@ -777,6 +884,9 @@ pub(crate) enum ServerFrame<'a> {
         /// error, so their serialized shape is unchanged.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
+        /// Whether the caller may retry this refusal after capacity recovers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retryable: Option<bool>,
     },
     /// A pointer event the host refused (#1831 slice S2): the event the
     /// environment cannot produce, or that the target app did not
@@ -875,11 +985,15 @@ pub enum InstallError {
     UntrustedModule,
     /// The blob could not be pinned or the world actor refused activation.
     Unavailable,
+    /// A program update (#8546) was refused because the running program's
+    /// state did not carry into the replacement. The running program, its
+    /// state and its install record are unchanged.
+    StateNotCarried,
 }
 
 /// One source file in a compile request.
 #[derive(Debug, Deserialize)]
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 pub(crate) struct CompileFile {
     pub(crate) name: String,
     pub(crate) content: String,
@@ -893,6 +1007,7 @@ pub struct WorldService {
     pub(crate) blobs: Option<Store>,
     pub(crate) module_pin: Arc<Mutex<Option<TempTag>>>,
     pub(crate) module_hash: Arc<RwLock<Option<String>>>,
+    pub(crate) module_provenance: Arc<RwLock<Option<crate::world::ModuleProvenance>>>,
     pub(crate) upload_slots: Arc<Semaphore>,
     pub(crate) module_dir: Option<crate::world_store::ModuleDir>,
     pub(crate) records: Option<Arc<crate::world_records::RecordsStore>>,
@@ -906,6 +1021,7 @@ pub struct WorldService {
     pub(crate) runtime: crate::world_limits::RuntimeLimits,
     pub(crate) mail: Option<Arc<dyn crate::directory_mail::MailSink>>,
     pub(crate) outbox: Option<Arc<Mutex<crate::envelope_outbox::Outbox>>>,
+    pub(crate) envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
     pub(crate) profile_operation: Arc<Mutex<()>>,
     /// The world's host metrics registry (F11.7), shared with the actor:
     /// the session layer records the frame bytes it sends into it.

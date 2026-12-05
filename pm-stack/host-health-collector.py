@@ -12,6 +12,11 @@ derives its watchdog items from:
 
   - the opencode claimant mode file (~/.local/state/opencode-claimant/mode):
     missing / unreadable / invalid contents, or the live|shadow value;
+  - the active host name, so a watchdog card names which host it saw;
+  - the pm-dashboard-backup run record (~/backups/dashboard/.last-run.json):
+    the newest generation's date, finish time, result, failing step,
+    archive sha, and per-leg outcomes — the restore point the watchdog
+    names when a generation fails (#3989 criterion 6);
   - user unit states: pm-git-sync (the deploy-by-merge path, #8171),
     pm-projector-reconcile, pm-kaneo-sync-guard (#10137), and
     pm-dashboard-backup (daily ~04:30 cadence; last success recorded so
@@ -38,7 +43,9 @@ Run on the laptop:
 
 import argparse
 import json
+import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -48,6 +55,8 @@ from pathlib import Path
 HOME = Path.home()
 DEFAULT_OUTPUT = HOME / ".local" / "state" / "pm-aggregator" / "host-health.json"
 DEFAULT_MODE_FILE = HOME / ".local" / "state" / "opencode-claimant" / "mode"
+DEFAULT_RUN_RECORD = HOME / "backups" / "dashboard" / ".last-run.json"
+DEFAULT_FLAKE_LOCK = Path(__file__).resolve().parents[1] / "flake.lock"
 
 UNITS = [
     "pm-git-sync",
@@ -89,6 +98,12 @@ def parse_args(argv):
         default=str(DEFAULT_MODE_FILE),
         metavar="PATH",
         help="claimant mode file (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--run-record",
+        default=str(DEFAULT_RUN_RECORD),
+        metavar="PATH",
+        help="pm-dashboard-backup JSON run record (default: %(default)s).",
     )
     return parser.parse_args(argv)
 
@@ -207,11 +222,181 @@ def read_claimant_mode(mode_file):
     }
 
 
+def read_host_name():
+    """Active host name for the snapshot (#3989 criterion 6).
+
+    socket.gethostname() cannot fail loudly here: an empty value reads
+    as unknown, never as a blank host the watchdog would trust."""
+    try:
+        name = socket.gethostname().strip()
+    except Exception as exc:
+        return {"state": "unknown", "detail": f"hostname unreadable: {exc}"}
+    if not name:
+        return {"state": "unknown", "detail": "hostname is empty"}
+    return {"host": name}
+
+
+def read_opencode_runtime(proc_root=Path("/proc"), flake_lock=DEFAULT_FLAKE_LOCK):
+    """Report the OpenCode service executable revision against this repo's pin.
+
+    The process executable is read through /proc/<MainPID>/exe, not inferred
+    from systemd's configured ExecStart. A path without an embedded build
+    revision is unknown rather than treated as a match.
+    """
+    try:
+        result = subprocess.run(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "opencode.service",
+                "--property=ActiveState,MainPID",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except Exception as exc:
+        return {"state": "unknown", "detail": f"cannot inspect opencode.service: {exc}"}
+    if result.returncode != 0:
+        return {
+            "state": "unknown",
+            "detail": f"systemctl show opencode.service failed: {result.stderr.strip()[:200]}",
+        }
+    props = {}
+    for line in result.stdout.splitlines():
+        key, _, value = line.partition("=")
+        props[key.strip()] = value.strip()
+    if props.get("ActiveState") != "active":
+        return {
+            "state": "down",
+            "activeState": props.get("ActiveState") or "unknown",
+            "detail": "opencode.service is not active",
+        }
+    try:
+        pid = int(props.get("MainPID", ""))
+        if pid <= 0:
+            raise ValueError("MainPID is not positive")
+        executable = os.readlink(Path(proc_root) / str(pid) / "exe")
+    except Exception as exc:
+        return {
+            "state": "unknown",
+            "detail": f"cannot read running opencode executable: {exc}",
+        }
+
+    deleted = executable.endswith(" (deleted)")
+    path = executable.removesuffix(" (deleted)")
+    match = re.search(r"(?:^|[/-])opencode-[^/]*\+([0-9a-f]{7,40})(?:/|$)", path)
+    runtime_revision = match.group(1) if match else None
+    try:
+        lock = json.loads(Path(flake_lock).read_text())
+        root = lock["nodes"][lock["root"]]
+        input_node = root["inputs"]["opencode"]
+        if isinstance(input_node, dict):
+            input_node = input_node.get("follows")
+            if isinstance(input_node, list):
+                input_node = input_node[-1]
+        expected_revision = lock["nodes"][input_node]["locked"]["rev"]
+        if not isinstance(expected_revision, str) or not re.fullmatch(
+            r"[0-9a-f]{40}", expected_revision
+        ):
+            raise ValueError("locked opencode revision is not a full commit hash")
+    except Exception as exc:
+        return {
+            "state": "unknown",
+            "pid": pid,
+            "executable": executable,
+            "deleted": deleted,
+            "runtimeRevision": runtime_revision,
+            "detail": f"cannot read pinned opencode revision: {exc}",
+        }
+    if not runtime_revision or deleted:
+        return {
+            "state": "unknown",
+            "pid": pid,
+            "executable": executable,
+            "deleted": deleted,
+            "runtimeRevision": runtime_revision,
+            "expectedRevision": expected_revision,
+            "detail": "running executable has no usable embedded revision",
+        }
+    state = "match" if expected_revision.startswith(runtime_revision) else "mismatch"
+    return {
+        "state": state,
+        "pid": pid,
+        "executable": executable,
+        "deleted": deleted,
+        "runtimeRevision": runtime_revision,
+        "expectedRevision": expected_revision,
+    }
+
+
+BACKUP_RESULTS = ("complete", "failed")
+
+
+def read_backup_record(run_record):
+    """Newest verified backup generation (#3989 criterion 6).
+
+    Passes through the pm-dashboard-backup run record
+    (~/backups/dashboard/.last-run.json): generation date, finish
+    time, result, failing step, archive sha, and per-leg outcomes —
+    the restore point the watchdog names. A missing, unreadable,
+    unparseable, or shapeless record reads as state "unknown" WITH
+    the reason: this collector never invents a generation."""
+    path = Path(run_record)
+    try:
+        raw = path.read_text()
+    except Exception as exc:
+        return {"state": "unknown", "detail": f"run record unreadable: {exc}"}
+    try:
+        parsed = json.loads(raw)
+    except Exception as exc:
+        return {"state": "unknown", "detail": f"run record unparseable: {exc}"}
+    if not isinstance(parsed, dict):
+        return {"state": "unknown", "detail": "run record is not a JSON object"}
+    result = parsed.get("result")
+    date = parsed.get("date")
+    finished_at = parsed.get("finished_at")
+    if result not in BACKUP_RESULTS or not isinstance(date, str) or not date:
+        return {
+            "state": "unknown",
+            "detail": "run record has no complete|failed result with a date",
+        }
+    if not isinstance(finished_at, str) or not finished_at:
+        return {
+            "state": "unknown",
+            "detail": "run record has no finished_at timestamp",
+        }
+    destinations = parsed.get("destinations")
+    if not isinstance(destinations, dict):
+        destinations = {}
+    # Snapshot convention is camelCase (cf. show_unit translating
+    # ActiveState -> activeState); translate once, at this boundary.
+    started = parsed.get("started_at")
+    finished = parsed.get("finished_at")
+    failing = parsed.get("failing_step")
+    sha = parsed.get("archive_sha256")
+    exit_code = parsed.get("exit_code")
+    return {
+        "date": date,
+        "startedAt": started if isinstance(started, str) else None,
+        "finishedAt": finished,
+        "result": result,
+        "exitCode": exit_code if isinstance(exit_code, int) else None,
+        "failingStep": failing if isinstance(failing, str) else None,
+        "archiveSha256": sha if isinstance(sha, str) else None,
+        "destinations": {str(k): str(v) for k, v in destinations.items()},
+    }
+
+
 def main(argv=None):
     args = parse_args(argv)
     snapshot = {
         "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "host": read_host_name(),
         "claimantMode": read_claimant_mode(args.mode_file),
+        "backup": read_backup_record(args.run_record),
+        "opencode": read_opencode_runtime(),
         "units": {},
         "timers": {},
     }

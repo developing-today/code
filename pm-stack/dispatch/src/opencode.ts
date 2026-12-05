@@ -6,6 +6,10 @@ import { readFile } from "node:fs/promises";
 import type { ModelRef } from "./validate.ts";
 import { outboundTimeout } from "./fetchTimeout.ts";
 
+// The OpenCode server caps each session.list page at 200. Cleanup drains
+// its opaque cursor rather than treating one full page as a complete list.
+const SESSION_LIST_LIMIT = 200;
+
 export class OpenCodeError extends Error {
   status = 502;
   constructor(
@@ -50,7 +54,7 @@ export class OpenCodeClient {
     return `Basic ${Buffer.from(`opencode:${data.password}`).toString("base64")}`;
   }
 
-  private async api(method: string, path: string, body?: unknown): Promise<unknown> {
+  private async api(method: string, path: string, body?: unknown, unwrapData = true): Promise<unknown> {
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}${path}`, {
@@ -83,7 +87,7 @@ export class OpenCodeClient {
       throw new OpenCodeError(`opencode ${method} ${path} returned a non-JSON response (HTTP ${res.status})`);
     }
     // The v2 API wraps responses in a {data: …} envelope.
-    if (typeof parsed === "object" && parsed !== null && "data" in parsed) {
+    if (unwrapData && typeof parsed === "object" && parsed !== null && "data" in parsed) {
       return (parsed as { data: unknown }).data;
     }
     return parsed;
@@ -102,6 +106,37 @@ export class OpenCodeClient {
     return { id: data.id };
   }
 
+  /**
+   * The bare `opencode-go` model rides the active OpenCode Console login.
+   * Read that integration's active-first connection list so dispatch can
+   * guard the same account and pin the created session to its explicit
+   * account provider.
+   */
+  async activeIntegrationCredentialLabel(integrationId: string, directory: string): Promise<string> {
+    const data = (await this.api("GET", `/api/integration?directory=${encodeURIComponent(directory)}`)) as unknown;
+    if (!Array.isArray(data)) throw new OpenCodeError("opencode integration list returned no array");
+    const integration = data.find(
+      (item): item is { id: string; connections?: unknown } =>
+        typeof item === "object" && item !== null && "id" in item && (item as { id?: unknown }).id === integrationId,
+    );
+    if (!integration || !Array.isArray(integration.connections)) {
+      throw new OpenCodeError(`opencode integration ${integrationId} has no connection list`);
+    }
+    // OpenCode guarantees credentials are ordered active-first; environment
+    // connections may follow but are not console accounts for this guard.
+    const active = integration.connections.find(
+      (connection): connection is { type: string; label?: unknown } =>
+        typeof connection === "object" &&
+        connection !== null &&
+        "type" in connection &&
+        (connection as { type?: unknown }).type === "credential",
+    );
+    if (!active || typeof active.label !== "string" || !active.label.trim()) {
+      throw new OpenCodeError(`opencode integration ${integrationId} has no active credential label`);
+    }
+    return active.label.trim();
+  }
+
   async sendPrompt(sessionId: string, text: string): Promise<void> {
     await this.api("POST", `/api/session/${encodeURIComponent(sessionId)}/prompt`, { text });
   }
@@ -110,8 +145,49 @@ export class OpenCodeClient {
     await this.api("DELETE", `/api/session/${encodeURIComponent(sessionId)}`);
   }
 
-  async listSessions(): Promise<unknown> {
-    return this.api("GET", "/api/session");
+  async *listSessions(): AsyncGenerator<unknown> {
+    let cursor: string | undefined;
+    const seenCursors = new Set<string>();
+    while (true) {
+      const query = new URLSearchParams({ limit: String(SESSION_LIST_LIMIT) });
+      if (cursor === undefined) query.set("order", "asc");
+      else query.set("cursor", cursor);
+
+      // session.list returns both `data` and `cursor`; the generic API
+      // helper's ordinary data unwrap would discard the pagination cursor.
+      const page = (await this.api("GET", `/api/session?${query}`, undefined, false)) as {
+        data?: unknown;
+        cursor?: { next?: unknown };
+      } | null;
+      if (
+        typeof page !== "object" ||
+        page === null ||
+        !Array.isArray(page.data) ||
+        typeof page.cursor !== "object" ||
+        page.cursor === null ||
+        Array.isArray(page.cursor) ||
+        page.data.length > SESSION_LIST_LIMIT
+      ) {
+        throw new OpenCodeError("opencode session list returned an ambiguous page; retained");
+      }
+
+      for (const session of page.data) yield session;
+
+      const next = page.cursor.next;
+      // The server's page contract makes cursor.next authoritative: it
+      // can be present on a short non-empty page too. Only a missing
+      // next cursor on a short page proves this traversal is complete.
+      if (next === undefined && page.data.length < SESSION_LIST_LIMIT) return;
+      if (typeof next !== "string" || !next) {
+        const reason = page.data.length === SESSION_LIST_LIMIT ? "full page has no next cursor" : "invalid next cursor";
+        throw new OpenCodeError(`opencode session list ${reason}; retained`);
+      }
+      if (seenCursors.has(next) || next === cursor) {
+        throw new OpenCodeError("opencode session list cursor repeated; retained");
+      }
+      seenCursors.add(next);
+      cursor = next;
+    }
   }
 
   /** Read one session's current state (issue #5555): the raw session

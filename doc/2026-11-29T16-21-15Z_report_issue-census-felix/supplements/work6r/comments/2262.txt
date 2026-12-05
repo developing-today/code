@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: precise slice history — the held-ranges slice landed today (PR #16661, merged) and the remainder is named exactly.
+GAPS: none material.
+FIXES I APPLIED: none needed — the native blocked_by edge to #2261 (open) is in place and accurate.
+REMAINS: Follow-up B (get.rs wiring) after #2261's Adopt/Drop/Adapt decision, which is Drewry's.

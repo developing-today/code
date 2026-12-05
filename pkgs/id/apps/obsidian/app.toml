@@ -1,0 +1,21 @@
+[app]
+id = "obsidian"
+name = "Obsidian Vault"
+version = "0.1.0"
+description = "Zettelkasten vault and wiki with verbatim YAML frontmatter, wikilinks, backlink index, graph view, and composable id-layout."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/obsidian"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/obsidian-web.wasm"
+purity = "impure"
+permissions = ["notes", "graph.read", "layout.self"]

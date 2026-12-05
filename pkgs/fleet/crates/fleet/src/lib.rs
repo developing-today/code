@@ -1,0 +1,31 @@
+//! Library surface for the `fleet` multicall binary crate.
+//!
+//! The crate is primarily a binary (`src/main.rs`, one `[[bin]]`
+//! target). This library target exists so `cargo test -p fleet
+//! --lib ...` resolves: it exposes the `id` domain module closure
+//! whose unit tests (notably the `id_serve` envelope golden tests,
+//! #16326) must be selectable without building the whole multicall
+//! binary harness.
+//!
+//! Only the modules the `id` domain references via `crate::` live
+//! here (`id_key`, `id_postcard`, `id_proxy`, `id_serve`); every
+//! module is gated on the same `id` feature as the binary's own
+//! `mod` declarations, so feature-combination builds (notably
+//! `--no-default-features` for the connect variant) see an empty
+//! library that still compiles.
+//!
+//! The `generate` module (GEN-01, #18642) is library-only: the typed,
+//! in-memory generation contract later generator slices consume. It is
+//! gated on its own `generate` feature, in the full variant only, and
+//! has no CLI verb yet.
+
+#[cfg(feature = "generate")]
+pub mod generate;
+#[cfg(feature = "id")]
+pub mod id_key;
+#[cfg(feature = "id")]
+pub mod id_postcard;
+#[cfg(feature = "id")]
+pub mod id_proxy;
+#[cfg(feature = "id")]
+pub mod id_serve;

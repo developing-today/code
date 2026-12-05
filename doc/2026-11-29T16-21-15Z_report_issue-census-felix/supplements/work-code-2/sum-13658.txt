@@ -1,0 +1,55 @@
+=== ISSUE 13658 ===
+TITLE: story: our own OIDC/SAML/SSO identity provider
+STATE: open  ID: 6567413987
+LABELS: kind/feature, status/in-progress, priority/high, app/id, effort/l, meta/epic, epic/id-program, roadmap/id-program
+ASSIGNEES: 
+BODY:
+## User story
+
+As the operator of our own services, I want one self-hosted identity provider issuing OIDC + SAML SSO for our own services — pm-stack, the mcpx and Desktop Commander doors ([#13404 — Desktop Commander front door endpoint](https://github.com/developing-today/code/issues/13404)), OpenChamber, fleet surfaces — so that sign-in across our estate runs on our own identity instead of a patchwork of third-party IdPs and per-service arrangements.
+
+Motivation:
+
+- One identity: the same person, service, and policy across every service, instead of a separate account story per service.
+- Our own trust anchor: signing keys and certificates issued from our own PKI, under our own control, instead of trusting a vendor's keys for our own estate.
+- No per-service vendor dependency: adding a service means registering a relying party with our provider, not adopting another third-party IdP or inventing a one-off sign-in scheme.
+
+Done at the story level looks like: our provider is the sign-in path for at least one service of each class in the acceptance criteria below, its signing keys come from our PKI and can be rotated without breaking sign-in, and a new service can be onboarded by configuration against our provider rather than by choosing a new identity vendor.
+
+This story does not start from a blank page. It is the story-level frame over the SSO program that already exists — parent issue [#9077 — parent SSO program issue itself](https://github.com/developing-today/code/issues/9077) and its children — plus the PKI foundation and the SAML scope, which the existing program does not cover. The "Prior work and references" section below is the map; the slice plan builds on those pieces rather than re-specifying them.
+
+## Scope + acceptance criteria
+
+- [ ] PKI foundation exists: root CA, an issuing intermediate, and cert-generation tooling (Slice 1).
+- [ ] OIDC discovery + JWKS signing works: the provider publishes its discovery document and a JWKS signed from PKI-issued keys.
+- [ ] SAML IdP metadata + signing works: the provider publishes signed SAML IdP metadata and signs SAML responses.
+- [ ] At least one relying party from each class signs in end-to-end: a web app, and a CLI/API surface.
+- [ ] Signing-key rotation is demonstrated: a new signing key is published and trusted, and the old key is retired, without breaking sign-in.
+- [ ] Operators can issue and revoke service certificates from the PKI.
+- [ ] Provider accounts bind to pkgs/id accounts via the binding ceremony in [#2852 — hosted provisioning SSO ID binding](https://github.com/developing-today/code/issues/2852) (recorded as acceptance debt in the provider child issue, not an afterthought).
+
+## Prior work and references
+
+Search record (2026-11-23, GitHub issue search over developing-today/code, counts confirmed from the search API): `oidc` 222 hits, `saml` 4, `sso` 71, `"identity provider"` 73, `idp` 20, `oauth` 170, `login` 301, `auth` 1185. The `login`/`auth` counts are broad and noisy; the relevant hits are below.
+
+**Plain findings first:**
+
+- **SAML is new ground.** All 4 `saml` hits are the github-backup estate mirror and GitHub-org SAML access — no prior SAML IdP design, issue, or design record found. The SAML scope in this story is genuinely new work, not a re-specification.
+- **Number corrections to the original brief for this story:** the Google federated-login issue is [#13412 — Google federated login door work](https://github.com/developing-today/code/issues/13412), a child of #9077. [#12412 — console gate whole public hostname](https://github.com/developing-today/code/pull/12412) is a closed PR (the pm-stack console as the gate for the whole public hostname), related to the Access wiring but not itself a Google-login issue. And [#8299 — id roles capability ceiling config](https://github.com/developing-today/code/issues/8299) is pkgs/id role configuration (capability ceilings, delegation bounds), not mcpx work — the mcpx ceiling/session line is [#1902 — mcpx daemon ceiling caller lowers](https://github.com/developing-today/code/issues/1902), [#1950 — mcpx OAuth authorization conformance work](https://github.com/developing-today/code/issues/1950), and the mcpx book's identity chapter (below).
+
+### The existing SSO program — #9077 and its children
+
+- [#9077 — parent SSO program issue itself](https://github.com/developing-today/code/issues/9077) — SSO for fleet services: GitHub/Google/Microsoft login gated to Drew + a devtoday OIDC provider with roles + account linking. This story's OIDC half is that program, framed at story level and extended with PKI + SAML.
+- [#13409 — minimal devtoday OIDC provider standup](https://github.com/developing-today/code/issues/13409) — standard OIDC issuer (code + PKCE), JWKS + key rotation, Drew-only allowlist enforced in the provider, #1253 role claims, no id keypair custody in the login path.
+- [#13411 — GitHub federated login door work](https://github.com/developing-today/code/issues/13411)
+- [#13412 — Google federated login door work](https://github.com/developing-today/code/issues/13412)
+- [#13414 — Microsoft federated login door work](https://github.com/developing-today/code/issues/13414)
+- [#13415 — account linking flow with history](https://github.com/developing-today/code/issues/13415) — one account, every door, with retained identity history.
+- [#13416 — first consumer proving full loop](https://github.com/developing-today/code/issues/13416) — first consumer integration (PM stack) proving the full loop.
+- [#13417 — fleet SSO provider decision note](https://github.com/developing-today/code/pull/13417) — the decision note PR for #9077; it settles the pkgs/id question (see the design questions below). Open at filing 
+--- COMMENTS (last 4) ---
+2026-11-24T10:46:30Z dezren39: Triage verdict (lane code-j, 2026-11-24): open, in progress, not resolved. Slices 1 and 2 are done and IDP-BUILD-3 is in flight, with 9 merged PRs (#13662, #13690, #13696, #13737, #13755, #13782, #13786, #13789, #13778).
+2026-11-26T23:55:59Z developing-today-fleet[bot]: 🤖 **Triage refresh — task 25056 (oc-code-03), 2026-11-26**  #13658 remains the identity-program story/intake tracker, not a bounded small fix. Current implementation has substantial landed work (minimal OIDC provider, fe
+2026-11-27T01:44:10Z developing-today-fleet[bot]: 🤖 **Agent note** · triaged (coverage reconciliation re-triage) - **Agent:** queue worker (repo-worker-code), lane oc-code-08 - **Session / ID:** queue task 25842 - **Found via:** queue claim (coverage reconciliation re-q
+2026-11-29T14:58:42Z developing-today-fleet[bot]: Issue census — 2026-11-29  Census audit of #13658 (story: our own OIDC/SAML/SSO identity provider).  Strengths: exceptionally complete story — user story, motivation, Scope + acceptance criteria section, prior-work map (
+--- BLOCKED_BY ---

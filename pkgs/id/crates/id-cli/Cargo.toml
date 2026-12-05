@@ -6,11 +6,19 @@ rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 
 [features]
-default = ["sandbox", "world"]
-world = ["id-core/world"]
-sandbox = ["world", "id-core/sandbox", "id-caps/sandbox", "id-worlds/sandbox"]
-ssh = ["world", "id-worlds/ssh"]
-web = ["world", "id-core/web", "dep:id-web", "dep:axum"]
+default = ["world-state", "sandbox-exec"]
+world-state = ["id-core/world-state", "id-worlds/world-state"]
+sandbox-exec = [
+  "world-state",
+  "id-core/sandbox-exec",
+  "id-caps/sandbox",
+  "id-worlds/sandbox-exec",
+]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
+ssh = ["world-state", "id-worlds/ssh"]
+web = ["world-state", "id-core/web", "dep:id-web", "dep:axum", "dep:redb"]
 dht = ["id-sync/dht"]
 
 [dependencies]
@@ -20,10 +28,14 @@ id-core = { path = "../id-core", default-features = false }
 id-directory = { path = "../id-directory", default-features = false }
 id-events = { path = "../id-events", default-features = false }
 id-groups = { path = "../id-groups", default-features = false }
+id-platform-gemini = { path = "../id-platform-gemini" }
+id-platform-gopher = { path = "../id-platform-gopher" }
+id-platform-html = { path = "../id-platform-html" }
 id-store = { path = "../id-store", default-features = false }
 id-sync = { path = "../id-sync", default-features = false }
 id-web = { path = "../id-web", default-features = false, optional = true }
 axum = { version = "0.8", features = ["ws", "multipart"], optional = true }
+redb = { version = "=5.0.0", optional = true }
 id-worlds = { path = "../id-worlds", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -41,7 +53,7 @@ iroh-docs = "0.101"
 iroh-gossip = { version = "0.101", features = ["net"] }
 iroh-mdns-address-lookup = "0.6"
 libc = "0.2"
-p2panda-core = { git = "https://github.com/p2panda/p2panda", rev = "da80c05b95269926bf58121cf6a2d3dd5ca41dfc" }
+p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded" }
 postcard = { version = "1", features = ["alloc"] }
 rand = "0.10"
 rpassword = "7"
@@ -59,6 +71,7 @@ id-worlds = { path = "../id-worlds", default-features = false, features = [
   "test-utils",
 ] }
 proptest = "1.12"
+redb = "=5.0.0"
 
 [lints.rust]
 unsafe_code = "warn"
@@ -130,5 +143,3 @@ fn_params_excessive_bools = "allow"
 struct_excessive_bools = "allow"
 cognitive_complexity = "allow"
 future_not_send = "allow"
-assert_is_empty = "allow"
-chunks_exact_to_as_chunks = "allow"

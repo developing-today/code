@@ -20,6 +20,7 @@ func Registry() []Setting {
 	s = append(s, execSettings()...)
 	s = append(s, depsSettings()...)
 	s = append(s, pathSettings()...)
+	s = append(s, adapterSettings()...)
 	s = append(s, daemonSettings()...)
 	s = append(s, hookSettings()...)
 	s = append(s, outputSettings()...)
@@ -238,9 +239,9 @@ func scriptSettings() []Setting {
 		{
 			Path: "script.language", Commands: runCommands, Kind: KindEnum, Default: "auto",
 			Scope:       ScopeClient,
-			Enum:        []string{"auto", "typescript", "javascript", "python"},
+			Enum:        []string{"auto", "typescript", "javascript", "python", "roc"},
 			FlagAliases: []string{"language"},
-			Name:        "Script language", Short: "language a script is written in: auto, typescript, javascript or python",
+			Name:        "Script language", Short: "language a script is written in: auto, typescript, javascript, python or roc",
 			Long: "auto detects from the shebang, then the file extension, as before. " +
 				"python runs the script under the machine's Python with the generated " +
 				"Python client installed; typescript and javascript run under " +
@@ -365,18 +366,23 @@ func scriptSettings() []Setting {
 			Path: "script.check", PathAliases: []string{"script.typecheck"},
 			Commands: runCommands, Kind: KindEnum, Default: "off",
 			Scope:       ScopeClient,
-			Enum:        []string{"off", "types", "strict"},
+			Enum:        []string{"off", "syntax", "types", "strict"},
 			EnumAliases: map[string][]string{"types": {"on"}},
 			FlagAliases: []string{"script-typecheck", "typecheck"},
 			EnvAliases:  []string{"MCPX_SCRIPT_TYPECHECK"},
+			LegacyFlags: []string{"script-typecheck", "typecheck"},
+			LegacyEnv:   []string{"MCPX_SCRIPT_TYPECHECK"},
 			Name:        "Script check",
 			Short:       "check the generated program before running it",
-			Long: "types resolves imports and checks types; strict also checks " +
+			Long: "syntax asks the selected runtime's own parser whether it " +
+				"accepts the program (deno, bun or node), resolving no import " +
+				"and checking no type; script.checkJs does not gate it. types " +
+				"resolves imports and checks types; strict also checks " +
 				"declaration files. Checking is off by default for exec; run " +
 				"defaults it on (types) when no value is given, and a " +
 				"default-on run does not print the Deno-only notice on a " +
 				"runtime that cannot check. Type checking is " +
-				"currently supported by Deno. The old " +
+				"currently supported by Deno; syntax checking by all three. The old " +
 				"script.typecheck path, MCPX_SCRIPT_TYPECHECK variable, --script-typecheck " +
 				"flag and --typecheck flag remain accepted; the old value on means types.",
 		},
@@ -395,6 +401,31 @@ func scriptSettings() []Setting {
 			Name:  "Unsupported script check runtime",
 			Short: "what to do when the selected runtime cannot check the script",
 			Long:  "skip omits the check, warn reports that it could not run, and switch uses Deno only for checking while the configured runtime still runs the script.",
+		},
+		{
+			Path: "script.checkJs", Commands: runCommands, Kind: KindBool, Default: "true",
+			Scope: ScopeClient,
+			Name:  "Check JavaScript",
+			Short: "validate JavaScript scripts with // @ts-check and their .d.ts declarations",
+			Long: "On, a JavaScript entry checked in types or strict mode reports " +
+				"the type errors Deno finds in its // @ts-check regions, resolving " +
+				"adjacent .d.ts declarations through the JSDoc imports that name " +
+				"them. Off, JavaScript entries skip the check while TypeScript " +
+				"checking is unchanged. JavaScript without // @ts-check is " +
+				"unchecked either way: Deno only checks the regions that opt in.",
+		},
+		{
+			Path: "script.compile", Commands: runCommands, Kind: KindEnum, Default: "off",
+			Scope: ScopeClient,
+			Enum:  []string{"off", "auto", "always"},
+			Name:  "Script compilation",
+			Short: "compile a TypeScript script to JavaScript before execution: off, auto or always",
+			Long: "off keeps the selected runtime's direct path. always bundles " +
+				"before execution. auto keeps runtimes with native TypeScript " +
+				"support on the direct path and compiles only when Node reports " +
+				"that its native TypeScript support is unavailable. Compiled output " +
+				"lives under the existing content-addressed WorkRoot; Deno must be " +
+				"available when compilation is requested.",
 		},
 		{
 			Path: "script.imports", Commands: runCommands, Kind: KindEnum, Default: "report",
@@ -458,7 +489,7 @@ func scriptSettings() []Setting {
 			Path: "script.devshell", Commands: runCommands, Kind: KindString, Default: "host",
 			Scope: ScopeClient,
 			Name:  "Script environment",
-			Short: "environment the script runs inside: host, or flake:<ref> for a Nix flake devshell",
+			Short: "environment the script runs inside: host, or `flake:<ref>` for a Nix flake devshell",
 			Long: "\"host\" runs the script with the caller's environment, as before. " +
 				"\"flake:<ref>\" runs it inside the named flake's devshell via " +
 				"nix develop <ref> -c, so the runtime and tools come from the flake. " +

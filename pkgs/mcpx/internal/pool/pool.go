@@ -25,6 +25,7 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -272,6 +273,9 @@ type Pool struct {
 	failCount int
 	// cooldownUntil throttles restart storms after repeated start failures.
 	cooldownUntil time.Time
+	// StateDir overrides the state directory supervised transports bind
+	// their sockets under. Empty defaults to mcpclient.StateDir().
+	StateDir string
 }
 
 // New creates an empty pool. No process is started until first use.
@@ -560,6 +564,31 @@ func (p *Pool) ReleaseKey(key string) int {
 	return 1
 }
 
+// KillKey ends the instance serving a key even when it is in use (#1931).
+// ReleaseKey detaches an idle instance and leaves a busy one alone; KillKey
+// is the force path: the instance is removed, its client is closed (ending
+// its streams and subscriptions with it), and a later call starts a fresh
+// one. Used by session kill, which addresses the caller session and ends
+// what it created rather than waiting for it to go idle.
+func (p *Pool) KillKey(key string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	in := p.findLocked(key)
+	if in == nil {
+		p.mu.Unlock()
+		return 0
+	}
+	p.removeLocked(in)
+	p.cond.Broadcast()
+	p.mu.Unlock()
+	p.stopped(in, "killed")
+	p.forgetUpstreamSession(in)
+	_ = in.Client.Close()
+	return 1
+}
+
 // reapDeadLocked drops instances whose process has died and reports
 // whether any were reaped, so the caller can tell a crash (a server
 // that was running and terminated unexpectedly) from an idle pool.
@@ -676,7 +705,8 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	}
 	execStamp, execIdentity, _ := eff.ExecStateAt(spawnCwd)
 
-	tr, err := p.dialMode(sctx, eff, rs.Root, kind)
+	supKey := SupervisedLaneKey(rs.Key, legacy)
+	tr, err := p.dialMode(sctx, eff, rs.Root, kind, supKey)
 	if err != nil {
 		return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 	}
@@ -720,7 +750,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		// transport; going straight there saves the two refused POSTs.
 		if cl, tr, err = p.connectSSE(sctx, tr, opts); err == nil {
 			source = mcpclient.SourceCache
-		} else if tr, err = p.dialMode(sctx, eff, rs.Root, kind); err != nil {
+		} else if tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey); err != nil {
 			return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 		}
 	}
@@ -765,7 +795,12 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		// that hears initialize first -- and the cache is what keeps this
 		// from happening on every start.
 		_ = tr.Close()
-		if tr, err = p.dialMode(sctx, eff, rs.Root, kind); err != nil {
+		if eff.Stdio() && eff.Mcpx.SupervisedEnabled() && kind != dialAttachOnly {
+			tr, err = p.redialAfterProbeExit(sctx, eff, rs.Root, supKey)
+		} else {
+			tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 		}
 		opts.Preference, opts.Cached = mcpclient.ForceLegacy, ""
@@ -1043,14 +1078,34 @@ const (
 // eff is the instance's effective (substituted) spawn definition; for
 // callers with no instance being spawned (HTTP session adoption) it is
 // simply the pool's stored config.
-func (p *Pool) dial(ctx context.Context, eff *config.Resolved, root string) (mcpclient.Transport, error) {
-	return p.dialMode(ctx, eff, root, dialSpawn)
+func (p *Pool) dial(ctx context.Context, eff *config.Resolved, root string, scopeKey string) (mcpclient.Transport, error) {
+	return p.dialMode(ctx, eff, root, dialSpawn, scopeKey)
+}
+
+// SupervisedLaneKey maps a pool lane to its supervisor socket instance:
+// the legacy follow lane runs its own supervisor and child beside the
+// modern one, so the two era sessions never share a process. Both lanes
+// share the pool's scope key, so without this the legacy lane's attach
+// hits the modern lane's supervisor ("already attached"), fails, sets
+// noLegacy, and serves legacy callers from the modern session.
+func SupervisedLaneKey(key string, legacy bool) string {
+	if !legacy {
+		return key
+	}
+	if key == "" {
+		return "legacy-follow"
+	}
+	return key + "\x00legacy-follow"
 }
 
 // dialMode is dial with the supervised variation selected by kind:
 // dialAttachOnly never spawns a supervisor, dialRestart restarts the
 // child through its supervisor. Unsupervised paths ignore the kind.
-func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, kind dialKind) (mcpclient.Transport, error) {
+// scopeKey is the spawning instance's scope key: it keys the
+// supervisor socket per instance (#9963), so two scoped instances of
+// one server never share a supervisor. Callers with no instance being
+// spawned (HTTP session adoption) pass "" — the primary instance.
+func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, kind dialKind, scopeKey string) (mcpclient.Transport, error) {
 	spawnCwd, _ := SpawnCwd(eff.Cwd, root)
 	auth, err := p.resolveAuth()
 	if err != nil {
@@ -1059,6 +1114,8 @@ func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, 
 	if eff.Stdio() && eff.Mcpx.SupervisedEnabled() {
 		opts := mcpclient.SupervisedOptions{
 			Name:       eff.Name,
+			Instance:   scopeKey,
+			StateDir:   p.StateDir,
 			Command:    eff.Command,
 			Args:       eff.Args,
 			Env:        overlay(overlay(eff.Env, p.runtimeEnv()), auth.Env),
@@ -1090,6 +1147,52 @@ func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, 
 		return nil, err
 	}
 	return mcpclient.NewHTTP(ho)
+}
+
+// probeRedialBudget caps how long redialAfterProbeExit retries a transient
+// supervisor detach/closing refusal before giving up or falling back to a
+// fresh supervisor spawn.
+const (
+	probeRedialBudget   = 2 * time.Second
+	probeRedialInterval = 50 * time.Millisecond
+)
+
+// redialAfterProbeExit obtains a fresh supervised transport after a child
+// exited during the era probe (ErrClosedDuringProbe). Closing the previous
+// transport detaches asynchronously and the supervisor may remain listening
+// during its exited-child report grace window (#16797), so calling dialSpawn
+// immediately can re-attach to the exited child. RestartSupervised revives the
+// child inside the live supervisor; if the supervisor has already exited
+// (non-refusal error), we fall back to dialSpawn.
+func (p *Pool) redialAfterProbeExit(ctx context.Context, eff *config.Resolved, root, supKey string) (mcpclient.Transport, error) {
+	deadline := time.Now().Add(probeRedialBudget)
+	for {
+		tr, err := p.dialMode(ctx, eff, root, dialRestart, supKey)
+		if err == nil {
+			return tr, nil
+		}
+		if !mcpclient.IsSupervisorRefusal(err) {
+			return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+		}
+		msg := err.Error()
+		transient := strings.Contains(msg, "already attached") ||
+			strings.Contains(msg, "supervisor in use") ||
+			strings.Contains(msg, "supervisor closing")
+		if !transient {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			if strings.Contains(msg, "supervisor closing") {
+				return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+			}
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(probeRedialInterval):
+		}
+	}
 }
 
 // variable is the value this server's configuration reads for name: the value
@@ -1171,6 +1274,27 @@ func (p *Pool) httpOptions() (mcpclient.HTTPOptions, error) {
 		return mcpclient.HTTPOptions{}, err
 	}
 	u := p.cfg.URL
+	socket := ""
+	if p.cfg.Transport == "unix" || strings.HasPrefix(u, "unix://") {
+		parsed, err := url.Parse(u)
+		if err != nil {
+			return mcpclient.HTTPOptions{}, fmt.Errorf("%s: unix url: %w", p.cfg.Name, err)
+		}
+		if parsed.Scheme == "unix" {
+			socket = parsed.Path
+			if socket == "" && parsed.Host != "" {
+				socket = "/" + parsed.Host
+			}
+		} else {
+			socket = u
+		}
+		if socket == "" || !filepath.IsAbs(socket) {
+			return mcpclient.HTTPOptions{}, fmt.Errorf("%s: unix transport requires an absolute socket path", p.cfg.Name)
+		}
+		// net/http requires an HTTP origin; all network connections are
+		// redirected by the transport's private DialContext to the socket.
+		u = "http://mcpx-unix.invalid/mcp"
+	}
 	if len(auth.Query) > 0 {
 		parsed, err := url.Parse(u)
 		if err != nil {
@@ -1183,7 +1307,7 @@ func (p *Pool) httpOptions() (mcpclient.HTTPOptions, error) {
 		parsed.RawQuery = q.Encode()
 		u = parsed.String()
 	}
-	return mcpclient.HTTPOptions{URL: u, Headers: overlay(p.cfg.Headers, auth.Headers)}, nil
+	return mcpclient.HTTPOptions{URL: u, UnixSocket: socket, Headers: overlay(p.cfg.Headers, auth.Headers)}, nil
 }
 
 // overlay returns base with over applied on top, without mutating either.
@@ -1292,6 +1416,9 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 		// caller-backed refresh rather than starting rootless and
 		// recording a guaranteed failure as the server's state.
 		return p.refreshFailed(staleGen, fmt.Errorf("server %q: schema refresh deferred: definition requires a caller scope", p.cfg.Name))
+	}
+	if err := ctx.Err(); err != nil {
+		return p.refreshFailed(staleGen, err)
 	}
 	lease, err := p.Acquire(ctx, acquireScope)
 	if err != nil {
@@ -1948,6 +2075,43 @@ func (p *Pool) Restart(ctx context.Context, lazy bool) RestartResult {
 			p.starting++
 			p.mu.Unlock()
 			in, err := p.startLaneMode(ctx, false, rs, dialRestart)
+			if err != nil && mcpclient.IsSupervisorRefusal(err) && strings.Contains(err.Error(), "already attached") {
+				// The retire above detaches (a supervised close is a
+				// detach), and the supervisor clears its attach slot
+				// asynchronously: the restart dial can race the
+				// detach. Retry within a bounded budget, mirroring
+				// the default-lane adopt retry and the phase3
+				// restart-through-supervisor test.
+				deadline := time.Now().Add(2 * time.Second)
+				for err != nil && mcpclient.IsSupervisorRefusal(err) && strings.Contains(err.Error(), "already attached") && time.Now().Before(deadline) {
+					select {
+					case <-ctx.Done():
+					case <-time.After(50 * time.Millisecond):
+					}
+					if ctx.Err() != nil {
+						break
+					}
+					in, err = p.startLaneMode(ctx, false, rs, dialRestart)
+				}
+			}
+			if err != nil && !mcpclient.IsSupervisorRefusal(err) {
+				// No live supervisor (a restart with nothing running,
+				// or a supervisor socket gone missing): a restart
+				// dial never spawns, so its dial error would hide
+				// the spawn failure the restart is meant to report
+				// (e.g. "refusing to start" with the child's
+				// stderr). Fall back to a spawn dial, which starts
+				// the supervisor and surfaces the real failure. A
+				// live supervisor's refusal stays a failure: spawning
+				// another supervisor would be wrong.
+				p.mu.Lock()
+				p.starting++
+				p.mu.Unlock()
+				in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				p.mu.Lock()
+				p.starting--
+				p.mu.Unlock()
+			}
 			p.mu.Lock()
 			p.starting--
 			if err != nil {

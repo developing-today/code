@@ -6,7 +6,10 @@
 // vapid-private-key`) and held only in memory — never in the repo,
 // the Nix store, or any file. Sending is outbound only: the
 // aggregator POSTs to the subscription's vendor push endpoint.
-import webpush from "web-push";
+// web-push v4 is ESM with named exports only — there is no default
+// export, and a default import throws "Missing 'default' export"
+// under Bun (#16660). Namespace-import the named surface instead.
+import * as webpush from "web-push";
 import { forgetBwsSecret, resolveBwsSecret } from "./secrets.ts";
 
 export const VAPID_PUBLIC_KEY =

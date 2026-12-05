@@ -1,0 +1,33 @@
+=== ISSUE 12518 ===
+TITLE: pm-console edge: do queue and GitHub operations from Cloudflare while the laptop is away
+STATE: open  ID: 6542178060
+LABELS: kind/feature, task/triage, status/blocked, source/queue-worker, priority/high, user/escalated, effort/l, stray-work
+ASSIGNEES: 
+BODY:
+## Where it stands
+The app is served from the Worker `pm-console-edge` (pm-stack/console/edge). With the laptop away it still opens, shows the last state the laptop reported (marked with its age), holds twelve kinds of action for the laptop's return, and sends notifications. It cannot read anything fresh or act at once: every read and write of the queue store and of GitHub still happens on the laptop.
+
+## What is wanted
+While the laptop has not reported for about a minute, the edge reads and acts by itself where nothing on the laptop is needed:
+- reads: the board (queue store), pull requests, ranked issues, the owner's prompts and their replies (GitHub);
+- writes that are one call: reply to or close a prompt, comment, rank an issue, move a task;
+- a new prompt: the issue is one call, but its queue task goes through `fleet queue enqueue`, which is the fleet binary. Either the edge writes the task by the queue's documented contract, or the issue is filed and marked so the laptop enqueues it on return. Decide from `pkgs/fleet/crates/fleet-queue` and doc/agents/one-queue-claiming-work.md, not by copying SQL blind.
+
+## Design already worked out
+- `Ops` and `Work` (pm-stack/console/src) take a `run` function and a `fetch`. `Ops.gh` only ever runs `fleet gh api [-X M] <path> [--input -]`, and the queue store is already reached by `fetch`. An edge `run` that turns those argv into GitHub REST calls, and `fleet secrets get <queue token name>` into a Worker secret, lets both classes run unchanged in the Durable Object. Laptop-only calls (`fleet queue enqueue`, `systemctl`, `fleet bridge`) answer "needs the laptop".
+- Rule against doing anything twice: an action that was relayed and got no answer is only ever resolved by the laptop (it has the action's name). The edge acts by itself only on requests that arrive while the laptop is already known to be quiet, which never went to the laptop.
+- Sections read directly are written into the edge's mirror; when the laptop returns its report replaces them.
+- Credentials: the Worker needs the repository automation token and the queue store token as Worker secrets. `pkgs/queue-transport-alert/worker/deploy.mjs` is the existing pattern (Bitwarden name -> Worker secret, nothing printed or written). Make it an explicit switch in `scripts/expose.py` (off by default, remembered like `--edge`), and have the Worker say in `/console/health` whether it has each, so nothing is uploaded on every run.
+- A self-check the Worker runs when it gets its secrets (one direct read of each kind, result in `/console/health`) proves the path without taking the laptop down.
+
+## Done when
+With the console service stopped on the laptop for five minutes, the app shows a board, pull requests and prompts newer than the stop, and a reply to a prompt appears on GitHub once and is not repeated when the laptop returns. Tested the way test/edge.test.ts tests the rest: the real classes, stand-ins only for GitHub and the queue store.
+
+Filed from the session that put the console on the edge (code#12505, #12511, #12515, #12517).
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:29:38Z dezren39: Second-pass verdict (lane any-n, queue task 22217, 2026-11-24). Verified fresh: direct mode is built and deployed (#12579, #12712). /console/health reports directEnabled false, which is the intended default. Nothing furt
+2026-11-26T14:53:56Z dezren39: Merge-watch disposition (queue task 23987, 2026-11-26): PR #12548 is now closed as superseded — salvage note and full evidence on the PR: https://github.com/developing-today/code/pull/12548#issuecomment-7195468898  Summa
+2026-11-27T01:06:47Z developing-today-fleet[bot]: ## Triage verdict — oc-code-01 (queue task 25534, 2026-11-27)  **Verdict: implementation is complete; the remaining acceptance check is a hands-only operation.** PR #12579 delivered and deployed edge direct mode; PR #127
+2026-11-27T17:32:59Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-27T17:14Z - **Found via:** monitor reconciliation - **Task:** Claim-evaporation repair. The last queue task for 
+--- BLOCKED_BY ---

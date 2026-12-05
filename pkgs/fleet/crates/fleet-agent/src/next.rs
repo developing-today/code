@@ -26,11 +26,26 @@
 //! of FDR-0012 keep an issue out.
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::shortlist::{self, Entry, rank_of};
 use crate::{
-    DEFAULT_REPO, EXIT_NO_WORK, EXIT_OK, R, World, argv, check_name, check_repo, parse, usage,
+    DEFAULT_REPO, EXIT_NO_WORK, EXIT_OK, Out, R, World, argv, check_name, check_repo, parse, usage,
 };
+
+/// The task-it-or-queue-it rule handed to an agent woken by a pushed
+/// command (design §4.6, #14372). Verbatim copy of fleet-bridge's
+/// WORK_RULE; the same text stands in the fleet book
+/// (pkgs/fleet/book/reference/bridge.md). Edit all three together.
+pub const PUSH_WORK_RULE: &str = "\
+Task it or queue it. An instruction is a work item: do the work now, in \
+this session, and reply — or queue it as a repo-task/v1 packet whose \
+context_refs carry the bridge surface, the message id and the batch, and \
+reply with the task id. Record the outcome with fleet bridge work: \
+--state acted for work done in-session, --state queued --task <id> for \
+queued work, --state done when the work is finished. An instruction \
+that is neither acted on nor queued is a defect: it stays at received, \
+where the owner can see it stuck in the pipeline.";
 
 /// Labels that hold an issue (FDR-0012): a person set them on purpose.
 pub const HOLD_LABELS: [&str; 3] = ["held", "user/owned", "do-not-auto-edit"];
@@ -50,14 +65,23 @@ pub const BUSY_LABELS: [&str; 5] = [
 ];
 /// Labels an agent put on work it parked on the owner. Not holds.
 pub const OWNER_PARK_LABELS: [&str; 2] = ["user/escalated", "status/blocked"];
-/// The label queries the priority rung makes, soonest first.
-pub const RANKED_LABELS: [&str; 5] = [
-    "expedite",
-    "priority/critical",
-    "now",
-    "priority/high",
-    "next",
-];
+/// The label queries the priority rung makes, soonest first: every
+/// label in the intake total order (`shortlist::LABEL_RANKS`), in
+/// rank order — the full ratified band set, the singleton gate
+/// labels, and the legacy bands under their re-judged equivalents
+/// (#16863). One table drives the queries, the ranking and the
+/// shortlist hand-out, so the paths cannot drift apart again.
+
+/// The lease, in seconds, that a queue claim taken by `next`
+/// carries. Agent work runs one to three hours between the claim
+/// and its completion, and nothing in this flow heartbeats, so the
+/// queue's 45-minute default lease (2700s) lapses mid-task: the
+/// claim evaporates, the task returns to the queue to be handed to
+/// the next caller, and the worker's `complete` is refused
+/// (#12618). Four hours covers the observed range with headroom
+/// and stays inside the queue's one-day maximum; the hand-out
+/// names the lease, so the deadline is visible instead of silent.
+pub const AGENT_CLAIM_LEASE_SECONDS: u64 = 14_400;
 
 fn encode_label(label: &str) -> String {
     label.replace('/', "%2F").replace(':', "%3A")
@@ -192,15 +216,19 @@ fn kept_out(issue: &Value) -> Option<&'static str> {
     None
 }
 
-/// Open issues worth doing next in `repo`, soonest first: by label
-/// rank, then oldest. Pull requests, held issues and issues someone is
-/// already on are left out. Owner parks are kept.
+/// Open issues worth doing next in `repo`, in the intake total
+/// order (`shortlist::LABEL_RANKS`): by label rank, then oldest —
+/// the per-label queries ask for creation order ascending and the
+/// collected set is sorted (rank, issue number), which is the same
+/// order, as the table's doc explains. Pull requests, held issues
+/// and issues someone is already on are left out. Owner parks are
+/// kept.
 pub fn candidates(world: &dyn World, repo: &str, want: usize) -> Result<Vec<Entry>, String> {
     let mut found: Vec<Entry> = Vec::new();
     let mut answered = false;
     let mut last_error = String::new();
     let mut route = first_route(world);
-    for label in RANKED_LABELS {
+    for (label, _) in shortlist::LABEL_RANKS {
         for page_number in 1..=MAX_PAGES_PER_RANK {
             if found.len() >= want {
                 break;
@@ -340,6 +368,161 @@ fn tried(list: &mut Vec<Value>, rung: &str, result: &str, why: impl Into<String>
     list.push(json!({"rung": rung, "result": result, "why": why.into()}));
 }
 
+/// How the broker spells a lane verdict: every refusal that is about
+/// the lane itself — it belongs to another worker, it is disabled, it
+/// is bound to another queue, its registration did not land — is a
+/// `claim_repo_task: lane ...` error (fleet-queue's claim path).
+const LANE_VERDICT_MARKER: &str = "claim_repo_task: lane ";
+
+/// The lane verdict in a failed claim's answer, when the failure is
+/// one (#6853, criterion 2). A verdict means the claim reached the
+/// broker and the broker refused this lane: the queue rung is
+/// `rejected`, not `down`, so a reader does not mistake a healthy
+/// broker's refusal for a store outage and go fix the wrong thing.
+///
+/// The verdict reaches this process in two spellings of the same
+/// answer: the queue verb's fallback switch puts it in the JSON
+/// envelope's `error` field on stdout (and repeats it inside its
+/// stderr wrapper line), while the plain die-on-error path carries
+/// it as the error text itself. Both are searched.
+fn lane_verdict(out: &Out) -> Option<String> {
+    let envelope = out
+        .json()
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned));
+    let texts: Vec<&str> = envelope
+        .iter()
+        .map(String::as_str)
+        .chain([out.stderr.as_str(), out.stdout.as_str()])
+        .collect();
+    for text in texts {
+        let Some(at) = text.find(LANE_VERDICT_MARKER) else {
+            continue;
+        };
+        // The verdict runs to the end of its line; the fallback
+        // wrapper appends its own sentence after a `;`, and a raw
+        // envelope would continue with more JSON — stop at either.
+        let verdict: String = text[at..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .split([';', '"'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
+        if !verdict.is_empty() {
+            return Some(verdict);
+        }
+    }
+    None
+}
+
+/// The queue validates lane IDs as a known family plus a lowercase
+/// alphabetic suffix. Preserve a full lane ID supplied as the agent
+/// name; otherwise give a standalone agent an unfiltered `any-*` lane.
+pub(super) fn default_lane(agent: &str) -> String {
+    let families = [
+        "code",
+        "any",
+        "not-code",
+        "opencode",
+        "openchamber",
+        "nix",
+        "darwin-nix",
+    ];
+    let is_lane = agent.rsplit_once('-').is_some_and(|(family, suffix)| {
+        families.contains(&family)
+            && !suffix.is_empty()
+            && suffix.bytes().all(|b| b.is_ascii_lowercase())
+    });
+    if is_lane {
+        return agent.to_string();
+    }
+    // Lane rows are bound to their first worker, so two worker names
+    // that normalize to the same slug must still get different lanes.
+    // Keep 128 digest bits encoded as letters (two a-p letters per byte).
+    let digest = Sha256::digest(agent.as_bytes());
+    let digest_suffix: String = digest[..16]
+        .iter()
+        .flat_map(|byte| [b'a' + (byte >> 4), b'a' + (byte & 0x0f)])
+        .map(char::from)
+        .collect();
+    let slug: String = agent
+        .chars()
+        .filter(|c| c.is_ascii_lowercase())
+        .take(20)
+        .collect();
+    format!(
+        "any-{}{digest_suffix}",
+        if slug.is_empty() { "agent" } else { &slug }
+    )
+}
+
+/// The broker binds registered lanes to workers. Agent names identify
+/// the mailbox, but a known lane may belong to a shared queue worker
+/// (for example `code-i` belongs to `repo-worker-code`).
+fn registered_lane_worker(lane: &str) -> Option<&'static str> {
+    // The `oc-*` scheduled lanes carry a registered family under an
+    // `oc-` prefix (`oc-code-02`); the broker binds them to the same
+    // shared worker as the bare family (#13073).
+    if let Some(inner) = lane.strip_prefix("oc-") {
+        return oc_lane_worker(inner);
+    }
+    if matches!(lane, "not-code-a" | "not-code-g") {
+        return Some("repo-worker-nix");
+    }
+    if matches!(lane, "not-code-b" | "not-code-e") {
+        return Some("repo-worker-opencode");
+    }
+    if lane == "not-code-d" {
+        return Some("repo-worker-openchamber");
+    }
+    // The constant OpenChamber lanes (`oc-code-01` .. `oc-code-08`)
+    // belong to the code worker; their suffix is a number, not the
+    // single letter the family split below expects (#6853).
+    if let Some(suffix) = lane.strip_prefix("oc-code-") {
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return Some("repo-worker-code");
+        }
+    }
+
+    let (family, suffix) = lane.rsplit_once('-')?;
+    if suffix.len() != 1 || !suffix.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    family_worker(family)
+}
+
+/// The shared worker a registered lane family binds to, by family
+/// name alone.
+fn family_worker(family: &str) -> Option<&'static str> {
+    match family {
+        "code" | "any" | "not-code" => Some("repo-worker-code"),
+        "opencode" => Some("repo-worker-opencode"),
+        "openchamber" => Some("repo-worker-openchamber"),
+        "nix" => Some("repo-worker-nix"),
+        _ => None,
+    }
+}
+
+/// An `oc-*` lane with the prefix stripped. A letter suffix resolves
+/// exactly like the bare lane (`oc-not-code-a` is `not-code-a` under
+/// the prefix); the scheduled lanes' numeric suffix (`oc-code-02`)
+/// resolves by family. An unknown family stays unregistered, so the
+/// caller still falls back to the agent name.
+fn oc_lane_worker(inner: &str) -> Option<&'static str> {
+    if let Some(worker) = registered_lane_worker(inner) {
+        return Some(worker);
+    }
+    let (family, suffix) = inner.rsplit_once('-')?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    family_worker(family)
+}
+
 /// How many listed entries in a row may turn out stale in one run
 /// before the shortlist rung gives way to the priority rung.
 const MAX_STALE_ENTRIES: usize = 5;
@@ -367,6 +550,9 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
             "--remaining-budget-minutes",
             "--filter",
             "--queue",
+            "--model-provider",
+            "--model-id",
+            "--model-variant",
         ],
     )?;
     a.no_positional("next")?;
@@ -384,7 +570,7 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
     let agent = check_name("--agent", &agent)?;
     let lane = match a.last("--lane") {
         Some(l) => check_name("--lane", &l)?,
-        None => agent.clone(),
+        None => default_lane(&agent),
     };
     let repo = check_repo(&a.last("--repo").unwrap_or_else(|| DEFAULT_REPO.to_string()))?;
     let low_water = a
@@ -399,7 +585,7 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
             carried.push_str(&format!(" {flag} {}", crate::shell::sh_quote(&value)));
         }
     }
-    let again = format!("fleet agent next --agent {agent}{carried}");
+    let again = format!("fleet agent next --agent {agent} --lane {lane}{carried}");
     let mut log: Vec<Value> = Vec::new();
     let answer = |rung: &str, task: Value, then: Vec<String>, log: Vec<Value>| {
         (
@@ -433,6 +619,11 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
                     "command_id": id,
                     "instructions": message.get("body").and_then(Value::as_str).unwrap_or(""),
                     "message": message,
+                    // The task-it-or-queue-it rule (design §4.6, #14372):
+                    // the same text the work verb's help and the fleet
+                    // book carry (fleet-bridge's WORK_RULE) — keep all
+                    // three verbatim-consistent.
+                    "rule": PUSH_WORK_RULE,
                 });
                 let then = vec![
                     format!(
@@ -441,6 +632,11 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
                     format!(
                         "fleet bridge post --agent {agent} --reply-to {id} \"could not: <reason>\""
                     ),
+                    format!("fleet bridge work --agent {agent} --state acted {id}"),
+                    format!(
+                        "fleet bridge work --agent {agent} --state queued --task <queue task id> {id}"
+                    ),
+                    format!("fleet bridge work --agent {agent} --state done {id}"),
                 ];
                 return Ok(answer("push", task, then, log));
             }
@@ -453,7 +649,18 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
     if a.has("--no-queue") {
         tried(&mut log, "queue", "skipped", "--no-queue");
     } else {
-        let mut claim = argv(&["queue", "claim", "--worker", &agent, "--lane", &lane]);
+        let lease = AGENT_CLAIM_LEASE_SECONDS.to_string();
+        let worker = registered_lane_worker(&lane).unwrap_or(&agent);
+        let mut claim = argv(&[
+            "queue",
+            "claim",
+            "--worker",
+            worker,
+            "--lane",
+            &lane,
+            "--lease-seconds",
+            &lease,
+        ]);
         for flag in [
             "--platform",
             "--pool",
@@ -464,6 +671,34 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
             if let Some(v) = a.last(flag) {
                 claim.push(flag.to_string());
                 claim.push(v);
+            }
+        }
+        // #4919: the claim's model stamp. Explicit --model-* flags
+        // are the caller's own stamp and win as given; with none,
+        // the stamp recorded in the agent's profile at enrolment
+        // supplies the whole stamp (provider/model/variant travel
+        // together, as the queue's claim requires). Before this, a
+        // lane that did not repeat the flags on every run claimed
+        // unstamped — claim_variant stayed NULL on its rows and the
+        // completion-telemetry derive had no effort to propagate.
+        let explicit_stamp = ["--model-provider", "--model-id", "--model-variant"]
+            .iter()
+            .any(|f| a.last(f).is_some());
+        if explicit_stamp {
+            for flag in ["--model-provider", "--model-id", "--model-variant"] {
+                if let Some(v) = a.last(flag) {
+                    claim.push(flag.to_string());
+                    claim.push(v);
+                }
+            }
+        } else if let Some(stamp) = profile.as_ref().and_then(|p| p.model.as_ref()) {
+            claim.push("--model-provider".to_string());
+            claim.push(stamp.provider.clone());
+            claim.push("--model-id".to_string());
+            claim.push(stamp.model.clone());
+            if let Some(variant) = &stamp.variant {
+                claim.push("--model-variant".to_string());
+                claim.push(variant.clone());
             }
         }
         // A claim changes the queue: it is given time to finish.
@@ -478,17 +713,30 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
                     "queue_task_id": id,
                     "title": row.get("title").cloned().unwrap_or(Value::Null),
                     "row": row,
-                    "instructions": "Work the packet as it says. Checkpoint as you go; finish with \
-                                     complete, or park with a resume condition that is not a person.",
+                    "lease_seconds": AGENT_CLAIM_LEASE_SECONDS,
+                    "instructions": format!(
+                        "Work the packet as it says. Checkpoint as you go; finish with \
+                         complete, or park with a resume condition that is not a person. \
+                         Your claim lease is {} seconds (4 hours) from the claim: \
+                         complete or park before it lapses, or the task returns to the \
+                         queue and your completion will be refused. On long work, \
+                         heartbeat to extend the lease; checkpointing saves progress \
+                         but does not renew it.",
+                        AGENT_CLAIM_LEASE_SECONDS
+                    ),
                 });
                 let then = vec![
-                    format!("fleet queue checkpoint {id} --worker {agent} --lane {lane} ..."),
-                    format!("fleet queue complete {id} --worker {agent} --lane {lane} ..."),
+                    format!("fleet queue checkpoint {id} --worker {worker} --lane {lane} ..."),
+                    format!("fleet queue heartbeat {id} --worker {worker} --lane {lane} ..."),
+                    format!("fleet queue complete {id} --worker {worker} --lane {lane} ..."),
                 ];
                 return Ok(answer("queue", task, then, log));
             }
             (0, None) | (EXIT_NO_WORK, _) => tried(&mut log, "queue", "empty", "no task claimable"),
-            _ => tried(&mut log, "queue", "down", out.why()),
+            _ => match lane_verdict(&out) {
+                Some(verdict) => tried(&mut log, "queue", "rejected", verdict),
+                None => tried(&mut log, "queue", "down", out.why()),
+            },
         }
     }
 

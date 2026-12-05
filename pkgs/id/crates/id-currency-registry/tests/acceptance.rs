@@ -18,8 +18,8 @@
 
 use id_currency_registry::{
     AccountKind, AllocError, Allocator, CURRENCY_RANGE_START, CurrencyStatus, InMemoryStore,
-    LedgerKind, MIGRATION_0001_UP, RegisterAccount, RegisterCurrency, Registry, RegistryError,
-    SYSTEM_RANGE_END, StoreError, SupplyPolicy,
+    IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP, RegisterAccount, RegisterCurrency,
+    Registry, RegistryError, SYSTEM_RANGE_END, Store as _, StoreError, SupplyPolicy,
 };
 
 fn register_input(currency_id: &str, issuer_id: &str, symbol: &str) -> RegisterCurrency {
@@ -189,6 +189,90 @@ fn only_the_issuer_can_grant_minters() {
 }
 
 #[test]
+fn grants_read_back_from_the_store() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    registry
+        .register_currency(register_input("def", "bob", "DEF"))
+        .unwrap();
+    registry.grant_minter("abc", "alice-ops", "alice").unwrap();
+    registry
+        .grant_minter("abc", "alice-batch", "alice")
+        .unwrap();
+    registry.grant_minter("def", "bob-ops", "bob").unwrap();
+
+    let grants = registry.grants("abc");
+    let ledger = registry.resolve("abc").unwrap().ledger_id;
+    assert_eq!(
+        grants,
+        vec![
+            IssuerGrant {
+                ledger_id: ledger,
+                account_id: "alice".to_owned(),
+                role: IssuerRole::Issuer,
+                granted_by: None,
+            },
+            IssuerGrant {
+                ledger_id: ledger,
+                account_id: "alice-ops".to_owned(),
+                role: IssuerRole::Minter,
+                granted_by: Some("alice".to_owned()),
+            },
+            IssuerGrant {
+                ledger_id: ledger,
+                account_id: "alice-batch".to_owned(),
+                role: IssuerRole::Minter,
+                granted_by: Some("alice".to_owned()),
+            },
+        ]
+    );
+    // Minters only, in grant order; another currency's grants never leak in.
+    assert_eq!(registry.minters("abc"), ["alice-ops", "alice-batch"]);
+    assert_eq!(registry.minters("def"), ["bob-ops"]);
+    // The store answers the same rows directly.
+    assert_eq!(registry.store().grants_for_ledger(ledger), grants);
+}
+
+#[test]
+fn grants_of_an_unknown_currency_are_empty() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    assert_eq!(registry.grants("nope"), Vec::<IssuerGrant>::new());
+    assert_eq!(registry.minters("nope"), Vec::<String>::new());
+    // A registered currency with no minter grants lists no minters,
+    // though its issuer row is there.
+    assert_eq!(registry.minters("abc"), Vec::<String>::new());
+    assert_eq!(registry.grants("abc").len(), 1);
+    assert_eq!(
+        registry.store().grants_for_ledger(0),
+        Vec::<IssuerGrant>::new()
+    );
+}
+
+#[test]
+fn a_refused_grant_is_not_read_back() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    registry.grant_minter("abc", "alice-ops", "alice").unwrap();
+    registry
+        .grant_minter("abc", "mallory", "mallory")
+        .unwrap_err();
+    assert_eq!(
+        registry
+            .grant_minter("abc", "alice-ops", "alice")
+            .unwrap_err(),
+        RegistryError::Store(StoreError::DuplicateGrant)
+    );
+    assert_eq!(registry.minters("abc"), ["alice-ops"]);
+}
+
+#[test]
 fn account_index_records_factory_accounts() {
     let mut registry = Registry::new(InMemoryStore::new());
     registry
@@ -239,4 +323,106 @@ fn migration_creates_the_four_tables_with_the_named_constraints() {
     assert!(sql.contains("graph_object_id"));
     // Design section 6: the allocator entry point exists.
     assert!(sql.contains("create function allocate_ledger"));
+}
+
+// Status transitions (issue #13342). The oracle is the issue's
+// Acceptance list: "Registry tests: transition happy paths,
+// non-issuer refusal, repeat-transition behavior as documented."
+
+#[test]
+fn issuer_can_freeze_then_sunset_and_sunset_is_terminal() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    // Sunset is reachable from frozen: freeze first.
+    let frozen = registry.freeze_currency("abc", "alice").unwrap();
+    assert_eq!(frozen.status, CurrencyStatus::Frozen);
+    assert_eq!(
+        registry.resolve("abc").unwrap().status,
+        CurrencyStatus::Frozen,
+        "the store carries the new status"
+    );
+    let sunset = registry.sunset_currency("abc", "alice").unwrap();
+    assert_eq!(sunset.status, CurrencyStatus::Sunset);
+    // Sunset is terminal: freezing a sunset currency is a typed
+    // refusal naming the from/to statuses.
+    let err = registry.freeze_currency("abc", "alice").unwrap_err();
+    assert_eq!(
+        err,
+        RegistryError::InvalidTransition {
+            currency_id: "abc".to_owned(),
+            from: CurrencyStatus::Sunset,
+            to: CurrencyStatus::Frozen,
+        }
+    );
+}
+
+#[test]
+fn issuer_can_sunset_directly_from_active() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    let sunset = registry.sunset_currency("abc", "alice").unwrap();
+    assert_eq!(sunset.status, CurrencyStatus::Sunset);
+    assert_eq!(
+        registry.resolve("abc").unwrap().status,
+        CurrencyStatus::Sunset
+    );
+}
+
+#[test]
+fn only_the_issuer_can_transition_status() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    for attempt in [
+        registry.freeze_currency("abc", "mallory"),
+        registry.sunset_currency("abc", "mallory"),
+    ] {
+        assert_eq!(
+            attempt.unwrap_err(),
+            RegistryError::NotIssuer {
+                currency_id: "abc".to_owned(),
+                account_id: "mallory".to_owned(),
+            }
+        );
+    }
+    // The refusals moved nothing.
+    assert_eq!(
+        registry.resolve("abc").unwrap().status,
+        CurrencyStatus::Active
+    );
+}
+
+#[test]
+fn repeat_transitions_are_idempotent_successes() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    // Freeze on frozen answers with the record as it stands.
+    let first = registry.freeze_currency("abc", "alice").unwrap();
+    let repeat = registry.freeze_currency("abc", "alice").unwrap();
+    assert_eq!(repeat, first);
+    // Sunset on sunset likewise.
+    let first = registry.sunset_currency("abc", "alice").unwrap();
+    let repeat = registry.sunset_currency("abc", "alice").unwrap();
+    assert_eq!(repeat, first);
+    assert_eq!(repeat.status, CurrencyStatus::Sunset);
+}
+
+#[test]
+fn transitions_on_an_unknown_currency_are_refused() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    assert_eq!(
+        registry.freeze_currency("nope", "alice").unwrap_err(),
+        RegistryError::UnknownCurrency("nope".to_owned())
+    );
+    assert_eq!(
+        registry.sunset_currency("nope", "alice").unwrap_err(),
+        RegistryError::UnknownCurrency("nope".to_owned())
+    );
 }

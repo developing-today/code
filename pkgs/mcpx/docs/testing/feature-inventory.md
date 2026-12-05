@@ -13,13 +13,13 @@ the counts are re-derivable at any time from the guard's own enumeration
 
 ## Headline counts
 
-| Surface           | Count   | Source                                                                                                                                                 |
-| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/v1` ops         | **87**  | `api.Ops()` (`internal/api/ops*.go`: literal + proto/consumer/exec/settings/resolve/secrets)                                                           |
-| CLI commands      | **72**  | `cli.Commands()` = hand-written + generated (`internal/cli/manual.go:43`); the guard's required set adds the 6 alias-only `App.Handlers()` keys for 78 |
-| Settings          | **238** | `settings.Registry()` (`internal/settings/registry.go:15`)                                                                                             |
-| Plugin test files | **3**   | `plugin/opencode/mcpx/*.test.ts` (ceiling, instructions, session-created)                                                                              |
-| e2e `Test*` funcs | **377** | `internal/e2e/*_test.go` (including the coverage guard's own tests)                                                                                    |
+| Surface                       | Count   | Source                                                                                                                                                 |
+| ----------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/v1` ops                     | **87**  | `api.Ops()` (`internal/api/ops*.go`: literal + proto/consumer/exec/settings/resolve/secrets)                                                           |
+| CLI commands                  | **72**  | `cli.Commands()` = hand-written + generated (`internal/cli/manual.go:43`); the guard's required set adds the 6 alias-only `App.Handlers()` keys for 78 |
+| Settings                      | **238** | `settings.Registry()` (`internal/settings/registry.go:15`)                                                                                             |
+| OpenCode V2 plugin test files | **15**  | `plugin/opencode/v2/*.test.ts` (profile, permissions, tools, sampling, picker, session state)                                                          |
+| e2e `Test*` funcs             | **377** | `internal/e2e/*_test.go` (including the coverage guard's own tests)                                                                                    |
 
 The issue’s stale row is confirmed stale: CLI commands are enumerable — `cli.Commands()` for help/man/completion and the runtime dispatch table `(&cli.App{}).Handlers()` (`internal/cli/dispatch.go:92`).
 
@@ -182,18 +182,14 @@ Full list is `settings.Registry()` output; by prefix:
 | `transport`     | 5     |
 | `upstream`      | 3     |
 
-## Plugin (`plugin/opencode/mcpx/`)
+## OpenCode V2 plugin (`plugin/opencode/v2/`)
 
-| File                      | What it covers                 | Run in CI?                                                              |
-| ------------------------- | ------------------------------ | ----------------------------------------------------------------------- |
-| `ceiling.test.ts`         | ceiling behaviour              | **yes** — `mcpx.yml` runs `bun test plugin/opencode/mcpx/ plugin/core/` |
-| `instructions.test.ts`    | plugin instructions            | **yes** — same step                                                     |
-| `session-created.test.ts` | session-created hook behaviour | **yes** — same step                                                     |
-
-The 2026-10-30 table's `daemon.test.ts` / `ops.test.ts` no longer live in
-this directory. The plugin op surface itself (`plugin/core/ops.gen.ts`,
-generated from `api.Ops()`) is freshness-asserted by the coverage guard
-below, so a stale generated surface fails the e2e run.
+The V1 adapter suite was removed with the V1 plugin retirement in PR #19876.
+The active V2 unit suite runs as `bun test plugin/opencode/v2/`; the V2 CLI
+profile load check is `node --test .opencode/scripts/mcpx-v2-cli.test.mjs`.
+The shared client suite remains `bun test plugin/core/`, and the generated
+operation surface (`plugin/core/ops.gen.ts`) is freshness-asserted by the
+coverage guard below.
 
 ## What the existing guards cover — and the hole
 
@@ -230,7 +226,12 @@ JSON lines — and the guard now compares that ledger against the registries.
   in): one line per feature with a one-line reason naming its burn-down
   issue. Empty reasons, exemptions for unknown features, and exemptions
   for features that have since gained a ledger row are all violations —
-  burn-down is self-verifying. `TestFeatureCoverageGuardAgainstRecordedLedger`
+  burn-down is self-verifying. A per-platform overlay
+  (`feature_coverage_exemptions_<goos>.txt`, merged only on that GOOS;
+  today darwin-only for the linux-tagged `explore` pty exercise and the
+  /proc-gated `supervise` exercise) excuses genuinely ineligible
+  features while the other platforms still block on them.
+  `TestFeatureCoverageGuardAgainstRecordedLedger`
   re-evaluates any recorded ledger (set
   `MCPX_FEATURE_COVERAGE_EVALUATE_LEDGER`) without a 25-minute suite run.
 - **Measured state at landing (full-suite ledger on `2b3db37221`):** 152 of

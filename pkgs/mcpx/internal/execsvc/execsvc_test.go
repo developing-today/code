@@ -720,7 +720,16 @@ func TestSearchFindsRecipesAlongsideTools(t *testing.T) {
 // runner preflight -- here a frozen install whose npm never finishes --
 // is a timeout even though the script never started.
 func TestFailureKindPreflightTimeout(t *testing.T) {
-	needRuntime(t)
+	// The run below pins Runtime: "node" (its frozen-install preflight
+	// is npm), so the guard is node specifically, not needRuntime's
+	// any-runtime check: on a venue with only bun/deno the run dies
+	// not_started ("node not found") before the preflight can time
+	// out, and the test fails for a missing binary instead of
+	// exercising the timeout (#13481). Same guard as
+	// TestCheckWarnDiagnosticReachesSuccessResult above.
+	if _, err := runner.Resolve("node", "", runner.Setup{}); err != nil {
+		t.Skip("no node runtime:", err)
+	}
 	binDir := t.TempDir()
 	stub := "#!/bin/sh\nexec sleep 30\n"
 	if err := os.WriteFile(filepath.Join(binDir, "npm"), []byte(stub), 0o755); err != nil {

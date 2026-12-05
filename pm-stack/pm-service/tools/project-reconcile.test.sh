@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+# project-reconcile.test.sh — fixture tests for the writer-of-record
+# lease guard in project-reconcile.sh (code#19441, parent #12831).
+#
+# Oracle: the #19441 acceptance criteria —
+#   1. With a fixture lease naming the hosted writer,
+#      `project-reconcile.sh --apply` makes zero Project write calls
+#      and still emits its drift report.
+#   2. With a fixture lease naming the laptop incumbent, `--apply`
+#      behavior is byte-for-byte the pre-guard behavior on the same
+#      fixture inputs (same writes, same report; the guard's own
+#      header line is the only permitted difference).
+#   3. The lease read fails closed: an unreadable or malformed lease
+#      leaves the script in verifier mode, never in apply mode.
+# No GitHub or Project is touched: `fleet` and `gh` are replaced by
+# PATH stubs that serve canned fixtures and record every write call
+# (project item-edit / item-add) to $RECONCILE_TEST_CALLS. The two
+# sourced sibling files (project4-*.sh, not yet imported to this repo)
+# are replaced by no-op stubs in the fixture copy of the script.
+#
+# Run from anywhere: bash pm-stack/pm-service/tools/project-reconcile.test.sh
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RECONCILE="$SCRIPT_DIR/project-reconcile.sh"
+BASH_BIN="${BASH:-$(command -v bash)}"
+
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP="$(mktemp -d "$TMP_BASE/project-reconcile-test.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+FAILURES=0
+pass() { printf 'ok - %s\n' "$1"; }
+fail() {
+  printf 'FAIL - %s\n' "$1"
+  FAILURES=$((FAILURES + 1))
+}
+
+# ------------------------------------------------------------ fixtures
+BIN="$TMP/bin"
+FIX="$TMP/fix"
+APP="$TMP/app"
+mkdir -p "$BIN" "$FIX" "$APP"
+
+cat >"$FIX/fields.json" <<'JSON'
+{"fields":[
+ {"name":"Status","id":"F_STATUS","options":[
+   {"name":"Todo","id":"O_TODO"},{"name":"In Progress","id":"O_PROG"},
+   {"name":"In Review","id":"O_REV"},{"name":"Done","id":"O_DONE"}]},
+ {"name":"Start date","id":"F_START"},
+ {"name":"Target date","id":"F_TARGET"},
+ {"name":"Kind","id":"F_KIND","options":[
+   {"name":"Task","id":"O_TASK"},{"name":"Epic","id":"O_EPIC"}]}
+]}
+JSON
+
+# One board item: issue 424242 sits at Status=Todo on the board while
+# the issue itself is CLOSED, so every run computes one drift proposal
+# (Todo -> Done) — a write in apply mode, a report-only MOVE in
+# verifier/dry-run mode.
+cat >"$FIX/items.json" <<'JSON'
+{"data":{"organization":{"projectV2":{"items":{
+ "totalCount":1,
+ "pageInfo":{"hasNextPage":false,"endCursor":"cur1"},
+ "nodes":[{"id":"PVTI_1","statusValue":{"name":"Todo"},
+   "content":{"number":424242,
+     "repository":{"nameWithOwner":"developing-today/code"}}}]}}}}}
+JSON
+
+cat >"$FIX/prs.json" <<'JSON'
+{"data":{"repository":{"pullRequests":{"nodes":[]}}}}
+JSON
+
+cat >"$FIX/issue.json" <<'JSON'
+{"data":{"repository":{"i_424242":{
+  "state":"CLOSED","updatedAt":"2026-12-03T00:00:00Z",
+  "timelineItems":{"nodes":[]}}}}}
+JSON
+
+# One stub body serves both `fleet gh ...` and `gh ...`.
+cat >"$BIN/ghlike" <<'STUB'
+#!/usr/bin/env bash
+# Fixture stub: canned reads, recorded writes. $FIXTURE_DIR holds the
+# canned JSON; every Project write appends one line to
+# $RECONCILE_TEST_CALLS.
+set -uo pipefail
+args="$*"
+case "$1" in
+  project)
+    case "$2" in
+      field-list) cat "$FIXTURE_DIR/fields.json" ;;
+      item-edit) echo "WRITE item-edit $args" >> "$RECONCILE_TEST_CALLS" ;;
+      item-add)  echo "WRITE item-add $args" >> "$RECONCILE_TEST_CALLS"
+                 echo '{"id":"PVTI_NEW"}' ;;
+      *) echo "stub: unhandled project call: $args" >&2; exit 1 ;;
+    esac ;;
+  api)
+    if [[ "$args" == *projectV2* ]]; then cat "$FIXTURE_DIR/items.json";
+    elif [[ "$args" == *pullRequests* ]]; then cat "$FIXTURE_DIR/prs.json";
+    elif [[ "$args" == *"issue(number"* ]]; then cat "$FIXTURE_DIR/issue.json";
+    elif [[ "$args" == *branches* ]]; then : ; # no branches
+    else echo "stub: unhandled api call: $args" >&2; exit 1; fi ;;
+  label) printf 'now\nnext\nepic\n' ;;
+  issue)
+    case "$2" in
+      list) : ;; # no auto-add candidates
+      *) echo "stub: unhandled issue call: $args" >&2; exit 1 ;;
+    esac ;;
+  *) echo "stub: unhandled call: $args" >&2; exit 1 ;;
+esac
+STUB
+cat >"$BIN/gh" <<'STUB'
+#!/usr/bin/env bash
+exec "$(dirname "${BASH_SOURCE[0]}")/ghlike" "$@"
+STUB
+cat >"$BIN/fleet" <<'STUB'
+#!/usr/bin/env bash
+# fleet gh <args> -> gh <args>; anything else is unhandled in fixtures.
+[[ "${1:-}" == "gh" ]] || { echo "stub: unhandled fleet call: $*" >&2; exit 1; }
+shift
+exec "$(dirname "${BASH_SOURCE[0]}")/ghlike" "$@"
+STUB
+chmod +x "$BIN/ghlike" "$BIN/gh" "$BIN/fleet"
+
+# Fixture copy of the script under test + no-op sourced siblings (the
+# real project4-*.sh files live beside the laptop copy and are not yet
+# imported; the guard does not interact with them).
+cp "$RECONCILE" "$APP/project-reconcile.sh"
+cat >"$APP/project4-date-proposals.sh" <<'STUB'
+project4_valid_proposal_date() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; }
+project4_horizon_proposals_json() { echo '{}'; }
+project4_horizon_proposal_report() { :; }
+project4_date_proposal_report() { : > "$4"; }
+project4_apply_date_proposals() { return 0; }
+project4_filter_unset_date_plan() { : > "$3"; echo "0 date proposal(s) preflight-safe"; }
+STUB
+cat >"$APP/project4-area-proposals.sh" <<'STUB'
+project4_area_proposals_json() { echo '{}'; }
+project4_area_proposal_report() { :; }
+STUB
+
+run_reconcile() { # $1 = case name; lease env prepared by the caller
+  local name="$1"
+  rm -f "$APP/project-reconcile-state.json"
+  : >"$TMP/$name.calls"
+  FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/$name.calls" \
+    PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-12-03" \
+    "$BASH_BIN" "$APP/project-reconcile.sh" --apply \
+    >"$TMP/$name.out" 2>"$TMP/$name.err"
+  echo "$?" >"$TMP/$name.rc"
+}
+
+strip_volatile() { # timestamps + the guard's own header line
+  sed -E -e 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z //' \
+    -e '/^writer-lease guard:/d' "$1"
+}
+
+writes_of() { grep -c '^WRITE' "$1" || true; }
+
+# ------------------------------------------- 0. baseline (pre-guard behavior)
+# No lease source anywhere: no env var, no writer-lease.json beside the
+# script. This is the pre-guard behavior the laptop-lease case must
+# reproduce byte-for-byte.
+unset PROJECT_RECONCILE_WRITER_LEASE_FILE
+rm -f "$APP/writer-lease.json"
+run_reconcile base
+if [[ "$(cat "$TMP/base.rc")" == 0 && "$(writes_of "$TMP/base.calls")" == 1 ]] &&
+  grep -q 'MOVE.*#424242.*Todo -> Done' "$TMP/base.out"; then
+  pass 'baseline: no lease source -> apply behavior (1 write, drift reported)'
+else
+  fail "baseline: no lease source -> apply behavior (rc=$(cat "$TMP/base.rc"), writes=$(writes_of "$TMP/base.calls"); err: $(head -c 200 "$TMP/base.err"))"
+fi
+
+# ------------------------------------------- 1. hosted lease -> verifier
+printf '%s' '{"boardId":"devtoday-main","writer":"hosted","epoch":2,"heartbeatAt":"2026-12-03T00:00:00Z"}' \
+  >"$TMP/lease-hosted.json"
+PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/lease-hosted.json" run_reconcile hosted
+if [[ "$(cat "$TMP/hosted.rc")" == 0 && "$(writes_of "$TMP/hosted.calls")" == 0 ]] &&
+  grep -q 'MOVE.*#424242.*Todo -> Done' "$TMP/hosted.out" &&
+  grep -q 'writer-lease guard: guard=verifier lease=\[writer=hosted epoch=2' "$TMP/hosted.out" &&
+  grep -q 'mode=dry-run' "$TMP/hosted.out"; then
+  pass 'hosted lease: --apply makes zero Project writes, drift report still emitted, header shows verifier + lease'
+else
+  fail "hosted lease (rc=$(cat "$TMP/hosted.rc"), writes=$(writes_of "$TMP/hosted.calls"); err: $(head -c 200 "$TMP/hosted.err"))"
+fi
+
+# ------------------------------------------- 2. laptop lease -> unchanged
+printf '%s' '{"boardId":"devtoday-main","writer":"laptop","epoch":3,"heartbeatAt":"2026-12-03T00:00:00Z"}' \
+  >"$TMP/lease-laptop.json"
+PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/lease-laptop.json" run_reconcile laptop
+if [[ "$(cat "$TMP/laptop.rc")" == 0 ]] &&
+  cmp -s "$TMP/base.calls" "$TMP/laptop.calls" &&
+  cmp -s <(strip_volatile "$TMP/base.out") <(strip_volatile "$TMP/laptop.out") &&
+  grep -q 'writer-lease guard: guard=apply lease=\[writer=laptop epoch=3' "$TMP/laptop.out"; then
+  pass 'laptop lease: writes + report byte-for-byte the pre-guard behavior'
+else
+  fail "laptop lease (rc=$(cat "$TMP/laptop.rc"); calls diff: $(diff "$TMP/base.calls" "$TMP/laptop.calls" | head -3); out diff: $(diff <(strip_volatile "$TMP/base.out") <(strip_volatile "$TMP/laptop.out") | head -5))"
+fi
+
+# ------------------------------------------- 3a. malformed lease -> verifier
+printf '%s' 'this is not json' >"$TMP/lease-bad.json"
+PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/lease-bad.json" run_reconcile bad
+if [[ "$(writes_of "$TMP/bad.calls")" == 0 ]] &&
+  grep -q 'guard=verifier lease=\[UNREADABLE/MALFORMED' "$TMP/bad.out"; then
+  pass 'malformed lease: fails closed to verifier mode, zero writes'
+else
+  fail "malformed lease (writes=$(writes_of "$TMP/bad.calls"))"
+fi
+
+# ------------------------------------------- 3b. wrong-board lease -> verifier
+printf '%s' '{"boardId":"some-other-board","writer":"laptop","epoch":1,"heartbeatAt":"2026-12-03T00:00:00Z"}' \
+  >"$TMP/lease-wrongboard.json"
+PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/lease-wrongboard.json" run_reconcile wrongboard
+if [[ "$(writes_of "$TMP/wrongboard.calls")" == 0 ]] &&
+  grep -q 'guard=verifier lease=\[UNREADABLE/MALFORMED' "$TMP/wrongboard.out"; then
+  pass 'lease for another board: fails closed to verifier mode, zero writes'
+else
+  fail "wrong-board lease (writes=$(writes_of "$TMP/wrongboard.calls"))"
+fi
+
+# ------------------------------------------- 3c. configured-but-missing lease file -> verifier
+PROJECT_RECONCILE_WRITER_LEASE_FILE="$TMP/no-such-lease.json" run_reconcile missing
+if [[ "$(writes_of "$TMP/missing.calls")" == 0 ]] &&
+  grep -q 'guard=verifier lease=\[UNREADABLE/MALFORMED' "$TMP/missing.out"; then
+  pass 'configured lease file missing: fails closed to verifier mode, zero writes'
+else
+  fail "missing configured lease file (writes=$(writes_of "$TMP/missing.calls"))"
+fi
+
+# ------------------------------------------- 4. default beside-script lease file
+printf '%s' '{"boardId":"devtoday-main","writer":"hosted","epoch":5,"heartbeatAt":"2026-12-03T00:00:00Z"}' \
+  >"$APP/writer-lease.json"
+unset PROJECT_RECONCILE_WRITER_LEASE_FILE
+run_reconcile beside
+rm -f "$APP/writer-lease.json"
+if [[ "$(writes_of "$TMP/beside.calls")" == 0 ]] &&
+  grep -q 'guard=verifier lease=\[writer=hosted epoch=5' "$TMP/beside.out"; then
+  pass 'default writer-lease.json beside the script is honored (hosted -> verifier)'
+else
+  fail "beside-script lease file (writes=$(writes_of "$TMP/beside.calls"))"
+fi
+
+echo
+if [[ $FAILURES -gt 0 ]]; then
+  echo "$FAILURES test(s) FAILED"
+  exit 1
+fi
+echo "all tests passed"

@@ -239,8 +239,9 @@ func Ops() []Op {
 			Description: "One entry per live instance across every pool, as the same " +
 				"InstanceStatus snapshot /v1/status embeds per server: id, pid, " +
 				"holders, key, calls, uptime and idle seconds. An empty inventory " +
-				"is an empty list. Reading only -- killing, detaching or resuming " +
-				"a session is a later operation (#1931).",
+				"is an empty list. Reading only -- ending one is POST " +
+				"/v1/session/kill, detaching one is POST /v1/session/release, " +
+				"resuming one is a later operation (#1931).",
 		},
 		{
 			// The plugin-session operations carry a CLI name because
@@ -634,6 +635,22 @@ func Ops() []Op {
 			}, callContextParams()...),
 		},
 		{
+			Name: "generate", Method: "POST", Path: "/v1/generate",
+			Permission:  PermissionRun,
+			Summary:     "Ask the configured model for text from a script",
+			Description: "The script-side generate surface (#1925, docs/script-generate.md): one one-shot generation through the daemon's model layer. Sampling and plugin broker answerers are installed only for explicit model.provider=sampling or plugin selections, never as fallbacks for none, auto, or direct providers. A model-side outcome is a result value, never an error: ok:false carries errorKind unavailable|timeout|rejected|provider.",
+			Mutating:    true,
+			Params: append([]Param{
+				{Name: "prompt", In: InBody, Type: "string", Required: true, Desc: "the user prompt; non-empty"},
+				{Name: "system", In: InBody, Type: "string", Desc: "an optional system prompt, sent first"},
+				{Name: "model", In: InBody, Type: "string", Desc: "a profile name or provider/model id; empty means model.default"},
+				{Name: "maxTokens", In: InBody, Type: "integer", Desc: "the per-call token ask; nonpositive means unset, capped by the profile budget then model.budget"},
+				{Name: "stop", In: InBody, Type: "array", Desc: "stop sequences, honoured where the backend supports them"},
+				{Name: "timeout", In: InBody, Type: "string", Desc: "a positive Go duration bounding the call, e.g. 20s"},
+				{Name: "schema", In: InBody, Type: "object", Desc: "a JSON Schema hint for backends that support structured output"},
+			}, callContextParams()...),
+		},
+		{
 			Name: "resource_read", Method: "POST", Path: "/v1/resource",
 			Permission: PermissionRun,
 			Command:    "resources",
@@ -691,6 +708,22 @@ func Ops() []Op {
 			Admin: true, Mutating: true,
 			Params: []Param{
 				{Name: "session", In: InBody, Type: "string", Required: true, Desc: "the session whose instances should be released"},
+			},
+		},
+		{
+			Name: "session_kill", Method: "POST", Path: "/v1/session/kill",
+			Permission: PermissionAdmin,
+			Summary:    "End the instances a session created, even when busy",
+			Description: "Release detaches the caller: the lease is dropped and only " +
+				"the owned instances that are already idle are stopped. Kill is the " +
+				"force path for the same caller session handle: the lease is dropped " +
+				"and every owned instance is ended even while held, its client closed " +
+				"with its streams and subscriptions. Killing somebody else's session " +
+				"ends servers they are still using, which is why it is privileged " +
+				"and destructive: it cannot be undone.",
+			Admin: true, Mutating: true, Destructive: true,
+			Params: []Param{
+				{Name: "session", In: InBody, Type: "string", Required: true, Desc: "the session whose instances should end"},
 			},
 		},
 		{

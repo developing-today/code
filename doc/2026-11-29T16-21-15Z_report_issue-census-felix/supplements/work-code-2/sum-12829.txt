@@ -1,0 +1,24 @@
+=== ISSUE 12829 ===
+TITLE: impl(pm-stack): Workers dashboard surfaces — V1 parity list (component A slice 4, from #9079)
+STATE: open  ID: 6551608002
+LABELS: kind/feature, priority/normal, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Design: `doc/2026-11-23T03-22-03Z_design_pm-service-workers-edition/2026-11-23T03-22-03Z_design_pm-service-workers-edition.md` (PR #12823, merged) — component A of epic #9078, under #9079.
+
+## Slice 4 — Dashboard surfaces (Workers edition)
+
+Per design §4 (V1 parity list): server-rendered dashboard on the Worker — board views over the full registry, item detail with genealogy header + sentence, per-project roadmap + overall priorities view, releases section with close-out cards, needs-attention / coverage + audit outputs, quota/usage views. Same pages recipe as the laptop dashboard (PageDef + render fn + route + API twin), consuming slice 3's API.
+
+## Acceptance
+- Every surface in the design §4 must-have list renders from live tenant-DB data.
+- Deferred surfaces named in §4 (Kaneo/Pad/Grist, dispatch intake, console gate, push, AA extras) are absent and the absence is documented in the service README — named, not silent.
+
+
+--- COMMENTS (last 4) ---
+2026-11-25T20:08:28Z dezren39: Slice landed in PR #15205 (merged, d30c8420): the pm-service Worker now serves server-rendered dashboard pages over the tenant store, tried before the JSON read API: `/`, `/board/<id>`, `/item/<ref>`, `/roadmap`, `/relea
+2026-11-26T23:19:30Z developing-today-fleet[bot]: Triage verdict (oc-code-01, 2026-11-26): implementation is underway and the slice is partially landed, not complete. PR #15205 merged at d30c8420 and adds the server-rendered Workers pages over tenant-store reads with te
+2026-11-26T23:56:30Z developing-today-fleet[bot]: agent-note:v1 event: triaged task: 25079 (repo-health-code-pilot, lane oc-code-05, coverage reconciliation) verdict: stays open and is not a small fix. PR #15205 landed the server-rendered Workers dashboard pages; the re
+2026-11-27T01:11:56Z developing-today[bot]: Triage verdict (OpenChamber lane any-n, task 25510, 2026-11-27): **REAL, active implementation remains incomplete; route to real work, not close.**  Fresh evidence: #12829 OPEN. Slice 3 #12828 is CLOSED and its API depen
+--- BLOCKED_BY ---
+12828 closed impl(pm-stack): hosted read API parity — projects/item/roadmap/releases per #9060 §6 (component A slice 3, from #9079)

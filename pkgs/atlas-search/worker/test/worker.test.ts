@@ -1,10 +1,14 @@
 import { SELF } from "cloudflare:test";
 import { fetchMock } from "./fetch-mock";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { EMBED_DIMS, EMBED_MODEL } from "../src/space";
+import { CEILING, CONTEXT, EMBED_DIMS, EMBED_MODEL } from "../src/space";
 
 const GATE = { Authorization: "Bearer test-gate" };
 const counts = { embed: 0, search: 0 };
+const forwardedSearchBodies: Record<string, unknown>[] = [];
+// Raw body of the /v1/search request the Worker forwarded for
+// the #12622 context probe query (captured by its interceptor).
+let statedSearchBody: string | undefined;
 
 function embedReply(space: "good" | "bad") {
   return () => {
@@ -30,8 +34,9 @@ function embedReply(space: "good" | "bad") {
   };
 }
 
-function searchReply() {
+function searchReply({ body }: { body: string }) {
   counts.search++;
+  forwardedSearchBodies.push(JSON.parse(body) as Record<string, unknown>);
   return {
     statusCode: 200,
     data: JSON.stringify({
@@ -75,6 +80,18 @@ beforeAll(() => {
       };
     })
     .persist();
+  origin
+    .intercept({
+      path: "/v1/search",
+      method: "POST",
+      body: (b: string) => {
+        if (!b.includes("context probe query")) return false;
+        statedSearchBody = b;
+        return true;
+      },
+    })
+    .reply(searchReply)
+    .persist();
   origin.intercept({ path: "/v1/search", method: "POST" }).reply(searchReply).persist();
 });
 
@@ -100,6 +117,15 @@ describe("atlas-search worker", () => {
     const denied = await search({ query: "alpha beta" }, {});
     expect(denied.status).toBe(401);
     expect(counts.embed).toBe(embedBefore);
+  });
+
+  it("states the hosted-per-user disclosure context on the forwarded search request", async () => {
+    const before = forwardedSearchBodies.length;
+    const resp = await search({ query: "disclosure context request" });
+    expect(resp.status).toBe(200);
+    expect(forwardedSearchBodies.slice(before)).toEqual([
+      { query: "disclosure context request", ceiling: "personal", k: 10, context: "hosted-per-user" },
+    ]);
   });
 
   it("miss embeds + fans out once; the repeat is a DO hit, byte-identical", async () => {
@@ -134,6 +160,108 @@ describe("atlas-search worker", () => {
     expect(meta.embedding_valid).toBe(true);
     expect(meta.has_result).toBe(true);
     expect(meta.hit_count).toBe(1);
+  });
+
+  it("no_cache bypasses the DO read, refreshes the entry, and keeps the same key (#18629)", async () => {
+    // Oracle: #18629 acceptance (design #9092 s5.3) — the upstream
+    // call counters plus the response key. no_cache re-runs the
+    // fan-out (search count moves, the stored embedding is
+    // reused), the refreshed entry serves the next plain repeat,
+    // and the flag does not change the DO key.
+    const query = "no-cache flag target";
+    const e0 = counts.embed;
+    const s0 = counts.search;
+    const first = await search({ query });
+    const firstBody = (await first.json()) as Record<string, unknown>;
+    expect(firstBody.cache).toBe("miss");
+    expect(counts.search).toBe(s0 + 1);
+
+    const bypass = await search({ query, no_cache: true });
+    const bypassBody = (await bypass.json()) as Record<string, unknown>;
+    expect(bypassBody.cache).toBe("miss");
+    expect(bypassBody.key).toBe(firstBody.key);
+    expect(counts.embed).toBe(e0 + 1);
+    expect(counts.search).toBe(s0 + 2);
+
+    const repeat = await search({ query });
+    expect(((await repeat.json()) as { cache: string }).cache).toBe("hit");
+    expect(counts.search).toBe(s0 + 2);
+  });
+
+  it("realtime never serves the DO entry whose freshness is unproven, then refreshes it (#18629)", async () => {
+    // Oracle: #18629 acceptance — a DO entry records no corpus
+    // watermark yet (A4/A5), so realtime fails closed per design
+    // s5.2 rule 4: the fan-out runs again and refreshes the
+    // entry, which the next plain repeat then serves as a hit.
+    // The key is unchanged by the flag.
+    const query = "realtime flag target";
+    const s0 = counts.search;
+    const first = await search({ query });
+    const firstBody = (await first.json()) as Record<string, unknown>;
+    expect(firstBody.cache).toBe("miss");
+    expect(counts.search).toBe(s0 + 1);
+
+    const rt = await search({ query, realtime: true });
+    const rtBody = (await rt.json()) as Record<string, unknown>;
+    expect(rtBody.cache).toBe("miss");
+    expect(rtBody.key).toBe(firstBody.key);
+    expect(counts.search).toBe(s0 + 2);
+
+    const repeat = await search({ query });
+    expect(((await repeat.json()) as { cache: string }).cache).toBe("hit");
+    expect(counts.search).toBe(s0 + 2);
+  });
+
+  it("refuses a non-boolean cache flag with the 400 envelope (#18629)", async () => {
+    const e0 = counts.embed;
+    const s0 = counts.search;
+    for (const body of [
+      { query: "flag shape target", no_cache: "yes" },
+      { query: "flag shape target", realtime: 1 },
+    ]) {
+      const resp = await search(body);
+      expect(resp.status).toBe(400);
+      expect(((await resp.json()) as { error?: { code?: string } }).error?.code).toBe("bad_request");
+    }
+    expect(counts.embed).toBe(e0);
+    expect(counts.search).toBe(s0);
+  });
+
+  it("gated per-key purge makes the next search re-run embedding and fan-out", async () => {
+    const query = "purge target alpha";
+    const e0 = counts.embed;
+    const s0 = counts.search;
+    const first = await search({ query });
+    expect(first.status).toBe(200);
+    expect(counts.embed).toBe(e0 + 1);
+    expect(counts.search).toBe(s0 + 1);
+
+    const denied = await SELF.fetch("https://worker.test/v1/cache/purge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+    expect(denied.status).toBe(401);
+    expect(counts.embed).toBe(e0 + 1);
+    expect(counts.search).toBe(s0 + 1);
+
+    const purged = await SELF.fetch("https://worker.test/v1/cache/purge", {
+      method: "POST",
+      headers: { ...GATE, "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+    expect(purged.status).toBe(200);
+    expect(await purged.json()).toMatchObject({ purged: true, query });
+    const inspect = await SELF.fetch(`https://worker.test/v1/cache/inspect?query=${encodeURIComponent(query)}`, {
+      headers: GATE,
+    });
+    expect(await inspect.json()).toMatchObject({ exists: false });
+
+    const second = await search({ query });
+    expect(second.status).toBe(200);
+    expect(((await second.json()) as { cache: string }).cache).toBe("miss");
+    expect(counts.embed).toBe(e0 + 2);
+    expect(counts.search).toBe(s0 + 2);
   });
 
   it("rejects a whitespace-only query on both routes (#6937)", async () => {
@@ -206,5 +334,21 @@ describe("atlas-search worker", () => {
     // retryable in the embedded state); no result was cached.
     expect(meta.has_embedding).toBe(true);
     expect(meta.has_result).toBe(false);
+  });
+
+  it("states the hosted-per-user disclosure context on the forwarded search (#12622)", async () => {
+    // Oracle: #12622 acceptance — the Worker states its
+    // disclosure context on the requests it forwards, instead
+    // of leaving the service to resolve its own default for an
+    // unstated context. The probe interceptor in beforeAll
+    // captured the exact body posted to the search service.
+    statedSearchBody = undefined;
+    const resp = await search({ query: "context probe query" });
+    expect(resp.status).toBe(200);
+    expect(statedSearchBody).toBeDefined();
+    const forwarded = JSON.parse(String(statedSearchBody)) as Record<string, unknown>;
+    expect(forwarded.context).toBe(CONTEXT);
+    expect(forwarded.context).toBe("hosted-per-user");
+    expect(forwarded.ceiling).toBe(CEILING);
   });
 });

@@ -1,0 +1,27 @@
+=== ISSUE 12498 ===
+TITLE: fleet tooling: resolve binaries by test-exec, not -x (broken Nix fleet binary passes -x, fails every exec)
+STATE: open  ID: 6541241435
+LABELS: status:in-review, priority/high, epic/fleet-maintenance, primary-parent/fleet-maintenance, stray-work
+ASSIGNEES: 
+BODY:
+## Problem
+
+Fleet's sandbox tooling resolves the fleet binary by existence/executability (`[ -x ~/tools/fleet ]`) in at least three places: `tools/init-ensure.sh` (session broker, secrets broker, `fleet init` call sites), `tools/gh-shim.sh` (`FLEET_BIN` pin), and `fleet init`'s own shim/link refresh. In the recovered sandbox, `~/tools/fleet` is a Nix dynamically-linked binary whose ELF interpreter is absent: it lists as executable but every exec fails with ENOENT ("required file not found"). Every `-x` check passes, every spawn silently fails, and the fallbacks (python broker, real gh) never trigger because the checks believe a fleet binary exists.
+
+Symptoms observed 2026-11-22: no session broker after runtime restarts, secrets broker never starting, `gh` (via the shim) failing outright, `gh-post`'s user leg down. The failure is intermittent because the runtime's tool refresh sometimes removes the file entirely — then the `-x` checks fail honestly and the fallbacks work.
+
+## Fix
+
+Resolve fleet (and gh, for the shim's REAL_GH) by **test execution** — run `<candidate> --version` and accept the first candidate that exits 0 — everywhere a binary is selected, keeping the existing fallback order (local → laptop-built/recovery build → in-process/python fallback). Local patches applying this pattern to `init-ensure.sh` and `gh-shim.sh` were made in the sandbox on 2026-11-22 and cold-tested; this issue tracks landing the same change in the source so restored copies carry it.
+
+## Oracle
+
+After a sandbox recycle with a present-but-unexecutable `~/tools/fleet`: init brings up the session broker, the secrets broker reports `serving:true`, and `gh --version` succeeds through the shim — all without manual intervention.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:31:21Z developing-today-fleet[bot]: agent-note:v1 — Triage verdict (queue task 22216), 2026-11-24: **not resolved — the fix is fully landed; the issue stays open on its recycle oracle only, whose precondition did not occur at the latest recycle.**  **Lande
+2026-11-29T14:04:01Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=0640-U state=claimed --> Felix lane 0640-U CLAIM (2026-11-29): taking the remaining recycle-oracle verification. Both implementation slices are landed (hatch PR #20; Rust-side audit by
+2026-11-29T14:17:48Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=0640-U state=verification-and-fix --> Verification + fix record (Felix lane 0640-U, 2026-11-29):  **The mechanism test FAILS on current source — the landed fix had regressed.** Running
+2026-11-29T14:29:23Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **State:** both implementation slices are LANDED — shell tooling (dezren39/hatch PR #20: `init-ensure.sh` + `gh-shim.sh` resolv
+--- BLOCKED_BY ---

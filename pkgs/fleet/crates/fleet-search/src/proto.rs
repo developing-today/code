@@ -3,8 +3,8 @@
 //! The contract of record is `atlas-proto`
 //! (pkgs/atlas-search/crates/atlas-proto): the job protocol the
 //! deployed atlas-search service speaks and its own CLI client is
-//! built against. That crate is *untouched* by this step and stays
-//! the server's side of the contract. The fleet workspace's nix
+//! built against. Wire-shape changes are mirrored here in the same
+//! change. The fleet workspace's nix
 //! source is this directory alone (pkgs/fleet/default.nix:
 //! `src = ./.`), so the fleet bin cannot path-depend on the atlas
 //! workspace; the types the client needs are mirrored here, field
@@ -20,6 +20,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use std::collections::BTreeMap;
 
 /// The sensitivity ladder, least to most restricted. The ordering
 /// is the security ordering used by the server-side clamp.
@@ -36,6 +37,20 @@ pub enum Sensitivity {
 }
 
 impl Sensitivity {
+    /// Parse a CLI ceiling spelling. Canonical names are the public
+    /// interface; retired spellings remain aliases for compatibility.
+    /// Stored labels and wire serialization continue to use `from_name`
+    /// and `name` below.
+    pub fn from_cli_name(name: &str) -> Option<Sensitivity> {
+        match name {
+            "public" | "shareable" => Some(Sensitivity::Shareable),
+            "internal" | "personal" => Some(Sensitivity::Personal),
+            "private" | "local-only" => Some(Sensitivity::LocalOnly),
+            "sensitive" | "secret-bearing" => Some(Sensitivity::SecretBearing),
+            _ => None,
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
             "shareable" => Some(Sensitivity::Shareable),
@@ -129,6 +144,45 @@ pub struct FilterSpec {
     pub since: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dimensions: BTreeMap<String, Vec<String>>,
+}
+
+pub const NAMED_DIMENSIONS: [&str; 4] = ["kind", "topic", "project", "client"];
+
+impl FilterSpec {
+    pub fn is_named_dimension(name: &str) -> bool {
+        NAMED_DIMENSIONS.contains(&name)
+    }
+
+    pub fn dimension_values(&self, name: &str) -> Option<&[String]> {
+        match name {
+            "kind" => (!self.kind.is_empty()).then_some(self.kind.as_slice()),
+            "topic" => (!self.topic.is_empty()).then_some(self.topic.as_slice()),
+            "project" => (!self.project.is_empty()).then_some(self.project.as_slice()),
+            "client" => (!self.client.is_empty()).then_some(self.client.as_slice()),
+            _ => self
+                .dimensions
+                .get(name)
+                .filter(|values| !values.is_empty())
+                .map(Vec::as_slice),
+        }
+    }
+
+    pub fn set_dimension(&mut self, name: &str, values: Vec<String>) {
+        match name {
+            "kind" => self.kind = values,
+            "topic" => self.topic = values,
+            "project" => self.project = values,
+            "client" => self.client = values,
+            _ if values.is_empty() => {
+                self.dimensions.remove(name);
+            }
+            _ => {
+                self.dimensions.insert(name.to_string(), values);
+            }
+        }
+    }
 }
 
 fn default_k() -> usize {
@@ -180,6 +234,11 @@ pub struct SearchRequest {
     /// job's effective ceiling.
     #[serde(default)]
     pub ceiling: Sensitivity,
+    /// The corpus scope (#16880), mirroring atlas-proto: empty =
+    /// unscoped; a non-empty scope is enforced inside the branch
+    /// queries and reported back as `effective_corpora`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corpora: Vec<String>,
     #[serde(default = "default_k")]
     pub k: usize,
     /// Per-branch candidate pool depth. The server enforces the
@@ -197,6 +256,12 @@ pub struct SearchRequest {
     /// server flattens into the request).
     #[serde(default)]
     pub no_cache: bool,
+    /// Serve only a fresh cache entry (#18628, design #9092 s5.3):
+    /// a stale entry is never served, even inside the staleness
+    /// window. Flattened like `no_cache`; omitted from the wire when
+    /// unset, so older services see the request unchanged (#18936).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub realtime: bool,
     #[serde(default = "default_wait")]
     pub wait: bool,
     #[serde(default)]
@@ -214,6 +279,12 @@ pub struct SearchRequest {
     /// One-shot endpoint only; job submissions leave this unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_limit: Option<usize>,
+    /// The disclosure context of the destination surface (#12404),
+    /// mirroring atlas-proto's request field: `fleet-internal`,
+    /// `hosted-per-user`, `public-surface` or `local-owner`. Absent
+    /// = the service's default (`fleet-internal`) (#18936).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 impl Default for SearchRequest {
@@ -223,12 +294,14 @@ impl Default for SearchRequest {
             mode: SearchMode::default(),
             filters: FilterSpec::default(),
             ceiling: Sensitivity::default(),
+            corpora: Vec::new(),
             k: default_k(),
             pool: default_pool(),
             group_by_session: false,
             expand: 0,
             with_message: false,
             no_cache: false,
+            realtime: false,
             wait: true,
             hydrate: 0,
             raw_mode: RawMode::Off,
@@ -237,6 +310,7 @@ impl Default for SearchRequest {
             trunc: 0,
             vector_backend: VectorBackend::default(),
             page_limit: None,
+            context: None,
         }
     }
 }
@@ -260,6 +334,8 @@ pub struct JobCreated {
     pub job_token: String,
     pub status: JobStatus,
     pub effective_ceiling: Sensitivity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     #[serde(default)]
     pub queue_depth: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -303,6 +379,8 @@ pub struct JobStatusResponse {
     /// them, but the field is required on the wire.
     pub branch_states: Json,
     pub effective_ceiling: Sensitivity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     #[serde(default)]
     pub pool: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -320,6 +398,8 @@ pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
     pub effective_ceiling: Sensitivity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     pub envelope: Json,
     pub results: Vec<Json>,
     pub next_cursor: Option<String>,
@@ -356,6 +436,44 @@ mod tests {
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
         assert_eq!(req.vector_backend, VectorBackend::Scan);
+    }
+
+    #[test]
+    fn realtime_and_context_are_omitted_until_set() {
+        // #18936: unset flags stay off the wire, so older services
+        // keep parsing the body; set flags round-trip.
+        let bare = serde_json::to_value(SearchRequest::new("atlas")).unwrap();
+        assert!(bare.get("realtime").is_none());
+        assert!(bare.get("context").is_none());
+        let set = SearchRequest {
+            realtime: true,
+            context: Some("public-surface".to_string()),
+            ..SearchRequest::new("atlas")
+        };
+        let value = serde_json::to_value(&set).unwrap();
+        assert_eq!(value["realtime"], serde_json::json!(true));
+        assert_eq!(value["context"], serde_json::json!("public-surface"));
+        let back: SearchRequest = serde_json::from_value(value).unwrap();
+        assert!(back.realtime);
+        assert_eq!(back.context.as_deref(), Some("public-surface"));
+    }
+
+    #[test]
+    fn generic_filter_dimensions_match_atlas_proto() {
+        let mut filters = FilterSpec::default();
+        assert_eq!(filters.dimension_values("kind"), None);
+        filters.set_dimension("kind", vec!["message".to_string()]);
+        filters.set_dimension("source-app", vec!["mail".to_string()]);
+        assert_eq!(
+            filters.dimension_values("kind"),
+            Some(&["message".to_string()][..])
+        );
+        assert_eq!(
+            filters.dimension_values("source-app"),
+            Some(&["mail".to_string()][..])
+        );
+        filters.set_dimension("source-app", Vec::new());
+        assert_eq!(filters.dimension_values("source-app"), None);
     }
 
     #[test]

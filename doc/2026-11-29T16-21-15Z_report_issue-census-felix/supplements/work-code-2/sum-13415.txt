@@ -1,0 +1,57 @@
+=== ISSUE 13415 ===
+TITLE: SSO (#9077): account linking UI/flow with retained identity history
+STATE: open  ID: 6562864649
+LABELS: kind/feature, priority/normal, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Refs #9077. Design: doc/2026-11-23_design_fleet_sso_9077.md §3.
+
+Scope: link/unlink flows for all four doors to one account row; every link event audited; linked identities retained in history (never hard-deleted while the account lives) for audit continuity.
+
+Acceptance: Drew links all three external doors to one account and signs in via each interchangeably; unlinking one door leaves the account reachable via the others with history intact; depends on the three federated-login issues (#13411, #13412, #13414).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T15:36:53Z",
+    "session_id": "ses_e5df703b424ffeYiDdwritlbyD",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code-wt-sso-9077",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code-wt-sso-9077",
+      "repo": "developing-today/code",
+      "branch": "lane/oc-code-05/sso-9077-design",
+      "sha": "4204df0de25ea49e728773ded1f059cefbed56be"
+    },
+    "auth_subject": "agent-next-25-local",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T01:27:36Z dezren39: ## Gap analysis — the policy vs current behaviour (IDP-LINKING-POLICY, 2026-11-23)  What linking does today, from the code (`pkgs/idp-provider/src/identities.rs`, landed by PR #13782) and this issue's proof comments — an
+2026-11-24T08:11:23Z dezren39: 🤖 **Agent note** · second-pass verify (pass 2, coverage reconciliation) - **Agent:** queue worker (repo-worker-code), lane any-n - **Session / ID:** task 22311 - **Found via:** queue claim (triage packet, tracking #14158
+2026-11-24T08:24:23Z dezren39: Triage verdict (task 22699, lane any-n): #13415 stays open as programme tracker by its own terms. All 4 follow-ups hold live items: #13972 (queued 22744 slice-2 + 22748 triage), #13973 (queued 22739), #13974 (blocked 227
+2026-11-26T23:19:50Z developing-today-fleet[bot]: Triage refresh (queue task 24591, 2026-11-26): #13415 remains OPEN as the identity-linking policy tracker; no duplicate packet is warranted. The implementation baseline remains merged (#13782, #14019). Child progress mov
+--- BLOCKED_BY ---

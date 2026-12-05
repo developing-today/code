@@ -1,0 +1,23 @@
+=== ISSUE 12951 ===
+TITLE: epic: decisions system — P2 design family (tracking home)
+STATE: open  ID: 6553143485
+LABELS: status:in-review, priority/low, epic, app/pm-stack, kind/tracker, epic/design-register, epic/pm-stack
+ASSIGNEES: 
+BODY:
+Design-lineage tracking home for the register's **P2 parent design — Decisions system** (`pm-stack/design-register-2026-11-11.md`, §P2).
+
+Created under #9068 (design-spawn backfill), gap 2 of the 2026-11-23 reconciliation: the P2 sub-design tracking issue existed but had no design-lineage parent home, so it sat under the #8986 register hub. Per Drew's 2026-11-22 decision record on #9068 (design-lineage tree wins for native parent links; #8986 remains the tracking/register hub, membership retained by the `epic/design-register` label), this issue is parented under #8986 and the filed P2 row moves under it:
+
+- #8831 — P2.1 Pending-questions ledger / Outstanding Questions system
+
+P2.2 (Decisions page) and P2.3 (Decisions ledger — pending design rulings) have no tracking issues and none are filed here; the register remains their record until live work is filed for them.
+
+This home is a tracking/rollup parent only; the work itself lives on the child issues.
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T01:35:08Z dezren39: Design to the 9-point standard: developing-today/code#13988 (doc/2026-11-24T01-00-00Z_design_decisions-system-p2). Build slices S2–S7 are listed there; each needs its own issue before work starts.
+2026-11-26T12:55:19Z dezren39: agent-note:v1 state: triaged task: 23937 (queue repo-health-code-pilot, worker archer, lane any-archeroccgdagpdpihlipdphdkfbfcblamhenh, rung queue)  Triage verdict for issue #12951: TRIAGED — tracking/rollup epic only; n
+2026-11-26T14:25:33Z dezren39: <!-- agent-note:v1 state=triaged task=24201 body_fp=7e011c370789c2a1 --> Triage verdict for issue #12951: TRIAGED — tracking/rollup epic only; no small fix applies and no close. The issue stays open as the P2 design-fami
+2026-11-28T15:37:16Z developing-today-fleet[bot]: Lane 0922-F (queue task 24201, delta PRESS 2026-11-28) — premise + ownership re-check, firsthand:  - Read issue #12951 and ALL 4 comments. Nothing has changed since the 2026-11-26 triage verdict (comment 7194802729): the
+--- BLOCKED_BY ---

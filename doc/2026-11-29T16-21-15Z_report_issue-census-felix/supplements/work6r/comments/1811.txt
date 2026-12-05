@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: scope and prerequisites are named in text and triage.
+GAPS: the text-named physical prerequisites (#1095 core-machine stats, #1096 remaining-machine stats) had no native blocked_by edges.
+FIXES I APPLIED: added native blocked_by edges to #1095 and #1096 (both verified open).
+REMAINS: work after the on-site inventory passes (Drewry hands, Osseo).

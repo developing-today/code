@@ -1,0 +1,7 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass.
+
+STRENGTHS: current triage in-thread.
+PRIORITY VALIDATION: priority/low present, single, correct — polish-band item ("nice to have; do when convenient").
+GAPS: carried the legacy label `status:to-do`, which is not in the repo's current label set, alongside status/triaged.
+FIXES I APPLIED: removed the legacy `status:to-do` label; status/triaged stands.
+REMAINS: its scoped slice under #1891; no Drewry decision needed.

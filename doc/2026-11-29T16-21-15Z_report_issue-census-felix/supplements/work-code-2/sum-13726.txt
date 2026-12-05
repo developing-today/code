@@ -1,0 +1,16 @@
+=== ISSUE 13726 ===
+TITLE: cert: key ceremony verb group (§6.1)
+STATE: open  ID: 6568789656
+LABELS: priority/normal, epic/fleet-ca-secrets
+ASSIGNEES: 
+BODY:
+Child of #9157 (fleet cert build-out, program #9155). Foundation landed in PR #13720: the fleet-cert crate, bundle format (fleet-cert-manifest/v1), chain validator, and the core create/inspect/list verbs exist; this issue is the remaining verb group.
+
+Scope (spec §6.1, §24.3): `fleet cert key generate|inspect|export|escrow|restore|rotate` — standalone key ceremonies decoupled from certificate creation, escrow/restore round-trips (test escrow integrations are ungated per Drew 2026-11-23; production root escrow is gated, #9155 comment 7113208709). Includes the rcgen ML-DSA reload workaround note: fleet-cert carries an MlDsa44Signer because rcgen 0.14 cannot reload PQ keys — revisit if upstream lands PQ loaders.
+
+--- COMMENTS (last 4) ---
+2026-11-25T21:18:54Z dezren39: Claimed by lane 10, 2026-11-25T21:20Z. Taking `fleet cert key rotate` only: a fresh key of the same algorithm written beside the old one, which stays untouched, with both fingerprints in the receipt. Private-key export a
+2026-11-25T21:44:25Z dezren39: Third slice merged: #15258 (squash d19da413).  Landed verb: `fleet cert key rotate --algorithm <alg> --in <old> --out <new>`. The old key must load under the named algorithm before anything is written; a fresh key of tha
+2026-11-26T23:16:27Z developing-today-fleet[bot]: 🤖 **Agent note** · verify-and-route pass (lane code-h, queue task 24566)  - **Fresh state (2026-11-26):** #13726 is OPEN. Three slices merged; the latest is #15258 (squash d19da413), which landed `fleet cert key rotate`.
+2026-11-27T01:45:42Z dezren39: Lane 1937-K (queue task 25802, 2026-11-26 alpha DRIVE): premise + ownership re-check.  Verified firsthand from main and this issue's full comment history: - Slices landed: `key generate|inspect` — PR #14476 (merge 352f56
+--- BLOCKED_BY ---

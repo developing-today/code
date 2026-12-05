@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,8 +18,10 @@ import (
 // Adopt-or-reap scan — Phase 3 of #1384 (issue #9963).
 //
 // On daemon start the state directory holds one supervisor socket
-// per supervised server that has ever run. Sockets fall into three
-// classes:
+// per supervised server instance that has ever run — sockets are
+// keyed per instance, and classified here by the server segment of
+// the socket's file name, so every instance of a server classifies
+// the same way. Sockets fall into three classes:
 //
 //   - configured: the server is in the daemon's current config and
 //     supervised — the pool's adoption scan (Phase 2, #9962) attaches
@@ -42,6 +45,26 @@ type SupervisorScanOutcome struct {
 	Detail string
 }
 
+// globSupervisorSockets returns every supervisor socket file under
+// every candidate directory for stateDir (see supervisorSocketDirs),
+// deduped. Scanning all candidates keeps pre-#15407 supervisors (in
+// the legacy fallback dir) and relocated ones visible to the
+// adopt-or-reap scan across the upgrade.
+func globSupervisorSockets(stateDir string) []string {
+	seen := map[string]bool{}
+	var matches []string
+	for _, dir := range supervisorSocketDirs(stateDir) {
+		found, _ := filepath.Glob(filepath.Join(dir, "sup-*.sock"))
+		for _, m := range found {
+			if !seen[m] {
+				seen[m] = true
+				matches = append(matches, m)
+			}
+		}
+	}
+	return matches
+}
+
 // ScanSupervisorSockets performs the reap/stale half of the
 // adopt-or-reap scan over stateDir and returns one outcome per
 // supervisor socket found, in filename order. configured lists the
@@ -52,38 +75,88 @@ func ScanSupervisorSockets(stateDir string, configured []string, logf func(strin
 	}
 	expected := map[string]string{}
 	for _, name := range configured {
-		expected[SupervisorSocketPath(stateDir, name)] = name
+		expected[supervisorNameHash(name)] = name
 	}
-	matches, _ := filepath.Glob(filepath.Join(SupervisorSocketDir(stateDir), "sup-*.sock"))
+	matches := globSupervisorSockets(stateDir)
 	sort.Strings(matches)
 	var out []SupervisorScanOutcome
 	for _, sock := range matches {
-		if name, ok := expected[sock]; ok {
-			out = append(out, SupervisorScanOutcome{Socket: sock, Action: "configured", Detail: name})
-			continue
+		if hash, ok := supervisorSocketNameHash(filepath.Base(sock)); ok {
+			if name, configured := expected[hash]; configured {
+				out = append(out, SupervisorScanOutcome{Socket: sock, Action: "configured", Detail: name})
+				continue
+			}
 		}
-		err := TerminateSupervisorSocket(sock)
-		switch {
-		case err == nil:
-			logf("mcpx: reaped orphaned supervisor %s (server no longer configured as supervised)", sock)
-			out = append(out, SupervisorScanOutcome{Socket: sock, Action: "reaped"})
-		case IsSupervisorRefusal(err):
-			logf("mcpx: orphan scan left supervisor %s in place: %v", sock, err)
-			out = append(out, SupervisorScanOutcome{Socket: sock, Action: "refused", Detail: err.Error()})
-		case isStaleSocketErr(err):
-			_ = os.Remove(sock)
-			logf("mcpx: removed stale supervisor socket %s", sock)
-			out = append(out, SupervisorScanOutcome{Socket: sock, Action: "stale-removed", Detail: err.Error()})
-		default:
-			logf("mcpx: orphan scan could not terminate supervisor %s: %v", sock, err)
-			out = append(out, SupervisorScanOutcome{Socket: sock, Action: "terminate-failed", Detail: err.Error()})
-		}
+		out = append(out, terminateScanSocket(sock,
+			"reaped orphaned supervisor %s (server no longer configured as supervised)",
+			"orphan scan", logf))
 	}
 	return out
 }
 
+// ReapSupervisors terminates every supervisor of the named servers in
+// stateDir — every instance of each, primary and scoped — and returns
+// one outcome per socket of those servers, with the same actions as
+// the scan. Sockets of other servers are untouched and unreported. A
+// supervisor that refuses the terminate (a daemon is still attached)
+// is left in place and reported refused: a refusal is never evidence
+// the supervisor is reapable.
+//
+// `mcpx stop` calls this for the stopped daemon's servers (#9963):
+// supervisors are built to outlive daemon restarts so a restarted
+// frontend re-adopts the same child, so only an explicit stop reaps
+// them — restoring the no-orphan guarantee the direct-spawn path
+// always had, whose absence forced #11343 to pause the supervised
+// default.
+func ReapSupervisors(stateDir string, names []string, logf func(string, ...any)) []SupervisorScanOutcome {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	targets := map[string]bool{}
+	for _, name := range names {
+		targets[supervisorNameHash(name)] = true
+	}
+	matches := globSupervisorSockets(stateDir)
+	sort.Strings(matches)
+	var out []SupervisorScanOutcome
+	for _, sock := range matches {
+		hash, ok := supervisorSocketNameHash(filepath.Base(sock))
+		if !ok || !targets[hash] {
+			continue
+		}
+		out = append(out, terminateScanSocket(sock,
+			"reaped supervisor %s (server stopped)",
+			"stop reap", logf))
+	}
+	return out
+}
+
+// terminateScanSocket terminates one supervisor socket and classifies
+// the result. reapFormat is the log line for a landed terminate (one
+// %s verb, the socket); context names the pass in the refusal and
+// failure lines.
+func terminateScanSocket(sock, reapFormat, context string, logf func(string, ...any)) SupervisorScanOutcome {
+	err := TerminateSupervisorSocket(sock)
+	switch {
+	case err == nil:
+		logf("mcpx: "+reapFormat, sock)
+		return SupervisorScanOutcome{Socket: sock, Action: "reaped"}
+	case IsSupervisorRefusal(err):
+		logf("mcpx: %s left supervisor %s in place: %v", context, sock, err)
+		return SupervisorScanOutcome{Socket: sock, Action: "refused", Detail: err.Error()}
+	case isStaleSocketErr(err):
+		_ = os.Remove(sock)
+		logf("mcpx: removed stale supervisor socket %s", sock)
+		return SupervisorScanOutcome{Socket: sock, Action: "stale-removed", Detail: err.Error()}
+	default:
+		logf("mcpx: %s could not terminate supervisor %s: %v", context, sock, err)
+		return SupervisorScanOutcome{Socket: sock, Action: "terminate-failed", Detail: err.Error()}
+	}
+}
+
 // isStaleSocketErr reports whether err means nobody is listening on
-// the socket: the file is stale and safe to remove.
+// the socket — or nobody will be by the time a retry could land:
+// the file is stale and safe to remove.
 func isStaleSocketErr(err error) bool {
 	if err == nil {
 		return false
@@ -96,6 +169,22 @@ func isStaleSocketErr(err error) bool {
 	// connection refused; macOS as "socket operation on non-socket".
 	// Either way nobody can be listening on it.
 	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOTSOCK) {
+		return true
+	}
+	// A supervisor that is already exiting drops a terminate
+	// handshake without replying: it accepted an earlier terminate
+	// (or its owner died) and its process goes away while this
+	// handshake is in flight, so the dial succeeds against the
+	// still-open listener and then the reply read sees EOF, the
+	// connection is reset, or the handshake write hits a broken
+	// pipe. For a reap that is the goal already met, not a failure
+	// (#16639: on darwin the child teardown is slow enough that the
+	// scan's terminate reliably lands inside this exit window, and
+	// reporting it as terminate-failed failed e2e tests whose
+	// assertions had passed). A live supervisor always answers a
+	// terminate — success or refusal — so a dropped handshake
+	// never classifies a live supervisor as stale.
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
 		return true
 	}
 	return strings.Contains(err.Error(), "connection refused") ||

@@ -9,8 +9,11 @@
 # missing server fail instead of skip (testsupport.RealServer reads it
 # now; #1983 step 1 formalises the same variable for runtimes).
 # No test in this subset needs the internet: time, memory and
-# filesystem are all local stdio servers. The one internet-dependent
-# leg (the real registry) is deliberately NOT here (#65, #1990).
+# filesystem are all local stdio servers, and the streamable-HTTP leg
+# (#1990 item 5) is mcp-proxy on loopback wrapping mcp-server-time.
+# The one internet-dependent
+# leg (the real registry) is deliberately NOT here (#65, #1990); it
+# runs isolated in .github/workflows/mcpx-realregistry.yml.
 
 name: mcpx realsoftware nightly
 
@@ -35,12 +38,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # No extra-conf: accept-flake-config would pull in the flake
-      # nixConfig, whose use-cgroups requirement the stock installer
-      # cannot satisfy (experimental Nix feature cgroups is disabled;
-      # first dispatch, run 41313241355). mcpx-nixbuild builds this
-      # flake in CI with the plain installer — same pattern here.
+      # No accept-flake-config: it would pull in the flake nixConfig,
+      # whose use-cgroups requirement the stock installer cannot
+      # satisfy (experimental Nix feature cgroups is disabled; first
+      # dispatch, run 41313241355). The extra-conf below carries only
+      # fallback = true (#774), which does not pull flake config.
+      # mcpx-nixbuild builds this flake in CI the same way.
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            # #774: when the Magic Nix Cache proxy throttles (HTTP 418),
+            # fall back to building from source instead of hard-failing
+            # the job on the narinfo fetch. fallback only, deliberately
+            # no accept-flake-config (root flake nixConfig needs cgroups).
+            fallback = true
 
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
         continue-on-error: true

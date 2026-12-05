@@ -1,0 +1,18 @@
+{
+  "name": "id-e2e-multiplatform-harness",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Opaque-box, requirement-driven multi-platform E2E test harness for developing-today/code and developing-today/fleet (zero external dependencies, pure Node 22 ESM).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "run-e2e": "./bin/run-e2e.mjs"
+  },
+  "scripts": {
+    "list": "node bin/run-e2e.mjs --list",
+    "self-test": "node bin/run-e2e.mjs --self-test",
+    "test:all": "node bin/run-e2e.mjs --all"
+  }
+}

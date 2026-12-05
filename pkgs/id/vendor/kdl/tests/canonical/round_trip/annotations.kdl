@@ -1,0 +1,8 @@
+kdlx version=1 extensions="multi-annotation prop-key-annotation children-annotation"
+(subject)character "Brian" (u8)7 (object)key=(value)"v" {
+    (predicate)(NotVeryWell)writesBooks (object)("book#author:BrianGriffin")"Wish It, Want It, Do It"
+}
+(a)(b)node (key)(key2)k=1 (c)(d){
+    child
+}
+spaced ("with space")"x" ("(paren)")y=1

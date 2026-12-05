@@ -11,6 +11,27 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 impl WorldCore {
+    /// Release journal bytes to a spilled holder only after its authenticated
+    /// replay cursor reaches the current lease boundary. This check runs on
+    /// the serialized world actor against its live lease, not a host snapshot.
+    pub(crate) fn dispatch_spill_copy(
+        &self,
+        holder: &str,
+        epoch: u64,
+        replayed_position: u64,
+        journal_copy: Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        super::spill_gate::check_spill_admission(
+            self.write_lease(),
+            holder,
+            epoch,
+            replayed_position,
+            self.clock().now_ms(),
+        )
+        .map_err(|reason| anyhow::anyhow!("spill admission refused: {reason:?}"))?;
+        Ok(journal_copy)
+    }
+
     /// The world's active (non-revoked) participants.
     #[must_use]
     pub(crate) fn participants(&self) -> Vec<Participant> {
@@ -50,6 +71,95 @@ impl WorldCore {
             participant_id: 0,
             kind: WorldEventKind::Chat(text),
         })
+    }
+
+    /// Prepare a host-authored notification event as participant 0
+    /// (#1062): the `notify` provider's committed event, in the
+    /// [`prepare_system_chat`](Self::prepare_system_chat) mould —
+    /// same byte bound (the world's `chat_bytes` limit), same
+    /// sanitizer, same refusal of a text that sanitizes away to
+    /// nothing. The event is a `Notification`, not a `Chat`: it
+    /// never enters chat history, and the join projection shows
+    /// it to every participant.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the text is empty, oversized, or entirely sanitized away.
+    pub(crate) fn prepare_notification(&self, text: &str) -> Result<WorldEvent> {
+        ensure!(
+            text.len() <= self.limits.chat_bytes,
+            "notification exceeds {} bytes",
+            self.limits.chat_bytes
+        );
+        let text = sanitize_chat(text);
+        ensure!(!text.is_empty(), "notification must not be empty");
+        Ok(WorldEvent {
+            sequence: self
+                .sequence
+                .checked_add(1)
+                .context("world event sequence exhausted")?,
+            participant_id: 0,
+            kind: WorldEventKind::Notification { text },
+        })
+    }
+
+    /// Whether a `notify` of `text` may be attempted (#1062). The
+    /// error says why; the program sees only `bad_args`. Two
+    /// refusals, in order: the text's form (the
+    /// [`prepare_notification`](Self::prepare_notification) rule —
+    /// the `chat_bytes` bound, sanitized, non-empty) and the
+    /// rolling rate window. Checking spends nothing: the executor
+    /// records the attempt with
+    /// [`note_notify_attempt`](Self::note_notify_attempt) once the
+    /// check passes, so a refused notification costs no budget
+    /// and an attempted one always does.
+    ///
+    /// # Errors
+    ///
+    /// An oversized or empty-after-sanitizing text, or a rate
+    /// window already holding `MAX_NOTIFY_BURST` attempts.
+    pub(crate) fn check_notify(&self, text: &str) -> Result<()> {
+        ensure!(
+            text.len() <= self.limits.chat_bytes,
+            "notification exceeds {} bytes",
+            self.limits.chat_bytes
+        );
+        ensure!(
+            !sanitize_chat(text).is_empty(),
+            "notification must not be empty"
+        );
+        let now = self.clock.now_ms();
+        let window_start = now.saturating_sub(crate::world_caps::NOTIFY_RATE_WINDOW_MS);
+        let recent = self
+            .notify_attempts
+            .iter()
+            .filter(|attempt| **attempt > window_start)
+            .count();
+        ensure!(
+            recent < crate::world_caps::MAX_NOTIFY_BURST,
+            "notify rate exceeds {} attempts per {} ms",
+            crate::world_caps::MAX_NOTIFY_BURST,
+            crate::world_caps::NOTIFY_RATE_WINDOW_MS
+        );
+        Ok(())
+    }
+
+    /// Record one `notify` attempt against the rate window,
+    /// pruning attempts the window has aged out. Called by the
+    /// executor after [`check_notify`](Self::check_notify) passes
+    /// and before the event is committed, so a notification whose
+    /// commit then fails spends the budget too.
+    pub(crate) fn note_notify_attempt(&mut self) {
+        let now = self.clock.now_ms();
+        let window_start = now.saturating_sub(crate::world_caps::NOTIFY_RATE_WINDOW_MS);
+        while self
+            .notify_attempts
+            .front()
+            .is_some_and(|attempt| *attempt <= window_start)
+        {
+            self.notify_attempts.pop_front();
+        }
+        self.notify_attempts.push_back(now);
     }
 
     /// Whether a `schedule.at` for `id` may be pended, given the host clock
@@ -93,6 +203,291 @@ impl WorldCore {
         now_ms: u64,
     ) -> Result<()> {
         self.check_schedule_inner(id, at_ms, interval_ms, count, target, now_ms, false)
+    }
+
+    /// The `kv` store's total charge, in bytes: key bytes plus value
+    /// bytes (the stored JSON encoding's length) per entry (#1062).
+    pub(crate) fn kv_bytes(&self) -> usize {
+        self.kv
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum()
+    }
+
+    /// Whether a `kv.set` of `key` to a value of `value_len` serialized
+    /// bytes may be stored. The error says why; the program sees only
+    /// `bad_args`. A set of an existing key is a replacement: it is
+    /// validated against the store as it will be after the write, so
+    /// it consumes neither a second entry slot nor a second byte
+    /// charge.
+    ///
+    /// # Errors
+    ///
+    /// A malformed key, an oversized value, a full store, or a store
+    /// whose total byte budget the write would exceed.
+    pub(crate) fn check_kv_set(&self, key: &str, value_len: usize) -> Result<()> {
+        crate::world_caps::validate_kv_key(key)?;
+        ensure!(
+            value_len <= crate::world_caps::MAX_KV_VALUE_BYTES,
+            "kv value exceeds {} bytes",
+            crate::world_caps::MAX_KV_VALUE_BYTES
+        );
+        let replaced = self.kv.get(key);
+        ensure!(
+            replaced.is_some() || self.kv.len() < crate::world_caps::MAX_KV_ENTRIES,
+            "world already has {} kv entries",
+            crate::world_caps::MAX_KV_ENTRIES
+        );
+        let replaced_charge = replaced.map_or(0, |value| key.len() + value.len());
+        let total = self
+            .kv_bytes()
+            .saturating_sub(replaced_charge)
+            .saturating_add(key.len() + value_len);
+        ensure!(
+            total <= crate::world_caps::MAX_KV_TOTAL_BYTES,
+            "kv store would exceed {} total bytes",
+            crate::world_caps::MAX_KV_TOTAL_BYTES
+        );
+        Ok(())
+    }
+
+    /// The blob set's total charge, in bytes: content bytes per blob
+    /// (#1062).
+    pub(crate) fn blob_bytes(&self) -> usize {
+        self.blobs.values().map(|bytes| bytes.len()).sum()
+    }
+
+    /// Whether a `blob.put` of the content addressed by `hash`, of
+    /// `data_len` bytes, may be stored. The error says why; the
+    /// program sees only `bad_args`. Content the world already holds
+    /// is always accepted: its address is the same, so the put is a
+    /// no-op that consumes neither a second slot nor a second byte
+    /// charge.
+    ///
+    /// # Errors
+    ///
+    /// A malformed hash, oversized content, a full set, or a set
+    /// whose total byte budget the put would exceed.
+    pub(crate) fn check_blob_put(&self, hash: &str, data_len: usize) -> Result<()> {
+        crate::world_caps::validate_blob_hash(hash)?;
+        ensure!(
+            data_len <= crate::world_caps::MAX_BLOB_BYTES,
+            "blob exceeds {} bytes",
+            crate::world_caps::MAX_BLOB_BYTES
+        );
+        if self.blobs.contains_key(hash) {
+            return Ok(());
+        }
+        ensure!(
+            self.blobs.len() < crate::world_caps::MAX_BLOBS,
+            "world already has {} blobs",
+            crate::world_caps::MAX_BLOBS
+        );
+        ensure!(
+            self.blob_bytes() + data_len <= crate::world_caps::MAX_BLOB_TOTAL_BYTES,
+            "blob set would exceed {} total bytes",
+            crate::world_caps::MAX_BLOB_TOTAL_BYTES
+        );
+        Ok(())
+    }
+
+    /// Set the world's declared `http.fetch` source set (#18746),
+    /// taken from the program's signed bundle manifest at install
+    /// time. `None` clears the declaration (the allowlist alone
+    /// decides); `Some` binds the intersection rule in
+    /// [`check_http_fetch`](Self::check_http_fetch), including an
+    /// empty set, which declares that the program fetches nothing.
+    /// Every entry is validated and canonicalized here, so a stored
+    /// set is always in the allowlist's exact-match form.
+    ///
+    /// # Errors
+    ///
+    /// A source entry that is not a host with an optional port, or
+    /// a set over
+    /// [`MAX_HTTP_FETCH_SOURCES`](crate::world_caps::MAX_HTTP_FETCH_SOURCES).
+    pub(crate) fn set_http_fetch_sources(
+        &mut self,
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<()> {
+        let canonical = Self::canonical_http_fetch_sources(sources)?;
+        if canonical != self.http_fetch_sources {
+            // The standing captures (#18993) were recorded under the
+            // previous declaration; a changed declaration retires
+            // them, which is also the recovery path from an expired
+            // capture (#18888): re-declare, and the URL may be
+            // fetched — and captured — afresh.
+            self.http_fetch_captures.clear();
+            self.http_fetch_sources = canonical;
+        }
+        Ok(())
+    }
+
+    /// Validate and canonicalize a declared `http.fetch` source set
+    /// (#18746) without storing it: the form
+    /// [`set_http_fetch_sources`](Self::set_http_fetch_sources) stores,
+    /// so a caller can tell whether a new declaration changes the
+    /// stored one before journaling it (#18887).
+    ///
+    /// # Errors
+    ///
+    /// As [`set_http_fetch_sources`](Self::set_http_fetch_sources).
+    pub(crate) fn canonical_http_fetch_sources(
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<Option<Vec<crate::world_caps::HttpFetchSource>>> {
+        let Some(mut sources) = sources else {
+            return Ok(None);
+        };
+        ensure!(
+            sources.len() <= crate::world_caps::MAX_HTTP_FETCH_SOURCES,
+            "http fetch source set has {} entries; the limit is {}",
+            sources.len(),
+            crate::world_caps::MAX_HTTP_FETCH_SOURCES
+        );
+        for source in &mut sources {
+            source.entry = crate::world_caps::validate_http_fetch_entry(&source.entry)?;
+        }
+        Ok(Some(sources))
+    }
+
+    /// Whether an `http.fetch` of `url` may be attempted (#1062),
+    /// and the normalized host it would connect to. The error says
+    /// why; the program sees only `bad_args`. The refusals, in
+    /// order: the URL's form (the `id-caps` rule), the admin
+    /// allowlist (`limits.http_fetch_hosts`, exact match on the
+    /// normalized host — no wildcards, no implied subdomains — and
+    /// on the port: a bare host admits only the scheme's default
+    /// port, `host:port` admits that port; refusal code
+    /// `http_fetch_not_allowlisted`), the app's declared source set
+    /// when it declared one (#18746; refusal code
+    /// `http_fetch_undeclared_source`, distinct from the allowlist
+    /// code so the two refusals are tellable apart), the standing
+    /// capture's declared lifetime (#18888: a fetch of a URL whose
+    /// latest capture (#18993) is past
+    /// `captured_at_ms + capture_lifetime_ms` at the world clock is
+    /// refused with `http_fetch_capture_expired`, a third distinct
+    /// code; a capture with no declared lifetime never expires, and
+    /// each successful fetch renews the capture, so expiry bites
+    /// only a capture left unused past its lifetime), and
+    /// the rolling rate window. Checking spends nothing: the
+    /// executor records the attempt with
+    /// [`note_http_fetch_attempt`](Self::note_http_fetch_attempt)
+    /// once the check passes, so a refused fetch costs no budget
+    /// and an attempted one always does.
+    ///
+    /// # Errors
+    ///
+    /// A malformed URL, a host outside the allowlist, a host the
+    /// app did not declare, or a rate window already holding
+    /// `MAX_HTTP_FETCH_BURST` attempts.
+    pub(crate) fn check_http_fetch(&self, url: &str) -> Result<String> {
+        let host = crate::world_caps::validate_http_fetch_url(url)?;
+        ensure!(
+            self.limits
+                .http_fetch_hosts
+                .iter()
+                .any(|listed| crate::world_caps::http_fetch_entry_admits(listed, url)),
+            "http_fetch_not_allowlisted: http fetch host {host} at this port is not in the allowlist"
+        );
+        // The app's declared source set (#18746), when the program
+        // declared one: the intersection rule. The refusal carries
+        // its own stable reason code, distinct from the allowlist
+        // refusal above, so an operator can tell "I never granted
+        // this origin" from "the app never said it would fetch
+        // this origin" without reading the sets.
+        if let Some(declared) = &self.http_fetch_sources {
+            ensure!(
+                declared
+                    .iter()
+                    .any(|source| crate::world_caps::http_fetch_source_admits(source, url)),
+                "http_fetch_undeclared_source: http fetch host {host} at this port is not in the app's declared source set"
+            );
+        }
+        // The standing capture's declared lifetime (#18888), the
+        // enforcement leg the capture record (#18993) was journaled
+        // for: the latest capture of this exact URL, when it carries
+        // a lifetime, bounds how long the world may keep fetching
+        // under it. Past the bound the capture may no longer be
+        // used — replayed from the journal or relied on for a fresh
+        // fetch — until the source set is re-declared (which retires
+        // standing captures) and the URL is captured afresh.
+        if let Some(capture) = self
+            .http_fetch_captures
+            .iter()
+            .rev()
+            .find(|capture| capture.url == url)
+            && let Some(lifetime_ms) = capture.capture_lifetime_ms
+        {
+            let now = self.clock.now_ms();
+            ensure!(
+                now <= capture.captured_at_ms.saturating_add(lifetime_ms),
+                "http_fetch_capture_expired: the standing capture of {url} was taken at {} and its declared lifetime of {lifetime_ms} ms has elapsed at {now}",
+                capture.captured_at_ms
+            );
+        }
+        let now = self.clock.now_ms();
+        let window_start = now.saturating_sub(crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS);
+        let recent = self
+            .http_fetch_attempts
+            .iter()
+            .filter(|attempt| **attempt > window_start)
+            .count();
+        ensure!(
+            recent < crate::world_caps::MAX_HTTP_FETCH_BURST,
+            "http fetch rate exceeds {} attempts per {} ms",
+            crate::world_caps::MAX_HTTP_FETCH_BURST,
+            crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS
+        );
+        Ok(host)
+    }
+
+    /// The declared capture lifetime in force for `url` (#18993): the
+    /// `capture_lifetime_ms` of the declared source that admits it, or
+    /// `None` when no source set is declared or the admitting source
+    /// states no lifetime. The executor reads this after
+    /// [`check_http_fetch`](Self::check_http_fetch) has passed, so an
+    /// admitting source exists whenever a set is declared.
+    pub(crate) fn http_fetch_capture_lifetime(&self, url: &str) -> Option<u64> {
+        self.http_fetch_sources.as_ref()?.iter().find_map(|source| {
+            crate::world_caps::http_fetch_source_admits(source, url)
+                .then_some(source.capture_lifetime_ms)
+                .flatten()
+        })
+    }
+
+    /// Record one successful `http.fetch` capture (#18993) in core
+    /// state. Called by the executor after the matching
+    /// `JournalEntry::HttpFetchCapture` is durable, in the
+    /// journaled-before-delivery discipline, so state and journal
+    /// never disagree about a delivered capture.
+    pub(crate) fn record_http_fetch_capture(
+        &mut self,
+        url: &str,
+        captured_at_ms: u64,
+        capture_lifetime_ms: Option<u64>,
+    ) {
+        self.http_fetch_captures.push(HttpFetchCapture {
+            url: url.to_owned(),
+            captured_at_ms,
+            capture_lifetime_ms,
+        });
+    }
+
+    /// Record one `http.fetch` attempt against the rate window,
+    /// pruning attempts the window has aged out. Called by the
+    /// executor after [`check_http_fetch`](Self::check_http_fetch)
+    /// passes and before any connection is made, so failed fetches
+    /// spend the budget too.
+    pub(crate) fn note_http_fetch_attempt(&mut self) {
+        let now = self.clock.now_ms();
+        let window_start = now.saturating_sub(crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS);
+        while self
+            .http_fetch_attempts
+            .front()
+            .is_some_and(|attempt| *attempt <= window_start)
+        {
+            self.http_fetch_attempts.pop_front();
+        }
+        self.http_fetch_attempts.push_back(now);
     }
 
     /// Apply one fire of a pending schedule: re-arm it in place while
@@ -239,6 +634,223 @@ impl WorldCore {
     #[must_use]
     pub(crate) fn write_lease(&self) -> &WriteLease {
         &self.write_lease
+    }
+
+    /// The replay watermark (#13711): the highest stamped lease
+    /// position this world has replayed — `0` when no lease record
+    /// in the journal carries a position. A successor that reports
+    /// this value has replayed through the grant at that position;
+    /// the failover barrier (#7572) admits writes only once the
+    /// watermark reaches the grant's position. History is
+    /// append-only, so the watermark never decreases within a
+    /// journal, and a checkpoint carries the whole history, so it
+    /// survives compaction.
+    #[must_use]
+    pub(crate) fn lease_position_watermark(&self) -> u64 {
+        self.write_lease.last_position()
+    }
+
+    /// The position the next live lease record must carry (#13711):
+    /// one past the watermark. The append authority stamps it in
+    /// the same serialized operation as the append; callers never
+    /// choose a position.
+    #[must_use]
+    pub(crate) fn next_lease_position(&self) -> u64 {
+        self.write_lease.last_position().saturating_add(1)
+    }
+
+    /// The append stamp the persist funnel journals ahead of a
+    /// mutation append (#13938 item 1): it names the write-lease
+    /// holder in force — the DO authority when no holder stands — at
+    /// the current epoch, with the operation ID the lease boundary
+    /// can source today (`{writer}:{epoch}:{seq}`; see
+    /// [`JournalEntry::AppendStamp`]). Peeking only: the funnel
+    /// advances the sequence with
+    /// [`WorldCore::note_append_stamp`] once the stamp is durable,
+    /// so a failed append never burns a sequence number and a retry
+    /// reuses the same operation ID.
+    #[must_use]
+    pub(crate) fn append_stamp(&self) -> JournalEntry {
+        let lease = self.write_lease();
+        let writer = lease
+            .holder
+            .clone()
+            .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+        JournalEntry::AppendStamp {
+            operation_id: format!("{writer}:{}:{}", lease.epoch, self.append_stamp_seq + 1),
+            writer,
+            epoch: lease.epoch,
+        }
+    }
+
+    /// Record that a stamp built by [`WorldCore::append_stamp`] is
+    /// durable: advance the stamp sequence past it. A non-stamp entry
+    /// is ignored, so the funnel can call this unconditionally.
+    pub(crate) fn note_append_stamp(&mut self, stamp: &JournalEntry) {
+        if matches!(stamp, JournalEntry::AppendStamp { .. }) {
+            self.append_stamp_seq = self.append_stamp_seq.saturating_add(1);
+        }
+    }
+
+    /// The newest mirror position receipt recorded (#13938 item 2):
+    /// the receipt for the current lease epoch, or — between a
+    /// handoff and the incoming epoch's first sync round — the
+    /// outgoing epoch's receipt the standing barrier targets.
+    #[must_use]
+    pub(crate) fn mirror_receipt(&self) -> Option<&MirrorPositionReceipt> {
+        self.mirror_receipt.as_ref()
+    }
+
+    /// The replay barrier standing for the incoming writer (#13938
+    /// item 2), if a handoff armed one and replay has not yet reached
+    /// its target.
+    #[must_use]
+    pub(crate) fn replay_barrier(&self) -> Option<&ReplayBarrier> {
+        self.replay_barrier.as_ref()
+    }
+
+    /// The journal position replay has consumed (#13938 item 2), in
+    /// the replication-cursor ordinal space a mirror receipt's
+    /// position names.
+    #[must_use]
+    pub(crate) fn replayed_position(&self) -> u64 {
+        self.replayed_position
+    }
+
+    /// Validate and record one mirror sync round's position receipt
+    /// (#13938 item 2). Only a receipt for the current epoch, naming
+    /// the current lease holder, is admitted, and confirmed positions
+    /// are monotonic within an epoch: a re-delivered receipt at the
+    /// confirmed position is idempotent, a regressing one is refused.
+    /// A receipt from an older epoch is stale — refused, and it never
+    /// clears or moves a standing barrier.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayBarrierError::StaleEpoch`] when the receipt's epoch is
+    /// not the lease epoch in force,
+    /// [`ReplayBarrierError::WriterMismatch`] when it names a writer
+    /// other than the current holder, and
+    /// [`ReplayBarrierError::PositionRegressed`] when its position is
+    /// behind the newest receipt for this epoch.
+    pub(crate) fn record_mirror_receipt(
+        &mut self,
+        receipt: MirrorPositionReceipt,
+    ) -> Result<(), ReplayBarrierError> {
+        if receipt.epoch != self.write_lease.epoch {
+            return Err(ReplayBarrierError::StaleEpoch {
+                receipt_epoch: receipt.epoch,
+                current_epoch: self.write_lease.epoch,
+            });
+        }
+        let holder = self
+            .write_lease
+            .holder
+            .clone()
+            .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+        if receipt.writer != holder {
+            return Err(ReplayBarrierError::WriterMismatch {
+                receipt_writer: receipt.writer,
+                current_holder: holder,
+            });
+        }
+        if let Some(current) = &self.mirror_receipt
+            && current.epoch == receipt.epoch
+            && receipt.position < current.position
+        {
+            return Err(ReplayBarrierError::PositionRegressed {
+                receipt_position: receipt.position,
+                confirmed_position: current.position,
+                epoch: receipt.epoch,
+            });
+        }
+        self.mirror_receipt = Some(receipt);
+        Ok(())
+    }
+
+    /// Arm the replay barrier for a lease handoff or takeover out of
+    /// `outgoing_epoch` (#13938 item 2): the target is the newest
+    /// mirror receipt position recorded for that epoch — the barrier
+    /// position always equals the newest mirror position receipt for
+    /// the outgoing epoch. With no receipt for the outgoing epoch the
+    /// mirror has confirmed nothing to wait for and no barrier arms.
+    /// If replay has already consumed the target, the barrier clears
+    /// in the same step and never stands.
+    pub(crate) fn arm_replay_barrier(&mut self, outgoing_epoch: u64) {
+        self.replay_barrier = None;
+        if let Some(receipt) = &self.mirror_receipt
+            && receipt.epoch == outgoing_epoch
+            && self.replayed_position < receipt.position
+        {
+            self.replay_barrier = Some(ReplayBarrier {
+                target_position: receipt.position,
+                outgoing_epoch,
+            });
+        }
+    }
+
+    /// Note that replay has consumed journal entries up to
+    /// `position` (#13938 item 2): a catching-up writer reports its
+    /// consumed position after restore, and the barrier clears
+    /// exactly when the consumed position reaches its target. The
+    /// consumed position is monotonic; a stale report behind it is
+    /// ignored.
+    pub(crate) fn note_replayed_position(&mut self, position: u64) {
+        self.replayed_position = self.replayed_position.max(position);
+        if let Some(barrier) = &self.replay_barrier
+            && self.replayed_position >= barrier.target_position
+        {
+            self.replay_barrier = None;
+        }
+    }
+
+    /// Whether `entry` is control metadata the persist funnel may
+    /// append while the replay barrier stands (#13938 item 2): the
+    /// append stamp, mirror position receipts, and the lease entries
+    /// themselves. Every other entry is a mutation append the barrier
+    /// fences.
+    #[must_use]
+    pub(crate) fn is_replay_barrier_control_entry(entry: &JournalEntry) -> bool {
+        matches!(
+            entry,
+            JournalEntry::AppendStamp { .. }
+                | JournalEntry::MirrorPositionReceipt { .. }
+                | JournalEntry::LeaseGranted { .. }
+                | JournalEntry::LeaseRenewed { .. }
+                | JournalEntry::LeaseHandedOff { .. }
+                | JournalEntry::LeaseRevoked { .. }
+                | JournalEntry::LeaseWriteRejected { .. }
+        )
+    }
+
+    /// The append-boundary replay-barrier check (#13938 item 2): a
+    /// mutation append is admitted only once replay has consumed the
+    /// mirror-confirmed position for the outgoing writer's last epoch.
+    /// Control entries (see
+    /// [`WorldCore::is_replay_barrier_control_entry`]) are always
+    /// admitted — the barrier's own bookkeeping must be able to land
+    /// while it stands.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayBarrierError::NotCleared`] while the barrier stands
+    /// and `entry` is a mutation append: the append is refused, never
+    /// silently queued.
+    pub(crate) fn check_replay_barrier(
+        &self,
+        entry: &JournalEntry,
+    ) -> Result<(), ReplayBarrierError> {
+        if Self::is_replay_barrier_control_entry(entry) {
+            return Ok(());
+        }
+        if let Some(barrier) = &self.replay_barrier {
+            return Err(ReplayBarrierError::NotCleared {
+                replayed_position: self.replayed_position,
+                target_position: barrier.target_position,
+                outgoing_epoch: barrier.outgoing_epoch,
+            });
+        }
+        Ok(())
     }
 
     /// The per-world resource requests, independent of current server ceilings.
@@ -460,6 +1072,10 @@ impl WorldCore {
         subject: Option<String>,
         bounds: CapabilityBounds,
     ) -> Result<(Participant, JoinCapability)> {
+        self.check_world_boundary(
+            EnforcementPoint::WorldMembership,
+            subject.as_deref().unwrap_or("guest"),
+        )?;
         let active = self
             .capabilities
             .values()
@@ -506,6 +1122,26 @@ impl WorldCore {
             },
         );
         Ok((participant, JoinCapability(token)))
+    }
+
+    fn check_world_boundary(&self, point: EnforcementPoint, subject: &str) -> Result<()> {
+        if let Some(gate) = &self.world_boundary_gate {
+            let outcome = gate.check(point, subject);
+            ensure!(
+                outcome.is_allow(),
+                "world operation refused by boundary ({})",
+                outcome.name()
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_blob_boundary_for(&self, participant: Option<u64>) -> Result<()> {
+        let subject = participant
+            .and_then(|id| self.capabilities.get(&id))
+            .and_then(|record| record.subject.as_deref())
+            .unwrap_or("guest");
+        self.check_world_boundary(EnforcementPoint::BlobStorage, subject)
     }
 
     /// Revoke a capability and every capability delegated from it. Returns
@@ -593,6 +1229,15 @@ impl WorldCore {
         &mut self.directory
     }
 
+    /// Install the serving app's world boundary gate for membership and blob
+    /// operations. This is runtime wiring and is not part of the journal.
+    pub fn set_world_boundary_gate(
+        &mut self,
+        gate: Arc<dyn id_directory::directory::BoundaryGate>,
+    ) {
+        self.world_boundary_gate = Some(super::WorldBoundaryGateHandle(gate));
+    }
+
     /// The directory and the private petnames, borrowed together.
     pub const fn directory_and_petnames_mut(
         &mut self,
@@ -640,9 +1285,14 @@ impl WorldCore {
         .unwrap_or(u64::MAX);
         self.chat_abuse.prune_idle_endpoints(now_ms);
         self.chat_abuse.prune_counters(now_ms, 60 * 60 * 1_000);
-        self.chat_abuse
-            .check_frame(chat_endpoint(participant_id), true, now_ms)
-            .map_err(crate::abuse::RefusalError::from)?;
+        if let Err(refusal) =
+            self.chat_abuse
+                .check_frame(chat_endpoint(participant_id), true, now_ms)
+        {
+            let refusal = crate::abuse::RefusalError::from(refusal);
+            self.note_chat_refusal(participant_id, &refusal);
+            return Err(refusal.into());
+        }
         // Prepare only: the caller journals the event and commit_prepared
         // applies it (chat() above does exactly that). Main's version of this
         // body ended in self.commit(...); merged into prepare_chat that
@@ -655,6 +1305,38 @@ impl WorldCore {
             participant_id,
             kind: WorldEventKind::Chat(text),
         })
+    }
+
+    /// Record a chat abuse refusal for journaling (#18853): stashes a
+    /// [`JournalEntry::ChatRefused`] for the caller to persist via
+    /// [`WorldCore::take_chat_refusal_entry`], coalesced to at most one
+    /// entry per participant per chat refill window so a flooding
+    /// sender cannot bloat the journal with the traffic being refused.
+    /// The window is the abuse terms' chat window — the same window
+    /// the evaluator's bucket refills over.
+    fn note_chat_refusal(&mut self, participant_id: u64, refusal: &crate::abuse::RefusalError) {
+        let at_ms = self.clock().now_ms();
+        let window_ms = u64::from(id_caps::abuse_terms::DEFAULT_CHAT_WINDOW_SECS) * 1_000;
+        if let Some(last) = self.chat_refusal_journaled.get(&participant_id)
+            && at_ms.saturating_sub(*last) < window_ms
+        {
+            return;
+        }
+        self.chat_refusal_journaled.insert(participant_id, at_ms);
+        self.pending_chat_refusal = Some(JournalEntry::ChatRefused {
+            participant_id,
+            reason: format!("{:?}", refusal.0.reason),
+            retry_after_ms: refusal.0.retry_after_ms,
+            at_ms,
+        });
+    }
+
+    /// Take the pending chat-refusal audit entry, if `prepare_chat`
+    /// produced one since the last take (#18853). The actor persists
+    /// it through the journal funnel; a caller that never takes it
+    /// leaves the refusal unjournaled.
+    pub(crate) fn take_chat_refusal_entry(&mut self) -> Option<JournalEntry> {
+        self.pending_chat_refusal.take()
     }
 
     /// Commit an opaque game input after validating capability and bounds.
@@ -1271,6 +1953,8 @@ impl WorldCore {
 
     /// Return retained events newer than `after_sequence`, plus the current
     /// cursor. If the cursor fell behind retention, the caller must resnapshot.
+    /// A cursor ahead of the journal can never be continuous (the journal was
+    /// rebuilt or regressed), so it also forces a resnapshot.
     /// The events are the viewer's projection (see [`project_event_for`]), so
     /// their sequences may skip withheld lines: a caller advances to
     /// `current_sequence`, not to the last sequence it was given plus one.
@@ -1279,7 +1963,8 @@ impl WorldCore {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
         let scopes = self.viewer_scopes(participant_id);
         let oldest = self.oldest_sequence();
-        let needs_snapshot = after_sequence.saturating_add(1) < oldest;
+        let needs_snapshot =
+            after_sequence.saturating_add(1) < oldest || after_sequence > self.sequence;
         let events = if needs_snapshot {
             Vec::new()
         } else {

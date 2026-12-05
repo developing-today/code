@@ -4,7 +4,7 @@
 
 There is ONE fleet queue (one broker, one tasks table); the per-repo
 values in the `queue` column are stream labels inside it, not separate
-queues. The matching model (Drew, 2026-11-10; #8097):
+queues. The matching model (the user, 2026-11-10; #8097):
 
 - **Default claim is unfiltered.** A lane claims with no stream and no
   filter and receives the highest-priority available item it is
@@ -41,6 +41,29 @@ queues. The matching model (Drew, 2026-11-10; #8097):
   lanes work their own fixes and triage is a separate step; lanes do
   the work rather than handing off, and a handoff records its reason.
 
+## What "highest-priority" means
+
+"Highest-priority eligible item" above has one exact meaning, defined
+in full in [the priority model](priority-model.md):
+
+- **Eligibility is a gate, never a score.** Requirements matching,
+  hard blockers, holds (`held`, `user/owned`, `do-not-auto-edit`),
+  `manual_only`, and active leases decide whether an item may be
+  claimed at all. Priority never overrides a gate.
+- **Among eligible items, lowest stored urgency wins.** The queue
+  stores one integer per task — its intrinsic urgency under profile
+  `fleet.queue` v1 (10 critical, 15 expedite, 20 high, 25 next-up,
+  30, 40 normal, 50, 70 low, 90; lower = sooner; NULL = untriaged,
+  sorted last), then oldest first.
+- **Importance and effective pressure are separate axes**, not
+  synonyms for that integer: importance is impact/value (never
+  derived from urgency), and pressure is derived from hard
+  dependencies, deadlines, and temporary boosts — it is why a
+  blocker can deserve attention its own band does not suggest.
+  The model file carries the definitions, the band↔profile
+  mapping, the pressure inheritance rule and its caps, and who
+  may set what (including Drew's protected expedite set).
+
 ## Filing an issue outside a creator run
 
 **File and enqueue in the same pass.** Any lane that files a GitHub issue
@@ -66,20 +89,20 @@ just the import.
 ## Who holds an issue (assignee is not a hold)
 
 Every open issue and PR here used to be auto-assigned to `dezren39`
-(Drew) by a sweeper workflow, so the assignee says nothing about
-ownership. Lanes read it as "Drew-owned" and parked work for an
+(the user) by a sweeper workflow, so the assignee says nothing about
+ownership. Lanes read it as "user-owned" and parked work for an
 "explicit ownership release" that never comes (#7616 collected 50+
 park notes in two days). The rule:
 
 - An issue or PR is **held for a human only** when it carries a hold
   label: `held`, `user/owned` or `do-not-auto-edit`. `do-not-merge`
-  blocks merging, not working. "Drew-owned" in any runbook means one of
+  blocks merging, not working. "User-owned" in any runbook means one of
   these labels, nothing else.
 - **Assignees never hold work**, whoever they are, and neither does a
   `work/assigned` label. Which worker holds a task is the queue's
   atomic claim, not a label or an assignee. Never park, and never wait
   for a "release" or "handoff", because of an assignee.
-- **A PR or branch authored by `dezren39` is not Drew's either.** Fleet
+- **A PR or branch authored by `dezren39` is not the user's either.** Fleet
   agents push and open PRs under that account, so authorship is fleet
   work product, not a hold. A PR is someone else's only if a live queue
   claim holds it or it carries a hold label.

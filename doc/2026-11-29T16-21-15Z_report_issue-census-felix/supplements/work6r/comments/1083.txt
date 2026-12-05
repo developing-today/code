@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: programme state is current — 1 of 4 sub-issues closed (#1103); open children #1104/#1105/#1106 all correctly held as Drewry-owned physical work; the 2026-11-27 program-tending check-in is accurate.
+GAPS: carried status/needs-triage although the epic has been triaged repeatedly and its state is fully recorded.
+FIXES I APPLIED: removed status/needs-triage; added status/blocked (the first acceptance item — an engaged electrician, child #1104 — is a Drewry-owned step).
+REMAINS: FOR DREWRY — the electrician engagement (#1104) unblocks this epic's chain.

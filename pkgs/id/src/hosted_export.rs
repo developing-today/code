@@ -13,9 +13,12 @@
 //! ## What is here
 //!
 //! - [`ExportObject`] / [`ExportBlob`]: self-authenticating content.
-//!   An object's hash is SHA-256 of its bytes and its signature is the
-//!   producing key's signature over that hash; a blob's hash is
-//!   SHA-256 of its bytes. Objects carry the blob hashes they cite.
+//!   An object's bytes are a stored signed envelope (a p2panda
+//!   header, the graph's native object form) carried verbatim; its
+//!   hash is SHA-256 of those bytes and its signature is the
+//!   envelope's own signature, over the canonical header encoding,
+//!   by the envelope's author. A blob's hash is SHA-256 of its
+//!   bytes. Objects carry the blob hashes they cite.
 //! - [`ExportManifest`]: `{export_id, binding_id, iroh_id, created_at,
 //!   object_count, blob_count, sha256 of the concatenated object
 //!   hashes}` (§6.1 item 4), signed by the user's Iroh root key when
@@ -28,19 +31,28 @@
 //!   ingested. Every refusal is a typed [`ExportError`] naming the
 //!   rule that failed; a partial or tampered export imports nothing.
 //!
-//! ## What is not here
+//! ## Production (slice 4b, #13157)
 //!
-//! The enumeration of a live per-user store (the slice-3 DO scaffold)
-//! and R2 blob fetching: `build_export` takes the object/blob sets as
-//! inputs, so the DO/R2 wiring is a follow-on that feeds it. Ingest
-//! itself (§6.2 step 4) follows the platform's normal rules and is
-//! likewise downstream of a verified import.
+//! The enumeration of a live per-user store and R2 blob fetching
+//! live in the hosted data plane: `hosted-worker/src/export.ts`
+//! enumerates the DO's applied events and fetches the blobs they
+//! cite, and the DO's `GET /v1/bridge/export` route serves the sets
+//! in the wire shape of these types for [`build_export`] to
+//! assemble. [`ExportObject::from_envelope`] is the same mapping on
+//! this side. The object-model mapping the wiring settles —
+//! envelope bytes verbatim, SHA-256 as the export-layer digest,
+//! the envelope's own signature as the object's signature, blob
+//! citations resolved by content from BLAKE3 to SHA-256 — is
+//! recorded in the spec as §6.3. Ingest itself (§6.2 step 4) lives
+//! in [`crate::hosted_ingest`], downstream of a verified import.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::hosted_binding::{BindingRecord, HostedBindingService, RebindRecord, hex_encode};
+use crate::hosted_binding::{
+    BindingRecord, BindingStatus, HostedBindingService, RebindRecord, hex_encode,
+};
 
 /// Domain separator for the manifest signature, so a manifest
 /// signature can never be replayed as another record type's.
@@ -58,7 +70,7 @@ fn hex_decode(text: &str, len: usize) -> Option<Vec<u8>> {
     }
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(len);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = char::from(pair[0]).to_digit(16)?;
         let lo = char::from(pair[1]).to_digit(16)?;
         out.push(u8::try_from(hi * 16 + lo).ok()?);
@@ -89,37 +101,73 @@ fn verify_hex_signature(public_key_hex: &str, message: &[u8], signature_hex: &st
 }
 
 /// One signed graph object in an export (§6.1 item 1): self-
-/// authenticating by construction — `hash` is SHA-256 of `bytes` and
-/// `signature` is `signer`'s signature over the hash bytes.
+/// authenticating by construction. `bytes` is the stored signed
+/// envelope verbatim (never re-encoded, never re-signed), `hash`
+/// is SHA-256 of `bytes`, and `signature` is the envelope's own
+/// signature over the canonical header encoding, by `signer`, the
+/// envelope's author (§6.3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportObject {
     /// SHA-256 of `bytes`, hex.
     pub hash: String,
     /// The producing key (an Iroh root key in the binding chain), hex.
     pub signer: String,
-    /// Signature over the 32 hash bytes, hex.
+    /// The envelope's own signature, hex.
     pub signature: String,
-    /// Hashes of the blobs this object cites (§6.2 step 3), hex.
+    /// Hashes of the blobs this object cites (§6.2 step 3), hex:
+    /// SHA-256 names, resolved from the envelope's BLAKE3 content
+    /// citations by content (§6.3).
     pub blob_refs: Vec<String>,
-    /// The object bytes.
+    /// The object bytes: the stored envelope, verbatim.
     pub bytes: Vec<u8>,
 }
 
 impl ExportObject {
-    /// Build and sign an object from its bytes.
-    #[must_use]
-    pub fn new(signing_key: &SigningKey, bytes: Vec<u8>, blob_refs: Vec<String>) -> Self {
-        let hash = sha256_hex(&bytes);
-        let hash_bytes = hex_decode(&hash, 32).unwrap_or_default();
-        let signature = signing_key.sign(&hash_bytes).to_bytes();
-        Self {
-            hash,
-            signer: hex_encode(&signing_key.verifying_key().to_bytes()),
-            signature: hex_encode(&signature),
+    /// Map a stored envelope to its export object (§6.3). The
+    /// envelope is decoded exactly as [`crate::chain::decode`]
+    /// does, which verifies its signature; the author and signature
+    /// are read from the envelope itself — nothing is re-signed,
+    /// and a stored form that does not decode is refused rather
+    /// than carried.
+    ///
+    /// `blob_refs` are the object's citations already resolved to
+    /// SHA-256 blob names by content (see
+    /// [`cited_content_hashes`]); resolving them needs the store's
+    /// blobs, so it is the producer's step, not this mapping's.
+    ///
+    /// # Errors
+    ///
+    /// [`ExportError::ObjectSignatureInvalid`] when the bytes are
+    /// not a verifiable signed envelope.
+    pub fn from_envelope(bytes: Vec<u8>, blob_refs: Vec<String>) -> Result<Self, ExportError> {
+        let event =
+            crate::chain::decode(&bytes).map_err(|_| ExportError::ObjectSignatureInvalid)?;
+        Ok(Self {
+            hash: sha256_hex(&bytes),
+            signer: hex_encode(event.header.verifying_key.as_bytes()),
+            signature: hex_encode(&event.header.signature.to_bytes()),
             blob_refs,
             bytes,
-        }
+        })
     }
+}
+
+/// The BLAKE3 content hashes an envelope cites: the `content` of
+/// its document payload (`document.put`), and nothing else — in
+/// the current `ChainExt` form one envelope cites at most one
+/// content. The producer resolves each citation to the SHA-256
+/// name of the blob whose bytes hash (BLAKE3) to it (§6.3).
+///
+/// # Errors
+///
+/// [`ExportError::ObjectSignatureInvalid`] when the bytes are not
+/// a verifiable signed envelope.
+pub fn cited_content_hashes(bytes: &[u8]) -> Result<Vec<String>, ExportError> {
+    let event = crate::chain::decode(bytes).map_err(|_| ExportError::ObjectSignatureInvalid)?;
+    Ok(match &event.header.extensions.document {
+        Some(document) => vec![document.content.to_hex()],
+        None => Vec::new(),
+    })
 }
 
 /// One blob in an export (§6.1 item 2), carried by hash: `hash` is
@@ -234,6 +282,12 @@ pub enum ExportError {
     /// The manifest names a different binding or key than the
     /// binding record it travels with.
     ManifestBindingMismatch,
+    /// The manifest's §7 client-side-encryption choice differs from
+    /// the binding record's. The flag can only change by
+    /// re-encrypting via export/import, so an export whose halves
+    /// disagree does not describe one stored data set (§6.2 step 1,
+    /// §7).
+    CseChoiceMismatch,
     /// The manifest signature does not verify (against the user's
     /// root key, or the service key for an `unkeyed_export`).
     ManifestSignatureInvalid,
@@ -273,6 +327,15 @@ pub enum ExportError {
     UnreferencedBlob,
     /// An object cites a blob the export does not carry (§6.2 step 3).
     MissingBlob,
+    /// An object's declared blob references do not match the
+    /// content citations of its own verified envelope (§6.2
+    /// step 3): a reference naming a carried blob whose bytes do
+    /// not hash (BLAKE3) to one of the envelope's citations, or a
+    /// citation whose resolved blob the references omit.
+    /// `blob_refs` is covered by neither the envelope signature
+    /// nor the manifest digest, so verification derives the
+    /// citations from the envelope itself (#13289).
+    BlobCitationMismatch,
 }
 
 impl std::fmt::Display for ExportError {
@@ -282,6 +345,12 @@ impl std::fmt::Display for ExportError {
                 write!(
                     f,
                     "manifest does not name the binding record it travels with"
+                )
+            }
+            Self::CseChoiceMismatch => {
+                write!(
+                    f,
+                    "manifest's client-side-encryption choice differs from the binding record's"
                 )
             }
             Self::ManifestSignatureInvalid => {
@@ -332,6 +401,12 @@ impl std::fmt::Display for ExportError {
                 write!(f, "blob is not referenced by any verified object")
             }
             Self::MissingBlob => write!(f, "object cites a blob the export does not carry"),
+            Self::BlobCitationMismatch => {
+                write!(
+                    f,
+                    "object's blob references do not match its envelope's content citations"
+                )
+            }
         }
     }
 }
@@ -341,23 +416,85 @@ impl std::error::Error for ExportError {}
 /// What a successful [`verify_import`] established (§6.2 steps 1–3).
 /// Ingest (step 4) proceeds under the platform's normal rules from
 /// here; nothing in this type is a privileged write.
+///
+/// The token is opaque: it is only minted by [`verify_import`] and
+/// is bound to the exact export it verified via
+/// [`export_fingerprint`]. There is no public constructor and the
+/// fields are not mutable, so a caller cannot construct or alter a
+/// token into authorizing a different export — [`crate::hosted_ingest`]
+/// refuses any token whose fingerprint does not match the export
+/// handed in alongside it (#16054).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedImport {
     /// The binding the export belongs to.
-    pub binding_id: String,
+    binding_id: String,
     /// The binding's `sub` assertion, as attested by the service.
-    pub sub: String,
+    sub: String,
     /// The binding's current Iroh root public key, hex.
-    pub iroh_id: String,
+    iroh_id: String,
     /// Verified object count.
-    pub object_count: u64,
+    object_count: u64,
     /// Verified blob count.
-    pub blob_count: u64,
+    blob_count: u64,
     /// True when the export was a service-signed `unkeyed_export`
     /// accepted under operator confirmation.
-    pub unkeyed_export: bool,
+    unkeyed_export: bool,
     /// The §7 choice in force: payloads are client-side ciphertext.
-    pub client_side_encryption: bool,
+    client_side_encryption: bool,
+    /// Canonical fingerprint of the exact verified export
+    /// ([`export_fingerprint`]).
+    export_fingerprint: String,
+}
+
+impl VerifiedImport {
+    /// The binding the export belongs to.
+    #[must_use]
+    pub fn binding_id(&self) -> &str {
+        &self.binding_id
+    }
+
+    /// The binding's `sub` assertion, as attested by the service.
+    #[must_use]
+    pub fn sub(&self) -> &str {
+        &self.sub
+    }
+
+    /// The binding's current Iroh root public key, hex.
+    #[must_use]
+    pub fn iroh_id(&self) -> &str {
+        &self.iroh_id
+    }
+
+    /// Verified object count.
+    #[must_use]
+    pub fn object_count(&self) -> u64 {
+        self.object_count
+    }
+
+    /// Verified blob count.
+    #[must_use]
+    pub fn blob_count(&self) -> u64 {
+        self.blob_count
+    }
+
+    /// True when the export was a service-signed `unkeyed_export`
+    /// accepted under operator confirmation.
+    #[must_use]
+    pub fn unkeyed_export(&self) -> bool {
+        self.unkeyed_export
+    }
+
+    /// The §7 choice in force: payloads are client-side ciphertext.
+    #[must_use]
+    pub fn client_side_encryption(&self) -> bool {
+        self.client_side_encryption
+    }
+
+    /// Canonical fingerprint of the exact verified export.
+    #[must_use]
+    pub fn export_fingerprint(&self) -> &str {
+        &self.export_fingerprint
+    }
 }
 
 /// SHA-256 of the concatenated object hash bytes, objects in
@@ -372,6 +509,118 @@ fn objects_digest(objects: &[ExportObject]) -> String {
         }
     }
     hex_encode(&hasher.finalize())
+}
+
+/// Domain separator for the import fingerprint, so a fingerprint
+/// can never be replayed as another record type's hash.
+pub const IMPORT_FINGERPRINT_DOMAIN: &str = "hosted-import-fingerprint/v1";
+
+fn fingerprint_field(out: &mut Vec<u8>, field: &str) {
+    out.extend_from_slice(&(field.len() as u64).to_be_bytes());
+    out.extend_from_slice(field.as_bytes());
+}
+
+fn fingerprint_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+/// Canonical fingerprint of the exact export: SHA-256 (hex) over a
+/// domain-separated, length-prefixed transcript of the signed
+/// manifest (canonical bytes and signature), the pinned service key,
+/// the binding record with its full history, every rebind record,
+/// and every object and blob entry.
+///
+/// Entry sets feed in canonical order with their lengths, so
+/// carrying order is not significant but any added, removed, or
+/// altered entry — bytes, carried signature, blob reference,
+/// manifest field, or binding/history field — changes the
+/// fingerprint. [`verify_import`] mints it alongside the token, and
+/// [`crate::hosted_ingest::ingest_import`] recomputes it from the
+/// export handed in: a token only authorizes the exact export that
+/// minted it (#16054).
+#[must_use]
+pub fn export_fingerprint(export: &HostedExport) -> String {
+    let mut out = Vec::new();
+    out.extend_from_slice(IMPORT_FINGERPRINT_DOMAIN.as_bytes());
+    // The signed manifest: its canonical bytes already cover the
+    // export ID, binding and key identity, counts, objects digest,
+    // and both trust flags; the signature authenticates them.
+    fingerprint_bytes(&mut out, &export.manifest.canonical_bytes());
+    fingerprint_field(&mut out, &export.manifest.signature);
+    fingerprint_field(&mut out, &export.service_public_key);
+    // The binding record with its history: every field, including
+    // both signatures, so a token cannot move to a rebound or
+    // otherwise mutated binding.
+    let binding = &export.binding;
+    fingerprint_field(&mut out, &binding.binding_id);
+    fingerprint_field(&mut out, &binding.version.to_string());
+    fingerprint_field(&mut out, &binding.sub);
+    fingerprint_field(&mut out, &binding.account_id);
+    fingerprint_field(&mut out, &binding.iroh_id);
+    fingerprint_field(&mut out, &binding.bound_at);
+    fingerprint_field(&mut out, &binding.challenge_id);
+    let transcript = &binding.challenge_transcript;
+    fingerprint_field(&mut out, &transcript.challenge_id);
+    fingerprint_field(&mut out, &transcript.sub);
+    fingerprint_field(&mut out, &transcript.iroh_id);
+    fingerprint_field(&mut out, &transcript.service_id);
+    fingerprint_field(&mut out, &transcript.nonce);
+    fingerprint_field(&mut out, &transcript.issued_at);
+    fingerprint_field(&mut out, &transcript.expires_at);
+    fingerprint_field(&mut out, &binding.key_signature);
+    fingerprint_field(&mut out, &binding.service_attestation);
+    fingerprint_field(
+        &mut out,
+        match binding.status {
+            BindingStatus::Active => "active",
+            BindingStatus::RebindPending => "rebind-pending",
+            BindingStatus::Superseded => "superseded",
+        },
+    );
+    fingerprint_field(
+        &mut out,
+        if binding.client_side_encryption {
+            "cse"
+        } else {
+            "plain"
+        },
+    );
+    for entry in &binding.history {
+        fingerprint_field(&mut out, &entry.iroh_id);
+        fingerprint_field(&mut out, &entry.superseded_at);
+        fingerprint_field(&mut out, &entry.via);
+        fingerprint_field(&mut out, entry.rebind_record_id.as_deref().unwrap_or(""));
+    }
+    // Every rebind record backing the history: canonical bytes plus
+    // both signatures.
+    for record in &export.rebind_records {
+        fingerprint_bytes(&mut out, &record.canonical_bytes());
+        fingerprint_field(&mut out, &record.service_signature);
+        fingerprint_field(&mut out, &record.new_key_countersignature);
+    }
+    // Every object entry: raw bytes (hashed here, not the carried
+    // hash field, so tampered bytes cannot hide behind a re-labelled
+    // hash) plus the carried signer, signature, and blob references
+    // verification already bound to the envelope. Sorted by content
+    // hash: carrying order is canonicalized away.
+    let mut objects: Vec<&ExportObject> = export.objects.iter().collect();
+    objects.sort_by(|a, b| sha256_hex(&a.bytes).cmp(&sha256_hex(&b.bytes)));
+    for object in objects {
+        fingerprint_bytes(&mut out, &object.bytes);
+        fingerprint_field(&mut out, &object.signer);
+        fingerprint_field(&mut out, &object.signature);
+        for blob_ref in &object.blob_refs {
+            fingerprint_field(&mut out, blob_ref);
+        }
+    }
+    // Every blob entry, by the same canonical order.
+    let mut blobs: Vec<&ExportBlob> = export.blobs.iter().collect();
+    blobs.sort_by(|a, b| sha256_hex(&a.bytes).cmp(&sha256_hex(&b.bytes)));
+    for blob in blobs {
+        fingerprint_bytes(&mut out, &blob.bytes);
+    }
+    hex_encode(&Sha256::digest(&out))
 }
 
 /// Assemble an export (§6.1) from a hosted store's contents.
@@ -472,6 +721,17 @@ pub fn verify_import(
     ) {
         return Err(ExportError::ManifestSignatureInvalid);
     }
+    // Step 1, §7: the manifest's CSE choice is part of naming the
+    // binding's stored state. It is covered by the manifest
+    // signature (canonical_bytes), and the binding record's own
+    // flag is attested by the service; disagreement means the two
+    // halves do not describe one stored data set — an export
+    // stating the wrong choice misdirects every downstream reader
+    // of the payloads (§7: the flag changes only by re-encrypting
+    // via export/import).
+    if manifest.client_side_encryption != binding.client_side_encryption {
+        return Err(ExportError::CseChoiceMismatch);
+    }
 
     // Step 2: the binding chain. The transcript is reconstructed
     // from the exported record itself, never fetched.
@@ -512,8 +772,9 @@ pub fn verify_import(
     }
 
     // Step 3: integrity — counts and digest over the received set,
-    // every object's hash and signature, and every blob's hash
-    // against the references of verified objects, all before ingest.
+    // every object's hash and signature, every blob's hash, and
+    // every object's references bound to the content citations of
+    // its own verified envelope, all before ingest.
     if manifest.object_count != export.objects.len() as u64
         || manifest.blob_count != export.blobs.len() as u64
     {
@@ -524,6 +785,23 @@ pub fn verify_import(
     }
     let mut chain_keys: Vec<&str> = vec![binding.iroh_id.as_str()];
     chain_keys.extend(binding.history.iter().map(|e| e.iroh_id.as_str()));
+    // Blob bytes are verified and indexed by citation identity
+    // (BLAKE3 of the bytes, the name an envelope cites) before any
+    // object is checked: an object's references are only
+    // meaningful resolved against the content its envelope
+    // actually cites (#13289).
+    let mut blob_names_by_citation = std::collections::HashMap::new();
+    let mut carried_blobs = std::collections::HashSet::new();
+    for blob in &export.blobs {
+        if sha256_hex(&blob.bytes) != blob.hash {
+            return Err(ExportError::BlobHashMismatch);
+        }
+        carried_blobs.insert(blob.hash.clone());
+        blob_names_by_citation.insert(
+            p2panda_core::Hash::digest(&blob.bytes).to_hex(),
+            blob.hash.clone(),
+        );
+    }
     let mut seen_objects = std::collections::HashSet::new();
     let mut referenced_blobs = std::collections::HashSet::new();
     for object in &export.objects {
@@ -533,24 +811,55 @@ pub fn verify_import(
         if sha256_hex(&object.bytes) != object.hash {
             return Err(ExportError::ObjectHashMismatch);
         }
-        let Some(hash_bytes) = hex_decode(&object.hash, 32) else {
-            return Err(ExportError::ObjectHashMismatch);
-        };
-        if !chain_keys.contains(&object.signer.as_str())
-            || !verify_hex_signature(&object.signer, &hash_bytes, &object.signature)
+        // The object's signature verifies in the object's own
+        // scheme (§6.3): decoding the envelope as chain.rs does
+        // verifies its signature over the canonical header
+        // encoding; the decoded author must be the named signer, a
+        // binding-chain key, and the decoded signature must be the
+        // carried one.
+        let event =
+            crate::chain::decode(&object.bytes).map_err(|_| ExportError::ObjectSignatureInvalid)?;
+        if hex_encode(event.header.verifying_key.as_bytes()) != object.signer
+            || !chain_keys.contains(&object.signer.as_str())
+            || hex_encode(&event.header.signature.to_bytes()) != object.signature
         {
             return Err(ExportError::ObjectSignatureInvalid);
+        }
+        // Bind the object's references to its envelope's own
+        // citations, read from the decoded header above (the same
+        // source `cited_content_hashes` reads): the references
+        // must name exactly the carried blobs whose bytes hash to
+        // the cited contents — no decoy, no extra, none omitted.
+        let declared_refs: std::collections::HashSet<String> =
+            object.blob_refs.iter().cloned().collect();
+        // A reference naming a blob the export does not carry at
+        // all is the plain missing-blob refusal, checked before
+        // citation binding so a dangling reference is not masked
+        // as a citation mismatch (#13444).
+        if declared_refs.iter().any(|r| !carried_blobs.contains(r)) {
+            return Err(ExportError::MissingBlob);
+        }
+        let cited: Vec<String> = match &event.header.extensions.document {
+            Some(document) => vec![document.content.to_hex()],
+            None => Vec::new(),
+        };
+        let mut resolved_refs = std::collections::HashSet::new();
+        let mut resolved_count = 0usize;
+        for citation in &cited {
+            if let Some(name) = blob_names_by_citation.get(citation) {
+                resolved_refs.insert(name.clone());
+                resolved_count += 1;
+            }
+        }
+        if declared_refs != resolved_refs {
+            return Err(ExportError::BlobCitationMismatch);
+        }
+        if resolved_count != cited.len() {
+            return Err(ExportError::MissingBlob);
         }
         for blob_ref in &object.blob_refs {
             referenced_blobs.insert(blob_ref.clone());
         }
-    }
-    let mut carried_blobs = std::collections::HashSet::new();
-    for blob in &export.blobs {
-        if sha256_hex(&blob.bytes) != blob.hash {
-            return Err(ExportError::BlobHashMismatch);
-        }
-        carried_blobs.insert(blob.hash.clone());
     }
     for blob in &export.blobs {
         if !referenced_blobs.contains(&blob.hash) {
@@ -571,6 +880,7 @@ pub fn verify_import(
         blob_count: manifest.blob_count,
         unkeyed_export: manifest.unkeyed_export,
         client_side_encryption: manifest.client_side_encryption,
+        export_fingerprint: export_fingerprint(export),
     })
 }
 
@@ -578,6 +888,10 @@ pub fn verify_import(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::hosted_binding::{
+        Challenge, REBIND_VIA_DELAYED, REBIND_VIA_OLD_KEY, parse_rfc3339,
+        rebind_authorization_bytes,
+    };
 
     const SUB: &str = "google-subject-1";
     const CREATED: &str = "2026-11-13T00:00:00Z";
@@ -597,15 +911,64 @@ mod tests {
             .unwrap()
     }
 
+    fn panda_key(key: &SigningKey) -> p2panda_core::SigningKey {
+        p2panda_core::SigningKey::from_bytes(&key.to_bytes())
+    }
+
+    fn ext(kind: &str, document: Option<crate::documents::DocumentRef>) -> crate::chain::ChainExt {
+        crate::chain::ChainExt {
+            kind: kind.to_owned(),
+            group: None,
+            after: Vec::new(),
+            tag: None,
+            document,
+            removes: None,
+            note: None,
+            link: None,
+            checkpoint: None,
+            rotation: None,
+            chat: None,
+            anchor: None,
+            thread: None,
+        }
+    }
+
+    /// A signed envelope authored by `key`, in the form the store
+    /// holds it.
+    fn envelope(
+        key: &SigningKey,
+        seq: u32,
+        backlink: Option<p2panda_core::Hash>,
+        ext: crate::chain::ChainExt,
+    ) -> crate::chain::Event {
+        crate::chain::sign(&panda_key(key), seq, backlink, None, ext).unwrap()
+    }
+
+    fn message_object(key: &SigningKey) -> ExportObject {
+        let event = envelope(key, 0, None, ext("message", None));
+        ExportObject::from_envelope(event.bytes, Vec::new()).unwrap()
+    }
+
+    /// A `document.put` object citing `content`, with the citation
+    /// resolved to `blob`'s SHA-256 name as the producer resolves
+    /// it (§6.3): the envelope cites the content's BLAKE3, the
+    /// export names the blob by SHA-256.
+    fn document_object(key: &SigningKey, blob: &ExportBlob, content: &[u8]) -> ExportObject {
+        let document = crate::documents::DocumentRef::for_bytes("text/plain", content).unwrap();
+        let event = envelope(key, 0, None, ext("document.put", Some(document)));
+        assert_eq!(
+            cited_content_hashes(&event.bytes).unwrap(),
+            vec![p2panda_core::Hash::digest(content).to_hex()]
+        );
+        ExportObject::from_envelope(event.bytes, vec![blob.hash.clone()]).unwrap()
+    }
+
     fn sample_export(cse: Option<bool>) -> (HostedBindingService, HostedExport) {
         let mut svc = service();
         let binding = bind(&mut svc, 21, cse);
-        let blob = ExportBlob::new(b"blob payload".to_vec());
-        let object = ExportObject::new(
-            &root_key(21),
-            b"object payload".to_vec(),
-            vec![blob.hash.clone()],
-        );
+        let content = b"blob payload";
+        let blob = ExportBlob::new(content.to_vec());
+        let object = document_object(&root_key(21), &blob, content);
         let export = build_export(
             &svc,
             &binding,
@@ -623,14 +986,14 @@ mod tests {
     fn export_import_round_trip() {
         let (_svc, export) = sample_export(None);
         let verified = verify_import(&export, false).unwrap();
-        assert_eq!(verified.binding_id, export.binding.binding_id);
-        assert_eq!(verified.sub, SUB);
-        assert_eq!(verified.object_count, 1);
-        assert_eq!(verified.blob_count, 1);
-        assert!(!verified.unkeyed_export);
+        assert_eq!(verified.binding_id(), export.binding.binding_id);
+        assert_eq!(verified.sub(), SUB);
+        assert_eq!(verified.object_count(), 1);
+        assert_eq!(verified.blob_count(), 1);
+        assert!(!verified.unkeyed_export());
         // CSE defaults ON at binding (#2046 ruling) and the export
         // states the choice the data was stored under (§7).
-        assert!(verified.client_side_encryption);
+        assert!(verified.client_side_encryption());
     }
 
     #[test]
@@ -638,7 +1001,61 @@ mod tests {
         let (_svc, export) = sample_export(Some(false));
         assert!(!export.manifest.client_side_encryption);
         let verified = verify_import(&export, false).unwrap();
-        assert!(!verified.client_side_encryption);
+        assert!(!verified.client_side_encryption());
+    }
+
+    #[test]
+    fn manifest_cse_choice_mismatching_the_binding_is_refused() {
+        // §7: the flag can only change by re-encrypting via
+        // export/import, so a manifest stating a different choice
+        // than the binding record it travels with does not name
+        // that binding (§6.2 step 1). Stating encryption under a
+        // binding that stored plaintext would decrypt wrong;
+        // stating plaintext under an encrypted binding downgrades
+        // opaque payloads — the import refuses, and ingests
+        // nothing.
+        let (_svc, mut export) = sample_export(Some(false));
+        assert!(!export.binding.client_side_encryption);
+        export.manifest.client_side_encryption = true;
+        // Re-sign so only the choice rule can fail: this is the
+        // misassembled pair (or the re-signed forgery), not a
+        // tampered manifest.
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::CseChoiceMismatch)
+        );
+        // The other direction — CSE binding claimed as plaintext —
+        // is refused the same way.
+        let (_svc, mut cse_export) = sample_export(None);
+        assert!(cse_export.binding.client_side_encryption);
+        cse_export.manifest.client_side_encryption = false;
+        cse_export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&cse_export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&cse_export, false),
+            Err(ExportError::CseChoiceMismatch)
+        );
+    }
+
+    #[test]
+    fn flipping_the_manifest_cse_flag_without_resigning_is_refused() {
+        // The CSE choice is inside the manifest's canonical bytes,
+        // so a flag flip without the key fails the signature first
+        // — the choice is authenticated, not decorative.
+        let (_svc, mut export) = sample_export(None);
+        export.manifest.client_side_encryption = false;
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::ManifestSignatureInvalid)
+        );
     }
 
     #[test]
@@ -658,6 +1075,18 @@ mod tests {
         assert_eq!(
             verify_import(&export, false),
             Err(ExportError::ObjectHashMismatch)
+        );
+    }
+
+    #[test]
+    fn forged_object_signature_is_refused() {
+        // A valid envelope whose carried signature field names a
+        // different signature: the field is not decorative (§6.3).
+        let (_svc, mut export) = sample_export(None);
+        export.objects[0].signature = hex_encode(&[7u8; 64]);
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::ObjectSignatureInvalid)
         );
     }
 
@@ -696,7 +1125,7 @@ mod tests {
     fn unkeyed_export_needs_operator_confirmation() {
         let mut svc = service();
         let binding = bind(&mut svc, 21, None);
-        let object = ExportObject::new(&root_key(21), b"object".to_vec(), Vec::new());
+        let object = message_object(&root_key(21));
         let export = build_export(
             &svc,
             &binding,
@@ -713,7 +1142,7 @@ mod tests {
             Err(ExportError::UnkeyedNotConfirmed)
         );
         let verified = verify_import(&export, true).unwrap();
-        assert!(verified.unkeyed_export);
+        assert!(verified.unkeyed_export());
     }
 
     #[test]
@@ -745,7 +1174,7 @@ mod tests {
     fn object_from_a_key_outside_the_chain_is_refused() {
         let mut svc = service();
         let binding = bind(&mut svc, 21, None);
-        let foreign = ExportObject::new(&root_key(77), b"foreign".to_vec(), Vec::new());
+        let foreign = message_object(&root_key(77));
         let export = build_export(
             &svc,
             &binding,
@@ -760,5 +1189,630 @@ mod tests {
             verify_import(&export, false),
             Err(ExportError::ObjectSignatureInvalid)
         );
+    }
+
+    #[test]
+    fn envelope_mapping_is_verbatim() {
+        // §6.3: the export object is the stored envelope — hash is
+        // SHA-256 of the envelope bytes, signer its author,
+        // signature the envelope's own; nothing re-signed.
+        let key = root_key(21);
+        let event = envelope(&key, 0, None, ext("message", None));
+        let object = ExportObject::from_envelope(event.bytes.clone(), Vec::new()).unwrap();
+        assert_eq!(object.bytes, event.bytes);
+        assert_eq!(object.hash, sha256_hex(&event.bytes));
+        assert_eq!(object.signer, hex_encode(&key.verifying_key().to_bytes()));
+        assert_eq!(
+            object.signature,
+            hex_encode(&event.header.signature.to_bytes())
+        );
+        assert_eq!(
+            cited_content_hashes(&event.bytes).unwrap(),
+            [] as [String; 0]
+        );
+        // Bytes that are not a verifiable envelope are refused.
+        assert_eq!(
+            ExportObject::from_envelope(b"not an envelope".to_vec(), Vec::new()),
+            Err(ExportError::ObjectSignatureInvalid)
+        );
+    }
+
+    #[test]
+    fn export_fingerprint_covers_every_entry_and_ignores_order() {
+        // #16054: the fingerprint binds the signed manifest, the
+        // binding record, and every entry — but not the carrying
+        // order, which the export format canonicalizes away.
+        let mut svc = service();
+        let binding = bind(&mut svc, 21, None);
+        let key = root_key(21);
+        let blob_a = ExportBlob::new(b"content a".to_vec());
+        let blob_b = ExportBlob::new(b"content b".to_vec());
+        let object_a = document_object(&key, &blob_a, b"content a");
+        let object_b = document_object(&key, &blob_b, b"content b");
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            vec![object_a, object_b],
+            vec![blob_a, blob_b],
+            Some(&key),
+            "export-fp",
+            CREATED,
+        );
+        let base = export_fingerprint(&export);
+        // Carrying order is canonicalized: reversing the carried
+        // sets changes nothing.
+        let mut reordered = export.clone();
+        reordered.objects.reverse();
+        reordered.blobs.reverse();
+        assert_eq!(export_fingerprint(&reordered), base);
+        // Any covered change — manifest, binding, object bytes,
+        // blob bytes — changes the fingerprint.
+        let mut tampered = export.clone();
+        tampered.manifest.created_at = "2026-01-01T00:00:00Z".to_string();
+        assert_ne!(export_fingerprint(&tampered), base);
+        let mut tampered = export.clone();
+        tampered.binding.sub = "someone-else".to_string();
+        assert_ne!(export_fingerprint(&tampered), base);
+        let mut tampered = export.clone();
+        tampered.objects[0].bytes = b"forged".to_vec();
+        assert_ne!(export_fingerprint(&tampered), base);
+        let mut tampered = export.clone();
+        tampered.blobs[0].bytes = b"forged".to_vec();
+        assert_ne!(export_fingerprint(&tampered), base);
+    }
+
+    #[test]
+    fn produced_sets_fixture_verifies() {
+        // The cross-language contract (slice 4b): the hosted-worker
+        // suite seeds a per-user DO from the seed-7 key and pins
+        // the produced sets to this fixture; here the same sets,
+        // assembled with a binding whose root key is that key, must
+        // pass verify_import with matching counts and digest.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/hosted-worker/test/fixtures/hosted-export-sets.json"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let objects: Vec<ExportObject> = serde_json::from_value(wire["objects"].clone()).unwrap();
+        let blobs: Vec<ExportBlob> = serde_json::from_value(wire["blobs"].clone()).unwrap();
+
+        let mut svc = service();
+        let binding = bind(&mut svc, 7, None);
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            objects,
+            blobs,
+            Some(&root_key(7)),
+            "export-fixture",
+            CREATED,
+        );
+        assert_eq!(
+            export.manifest.objects_digest,
+            wire["objects_digest"].as_str().unwrap()
+        );
+        let verified = verify_import(&export, false).unwrap();
+        assert_eq!(
+            verified.object_count(),
+            wire["object_count"].as_u64().unwrap()
+        );
+        assert_eq!(verified.blob_count(), wire["blob_count"].as_u64().unwrap());
+        assert_eq!(verified.object_count(), 4);
+        assert_eq!(verified.blob_count(), 2);
+    }
+
+    #[test]
+    fn decoy_blob_is_refused() {
+        // #13289: the envelope cites the real content; the export
+        // carries unrelated decoy bytes and names them in
+        // `blob_refs`. `blob_refs` is covered by neither the
+        // envelope signature nor the manifest digest, so trusting
+        // it lets a signed object pass verification while its cited
+        // content is absent. Verification must resolve the citation
+        // against blob bytes itself.
+        let mut svc = service();
+        let binding = bind(&mut svc, 21, None);
+        let decoy = ExportBlob::new(b"decoy bytes".to_vec());
+        let object = document_object(&root_key(21), &decoy, b"the real content");
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            vec![object],
+            vec![decoy],
+            Some(&root_key(21)),
+            "export-decoy",
+            CREATED,
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::BlobCitationMismatch)
+        );
+    }
+
+    #[test]
+    fn cited_blob_missing_is_refused() {
+        // The object cites content the export does not carry at
+        // all: no blob bytes hash to the envelope's citation.
+        let (_svc, mut export) = sample_export(None);
+        export.blobs.clear();
+        export.objects[0].blob_refs.clear();
+        export.manifest.blob_count = 0;
+        // Re-sign so only the blob rule can fail.
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(verify_import(&export, false), Err(ExportError::MissingBlob));
+    }
+
+    #[test]
+    fn extra_blob_reference_is_refused() {
+        // One object's `blob_refs` also name a second object's
+        // blob: a reference its own envelope never makes. The
+        // manifest digest covers object hashes, not references, so
+        // only citation binding catches the inconsistency.
+        let mut svc = service();
+        let binding = bind(&mut svc, 21, None);
+        let blob_a = ExportBlob::new(b"content a".to_vec());
+        let blob_b = ExportBlob::new(b"content b".to_vec());
+        let mut object_a = document_object(&root_key(21), &blob_a, b"content a");
+        object_a.blob_refs.push(blob_b.hash.clone());
+        let object_b = document_object(&root_key(21), &blob_b, b"content b");
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            vec![object_a, object_b],
+            vec![blob_a, blob_b],
+            Some(&root_key(21)),
+            "export-extra-ref",
+            CREATED,
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::BlobCitationMismatch)
+        );
+    }
+
+    #[test]
+    fn rebind_history_export_verifies() {
+        // A store with a rebind history: objects authored by the
+        // old root key and by the current one both verify, backed
+        // by the rebind record (§6.2 step 2, §4.4).
+        use crate::hosted_binding::{REBIND_VIA_DELAYED, RebindRecord};
+        const T0: u64 = 1_700_000_000;
+        let mut svc = service();
+        svc.set_now_override(Some(T0));
+        let binding = bind(&mut svc, 21, None);
+        let new_key = root_key(22);
+
+        let challenge = svc
+            .request_challenge(SUB, &new_key.verifying_key().to_bytes())
+            .unwrap();
+        let proof = new_key.sign(&HostedBindingService::canonical_transcript(&challenge));
+        let (request, _) = svc
+            .request_delayed_rebind(SUB, &challenge.challenge_id, &proof.to_bytes())
+            .unwrap();
+        let probe = RebindRecord {
+            rebind_id: String::new(),
+            binding_id: binding.binding_id.clone(),
+            old_iroh_id: binding.iroh_id.clone(),
+            new_iroh_id: hex_encode(&new_key.verifying_key().to_bytes()),
+            effective_at: String::new(),
+            via: REBIND_VIA_DELAYED.to_owned(),
+            service_signature: String::new(),
+            new_key_countersignature: String::new(),
+        };
+        let counter = new_key.sign(&probe.countersign_bytes()).to_bytes();
+        svc.set_now_override(Some(T0 + crate::hosted_binding::REBIND_WAITING_PERIOD_SECS));
+        let (updated, record) = svc.effect_due_rebind(&request.rebind_id, &counter).unwrap();
+        assert_eq!(updated.history.len(), 1);
+
+        let objects = vec![message_object(&root_key(21)), message_object(&new_key)];
+        let export = build_export(
+            &svc,
+            &updated,
+            vec![record],
+            objects,
+            Vec::new(),
+            Some(&new_key),
+            "export-rebind",
+            CREATED,
+        );
+        let verified = verify_import(&export, false).unwrap();
+        assert_eq!(verified.object_count(), 2);
+        assert_eq!(verified.blob_count(), 0);
+        assert_eq!(verified.iroh_id(), updated.iroh_id);
+    }
+    // -- binding-record history (§6.2 step 2) -------------------------------
+
+    const OTHER_SUB: &str = "other-subject-9";
+
+    /// A fresh §3 challenge for `key` on `sub`, with the proof signature.
+    fn challenged(
+        service: &mut HostedBindingService,
+        sub: &str,
+        key: &SigningKey,
+    ) -> (Challenge, [u8; 64]) {
+        let iroh_id = key.verifying_key().to_bytes();
+        let challenge = service.request_challenge(sub, &iroh_id).unwrap();
+        let proof = key
+            .sign(&HostedBindingService::canonical_transcript(&challenge))
+            .to_bytes();
+        (challenge, proof)
+    }
+
+    /// Drive a delayed rebind to effect: request, wait out the 30-day
+    /// period, countersign, effect. Returns the updated binding (whose
+    /// history names the old key) and the published rebind record.
+    fn rebind_delayed(
+        service: &mut HostedBindingService,
+        sub: &str,
+        new_key: &SigningKey,
+    ) -> (BindingRecord, RebindRecord) {
+        let (challenge, proof) = challenged(service, sub, new_key);
+        let (request, _) = service
+            .request_delayed_rebind(sub, &challenge.challenge_id, &proof)
+            .unwrap();
+        let effective = parse_rfc3339(&request.effective_at).unwrap();
+        service.set_now_override(Some(effective + 1));
+        let probe = RebindRecord {
+            rebind_id: String::new(),
+            binding_id: request.binding_id.clone(),
+            old_iroh_id: request.old_iroh_id.clone(),
+            new_iroh_id: request.new_iroh_id.clone(),
+            effective_at: String::new(),
+            via: REBIND_VIA_DELAYED.to_owned(),
+            service_signature: String::new(),
+            new_key_countersignature: String::new(),
+        };
+        let countersignature = new_key.sign(&probe.countersign_bytes()).to_bytes();
+        service
+            .effect_due_rebind(&request.rebind_id, &countersignature)
+            .unwrap()
+    }
+
+    /// Drive the §4.1 fast path: the old key authorizes the transfer from
+    /// a fresh challenge and the new key countersigns. Effect is
+    /// immediate; the history step needs no backing record in the export.
+    fn rebind_fast(
+        service: &mut HostedBindingService,
+        sub: &str,
+        old_key: &SigningKey,
+        new_key: &SigningKey,
+    ) -> (BindingRecord, RebindRecord) {
+        let binding = service.binding_for_sub(sub).unwrap().clone();
+        let (challenge, proof) = challenged(service, sub, new_key);
+        let auth = old_key
+            .sign(&rebind_authorization_bytes(
+                &binding.binding_id,
+                &challenge.iroh_id,
+                &challenge.challenge_id,
+            ))
+            .to_bytes();
+        let probe = RebindRecord {
+            rebind_id: String::new(),
+            binding_id: binding.binding_id.clone(),
+            old_iroh_id: binding.iroh_id.clone(),
+            new_iroh_id: hex_encode(&new_key.verifying_key().to_bytes()),
+            effective_at: String::new(),
+            via: REBIND_VIA_OLD_KEY.to_owned(),
+            service_signature: String::new(),
+            new_key_countersignature: String::new(),
+        };
+        let countersignature = new_key.sign(&probe.countersign_bytes()).to_bytes();
+        service
+            .rebind_with_old_key_authorization(
+                sub,
+                None,
+                &challenge.challenge_id,
+                &proof,
+                &auth,
+                &countersignature,
+            )
+            .unwrap()
+    }
+
+    /// Flip the last hex digit of `hex` to a different valid hex digit,
+    /// so the value stays well-formed but no longer matches.
+    fn flip_last_hex(hex: &str) -> String {
+        let mut out = hex.to_owned();
+        let last = out.pop().unwrap();
+        out.push(if last == '0' { '1' } else { '0' });
+        out
+    }
+
+    /// An export object over a freshly signed envelope by `key`
+    /// (§6.3: the envelope is the object; the document content
+    /// keeps objects from the same key distinct, and `blob_refs`
+    /// is the export-layer citation set the verifier checks
+    /// against the carried blobs).
+    fn signed_object(key: &SigningKey, content: &[u8], blob_refs: Vec<String>) -> ExportObject {
+        let document = crate::documents::DocumentRef::for_bytes("text/plain", content).unwrap();
+        let event = envelope(key, 0, None, ext("document.put", Some(document)));
+        ExportObject::from_envelope(event.bytes, blob_refs).unwrap()
+    }
+
+    #[test]
+    fn delayed_rebind_history_round_trip() {
+        let mut svc = service();
+        let old_key = root_key(21);
+        let new_key = root_key(22);
+        bind(&mut svc, 21, None);
+        let (binding, record) = rebind_delayed(&mut svc, SUB, &new_key);
+        assert_eq!(binding.history.len(), 1);
+        assert_eq!(binding.history[0].via, "delayed-rebind");
+
+        // Objects from both sides of the rotation stay verifiable: the
+        // binding chain in step 2 admits every key in the history.
+        let blob = ExportBlob::new(b"written before the rebind".to_vec());
+        let old_object = document_object(&old_key, &blob, b"written before the rebind");
+        let new_object = message_object(&new_key);
+        let export = build_export(
+            &svc,
+            &binding,
+            vec![record],
+            vec![old_object, new_object],
+            vec![blob],
+            Some(&new_key),
+            "export-rebound",
+            CREATED,
+        );
+        let verified = verify_import(&export, false).unwrap();
+        assert_eq!(verified.object_count(), 2);
+        assert_eq!(verified.blob_count(), 1);
+        assert_eq!(verified.iroh_id(), binding.iroh_id);
+    }
+
+    #[test]
+    fn fast_path_history_verifies_without_backing_records() {
+        let mut svc = service();
+        let old_key = root_key(21);
+        let new_key = root_key(22);
+        bind(&mut svc, 21, None);
+        let (binding, _record) = rebind_fast(&mut svc, SUB, &old_key, &new_key);
+        assert_eq!(binding.history[0].via, "old-key-signature");
+        // The fast path is the old key's signature over the transfer,
+        // checked at publication: the export carries no backing record.
+        let object = message_object(&old_key);
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            vec![object],
+            Vec::new(),
+            Some(&new_key),
+            "export-fast",
+            CREATED,
+        );
+        verify_import(&export, false).unwrap();
+    }
+
+    #[test]
+    fn delayed_history_without_backing_record_is_refused() {
+        let mut svc = service();
+        bind(&mut svc, 21, None);
+        let (binding, _record) = rebind_delayed(&mut svc, SUB, &root_key(22));
+        let object = signed_object(&root_key(22), b"post-rotation", Vec::new());
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            vec![object],
+            Vec::new(),
+            Some(&root_key(22)),
+            "export-unbacked",
+            CREATED,
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::HistoryUnbacked {
+                iroh_id: binding.history[0].iroh_id.clone(),
+            })
+        );
+    }
+
+    #[test]
+    fn rebind_record_for_another_binding_is_refused() {
+        let mut svc = service();
+        bind(&mut svc, 21, None);
+        let (binding, mut record) = rebind_delayed(&mut svc, SUB, &root_key(22));
+        // A well-formed, service-signed record that belongs to a
+        // different binding: only the binding-ID check can catch it.
+        record.binding_id = "binding-from-elsewhere".to_owned();
+        let export = build_export(
+            &svc,
+            &binding,
+            vec![record],
+            Vec::new(),
+            Vec::new(),
+            Some(&root_key(22)),
+            "export-foreign-record",
+            CREATED,
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::RebindRecordMismatch)
+        );
+    }
+
+    #[test]
+    fn tampered_rebind_record_is_refused() {
+        let mut svc = service();
+        bind(&mut svc, 21, None);
+        let (binding, mut record) = rebind_delayed(&mut svc, SUB, &root_key(22));
+        record.service_signature = flip_last_hex(&record.service_signature);
+        let export = build_export(
+            &svc,
+            &binding,
+            vec![record],
+            Vec::new(),
+            Vec::new(),
+            Some(&root_key(22)),
+            "export-tampered-record",
+            CREATED,
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::HistoryUnbacked {
+                iroh_id: binding.history[0].iroh_id.clone(),
+            })
+        );
+    }
+
+    // -- remaining step 1–3 refusals ----------------------------------------
+
+    #[test]
+    fn manifest_for_another_binding_is_refused() {
+        let mut svc = service();
+        let binding = bind(&mut svc, 21, None);
+        svc.signup_account(OTHER_SUB, None, "free").unwrap();
+        let other = svc
+            .complete_browser_ceremony(OTHER_SUB, &root_key(23), None)
+            .unwrap();
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Some(&root_key(21)),
+            "export-mismatch",
+            CREATED,
+        );
+        let mut swapped = export;
+        swapped.binding = other;
+        assert_eq!(
+            verify_import(&swapped, false),
+            Err(ExportError::ManifestBindingMismatch)
+        );
+    }
+
+    #[test]
+    fn tampered_binding_key_signature_is_refused() {
+        let (_svc, mut export) = sample_export(None);
+        export.binding.key_signature = flip_last_hex(&export.binding.key_signature);
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::BindingKeySignatureInvalid)
+        );
+    }
+
+    #[test]
+    fn tampered_service_attestation_is_refused() {
+        let (_svc, mut export) = sample_export(None);
+        export.binding.service_attestation = flip_last_hex(&export.binding.service_attestation);
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::BindingAttestationInvalid)
+        );
+    }
+
+    #[test]
+    fn count_mismatch_is_refused() {
+        let (_svc, mut export) = sample_export(None);
+        // One more object than the manifest counts: the manifest
+        // signature still verifies, so only the count rule can fail.
+        export
+            .objects
+            .push(signed_object(&root_key(21), b"smuggled", Vec::new()));
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::CountMismatch)
+        );
+    }
+
+    #[test]
+    fn stale_objects_digest_is_refused() {
+        let (_svc, mut export) = sample_export(None);
+        // Swap in a different well-formed object from the same key:
+        // counts still match, but the manifest digest is stale.
+        export.objects[0] = signed_object(&root_key(21), b"replacement", Vec::new());
+        export.blobs.clear();
+        export.manifest.blob_count = 0;
+        // Re-sign over the unchanged (now stale) counts and digest.
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::ObjectsDigestMismatch)
+        );
+    }
+
+    #[test]
+    fn duplicate_object_is_refused() {
+        let (_svc, mut export) = sample_export(None);
+        export.objects.push(export.objects[0].clone());
+        export.manifest.object_count = 2;
+        export.manifest.objects_digest = objects_digest(&export.objects);
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::DuplicateObject)
+        );
+    }
+
+    #[test]
+    fn missing_blob_is_refused() {
+        let mut svc = service();
+        let binding = bind(&mut svc, 21, None);
+        // The object cites a blob the export does not carry.
+        let object = signed_object(&root_key(21), b"cites the void", vec!["ab".repeat(32)]);
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            vec![object],
+            Vec::new(),
+            Some(&root_key(21)),
+            "export-missing-blob",
+            CREATED,
+        );
+        assert_eq!(verify_import(&export, false), Err(ExportError::MissingBlob));
+    }
+
+    // -- canonical form and the wire ----------------------------------------
+
+    #[test]
+    fn export_is_canonical_and_survives_the_wire() {
+        let mut svc = service();
+        let binding = bind(&mut svc, 21, None);
+        let blob_b = ExportBlob::new(b"bbb".to_vec());
+        let blob_a = ExportBlob::new(b"a".to_vec());
+        let obj_b = signed_object(&root_key(21), b"bbb", vec![blob_b.hash.clone()]);
+        let obj_a = signed_object(&root_key(21), b"a", vec![blob_a.hash.clone()]);
+        // Deliberately scrambled input order.
+        let export = build_export(
+            &svc,
+            &binding,
+            Vec::new(),
+            vec![obj_b, obj_a],
+            vec![blob_b, blob_a],
+            Some(&root_key(21)),
+            "export-canonical",
+            CREATED,
+        );
+        // Stored in canonical (hash) order regardless of input order.
+        assert!(export.objects.windows(2).all(|w| w[0].hash <= w[1].hash));
+        assert!(export.blobs.windows(2).all(|w| w[0].hash <= w[1].hash));
+        // Identical by canonical object/hash set after a JSON round trip.
+        let wire = serde_json::to_string(&export).unwrap();
+        let received: HostedExport = serde_json::from_str(&wire).unwrap();
+        assert_eq!(received, export);
+        let verified = verify_import(&received, false).unwrap();
+        assert_eq!(verified.object_count(), 2);
+        assert_eq!(verified.blob_count(), 2);
     }
 }

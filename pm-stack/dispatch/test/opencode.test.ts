@@ -11,8 +11,9 @@ import { OpenCodeClient, OpenCodeError } from "../src/opencode.ts";
 // as OpenCodeError, never a raw Type/SyntaxError, and a non-string
 // password must never be coerced into the Basic credential.
 
-let mode: "ok" | "nonjson" = "ok";
+let mode: "ok" | "nonjson" | "integration" = "ok";
 let lastAuth = "";
+let lastPath = "";
 let server: ReturnType<typeof Bun.serve>;
 let baseUrl = "";
 let dir = "";
@@ -23,14 +24,34 @@ function authFile(name: string, content: string): string {
   return path;
 }
 
+async function collectSessions(client: OpenCodeClient): Promise<unknown[]> {
+  const sessions: unknown[] = [];
+  for await (const session of client.listSessions()) sessions.push(session);
+  return sessions;
+}
+
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "dispatch-opencode-test-"));
   server = Bun.serve({
     port: 0,
     fetch(req) {
       lastAuth = req.headers.get("authorization") ?? "";
+      lastPath = new URL(req.url).pathname + new URL(req.url).search;
       if (mode === "nonjson") {
         return new Response("<html>not json</html>", { status: 200, headers: { "content-type": "text/html" } });
+      }
+      if (mode === "integration") {
+        return Response.json({
+          data: [
+            {
+              id: "opencode",
+              connections: [
+                { type: "credential", label: "popesdrew" },
+                { type: "credential", label: "drewrypope" },
+              ],
+            },
+          ],
+        });
       }
       return Response.json({ data: { id: "sess-control" } });
     },
@@ -149,5 +170,140 @@ describe("OpenCodeClient.getSession (#5555)", () => {
     // Port 1 on loopback is closed; fetch rejects before any response.
     const client = new OpenCodeClient("http://127.0.0.1:1", authFile("gs.json", JSON.stringify({ password: "pw" })));
     await expect(client.getSession("ses_any")).rejects.toBeInstanceOf(OpenCodeError);
+  });
+});
+
+describe("OpenCodeClient.listSessions completeness (#13149)", () => {
+  let stub: ReturnType<typeof Bun.serve>;
+  let stubUrl = "";
+  let requestedLimits: number[] = [];
+  let requestedCursors: (string | null)[] = [];
+  let totalSessions = 0;
+  let paginationFailure: "none" | "missing-next" | "repeat-next" | "http-error" = "none";
+  beforeAll(() => {
+    stub = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const query = new URL(req.url).searchParams;
+        const limit = Number(query.get("limit"));
+        const cursor = query.get("cursor");
+        requestedLimits.push(limit);
+        requestedCursors.push(cursor);
+        // Mirror the real server: `limit` is capped at 200 and a larger
+        // probe is rejected outright — the pre-#13149 ladder's first probe
+        // (1000) therefore threw on every call.
+        if (limit > 200) {
+          return Response.json(
+            {
+              _tag: "InvalidRequestError",
+              message: 'Expected a value less than or equal to 200 at ["limit"]',
+              kind: "Query",
+            },
+            { status: 400 },
+          );
+        }
+        const start = cursor === null ? 0 : Number(cursor.replace("cursor-", ""));
+        if (paginationFailure === "http-error" && cursor !== null) {
+          return new Response("session page failed", { status: 502 });
+        }
+        const count = Math.min(totalSessions - start, limit);
+        const data = Array.from({ length: count }, (_, offset) => {
+          const index = start + offset;
+          return {
+            id: `ses-${index}`,
+            directory: index === 200 ? "/worktrees/occupied" : "/worktrees/other",
+          };
+        });
+        // The server includes a next cursor on every non-empty page; a
+        // short page is nevertheless the terminal page.
+        let next = count > 0 ? `cursor-${start + count}` : undefined;
+        if (paginationFailure === "missing-next" && cursor === null) next = undefined;
+        if (paginationFailure === "repeat-next" && cursor !== null) next = cursor;
+        return Response.json({ data, cursor: { next } });
+      },
+    });
+    stubUrl = `http://127.0.0.1:${stub.port}`;
+  });
+  afterAll(() => {
+    stub.stop(true);
+  });
+
+  test("follows cursor.next from a short page to confirm the list is complete", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
+    totalSessions = 60;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-complete.json", JSON.stringify({ password: "pw" })));
+    const sessions = await collectSessions(client);
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-60"]);
+    expect(sessions).toHaveLength(60);
+  });
+
+  test("finds a live session beyond the first 200-entry page", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
+    totalSessions = 250;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-full.json", JSON.stringify({ password: "pw" })));
+    const sessions = (await collectSessions(client)) as Array<{ id: string; directory: string }>;
+    expect(requestedLimits).toEqual([200, 200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-200", "cursor-250"]);
+    expect(sessions).toHaveLength(250);
+    expect(sessions[200]).toEqual({ id: "ses-200", directory: "/worktrees/occupied" });
+  });
+
+  test("follows an explicit next cursor even when the current page is short", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
+    totalSessions = 150;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-short-page-next.json", JSON.stringify({ password: "pw" })));
+    const sessions = await collectSessions(client);
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-150"]);
+    expect(sessions).toHaveLength(150);
+  });
+
+  test("fails closed when a full page has no next cursor", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "missing-next";
+    totalSessions = 250;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-missing-cursor.json", JSON.stringify({ password: "pw" })));
+    await expect(collectSessions(client)).rejects.toThrow(/full page has no next cursor/);
+    expect(requestedLimits).toEqual([200]);
+  });
+
+  test("fails closed when a cursor repeats", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "repeat-next";
+    totalSessions = 450;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-repeated-cursor.json", JSON.stringify({ password: "pw" })));
+    await expect(collectSessions(client)).rejects.toThrow(/cursor repeated/);
+    expect(requestedCursors).toEqual([null, "cursor-200"]);
+  });
+
+  test("does not treat a page request failure as a complete session list", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "http-error";
+    totalSessions = 250;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-page-error.json", JSON.stringify({ password: "pw" })));
+    await expect(collectSessions(client)).rejects.toThrow(/HTTP 502/);
+    expect(requestedCursors).toEqual([null, "cursor-200"]);
+    paginationFailure = "none";
+  });
+});
+
+describe("OpenCodeClient active integration account (#2732; oracle = active-first integration connection)", () => {
+  test("reads the active-first credential label for the requested session directory", async () => {
+    mode = "integration";
+    const client = new OpenCodeClient(baseUrl, authFile("integration.json", JSON.stringify({ password: "pw" })));
+    const label = await client.activeIntegrationCredentialLabel("opencode", "/home/user/git/code");
+    expect(label).toBe("popesdrew");
+    expect(lastPath).toBe("/api/integration?directory=%2Fhome%2Fuser%2Fgit%2Fcode");
+    expect(Buffer.from(lastAuth.replace("Basic ", ""), "base64").toString()).toBe("opencode:pw");
   });
 });

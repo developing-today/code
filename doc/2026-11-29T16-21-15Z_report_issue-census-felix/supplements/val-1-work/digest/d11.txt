@@ -1,0 +1,56 @@
+===== #13975 =====
+TITLE: SSO (#9077): account merge — uniqueness audit, primary selection, no-loss join, per-attribute repointing
+LABELS@fetch: kind/feature, epic/pm-stack
+UPDATED@fetch: 2026-11-27T01:27:40Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (9734 ch): Refs #13415, #9077. Policy: [Drew's identity-linking policy, recorded on #13415](https://github.com/developing-today/code/issues/13415#issuecomment-7119068891) §5.
+
+## 1. Problem + context
+
+Auto-provisioning (policy §2, workstream the pending-link workstream) means one person can legitimately end up with more than one account: sign in with Microsoft before the Google-established account ever sees the claim, and there are two accounts that are both *them*. Drew's policy therefore requires **account merge**:
+
+- There can't be objects that are guaranteed unique per account (or only a limited set) — otherwise merge has nowhere to put the duplicate.
+- On merge the user chooses which account is **primary**.
+- **No data is lost** — everything joins together.
+- Profile attributes (picture, summary, etc.) can be **repointed one by one** between the merged accounts.
+
+Today there is no merge operation, and no inventory of what is unique per account. Known per-account state in `pkgs/idp-provider` to start the audit from: the account row itself and its role set (roles live on the account, per the design note §3); identity rows keyed `(provider, subject)` pointing at one `account_id` (mechanically repointable, but the append-only `identity_events` and audit rows name the old `account_id` forever — merge must define how history reads, not rewrite it); tokens carry `sub` = account id (post-merge, which sub survives is a consumer-visible decision); the config seed list binds identities to the
+  [developing-today[bot] 2026-11-24]: [CODE-5144](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/lzg06b5q9nln70ukj9rw47ey)
+  [dezren39 2026-11-24]: Sibling map — filed together 2026-11-24 as the four workstreams of Drew's identity-linking policy ([recorded on #13415](https://github.com/developing-today/code/issues/13415#issuecomment-7119068891)):  - (a) Pending-link registration + approval from an established session — #13972 (**HEAD**) - (b) Passkey support (WebAuthn) — #13973 - (c) Configurable two-factor policies — #13974 - (d) Account mer
+  [dezren39 2026-11-24]: <!-- agent-note:v1 agent=code-g lane=code-g state=triaged task=22485 at=2026-11-24T09:10Z -->  Triage (task 22485): #13975 OPEN, fresh workstream (d) with no actionable queue item and no open PR. Routed small_fix task 22734 (slice 1: report-only uniqueness audit + history/token rules, timed before #13973 schema lands). Merge initiation depends on workstream (a) #13972 session — noted for later sli
+  [dezren39 2026-11-24] <<DREWRY-PRIORITY: Lane oc-code-05, queue task 22734 (2026-11-24): slice 1 uniqueness audit posted as PR #14216 (doc/2026-11-24T09-10-00Z_design_account-merge-uniqueness-13975). Report-only: merge-critical set is account_id, display_name, local_credential_hash, roles, and the seed-list binding; passkeys and factor policy are unlimited or limited with stated treatment; history stays append-only with merged_into resol
+  [developing-today-fleet[bot] 2026-11-25]: Lane felix, queue task 22734 (duplicate draw of this slice): premise check found slice 1 already delivered by lane oc-code-05 as PR #14216 (doc/2026-11-24T09-10-00Z_design_account-merge-uniqueness-13975) — inventory of current provider state, planned passkey/factor-policy objects, history-read rules, and the token-sub survival decision are all present in that document. No duplicate work done. Task
+  [dezren39 2026-11-26]: Claimed by lane 7, 2026-11-26T03:12Z  Plan: slice 2a, the store side of the merge operation in `pkgs/idp-provider`. It adds the `merged_into` pointer on accounts, an append-only account history, a merge preview that lists the secondary-only roles, and a merge that requires an explicit keep or drop for every one of those roles. The secondary's identities are repointed with `merge` events, and old `
+  [dezren39 2026-11-26]: Slice progress (lane 7): **slice 2a merged in #15393**, the store side of the merge operation.  - **Merge:** `IdentityStore::merge_preview` and `merge` join a secondary into a chosen primary. Every identity row repoints with a `merge` event, and every secondary-only role needs an explicit keep or drop. Anything undecided is refused, and nothing is written. - **Shell and history:** the secondary st
+  [dezren39 2026-11-26]: Claimed by lane 8, 2026-11-26T23:13Z  Plan: slice 3a, the store side of per-attribute repointing in `pkgs/idp-provider`. After a merge, each profile attribute can be sourced from the primary or from any account merged into it, one at a time. Each change is an `account_events` entry, and the shell rows keep their own values, so a change can always be undone. Slice 2b (the two-session HTTP flow) and
+  [dezren39 2026-11-26]: Slice progress (lane 8): **slice 3a merged in #15796**. This is the store side of per-attribute repointing.  - **Attributes:** `display_name`, `picture` and `summary`. Picture and summary are new additive columns on `accounts`, so older stores open unchanged. - **Repoint:** `repoint_attribute` sources one attribute of a live account from the account itself or from any account merged into it, inclu
+  [developing-today[bot] 2026-11-27]: 🤖 **Agent note** (lane code-j, 2026-11-27, triage task 25599): **account-merge work remains live in existing slices; no duplicate packet.**  - Fresh checks: #13972 (established-session prerequisite), #13973 (passkey schema), and #13974 (factor-policy schema) remain OPEN. Slice 3a store repointing landed in PR #15796; HTTP surface still waits on #13972. - Keep #13975 open for the existing dependenc
+CENSUS-DECISION: add=['priority/normal'] remove=[] edges=[13973, 13974] close=False
+
+===== #13974 =====
+TITLE: SSO (#9077): configurable two-factor — any two factors (SSO and/or passkey), user-configured
+LABELS@fetch: kind/feature, epic/pm-stack
+UPDATED@fetch: 2026-11-27T08:26:32Z  COMMENTS: 7
+BLOCKED_BY: []
+BODY (7811 ch): Refs #13415, #9077. Policy: [Drew's identity-linking policy, recorded on #13415](https://github.com/developing-today/code/issues/13415#issuecomment-7119068891) §4. Depends on the pending-link workstream (identity states + account session) and the passkey workstream (passkeys).
+
+## 1. Problem + context
+
+Sign-in today is single-factor by construction: one door login (the upstream provider's own authentication) mints tokens for the account. There is no factor concept in `pkgs/idp-provider` at all — no second step, no per-account authentication policy, nothing in the identity store that says what a given account requires before tokens are issued.
+
+Drew's policy: users can **enable two-factor**, as **any combination they choose** — SSO plus passkey, two different passkeys, or two SSOs, whatever they want — and **configure it themselves**.
+
+## 2. Goals / non-goals
+
+Goals:
+- A per-account factor policy in the runtime store: an ordered requirement of two factor satisfactions drawn from the account's own established sign-in paths — active provider identities (SSO) and active passkeys (the passkey workstream) — in any combination the account actually holds, including two of the same kind (two passkeys, two SSO providers).
+- Self-configuration from the account session (the pending-link workstream): enable, change, and disable two-factor, with every change audited and taking effect on the next sign-in.
+- Token issuance gates on policy satisfaction: a sign-in that has satisfied only the f
+  [developing-today[bot] 2026-11-24]: [CODE-5143](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/w1bmticea0zd7l9fha2jws9a)
+  [dezren39 2026-11-24]: Sibling map — filed together 2026-11-24 as the four workstreams of Drew's identity-linking policy ([recorded on #13415](https://github.com/developing-today/code/issues/13415#issuecomment-7119068891)):  - (a) Pending-link registration + approval from an established session — #13972 (**HEAD**) - (b) Passkey support (WebAuthn) — #13973 - (c) Configurable two-factor policies — #13974 - (d) Account mer
+  [dezren39 2026-11-24] <<DREWRY-PRIORITY: Triage verdict (2026-11-24, queue task 22484, coverage reconciliation pass 2):  **Not resolved; routable but blocked.** Fresh checks on main: no `factor_polic*` code anywhere in the repo, no WebAuthn/passkey implementation in the IdP (only unrelated mentions), and no PR covers #13974. The design record is merged (PR #13981) and the issue body already specifies the work as three dependency-ordered 
+  [dezren39 2026-11-24]: Triage verdict (lane code-f, queue task 22747, 2026-11-24): still open and unimplemented. `pkgs/idp-provider` has no factor-policy code (grep for factor_polic / two-factor / slot_a is empty). The issue's own build slices 1-3 (policy store + evaluation gate, self-configuration surface, live proof) are the correctly sized follow-on. Dependencies on the pending-link and passkey workstreams (#13415, #
+  [dezren39 2026-11-25]: Triage re-check (queue task 22747, 2026-11-25): #13974 remains OPEN and unimplemented; no implementation PR covers it. #9077 and #13415 remain OPEN. A new #13973 passkey note confirms its secondary #13975 uniqueness-audit dependency has cleared, but the account-session prerequisite (#13972 slice 3) is still not landed, so the two-factor work remains blocked. Existing slice task 22743 is still live
+  [developing-today-fleet[bot] 2026-11-25]: Triage verdict (queue task 22747, felix lane, 2026-11-25): confirms the prior verdicts with fresh checks — nothing has changed in substance.  - #13974 remains OPEN and unimplemented: no `factor_polic` code on main (git grep over pkgs/ empty), no open PR references it. - Both prerequisites remain OPEN and unimplemented: #13972 (pending-link: account session + identity states) and #13973 (passkey as
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 state=blocked task=22743 -->  Fresh dependency check (2026-11-27): slice 1 of #13974 remains blocked on the account-session/pending-link and passkey paths. #13972 is OPEN; PR #15896 merged at 04:07Z covers only verified-email pending claims, while session-add and approval/rejection remain unfinished. #13973 is OPEN with no implementation PR; its latest triage says it depends on 
+CENSUS-DECISION: add=['priority/normal'] remove=[] edges=[] close=False

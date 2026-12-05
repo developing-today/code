@@ -28,7 +28,9 @@
 //!                               copy is a mirror, never compared (#10648)
 //!   not_before (packet + park/revive flags)
 //!                               RFC 3339 string, at most 366 days in the future
-//!   priority                    one of 10, 20, 30, 40, 50, 70, 90
+//!   priority                    integer 1..=999 (#19177: every
+//!                               in-range integer is accepted and
+//!                               preserved without renumbering)
 //!   list --limit                1..=500 (default 20)
 //!   --lease-seconds             1..=86400 (default 2700)
 //!   --extend-seconds            1..=86400 (default 900)
@@ -50,18 +52,268 @@
 //! on #9029. The inventory that dispositioned every forwarded field,
 //! client flag, and broker verb parameter against this contract is
 //! recorded on #6449.
+//!
+//! One row-level selection sits downstream of this contract:
+//! task_from_packet derives the stored priority from the payload's
+//! labels when Drew's #7030 labels are present (expedite ⇒ 15,
+//! next-up ⇒ 25). The packet's stated priority is
+//! validated here exactly as before, and stands whenever neither
+//! label is present. The labels themselves are carried by the
+//! broker, not left to producer discipline (#12744): at enqueue,
+//! a packet that identifies an issue but carries no labels array
+//! is enriched from the GitHub mirror in the same store
+//! (turso_queue::label_enrich), so the selection fires on every
+//! packet; a producer-supplied array stands untouched.
 
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const PRIORITY_SCALE: [i64; 7] = [10, 20, 30, 40, 50, 70, 90];
-pub const KINDS: [&str; 5] = [
+pub const PRIORITY_MIN: i64 = 1;
+pub const PRIORITY_MAX: i64 = 999;
+/// Accepted queue priority range, retained under its historical name
+/// for callers that use `.contains` to check a stored value.
+pub const PRIORITY_SCALE: std::ops::RangeInclusive<i64> = PRIORITY_MIN..=PRIORITY_MAX;
+/// Numeric category projection for #14100. The category vocabulary
+/// is a label projection; it does not restrict valid queue values.
+pub fn category_for_priority(n: i64) -> Option<&'static str> {
+    // Project numeric values onto the four named anchors (10/20/40/70)
+    // at their midpoints. This classifies a value for labels without
+    // changing the stored integer. Ratified 15/25 labels are handled by
+    // `band_label_for_priority` before the category label is applied.
+    if !(PRIORITY_MIN..=PRIORITY_MAX).contains(&n) {
+        None
+    } else if n <= 15 {
+        Some("critical")
+    } else if n <= 30 {
+        Some("high")
+    } else if n <= 55 {
+        Some("normal")
+    } else {
+        Some("low")
+    }
+}
+
+/// GitHub label for a queue priority number (#14100): the mapped
+/// category rendered as `priority/<slug>`. Total over the same
+/// range domain as `category_for_priority`.
+pub fn label_for_priority(n: i64) -> Option<&'static str> {
+    match category_for_priority(n) {
+        Some("critical") => Some("priority/critical"),
+        Some("high") => Some("priority/high"),
+        Some("normal") => Some("priority/normal"),
+        Some("low") => Some("priority/low"),
+        _ => None,
+    }
+}
+
+/// The band label a stored queue priority projects to on GitHub
+/// (#16857; canonical mapping in `doc/agents/priority-model.md`,
+/// updated by #19177): the ratified bands project to their own
+/// labels when the value came from the band derivation; every other
+/// value projects by category. This is the projection the
+/// reprioritize write-back must use: projecting the band values
+/// through `label_for_priority` alone rewrites an expedite task's
+/// GitHub record to `priority/critical` and erases the band Drew
+/// ratified (#7030).
+pub fn band_label_for_priority(n: i64) -> Option<&'static str> {
+    match n {
+        EXPEDITE_PRIORITY => Some("expedite"),
+        NEXT_UP_PRIORITY => Some("next-up"),
+        _ => label_for_priority(n),
+    }
+}
+
+/// The GitHub labels that name a queue band: the four
+/// `priority/*` categories plus the two ratified band labels. The
+/// reprioritize sync owns exactly this set — it removes any of
+/// them that names a different band than the task's current one
+/// and never removes the one that names it (#16857).
+pub const BAND_LABELS: [&str; 6] = [
+    "priority/critical",
+    "priority/high",
+    "priority/normal",
+    "priority/low",
+    "expedite",
+    "next-up",
+];
+
+/// Resolve a user-supplied reprioritize target (#14100, #16857,
+/// #19177): any integer in the free-integer queue range. Numeric
+/// strings are accepted and parsed. Values are returned unchanged;
+/// out-of-range input is rejected at the boundary.
+pub fn resolve_priority(input: &serde_json::Value, field: &str) -> Result<i64, String> {
+    let n = match input {
+        serde_json::Value::Number(n) => n.as_i64(),
+        serde_json::Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match n {
+        Some(v) if (PRIORITY_MIN..=PRIORITY_MAX).contains(&v) => Ok(v),
+        Some(v) => Err(format!(
+            "{field}: {v} is out of range (priority must be an integer between {PRIORITY_MIN} and {PRIORITY_MAX})"
+        )),
+        None => Err(format!(
+            "{field}: must be an integer between {PRIORITY_MIN} and {PRIORITY_MAX}"
+        )),
+    }
+}
+/// #7030: Drew's ratified label bands (ratified 2026-11-07): an issue
+/// carrying the `expedite` label queues at priority 15, and one
+/// carrying `next-up` at priority 25. Both are valid stored integer
+/// priorities. The broker claims by the stored row
+/// (priority ASC). task_from_packet performs the selection.
+pub const EXPEDITE_PRIORITY: i64 = 15;
+pub const NEXT_UP_PRIORITY: i64 = 25;
+/// The dedupe-stamp defect (#5444): the one validate_packet error
+/// the repair verb can fix, by re-performing the dedupe check the
+/// stamp attests to (#13191). Named so validator and repair can
+/// never drift on the string.
+pub const DEDUPE_STAMP_ERROR: &str =
+    "payload.dedupe: must have checked_at and basis as non-empty strings";
+
+pub const KINDS: [&str; 7] = [
     "pr_shepherd",
     "triage",
     "small_fix",
     "ci_investigation",
     "second_pass",
+    "feature_slice",
+    "prompt",
 ];
+
+/// Structured terminal verdicts for queue tasks (#14170 Q2). Keep the
+/// category and substatus table here so broker transitions and tests use
+/// one vocabulary.
+pub const RESOLUTIONS: [&str; 9] = [
+    "done",
+    "already_solved",
+    "answered",
+    "duplicate",
+    "superseded",
+    "split_out",
+    "wontfix",
+    "obsolete",
+    "invalid",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolutionFields {
+    pub resolution: String,
+    pub category: String,
+    pub substatus: Option<String>,
+    pub reason: Option<String>,
+    pub reference: Option<String>,
+}
+
+pub fn resolution_category(resolution: &str) -> Option<&'static str> {
+    match resolution {
+        "done" | "already_solved" | "answered" => Some("success"),
+        "duplicate" | "superseded" | "split_out" => Some("redirection"),
+        "wontfix" | "obsolete" | "invalid" => Some("rejection"),
+        _ => None,
+    }
+}
+
+pub fn resolution_substatuses(resolution: &str) -> Option<&'static [&'static str]> {
+    match resolution {
+        "done" => Some(&["verified", "unverified", "partial_with_followup"]),
+        "already_solved" => Some(&["solved_elsewhere", "premise_already_met"]),
+        "answered" => Some(&["answered_from_record", "answered_by_decision"]),
+        "superseded" => Some(&["by_task", "by_issue", "by_pr"]),
+        "wontfix" => Some(&["decided_by_drew", "decided_by_agent", "out_of_scope"]),
+        "obsolete" => Some(&["issue_closed_elsewhere", "premise_gone", "expired"]),
+        "invalid" => Some(&["malformed_packet", "wrong_queue", "not_a_task"]),
+        "duplicate" | "split_out" => Some(&[]),
+        _ => None,
+    }
+}
+
+/// Validate and normalize a terminal resolution. `done` defaults to
+/// `unverified`; the broker upgrades it to `verified` only from a fresh
+/// disposition readback. Other resolutions require an explicit
+/// substatus when their taxonomy defines one.
+pub fn validate_resolution(
+    status: &str,
+    resolution: Option<&str>,
+    substatus: Option<&str>,
+    reason: Option<&str>,
+    reference: Option<&str>,
+) -> Result<Option<ResolutionFields>, String> {
+    let Some(resolution) = resolution.map(str::trim).filter(|s| !s.is_empty()) else {
+        return match status {
+            "done" => Ok(Some(ResolutionFields {
+                resolution: "done".into(),
+                category: "success".into(),
+                substatus: Some("unverified".into()),
+                reason: None,
+                reference: None,
+            })),
+            "cancelled" => Err("resolution is required for cancellation".into()),
+            "failed" => Ok(None),
+            other => Err(format!(
+                "resolution is not valid for terminal status {other:?}"
+            )),
+        };
+    };
+    let category = resolution_category(resolution).ok_or_else(|| {
+        format!(
+            "unknown resolution {resolution:?}; allowed: {}",
+            RESOLUTIONS.join(", ")
+        )
+    })?;
+    match status {
+        "done" if category != "success" => {
+            return Err(
+                "done requires a success resolution (done, already_solved, answered)".into(),
+            );
+        }
+        "cancelled" if category == "success" => {
+            return Err("cancelled requires a redirection or rejection resolution".into());
+        }
+        "failed" if category != "rejection" => {
+            return Err("failed may only carry a rejection resolution".into());
+        }
+        "done" | "cancelled" | "failed" => {}
+        other => {
+            return Err(format!(
+                "resolution is not valid for terminal status {other:?}"
+            ));
+        }
+    }
+    let allowed =
+        resolution_substatuses(resolution).expect("registered resolution has substatuses");
+    let normalized_substatus = match substatus.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(value) if allowed.contains(&value) => Some(value.to_string()),
+        Some(value) => {
+            return Err(format!(
+                "resolution {resolution:?} does not allow substatus {value:?}; allowed: {}",
+                allowed.join(", ")
+            ));
+        }
+        None => match resolution {
+            "done" => Some("unverified".into()),
+            "already_solved" => Some("premise_already_met".into()),
+            "answered" => Some("answered_by_decision".into()),
+            "duplicate" | "split_out" => None,
+            _ => return Err(format!("resolution {resolution:?} requires a substatus")),
+        },
+    };
+    let reason = reason.map(str::trim).filter(|s| !s.is_empty());
+    let reference = reference.map(str::trim).filter(|s| !s.is_empty());
+    if category == "rejection" && reason.is_none() {
+        return Err(format!("resolution {resolution:?} requires a reason"));
+    }
+    if category == "redirection" && reference.is_none() {
+        return Err(format!("resolution {resolution:?} requires a reference"));
+    }
+    Ok(Some(ResolutionFields {
+        resolution: resolution.to_string(),
+        category: category.to_string(),
+        substatus: normalized_substatus,
+        reason: reason.map(str::to_string),
+        reference: reference.map(str::to_string),
+    }))
+}
 // Both the old and the current names of the two repos that moved to the
 // developing-today-forks org (2026-11-04) stay allowlisted: in-flight queue
 // tasks carry dedupe keys with the old names and must keep validating,
@@ -79,15 +331,186 @@ pub const FLEET_REPOS: [&str; 9] = [
 ];
 const PAYLOAD_WARN_BYTES: usize = 4096;
 const PAYLOAD_MAX_BYTES: usize = 16384;
+pub const META_MAX_BYTES: usize = 8192;
+pub const META_MAX_KEYS: usize = 64;
+pub const META_MAX_KEY_BYTES: usize = 64;
+pub const META_MAX_VALUE_BYTES: usize = 2048;
+
+/// Validate queue metadata at every broker write boundary. Unknown keys are
+/// intentionally allowed; registered keys have stable shapes consumers may
+/// rely on. Returns a human-readable error naming the violated limit/key.
+pub fn validate_metadata_key(key: &str) -> Result<(), String> {
+    if key.is_empty()
+        || key.len() > META_MAX_KEY_BYTES
+        || !key.bytes().enumerate().all(|(i, b)| {
+            if i == 0 {
+                b.is_ascii_lowercase()
+            } else {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b)
+            }
+        })
+    {
+        return Err(format!(
+            "metadata key {key:?} violates key-name limit/pattern (lowercase [a-z][a-z0-9_.-]*, <= {META_MAX_KEY_BYTES} bytes)"
+        ));
+    }
+    Ok(())
+}
+
+fn metadata_key_value_error(key: &str, value: &Value) -> Result<(), String> {
+    // Registered keys gate their values. An unregistered key takes any JSON.
+    let shape = match key {
+        "programme" | "verification_class" | "coverage_exception" => value.is_string(),
+        "tracking_issue" | "source_issue" => value.as_str().is_some_and(|s| {
+            let Some((repo, number)) = s.rsplit_once('#') else {
+                return false;
+            };
+            repo.split_once('/')
+                .is_some_and(|(owner, name)| !owner.is_empty() && !name.is_empty())
+                && !number.is_empty()
+                && number.bytes().all(|b| b.is_ascii_digit())
+        }),
+        "held" => value.as_object().is_some_and(|v| {
+            ["by", "reason", "since"]
+                .iter()
+                .all(|k| v.get(*k).is_some_and(Value::is_string))
+        }),
+        "external_ids" => value.is_object(),
+        "question" => value.as_object().is_some_and(|v| {
+            v.get("ledger_id").is_some_and(Value::is_string)
+                && v.get("state").is_some_and(Value::is_string)
+        }),
+        "lane_hint" => value.as_object().is_some_and(|v| {
+            ["host", "lane", "session"]
+                .iter()
+                .all(|k| v.get(*k).is_none_or(Value::is_string))
+        }),
+        "estimate" => value.as_object().is_some_and(|v| {
+            ["minutes", "points"]
+                .iter()
+                .all(|k| v.get(*k).is_none_or(Value::is_number))
+        }),
+        _ => true,
+    };
+    if shape {
+        Ok(())
+    } else {
+        Err(format!("metadata key {key} has invalid type/shape"))
+    }
+}
+
+/// Validate a key-level metadata merge patch. Null values mean deletion and
+/// therefore have no registered value shape to validate.
+pub fn validate_metadata_patch(value: &Value) -> Result<(), String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "metadata patch must be a JSON object".to_string())?;
+    for (key, value) in obj {
+        validate_metadata_key(key)?;
+        if value.is_null() {
+            continue;
+        }
+        let encoded = serde_json::to_vec(value)
+            .map_err(|e| format!("metadata {key}: JSON encoding failed: {e}"))?;
+        if encoded.len() > META_MAX_VALUE_BYTES {
+            return Err(format!(
+                "metadata value for {key} exceeds limit ({META_MAX_VALUE_BYTES} bytes)"
+            ));
+        }
+        metadata_key_value_error(key, value)?;
+    }
+    Ok(())
+}
+
+pub fn validate_metadata(value: &Value) -> Result<(), String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "metadata must be a JSON object".to_string())?;
+    if obj.len() > META_MAX_KEYS {
+        return Err(format!(
+            "metadata key count exceeds limit ({META_MAX_KEYS})"
+        ));
+    }
+    for (key, value) in obj {
+        validate_metadata_key(key)?;
+        let encoded = serde_json::to_vec(value)
+            .map_err(|e| format!("metadata {key}: JSON encoding failed: {e}"))?;
+        if encoded.len() > META_MAX_VALUE_BYTES {
+            return Err(format!(
+                "metadata value for {key} exceeds limit ({META_MAX_VALUE_BYTES} bytes)"
+            ));
+        }
+        metadata_key_value_error(key, value)?;
+    }
+    let encoded =
+        serde_json::to_vec(value).map_err(|e| format!("metadata JSON encoding failed: {e}"))?;
+    if encoded.len() > META_MAX_BYTES {
+        return Err(format!(
+            "metadata object exceeds limit ({META_MAX_BYTES} bytes)"
+        ));
+    }
+    Ok(())
+}
+
+pub const METADATA_REGISTRY: [(&str, &str, &str); 10] = [
+    ("programme", "string", "Owning programme"),
+    (
+        "tracking_issue",
+        "owner/repo#n string",
+        "Programme tracking issue",
+    ),
+    (
+        "source_issue",
+        "owner/repo#n string",
+        "Issue that spawned this task",
+    ),
+    ("held", "{by,reason,since} object", "Advisory hold mark"),
+    ("verification_class", "string", "Verification risk/class"),
+    ("external_ids", "object", "Foreign identifiers"),
+    ("coverage_exception", "string", "Estate-coverage exception"),
+    (
+        "question",
+        "{ledger_id,state} object",
+        "Needs-user question",
+    ),
+    (
+        "lane_hint",
+        "{host?,lane?,session?} object",
+        "Non-binding routing hint",
+    ),
+    ("estimate", "{minutes?,points?} object", "Producer estimate"),
+];
 const BODY_WARN_WORDS: usize = 250;
 
 pub const DEDUPE_PATTERNS_DOC: &str = "fix:         repo-health:v1:fix:<repo>:issue:<n>\n\
 triage:      repo-health:v1:triage:<repo>:issue:<n>\n\
+dispatch:    fix/triage issue key may append :dispatch:<8-or-16-hex>\n\
 pr:          repo-health:v1:pr:<repo>:pr:<n>\n\
 pr-set:      repo-health:v1:pr-set:<repo>:<n>-<n>[-...] (sorted)\n\
 set:         repo-health:v1:set:<origin issue>:owed:<repo>\n\
 maintenance: repo-health:v1:maintenance:<repo>:<kind>:<YYYY-Www>\n\
-second-pass: repo-health:v1:second-pass:<repo>:<issue>:pass-<n>";
+second-pass: repo-health:v1:second-pass:<repo>:<issue>:pass-<n>\n\
+slice:       repo-health:v1:slice:<repo>:issue:<n>:slice-<k>\nprompt:      repo-health:v1:prompt:<repo>:submission:<UUIDv4>";
+
+fn valid_prompt_id(id: &str) -> bool {
+    let Some(uuid) = id.strip_prefix("prompt:") else {
+        return false;
+    };
+    let b = uuid.as_bytes();
+    b.len() == 36
+        && [8, 13, 18, 23].iter().all(|&i| b[i] == b'-')
+        && b.iter().enumerate().all(|(i, byte)| {
+            if [8, 13, 18, 23].contains(&i) {
+                true
+            } else if i == 14 {
+                *byte == b'4'
+            } else if i == 19 {
+                matches!(*byte, b'8' | b'9' | b'a' | b'b')
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)
+            }
+        })
+}
 
 fn manual_schema_errors(p: &Value) -> Vec<String> {
     let mut errs = Vec::new();
@@ -104,6 +527,12 @@ fn manual_schema_errors(p: &Value) -> Vec<String> {
         let mut sorted = KINDS;
         sorted.sort();
         errs.push(format!("payload.kind: must be one of {sorted:?}"));
+    }
+    if get("kind").and_then(Value::as_str) == Some("prompt") {
+        let id = p.pointer("/prompt/id").and_then(Value::as_str);
+        if !id.is_some_and(valid_prompt_id) {
+            errs.push("payload.prompt.id: must be a canonical prompt:<UUIDv4>".to_string());
+        }
     }
     let repo_ok =
         matches!(get("repo"), Some(Value::String(r)) if FLEET_REPOS.contains(&r.as_str()));
@@ -228,6 +657,41 @@ fn manual_schema_errors(p: &Value) -> Vec<String> {
         Some(Value::Number(n)) if n.as_i64().map(|v| v >= 1).unwrap_or(false) => {}
         _ => errs.push("payload.required_budget_minutes: must be a positive integer".to_string()),
     }
+    // #15070: the optional structured route declaration. Absent/null
+    // means unrouted (legacy behavior — claimable by any family);
+    // when present it must be exactly {platform, reason}: platform
+    // one of the platform families (the same vocabulary parse_platform
+    // enforces broker-side), reason a non-blank string — a route is
+    // a platform limitation, and a limitation exists only with its
+    // reason recorded beside it (#8210). verb_enqueue translates a
+    // valid declaration into the task's lane-ledger platform
+    // limitation at creation.
+    match get("route") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(route)) => {
+            match route.get("platform") {
+                Some(Value::String(p)) if ["openchamber", "muse"].contains(&p.as_str()) => {}
+                _ => errs.push(
+                    "payload.route.platform: must be \"openchamber\" or \"muse\"".to_string(),
+                ),
+            }
+            match route.get("reason") {
+                Some(Value::String(s)) if !s.trim().is_empty() => {}
+                _ => errs.push(
+                    "payload.route.reason: must be a non-empty string (a route declaration \
+                     requires its recorded reason)"
+                        .to_string(),
+                ),
+            }
+            if route.keys().any(|k| k != "platform" && k != "reason") {
+                errs.push(
+                    "payload.route: unknown field(s) (only platform and reason are declared)"
+                        .to_string(),
+                );
+            }
+        }
+        Some(_) => errs.push("payload.route: must be an object {platform, reason}".to_string()),
+    }
     if let Some(value) = get("max_attempts") {
         if !valid_max_attempts(value) {
             errs.push(format!(
@@ -239,9 +703,7 @@ fn manual_schema_errors(p: &Value) -> Vec<String> {
         if matches!(d.get("checked_at"), Some(Value::String(s)) if !s.is_empty())
             && matches!(d.get("basis"), Some(Value::String(s)) if !s.is_empty()));
     if !ded_ok {
-        errs.push(
-            "payload.dedupe: must have checked_at and basis as non-empty strings".to_string(),
-        );
+        errs.push(DEDUPE_STAMP_ERROR.to_string());
     }
     // Identity numbers are GitHub numbers: positive integers only. A
     // non-positive issue number names no issue, whatever the dedupe key
@@ -269,7 +731,11 @@ fn manual_schema_errors(p: &Value) -> Vec<String> {
     let has_source = matches!(get("source"), Some(Value::Object(s))
         if matches!(s.get("pr"), Some(Value::Number(n)) if n.as_i64().is_some_and(|v| v >= 1))
             && matches!(s.get("finding"), Some(Value::String(f)) if !f.is_empty()));
-    if !(has_issue || has_prs || has_set || has_source) {
+    let has_prompt_identity = get("kind").and_then(Value::as_str) == Some("prompt")
+        && p.pointer("/prompt/id")
+            .and_then(Value::as_str)
+            .is_some_and(valid_prompt_id);
+    if !(has_issue || has_prs || has_set || has_source || has_prompt_identity) {
         errs.push(
             "payload identity: need issue.number, a non-empty prs list, a set object, \
              or a pre-filing source {pr, finding}"
@@ -277,6 +743,7 @@ fn manual_schema_errors(p: &Value) -> Vec<String> {
         );
     }
     errs.extend(review_errors(p));
+    errs.extend(slice_errors(p));
     errs
 }
 
@@ -368,6 +835,72 @@ fn review_errors(p: &Value) -> Vec<String> {
 }
 
 /// Python-style repr for the one message that embeds a value.
+/// The slice payload block (#12233 F2c decision record): required for
+/// kind feature_slice, and shape-checked whenever a packet of any kind
+/// carries one. The plan's four required fields — parent issue, the
+/// criterion it moves, the done-check command, owned paths — plus the
+/// slice ordinal that keys the dedupe identity. A slice with no done
+/// check is rejected here, in the enqueue code path: a slice nobody
+/// can verify is how large issues collect verdicts instead of code.
+fn slice_errors(p: &Value) -> Vec<String> {
+    let mut errs = Vec::new();
+    let kind = p.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+    let slice = p.get("slice");
+    if kind != "feature_slice" && slice.is_none() {
+        return errs;
+    }
+    let Some(slice) = slice.and_then(|s| s.as_object()) else {
+        errs.push("payload.slice: required object for kind feature_slice (#12233 F2c)".to_string());
+        return errs;
+    };
+    let parent = match slice.get("parent_issue") {
+        Some(Value::Number(n)) if n.as_i64().is_some_and(|v| v >= 1) => n.as_i64(),
+        _ => {
+            errs.push("payload.slice.parent_issue: must be a positive integer".to_string());
+            None
+        }
+    };
+    match slice.get("number") {
+        Some(Value::Number(n)) if n.as_i64().is_some_and(|v| v >= 1) => {}
+        _ => errs.push("payload.slice.number: must be a positive integer".to_string()),
+    }
+    // The packet's issue IS the parent issue (decision record point
+    // 2): broker coverage and the F2b verdict rules keep operating on
+    // the one issue identity, so a slice block naming a different
+    // parent than the packet's issue is a contradiction, not a slice.
+    if let (Some(parent), Some(ino)) = (
+        parent,
+        p.get("issue")
+            .and_then(|i| i.get("number"))
+            .and_then(|n| n.as_i64()),
+    ) {
+        if parent != ino {
+            errs.push(format!(
+                "payload.slice.parent_issue: {parent} does not match payload.issue.number {ino}"
+            ));
+        }
+    }
+    for f in ["criterion", "done_check"] {
+        match slice.get(f) {
+            Some(Value::String(s)) if !s.is_empty() => {}
+            _ => errs.push(format!(
+                "payload.slice.{f}: required non-empty string for feature_slice packets"
+            )),
+        }
+    }
+    match slice.get("owned_paths") {
+        Some(Value::Array(a))
+            if !a.is_empty()
+                && a.iter()
+                    .all(|s| matches!(s, Value::String(v) if !v.is_empty())) => {}
+        _ => errs.push(
+            "payload.slice.owned_paths: required non-empty list of non-empty path strings for feature_slice packets"
+                .to_string(),
+        ),
+    }
+    errs
+}
+
 fn python_repr(v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => "None".to_string(),
@@ -382,8 +915,9 @@ pub struct DedupeMatch {
     pub num: Option<i64>,
     pub nums: Option<Vec<i64>>,
     pub origin: Option<i64>,
-    /// The commissioned pass for the second-pass family (#2310);
-    /// None for every other family.
+    /// The commissioned pass for the second-pass family (#2310), or
+    /// the slice ordinal for the slice family (#12233 F2c); None for
+    /// every other family.
     pub pass: Option<i64>,
 }
 
@@ -406,6 +940,21 @@ fn canonical_number(s: &str) -> Option<i64> {
         return None;
     }
     Some(n)
+}
+
+/// Issue-scoped dispatch keys retain the issue-number cross-check. Support
+/// existing random 8-hex retry suffixes and stable 16-hex request suffixes.
+fn issue_number_with_dispatch_suffix(tail: &str) -> Option<i64> {
+    let (number, suffix) = match tail.split_once(":dispatch:") {
+        Some((number, suffix)) => (number, Some(suffix)),
+        None => (tail, None),
+    };
+    if let Some(suffix) = suffix {
+        if !matches!(suffix.len(), 8 | 16) || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+    }
+    canonical_number(number)
 }
 
 /// Hand-rolled equivalent of the DEDUPE_REGEXES family patterns.
@@ -435,6 +984,8 @@ fn match_dedupe(key: &str) -> Option<DedupeMatch> {
         "pr",
         "maintenance",
         "second-pass",
+        "slice",
+        "prompt",
     ] {
         let Some(after) = rest.strip_prefix(&format!("{fam}:")) else {
             continue;
@@ -446,7 +997,7 @@ fn match_dedupe(key: &str) -> Option<DedupeMatch> {
             match fam {
                 "fix" | "triage" => {
                     if let Some(n) = tail.strip_prefix("issue:") {
-                        if let Some(num) = canonical_number(n) {
+                        if let Some(num) = issue_number_with_dispatch_suffix(n) {
                             return Some(DedupeMatch {
                                 family: fam.into(),
                                 repo: repo.to_string(),
@@ -474,6 +1025,27 @@ fn match_dedupe(key: &str) -> Option<DedupeMatch> {
                                 origin: None,
                                 pass: Some(pass),
                             });
+                        }
+                    }
+                }
+                "slice" => {
+                    // repo-health:v1:slice:<repo>:issue:<n>:slice-<k>
+                    // (#12233 F2c): one live packet per (parent issue,
+                    // slice ordinal) by construction.
+                    if let Some(rest) = tail.strip_prefix("issue:") {
+                        if let Some((issue_s, slice_s)) = rest.split_once(":slice-") {
+                            if let (Some(num), Some(slice_no)) =
+                                (canonical_number(issue_s), canonical_number(slice_s))
+                            {
+                                return Some(DedupeMatch {
+                                    family: fam.into(),
+                                    repo: repo.to_string(),
+                                    num: Some(num),
+                                    nums: None,
+                                    origin: None,
+                                    pass: Some(slice_no),
+                                });
+                            }
                         }
                     }
                 }
@@ -508,6 +1080,22 @@ fn match_dedupe(key: &str) -> Option<DedupeMatch> {
                             repo: repo.to_string(),
                             num: None,
                             nums: Some(nums),
+                            origin: None,
+                            pass: None,
+                        });
+                    }
+                }
+                "prompt" => {
+                    let Some(id) = tail.strip_prefix("submission:") else {
+                        continue;
+                    };
+                    let id = format!("prompt:{id}");
+                    if valid_prompt_id(&id) {
+                        return Some(DedupeMatch {
+                            family: fam.into(),
+                            repo: repo.to_string(),
+                            num: None,
+                            nums: None,
                             origin: None,
                             pass: None,
                         });
@@ -575,6 +1163,8 @@ fn kind_families(kind: &str) -> Option<&'static [&'static str]> {
         "pr_shepherd" => Some(&["pr", "pr-set", "set"]),
         "ci_investigation" => Some(&["fix", "triage", "pr"]),
         "second_pass" => Some(&["second-pass"]),
+        "feature_slice" => Some(&["slice"]),
+        "prompt" => Some(&["prompt"]),
         _ => None,
     }
 }
@@ -643,6 +1233,19 @@ fn dedupe_errors(packet: &Value, payload: &Value) -> Vec<String> {
         .is_some_and(|o| !o.is_empty());
     let source_only =
         source_pr.is_some() && issue_no.is_none() && pr_numbers.is_empty() && !has_set;
+    if m.family == "prompt" {
+        let id = payload.pointer("/prompt/id").and_then(Value::as_str);
+        let expected = id.and_then(|id| id.strip_prefix("prompt:"));
+        let canonical_key =
+            expected.map(|id| format!("repo-health:v1:prompt:{}:submission:{}", m.repo, id));
+        if canonical_key.as_deref() != Some(key.as_str()) {
+            errors.push(
+                "payload.prompt.id: must match packet.dedupe_key canonical submission identity"
+                    .to_string(),
+            );
+        }
+        return errors;
+    }
     match m.family.as_str() {
         "fix" | "triage" => {
             let n = m.num.unwrap_or(0);
@@ -691,6 +1294,40 @@ fn dedupe_errors(packet: &Value, payload: &Value) -> Vec<String> {
                 None => {
                     errors.push(format!(
                         "packet.dedupe_key: family 'second-pass' requires payload.review.pass {key_pass} matching the key pass, but the payload carries no review.pass"
+                    ));
+                }
+            }
+        }
+        "slice" => {
+            let n = m.num.unwrap_or(0);
+            match issue_no {
+                Some(ino) if n != ino => {
+                    errors.push(format!(
+                        "packet.dedupe_key: issue {n} in key does not match payload.issue.number {ino}"
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    errors.push(format!(
+                        "packet.dedupe_key: family 'slice' requires payload.issue.number {n} matching the key issue, but the payload carries no issue.number (#6446)"
+                    ));
+                }
+            }
+            let key_slice = m.pass.unwrap_or(0);
+            let slice_no = payload
+                .get("slice")
+                .and_then(|s| s.get("number"))
+                .and_then(|v| v.as_i64());
+            match slice_no {
+                Some(sn) if sn != key_slice => {
+                    errors.push(format!(
+                        "packet.dedupe_key: slice {key_slice} in key does not match payload.slice.number {sn}"
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    errors.push(format!(
+                        "packet.dedupe_key: family 'slice' requires payload.slice.number {key_slice} matching the key slice, but the payload carries no slice.number"
                     ));
                 }
             }
@@ -974,6 +1611,26 @@ pub fn validate_packet(packet: &Value) -> (Vec<String>, Vec<String>) {
     let Some(obj) = packet.as_object() else {
         return (vec!["packet: must be a JSON object".to_string()], warnings);
     };
+    if obj
+        .get("manual_only")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        errors.push("packet.manual_only: must be a boolean".to_string());
+    }
+    // #9178 §1 (FDR-0001): the durable resume hint — the OpenCode
+    // session id a claim should continue. Absent/null means no hint
+    // (existing claim behavior, unchanged). When present it must be
+    // a non-empty string; the trimmed value is what the row stores,
+    // so a stored hint is always meaningful and NULL always means
+    // absent. No `ses_` format check here: the claim-wire slice
+    // checks existence against the server, where the id lives.
+    if let Some(value) = obj.get("resume_session_id").filter(|v| !v.is_null()) {
+        if !value.as_str().is_some_and(|s| !s.trim().is_empty()) {
+            errors.push(
+                "packet.resume_session_id: must be a non-empty string when present".to_string(),
+            );
+        }
+    }
     let Some(payload) = obj.get("payload").filter(|p| p.is_object()) else {
         return (
             vec!["packet.payload: required object (repo-task/v1 payload)".to_string()],
@@ -1012,16 +1669,14 @@ pub fn validate_packet(packet: &Value) -> (Vec<String>, Vec<String>) {
         _ => errors.push("packet.title: required non-empty string".to_string()),
     }
     match obj.get("priority") {
-        None => errors.push(
-            "packet.priority: required (numeric priority from the design scale: 10, 20, 30, 40, 50, 70, 90)"
-                .to_string(),
-        ),
+        None => errors.push(format!(
+            "packet.priority: required (integer {PRIORITY_MIN}..={PRIORITY_MAX})"
+        )),
         Some(Value::Number(n)) if n.is_i64() => {
             let v = n.as_i64().unwrap();
-            if !PRIORITY_SCALE.contains(&v) {
+            if !(PRIORITY_MIN..=PRIORITY_MAX).contains(&v) {
                 errors.push(format!(
-                    "packet.priority: {v} is not on the design scale {:?}",
-                    PRIORITY_SCALE
+                    "packet.priority: {v} is out of range (integer {PRIORITY_MIN}..={PRIORITY_MAX})"
                 ));
             }
         }
@@ -1088,6 +1743,44 @@ pub fn validate_packet(packet: &Value) -> (Vec<String>, Vec<String>) {
     (errors, warnings)
 }
 
+/// The #7030 band a payload's labels select, if any. An issue task
+/// carries its GitHub labels in the payload's `labels` array — the
+/// same array the claim filter's label field reads. `expedite`
+/// outranks `next-up` when a packet somehow carries both. Parsing is
+/// tolerant, mirroring the claim filter: a non-array `labels` value
+/// or non-string entries select nothing. pub(crate) since #12744:
+/// the triage follow-on selects its stored priority through this
+/// same function (turso_queue::label_enrich::band_or_inherited).
+pub(crate) fn label_band_priority(payload: &Value) -> Option<i64> {
+    let labels = payload.get("labels")?.as_array()?;
+    let has = |name: &str| labels.iter().any(|l| l.as_str() == Some(name));
+    if has("expedite") {
+        Some(EXPEDITE_PRIORITY)
+    } else if has("next-up") {
+        Some(NEXT_UP_PRIORITY)
+    } else {
+        None
+    }
+}
+
+/// The payload's structured route declaration (#15070), as the
+/// (platform, reason) pair verb_enqueue stamps onto the new task's
+/// lane ledger. None when the payload carries no route, or when the
+/// declaration is not in its valid shape — validate_packet has
+/// already refused an invalid declaration at the boundary, so a
+/// malformed stored copy reads as unrouted here rather than as a
+/// half-applied limitation (mirroring platform_limit_invalid: a
+/// reason-less limitation is never enforced).
+pub fn route_declaration(payload: &Value) -> Option<(String, String)> {
+    let route = payload.get("route")?.as_object()?;
+    let platform = route.get("platform")?.as_str()?.trim();
+    let reason = route.get("reason")?.as_str()?.trim();
+    if platform.is_empty() || reason.is_empty() {
+        return None;
+    }
+    Some((platform.to_string(), reason.to_string()))
+}
+
 /// task_from_packet: the agent.tasks row shape the enqueue RPC takes.
 pub fn task_from_packet(packet: &Value, queue: &str) -> Value {
     let mut payload = packet.get("payload").cloned().unwrap_or(json!({}));
@@ -1151,13 +1844,34 @@ pub fn task_from_packet(packet: &Value, queue: &str) -> Value {
             );
         }
     }
+    // #7030: Drew's labels state his claim order directly, so when
+    // the payload carries `expedite` / `next-up` the label band is
+    // the selected row priority — this row is the single source of
+    // truth, exactly as for max_attempts above — and the packet's
+    // stated priority stands only when neither label is present.
+    // (Stated values for labelled issues were historically produced
+    // by machinery applying the inverted 2026-10-29 mapping,
+    // expedite ⇒ 90, which the broker's priority-ASC claim order
+    // reads as last; the label is Drew's signal, the stated number
+    // is that machinery's output.)
+    let priority = match label_band_priority(&payload) {
+        Some(band) => json!(band),
+        None => packet.get("priority").cloned().unwrap_or(Value::Null),
+    };
     json!({
         "queue": queue,
+        "manual_only": packet.get("manual_only").and_then(Value::as_bool).unwrap_or(false),
+        "resume_session_id": packet.get("resume_session_id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(Value::String)
+            .unwrap_or(Value::Null),
         "title": packet.get("title").cloned().unwrap_or(Value::Null),
         "body": packet.get("body").cloned().unwrap_or(Value::Null),
         "payload": payload,
         "dedupe_key": packet.get("dedupe_key").cloned().unwrap_or(Value::Null),
-        "priority": packet.get("priority").cloned().unwrap_or(Value::Null),
+        "priority": priority,
         "not_before": packet.get("not_before").cloned().unwrap_or(Value::Null),
         "max_attempts": max_attempts,
         "required_budget_minutes": required_budget,
@@ -1167,7 +1881,335 @@ pub fn task_from_packet(packet: &Value, queue: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolution_registry_enforces_terminal_taxonomy() {
+        assert_eq!(RESOLUTIONS.len(), 9);
+        assert_eq!(resolution_category("done"), Some("success"));
+        assert_eq!(resolution_category("superseded"), Some("redirection"));
+        assert_eq!(resolution_category("invalid"), Some("rejection"));
+        assert_eq!(
+            validate_resolution("done", None, None, None, None).unwrap(),
+            Some(ResolutionFields {
+                resolution: "done".into(),
+                category: "success".into(),
+                substatus: Some("unverified".into()),
+                reason: None,
+                reference: None,
+            })
+        );
+        assert!(
+            validate_resolution("cancelled", None, None, None, None)
+                .unwrap_err()
+                .contains("required")
+        );
+        assert!(validate_resolution("done", Some("wontfix"), None, Some("no"), None).is_err());
+        assert!(validate_resolution("cancelled", Some("done"), None, None, None).is_err());
+        assert!(
+            validate_resolution("cancelled", Some("superseded"), Some("by_pr"), None, None)
+                .is_err()
+        );
+        assert!(
+            validate_resolution(
+                "cancelled",
+                Some("wontfix"),
+                Some("out_of_scope"),
+                None,
+                None
+            )
+            .is_err()
+        );
+        let redirected = validate_resolution(
+            "cancelled",
+            Some("superseded"),
+            Some("by_pr"),
+            None,
+            Some("pr:14700"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(redirected.category, "redirection");
+        assert_eq!(redirected.reference.as_deref(), Some("pr:14700"));
+        let rejected = validate_resolution(
+            "cancelled",
+            Some("wontfix"),
+            Some("out_of_scope"),
+            Some("outside current scope"),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(rejected.category, "rejection");
+    }
+
+    #[test]
+    fn reprioritize_accepts_any_in_range_priority_and_rejects_out_of_range() {
+        for n in PRIORITY_MIN..=PRIORITY_MAX {
+            assert_eq!(resolve_priority(&json!(n), "priority").unwrap(), n);
+            assert_eq!(
+                resolve_priority(&json!(n.to_string()), "priority").unwrap(),
+                n
+            );
+        }
+        for bad in [i64::MIN, -1, 0, 1000, i64::MAX] {
+            let error = resolve_priority(&json!(bad), "priority").unwrap_err();
+            assert!(error.contains("out of range"), "{bad}: {error}");
+            assert!(
+                error.contains("1") && error.contains("999"),
+                "{bad}: {error}"
+            );
+        }
+        assert!(resolve_priority(&json!("high"), "priority").is_err());
+        assert_eq!(EXPEDITE_PRIORITY, 15);
+        assert_eq!(NEXT_UP_PRIORITY, 25);
+    }
+
+    #[test]
+    fn priority_labels_project_anchors_without_renumbering_values() {
+        for (priority, category) in [
+            (10, "critical"),
+            (15, "critical"),
+            (20, "high"),
+            (25, "high"),
+            (40, "normal"),
+            (70, "low"),
+        ] {
+            assert_eq!(
+                category_for_priority(priority),
+                Some(category),
+                "{priority}"
+            );
+        }
+        assert_eq!(band_label_for_priority(15), Some("expedite"));
+        assert_eq!(band_label_for_priority(25), Some("next-up"));
+        assert_eq!(band_label_for_priority(42), Some("priority/normal"));
+        assert_eq!(category_for_priority(0), None);
+        assert_eq!(category_for_priority(1000), None);
+    }
+
+    #[test]
+    fn accepts_any_in_range_priority_and_rejects_out_of_range() {
+        // Oracle: all 999 integer priorities in range validate; 0 and
+        // 1000 are rejected before an enqueue row can be created.
+        for n in PRIORITY_MIN..=PRIORITY_MAX {
+            let packet = json!({
+                "title": "t",
+                "priority": n,
+                "kind": "triage",
+                "repo": "developing-today/code",
+                "payload": {}
+            });
+            let (errors, _) = validate_packet(&packet);
+            assert!(
+                !errors.iter().any(|e| e.starts_with("packet.priority")),
+                "priority {n} must be valid, got {errors:?}"
+            );
+        }
+        for bad in [0, 1000] {
+            let packet = json!({
+                "title": "t",
+                "priority": bad,
+                "kind": "triage",
+                "repo": "developing-today/code",
+                "payload": {}
+            });
+            let (errors, _) = validate_packet(&packet);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains("packet.priority") && e.contains("out of range")),
+                "priority {bad} must be rejected with a clear error, got {errors:?}"
+            );
+        }
+    }
+
+    /// #13177: the published packet schema (pkgs/fleet/repo-task-v1.schema.json)
+    /// and this validator must agree on the kind and repo enums. The
+    /// validator is canonical: KINDS carries second_pass/feature_slice
+    /// (dedicated payload rules below) and FLEET_REPOS grandfathers the
+    /// pre-rename dezren39/nix name for in-flight dedupe keys.
+    #[test]
+    fn schema_enums_match_validator() {
+        let schema_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../repo-task-v1.schema.json"
+        );
+        let raw = std::fs::read_to_string(schema_path)
+            .expect("repo-task-v1.schema.json must exist beside pkgs/fleet");
+        let schema: Value = serde_json::from_str(&raw).expect("schema must parse");
+        let enum_of = |field: &str| -> Vec<String> {
+            schema["properties"][field]["enum"]
+                .as_array()
+                .unwrap_or_else(|| panic!("schema properties.{field}.enum must be an array"))
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .unwrap_or_else(|| panic!("schema {field} enum entries must be strings"))
+                        .to_string()
+                })
+                .collect()
+        };
+        assert_eq!(
+            enum_of("kind"),
+            KINDS,
+            "schema kind enum drifted from KINDS"
+        );
+        assert_eq!(
+            enum_of("repo"),
+            FLEET_REPOS,
+            "schema repo enum drifted from FLEET_REPOS"
+        );
+    }
+    /// Schema parity oracle (#16005 review): the prompt-identity anyOf
+    /// branch accepts prompt-only identity only for `kind: prompt`, matching
+    /// the Rust/hosted-worker manual validators. A non-prompt packet carrying
+    /// only a prompt object must not satisfy the schema's identity anyOf.
+    #[test]
+    fn schema_prompt_identity_requires_kind_prompt() {
+        let schema_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../repo-task-v1.schema.json"
+        );
+        let raw = std::fs::read_to_string(schema_path)
+            .expect("repo-task-v1.schema.json must exist beside pkgs/fleet");
+        let schema: Value = serde_json::from_str(&raw).expect("schema must parse");
+        let branches = schema["anyOf"]
+            .as_array()
+            .expect("schema anyOf must be an array");
+        for branch in branches {
+            let requires = branch
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|reqs| reqs.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                .unwrap_or_default();
+            if requires.contains(&"prompt") {
+                assert!(
+                    requires.contains(&"kind"),
+                    "prompt-identity anyOf branch must also require kind: {branch:?}"
+                );
+                assert_eq!(
+                    branch["properties"]["kind"]["const"],
+                    json!("prompt"),
+                    "prompt-identity anyOf branch must pin kind to prompt: {branch:?}"
+                );
+            }
+        }
+        assert!(
+            branches.iter().any(|branch| {
+                branch
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .is_some_and(|reqs| {
+                        reqs.iter().any(|r| r == "prompt") && reqs.iter().any(|r| r == "kind")
+                    })
+                    && branch["properties"]["kind"]["const"] == json!("prompt")
+            }),
+            "schema anyOf must carry a kind: prompt + prompt identity branch"
+        );
+    }
+    use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn issue_dispatch_dedupe_preserves_identity() {
+        assert!(match_dedupe("main-broken-run-45018365692-dispatch-create").is_none());
+        let base = "repo-health:v1:fix:developing-today/code:issue:12527";
+        for key in [
+            base.to_string(),
+            format!("{base}:dispatch:01234567"),
+            format!("{base}:dispatch:0123456789abcdef"),
+        ] {
+            let mut packet = json!({
+                "title": "MCPX repair",
+                "priority": 40,
+                "dedupe_key": key,
+                "payload": payload_with(json!({"issue": {"number": 12527}, "kind": "small_fix"})),
+            });
+            assert!(
+                validate_packet(&packet).0.is_empty(),
+                "{:?}",
+                validate_packet(&packet).0
+            );
+            packet["payload"]["issue"]["number"] = json!(12528);
+            assert!(
+                validate_packet(&packet)
+                    .0
+                    .iter()
+                    .any(|e| e.contains("does not match payload.issue.number"))
+            );
+        }
+        for suffix in ["", "ab", "0123456g", "0123456789abcdef0", "00000000:extra"] {
+            assert!(match_dedupe(&format!("{base}:dispatch:{suffix}")).is_none());
+        }
+    }
+
+    proptest! {
+        /// Invariant (#12527): an issue-scoped fix/triage key with a
+        /// well-formed dispatch suffix (8 or 16 hex digits) parses to the
+        /// same family, repo and issue number as its bare key, and the
+        /// payload issue-number cross-check still holds for it.
+        #[test]
+        fn dispatch_suffix_preserves_issue_identity(
+            fam in prop_oneof![Just("fix"), Just("triage")],
+            num in 1i64..=9_999_999,
+            suffix in prop_oneof!["[0-9a-fA-F]{8}", "[0-9a-fA-F]{16}"],
+            other in 1i64..=9_999_999,
+        ) {
+            let base = format!("repo-health:v1:{fam}:developing-today/code:issue:{num}");
+            let bare = match_dedupe(&base).expect("bare key parses");
+            let key = format!("{base}:dispatch:{suffix}");
+            let m = match_dedupe(&key).expect("suffixed key parses");
+            prop_assert_eq!(&m.family, &bare.family);
+            prop_assert_eq!(&m.repo, &bare.repo);
+            prop_assert_eq!(m.num, Some(num));
+
+            let mut packet = json!({
+                "title": "dispatch identity",
+                "priority": 40,
+                "dedupe_key": key,
+                "payload": payload_with(json!({"issue": {"number": num}, "kind": "small_fix"})),
+            });
+            let (errors, _w) = validate_packet(&packet);
+            prop_assert!(
+                !errors.iter().any(|e| e.contains("does not match payload.issue.number")),
+                "{:?}", errors
+            );
+            if other != num {
+                packet["payload"]["issue"]["number"] = json!(other);
+                let (errors, _w) = validate_packet(&packet);
+                prop_assert!(
+                    errors.iter().any(|e| e.contains("does not match payload.issue.number")),
+                    "{:?}", errors
+                );
+            }
+        }
+
+        /// Invariant (#12527): a dispatch suffix that is not exactly 8 or
+        /// 16 hex digits never parses, so arbitrary request keys cannot
+        /// pass as canonical repo-health keys.
+        #[test]
+        fn malformed_dispatch_suffix_is_rejected(
+            fam in prop_oneof![Just("fix"), Just("triage")],
+            num in 1i64..=9_999_999,
+            suffix in "[0-9a-zA-Z:_-]{0,24}",
+        ) {
+            let well_formed = matches!(suffix.len(), 8 | 16)
+                && suffix.bytes().all(|b| b.is_ascii_hexdigit());
+            let key = format!("repo-health:v1:{fam}:developing-today/code:issue:{num}:dispatch:{suffix}");
+            prop_assert_eq!(match_dedupe(&key).is_some(), well_formed, "{}", key);
+        }
+
+        /// Invariant (#12527): only a canonical issue number is accepted
+        /// in front of a dispatch suffix (no leading zeros or signs).
+        #[test]
+        fn dispatch_suffix_requires_canonical_issue_number(
+            num in 1i64..=9_999_999,
+            pad in "0{1,3}",
+        ) {
+            let key = format!("repo-health:v1:fix:developing-today/code:issue:{pad}{num}:dispatch:01234567");
+            prop_assert!(match_dedupe(&key).is_none(), "{}", key);
+        }
+    }
 
     #[test]
     fn packet_max_attempts_validation_and_selection() {
@@ -1248,6 +2290,61 @@ mod tests {
         assert_eq!(task_from_packet(&packet, "q")["max_attempts"], 1000);
         packet["payload"]["max_attempts"] = json!(7);
         assert_eq!(task_from_packet(&packet, "q")["max_attempts"], 7);
+    }
+
+    #[test]
+    fn label_bands_select_row_priority_7030() {
+        // #7030 oracle (the issue's acceptance line): "Label mapping
+        // flipped and verified by readback: an expedited issue's task
+        // reads in the 10–20 band in the Turso store". The row
+        // task_from_packet builds is what the store reads back, so
+        // the oracle is decided here. Drew ratified the exact stored
+        // values on 2026-11-07: expedite = 15 (10–20 band),
+        // next-up = 25 (20–30 band). Both values remain unchanged.
+        let payload = payload_with(json!({"issue": {"number": 7030}}));
+        // The stated 90 is the old inverted mapping's expedite value;
+        // it remains valid but the label derives the ratified value.
+        let base = json!({"title": "test", "priority": 90, "payload": payload});
+
+        // Expedite: the band is selected over the stated priority
+        // and reads back at the expedite value 15.
+        let mut packet = base.clone();
+        packet["payload"]["labels"] = json!(["expedite"]);
+        let row = task_from_packet(&packet, "q");
+        assert_eq!(row["priority"], EXPEDITE_PRIORITY);
+        assert!(row["priority"].as_i64().unwrap() == 15);
+
+        // Next-up: ratified stored value 25.
+        packet["payload"]["labels"] = json!(["next-up"]);
+        let row = task_from_packet(&packet, "q");
+        assert_eq!(row["priority"], NEXT_UP_PRIORITY);
+        assert!(row["priority"].as_i64().unwrap() == 25);
+
+        // Both labels present: expedite outranks next-up.
+        packet["payload"]["labels"] = json!(["next-up", "expedite"]);
+        assert_eq!(
+            task_from_packet(&packet, "q")["priority"],
+            EXPEDITE_PRIORITY
+        );
+
+        // Unrelated labels, then no labels at all: the stated
+        // priority is untouched.
+        packet["payload"]["labels"] = json!(["queue/queued"]);
+        assert_eq!(task_from_packet(&packet, "q")["priority"], 90);
+        packet["payload"].as_object_mut().unwrap().remove("labels");
+        assert_eq!(task_from_packet(&packet, "q")["priority"], 90);
+
+        // Unlabeled and unstated: priority stays null, as before.
+        let mut packet = base.clone();
+        packet.as_object_mut().unwrap().remove("priority");
+        assert!(task_from_packet(&packet, "q")["priority"].is_null());
+
+        // Labeled and unstated: the band still selects the row value.
+        packet["payload"]["labels"] = json!(["expedite"]);
+        assert_eq!(
+            task_from_packet(&packet, "q")["priority"],
+            EXPEDITE_PRIORITY
+        );
     }
 
     #[test]
@@ -1529,6 +2626,55 @@ mod tests {
         payload
     }
 
+    #[test]
+    fn route_declaration_validation_15070() {
+        // #15070 oracle: absent/null route validates (unrouted,
+        // legacy behavior); a well-formed {platform, reason} pair
+        // validates and route_declaration returns it; every malformed
+        // shape errors naming payload.route and reads as unrouted.
+        for absent in [json!({}), json!({"route": null})] {
+            let payload = payload_with(absent);
+            assert!(
+                !manual_schema_errors(&payload)
+                    .iter()
+                    .any(|e| e.contains("payload.route")),
+                "{payload}"
+            );
+            assert_eq!(route_declaration(&payload), None);
+        }
+        let payload = payload_with(json!({
+            "route": {"platform": "muse", "reason": "needs the muse seat's checkout"}
+        }));
+        assert!(
+            !manual_schema_errors(&payload)
+                .iter()
+                .any(|e| e.contains("payload.route")),
+            "{payload}"
+        );
+        assert_eq!(
+            route_declaration(&payload),
+            Some((
+                "muse".to_string(),
+                "needs the muse seat's checkout".to_string()
+            ))
+        );
+        for bad in [
+            json!({"route": {"platform": "laptop", "reason": "r"}}),
+            json!({"route": {"platform": "muse", "reason": ""}}),
+            json!({"route": {"reason": "r"}}),
+            json!({"route": {"platform": "muse", "reason": "r", "extra": 1}}),
+            json!({"route": "muse"}),
+        ] {
+            let payload = payload_with(bad);
+            assert!(
+                manual_schema_errors(&payload)
+                    .iter()
+                    .any(|e| e.contains("payload.route")),
+                "{payload}"
+            );
+        }
+    }
+
     fn identity_errors(payload: &Value) -> Vec<String> {
         manual_schema_errors(payload)
             .into_iter()
@@ -1660,6 +2806,72 @@ mod tests {
             "dedupe_key": "repo-health:v1:fix:developing-today/code:issue:6430",
             "payload": payload_with(json!({"issue": {"number": 6430}})),
         })
+    }
+
+    #[test]
+    fn prompt_packet_requires_a_canonical_submission_id_that_matches_its_dedupe_key() {
+        let id = "prompt:00000000-0000-4000-8000-000000000001";
+        let mut packet = valid_packet();
+        packet["dedupe_key"] = json!(
+            "repo-health:v1:prompt:developing-today/code:submission:00000000-0000-4000-8000-000000000001"
+        );
+        packet["payload"]["kind"] = json!("prompt");
+        packet["payload"]["prompt"] = json!({
+            "id": id,
+            "text": "Summarize the current queue health.",
+            "target": "pool:auto",
+            "mode": "async"
+        });
+
+        let (errors, _) = validate_packet(&packet);
+        assert!(errors.is_empty(), "valid prompt packet errors: {errors:?}");
+
+        packet["dedupe_key"] = json!(
+            "repo-health:v1:prompt:developing-today/code:submission:00000000-0000-4000-8000-000000000002"
+        );
+        let (errors, _) = validate_packet(&packet);
+        assert!(
+            errors.iter().any(|e| e.contains("prompt.id")),
+            "identity mismatch must name prompt.id: {errors:?}"
+        );
+
+        packet["dedupe_key"] = json!(
+            "repo-health:v1:prompt:developing-today/code:submission:00000000-0000-4000-8000-000000000001"
+        );
+        packet["payload"]["prompt"]["id"] = json!("prompt:not-a-uuid");
+        let (errors, _) = validate_packet(&packet);
+        assert!(
+            errors.iter().any(|e| e.contains("prompt.id")),
+            "malformed ID must name prompt.id: {errors:?}"
+        );
+
+        packet["payload"]["prompt"]
+            .as_object_mut()
+            .unwrap()
+            .remove("id");
+        let (errors, _) = validate_packet(&packet);
+        assert!(
+            errors.iter().any(|e| e.contains("prompt.id")),
+            "missing ID must name prompt.id: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn non_prompt_kind_with_only_prompt_identity_is_rejected() {
+        // #16005 review parity: prompt-only identity is valid only for
+        // kind: prompt. A triage packet carrying a canonical prompt.id
+        // but no issue/prs/set/source must fail the identity rule.
+        let mut packet = valid_packet();
+        packet["payload"]["kind"] = json!("triage");
+        packet["payload"].as_object_mut().unwrap().remove("issue");
+        packet["payload"]["prompt"] = json!({
+            "id": "prompt:00000000-0000-4000-8000-000000000001",
+        });
+        let (errors, _) = validate_packet(&packet);
+        assert!(
+            errors.iter().any(|e| e.contains("payload identity")),
+            "triage with prompt-only identity must fail identity: {errors:?}"
+        );
     }
 
     #[test]
@@ -2267,5 +3479,238 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    fn feature_slice_payload(slice: serde_json::Value) -> Value {
+        let mut payload = payload_with(json!({"issue": {"number": 1062}}));
+        let obj = payload.as_object_mut().expect("payload object");
+        obj.insert("kind".to_string(), json!("feature_slice"));
+        obj.insert("slice".to_string(), slice);
+        payload
+    }
+
+    fn valid_slice() -> serde_json::Value {
+        json!({
+            "parent_issue": 1062,
+            "number": 1,
+            "criterion": "kv provider: a world can put a value and get it back",
+            "done_check": "cargo test -p id-caps kv",
+            "owned_paths": ["pkgs/id/crates/id-caps/src/kv.rs"],
+        })
+    }
+
+    #[test]
+    fn feature_slice_packet_validates() {
+        let packet = json!({
+            "title": "Slice 1 of #1062: kv provider put/get",
+            "priority": 20,
+            "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:1062:slice-1",
+            "payload": feature_slice_payload(valid_slice()),
+        });
+        let (errors, _warnings) = validate_packet(&packet);
+        assert!(
+            errors.is_empty(),
+            "well-formed feature_slice packet must validate; got {errors:?}"
+        );
+        // The done-test's claim half: the validated packet converts to
+        // the task row the claim path consumes, carrying the slice
+        // kind — claim and completion are kind-agnostic over this row
+        // (#12233 F2c decision record, point 5).
+        let task = task_from_packet(&packet, "repo-queue");
+        assert_eq!(task.pointer("/payload/kind"), Some(&json!("feature_slice")));
+        assert_eq!(
+            task.get("dedupe_key"),
+            Some(&json!(
+                "repo-health:v1:slice:developing-today/code:issue:1062:slice-1"
+            ))
+        );
+    }
+
+    #[test]
+    fn feature_slice_rejects_missing_done_check() {
+        // The plan's F2c done-test: a slice packet with no done check
+        // is rejected at enqueue.
+        let mut slice = valid_slice();
+        slice.as_object_mut().unwrap().remove("done_check");
+        let errors = manual_schema_errors(&feature_slice_payload(slice));
+        assert!(
+            errors.iter().any(|e| e.contains("slice.done_check")),
+            "missing done_check must be rejected; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn feature_slice_rejects_empty_done_check() {
+        let mut slice = valid_slice();
+        slice["done_check"] = json!("");
+        let errors = manual_schema_errors(&feature_slice_payload(slice));
+        assert!(
+            errors.iter().any(|e| e.contains("slice.done_check")),
+            "empty done_check must be rejected; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn feature_slice_requires_the_slice_block() {
+        let mut payload = payload_with(json!({"issue": {"number": 1062}}));
+        payload
+            .as_object_mut()
+            .unwrap()
+            .insert("kind".to_string(), json!("feature_slice"));
+        let errors = manual_schema_errors(&payload);
+        assert!(
+            errors.iter().any(|e| e.contains("payload.slice")),
+            "feature_slice without a slice block must be rejected; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn feature_slice_rejects_missing_criterion() {
+        let mut slice = valid_slice();
+        slice.as_object_mut().unwrap().remove("criterion");
+        let errors = manual_schema_errors(&feature_slice_payload(slice));
+        assert!(
+            errors.iter().any(|e| e.contains("slice.criterion")),
+            "missing criterion must be rejected; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn feature_slice_rejects_empty_owned_paths() {
+        let mut slice = valid_slice();
+        slice["owned_paths"] = json!([]);
+        let errors = manual_schema_errors(&feature_slice_payload(slice));
+        assert!(
+            errors.iter().any(|e| e.contains("slice.owned_paths")),
+            "empty owned_paths must be rejected; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn feature_slice_rejects_parent_mismatch() {
+        let mut slice = valid_slice();
+        slice["parent_issue"] = json!(999);
+        let errors = manual_schema_errors(&feature_slice_payload(slice));
+        assert!(
+            errors.iter().any(|e| e.contains("slice.parent_issue")),
+            "parent_issue disagreeing with issue.number must be rejected; got {errors:?}"
+        );
+    }
+
+    #[test]
+    fn feature_slice_dedupe_family_matches_issue_and_slice() {
+        let identity = json!({"issue": {"number": 1062}, "slice": {"number": 1}});
+        assert!(
+            dedupe_errs(
+                "repo-health:v1:slice:developing-today/code:issue:1062:slice-1",
+                "feature_slice",
+                identity.clone(),
+            )
+            .is_empty()
+        );
+        // Same (parent, slice ordinal) is the same key by
+        // construction: re-enqueueing a slice collides on it instead
+        // of double-scheduling the slice.
+        let m = match_dedupe("repo-health:v1:slice:developing-today/code:issue:1062:slice-1")
+            .expect("slice key parses");
+        assert_eq!(m.family, "slice");
+        assert_eq!(m.num, Some(1062));
+        assert_eq!(m.pass, Some(1));
+        // Ordinal disagreement between key and payload is an error.
+        let errors = dedupe_errs(
+            "repo-health:v1:slice:developing-today/code:issue:1062:slice-2",
+            "feature_slice",
+            identity,
+        );
+        assert!(
+            errors.iter().any(|e| e.contains("slice 2 in key")),
+            "key slice ordinal must match slice.number; got {errors:?}"
+        );
+        // The slice family is not valid for other kinds, and other
+        // families are not valid for feature_slice.
+        assert!(
+            !dedupe_errs(
+                "repo-health:v1:slice:developing-today/code:issue:1062:slice-1",
+                "small_fix",
+                json!({"issue": {"number": 1062}}),
+            )
+            .is_empty()
+        );
+        assert!(
+            !dedupe_errs(
+                "repo-health:v1:fix:developing-today/code:issue:1062",
+                "feature_slice",
+                json!({"issue": {"number": 1062}, "slice": {"number": 1}}),
+            )
+            .is_empty()
+        );
+    }
+
+    proptest! {
+        /// Invariant (#12233 F2c): a slice's identity is exactly its
+        /// (parent, ordinal) pair. Oracle: the canonical dedupe key
+        /// built from a pair is the identity — `match_dedupe` is the
+        /// reference parse, and `dedupe_errs` is the acceptance
+        /// check. Canonical matching keys validate; changing either
+        /// the parent or the ordinal is rejected, at the dedupe
+        /// level and (for the parent) at the schema level too.
+        #[test]
+        fn slice_identity_is_parent_and_ordinal(
+            parent in 1i64..100_000,
+            ordinal in 1i64..100,
+        ) {
+            let repo = "developing-today/code";
+            let key = format!(
+                "repo-health:v1:slice:{repo}:issue:{parent}:slice-{ordinal}"
+            );
+            let identity = json!({
+                "issue": {"number": parent},
+                "slice": {"number": ordinal},
+            });
+            prop_assert!(
+                dedupe_errs(&key, "feature_slice", identity).is_empty(),
+                "canonical key for ({parent}, {ordinal}) must validate"
+            );
+            let m = match_dedupe(&key).expect("canonical slice key parses");
+            prop_assert_eq!(m.family, "slice");
+            prop_assert_eq!(m.num, Some(parent));
+            prop_assert_eq!(m.pass, Some(ordinal));
+            // Changing the parent is rejected.
+            let wrong_parent = json!({
+                "issue": {"number": parent + 1},
+                "slice": {"number": ordinal},
+            });
+            prop_assert!(
+                !dedupe_errs(&key, "feature_slice", wrong_parent).is_empty(),
+                "parent {} must not match key parent {parent}",
+                parent + 1
+            );
+            // Changing the ordinal is rejected.
+            let wrong_ordinal = json!({
+                "issue": {"number": parent},
+                "slice": {"number": ordinal + 1},
+            });
+            prop_assert!(
+                !dedupe_errs(&key, "feature_slice", wrong_ordinal).is_empty(),
+                "ordinal {} must not match key ordinal {ordinal}",
+                ordinal + 1
+            );
+            // The slice block's parent must be the packet's issue: a
+            // generated mismatch is rejected at the schema level too.
+            let mut payload = payload_with(json!({"issue": {"number": parent}}));
+            let obj = payload.as_object_mut().expect("payload object");
+            obj.insert("kind".to_string(), json!("feature_slice"));
+            let mut slice = valid_slice();
+            slice["parent_issue"] = json!(parent + 1);
+            slice["number"] = json!(ordinal);
+            obj.insert("slice".to_string(), slice);
+            prop_assert!(
+                manual_schema_errors(&payload)
+                    .iter()
+                    .any(|e| e.contains("slice.parent_issue")),
+                "parent_issue {} disagreeing with issue.number {parent} must be rejected",
+                parent + 1
+            );
+        }
     }
 }
