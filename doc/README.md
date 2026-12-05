@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T04-00-15Z_verification_seat-binary-convergence-frontier-after-19927/` — #19998 slice of #18344: frontier re-verification after slice (a) (PR #19927, merged 2026-12-04T23:48:50Z) — fleet-binary keeper landed (retain-prior, post-swap health, census state); remaining frontier is convergence for the other named pinned binaries (tailscale/tailscaled, bws, op, restic), incl. the secrets-broker refresh deferral. Wake WAKE-2107O-18344. Author: Archer lane 2107-O.
+
 - `2026-12-05T03-56-43Z_verification_mcpx-epic-frontier-after-19987/` — #20001 slice of #8993: frontier re-verification after slice #19987 — no movement; native sub-issues #8822 (closed) and #12459 (open, its own programme, updated by its #19988 landing), prose member #8809 remains a CORE §5(a) hands stop (Drew's own GitHub/Atlassian/Datadog logins, untouched since 2026-11-29). Author: Archer lane 2107-I.
 
 - `2026-12-05T03-53-08Z_verification_cloudflare-first-frontier-after-19986/` — #20000 slice of #14866: frontier re-verification after slice #19986 — CF-5b #14968 unchanged since 2026-12-05T02:49:36Z; live route verification still blocked on an authenticated PM Access browser context / laptop route (live lane agent-next-24-local, task 27568, recorded not disturbed); CF-6 #14946 premise re-verified gated by 2037-G. Author: Archer lane 2107-I.
