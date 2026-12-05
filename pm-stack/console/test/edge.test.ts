@@ -1111,7 +1111,7 @@ async function setup(
     "task.move": {
       run: async (a) => {
         ran.push({ kind: "task.move", args: a });
-        return { task: a.task, priority: 10 };
+        return { task: a.task, priority: 1 };
       },
       touch: ["board"],
       audit: (a) => ({ task: a.task }),
@@ -1504,6 +1504,22 @@ beforeEach(() => {
 });
 
 describe("before the host's first report", () => {
+  test("the canonical /health path exposes front-door health without signing in", async () => {
+    const w = await setup();
+    const response = await w.browse("/health", { token: null });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      edge: true,
+      version: "test",
+      deployedAt: null,
+      ageSeconds: null,
+      routes: {},
+      host: HOST,
+    });
+  });
+
   test("the edge stays out of the way: the host answers everything, as before", async () => {
     const w = await setup();
     const health = (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
@@ -2452,7 +2468,7 @@ describe("actions", () => {
     expect(w.ran.filter((r) => r.kind === "task.move")).toEqual([]);
     // Another task is nothing to do with it: it is done at once.
     const other = await w.act("task.move", { task: 21017, to: "first" });
-    expect(await other.json()).toEqual({ ok: true, result: { task: 21017, priority: 10 } });
+    expect(await other.json()).toEqual({ ok: true, result: { task: 21017, priority: 1 } });
     // So is something about nothing in particular.
     expect((await w.act("message.send", { to: ["lane-1"], text: "hello" })).status).toBe(200);
     // The laptop takes what waited, in the order the owner did it.
@@ -2467,7 +2483,7 @@ describe("actions", () => {
     w.now.t += 1_000;
     await w.link.now.once();
     const third = await w.act("task.move", { task: 21016, to: "first" });
-    expect(await third.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await third.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
   });
 
   test("machines: the edge says what it does itself, what each machine that reports can do, and what waits for one, with every machine away too", async () => {
@@ -5205,12 +5221,12 @@ describe("the edge does the core itself", () => {
     // look but a doing: nothing here has been read by this object yet.
     w.edge.now = w.makeEdge();
     const moved = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 1 } });
     const merged = await w.act("pr.merge", { pr: 55 });
     expect((await merged.json()) as { ok: boolean }).toMatchObject({ ok: true });
     // No time has passed, so nothing would be read again for being old:
     // the very next look shows both, read from where they changed.
-    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(10);
+    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(1);
     expect(((await (await w.browse("/console/api/doc/ops")).json()) as { prs: unknown[] }).prs).toEqual([]);
     // What no action touched is still the copy kept from before, shown
     // at once and as old as it is.
@@ -5379,10 +5395,10 @@ describe("the edge does the core itself", () => {
     expect(comment.status).toBe(200);
     expect((w.ghComments[301] ?? []).some((c) => c.body === "And this.")).toBe(true);
     const moved = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 10 } });
-    expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(10);
+    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 1 } });
+    expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(1);
     // The board served here already shows the move.
-    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(10);
+    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(1);
     // A merge, and a deploy started again.
     const merged = await w.act("pr.merge", { pr: 55 });
     expect(await merged.json()).toEqual({ ok: true, result: { number: 55, merged: true, sha: "5a5a5a5a5a5a" } });
@@ -6828,7 +6844,7 @@ describe("the edge does the core itself", () => {
     const before = w.queueTasks.find((t) => t.id === 21048)?.priority;
     w.queueRefuses.on = true;
     const res = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 1 } });
     expect(w.ran).toEqual([{ kind: "task.move", args: { task: 21048, to: "first" } }]);
     // It was tried here first (and once more, in case the token had only
     // been changed); and then the board, which the laptop said it had
@@ -7314,7 +7330,7 @@ describe("the edge does the core itself", () => {
     // It read where the task stood, here, and was then refused the
     // change. Reading wrote nothing, so the laptop does it from the start.
     expect(w.queueCalls.length).toBeGreaterThan(queue);
-    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 1 } });
     expect(w.ran).toEqual([{ kind: "task.move", args: { task: 21048, to: "first" } }]);
     expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(before);
     // The board is still read here: it was the change that was refused.

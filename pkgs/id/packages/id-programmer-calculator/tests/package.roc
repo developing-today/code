@@ -1,1 +1,1 @@
-package [Consumer] { bits: "../package.roc" }
+package [Consumer, RadixConsumer, WordExprConsumer] { bits: "../package.roc" }

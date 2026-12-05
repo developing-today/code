@@ -1,1 +1,1 @@
-package [Consumer] { pig: "../package.roc" }
+package [Consumer, TextConsumer] { pig: "../package.roc" }

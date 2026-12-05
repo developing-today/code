@@ -1,1 +1,1 @@
-package [Snake] {}
+package [Snake, SnakeText, Transcript] {}

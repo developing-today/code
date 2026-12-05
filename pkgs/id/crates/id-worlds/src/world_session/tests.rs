@@ -182,7 +182,7 @@ mod tests {
 
     impl crate::world::WorldProgram for NoProgram {}
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn authenticated_session_account_reaches_input_update_without_becoming_durable() {
         let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm");
@@ -285,7 +285,7 @@ mod tests {
         peer.close().await;
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn authenticated_session_account_reaches_view_charge() {
         let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm");
@@ -509,7 +509,7 @@ mod tests {
         peer.close().await;
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn authenticated_session_account_reaches_form_result_without_becoming_durable() {
         // Oracle: the real sandbox's burn-budget deltas for an accepted joined
@@ -1386,7 +1386,7 @@ mod tests {
     /// upload, the bundle record for a sideloaded bundle — and an adopted
     /// (restored) module reports the record its world journaled, or none
     /// when the world records no install for those bytes.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn active_install_query_reports_the_recorded_provenance() {
         use crate::program_bundle::{ProgramSpec, export};
@@ -1540,7 +1540,7 @@ mod tests {
         assert_eq!(response["schedules"], serde_json::json!({}));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn source_compile_sees_the_effective_list_not_the_raw_grants() {
         let root = tempfile::tempdir().unwrap();
@@ -3447,7 +3447,7 @@ mod tests {
         assert_eq!(peer.next().await.unwrap()["message"], "join denied");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_upload_pins_validates_and_activates_a_roc_program() {
         use iroh_blobs::store::mem::MemStore;
@@ -3526,7 +3526,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_upload_rejects_duplicate_json_keys_in_chunk_and_install_end() {
         // Regression test for issue #6523: install_module_session parsed
@@ -3604,7 +3604,7 @@ mod tests {
         peer.task.await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_fuel_limit_applies_to_installed_programs() {
         use iroh_blobs::store::mem::MemStore;
@@ -3654,7 +3654,7 @@ mod tests {
             .expect("default limits install");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn source_only_policy_rejects_raw_modules_but_preserves_normal_mode() {
         use iroh_blobs::store::mem::MemStore;
@@ -3692,7 +3692,7 @@ mod tests {
             .expect("raw modules stay supported by default");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn module_trust_list_allows_empty_refuses_unsigned_and_accepts_trusted_signer() {
         use iroh_blobs::store::mem::MemStore;
@@ -3737,7 +3737,7 @@ mod tests {
             .expect("a trust-listed signer may install the module");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn source_only_policy_rejects_streaming_upload_before_accepting_chunks() {
         let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
@@ -3756,7 +3756,7 @@ mod tests {
         assert!(error["message"].as_str().unwrap().contains("source-only"));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn bad_module_replacement_preserves_the_active_program() {
         use iroh_blobs::store::mem::MemStore;
@@ -4238,7 +4238,7 @@ mod tests {
         peer.say(serde_json::json!({"type": "install_end"})).await;
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_installs_and_journals_builder_installed() {
         let (world, service, journal) = durable_service();
@@ -4306,7 +4306,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_install_journal_failure_does_not_ack_or_activate() {
         let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
@@ -4354,7 +4354,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_install_with_trusted_signer_journals_signature_decision() {
         use iroh_blobs::store::mem::MemStore;
@@ -4426,7 +4426,7 @@ mod tests {
     /// #8281 acceptance: a bundle published to a self-hosted registry is
     /// listed and fetched by a second host over iroh and installs through
     /// the same verification path as a sideloaded file.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_bundle_fetched_from_a_registry_over_iroh_installs_like_a_sideload() {
         use crate::program_bundle::{ProgramSpec, export};
@@ -4508,7 +4508,7 @@ mod tests {
         assert_eq!(hash, bundle.identity().content_hash);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn sideloaded_bundle_installs_with_its_identity_lineage_and_signature() {
         use crate::program_bundle::{BundleInstallError, ProgramSpec, export, fork};
@@ -4632,7 +4632,7 @@ mod tests {
     /// #8546: a counter release line for the update tests. Version 2's
     /// payload is the same counter with a custom section appended, so it
     /// is a distinct module that takes version 1's state.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn counter_release(
         author: &SigningKey,
         name: &'static str,
@@ -4657,7 +4657,7 @@ mod tests {
 
     /// #8546: a world running version 1 of the counter line from a
     /// trusted author, counted up twice, with the guest that counted.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn counted_bundle_world(
         author: &SigningKey,
         policy: crate::world::InstallPolicy,
@@ -4687,7 +4687,7 @@ mod tests {
         (service, world, guest, v1_hash)
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn shows_count(world: &WorldHandle, guest: &JoinCapability, count: u64) -> bool {
         world
             .view(guest.clone())
@@ -4697,7 +4697,7 @@ mod tests {
             .is_some_and(|view| view.contains(&format!("count={count}")))
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn counter_v2_payload() -> Vec<u8> {
         let mut wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
         // An empty custom section named "test": a new module hash, the
@@ -4709,7 +4709,7 @@ mod tests {
     /// #8546 acceptance: a pinned install is only reported on until the
     /// owner approves; the approved update carries the running state, and
     /// the install record names the new identity with the policy kept.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn pinned_bundle_update_waits_for_approval_then_carries_the_running_state() {
         use crate::program_update::BundleUpdate;
@@ -4767,7 +4767,7 @@ mod tests {
 
     /// #8546 acceptance: a tracking install applies an in-envelope update
     /// without an approval act and stays tracking.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn tracking_bundle_update_applies_without_approval() {
         use crate::program_update::BundleUpdate;
@@ -4792,7 +4792,7 @@ mod tests {
     /// registry and applies it; the same release offered as a local file
     /// to an identical world produces the identical outcome; and a pinned
     /// install's discovery only reports availability.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_registry_update_and_a_file_update_end_the_same_way() {
         use crate::program_registry::{AdmitAll, ListQuery, Registry};
@@ -4871,7 +4871,7 @@ mod tests {
     /// #8546: the owner changes an installed bundle's policy; the change is
     /// journaled, so a tracked update then applies without approval, in this
     /// service and in one that adopts the module after a restart.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_owner_changes_an_installed_bundle_policy() {
         use crate::program_update::BundleUpdate;
@@ -4942,7 +4942,7 @@ mod tests {
     /// #8546: the owner's policy chosen at install is journaled with the
     /// install, so a service that adopts the module after a restart still
     /// applies a tracked update without approval.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_install_policy_survives_a_restart() {
         use crate::program_update::BundleUpdate;
@@ -4976,7 +4976,7 @@ mod tests {
 
     /// #8546 acceptance: every refused or failed update leaves the prior
     /// install, its state and its record untouched.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_refused_or_failed_bundle_update_leaves_the_prior_install_untouched() {
         use crate::program_update::{BundleUpdateError, UpdateRefusal};
@@ -5057,7 +5057,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_guest_install_is_actor_denied_and_journals_nothing() {
         let (world, service, journal) = durable_service();
@@ -5097,7 +5097,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_install_begin_with_admin_token_is_mixed_credentials() {
         let (world, service, journal) = durable_service();
@@ -5137,7 +5137,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_revoked_mid_upload_cannot_activate() {
         let (world, service, journal) = durable_service();
@@ -5176,7 +5176,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_native_upload_is_refused() {
         let (world, service, journal) = durable_service();
