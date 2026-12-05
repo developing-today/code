@@ -219,10 +219,19 @@ fn backup_store_mutations_are_private_and_inventoried_as_gated() {
     let root = manifest_dir();
     let source_path = root.join("src/backup.rs");
     let source = fs::read_to_string(&source_path).unwrap_or_else(|e| {
-        panic!("backup admission source {} must exist: {e}", source_path.display())
+        panic!(
+            "backup admission source {} must exist: {e}",
+            source_path.display()
+        )
     });
-    assert!(source.contains("fn upload("), "raw backup upload must exist");
-    assert!(source.contains("fn delete("), "raw backup delete must exist");
+    assert!(
+        source.contains("fn upload("),
+        "raw backup upload must exist"
+    );
+    assert!(
+        source.contains("fn delete("),
+        "raw backup delete must exist"
+    );
     assert!(
         !source.contains("pub fn upload("),
         "raw backup upload must not be exposed outside its module"
