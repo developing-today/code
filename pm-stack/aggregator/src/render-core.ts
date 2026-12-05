@@ -200,6 +200,24 @@ export const UI_INTERACTION_SCRIPT = `<script>
       const dialog = document.getElementById(trigger.getAttribute("data-ui-dialog-open") || "");
       if (!(dialog instanceof HTMLDialogElement) || dialog.open) return;
       event.preventDefault();
+      if (dialog.dataset.uiFocusLoop !== "true") {
+        dialog.dataset.uiFocusLoop = "true";
+        dialog.addEventListener("keydown", (keyEvent) => {
+          if (keyEvent.key !== "Tab") return;
+          const focusables = Array.from(dialog.querySelectorAll("a[href], button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"))
+            .filter((item) => item instanceof HTMLElement && item.getClientRects().length > 0);
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (!first || !last) return;
+          if (keyEvent.shiftKey && document.activeElement === first) {
+            keyEvent.preventDefault();
+            last.focus();
+          } else if (!keyEvent.shiftKey && document.activeElement === last) {
+            keyEvent.preventDefault();
+            first.focus();
+          }
+        });
+      }
       dialog.addEventListener("close", () => trigger.focus(), { once: true });
       dialog.showModal();
       dialog.querySelector("[data-ui-dialog-heading]")?.focus();
