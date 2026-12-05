@@ -918,6 +918,47 @@ mod tests {
     }
 
     #[test]
+    fn many_waiters_yielding_turns_under_an_account_bound_all_complete() {
+        // Oracle: targeted wakes lose no grant under repeated turns and
+        // per-account bounds; every key and account settles exactly once.
+        let budget = Arc::new(GuestBurnBudget::new_with_account_bound(2, 1));
+        let mut threads = Vec::new();
+        for n in 0..48 {
+            let budget = Arc::clone(&budget);
+            threads.push(thread::spawn(move || {
+                let account = format!("account-{}", n % 4);
+                let mut permit = budget.acquire_charged(&format!("world-{n}"), &account, 1_000);
+                for turn in 1..=5_u64 {
+                    permit.yield_turn(turn * 10);
+                }
+                permit.settle(60);
+            }));
+        }
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let snapshot = budget.snapshot();
+        assert_eq!(snapshot.in_flight, 0, "every permit released");
+        assert!(snapshot.in_flight_max <= 2, "bound held: {snapshot:?}");
+        assert_eq!(budget.waiting(), 0, "no waiter left queued");
+        assert_eq!(snapshot.keys.len(), 48);
+        assert!(
+            snapshot
+                .keys
+                .values()
+                .all(|key| key.admitted == 1 && key.settled_fuel == 60),
+            "each key settled its whole spend once: {snapshot:?}"
+        );
+        assert_eq!(snapshot.accounts.len(), 4);
+        assert!(
+            snapshot.accounts.values().all(|account| {
+                account.admitted == 12 && account.settled_fuel == 12 * 60 && account.in_flight == 0
+            }),
+            "each account preserves its bound and exact charge: {snapshot:?}"
+        );
+    }
+
+    #[test]
     fn charges_are_attributed_per_key_and_an_unsettled_permit_charges_its_allowance() {
         let budget = Arc::new(GuestBurnBudget::new(4));
         budget.acquire("victim", 10_000_000).settle(120);
@@ -1047,8 +1088,8 @@ mod tests {
         // 125us epoch. Unknown calls must yield at that scale when a
         // lighter waiter is queued, rather than waiting for 125k fuel.
         let budget = Arc::new(GuestBurnBudget::new(1));
-        let mut spinner = budget
-            .acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        let mut spinner =
+            budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
         assert_eq!(spinner.call_class, CallClass::Unknown);
         let victim_budget = Arc::clone(&budget);
         let victim = thread::spawn(move || victim_budget.acquire("victim", 10).settle(10));

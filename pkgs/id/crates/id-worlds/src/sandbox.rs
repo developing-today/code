@@ -1246,9 +1246,8 @@ impl WorldInstance {
         let Some(wants) = self.wants.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(GuestCall::Wants, |instance| {
-            instance.wants_inner(&wants)
-        })?;
+        let result =
+            self.run_guest_call(GuestCall::Wants, |instance| instance.wants_inner(&wants))?;
         self.settle(GuestCall::Wants);
         if result.is_err() {
             self.poisoned = true;
@@ -1988,20 +1987,26 @@ mod tests {
             .expect("the victim queued behind the two active spinners");
 
             let started = std::time::Instant::now();
-            let completed_before_timeout = tokio::time::timeout(
+            let completed_before_timeout = match tokio::time::timeout(
                 std::time::Duration::from_millis(250),
                 &mut victim_task,
             )
             .await
-            .is_ok();
+            {
+                Ok(result) => {
+                    result.expect("the victim completed without panicking");
+                    true
+                }
+                Err(_) => false,
+            };
             let victim_wait = started.elapsed();
             let spinner_still_burning = spinner_tasks.iter().any(|task| !task.is_finished());
 
             for task in spinner_tasks {
                 task.await.unwrap();
             }
-            if !victim_task.is_finished() {
-                victim_task.await.unwrap();
+            if !completed_before_timeout {
+                victim_task.await.expect("the timed-out victim eventually completed without panicking");
             }
             let turn_state = budget.snapshot();
             let yielded = turn_state.keys["spinner-a"].yields
