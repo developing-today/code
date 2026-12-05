@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-42-34Z_verification_mcpx-ci-frontier-10471/` — #20133 slice of #10471: frontier re-verification — mcpx.yml last 15 runs: 0 success / 10 failure / 5 cancelled, 17–66 min each, no run started since 2026-12-04T12:27:39Z; wake WAKE-0452L-10471 recorded. Author: Archer lane 0452-L.
+
 - `2026-12-05T11-40-47Z_verification_issue-graph-frontier-14863/` — #20132 slice of #14863: frontier re-verification — open pool 683 vs audit baseline 777; zero legacy bands in the 546-issue priority scan; audit chain stalled at N23 since 2026-11-30; wake WAKE-0452L-14863 recorded. Author: Archer lane 0452-L.
 
 - `2026-12-05T11-33-35Z_verification_ready-pr-frontier-12280/` — #20131 slice of #12280: frontier re-verification — live roster 52 open PRs (46 draft / 6 ready); ready predicate effectively empty after holds + pkgs/id exclusions; #19485 merged mid-pass 2026-12-05T11:04:43Z; wake WAKE-0452L-12280 recorded. Author: Archer lane 0452-L.
