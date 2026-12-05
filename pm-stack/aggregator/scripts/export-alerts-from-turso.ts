@@ -65,6 +65,14 @@ async function writeAtomically(path: string, data: string, replace: boolean): Pr
   }
 }
 
+export async function writeAlertsSnapshot(output: string, envelope: unknown, replace: boolean): Promise<void> {
+  await writeAtomically(output, `${JSON.stringify(envelope, null, 2)}\n`, replace);
+  const restored = parseAlertsBackfillFile(JSON.parse(await readFile(output, "utf8")));
+  if (JSON.stringify(restored) !== JSON.stringify(envelope)) {
+    throw new Error("restored alert export did not match the validated Turso rows");
+  }
+}
+
 async function main(argv = process.argv.slice(2)): Promise<number> {
   let args: Args;
   try {
@@ -80,11 +88,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
 
   const envelope = await createTursoAlertsRemote().loadAll();
   if (args.apply) {
-    await writeAtomically(args.output!, `${JSON.stringify(envelope, null, 2)}\n`, args.replace);
-    const restored = parseAlertsBackfillFile(JSON.parse(await readFile(args.output!, "utf8")));
-    if (JSON.stringify(restored) !== JSON.stringify(envelope)) {
-      throw new Error("restored alert export did not match the validated Turso rows");
-    }
+    await writeAlertsSnapshot(args.output!, envelope, args.replace);
   }
   console.log(
     JSON.stringify({

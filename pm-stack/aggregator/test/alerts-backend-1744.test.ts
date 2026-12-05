@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AlertsStore, createAlertsStoreGetter, type Incident } from "../src/alerts.ts";
 import type { SqlClient } from "../src/sql-client.ts";
-import { parseArgs as parseExportArgs } from "../scripts/export-alerts-from-turso.ts";
+import { parseArgs as parseExportArgs, writeAlertsSnapshot } from "../scripts/export-alerts-from-turso.ts";
 import { parseArgs as parseLegacyExportArgs } from "../scripts/export-alerts-from-legacy.ts";
 import { parseArgs as parseRestoreArgs } from "../scripts/backfill-alerts-from-turso.ts";
 import { createLegacyAlertsRemote } from "../src/remote-stores.ts";
@@ -57,6 +60,43 @@ async function makeStore(alertsBackend?: string) {
 }
 
 describe("alerts ledger backend selection (#1744 slice 3)", () => {
+  test("rejects an invalid shared snapshot before creating a rollback export", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "alerts-export-1744-"));
+    try {
+      const invalidSnapshot = {
+        incidents: [],
+        incident_events: [
+          { id: 1, incident_id: "missing", at: "2026-12-05T00:00:00.000Z", kind: "opened", detail: null },
+        ],
+        notification_sends: [],
+      };
+      const newOutput = join(dir, "new-export.json");
+      await expect(writeAlertsSnapshot(newOutput, invalidSnapshot, false)).rejects.toThrow("names unknown incident");
+      await expect(readFile(newOutput, "utf8")).rejects.toThrow();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves a prior verified export when an invalid replacement is rejected", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "alerts-export-1744-"));
+    try {
+      const invalidSnapshot = {
+        incidents: [],
+        incident_events: [
+          { id: 1, incident_id: "missing", at: "2026-12-05T00:00:00.000Z", kind: "opened", detail: null },
+        ],
+        notification_sends: [],
+      };
+      const previousOutput = join(dir, "previous-export.json");
+      await writeFile(previousOutput, "previous verified export\n", { mode: 0o600 });
+      await expect(writeAlertsSnapshot(previousOutput, invalidSnapshot, true)).rejects.toThrow("names unknown incident");
+      expect(await readFile(previousOutput, "utf8")).toBe("previous verified export\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("default keeps incident, event, and send history on the existing alerts tables", async () => {
     const { store, ledger } = await makeStore();
     await store.listIncidents();
