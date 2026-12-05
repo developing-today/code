@@ -197,7 +197,7 @@
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
         "pkgs/id/packages/id-currency-quote/tests/package.roc"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/Consumer.roc",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "check_each / roc-test",
