@@ -995,26 +995,73 @@ fn test_cli_parse_peers_rpc_with_depth() {
 }
 
 #[test]
-fn test_cli_peers_depth_rejects_negative_and_preserves_non_negative_values() {
-    for argv in [
-        vec!["id", "peers", "--depth=-1"],
-        vec!["id", "peers", "--depth", "-1"],
-    ] {
-        let err = Cli::try_parse_from(argv).unwrap_err();
-        assert!(
-            err.to_string().contains("depth"),
-            "error should name depth: {err}"
-        );
-    }
+fn test_cli_peers_depth_rejects_negative_inline_value() {
+    let err = Cli::try_parse_from(["id", "peers", "--depth=-1"]).unwrap_err();
+    assert!(
+        err.to_string().contains("depth"),
+        "error should name depth: {err}"
+    );
+}
 
-    for depth in ["0", "1", "2"] {
-        let cli = Cli::try_parse_from(["id", "peers", "--depth", depth]).unwrap();
-        match cli.command {
-            Some(Command::Peers { depth: parsed, .. }) => {
-                assert_eq!(parsed, depth.parse::<i32>().unwrap());
+#[test]
+fn test_cli_peers_depth_rejects_negative_separate_value() {
+    let err = Cli::try_parse_from(["id", "peers", "--depth", "-1"]).unwrap_err();
+    assert!(
+        err.to_string().contains("depth"),
+        "error should name depth: {err}"
+    );
+}
+
+#[test]
+fn test_cli_peers_depth_repeated_parse_sequence() {
+    // A sequence of derived Clap command parses overflows libtest's small
+    // default test-thread stack, although each invocation passes alone. Run
+    // the repeated sequence with an 8 MiB CLI-sized stack so it checks the
+    // parser inputs without failing on the test harness's stack limit.
+    std::thread::Builder::new()
+        .name("id-cli-peers-depth".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            for argv in [
+                vec!["id", "peers", "--depth=-1"],
+                vec!["id", "peers", "--depth", "-1"],
+            ] {
+                let err = Cli::try_parse_from(argv).unwrap_err();
+                assert!(
+                    err.to_string().contains("depth"),
+                    "error should name depth: {err}"
+                );
             }
-            _ => panic!("Expected Peers command"),
-        }
+
+            assert_peers_depth("0", 0);
+            assert_peers_depth("1", 1);
+            assert_peers_depth("2", 2);
+        })
+        .expect("start CLI-sized parser test thread")
+        .join()
+        .expect("CLI depth parser sequence should not overflow its stack");
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_zero() {
+    assert_peers_depth("0", 0);
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_one() {
+    assert_peers_depth("1", 1);
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_two() {
+    assert_peers_depth("2", 2);
+}
+
+fn assert_peers_depth(input: &str, expected: i32) {
+    let cli = Cli::try_parse_from(["id", "peers", "--depth", input]).unwrap();
+    match cli.command {
+        Some(Command::Peers { depth, .. }) => assert_eq!(depth, expected),
+        _ => panic!("Expected Peers command"),
     }
 }
 
