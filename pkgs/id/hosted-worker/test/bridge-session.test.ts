@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
+import { BridgeRevocationRegistry } from "../src/bridge-admission.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { parseEvent, signEvent, type SignedEvent } from "../src/event.ts";
 import {
@@ -49,7 +50,9 @@ function fakeSql() {
 function makeStore(): BridgeStore {
   const sql = fakeSql();
   for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
-  return new BridgeStore(sql as never);
+  const store = new BridgeStore(sql as never);
+  new BridgeRevocationRegistry(store).synchronize([]);
+  return store;
 }
 
 function captureBatchReceipts(store: BridgeStore): unknown[] {

@@ -1,1 +1,1 @@
-package [Go9, GoText] {}
+package [Go9, GoText, Transcript] {}
