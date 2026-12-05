@@ -78,7 +78,7 @@
       "deploy": "actions",
       "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
-      "next": "Deploys from Actions through the shared staged-version gate: /version must report the merge SHA and /status must return the public relay state before the release is recorded. Aggregator heartbeat/mirror wiring is live (GET /status up, snapshotSeq advancing). Remaining: a real push subscription (0 registered at 2026-12-01 \u2014 a device-side act) and the real-device dead-man's-switch drill once one exists (#14950).",
+      "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
       "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
