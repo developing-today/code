@@ -40,6 +40,8 @@ Ratios (Rust ÷ Go): throughput **0.909×**, tool-call p99 improvement
 **Reject**, per the pre-registered thresholds: the Rust pilot is under
 1.25× throughput and under 15% p99 improvement on the tool-call class,
 which is the band where boilerplate and maintenance costs dominate. Peak
-memory is lower (0.64×), but memory was never the adopt trigger.
+memory is lower (0.64×), but memory was never the adopt trigger. The full
+per-class metrics (including CPU, cold start and binary size), response
+digests and run metadata are preserved in [`measurement.json`](measurement.json).
 
 This does not authorise a production cutover or a full mcpx rewrite.
