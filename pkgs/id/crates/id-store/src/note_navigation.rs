@@ -296,6 +296,7 @@ fn project_fork_lineages(
                 id: fork.clone(),
                 kind: NodeKind::Fork,
                 created_at,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
         for (kind, to) in [
@@ -308,6 +309,8 @@ fn project_fork_lineages(
                     from: fork.clone(),
                     to,
                     created_at,
+                    part_anchor: None,
+                    disputed: false,
                 })
                 .map_err(NoteGraphError::Graph)?;
         }
@@ -322,6 +325,8 @@ fn project_fork_lineages(
                     from: fork.clone(),
                     to: version_id(revision.id),
                     created_at: receipt_times[&revision.id],
+                    part_anchor: None,
+                    disputed: false,
                 })
                 .map_err(NoteGraphError::Graph)?;
             let Some(next) = children.get(&revision.id).filter(|next| next.len() == 1) else {
