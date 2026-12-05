@@ -12,26 +12,25 @@ class RecordingSql implements SqlClient {
     if (this.failWhen?.(statement)) throw new Error("fake shared alert ledger failure");
 
     if (/insert into (?:alerts\.incidents|public\.agg_alerts_incidents)/i.test(statement)) {
-      return [
-        {
-          id: "incident-1",
-          source: "test",
-          incident_key: "one",
-          severity: "warning",
-          title: "test incident",
-          body: null,
-          status: "open",
-          first_seen_at: "2026-12-05T00:00:00.000Z",
-          last_seen_at: "2026-12-05T00:00:00.000Z",
-          delivered_at: null,
-          escalated_at: null,
-          acked_at: null,
-          closed_at: null,
-          occurrences: 1,
-        } as unknown as T,
-      ];
+      const row: Incident = {
+        id: "incident-1",
+        source: "test",
+        incident_key: "one",
+        severity: "warning",
+        title: "test incident",
+        body: null,
+        status: "open",
+        first_seen_at: "2026-12-05T00:00:00.000Z",
+        last_seen_at: "2026-12-05T00:00:00.000Z",
+        delivered_at: null,
+        escalated_at: null,
+        acked_at: null,
+        closed_at: null,
+        occurrences: 1,
+      };
+      return [row as unknown as T];
     }
-    if (/insert into push_sends/i.test(statement)) return [{ id: 7 } as T];
+    if (/insert into push_sends/i.test(statement)) return [{ id: 7 } as unknown as T];
     return [];
   }
 }
@@ -48,7 +47,7 @@ async function makeStore(alertsBackend?: string) {
     } as NodeJS.ProcessEnv,
   );
   const store = await getStore();
-  if (!store) throw new Error("fake ledger client was not available");
+  if (!store) throw new Error("fake alert-ledger client was not available");
   return { store, ledger, pushRegistry };
 }
 
