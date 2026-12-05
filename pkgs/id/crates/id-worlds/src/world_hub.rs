@@ -79,6 +79,12 @@ pub trait WorldOpener: Send + Sync + 'static {
     /// Names of the worlds in storage.
     fn list(&self) -> Vec<String>;
 
+    /// Explicit server-configured storage partition, never a client hint or a
+    /// value inferred from a journal. `None` denotes legacy unassigned storage.
+    fn partition(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether a closed world can be reopened from storage. Only durable
     /// worlds are ever evicted.
     fn durable(&self) -> bool;

@@ -343,6 +343,13 @@ pub(crate) enum ClientFrame {
         admin_token: String,
         module_hash: String,
     },
+    /// Admin-only, one-shot, read-only update discovery for the active bundle.
+    /// Offered records are verified and filtered to newer releases of its line;
+    /// no payload fetch, policy change or install is performed.
+    DiscoverUpdates {
+        admin_token: Option<String>,
+        offered: Vec<crate::program_bundle::BundleRecord>,
+    },
     /// Admin: export the bounded ordered history, including host events.
     EventHistoryAdmin {
         admin_token: String,
@@ -789,6 +796,11 @@ pub(crate) enum ServerFrame<'a> {
     },
     ModuleEnd {
         module_hash: String,
+    },
+    /// Verified availability and indexed verification failures; never an apply.
+    UpdatesDiscovered {
+        candidates: Vec<crate::program_bundle::ProgramIdentity>,
+        unverified: Vec<(usize, String)>,
     },
     /// Starts an admin-only ordered event-history transfer.
     EventHistoryBegin {
