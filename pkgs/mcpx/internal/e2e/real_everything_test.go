@@ -105,7 +105,7 @@ func TestRealEverythingResources(t *testing.T) {
 
 	// Templates: the parameterised half of the resources surface.
 	out = e.run("resources", "--templates")
-	if !strings.Contains(out, "demo://resource/dynamic/text/{index}") {
+	if !strings.Contains(out, "demo://resource/dynamic/text/{resourceId}") {
 		t.Fatalf("templates output missing the dynamic text template:\n%s", out)
 	}
 	// Reading through a filled template exercises resources/read against
