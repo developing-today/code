@@ -326,6 +326,7 @@ var (
 	tsPropertySetRE = regexp.MustCompile(`\b(MCPX_[A-Z0-9_]+)\s*(?::|=)`)
 	// env.MCPX_FOO, process.env.MCPX_FOO, opts.env?.MCPX_FOO.
 	tsPropertyReadRE = regexp.MustCompile(`\benv\??\.(MCPX_[A-Z0-9_]+)`)
+	tsVariableDeclRE = regexp.MustCompile(`\b(?:const|let|var)\s+(MCPX_[A-Z0-9_]+)\b`)
 )
 
 // scanPluginEnv reads the plugin's TypeScript sources, not its tests or its
@@ -367,6 +368,16 @@ func scanPluginEnv(t *testing.T, root string) (sets, reads []envSite) {
 				reads = append(reads, envSite{name: m[1], file: rel, line: i + 1, how: "property"})
 			}
 			for _, m := range tsPropertySetRE.FindAllStringSubmatch(line, -1) {
+				declared := false
+				for _, d := range tsVariableDeclRE.FindAllStringSubmatch(line, -1) {
+					if d[1] == m[1] {
+						declared = true
+						break
+					}
+				}
+				if declared {
+					continue
+				}
 				sets = append(sets, envSite{name: m[1], file: rel, line: i + 1, how: "property set"})
 			}
 			for _, m := range tsQuotedRE.FindAllStringSubmatchIndex(line, -1) {

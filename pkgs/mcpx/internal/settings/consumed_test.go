@@ -150,10 +150,12 @@ func TestEverySettingIsReadSomewhere(t *testing.T) {
 
 // rawReadAllowed lists the variables Go code outside internal/settings may
 // look up by name even though they are not a script-environment contract
-// variable, with the reason. Every one is a bootstrap: the lookup happens
-// before there is a resolved Set to ask. An entry nothing needs any more
-// fails the test, so the list can only shrink by being wrong.
+// variable, with the reason. Entries are limited to bootstrap reads that
+// happen before a Set exists or caller-supplied trace context. An entry
+// nothing needs any more fails the test, so the list can only shrink by
+// being wrong.
 var rawReadAllowed = map[string]string{
+	"MCPX_TRACE_IDS": "caller-supplied trace context; the retired V1 plugin no longer synthesizes this variable, but mcpx still consumes it when a parent supplies it",
 	"MCPX_STATE_DIR": "daemon.ResolvePaths runs before any config file has " +
 		"been found, so there is no Set to read. The setting paths.state is " +
 		"folded in afterwards, in adoptSettings.",
