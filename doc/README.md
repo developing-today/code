@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T03-55-17Z_verification_pool-effort-frontier-after-19980-d4-complete/` — #19997 slice of #9399: frontier re-verification after PR #19980 (D4 reconciliation, merged 2026-12-05T02:19:40Z) — D4 track exhausted, children #19789–#19793 all closed with merged PRs (#19858, #19939, follow-on #19940 via #19941); programme stays open under its epic guard, frontier is the post-D4 design-mill tracks. Wake WAKE-2107O-9399. Author: Archer lane 2107-O.
+
 - `2026-12-05T03-49-49Z_verification_backup-mesh-frontier-after-19985/` — #19999 slice of #9093: frontier re-verification after slice #19985 — frontier unmoved; #14251 (class-A first restore verification, queue task 23915) still `status/blocked`/`queue/parked`, untouched since 2026-12-04T05:14:57Z; newest open-leg activity #13456 at 2026-12-04T22:52:10Z (parked on queued Fleet handle `fp_4a04c49db07d47a1ce8e5a70c9fdeb09`). Author: Archer lane 2107-I.
 
 - `2026-12-05T03-45-56Z_verification_fork-upkeep-frontier-after-19982-19890/` — #19995 slice of #10395: frontier re-verification after PRs #19982 (OpenChamber lead feature gaps, merged 2026-12-05T02:30:04Z) and #19890 (desktop lifecycle gaps, merged 2026-12-05T02:57:39Z), on top of #18832 (OpenCode v2 comparison) — gap-analysis track landed; remaining frontier is acceptance item 1, upstream merges into both forks with both building green. Wake WAKE-2107O-10395. Author: Archer lane 2107-O.
