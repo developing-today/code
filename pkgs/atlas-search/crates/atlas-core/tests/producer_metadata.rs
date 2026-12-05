@@ -77,8 +77,8 @@ fn assert_v1_item(
     );
     let fields = projection.fields.expect("current projection fields");
     assert_eq!(
-        fields.get("source"),
-        item.source.as_deref().map(Value::from)
+        fields.get("source").and_then(Value::as_str),
+        item.source.as_deref()
     );
     assert_eq!(fields.get("kind"), Some(&Value::from(kind)));
     assert_eq!(fields.get("sensitivity"), Some(&Value::from("personal")));
