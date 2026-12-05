@@ -343,10 +343,11 @@ impl NavGraph {
     /// # Errors
     ///
     /// [`GraphError::DuplicateNode`] when the id is already present.
-    pub fn insert_node(&mut self, node: Node) -> Result<(), GraphError> {
+    pub fn insert_node(&mut self, mut node: Node) -> Result<(), GraphError> {
         if self.nodes.contains_key(&node.id) {
             return Err(GraphError::DuplicateNode(node.id));
         }
+        node.disputed = false;
         self.nodes.insert(node.id.clone(), node);
         Ok(())
     }
