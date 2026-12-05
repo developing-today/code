@@ -1,5 +1,6 @@
 """Class-A restore verification writes watchdog receipts only after manifest matches."""
 
+import contextlib
 import importlib.util
 import itertools
 import json
@@ -43,7 +44,7 @@ class FakeRestic:
                 f'CREATE TABLE sample(value TEXT); INSERT INTO sample VALUES ("{db}");\n'
             )
             sqlite_path = fixture / f"{db}.sqlite"
-            with sqlite3.connect(sqlite_path) as conn:
+            with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
                 conn.executescript(dump.read_text())
             manifest = VERIFY.CLASS_A.build_manifest_from_dump_file(
                 db, str(sqlite_path), str(dump), "2026-12-05T00:00:00Z"
@@ -84,7 +85,7 @@ class FakeRestic:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if "sqlite3" in argv[0]:
             db_path = argv[-1]
-            with sqlite3.connect(db_path) as conn:
+            with contextlib.closing(sqlite3.connect(db_path)) as conn:
                 conn.executescript(kwargs["stdin"].read().decode())
             return subprocess.CompletedProcess(argv, 0, "", "")
         raise AssertionError(f"unexpected command: {argv}")

@@ -109,6 +109,8 @@ def _restore_one(
         )
     try:
         expected = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(expected, dict):
+            raise ValueError("manifest must be a JSON object")
         exported_at = expected["exported_at"]
         tables = expected["tables"]
         if (
