@@ -12,5 +12,6 @@
     "allowImportingTsExtensions": true,
     "noUncheckedIndexedAccess": false
   },
-  "include": ["mcpx/*.ts", "mcpx-session.ts"]
+  "include": ["v2/**/*.ts", "../core/**/*.ts"],
+  "exclude": ["v2/**/*.test.ts"]
 }
