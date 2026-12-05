@@ -1505,6 +1505,7 @@ async fn graph_app_page_carries_the_organising_panel_without_a_form() {
         "organise-status",
         "changes-more",
         "changes",
+        "composed",
     ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
     }
@@ -1562,6 +1563,110 @@ async fn starting_a_collection_never_replaces_one() {
     let (s, j, _) = post_json(&router, "/api/core-graph/collection", start("  ")).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "field_required");
+}
+
+#[tokio::test]
+async fn composed_view_draws_embeds_in_live_and_hides_what_the_viewer_cannot_read() {
+    let (router, _dir) = make_router().await;
+    let unavailable = json!({ "ok": false, "status": "unavailable" });
+
+    // A live embed follows its target; a snapshot embed keeps the pin.
+    for body in [
+        json!({ "id": "ana-src", "title": "Source", "body": "first words",
+                "owner": "ana", "object_policy": "public", "actor": "ana" }),
+        json!({ "id": "ana-host", "title": "Host", "body": "host words",
+                "owner": "ana", "object_policy": "public", "actor": "ana",
+                "inner_embeds": [
+                    { "link_id": "e-live", "target_id": "ana-src", "kind": "live" },
+                    { "link_id": "e-snap", "target_id": "ana-src", "kind": "snapshot" }
+                ] }),
+    ] {
+        let (s, _, _) = post_json(&router, "/api/core-graph/object", body).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/edit",
+        json!({ "id": "ana-src", "body": "second words", "actor": "ana" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, j) = get_req(
+        &router,
+        "/api/core-graph/compose?id=ana-host&viewer=outsider",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&j).unwrap();
+    assert_eq!(j["kind"], "object");
+    assert_eq!(j["body"], "host words");
+    assert_eq!(j["embeds"][0]["kind"], "live");
+    assert_eq!(j["embeds"][0]["body"], "second words");
+    assert_eq!(j["embeds"][1]["kind"], "snapshot");
+    assert_eq!(j["embeds"][1]["body"], "first words");
+
+    // An embed the viewer may not read is a bare slot: nothing of its
+    // title, body or area reaches them, though they can read the host.
+    let (s, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=public-note-1&viewer=outsider",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let text = String::from_utf8(raw.clone()).unwrap();
+    // (The host's own body names its target, as its author wrote it.)
+    for secret in ["Private Security Incident", "Rotate keys", "security-ops"] {
+        assert!(!text.contains(secret), "leaked {secret}");
+    }
+    let j: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(
+        j["embeds"],
+        json!([{ "link_id": "d2-embed-1", "status": "unavailable" }])
+    );
+
+    // Someone who may read the target sees it, and its own inner embed is
+    // still judged by their rights alone, one level deep.
+    let (_, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=public-note-1&viewer=authorized-member",
+    )
+    .await;
+    let j: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(j["embeds"][0]["status"], "shown");
+    assert_eq!(j["embeds"][0]["body"], "Rotate keys.");
+    assert!(!String::from_utf8(raw).unwrap().contains("INNER-SECRET"));
+    let (_, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=priv-outer-with-inner&viewer=bob",
+    )
+    .await;
+    let text = String::from_utf8(raw).unwrap();
+    assert!(text.contains("Outer granted content"));
+    assert!(!text.contains("INNER-SECRET"));
+
+    // An unreadable object answers exactly as a missing one.
+    for path in [
+        "/api/core-graph/compose?id=priv-doc&viewer=outsider",
+        "/api/core-graph/compose?id=no-such-thing&viewer=outsider",
+    ] {
+        let (s, _, j) = get_req(&router, path).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(serde_json::from_slice::<Value>(&j).unwrap(), unavailable);
+    }
+
+    // A collection lists only the members the viewer may read.
+    let (s, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=col-mixed&viewer=outsider",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(j["kind"], "collection");
+    assert_eq!(
+        j["members"],
+        json!([{ "id": "pub-item", "title": "Public Item", "body": "Visible member" }])
+    );
 }
 
 #[tokio::test]
