@@ -3204,7 +3204,7 @@ test("audio leaf model: generated multipart invariant changes only the model spa
       const original = Buffer.concat([prefix, Buffer.from("opencode-route/t-transcribe"), suffix]);
       const snapshot = Buffer.from(original);
       const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
-        method: "POST", headers: { "content-type": `multipart/form-data; boundary="${boundary}"` }, body: original,
+        method: "POST", headers: { "content-type": `multipart/form-data; note="; boundary=bogus;"; boundary="${boundary}"` }, body: original,
       });
       assert.equal(res.status, 200, `case ${n}: ${await res.text()}`);
       assert.deepEqual(p.leafA.last.raw, Buffer.concat([prefix, Buffer.from("m-a"), suffix]), `case ${n}`);
@@ -3231,6 +3231,16 @@ test("audio leaf model: malformed or ambiguous multipart never reaches providers
     for (const body of bodies) {
       const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
         method: "POST", headers: { "content-type": "multipart/form-data; boundary=b" }, body,
+      });
+      assert.equal(res.status, 400, await res.text());
+    }
+    for (const contentType of [
+      "multipart/form-data; boundary=b; boundary=different",
+      'multipart/form-data; boundary="unterminated',
+      "multipart/form-data",
+    ]) {
+      const res = await fetch(`${p.base}/v1/audio/transcriptions?model=opencode-route/t-transcribe`, {
+        method: "POST", headers: { "content-type": contentType }, body: `--b\r\n${modelPart}\r\n--b--\r\n`,
       });
       assert.equal(res.status, 400, await res.text());
     }

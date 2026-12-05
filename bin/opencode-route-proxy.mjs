@@ -3679,10 +3679,7 @@ const handleRerank = async (req, res, body) => {
 
 // Parse parameters without mistaking semicolons inside quoted values for
 // new parameters. Ambiguous names/dispositions must not select a form field.
-const formDisposition = (headers) => {
-  const lines = headers.split("\r\n").filter((line) => /^content-disposition:/i.test(line));
-  if (lines.length !== 1) return null;
-  const value = lines[0].slice(lines[0].indexOf(":") + 1);
+const mimeParameters = (value, kind) => {
   const parts = [];
   let start = 0;
   let quoted = false;
@@ -3693,7 +3690,7 @@ const formDisposition = (headers) => {
   }
   if (quoted) return null;
   parts.push(value.slice(start));
-  if (parts.shift().trim().toLowerCase() !== "form-data") return null;
+  if (parts.shift().trim().toLowerCase() !== kind) return null;
   const params = new Map();
   for (const part of parts) {
     const match = /^\s*([^=\s]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^"\s;]+))\s*$/.exec(part);
@@ -3705,12 +3702,18 @@ const formDisposition = (headers) => {
   return params;
 };
 
+const formDisposition = (headers) => {
+  const lines = headers.split("\r\n").filter((line) => /^content-disposition:/i.test(line));
+  if (lines.length !== 1) return null;
+  return mimeParameters(lines[0].slice(lines[0].indexOf(":") + 1), "form-data");
+};
+
 // Locate only a real, non-file model part and the closing delimiter. Offsets
 // stay in bytes: decoding the file as UTF-8 or replacing strings corrupts audio.
 const multipartModelForm = (buf, contentType) => {
-  const match = /(?:^|;)\s*boundary=(?:"([^"\r\n]+)"|([^;\s]+))/i.exec(contentType || "");
-  if (!match) return null;
-  const marker = Buffer.from(`--${match[1] || match[2]}`);
+  const boundaryValue = mimeParameters(contentType || "", "multipart/form-data")?.get("boundary");
+  if (!boundaryValue || /[\r\n]/.test(boundaryValue)) return null;
+  const marker = Buffer.from(`--${boundaryValue}`);
   const nextBoundary = (from) => {
     let at = from;
     while ((at = buf.indexOf(marker, at)) !== -1) {
