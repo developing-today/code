@@ -653,6 +653,7 @@ async fn query_session<I: SessionIo>(
                         match service.world().metrics().await {
                             Ok(mut metrics) => {
                                 metrics.host_capacity = Some(hub.capacity_metrics());
+                                metrics.overload = Some(hub.overload_report());
                                 if !send_json(
                                     service.frame_meter(),
                                     io,

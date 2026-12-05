@@ -1355,6 +1355,17 @@ fn semantic_event_change(
 }
 
 /// Handle one frame from a joined participant. Returns `false` to end the session.
+fn is_guest_work(frame: &ClientFrame) -> bool {
+    matches!(
+        frame,
+        ClientFrame::Chat { .. }
+            | ClientFrame::Input { .. }
+            | ClientFrame::Paste { .. }
+            | ClientFrame::Pointer { .. }
+            | ClientFrame::FormResult { .. }
+    )
+}
+
 async fn handle_client_frame<I: SessionIo>(
     hub: &WorldHub,
     service: &WorldService,
@@ -1421,6 +1432,7 @@ async fn handle_client_frame<I: SessionIo>(
                 &ServerFrame::Error {
                     message: &message,
                     code: Some("stale_decision"),
+                    retryable: None,
                 },
             )
             .await
@@ -1436,6 +1448,21 @@ async fn handle_client_frame<I: SessionIo>(
                 view_state,
                 screen_patches,
                 caller_account,
+            )
+            .await;
+        }
+    }
+    if is_guest_work(&frame) {
+        let _ = hub.capacity_metrics();
+        if hub.overload_report().actions.refuse_new_guest_work {
+            return send_json(
+                service.frame_meter(),
+                io,
+                &ServerFrame::Error {
+                    message: "host capacity is temporarily saturated; retry this guest operation",
+                    code: Some("capacity_overload"),
+                    retryable: Some(true),
+                },
             )
             .await;
         }
@@ -2028,6 +2055,7 @@ async fn handle_client_frame<I: SessionIo>(
             match world.metrics().await {
                 Ok(mut metrics) => {
                     metrics.host_capacity = Some(hub.capacity_metrics());
+                    metrics.overload = Some(hub.overload_report());
                     return send_json(service.frame_meter(), io, &ServerFrame::Metrics { metrics })
                         .await;
                 }
@@ -2393,7 +2421,16 @@ async fn send_error_with_code<I: SessionIo>(
     code: Option<&str>,
     message: &str,
 ) -> bool {
-    send_json(meter, io, &ServerFrame::Error { message, code }).await
+    send_json(
+        meter,
+        io,
+        &ServerFrame::Error {
+            message,
+            code,
+            retryable: None,
+        },
+    )
+    .await
 }
 
 async fn send_delegation<I: SessionIo>(

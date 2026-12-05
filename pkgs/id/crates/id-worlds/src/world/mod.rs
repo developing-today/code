@@ -43,6 +43,7 @@ mod http_fetch;
 mod journal;
 mod metrics;
 pub mod native_handoff;
+pub mod overload;
 mod provider_broker;
 mod replica;
 mod replication;
@@ -106,6 +107,9 @@ pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
     NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
     serve_native_peer,
+};
+pub use overload::{
+    OverloadActions, OverloadController, OverloadLevel, OverloadReport, OverloadSignal,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{
