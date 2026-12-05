@@ -101,8 +101,12 @@ export async function route(request: Request, io: Io): Promise<Response> {
     if (!routed) return new Response("not found", { status: 404, headers: SECURITY });
     return (await io.host(request, PAGE_MS)) ?? unreachablePage();
   }
-  if (url.pathname === "/console/health" && request.method === "GET") {
-    const body = (await (await io.state(request)).json()) as Record<string, unknown>;
+  if ((url.pathname === "/console/health" || url.pathname === "/health") && request.method === "GET") {
+    const stateRequest =
+      url.pathname === "/health"
+        ? new Request(new URL("/console/health", url), { method: request.method, headers: request.headers })
+        : request;
+    const body = (await (await io.state(stateRequest)).json()) as Record<string, unknown>;
     // The hostname it is built for is said too: the host's setup script
     // will not put any other hostname behind this Worker.
     const nowMs = io.now();
@@ -113,6 +117,25 @@ export async function route(request: Request, io: Io): Promise<Response> {
     return new Response(JSON.stringify({ ...body, version: io.version, deployedAt, ageSeconds, host: io.publicHost }), {
       headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY },
     });
+  }
+
+  // Projects is the Program page's pool section now (#1497). Keep its
+  // dashboard query contract at the front door so the redirect applies
+  // even when the laptop tunnel is unavailable.
+  if (url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
+    const keep = new URLSearchParams();
+    const area = url.searchParams.get("area");
+    if (area) keep.set("area", area);
+    for (const facet of ["status", "kind"]) {
+      const value = url.searchParams.get(facet);
+      if (value) keep.set(facet, value);
+    }
+    for (const [key, value] of url.searchParams) {
+      if (key === "view" || key === "viewer" || key.startsWith("vf.")) keep.set(key, value);
+    }
+    const query = keep.toString();
+    const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
+    return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
   }
 
   const forHost = request.clone() as Request;

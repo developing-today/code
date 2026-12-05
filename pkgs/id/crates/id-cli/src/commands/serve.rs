@@ -68,7 +68,7 @@ use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use p2panda_core::Hash;
-#[cfg(all(feature = "world", feature = "sandbox"))]
+#[cfg(all(feature = "world-state", feature = "sandbox-exec"))]
 use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use tokio::fs as afs;
@@ -113,25 +113,25 @@ use protocols::{
 };
 #[cfg(feature = "web")]
 use startup::build_blob_gate;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use startup::{
     StartedServerConfig, seed_world_directory, start_server_config, start_server_config_persisted,
 };
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 use startup::{
     serve_freshness_window, serve_pull_policy, server_config_directory_path, world_protocol_for,
 };
 pub use worlds::{
     DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, build_access_policy, resolve_world_idle_secs,
 };
-// `worlds` gates its world-hosting items behind `feature = "world"`; these
+// `worlds` gates its world-hosting items behind `feature = "world-state"`; these
 // imports split the same way so the no-world build compiles (#13843).
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 use worlds::{
     OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, discover_platform_dir, mail_sink,
     partition_create_refused, resolve_compiler, visible_worlds, world_visible,
 };
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use worlds::{WORLDS_DIR, world_dir};
 use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
@@ -150,7 +150,7 @@ macro_rules! status {
 }
 
 /// Like [`status!`], for stderr.
-#[cfg(any(feature = "web", feature = "world"))]
+#[cfg(any(feature = "web", feature = "world-state"))]
 macro_rules! status_err {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -856,7 +856,7 @@ fn validate_world_options(
         world_module.is_none() || world,
         "--world-module requires --world"
     );
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     id_worlds::world_hub::validate_world_name(world_name)?;
     ensure!(
         world_cap_policy == "deny" || world_cap_policy == "grant-on-use",
@@ -870,7 +870,7 @@ fn validate_world_options(
         !world_source_only || world,
         "--world-source-only requires --world"
     );
-    #[cfg(not(feature = "world"))]
+    #[cfg(not(feature = "world-state"))]
     let _ = world_name;
     Ok(())
 }
@@ -1004,7 +1004,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     // error, and run startup provisioning from it. No flag = no file
     // read and exactly today's behaviour. The loaded state stays in
     // scope for the pull-gate and freshness slices that consume it.
-    #[cfg(not(feature = "world"))]
+    #[cfg(not(feature = "world-state"))]
     if server_config.is_some() {
         anyhow::bail!(
             "--server-config was given, but this id binary was built without \
@@ -1012,7 +1012,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
              rebuild with `--features world` to serve with one"
         );
     }
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     let started_server_config = match &server_config {
         Some(path) => {
             let started = start_server_config_persisted(path, &groups_log)?;
@@ -1034,7 +1034,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     // otherwise the live directory view treats them as anonymous.
     // Ephemeral worlds hold no directory file to seed: their state
     // is in-memory and ends with the process, like the world itself.
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     if let Some(started) = &started_server_config {
         if world && !ephemeral {
             let seeded = seed_world_directory(&started.config, &world_dir(&world_name))?;
@@ -1050,11 +1050,11 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     // the same startup config load. No config keeps the code default (open).
     #[cfg(feature = "web")]
     let event_sync_policy = {
-        #[cfg(feature = "world")]
+        #[cfg(feature = "world-state")]
         {
             serve_pull_policy(started_server_config.as_ref())
         }
-        #[cfg(not(feature = "world"))]
+        #[cfg(not(feature = "world-state"))]
         {
             id_events::pull_policy::PullPolicy::Open
         }
@@ -1124,7 +1124,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         telnet_app,
     };
     validate_protocol_options(&protocol_opts, bind, &app_discovery.apps)?;
-    #[cfg(not(feature = "world"))]
+    #[cfg(not(feature = "world-state"))]
     let _ = (&world_allowed_caps, &world_module_trust_keys);
     let key = load_or_create_keypair(KEY_FILE).await?;
     let node_id: EndpointId = key.public();
@@ -1346,7 +1346,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     // Every world lives in one hub, shared by the Iroh protocol and the web
     // bridge. The default world opens now so a bad journal fails startup.
     // The serving node's answer on `host.sock` (#10697), stopped at exit.
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     let envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>> =
         started_server_config.as_ref().map(|started| {
             Arc::new(
@@ -1358,9 +1358,9 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 ),
             ) as Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>
         });
-    #[cfg(all(feature = "world", unix))]
+    #[cfg(all(feature = "world-state", unix))]
     let mut host_control: Option<tokio::task::JoinHandle<()>> = None;
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     let world_hub = if world {
         use id_worlds::world_hub::{HubLimits, WorldHub};
         let runtime = id_caps::world_limits::RuntimeLimits::from_args(&world_runtime)?;
@@ -1557,7 +1557,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     } else {
         None
     };
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     let outbox_flush = match &world_hub {
         Some(hub) if !ephemeral => Some(hub.spawn_outbox_flush(
             std::time::Duration::from_secs(OUTBOX_FLUSH_SECS),
@@ -1565,12 +1565,15 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         )),
         _ => None,
     };
-    #[cfg(not(feature = "world"))]
-    ensure!(!world, "this build has no world support (feature `world`)");
+    #[cfg(not(feature = "world-state"))]
+    ensure!(
+        !world,
+        "this build has no world-state support (feature `world-state`)"
+    );
 
     // The world protocol instance is shared between its ALPN registration and
     // the meta protocol, which exposes its abuse counters (#4918).
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     let world_protocol = world_hub.as_ref().map(|hub| {
         world_protocol_for(
             hub.clone(),
@@ -1579,11 +1582,11 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         )
     });
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     let abuse_handle = world_protocol
         .as_ref()
         .map(id_worlds::world_net::WorldProtocol::abuse_handle);
-    #[cfg(not(feature = "world"))]
+    #[cfg(not(feature = "world-state"))]
     let abuse_handle: Option<std::sync::Arc<std::sync::Mutex<id_core::abuse::AbuseEvaluator>>> =
         None;
 
@@ -1612,7 +1615,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         inner.local_operator = Some(local_operator);
     }
 
-    #[cfg(all(feature = "world", feature = "ssh"))]
+    #[cfg(all(feature = "world-state", feature = "ssh"))]
     let (ssh_tunnel, ssh_tunnel_port) = id_worlds::world_ssh::SshTunnelProtocol::deferred();
     // #2147 slice 3b: a second handle on the meta handler, kept so
     // the publication manager built below can register its
@@ -1683,7 +1686,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         ),
         None => router_builder,
     };
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     let router_builder = match (world_hub.as_ref(), world_protocol) {
         (Some(hub), Some(world_protocol)) => {
             let envelope_protocol = id_sync::envelope_net::EnvelopeProtocol::new(hub.clone());
@@ -1712,7 +1715,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         }
         _ => router_builder,
     };
-    #[cfg(all(feature = "world", feature = "ssh"))]
+    #[cfg(all(feature = "world-state", feature = "ssh"))]
     let router_builder = router_builder.accept(id_worlds::world_ssh::SSH_TUNNEL_ALPN, ssh_tunnel);
     let router_builder = match &gallery {
         Some(gallery) => {
@@ -1945,7 +1948,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         (Some(port), Some(hub)) => {
             let listener = tokio::net::TcpListener::bind(SocketAddr::new(bind, port)).await?;
             let ssh_port = listener.local_addr()?.port();
-            #[cfg(feature = "world")]
+            #[cfg(feature = "world-state")]
             let _ = ssh_tunnel_port.set(ssh_port);
             let host_key = id_worlds::world_ssh::load_or_create_host_key(
                 id_worlds::world_ssh::SSH_HOST_KEY_FILE,
@@ -2010,7 +2013,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             access.writers().len()
         );
     }
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     if world {
         status!(
             "world {world_name}: enabled (iroh {})",
@@ -2068,14 +2071,14 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             // admit path's account check sees the provisioned
             // accounts and its `AccountVerified` appends land in the
             // same journal.
-            #[cfg(feature = "world")]
+            #[cfg(feature = "world-state")]
             let seitan_state = id_web::SeitanState::new(
                 id_directory::directory::Directory::open(&server_config_directory_path(
                     &groups_log,
                 ))?,
                 serve_freshness_window(started_server_config.as_ref()),
             );
-            #[cfg(not(feature = "world"))]
+            #[cfg(not(feature = "world-state"))]
             let seitan_state = id_web::SeitanState::default();
             // #8214 slice 4: the transport-advertisement minter the
             // web surface serves at
@@ -2192,7 +2195,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 } else {
                     status!("web: http://{shown_host}:{}", listener_addr.port());
                 }
-                #[cfg(feature = "world")]
+                #[cfg(feature = "world-state")]
                 if world {
                     match &target {
                         WebContentTarget::Explorer => {
@@ -2428,18 +2431,18 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         let _ = ssh_task.await;
     }
     protocol_handles.shutdown().await;
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     if let Some(flush) = outbox_flush {
         flush.abort();
         let _ = flush.await;
     }
-    #[cfg(all(feature = "world", unix))]
+    #[cfg(all(feature = "world-state", unix))]
     if let Some(control) = host_control {
         control.abort();
         let _ = control.await;
         let _ = fs::remove_file(id_worlds::host_control::socket_path(Path::new(WORLDS_DIR)));
     }
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     if let Some(hub) = &world_hub {
         hub.shutdown_all().await;
     }
@@ -2480,7 +2483,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::{Config as ProptestConfig, TestCaseError};
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn partition_scoped_server_sees_only_its_own_worlds() {
         // #3898: a partition-scoped server lists and finds only worlds bound
@@ -3136,7 +3139,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn test_the_server_ceiling_is_the_named_list_or_the_default_ceiling() {
         assert_eq!(
@@ -3197,7 +3200,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn mail_sink_picks_one_transport_and_refuses_an_unusable_relay() {
         let loopback: SocketAddr = "127.0.0.1:25".parse().unwrap();
@@ -3213,7 +3216,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn world_names_are_bounded_and_are_a_single_path_segment() {
         for bad in [
@@ -3875,7 +3878,7 @@ mod tests {
 
     // #5119 slice 1: serve loads a ServerConfig through --server-config.
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     fn serve_config_dir(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("id-serve-config-{name}-{}", std::process::id()));
@@ -3884,7 +3887,7 @@ mod tests {
         dir
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn start_server_config_applies_provisioning() {
         let dir = serve_config_dir("applies");
@@ -3922,7 +3925,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn start_server_config_persisted_survives_a_restart() {
         let dir = serve_config_dir("persisted");
@@ -3970,7 +3973,7 @@ mod tests {
     /// provisions must land in the directory the serving world
     /// actually loads (`.id-worlds/<name>/directory.jsonl`), not
     /// only in the directory beside the groups log.
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn seed_world_directory_provisions_configured_accounts() {
         let dir = serve_config_dir("world-seed");
@@ -4011,7 +4014,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn start_server_config_fails_startup_on_a_malformed_file() {
         let dir = serve_config_dir("malformed");
@@ -4024,7 +4027,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn start_server_config_fails_startup_on_a_missing_file() {
         let dir = serve_config_dir("missing");
@@ -4034,7 +4037,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn serve_pull_policy_defaults_to_open_without_a_config() {
         assert_eq!(
@@ -4045,7 +4048,7 @@ mod tests {
 
     /// #5119: the live event-sync gate takes its policy from the loaded
     /// config's `[policy] pull_policy`, not from the code default.
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn serve_pull_policy_reads_the_configured_policy_table() {
         let dir = serve_config_dir("pull-policy");
@@ -4061,7 +4064,7 @@ mod tests {
 
     /// #8487: without a server config, seitan admission serves under
     /// the code default window (5 minutes), exactly as before.
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn serve_freshness_window_defaults_without_a_config() {
         assert_eq!(
@@ -4073,7 +4076,7 @@ mod tests {
     /// #8487: the live admission path takes its window from the
     /// loaded config's `[policy] freshness_window_seconds`, not from
     /// the code default.
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn serve_freshness_window_reads_the_configured_window() {
         let dir = serve_config_dir("freshness-window");
@@ -4090,7 +4093,7 @@ mod tests {
     // #2247: the loaded [budgets] must reach the world protocol serve
     // registers, not just the parser.
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[tokio::test]
     async fn serve_world_protocol_enforces_configured_budgets() {
         let dir = serve_config_dir("budgets");
@@ -4137,7 +4140,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[tokio::test]
     async fn serve_world_protocol_defaults_budgets_without_config() {
         let world = id_worlds::world::WorldHandle::spawn(
@@ -4172,7 +4175,7 @@ mod tests {
         assert_eq!(server_config, Some(PathBuf::from("ops.toml")));
     }
 
-    #[cfg(feature = "world")]
+    #[cfg(feature = "world-state")]
     #[test]
     fn conventional_platform_checkout_is_used_only_when_built() {
         let root = tempfile::tempdir().unwrap();

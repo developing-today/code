@@ -1,5 +1,9 @@
 # Declared but never read
 
+> The OpenCode V1 plugin findings below are historical. The V1 adapter was
+> retired by PR #19876; current integration behavior is documented in
+> [opencode-plugin-v2.md](opencode-plugin-v2.md).
+
 A knob that does nothing is worse than one that does not exist. A missing flag
 fails loudly at the prompt; a flag that parses, appears in `--help`, appears in
 `mcpx config --schema` and then changes nothing costs somebody an afternoon
@@ -88,10 +92,10 @@ path-string grep called dead that the accessor scan cleared.
 ### Legitimately external
 
 `plugin.bin`, `plugin.binArgs`, `plugin.backend`, `plugin.toolTiming`,
-`plugin.env`, `plugin.instructions`, `plugin.tools` are read by the TypeScript
-plugin through `process.env`, by the exact name the registry derives
-(`mcpx-session.ts:180-191`, `mcpx/daemon.ts:848-850`). Verified, and now
-guarded: a plugin-scoped setting whose variable appears nowhere in
+`plugin.instructions`, and `plugin.tools` are read by the TypeScript plugin
+through `process.env`, by the exact name the registry derives. The V1-only
+`plugin.env` and `plugin.headless` settings were removed with the adapter in
+#2841. A plugin-scoped setting whose variable appears nowhere in
 `plugin/**/*.ts` fails the test. README mentions do not count — a README can
 describe a knob nobody wired.
 
@@ -113,14 +117,10 @@ The plugin honoured four variables the registry had never heard of, which
 breaks the registry's promise from the other side: `mcpx settings` was supposed
 to answer "what will the plugin do" without anybody reading TypeScript.
 `plugin.remember` and `plugin.annotate` are now declared.
-`MCPX_PLUGIN_HEADLESS` and `MCPX_PLUGIN_DAEMON_TOOLS` were allowlisted at the
-time, because their defaults are computed at boot — whether the plugin is on
-the main thread, whether discovery was ambiguous — so a declared *value* would
-be right in one of the two realms the plugin runs in and wrong in the other.
-They are declared now, as `plugin.headless` and `plugin.daemonTools`
-(`internal/settings/plugin.go:105`, `:114`), with the default `auto`: `auto` is
-the declared name for "work it out from the process shape", which is the thing
-a number could not express.
+The V1-only `plugin.headless` and `plugin.env` settings were removed when the
+V1 adapter was retired by #2841. `plugin.daemonTools` remains declared and
+defaults to `auto`, because its answer depends on whether discovery was
+ambiguous.
 
 ## The guard
 

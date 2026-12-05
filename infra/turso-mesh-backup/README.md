@@ -16,6 +16,20 @@ and one timer per database implementing the slice-1 stagger plan
 (`turso-mesh-class-a.py plan`): atlas Saturday, fleet-platform
 Sunday, fleet-queue Monday, all 05:10 + `RandomizedDelaySec=30m`.
 
+The class-B daily composition is
+`systemd/turso-mesh-restic-class-b.service` plus
+`turso-mesh-restic-class-b.timer` (repo-shipped, not installed or
+activated by this slice). Its strict entrypoint is
+`pkgs/cold-store-reaper/scripts/turso-mesh-restic-class-b-daily.sh`:
+the timer calls it with `--today`; a supervised/manual replay may pass
+`--date YYYY-MM-DD`. It captures the complete one-name-per-line output of
+`turso db list`, then passes that inventory and date through the class-B
+cohort planner, class-B `turso-mesh-export-one.sh` adapter, and Restic
+runner. The runner validates the due plan before export. Its JSON run
+record includes date, cohort, excluded class-A names, and per-database
+outcomes. A failed or empty Turso inventory stops before the runner can
+export or snapshot anything.
+
 The service's export seam is
 `pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh --db NAME
 --dump PATH --sqlite PATH`. It strictly accepts one class-A database,
@@ -35,6 +49,12 @@ by name; it is never committed or copied into the Nix store.
 
 Secrets are by name only: the repository URL and the NAME of the
 restic password variable arrive through the unit's EnvironmentFile,
-materialized from Bitwarden at install time. No live export, R2
-write, or credential access happens in this slice — live first light
-is the follow-on slice under #13455.
+materialized from Bitwarden at install time; the same local-only file
+contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B
+coverage uses fake Turso, exporter, compressor, and Restic executables.
+This slice does not perform a live export, R2 write, or timer activation.
+
+Restic re-encrypts snapshot metadata when copying between repositories, so a
+copied snapshot receives a new storage ID. Its `original` field retains the
+source snapshot ID. Mesh verification compares these lineage IDs and rejects
+missing, extra, or duplicate lineages without removing destination snapshots.

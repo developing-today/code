@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use tokio::sync::oneshot;
 
 mod delivery;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 mod function_tick;
 mod moderation;
 mod portal;
@@ -22,18 +22,81 @@ mod portal;
 pub(in crate::world::actor) use delivery::DeliveryOutcome;
 
 impl WorldActor {
-    /// Durably record `entry`, or turn the world read-only.
-    pub(super) fn persist(&mut self, entry: JournalEntry) -> Result<()> {
-        // The replay barrier fences the funnel (#13938 item 2): while
-        // it stands, a mutation append is refused with the typed
-        // `ReplayBarrierError` — never silently queued — and the
-        // refusal happens before any stamp is journaled, so a refused
-        // append leaves no trace in the journal. Control entries
-        // (stamps, receipts, lease entries) are exempt: the barrier's
-        // own bookkeeping must land while it stands.
-        self.core
-            .check_replay_barrier(&entry)
-            .map_err(anyhow::Error::new)?;
+    /// Recheck a participant's authority after program preparation and
+    /// immediately before a retained event reaches the journal.
+    pub(super) fn reauthorize_event(
+        &self,
+        token: &JoinCapability,
+        required: WorldScopes,
+        event: &WorldEvent,
+    ) -> Result<()> {
+        let participant = self.core.authorize(token, required)?;
+        ensure!(
+            participant == event.participant_id,
+            "prepared event participant changed during admission"
+        );
+        Ok(())
+    }
+
+    /// Repeat the complete input validation at commit time, including the
+    /// signed-move check when the client supplied a signed move.
+    pub(super) fn reauthorize_input(
+        &self,
+        token: &JoinCapability,
+        input: &[u8],
+        signed_move: Option<&[u8]>,
+        event: &WorldEvent,
+    ) -> Result<()> {
+        let checked = match signed_move {
+            Some(bytes) => self
+                .core
+                .prepare_input_signed(token, input, bytes)
+                .map(|(event, _)| event)?,
+            None => self.core.prepare_input(token, input)?,
+        };
+        ensure!(
+            checked == *event,
+            "prepared world input changed during admission"
+        );
+        Ok(())
+    }
+
+    /// Repeat entity reference, scope, capability and input-bound validation
+    /// at the commit boundary.
+    pub(super) fn reauthorize_entity_input(
+        &self,
+        token: &JoinCapability,
+        entity_ref: &str,
+        input: &[u8],
+        event: &WorldEvent,
+    ) -> Result<()> {
+        let checked = self.core.prepare_entity_input(token, entity_ref, input)?;
+        ensure!(
+            checked == *event,
+            "prepared entity input changed during admission"
+        );
+        Ok(())
+    }
+
+    /// Fixed journal commit gate shared by append, batch and transaction
+    /// paths. Validate the replay fence, actor state, write lease and
+    /// prepared sequence before any append stamp or event is written.
+    fn check_commit_gate(&self, entries: &[JournalEntry]) -> Result<()> {
+        let mut next_sequence = self.core.sequence;
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+            if let JournalEntry::Committed { event } = entry {
+                next_sequence = next_sequence
+                    .checked_add(1)
+                    .context("world sequence exhausted")?;
+                ensure!(
+                    event.sequence == next_sequence,
+                    "prepared world event is stale"
+                );
+            }
+        }
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -42,6 +105,26 @@ impl WorldActor {
             !self.storage_failed,
             "world storage failed; the world is read-only"
         );
+        let lease_control_only = !entries.is_empty()
+            && entries.iter().all(|entry| {
+                matches!(
+                    entry,
+                    JournalEntry::LeaseGranted { .. }
+                        | JournalEntry::LeaseRenewed { .. }
+                        | JournalEntry::LeaseHandedOff { .. }
+                        | JournalEntry::LeaseRevoked { .. }
+                        | JournalEntry::LeaseWriteRejected { .. }
+                )
+            });
+        if !lease_control_only {
+            self.check_do_lease()?;
+        }
+        Ok(())
+    }
+
+    /// Durably record `entry`, or turn the world read-only.
+    pub(super) fn persist(&mut self, entry: JournalEntry) -> Result<()> {
+        self.check_commit_gate(std::slice::from_ref(&entry))?;
         let world_id = self.core.world_id().to_owned();
         let replication_sender = self.replication_sender.clone();
         if let Some(journal) = self.journal.as_mut() {
@@ -110,22 +193,7 @@ impl WorldActor {
     /// feed from a snapshot; otherwise each entry is appended to the
     /// feed in order.
     pub(super) fn persist_batch(&mut self, entries: &[JournalEntry]) -> Result<()> {
-        // The replay barrier fences the funnel (#13938 item 2): a
-        // batch carrying any mutation append is refused whole while
-        // the barrier stands — never partially applied, never queued.
-        for entry in entries {
-            self.core
-                .check_replay_barrier(entry)
-                .map_err(anyhow::Error::new)?;
-        }
-        ensure!(
-            !self.read_only,
-            "world is read-only (replica); local mutations are refused"
-        );
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
+        self.check_commit_gate(entries)?;
         let world_id = self.core.world_id().to_owned();
         let replication_sender = self.replication_sender.clone();
         if let Some(journal) = self.journal.as_mut() {
@@ -225,6 +293,8 @@ impl WorldActor {
             return;
         }
         struct Staged {
+            token: JoinCapability,
+            input: Vec<u8>,
             candidate: WorldEvent,
             records: Option<Records>,
             reply: oneshot::Sender<Result<WorldEvent>>,
@@ -270,6 +340,8 @@ impl WorldActor {
                     self.core
                         .note_staged_spend(candidate.participant_id, &mut staged_spends);
                     staged.push(Staged {
+                        token,
+                        input,
                         candidate,
                         records,
                         reply,
@@ -302,7 +374,28 @@ impl WorldActor {
                     event: staged.candidate.clone(),
                 })
                 .collect();
-            match self.persist_batch(&entries) {
+            let mut staged_spends = HashMap::new();
+            let reauthorized = staged.iter().try_for_each(|staged| {
+                let checked = self.core.prepare_input_staged(
+                    &staged.token,
+                    &staged.input,
+                    staged.candidate.sequence,
+                    &staged_spends,
+                )?;
+                ensure!(
+                    checked == staged.candidate,
+                    "prepared world input changed during admission"
+                );
+                self.core
+                    .note_staged_spend(staged.candidate.participant_id, &mut staged_spends);
+                Ok(())
+            });
+            if reauthorized.is_err() {
+                // The staged prefix has already run through the program;
+                // don't serve that uncommitted state after policy changed.
+                self.program_healthy = false;
+            }
+            match reauthorized.and_then(|()| self.persist_batch(&entries)) {
                 Ok(()) => {
                     for staged in staged {
                         match self.core.commit_prepared(staged.candidate) {
@@ -319,18 +412,32 @@ impl WorldActor {
                     }
                 }
                 Err(error) => {
-                    // persist_batch has marked storage failed; no staged
-                    // input may be acknowledged. The first reply carries
-                    // the append error itself, the rest the storage state
-                    // every later command will also see.
-                    let mut replies = staged.into_iter();
-                    if let Some(first) = replies.next() {
-                        let _ = first.reply.send(Err(error));
-                    }
-                    for staged in replies {
-                        let _ = staged.reply.send(Err(anyhow::anyhow!(
-                            "world storage failed; the world is read-only"
-                        )));
+                    // The staged prefix ran through the program but was not
+                    // committed, regardless of whether admission or journal
+                    // persistence refused it.
+                    self.program_healthy = false;
+                    if self.storage_failed {
+                        // persist_batch has marked storage failed; no staged
+                        // input may be acknowledged. The first reply carries
+                        // the append error itself, the rest the storage state
+                        // every later command will also see.
+                        let mut replies = staged.into_iter();
+                        if let Some(first) = replies.next() {
+                            let _ = first.reply.send(Err(error));
+                        }
+                        for staged in replies {
+                            let _ = staged.reply.send(Err(anyhow::anyhow!(
+                                "world storage failed; the world is read-only"
+                            )));
+                        }
+                    } else {
+                        // A batch is one admission transaction: if any
+                        // staged participant is no longer authorized, none
+                        // of its prepared events may reach the journal.
+                        let message = format!("{error:#}");
+                        for staged in staged {
+                            let _ = staged.reply.send(Err(anyhow::anyhow!(message.clone())));
+                        }
                     }
                 }
             }
@@ -358,18 +465,7 @@ impl WorldActor {
     /// read-only. Builder install events and their audit attribution must never
     /// be split across a crash.
     pub(super) fn persist_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
-        // The replay barrier fences the funnel (#13938 item 2): a
-        // transaction carrying any mutation append is refused whole
-        // while the barrier stands.
-        for entry in entries {
-            self.core
-                .check_replay_barrier(entry)
-                .map_err(anyhow::Error::new)?;
-        }
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
+        self.check_commit_gate(entries)?;
         if let Some(journal) = self.journal.as_mut() {
             let started = std::time::Instant::now();
             // The transaction is one append operation at the funnel:
@@ -1087,7 +1183,7 @@ impl WorldActor {
                 "now": self.core.clock().now_ms(),
             });
             if self.deliver(event.to_string()).await.delivered() {
-                #[cfg(feature = "sandbox")]
+                #[cfg(feature = "sandbox-exec")]
                 self.fire_function_tick().await;
             }
         }

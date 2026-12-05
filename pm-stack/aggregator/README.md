@@ -683,10 +683,10 @@ content, and reads the appended record back before reporting success.
 
 ### Store backend: Turso (#6815)
 
-Four stores that used to live only as laptop-local JSON under the
-aggregator's state dir are canonical in Turso. Dashboard comments
-joined the same switch under #1744 (Move 1, step 2). The
-`PM_AGG_STORE_BACKEND` switch picks exactly one active backend:
+The four #6815 stores (actions, activity ingestion, usage snapshots,
+and AA last-good), dashboard comments, roadmap annotations, and saved
+views use the same `PM_AGG_STORE_BACKEND` switch. It picks exactly one
+active backend:
 
 | Store              | `file` backend                                           | `turso` backend                                |
 | ------------------ | -------------------------------------------------------- | ---------------------------------------------- |
@@ -695,9 +695,11 @@ joined the same switch under #1744 (Move 1, step 2). The
 | Usage snapshots    | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`) | `agg_usage_snapshots`                          |
 | AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
 | Dashboard comments | `comments.json` (`PM_AGG_COMMENTS_FILE`)                 | `shared_comments` (contract `20261122_0001`)   |
+| Roadmap annotations | `roadmap-annotations.json` (`PM_AGG_ROADMAP_ANNOTATIONS_FILE`) | `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases` |
+| Saved views         | `views.json` (`PM_AGG_VIEWS_FILE`)                         | `agg_views` (contract `20261129_0002`)         |
 
-Roadmap annotations remain on the file backend until a separate reader and
-writer cutover. To copy a stable `roadmap-annotations.json` snapshot into
+Before switching a deployment to `turso`, copy a stable
+`roadmap-annotations.json` snapshot into
 `agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, inspect it
 first with the default dry-run:
 
@@ -708,8 +710,29 @@ bun run scripts/backfill-roadmap-annotations-to-turso.ts --annotations PATH
 Pause the aggregator before applying, then add `--apply` to that command. The
 importer retains the source file, refuses conflicting immutable IDs or aliases
 before any write, and checks both tables with a fresh readback. A partial
-transport failure is safe to retry. This does not change
-`PM_AGG_STORE_BACKEND` or cut over live reads or writes.
+transport failure is safe to retry. The runtime store follows the same switch:
+`file` reads and writes the JSON store; `turso` reads and appends through the
+shared tables. There is no dual-write or silent local-file fallback. The code
+change adds this backend path but does not claim a live backfill or deployment.
+After Turso accepts new annotations, changing back to `file` requires a
+verified remote-to-file restore first; the retained pre-cutover JSON is not
+automatically kept current.
+
+Saved views follow the same guarded cutover. Before selecting `turso`, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` to validate and
+preview the `views.json` import. Pause the aggregator, apply with `--apply`,
+and require the importer's fresh readback to verify every source row before
+changing `PM_AGG_STORE_BACKEND`. The backfill is idempotent for identical IDs
+and refuses conflicting content. In `turso` mode all reads and mutations use
+`agg_views`; the local file is neither read nor written. Once Turso accepts
+new view changes, restore a fresh verified export of `agg_views` to
+`views.json` before switching back to `file`—the retained pre-cutover file
+will be stale. Pause the aggregator, preview with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE"`,
+then write and verify the replacement with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE" --apply --replace`.
+This code change adds the backend path but does not claim a live backfill or
+deployment.
 
 Rules the implementation holds to:
 
@@ -723,16 +746,23 @@ Rules the implementation holds to:
   aggregator stores; the collector writes only its `aa-last-good`
   document and is recorded as writer `fleet-feed-collector`
   (`PM_AGG_STORE_WRITER`). Rows carry that identity.
-- **Local files are a cache.** With `turso` active, any remaining
+- **Local files are not implicit fallbacks.** With `turso` active, any remaining
   local copy (`actions.json`, `activity-ingestion.json`,
-  `snapshots/`, `aa-last-good.json`, `comments.json`) is a rebuildable cache, not the
-  source of truth: a fresh state dir boots empty and reconstructs from
-  Turso (covered by `test/store-remote-backends.test.ts`).
+  `snapshots/`, `aa-last-good.json`, `comments.json`, `views.json`) is a rebuildable
+  cache, not the source of truth: a fresh state dir boots empty and
+  reconstructs from Turso (covered by `test/store-remote-backends.test.ts`
+  and `test/views-backend-1744.test.ts`).
+  `roadmap-annotations.json` is retained as a pre-cutover rollback snapshot;
+  it is not read or written in Turso mode and must be restored from a verified
+  remote export before switching back to `file` after remote writes.
+  The same rule applies to `views.json`; after a Turso view mutation, restore
+  the current remote rows before switching back.
 - **Schema is consumed, not redesigned.** `agg_actions` follows the
   #3142 contract in migration `20261105_0001`; the additive
   `20261116_0001_aggregator_remote_stores` adds the activity, snapshot
-  and document tables, and `20261122_0001_shared_comments` (#1744) adds
-  the comments table. Those PostgreSQL files are the contract; the
+  and document tables, `20261122_0001_shared_comments` (#1744) adds
+  the comments table, and `20261129_0002_agg_views` adds saved views.
+  Those PostgreSQL files are the contract; the
   live Turso tables mirror them, and `src/turso-stores.ts`
   (`storeStatement`) translates the statements in
   `src/remote-stores.ts` to SQLite.

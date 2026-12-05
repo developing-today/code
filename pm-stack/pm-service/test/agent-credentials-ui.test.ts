@@ -108,15 +108,14 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(handler(new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`, { method: "POST" }))).toBeNull();
   });
 
-  test("worker serves the page with no tenant store configured", async () => {
+  test("worker fails closed when browser OAuth is not configured", async () => {
     const env: PmServiceEnv = {};
     const response = await handlePmServiceFetch(
       new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`),
       env,
     );
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("text/html");
-    expect(await response.text()).toContain("Mint a credential");
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "browser login is not configured" });
   });
 
   test("worker rejects an unauthenticated page request when browser auth is configured", async () => {
