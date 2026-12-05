@@ -17,10 +17,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_currency_registry::{
-    AccountKind, AllocError, Allocation, Allocator, CURRENCY_RANGE_START, CurrencyRecord,
-    CurrencyStatus, InMemoryStore, IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP,
-    RegisterAccount, RegisterCurrency, Registry, RegistryError, SYSTEM_RANGE_END, Store as _,
-    StoreError, SupplyPolicy,
+    AccountKind, AllocError, Allocator, CURRENCY_RANGE_START, CurrencyRecord, CurrencyStatus,
+    InMemoryStore, IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP, RegisterAccount,
+    RegisterCurrency, Registry, RegistryError, SYSTEM_RANGE_END, Store as _, StoreError,
+    SupplyPolicy, store::Allocation,
 };
 
 fn register_input(currency_id: &str, issuer_id: &str, symbol: &str) -> RegisterCurrency {
@@ -170,12 +170,11 @@ fn duplicate_currency_ledger_is_rejected_without_corrupting_freeze_target() {
         .insert_currency(record("currency-a", "alice", "AAA"))
         .unwrap();
 
-    // The duplicate ledger must be rejected, rather than accepted and
-    // overwriting the ledger-to-currency index.
-    assert!(
-        store
-            .insert_currency(record("currency-b", "bob", "BBB"))
-            .is_err()
+    // The duplicate ledger must be a typed constraint refusal, rather
+    // than accepted and overwriting the ledger-to-currency index.
+    assert_eq!(
+        store.insert_currency(record("currency-b", "bob", "BBB")),
+        Err(StoreError::DuplicateCurrencyLedger(ledger_id))
     );
     assert_eq!(
         store
@@ -209,6 +208,71 @@ fn duplicate_currency_ledger_is_rejected_without_corrupting_freeze_target() {
             .map(|c| c.currency_id.as_str()),
         Some("currency-a")
     );
+}
+
+#[test]
+fn currency_ledger_lookup_preserves_the_admitted_one_to_one_model() {
+    // Model oracle: each allocated ledger maps to exactly the first
+    // admitted currency; conflicting later admissions cannot alter it.
+    let mut store = InMemoryStore::new();
+    let mut admitted = Vec::new();
+    for index in 0..16u32 {
+        let ledger_id = CURRENCY_RANGE_START + index;
+        store
+            .insert_allocation(Allocation {
+                ledger_id,
+                kind: LedgerKind::Currency,
+                owner_ref: format!("currency-{index}"),
+            })
+            .unwrap();
+        let first_id = format!("currency-{index}");
+        let first = CurrencyRecord {
+            ledger_id,
+            currency_id: first_id.clone(),
+            name: format!("AAA {index}"),
+            symbol: format!("AAA{index}"),
+            scale: 2,
+            issuer_id: format!("issuer-{index}"),
+            supply_policy: SupplyPolicy {
+                mintable: true,
+                cap: None,
+                policy_uri: None,
+            },
+            status: CurrencyStatus::Active,
+            graph_object_id: None,
+        };
+        store.insert_currency(first).unwrap();
+        let conflict = CurrencyRecord {
+            ledger_id,
+            currency_id: format!("other-{index}"),
+            name: format!("OTHER {index}"),
+            symbol: format!("OTHER{index}"),
+            scale: 2,
+            issuer_id: format!("other-issuer-{index}"),
+            supply_policy: SupplyPolicy {
+                mintable: true,
+                cap: None,
+                policy_uri: None,
+            },
+            status: CurrencyStatus::Active,
+            graph_object_id: None,
+        };
+        assert!(store.insert_currency(conflict).is_err());
+        admitted.push((first_id, ledger_id));
+    }
+
+    for (currency_id, ledger_id) in admitted {
+        assert_eq!(
+            store.currency_by_id(&currency_id).map(|row| row.ledger_id),
+            Some(ledger_id)
+        );
+        assert_eq!(
+            store
+                .currency_by_ledger(ledger_id)
+                .map(|row| row.currency_id.as_str()),
+            Some(currency_id.as_str())
+        );
+    }
 }
 
 #[test]
