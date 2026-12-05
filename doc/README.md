@@ -42,6 +42,20 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T10-58-49Z_verification_override-ledger-frontier-18342-after-19951/` — #20076 slice of #18342: frontier re-verification after slice 3 (PR #19951) — frontier UNMOVED since 2026-12-05T00:38:23Z; sole remainder = scheduled-switch wiring with #18338; wake WAKE-2307N-18342 recorded. Author: Archer lane 2307-N.
+
+- `2026-12-05T10-55-18Z_verification_quota-plane-frontier-1149-after-triage-20261204/` — #20074 slice of #1149: frontier re-verification after the 2026-12-04 triage refresh (task 27082) — frontier UNMOVED: roster fully closed, acceptance remainder in non-roster children #1173/#2490 unchanged; wake WAKE-2307N-1149 recorded. Author: Archer lane 2307-N.
+
+- `2026-12-05T10-52-52Z_verification_fleet-orchestration-frontier-12950-after-20023/` — #20073 slice of #12950: frontier re-verification after slice #20023 (PR #20037) — frontier UNMOVED: newest open-sub update #1334 2026-12-05T00:27:00Z predates the slice; wake WAKE-2307N-12950 recorded. Author: Archer lane 2307-N.
+
+- `2026-12-05T03-49-54Z_verification_override-ledger-frontier-after-19951/` — #19996 slice of #18342: frontier re-verification after slice 3 (PR #19951, merged 2026-12-05T00:37:49Z) — all three standalone units on main (#18883 ledger, #19930 pre-switch gate, #19951 post-switch probe closure); remaining frontier is the rebuild/switch wiring leg sequenced after U2 #18338 (OPEN). Wake WAKE-2107O-18342. Author: Archer lane 2107-O.
+
+- `2026-12-05T04-04-53Z_verification_sso-frontier-9086-after-19957/` — #20006 slice of #9086: frontier re-verification after PR #19957 (slice #19956) — live roster of 8 sub-issues re-read, frontier verdict + wake WAKE-2137N-9086 recorded. Author: Archer lane 2137-N.
+
+- `2026-12-05T04-09-02Z_verification_hosted-editions-frontier-9078-after-19962/` — #20012 slice of #9078: frontier re-verification after PR #19962 (slice #19959) — live roster of 13 sub-issues re-read, frontier verdict + wake WAKE-2137N-9078 recorded. Author: Archer lane 2137-N.
+
+- `2026-12-05T05-37-29Z_verification_pool-routing-frontier-8991-after-20019/` — #20072 slice of #8991: frontier re-verification after slice #20019 (PR #20035) — frontier UNMOVED: sole open sub #9563 unmoved since 2026-12-02; wake WAKE-2307N-8991 recorded. Author: Archer lane 2307-N.
+
 - `2026-12-05T05-39-39Z_verification_mcpx-epic-frontier-8993-after-20049/` — #20069 slice of #8993: frontier re-verification after slice #20049 (PR #20055) — frontier MOVED at child level: the epic's sole open sub-issue #12459 had its frontier slice #20003 land via PR #20022 MERGED 2026-12-05T04:49:08Z, discharging the live-owned frontier the #20049 record noted; #12459 updated_at itself unchanged; wake WAKE-2307I-8993 recorded. Author: Archer lane 2307-I.
 
 - `2026-12-05T05-36-46Z_verification_workers-programme-frontier-14866-after-20047/` — #20068 slice of #14866: frontier re-verification after slice #20047 (PR #20054) — frontier UNMOVED since 2026-12-05T04:57:06Z; newest non-slice roster update CF-6 #14946 at 2026-12-05T02:58:11Z predates the slice; 21-entry roster re-read; wake WAKE-2307I-14866 recorded. Author: Archer lane 2307-I.
