@@ -701,6 +701,7 @@ async fn session_lists_own_doors_including_retained_unlinked_history() {
     );
     // A pending claim for the same account appears in the link read
     // too, distinct from its current doors.
+    register_claim(&h, "google", PENDING_SUB, "drew");
     // A separately enrolled account must not leak its identity rows.
     h.identities
         .enroll("github", "other-account-sub", "test")
