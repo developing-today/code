@@ -113,6 +113,107 @@ pub struct AtlasVersionKey {
     pub version_seq: u64,
 }
 
+/// A C8 link bound to an existing immutable Atlas version. The source link is
+/// retained verbatim so kind, URL, locator, evidence and confidence are not lost.
+/// This is a projection descriptor, not a stored edge or a signed ID event.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProjectedC8Link {
+    pub link: crate::c8_profile::C8Link,
+    pub target: AtlasVersionKey,
+}
+
+/// Resolve a canonical C8 web target in the caller's Atlas view. The lookup must
+/// use the caller's scope and return an existing version, never synthesize an ID
+/// from the URL. Authorization is checked on that exact immutable version.
+/// Missing, denied, and noncanonical targets all abstain without a descriptor.
+/// No traversal, signing, or query ranking is performed here.
+pub fn project_c8_link(
+    link: &crate::c8_profile::C8Link,
+    mut lookup: impl FnMut(&str) -> Option<AtlasVersionKey>,
+    mut authorized: impl FnMut(&AtlasVersionKey) -> bool,
+) -> Option<ProjectedC8Link> {
+    if !(link.target_id.starts_with("https://") || link.target_id.starts_with("http://"))
+        || crate::c8_profile::sanitize_url(&link.target_id).as_deref()
+            != Some(link.target_id.as_str())
+    {
+        return None;
+    }
+    let target = lookup(&link.target_id)?;
+    if !authorized(&target) {
+        return None;
+    }
+    Some(ProjectedC8Link {
+        link: link.clone(),
+        target,
+    })
+}
+
+#[cfg(test)]
+mod c8_target_tests {
+    use super::*;
+    use crate::c8_profile::{C8Link, LinkKind};
+    use proptest::prelude::*;
+
+    #[test]
+    fn c8_target_preserves_evidence_and_exact_version() {
+        // Oracle: lossless source metadata + explicit immutable-version binding.
+        let mut link = C8Link::explicit(LinkKind::MentionsIssue, "https://github.com/a/b/issues/1");
+        link.source_locator = Some("report.md:12".into());
+        let key = AtlasVersionKey {
+            file_id: "issue-record".into(),
+            version_seq: 3,
+        };
+        let projected = project_c8_link(
+            &link,
+            |url| {
+                assert_eq!(url, link.target_id);
+                Some(key.clone())
+            },
+            |candidate| candidate == &key,
+        )
+        .expect("authorized target must resolve");
+        assert_eq!(projected.link, link);
+        assert_eq!(projected.target, key);
+    }
+
+    proptest! {
+        #[test]
+        fn c8_target_abstains_unless_present_and_authorized(present in any::<bool>(), allowed in any::<bool>(), seq in any::<u64>()) {
+            // Oracle invariant: a descriptor exists iff lookup AND authorization succeed.
+            let link = C8Link::inferred(LinkKind::RelatedError, "https://example.com/error", 0.75);
+            let key = AtlasVersionKey { file_id: "record".into(), version_seq: seq };
+            let result = project_c8_link(&link, |_| present.then(|| key.clone()), |_| allowed);
+            prop_assert_eq!(result.is_some(), present && allowed);
+            if let Some(result) = result {
+                prop_assert_eq!(result.link, link);
+                prop_assert_eq!(result.target, key);
+            }
+        }
+    }
+
+    #[test]
+    fn c8_target_rejects_noncanonical_urls_before_lookup() {
+        // Oracle: canonical URL contract; invalid input never reaches the index.
+        for url in [
+            "not-a-url",
+            "HTTPS://EXAMPLE.COM/page",
+            "https://example.com/page#fragment",
+            "https://user:pass@example.com/page",
+            "https://example.com/?token=secret",
+        ] {
+            let link = C8Link::explicit(LinkKind::LinksPage, url);
+            assert!(
+                project_c8_link(
+                    &link,
+                    |_| panic!("must not look up {url}"),
+                    |_| panic!("must not authorize")
+                )
+                .is_none()
+            );
+        }
+    }
+}
+
 /// One immutable version, with a note operation only if explicitly selected
 /// as a historical head transition.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
