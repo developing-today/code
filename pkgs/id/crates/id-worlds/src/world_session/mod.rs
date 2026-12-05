@@ -1354,18 +1354,21 @@ fn semantic_event_change(
     }
 }
 
-/// Handle one frame from a joined participant. Returns `false` to end the session.
-fn is_guest_work(frame: &ClientFrame) -> bool {
-    matches!(
-        frame,
-        ClientFrame::Chat { .. }
-            | ClientFrame::Input { .. }
-            | ClientFrame::Paste { .. }
-            | ClientFrame::Pointer { .. }
-            | ClientFrame::FormResult { .. }
-    )
+/// Required scope for a guest operation that may dispatch user code.
+fn guest_work_scope(frame: &ClientFrame) -> Option<WorldScopes> {
+    match frame {
+        ClientFrame::Chat { .. } => Some(WorldScopes::CHAT),
+        ClientFrame::Input { .. } | ClientFrame::Paste { .. } | ClientFrame::Pointer { .. } => {
+            Some(WorldScopes::INPUT)
+        }
+        // Form results have an additional live effect grant checked inside
+        // the actor; they remain on that existing boundary until it has a
+        // side-effect-free preflight for the grant as well as JOIN.
+        _ => None,
+    }
 }
 
+/// Handle one frame from a joined participant. Returns `false` to end the session.
 async fn handle_client_frame<I: SessionIo>(
     hub: &WorldHub,
     service: &WorldService,
@@ -1452,7 +1455,10 @@ async fn handle_client_frame<I: SessionIo>(
             .await;
         }
     }
-    if is_guest_work(&frame) {
+    if let Some(required) = guest_work_scope(&frame) {
+        if world.authorize(token.clone(), required).await.is_err() {
+            return send_error(service.frame_meter(), io, "join denied").await;
+        }
         let _ = hub.capacity_metrics();
         if hub.overload_report().actions.refuse_new_guest_work {
             return send_json(
