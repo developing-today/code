@@ -27,6 +27,7 @@ import type { CoverageRemote, CoverageRepoRow, CoverageReportRow, CoverageSnapsh
 import type { FeedRemote, FeedSnapshotRow } from "./feed-backfill.ts";
 import type { IdentityRegistryRemote, IdentitySessionRow } from "./identity-registry-backfill.ts";
 import type { SavedViewRow, ViewsRemote } from "./views-backfill.ts";
+import type { SavedView, ViewsRuntimeRemote } from "./views.ts";
 import type {
   AlertIncidentEventRow,
   AlertIncidentRow,
@@ -46,6 +47,7 @@ export interface StoreRemotes {
   aaLastGood: DocumentRemote & AppendOnlyDocumentRemote;
   comments: CommentsRemote;
   roadmapAnnotations: RoadmapAnnotationsRemote;
+  views: ViewsRemote & ViewsRuntimeRemote;
 }
 
 type GetClient = () => Promise<SqlClient | null>;
@@ -1113,7 +1115,9 @@ export function viewFromRow(row: Record<string, unknown>): SavedViewRow {
   };
 }
 
-export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClient): ViewsRemote {
+export function createTursoViewsRemote(
+  getClient: GetClient = getTursoStoreClient,
+): ViewsRemote & ViewsRuntimeRemote {
   return {
     async loadAll(): Promise<SavedViewRow[]> {
       const db = await requireClient(getClient);
@@ -1121,6 +1125,88 @@ export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClien
         `select ${VIEW_COLUMNS} from public.agg_views order by id asc`,
       );
       return rows.map(viewFromRow);
+    },
+
+    async insertView(view: SavedView): Promise<void> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `insert into public.agg_views (${VIEW_COLUMNS}) values (${[
+          sqlStr(view.id),
+          sqlStr(view.name),
+          sqlStr(view.owner),
+          sqlJson(view.filters),
+          view.isDefault ? "true" : "false",
+          `${sqlStr(view.createdAt)}::timestamptz`,
+          `${sqlStr(view.updatedAt)}::timestamptz`,
+        ].join(", ")}) returning ${VIEW_COLUMNS}`,
+      );
+      if (rows.length !== 1) throw new Error("agg_views insert did not return the saved view");
+    },
+
+    async renameView(id: string, owner: string, name: string, updatedAt: string): Promise<SavedView | null> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `update public.agg_views set name = ${sqlStr(name)}, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+          `where id = ${sqlStr(id)} and owner = ${sqlStr(owner)} returning ${VIEW_COLUMNS}`,
+      );
+      return rows[0] ? viewFromRow(rows[0]) : null;
+    },
+
+    async removeView(id: string, owner: string): Promise<boolean> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `delete from public.agg_views where id = ${sqlStr(id)} and owner = ${sqlStr(owner)} returning id`,
+      );
+      return rows.length > 0;
+    },
+
+    async setDefaultView(
+      id: string | null,
+      owner: string,
+      updatedAt: string,
+    ): Promise<{ changed: boolean; view: SavedView | null }> {
+      const db = await requireClient(getClient);
+      if (id === null) {
+        await db.query(
+          `update public.agg_views set is_default = false, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+            `where owner = ${sqlStr(owner)} and is_default = true`,
+        );
+        return { changed: true, view: null };
+      }
+
+      const existing = await db.query<Record<string, unknown>>(
+        `select ${VIEW_COLUMNS} from public.agg_views where id = ${sqlStr(id)} and owner = ${sqlStr(owner)}`,
+      );
+      if (!existing[0]) return { changed: false, view: null };
+      if (viewFromRow(existing[0]).isDefault) return { changed: true, view: viewFromRow(existing[0]) };
+      if (!db.batch) throw new Error("Turso store client does not support atomic saved-view default changes");
+
+      // The partial unique index allows one default per owner. Clearing
+      // the old row and setting the target must share one transaction;
+      // an UPDATE CASE can hit the unique index row-by-row depending on
+      // row order. The rollback guard runs if any write or COMMIT fails.
+      await db.batch([
+        { sql: "begin" },
+        {
+          condition: { type: "ok", step: 0 },
+          sql:
+            `update public.agg_views set is_default = false, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+            `where owner = ${sqlStr(owner)} and is_default = true`,
+        },
+        {
+          condition: { type: "ok", step: 1 },
+          sql:
+            `update public.agg_views set is_default = true, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+            `where id = ${sqlStr(id)} and owner = ${sqlStr(owner)}`,
+        },
+        { condition: { type: "ok", step: 2 }, sql: "commit" },
+        { condition: { type: "not", cond: { type: "ok", step: 3 } }, sql: "rollback" },
+      ]);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${VIEW_COLUMNS} from public.agg_views where id = ${sqlStr(id)} and owner = ${sqlStr(owner)}`,
+      );
+      if (!rows[0]) throw new Error("agg_views default target disappeared during update");
+      return { changed: true, view: viewFromRow(rows[0]) };
     },
 
     async insertViews(views: readonly SavedViewRow[]): Promise<void> {
@@ -1370,5 +1456,6 @@ export function createTursoRemotes(
     aaLastGood: createTursoDocumentRemote(getClient, writer),
     comments: createTursoCommentsRemote(getClient),
     roadmapAnnotations: createTursoRoadmapAnnotationsRemote(getClient),
+    views: createTursoViewsRemote(getClient),
   };
 }

@@ -243,6 +243,9 @@ pub struct MetricsSnapshot {
     /// Host-wide aggregate, populated by the hub's metrics endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_capacity: Option<HostCapacitySnapshot>,
+    /// Active host-wide pressure policy, populated by the session stats path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overload: Option<super::overload::OverloadReport>,
     /// Write locality (#2275): per-region journal write counts.
     pub write_locality: WriteLocalitySnapshot,
     /// Sustained hotness over the retained snapshot window (#2275),
@@ -701,6 +704,7 @@ impl WorldMetrics {
                 .session_outbound_overflow
                 .load(Ordering::Relaxed),
             host_capacity: None,
+            overload: None,
             write_locality: self.write_locality_snapshot(),
             hotness: super::hotness::HotnessReport::default(),
         };
