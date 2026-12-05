@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,11 +14,18 @@ const profileDir = resolve(opencodeDir, "v2-profile");
 const profileConfig = readFileSync(resolve(profileDir, "opencode.jsonc"), "utf8");
 const profilePlugin = readFileSync(resolve(profileDir, "plugins/mcpx-session-v2/index.ts"), "utf8");
 const packageJson = JSON.parse(readFileSync(resolve(opencodeDir, "package.json"), "utf8"));
-const v1Deployed = readFileSync(resolve(opencodeDir, "plugin/mcpx-session.ts"));
-const v1Packaged = readFileSync(resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx-session.ts"));
+const retiredV1Paths = [
+  resolve(opencodeDir, "plugin/mcpx-session.ts"),
+  resolve(opencodeDir, "plugin/mcpx-tui.tsx"),
+  resolve(opencodeDir, "plugin/mcpx"),
+  resolve(opencodeDir, "plugin/core"),
+  resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx-session.ts"),
+  resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx-tui.tsx"),
+  resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx"),
+];
 
-test("pins the v2 plugin SDK directly", () => {
-  assert.equal(packageJson.dependencies?.["@opencode/plugin"], "2.1.4");
+test("pins the repository's V2 plugin SDK directly", () => {
+  assert.equal(packageJson.dependencies?.["@opencode/plugin"], "2.4.3");
 });
 
 test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {
@@ -27,8 +34,12 @@ test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {
   assert.match(profilePlugin, /pkgs\/mcpx\/plugin\/opencode\/v2\/index\.ts/);
 });
 
-test("the v1 deployed plugin remains byte-identical to its package mirror", () => {
-  assert.deepEqual(v1Deployed, v1Packaged);
+test("the v1 mcpx plugin is retired from source and the deployed tree", () => {
+  assert.deepEqual(
+    retiredV1Paths.filter(existsSync),
+    [],
+    "v1 plugin entrypoints and their copied package tree must not ship",
+  );
 });
 
 async function unusedLocalPort() {
