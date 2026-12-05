@@ -1,6 +1,6 @@
 name: pm-notify automatic deploy
 
-# Route the machine notification Worker through the shared Wrangler versions
+# Route the machine notification Worker through the shared wrangler versions
 # release gate. It verifies /version and /status before recording the commit.
 on:
   push:
