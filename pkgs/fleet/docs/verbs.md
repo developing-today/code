@@ -96,12 +96,12 @@ Client for the repo-queue broker. It supports direct broker transport and the co
 
 ### `queue session`
 
-| Subcommand                           | Purpose                                                                    |
-| ------------------------------------ | -------------------------------------------------------------------------- |
+| Subcommand                           | Purpose                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `inspect HANDLE [--json]`            | Read stored session and coordinator claim-status response/errors without refresh, dispatch, or writes. |
-| `status HANDLE_OR_OWNER/REPO#RUN_ID` | Refresh and show run state and URL.                                        |
-| `result HANDLE_OR_OWNER/REPO#RUN_ID` | Show the run result and whether it is terminal.                            |
-| `list`                               | List locally recorded sessions; `--mine` filters to the current submitter. |
+| `status HANDLE_OR_OWNER/REPO#RUN_ID` | Refresh and show run state and URL.                                                                    |
+| `result HANDLE_OR_OWNER/REPO#RUN_ID` | Show the run result and whether it is terminal.                                                        |
+| `list`                               | List locally recorded sessions; `--mine` filters to the current submitter.                             |
 
 `inspect` reads a stored handle (local or backend mirror, newest `updated_at` wins) and returns JSON with `session`, raw `coordinator` response, and nullable `local_read_error`, `session_read_error` (mirror), and `coordinator_read_error`. Missing sessions and absent claim handles produce null data; read failures remain named even when another source succeeds. It does not resolve portable run IDs through GitHub, refresh/expire sessions, dispatch granted claims, confirm/release/settle claims, or persist anything. `status`/`result` retain their refreshing behavior and can dispatch a newly granted queued job.
 

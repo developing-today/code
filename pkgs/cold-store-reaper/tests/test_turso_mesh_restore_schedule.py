@@ -19,7 +19,9 @@ class ClassAR2RestoreScheduleTests(unittest.TestCase):
 
         self.assertIn("Type=oneshot", service)
         self.assertIn("UMask=0077", service)
-        self.assertIn("EnvironmentFile=%h/.config/turso-mesh-backup/environment", service)
+        self.assertIn(
+            "EnvironmentFile=%h/.config/turso-mesh-backup/environment", service
+        )
         self.assertIn("--store r2", service)
         self.assertIn("--repo ${TURSO_MESH_RESTIC_REPOSITORY}", service)
         self.assertIn("--record-dir %h/backups/mesh/restore-verification", service)
@@ -54,12 +56,16 @@ class ClassALaptopRestoreScheduleTests(unittest.TestCase):
     timer = SYSTEMD / f"{service_name}.timer"
 
     def test_service_uses_laptop_repository_shared_receipt_path_and_password_name(self):
-        self.assertTrue(self.service.is_file(), "class-A/laptop restore service is missing")
+        self.assertTrue(
+            self.service.is_file(), "class-A/laptop restore service is missing"
+        )
         service = self.service.read_text(encoding="utf-8")
 
         self.assertIn("Type=oneshot", service)
         self.assertIn("UMask=0077", service)
-        self.assertIn("EnvironmentFile=%h/.config/turso-mesh-backup/environment", service)
+        self.assertIn(
+            "EnvironmentFile=%h/.config/turso-mesh-backup/environment", service
+        )
         self.assertIn("--store laptop", service)
         self.assertIn("--repo ${TURSO_MESH_LAPTOP_REPOSITORY}", service)
         self.assertIn("--record-dir %h/backups/mesh/restore-verification", service)
@@ -95,12 +101,16 @@ class ClassADriveRestoreScheduleTests(unittest.TestCase):
     timer = SYSTEMD / f"{service_name}.timer"
 
     def test_service_uses_drive_repository_shared_receipt_path_and_password_name(self):
-        self.assertTrue(self.service.is_file(), "class-A/Drive restore service is missing")
+        self.assertTrue(
+            self.service.is_file(), "class-A/Drive restore service is missing"
+        )
         service = self.service.read_text(encoding="utf-8")
 
         self.assertIn("Type=oneshot", service)
         self.assertIn("UMask=0077", service)
-        self.assertIn("EnvironmentFile=%h/.config/turso-mesh-backup/environment", service)
+        self.assertIn(
+            "EnvironmentFile=%h/.config/turso-mesh-backup/environment", service
+        )
         self.assertIn("--store drive", service)
         self.assertIn("--repo ${TURSO_MESH_DRIVE_REPOSITORY}", service)
         self.assertIn("--record-dir %h/backups/mesh/restore-verification", service)

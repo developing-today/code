@@ -178,7 +178,8 @@ pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -
             );
         }
     };
-    if flow.audit
+    if flow
+        .audit
         .record(
             "account",
             "allowed",

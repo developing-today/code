@@ -260,8 +260,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         package = self.init()
         main = package / "main.md"
         main.write_text(
-            main.read_text(encoding="utf-8")
-            + f"\n{STATE_START}\n{{}}\n{STATE_END}\n",
+            main.read_text(encoding="utf-8") + f"\n{STATE_START}\n{{}}\n{STATE_END}\n",
             encoding="utf-8",
         )
         result = self.cli("check", "--repo-root", self.root, ok=False)

@@ -501,7 +501,11 @@ export function assertKvGroupStatements(statements: KvStatement[]): void {
  * `kv_grants` row on the shared primary naming this database, the
  * address's registry and the address's namespace. One pipeline,
  * read-only. */
-export async function checkKvGrants(primary: KvPrimary, database: string, addresses: ScopedAddress[]): Promise<string[][]> {
+export async function checkKvGrants(
+  primary: KvPrimary,
+  database: string,
+  addresses: ScopedAddress[],
+): Promise<string[][]> {
   const requests: unknown[] = addresses.map((a) => ({
     type: "execute",
     stmt: {
@@ -536,7 +540,11 @@ export async function checkKvGrants(primary: KvPrimary, database: string, addres
   });
 }
 
-async function requireCurrentGroupMember(ctx: CallerContext, deps: AuthDeps, groupIdsByAddress: string[][]): Promise<void> {
+async function requireCurrentGroupMember(
+  ctx: CallerContext,
+  deps: AuthDeps,
+  groupIdsByAddress: string[][],
+): Promise<void> {
   const authority = deps.kvTenancyAuthority;
   if (!authority) {
     throw new FailClosed(503, "kv_membership_unavailable", "authoritative tenancy membership is not configured");
@@ -558,7 +566,11 @@ async function requireCurrentGroupMember(ctx: CallerContext, deps: AuthDeps, gro
       }
     }
     if (!admitted) {
-      throw new FailClosed(403, "kv_group_membership_required", "the caller is not a current member of a granted group");
+      throw new FailClosed(
+        403,
+        "kv_group_membership_required",
+        "the caller is not a current member of a granted group",
+      );
     }
   }
 }

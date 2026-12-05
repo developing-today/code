@@ -327,11 +327,7 @@ async function host(request: Request, ms: number, origin?: string): Promise<Resp
   return answer === "unreached" ? null : answer;
 }
 
-async function hosted(
-  request: Request,
-  env: Env,
-  ms: number,
-): Promise<Response | null> {
+async function hosted(request: Request, env: Env, ms: number): Promise<Response | null> {
   const target = targetRouteForPath(new URL(request.url).pathname);
   const binding =
     target?.home === "pm-service" || target?.home === "Sibling Worker or pm-service"

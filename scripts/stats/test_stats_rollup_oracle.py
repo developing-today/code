@@ -13,6 +13,7 @@ Invariants:
      for Q1, median, Q3, p90, p99, p99.9
 p99.9 cells below 1,000 samples are reported as unresolved.
 """
+
 import json
 import math
 import random
@@ -21,10 +22,23 @@ from collections import defaultdict
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from stats_rollup_oracle import (
-    ALPHA, EFFORTS, EFFORT_SHIFT, HOURS, N_EVENTS, P999_MIN_SAMPLES,
-    POOLS, PROVIDERS, QUANTILES, State, group_key, merge, oracle_stats,
-    state_bytes, state_stats,
+    ALPHA,
+    EFFORTS,
+    EFFORT_SHIFT,
+    HOURS,
+    N_EVENTS,
+    P999_MIN_SAMPLES,
+    POOLS,
+    PROVIDERS,
+    QUANTILES,
+    State,
+    group_key,
+    merge,
+    oracle_stats,
+    state_bytes,
+    state_stats,
 )
+
 
 def gen_events(rng):
     events = []
@@ -36,10 +50,17 @@ def gen_events(rng):
         pool = rng.choice(POOLS)
         hour = rng.randrange(HOURS)
         ms = max(1, round(rng.lognormvariate(mu + EFFORT_SHIFT[effort], 0.6)))
-        events.append({
-            "hour": hour, "day": hour // 24, "provider": prov, "model": model,
-            "effort": effort, "pool": pool, "ms": ms,
-        })
+        events.append(
+            {
+                "hour": hour,
+                "day": hour // 24,
+                "provider": prov,
+                "model": model,
+                "effort": effort,
+                "pool": pool,
+                "ms": ms,
+            }
+        )
     return events
 
 
@@ -136,19 +157,27 @@ def main():
 
     print(f"seeds={seeds} events_per_seed={N_EVENTS} hours={HOURS} alpha={ALPHA}")
     print(f"day-group cells checked={report['cells']}")
-    print("invariants: conservation, exact merge (count/sum/min/max/mode), "
-          "float merge (mean/stddev, rel 1e-9), quantile rel err <= alpha")
+    print(
+        "invariants: conservation, exact merge (count/sum/min/max/mode), "
+        "float merge (mean/stddev, rel 1e-9), quantile rel err <= alpha"
+    )
     print("max observed relative error per quantile:")
     for name in QUANTILES:
         print(f"  {name:>6}: {report['max_rel_err'][name]:.6f}  (bound {ALPHA})")
-    print(f"cells with n < {P999_MIN_SAMPLES} (p99.9 unresolved): "
-          f"{report['p999_undetermined_cells']} of {report['cells']}")
+    print(
+        f"cells with n < {P999_MIN_SAMPLES} (p99.9 unresolved): "
+        f"{report['p999_undetermined_cells']} of {report['cells']}"
+    )
     st = report["storage"]
-    print(f"storage (seed 0): events={st['events']} raw={st['raw_bytes']}B "
-          f"hour_cells={st['hour_cells']} hour_states={st['hour_state_bytes']}B "
-          f"day_cells={st['day_cells']} day_states={st['day_state_bytes']}B")
-    print(f"  raw bytes/event={st['raw_bytes'] / st['events']:.1f}; "
-          f"day-state/raw={st['day_state_bytes'] / st['raw_bytes']:.3f}")
+    print(
+        f"storage (seed 0): events={st['events']} raw={st['raw_bytes']}B "
+        f"hour_cells={st['hour_cells']} hour_states={st['hour_state_bytes']}B "
+        f"day_cells={st['day_cells']} day_states={st['day_state_bytes']}B"
+    )
+    print(
+        f"  raw bytes/event={st['raw_bytes'] / st['events']:.1f}; "
+        f"day-state/raw={st['day_state_bytes'] / st['raw_bytes']:.3f}"
+    )
     if all_failures:
         print(f"FAIL: {len(all_failures)} invariant violations, first 5:")
         for f in all_failures[:5]:

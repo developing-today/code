@@ -109,7 +109,7 @@ describe("stylesheet pipeline (Phase C)", () => {
     );
     expect(uiCss).toContain("--bg: #0e1117;");
     expect(uiCss).toContain("--text: #e6edf3;");
-    expect(uiCss).toContain("html[data-theme=\"light\"]");
+    expect(uiCss).toContain('html[data-theme="light"]');
   });
 });
 

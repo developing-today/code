@@ -52,10 +52,10 @@ fp_d0a842c9bd33aa2999f5a12393397ab9
 usage: repo-queue session inspect HANDLE [--json]
 ```
 
-| Argument/flag | Meaning |
-| --- | --- |
-| `HANDLE` | Required stored `fp_...` session handle; portable run references are not resolved. |
-| `--json` | Accepted for explicit machine-readable output (the inspect envelope is always JSON). |
+| Argument/flag | Meaning                                                                              |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `HANDLE`      | Required stored `fp_...` session handle; portable run references are not resolved.   |
+| `--json`      | Accepted for explicit machine-readable output (the inspect envelope is always JSON). |
 
 **Behaviour.** Reads the local session store and best-effort broker mirror, selecting the newer record by `updated_at` (broker wins ties). If the selected session has a `claim_handle`, reads the coordinator's claim-status endpoint and returns the full raw response. Output contains `session`, `coordinator`, and named nullable `local_read_error`, `session_read_error` (mirror), and `coordinator_read_error` fields. A missing session or absent claim handle is represented by null. This is strictly diagnostic: it does not refresh or expire sessions, resolve GitHub state, dispatch a granted claim, confirm/release/settle a claim, or write the local store/mirror. Malformed/unreadable local store data is reported rather than silently treated as empty.
 

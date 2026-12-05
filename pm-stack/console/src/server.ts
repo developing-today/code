@@ -685,11 +685,7 @@ export function withTailnetCors(req: Request, res: Response, peer: string | null
   const origin = req.headers.get("origin");
   const path = new URL(req.url).pathname;
   const eligiblePath = path.startsWith(`${BASE}/api/`) || path === `${BASE}/health`;
-  if (
-    !isTailscaleServeRequest(req, peer) ||
-    origin !== "https://pm.security.cab" ||
-    !eligiblePath
-  ) {
+  if (!isTailscaleServeRequest(req, peer) || origin !== "https://pm.security.cab" || !eligiblePath) {
     return res;
   }
   if (req.method === "OPTIONS") {
@@ -712,7 +708,12 @@ export function withTailnetCors(req: Request, res: Response, peer: string | null
   const headers = new Headers(res.headers);
   headers.set("Access-Control-Allow-Origin", origin);
   headers.set("Access-Control-Expose-Headers", "ETag, X-As-Of, X-Host-Seen, X-PM-Offline");
-  const vary = new Set((headers.get("Vary") ?? "").split(",").map((part) => part.trim()).filter(Boolean));
+  const vary = new Set(
+    (headers.get("Vary") ?? "")
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean),
+  );
   vary.add("Origin");
   headers.set("Vary", [...vary].join(", "));
   return new Response(req.method === "HEAD" ? null : res.body, {

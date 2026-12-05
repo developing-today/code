@@ -15,7 +15,7 @@ Full claim scan this lane before cutting this slice: parent body + all 25 commen
 - #9080 — closed — design(id): ID service, Workers edition — close the gaps on the #5524/#5681 serverless line to a workable host
 - #9081 — closed — design(fleet): fleet tool, Workers/TypeScript equivalent — hosted Metadata stamping/query, session provenance,
 - #9082 — closed — design(id): store abstraction — Turso/SQLite-over-HTTP beside redb, IndexedDB evaluated (one interface, plugga
-- #9083 — closed — design(pm-stack): tenancy architecture — per-user Turso databases + central tenancy DB, served by Workers and 
+- #9083 — closed — design(pm-stack): tenancy architecture — per-user Turso databases + central tenancy DB, served by Workers and
 - #9084 — closed — design(pm-stack): content-addressed media/data plane — R2 dedup, reference-based access, GC when the last refe
 - #9085 — closed — design(fleet): second version in TypeScript — scope, WASM evaluation, transports (REST/WebSocket), and direct-
 - #9086 — open — design(pm-stack): SSO relying-party integration — hosted editions consume #9077; tenancy accounts aligned with

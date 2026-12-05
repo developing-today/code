@@ -1123,7 +1123,10 @@ mod tests {
             (Sensitivity::Private, "local-only"),
             (Sensitivity::Sensitive, "secret-bearing"),
         ] {
-            assert_eq!(serde_json::to_string(&sensitivity).unwrap(), format!("\"{legacy}\""));
+            assert_eq!(
+                serde_json::to_string(&sensitivity).unwrap(),
+                format!("\"{legacy}\"")
+            );
         }
     }
 

@@ -2168,7 +2168,9 @@ fn run_session(args: &[String]) -> R<i32> {
     // Inspection has its own strict parser and never enters the refreshing session path.
     if args.first().is_some_and(|arg| arg == "inspect") {
         if session_help_requested("inspect", args) {
-            println!("usage: repo-queue session inspect HANDLE [--json] (read-only; no refresh or dispatch)");
+            println!(
+                "usage: repo-queue session inspect HANDLE [--json] (read-only; no refresh or dispatch)"
+            );
             return Ok(0);
         }
         return inspect::run(&args[1..]);

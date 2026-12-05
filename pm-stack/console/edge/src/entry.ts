@@ -96,7 +96,12 @@ const withHeader = (request: Request, name: string, value: string): Request => {
  * laptop trusts these headers only when Serve wrote them on its own path. */
 export function stripTailscaleIdentity(request: Request): Request {
   const headers = new Headers(request.headers);
-  for (const name of ["Tailscale-User-Login", "Tailscale-User-Name", "Tailscale-User-Profile-Pic", "Tailscale-App-Capabilities"])
+  for (const name of [
+    "Tailscale-User-Login",
+    "Tailscale-User-Name",
+    "Tailscale-User-Profile-Pic",
+    "Tailscale-App-Capabilities",
+  ])
     headers.delete(name);
   return new Request(request, { headers });
 }
@@ -176,15 +181,19 @@ export async function route(request: Request, io: Io): Promise<Response> {
   }
 
   if (routed && url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
-    return fixedFrontDoorPage(request, io, "pages", () =>
-      new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
-        status: 200,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-          ...SECURITY,
-        },
-      }),
+    return fixedFrontDoorPage(
+      request,
+      io,
+      "pages",
+      () =>
+        new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            ...SECURITY,
+          },
+        }),
     );
   }
 
@@ -221,15 +230,19 @@ export async function route(request: Request, io: Io): Promise<Response> {
     !looksLikeFile &&
     !isKnownPagePath(url.pathname)
   ) {
-    return fixedFrontDoorPage(request, io, "not-found", () =>
-      new Response(request.method === "HEAD" ? null : notFoundDocument(), {
-        status: 404,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-          ...SECURITY,
-        },
-      }),
+    return fixedFrontDoorPage(
+      request,
+      io,
+      "not-found",
+      () =>
+        new Response(request.method === "HEAD" ? null : notFoundDocument(), {
+          status: 404,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            ...SECURITY,
+          },
+        }),
     );
   }
 
@@ -265,7 +278,12 @@ export async function route(request: Request, io: Io): Promise<Response> {
           await io.recordReadFailure(targetRoute.id, request.method, io.now()).catch(() => {});
         }
         const tunnel = await io.host(request.clone() as Request, READ_MS);
-        return tunnel ?? (acceptsHtml ? unreachablePage() : offline(`The hosted ${targetRoute.surface} read and tunnel fallback are unavailable.`));
+        return (
+          tunnel ??
+          (acceptsHtml
+            ? unreachablePage()
+            : offline(`The hosted ${targetRoute.surface} read and tunnel fallback are unavailable.`))
+        );
       }
       // Writes stay on their declared authority and are never replayed
       // against the tunnel tier.
