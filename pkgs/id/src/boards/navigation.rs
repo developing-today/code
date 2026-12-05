@@ -141,7 +141,9 @@ pub fn project_board_navigation(
             continue;
         };
         let post_id = object_id(hash);
-        if let Some(note_ref) = &post.note_ref {
+        if post.parent_post.is_none()
+            && let Some(note_ref) = &post.note_ref
+        {
             let note_id = object_id(&note_ref.object);
             if notes
                 .node(&note_id)
@@ -289,7 +291,30 @@ mod tests {
                     attachments: Vec::new(),
                     embed_ref: None,
                     note_ref: Some(NoteRef {
-                        object: hidden_note,
+                        object: hidden_note.clone(),
+                        home_server: "home.example".to_owned(),
+                        pinned_version: ArtifactHash::new("e".repeat(64)).unwrap(),
+                        pinned_content_hash: ArtifactHash::new("f".repeat(64)).unwrap(),
+                        sharer: public_key_hex(&key),
+                    }),
+                    note_anchor: None,
+                    note_view: None,
+                    theme_ref: None,
+                }),
+            ))
+            .unwrap();
+        let unreadable_share = board_graph
+            .insert(signed(
+                &key,
+                BoardObject::Post(Post {
+                    board: board.clone(),
+                    thread: thread_for_posts.clone(),
+                    parent_post: None,
+                    body: "share to an unreadable note".to_owned(),
+                    attachments: Vec::new(),
+                    embed_ref: None,
+                    note_ref: Some(NoteRef {
+                        object: hidden_note.clone(),
                         home_server: "home.example".to_owned(),
                         pinned_version: ArtifactHash::new("e".repeat(64)).unwrap(),
                         pinned_content_hash: ArtifactHash::new("f".repeat(64)).unwrap(),
@@ -311,7 +336,13 @@ mod tests {
                     body: "visible reply with hidden parent".to_owned(),
                     attachments: Vec::new(),
                     embed_ref: None,
-                    note_ref: None,
+                    note_ref: Some(NoteRef {
+                        object: note.clone(),
+                        home_server: "home.example".to_owned(),
+                        pinned_version: ArtifactHash::new("c".repeat(64)).unwrap(),
+                        pinned_content_hash: ArtifactHash::new("d".repeat(64)).unwrap(),
+                        sharer: public_key_hex(&key),
+                    }),
                     note_anchor: None,
                     note_view: None,
                     theme_ref: None,
@@ -324,6 +355,7 @@ mod tests {
             (&thread, 15),
             (&post, 20),
             (&hidden_post, 25),
+            (&unreadable_share, 27),
             (&visible_reply, 30),
         ] {
             receipts.ingest(board_graph.get(hash).unwrap(), at).unwrap();
@@ -352,8 +384,13 @@ mod tests {
             NodeKind::Reply
         );
         assert!(result.node(&id(&hidden_post)).is_none());
-        assert_eq!(result.node_count(), 5); // note, board, post, reply, shared author
-        assert_eq!(result.edge_count(), 5); // no containment edge crosses the hidden parent
+        assert_eq!(
+            result.node(&id(&unreadable_share)).unwrap().kind,
+            NodeKind::Post
+        );
+        assert!(result.node(&id(&hidden_note)).is_none());
+        assert_eq!(result.node_count(), 6); // note, board, posts, reply, shared author
+        assert_eq!(result.edge_count(), 7); // denied share and hidden ancestry add no edge
     }
 
     #[test]
