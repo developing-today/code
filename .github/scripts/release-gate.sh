@@ -129,6 +129,49 @@ NON_PUSH_WORKFLOWS=(
   "pm-console nightly"
 )
 
+# Read the watched names from the authoritative workflow_run list. Keep
+# this parser intentionally narrow: a formatting change in that YAML
+# fails closed until the release gate is updated to match it.
+main_broken_workflow_list() {
+  local script_dir
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  awk '
+    $0 == "  workflow_run:" { in_workflow=1; next }
+    in_workflow && /^  [^ ]/ { in_workflow=0 }
+    in_workflow && $0 == "    workflows:" { in_list=1; next }
+    in_list && /^      - / {
+      value=$0
+      sub(/^      - /, "", value)
+      sub(/^\"/, "", value)
+      sub(/\"$/, "", value)
+      print value
+      next
+    }
+    in_list && /^    [^ ]/ { exit }
+  ' "$script_dir/../workflows/main-broken.yml"
+}
+
+workflow_list_matches() {
+  [ "$1" = "$2" ]
+}
+
+check_watched_workflow_sync() {
+  local source watched
+  source="$(main_broken_workflow_list)" || return 1
+  [ -n "$source" ] || return 1
+  watched="$(printf '%s\n' "${WATCHED_WORKFLOWS[@]}")"
+  workflow_list_matches "$source" "$watched"
+}
+
+contains_workflow() {
+  local wanted="$1" candidate
+  shift
+  for candidate in "$@"; do
+    [ "$candidate" = "$wanted" ] && return 0
+  done
+  return 1
+}
+
 is_non_push() {
   local candidate="$1" wf
   for wf in "${NON_PUSH_WORKFLOWS[@]}"; do
@@ -226,6 +269,10 @@ self_test() {
   check "skipped/completed is red" 1 -- verdict_for_conclusion skipped completed
   check "success/in_progress is red" 1 -- verdict_for_conclusion success in_progress
   check "empty conclusion is red" 1 -- verdict_for_conclusion "" completed
+  check "WATCHED_WORKFLOWS matches main-broken.yml exactly" 0 -- check_watched_workflow_sync
+  check "list comparator detects a missing workflow" 1 -- workflow_list_matches $'nix ci\npm-console nightly' $'nix ci'
+  check "pm-console nightly is watched" 0 -- contains_workflow "pm-console nightly" "${WATCHED_WORKFLOWS[@]}"
+  check "pm-console nightly uses the non-push rule" 0 -- contains_workflow "pm-console nightly" "${NON_PUSH_WORKFLOWS[@]}"
 
   # Exercise the full script against a tiny fake gh API. This proves that
   # failed/missing/pending runs refuse the SHA, that an all-green
@@ -423,6 +470,10 @@ while [ $# -gt 0 ]; do
     ;;
   esac
 done
+
+if ! check_watched_workflow_sync; then
+  die "WATCHED_WORKFLOWS does not match .github/workflows/main-broken.yml workflow_run.workflows"
+fi
 
 GH_REPO="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
 [ -n "$GH_REPO" ] || die "GH_REPO (or GITHUB_REPOSITORY) is required"
