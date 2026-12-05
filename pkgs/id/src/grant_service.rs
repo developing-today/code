@@ -847,6 +847,7 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
             flags: crate::currency_poc::ledger::AccountFlags {
                 debits_must_not_exceed_credits: true,
                 credits_must_not_exceed_debits: false,
+                history: false,
             },
         };
         match self
@@ -1129,6 +1130,7 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
                 flags: crate::currency_poc::ledger::AccountFlags {
                     debits_must_not_exceed_credits: true,
                     credits_must_not_exceed_debits: false,
+                    history: false,
                 },
             },
         ];
@@ -1955,7 +1957,14 @@ mod tests {
             inner: InMemoryLedger::new(),
             lost: false,
         };
-        let mut svc = RegistrationService::new(GrantStore::new(), ledger, config(), &v, &adverse);
+        let mut svc = RegistrationService::new(
+            GrantStore::new(),
+            ledger,
+            config(),
+            &v,
+            &adverse,
+            admission_pipeline(false),
+        );
         svc.register(&request("grant-lost-void", "AAAAA-11111-BBBBB", 1_000))
             .unwrap();
         *adverse.event.borrow_mut() = Some(AdverseEvent {
