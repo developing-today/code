@@ -94,10 +94,14 @@ cargo test -p id-native-shell --test provider_file_read_e2e
 
 The test source is the executable walkthrough:
 [`provider_file_read_e2e.rs`](../../crates/id-native-shell/tests/provider_file_read_e2e.rs).
-It uses the current `ProviderAdapter`, `LocalBounds`, and
-`run_session_with_providers` interfaces. The setup opts the local shell into
-`client.file.read` for one temporary root and separately opens the world
-ceiling and grant. Its assertions establish these outcomes:
+It uses the current `ClientProviderExecutor`, `ProviderAdapter`, `LocalBounds`,
+and `run_session_with_providers` interfaces. The test-only `FixtureExecutor`
+returns fixed bytes and has no filesystem, network, device or hosted-world
+effects. The focused test `fake_local_provider_needs_both_world_gates_and_a_local_grant`
+first grants it locally and opens the world ceiling and grant, then proves the
+ceiling and local revocation fail closed. The surrounding cases also exercise
+the shipped file-read executor against a temporary root. The assertions
+establish these outcomes:
 
 | Case | Expected result |
 | --- | --- |
