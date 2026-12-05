@@ -101,8 +101,12 @@ export async function route(request: Request, io: Io): Promise<Response> {
     if (!routed) return new Response("not found", { status: 404, headers: SECURITY });
     return (await io.host(request, PAGE_MS)) ?? unreachablePage();
   }
-  if (url.pathname === "/console/health" && request.method === "GET") {
-    const body = (await (await io.state(request)).json()) as Record<string, unknown>;
+  if ((url.pathname === "/console/health" || url.pathname === "/health") && request.method === "GET") {
+    const stateRequest =
+      url.pathname === "/health"
+        ? new Request(new URL("/console/health", url), { method: request.method, headers: request.headers })
+        : request;
+    const body = (await (await io.state(stateRequest)).json()) as Record<string, unknown>;
     // The hostname it is built for is said too: the host's setup script
     // will not put any other hostname behind this Worker.
     const nowMs = io.now();
