@@ -158,7 +158,8 @@ function percentile(sorted: number[], q: number): number {
 }
 
 function isSensitive(registration: TrialRegistration): boolean {
-  const text = `${registration.population.permissionClass} ${registration.population.taskClasses.join(" ")}`.toLowerCase();
+  const text =
+    `${registration.population.permissionClass} ${registration.population.taskClasses.join(" ")}`.toLowerCase();
   return text.includes("critical") || text.includes("sensitive");
 }
 
@@ -229,7 +230,15 @@ export function evaluateTrial(
       );
     }
     if (!qualityInput || labelled === 0) {
-      return { armId: arm.id, role: arm.role, labelledRoots: labelled, qualitySuccesses: successes, rate: null, wilsonLower: null, wilsonUpper: null };
+      return {
+        armId: arm.id,
+        role: arm.role,
+        labelledRoots: labelled,
+        qualitySuccesses: successes,
+        rate: null,
+        wilsonLower: null,
+        wilsonUpper: null,
+      };
     }
     const interval = wilson(successes, labelled);
     return {
@@ -265,13 +274,21 @@ export function evaluateTrial(
     if (qualityMode !== "labelled" || !allSufficient) return base;
     const t = qualityByArm.get(treatment.id)!;
     const c = qualityByArm.get(control.id)!;
-    if (t.rate === null || c.rate === null || t.wilsonLower === null || t.wilsonUpper === null || c.wilsonLower === null || c.wilsonUpper === null)
+    if (
+      t.rate === null ||
+      c.rate === null ||
+      t.wilsonLower === null ||
+      t.wilsonUpper === null ||
+      c.wilsonLower === null ||
+      c.wilsonUpper === null
+    )
       return base;
     // Newcombe (method 10) interval for the difference of two proportions.
     const difference = t.rate - c.rate;
     const lower = difference - Math.sqrt((t.rate - t.wilsonLower) ** 2 + (c.wilsonUpper - c.rate) ** 2);
     const upper = difference + Math.sqrt((t.wilsonUpper - t.rate) ** 2 + (c.rate - c.wilsonLower) ** 2);
-    const verdict: TrialQualityVerdict = lower >= -margin ? "non_inferior" : upper < -margin ? "inferior" : "inconclusive";
+    const verdict: TrialQualityVerdict =
+      lower >= -margin ? "non_inferior" : upper < -margin ? "inferior" : "inconclusive";
     return { ...base, difference, differenceLower: lower, differenceUpper: upper, verdict };
   });
 
