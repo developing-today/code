@@ -16,8 +16,20 @@ struct JournalOpener {
 }
 
 impl WorldOpener for JournalOpener {
-    fn open<'a>(&'a self, name: &'a str, _create: bool) -> OpenFuture<'a> {
+    fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
         Box::pin(async move {
+            if create && !self.exists(name) {
+                let dir = self.root.join(name);
+                fs::create_dir_all(&dir)?;
+                fs::write(dir.join("journal.jsonl"), "")?;
+                if let Some(partition) = self.partition {
+                    fs::write(
+                        dir.join("journal.jsonl.partition.json"),
+                        serde_json::json!({"version":1,"world_id":name,"jurisdiction":partition})
+                            .to_string(),
+                    )?;
+                }
+            }
             let (service, _) = id_worlds::host::open_in_root(&self.root, name).await?;
             Ok(Some(service))
         })
@@ -89,6 +101,54 @@ async fn test_hosted_wake_and_create_follow_three_way_equality_model() {
                 }
             }
         }
+    }
+}
+
+/// Oracle: a genuinely new world records the explicit storage partition in
+/// the catalog before journal creation; replay observes the same binding.
+#[tokio::test]
+async fn test_hosted_new_create_persists_partition_in_catalog_and_journal() {
+    for storage in [None, Some("eu")] {
+        let root = tempdir().unwrap();
+        HostFile::empty(root.path()).save(root.path()).unwrap();
+        let host = Arc::new(HostLifecycle::open(root.path()).unwrap());
+        let opener = HostedOpener::new(
+            JournalOpener {
+                root: root.path().into(),
+                partition: storage,
+            },
+            host.clone(),
+        );
+        let service = opener.open("arena", true).await.unwrap().unwrap();
+        service.world().shutdown().await.unwrap();
+        assert_eq!(host.snapshot().worlds["arena"].jurisdiction(), storage);
+        assert_eq!(
+            HostFile::load(root.path()).unwrap().worlds["arena"].jurisdiction(),
+            storage
+        );
+        let replay = match storage {
+            Some(partition) => {
+                id_worlds::world_store::open_world_in_partition(
+                    &root.path().join("arena"),
+                    "arena",
+                    partition,
+                    Default::default(),
+                    Default::default(),
+                    None,
+                    |handle| id_worlds::world_session::WorldService::new(handle, None),
+                )
+                .await
+                .unwrap()
+                .0
+            }
+            None => {
+                id_worlds::host::open_in_root(root.path(), "arena")
+                    .await
+                    .unwrap()
+                    .0
+            }
+        };
+        replay.world().shutdown().await.unwrap();
     }
 }
 
