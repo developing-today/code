@@ -97,8 +97,11 @@ apply only after reviewing the validated source; require its fresh readback
 to verify every imported row. The runtime then reads and mutates only
 `agg_views`, with no file dual-write or outage fallback. Before rollback,
 export the current remote rows and restore `views.json` while the aggregator
-is paused, then switch to `file`. The pre-cutover file is stale after remote
-mutations and is not a rollback copy.
+is paused with `bun run scripts/export-views-from-turso.ts --output PATH`
+for the default dry-run, then
+`bun run scripts/export-views-from-turso.ts --output PATH --apply --replace`
+to write and verify the current rows, then switch to `file`. The pre-cutover
+file is stale after remote mutations and is not a rollback copy.
 
 For the actions slice, `actions.json` and `events.json` remain the read
 fallback and source of truth until a separate Move 1 execution slice

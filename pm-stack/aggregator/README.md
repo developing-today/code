@@ -727,8 +727,12 @@ and refuses conflicting content. In `turso` mode all reads and mutations use
 `agg_views`; the local file is neither read nor written. Once Turso accepts
 new view changes, restore a fresh verified export of `agg_views` to
 `views.json` before switching back to `file`—the retained pre-cutover file
-will be stale. This code change adds the backend path but does not claim a
-live backfill or deployment.
+will be stale. Pause the aggregator, preview with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE"`,
+then write and verify the replacement with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE" --apply --replace`.
+This code change adds the backend path but does not claim a live backfill or
+deployment.
 
 Rules the implementation holds to:
 
@@ -746,7 +750,8 @@ Rules the implementation holds to:
   local copy (`actions.json`, `activity-ingestion.json`,
   `snapshots/`, `aa-last-good.json`, `comments.json`, `views.json`) is a rebuildable
   cache, not the source of truth: a fresh state dir boots empty and
-  reconstructs from Turso (covered by `test/store-remote-backends.test.ts`).
+  reconstructs from Turso (covered by `test/store-remote-backends.test.ts`
+  and `test/views-backend-1744.test.ts`).
   `roadmap-annotations.json` is retained as a pre-cutover rollback snapshot;
   it is not read or written in Turso mode and must be restored from a verified
   remote export before switching back to `file` after remote writes.

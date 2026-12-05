@@ -187,6 +187,12 @@ describe("saved views backend switch (#1744 slice 2)", () => {
       ["first", false],
       ["second", true],
     ]);
+    await expect(remote.renameView("first", first.owner, "beta", "2026-12-05T02:00:00.000Z")).rejects.toThrow();
+    expect(await remote.setDefaultView(null, first.owner, "2026-12-05T03:00:00.000Z")).toEqual({
+      changed: true,
+      view: null,
+    });
+    expect((await remote.loadAll()).every(({ isDefault }) => !isDefault)).toBe(true);
     expect(await remote.renameView("second", "someone-else", "Gamma", "2026-12-05T02:00:00.000Z")).toBeNull();
     await expect(remote.insertView(saved({ id: "third", name: "beta" }))).rejects.toThrow();
     expect(await remote.removeView("second", "someone-else")).toBe(false);
