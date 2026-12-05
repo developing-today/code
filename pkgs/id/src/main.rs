@@ -10,7 +10,8 @@ use clap::{CommandFactory, FromArgMatches};
 use id::{
     Cli, Command, PeekOptions, PeersOptions, SearchOptions, ServeOptions, cmd_find, cmd_get_multi,
     cmd_gethash, cmd_id, cmd_list, cmd_migrate_tags, cmd_peek, cmd_peers, cmd_put_hash,
-    cmd_put_multi, cmd_search, cmd_serve, cmd_show, cmd_tag, run_repl,
+    cmd_put_multi, cmd_search, cmd_serve_with_protocol, cmd_show, cmd_tag, run_repl,
+    serve_proxy_broker::{SERVE_PROXY_ALPN, ServeProxyProtocol},
 };
 
 /// Determine the log level based on CLI flags and environment variables.
@@ -357,7 +358,7 @@ async fn main() -> Result<()> {
                 telnet_line_mode,
                 telnet_app,
             } = args;
-            cmd_serve(ServeOptions {
+            let serve_options = ServeOptions {
                 ephemeral,
                 server_config,
                 groups_log: cli.groups_log,
@@ -422,7 +423,8 @@ async fn main() -> Result<()> {
                 telnet_allow_encrypted_overlay,
                 telnet_line_mode,
                 telnet_app,
-            })
+            };
+            cmd_serve_with_protocol(serve_options, SERVE_PROXY_ALPN, ServeProxyProtocol::new())
             .await
         }
         Some(Command::Id { client }) => cmd_id(client).await,
