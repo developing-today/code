@@ -2878,6 +2878,20 @@
       "notes": "Paths truthed up by #18058: the entry previously named only five integration test files, but the venue's --all-targets steps execute every file in crates/atlas-core/tests and crates/atlas-search/tests — 39 further files (38 atlas-core, plus atlas-search/tests/version_output.rs) are now named explicitly."
     },
     {
+      "id": "atlas-search.gate-a-runner",
+      "paths": ["pkgs/atlas-search/tests/test_gate_a_runner.py"],
+      "invocation": "python3 -I pkgs/atlas-search/tests/test_gate_a_runner.py",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-pr.yml",
+        "job_step": "atlas-search / Test the Gate A regression runner contract",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5350, 5351],
+      "notes": "Model-free runner contract only. Actual bit-identity inference stays laptop-only and explicit: devShells.gate-a plus tools/run_gate_a.py --laptop, under the Fleet build lock; committed fixture passes and temporary one-bit mutant must fail. No automatic model-inference coverage is claimed."
+    },
+    {
       "id": "atlas-search.github-comments-oracle",
       "paths": ["pkgs/atlas-search/tests/test_github_comments_checkpoint.py"],
       "invocation": "cargo +1.99.1 build --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --bin atlas-github-comments && python3 -I pkgs/atlas-search/tests/test_github_comments_checkpoint.py pkgs/atlas-search/target/debug/atlas-github-comments",
