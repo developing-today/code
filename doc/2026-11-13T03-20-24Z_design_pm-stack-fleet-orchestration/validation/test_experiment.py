@@ -283,8 +283,13 @@ class CompletionModelTest(unittest.TestCase):
             mutant.write_text(source.replace(guard, "", 1))
             shutil.copyfile(FIXTURES, mutant.parent / "fixtures.json")
             result = _run_cli(mutant, "--cases", "25", "--draws", "200")
-        self.assertNotEqual(result.returncode, 0, result.stdout.decode())
-        self.assertIn(b"completion_newer_work_prevents_finalize", result.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout.decode())
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["result"], "fail")
+        self.assertEqual(
+            verdict["error"],
+            "completion_newer_work_prevents_finalize: invariant failed at check 1",
+        )
 
     def test_verified_completion_newer_work_survives_restart_without_mutation(self):
         # Oracle: §5.1/§8 newer-work veto with all other conditions met.
