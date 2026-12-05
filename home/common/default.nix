@@ -8,11 +8,12 @@
 }:
 let
   opencodeServerPort = 13420;
-  # Keep the live shared-gate surface until all four caller credentials and
-  # policy entries are ready on the Worker. The per-surface configs below are
-  # staged but do not start or replace app bindings while this is false.
-  atlasSurfaceIsolationEnabled = false;
   mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ./mcpx-atlas-surfaces.json);
+  # Keep the live shared-gate surface until all four caller credentials and
+  # policy entries are ready on the Worker. The shared manifest owns this
+  # switch so every caller and daemon changes generation together. Activation
+  # and rollback order: doc/agents/atlas-mcp-surface-isolation.md.
+  atlasSurfaceIsolationEnabled = mcpxAtlasSurfaceBindings.enabled;
   # Local proxy ports, each defined ONCE. Each value flows to the systemd
   # user service that binds it, to the shell session (<NAME>_PROXY_PORT),
   # and — for the proxies opencode talks to — into opencode.jsonc's
@@ -325,6 +326,12 @@ let
       baseSettings = mcpxSettings;
       binding = mcpxAtlasSurfaceBindings.${surface};
     };
+  mcpxAtlasMuseServer = pkgs.writeText "mcpx-atlas-muse-server.json" (builtins.toJSON (
+    import ./mcpx-atlas-muse-server.nix {
+      command = "${mcpx}/bin/mcpx";
+      config = "${mcpxAtlasSurfaceConfig "muse"}";
+    }
+  ));
   mcpxAtlasSurfaceConfig = surface:
     pkgs.writeText "mcpx-atlas-${surface}-config.json" (builtins.toJSON (mcpxAtlasSurfaceSettings surface));
   mcpxAtlasSurfaceEnvFile = surface: "/home/user/.config/mcpx/atlas-${surface}.env";
@@ -764,6 +771,8 @@ in
         "ANTIGRAVITY_ACP_BIN=${antigravity-acp}/bin/agy_acp_server"
         "MUSE_BIN=${muse-code}/bin/muse"
         "PI_BIN=${pi-coding-agent}/bin/pi"
+        "MUSE_MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.muse.endpoint}"
+        "MUSE_MCPX_BINDING_ENABLED=${if atlasSurfaceIsolationEnabled then "1" else "0"}"
       ];
     };
     Install.WantedBy = [ "default.target" ];
@@ -1398,6 +1407,10 @@ in
     (mcpxAtlasSurfaceService "opencode");
   systemd.user.services.mcpx-atlas-openchamber = lib.mkIf atlasSurfaceIsolationEnabled
     (mcpxAtlasSurfaceService "openchamber");
+  systemd.user.services.mcpx-atlas-openclaw = lib.mkIf atlasSurfaceIsolationEnabled
+    (mcpxAtlasSurfaceService "openclaw");
+  systemd.user.services.mcpx-atlas-muse = lib.mkIf atlasSurfaceIsolationEnabled
+    (mcpxAtlasSurfaceService "muse");
 
   systemd.user.services.openchamber.Unit = lib.mkIf atlasSurfaceIsolationEnabled {
     After = [ "mcpx-atlas-openchamber.service" ];
@@ -1421,6 +1434,13 @@ in
   # The successor is started through the unit's start command, so it runs with
   # the new environment. Unchanged mcpx is left alone. Falls back to a plain
   # start when no daemon is running.
+  home.activation.museAtlasMcp = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
+    ${pkgs.python3}/bin/python3 ${../../scripts/muse/atlas-mcp-settings.py} \
+      --settings "$HOME/.config/muse/settings.json" \
+      --server-json ${mcpxAtlasMuseServer} \
+      --mode ${if atlasSurfaceIsolationEnabled then "enable" else "disable"}
+  '';
+
   home.activation.mcpxDeploy = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
     state="''${XDG_STATE_HOME:-$HOME/.local/state}/mcpx/deployed"
     key='${mcpxKey}'
@@ -1484,12 +1504,23 @@ in
       Description = "T3 Code headless server (Tailscale Serve)";
       Documentation = "https://t3.codes";
       # Tailscale runs as a system service; this only needs the network up.
-      After = [ "network-online.target" ];
-      Wants = [ "network-online.target" ];
+      After = [ "network-online.target" ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
+      Wants = [ "network-online.target" ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
+      Requires = lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
     };
     Service = {
       # `serve` rather than `start`: start opens a browser, which is meaningless
       # for a background unit.
+      ExecStartPre = [
+        "${pkgs.writeShellScript "t3code-seed-atlas-muse" ''
+          export MUSE_MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.muse.endpoint}
+          export MUSE_MCPX_BINDING_ENABLED=${if atlasSurfaceIsolationEnabled then "1" else "0"}
+          export PATH=${lib.makeBinPath [ pkgs.python3 pkgs.coreutils ]}
+          ${pkgs.writeShellScript "t3code-seed-providers-atlas" (
+            builtins.readFile ../../pkgs/t3code-seed-providers/seed.sh
+          )}
+        ''}"
+      ];
       ExecStart = "${latestCli.t3}/bin/t3 serve --tailscale-serve --tailscale-serve-port 8443 --no-browser";
       Restart = "on-failure";
       RestartSec = 5;
