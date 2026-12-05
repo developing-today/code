@@ -53,14 +53,14 @@ backstop); and all six are live, read daily by the fleet's
 operator (not retire). Keep is a disposition, not a change:
 no job here is altered by this record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `morning-day-start-readout` | Morning day-start readout | `daily@06:12:00` | enabled | keep | A calendar output: the day-start readout exists because the morning arrived — the design's pm-digest keep precedent (D8 keep). |
-| `daily-gmail-summary` | Daily Gmail summary | `daily@06:12:00` | enabled | keep | A daily digest of whatever mail accumulated by the appointed time — a calendar output, not a poll for one message (D8 keep). |
-| `daily-token-usage-checkin` | Daily token usage check-in | `daily@09:12:00` | enabled | keep | A daily usage check-in computed from the day's accumulated samples — a calendar measurement output (D8 keep). |
-| `weekly-token-usage-review` | Weekly token usage review | `weekly@Sat-09:12:00` | enabled | keep | The weekly form of the same review — named in the design's keep table in shape (quota-weekly-review: calendar output) (D8 keep). |
-| `late-night-shift-priorities` | Late night shift: pick tonight's priorities | `daily@17:12:00` | enabled | keep | A daily planning output: tonight's priorities are picked because the evening arrived — scheduled work, not event noticing (D8 keep). |
-| `program-tending` | Program tending — daily roadmaps, epics, projects, stalled PR check-ins | `daily@09:12:00` | enabled | keep | Named verbatim in the design's keep table ("agents, program-tending, daily ideation workflows: keep — scheduled work") (D8 keep). |
+| id                            | title (as recorded)                                                     | cadence               | state   | disposition | reason                                                                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------- | --------------------- | ------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `morning-day-start-readout`   | Morning day-start readout                                               | `daily@06:12:00`      | enabled | keep        | A calendar output: the day-start readout exists because the morning arrived — the design's pm-digest keep precedent (D8 keep).       |
+| `daily-gmail-summary`         | Daily Gmail summary                                                     | `daily@06:12:00`      | enabled | keep        | A daily digest of whatever mail accumulated by the appointed time — a calendar output, not a poll for one message (D8 keep).         |
+| `daily-token-usage-checkin`   | Daily token usage check-in                                              | `daily@09:12:00`      | enabled | keep        | A daily usage check-in computed from the day's accumulated samples — a calendar measurement output (D8 keep).                        |
+| `weekly-token-usage-review`   | Weekly token usage review                                               | `weekly@Sat-09:12:00` | enabled | keep        | The weekly form of the same review — named in the design's keep table in shape (quota-weekly-review: calendar output) (D8 keep).     |
+| `late-night-shift-priorities` | Late night shift: pick tonight's priorities                             | `daily@17:12:00`      | enabled | keep        | A daily planning output: tonight's priorities are picked because the evening arrived — scheduled work, not event noticing (D8 keep). |
+| `program-tending`             | Program tending — daily roadmaps, epics, projects, stalled PR check-ins | `daily@09:12:00`      | enabled | keep        | Named verbatim in the design's keep table ("agents, program-tending, daily ideation workflows: keep — scheduled work") (D8 keep).    |
 
 ## Basis and limits
 

@@ -14,7 +14,7 @@ id --new collab serve --web
 
 To let a second person on another machine in, both changes are needed: bind a non-loopback address with `--bind` or a repeatable `--web-listen <IP:PORT>`, and set a gate token with `--web-token` (environment variable name `ID_WEB_TOKEN`). The token is a secret value and is never printed in this book — only its name is. A visitor supplies it once; the server accepts it as the cookie named `id_token`, as an `Authorization: Bearer` header, or as a `?token=` query parameter, which sets the cookie and redirects to the clean path. The flag `--web-cookie-secure` marks the cookies `Secure` for deployments behind a TLS-terminating proxy.
 
-One build requirement: the binary must have the `web` feature. The Nix `id-web` package (the default package) is built with `web + sandbox + ssh + world`; a plain default Cargo build is not — its defaults are `sandbox` and `world` only.
+One build requirement: the binary must have the `web` feature. The Nix `id-web` package (the default package) is built with `web + sandbox + ssh + world` (the last two are legacy aliases for `sandbox-exec` and `world-state`); a plain default Cargo build is not — its defaults are `world-state` and `sandbox-exec` only.
 
 ## Step 2: create the document
 
@@ -63,7 +63,7 @@ The list shows `meeting-notes.md`, and `cat` prints the final merged text, inclu
 
 ## One failure shape
 
-Start the web UI on a binary built without the `web` feature — a plain default Cargo build, whose features are `sandbox` and `world`:
+Start the web UI on a binary built without the `web` feature — a plain default Cargo build, whose features are `world-state` and `sandbox-exec`:
 
 ```sh
 id serve --web

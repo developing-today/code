@@ -539,3 +539,19 @@ expect p_post_dead.phase == "lost"
 expect update(p_post_dead, 1, "r").phase == "playing"
 expect restore(snapshot(p_gate)) == p_gate
 expect restore("<<<bad>>>").phase == "playing"
+
+# The real-time starter must carry its spawn schedule and random stream
+# through a checkpoint: the fourth tick after a fresh start spawns once.
+expect {
+    initial = init(888)
+    empty_arena = { ..initial, gates: [], chasers: [] }
+    third = List.fold(List.repeat(tick_ev, 3), empty_arena, |m, event| update(m, 0, event))
+    uninterrupted = update(third, 0, tick_ev)
+    resumed = update(restore(snapshot(third)), 0, tick_ev)
+    third.ticks == 3
+    and List.len(third.chasers) == 0
+    and uninterrupted.ticks == 4
+    and List.len(uninterrupted.chasers) == 1
+    and resumed == uninterrupted
+    and records(resumed) == records(uninterrupted)
+}

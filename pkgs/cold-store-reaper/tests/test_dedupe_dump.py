@@ -99,6 +99,35 @@ class TestDedupeDump(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode(), create + row + "COMMIT;\n")
 
+    def test_create_text_inside_multiline_value_is_not_a_table(self):
+        dump = (
+            "BEGIN TRANSACTION;\n"
+            "CREATE TABLE documents (body TEXT);\n"
+            "INSERT INTO documents VALUES('prefix\n"
+            "CREATE TABLE nodes (id TEXT);\n"
+            "suffix');\n"
+            "CREATE TABLE nodes (id TEXT);\n"
+            "INSERT INTO nodes VALUES('real node');\n"
+            "COMMIT;\n"
+        )
+        result = run(dump)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode(), dump)
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = sqlite3.connect(Path(tmp) / "out.db")
+            try:
+                conn.executescript(result.stdout.decode())
+                self.assertEqual(
+                    conn.execute("SELECT body FROM documents").fetchone()[0],
+                    "prefix\nCREATE TABLE nodes (id TEXT);\nsuffix",
+                )
+                self.assertEqual(
+                    conn.execute("SELECT id FROM nodes").fetchone()[0],
+                    "real node",
+                )
+            finally:
+                conn.close()
+
     def test_quoted_table_names(self):
         create = "CREATE TABLE IF NOT EXISTS 'chunks_fts_data'(id INTEGER PRIMARY KEY, block BLOB);\n"
         row = "INSERT INTO \"chunks_fts_data\" VALUES(1,X'00');\n"

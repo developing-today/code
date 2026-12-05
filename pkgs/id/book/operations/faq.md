@@ -42,9 +42,9 @@ No whole-node backup or restore verb exists. The narrow exceptions are `id world
 
 Only writers the node admits: this machine's own keys, node IDs passed with `--allow-node <IDS>`, and node IDs listed one per line in the `.iroh-allowed` file in the data directory. The exception is `--open-writes`, which lets any peer write and is documented in its own help text as insecure. See [Running a node: serve, worlds and the hosted edition](services.md).
 
-## Why did `id world --help` work on a build where every world command fails?
+## Why does `id world --help` work on a build where world commands fail?
 
-Because the world command tree is not gated in the parser, while its dispatch is gated on the `world` feature: help prints the full tree in every build, and a build without the feature fails each invocation at runtime with `this build has no world support`. Neighbouring commands gate the other way — `match-audit` and four world subcommands disappear from the parser entirely without the `sandbox` feature. Both shapes, and the build that shows each, are in [Troubleshooting](troubleshooting.md).
+The world command tree stays visible in every build. Dispatch requires `world-state`, which owns journal, replay/rendering and receipt surfaces; without it, commands report `this build has no world-state support`. A state-only build can enable `world-state` without `sandbox-exec`: state commands continue to work, while program compilation/execution commands and `match-audit` remain visible and report the missing execution capability. `world` and `sandbox` are compatibility aliases for the new feature names. See [Troubleshooting](troubleshooting.md).
 
 ## What is a guest?
 

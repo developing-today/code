@@ -32,6 +32,7 @@
 //! [`ReqwestHttp`]; tests speak to anything that answers.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -42,8 +43,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use id_store::event_types::{Ingest, Refusal};
 
+use crate::admission::BridgeBatchAdmission;
 use crate::bridge::{
-    BridgeLimits, BridgeStore, Head, auth_transcript, body_hash_hex, decode_batch, encode_batch,
+    BridgeLimits, BridgeStore, Head, VerifiedBridgeBatchReceipt, auth_transcript, body_hash_hex,
+    decode_batch, encode_batch,
 };
 use crate::hex::hex_encode;
 
@@ -373,6 +376,7 @@ pub struct BridgeHttpClient {
     key: SigningKey,
     base: String,
     limits: BridgeLimits,
+    admission: Option<Arc<BridgeBatchAdmission>>,
 }
 
 impl std::fmt::Debug for BridgeHttpClient {
@@ -400,7 +404,16 @@ impl BridgeHttpClient {
             key,
             base: base.trim_end_matches('/').to_owned(),
             limits: BridgeLimits::default(),
+            admission: None,
         }
+    }
+
+    /// Attaches the fixed admission pipeline used when the client
+    /// commits batches received from HTTP pull.
+    #[must_use]
+    pub fn with_admission(mut self, admission: Arc<BridgeBatchAdmission>) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     /// Sets the receipt bounds (the push leg also enforces them
@@ -722,6 +735,10 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
     store: &mut S,
     now_ms: u64,
 ) -> Result<TransferReport> {
+    let admission = client
+        .admission
+        .as_deref()
+        .context("native Bridge HTTP pull requires a configured admission pipeline")?;
     let mut positions: BTreeMap<String, u64> = store
         .bridge_heads()?
         .into_iter()
@@ -747,7 +764,27 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         report.calls += 1;
         report.events += pulled.events.len();
         report.heads = pulled.heads;
-        for outcome in store.bridge_ingest(&pulled.events, now_ms)? {
+        let peer_id = client
+            .base
+            .strip_prefix("https://")
+            .filter(|peer| !peer.is_empty())
+            .context("Bridge HTTP pull requires a TLS-authenticated HTTPS peer")?;
+        let wire_batch = encode_batch(&pulled.events);
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            &client.binding_id,
+            peer_id,
+            "http/pull",
+            &wire_batch,
+        );
+        let outcome = admission.admit(
+            store,
+            &receipt,
+            &client.binding_id,
+            "http/pull",
+            &wire_batch,
+            now_ms,
+        )?;
+        for outcome in outcome.ingest {
             report.tally_ingest(&outcome);
         }
         let mut advanced = false;
@@ -780,6 +817,8 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
 mod tests {
     use super::*;
 
+    use std::sync::{Arc, Mutex};
+
     use ed25519_dalek::{Signature as DalekSignature, Verifier as _, VerifyingKey};
     use p2panda_core::SigningKey as PandaSigningKey;
 
@@ -788,10 +827,12 @@ mod tests {
     use id_store::chain::{ChainExt, sign};
     use id_store::event_types::{Ingest, Refusal};
 
+    use crate::admission::BridgeBatchAdmission;
+    use crate::federation::slices::b02_key_revocation::RevocationRegistry;
     use crate::hex::hex_to_array;
 
     const BINDING: &str = "binding-1";
-    const BASE: &str = "http://mirror";
+    const BASE: &str = "https://mirror";
     const NOW_MS: u64 = 0;
     const NONCE_TTL_MS: u64 = 5 * 60 * 1000;
 
@@ -845,7 +886,9 @@ mod tests {
     }
 
     fn client(seed: u8) -> BridgeHttpClient {
-        BridgeHttpClient::new(BINDING, dalek_key(seed), BASE)
+        BridgeHttpClient::new(BINDING, dalek_key(seed), BASE).with_admission(Arc::new(
+            BridgeBatchAdmission::memory(BINDING, Arc::new(Mutex::new(RevocationRegistry::new()))),
+        ))
     }
 
     // ----- the mirror: the hosted routes, in memory ---------------
@@ -1035,7 +1078,23 @@ mod tests {
                             return Ok(Self::refusal(400, "invalid_batch", &format!("{err}")));
                         }
                     };
-                    let outcomes = self.store.bridge_ingest(&events, NOW_MS).unwrap();
+                    let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                        BINDING,
+                        &hex_encode(&self.bound_key.to_bytes()),
+                        "http/push",
+                        &request.body,
+                    );
+                    let outcomes = self
+                        .store
+                        .bridge_ingest_verified(
+                            &events,
+                            &receipt,
+                            BINDING,
+                            "http/push",
+                            &request.body,
+                            NOW_MS,
+                        )
+                        .unwrap();
                     Ok(Self::json(
                         200,
                         serde_json::json!({
@@ -1349,7 +1408,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
         if !events.is_empty() {
-            store.bridge_ingest(events, NOW_MS).unwrap();
+            EventStore::ingest_batch(&mut store, events, NOW_MS).unwrap();
         }
         (store, dir)
     }

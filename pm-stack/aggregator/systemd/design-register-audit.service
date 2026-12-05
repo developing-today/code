@@ -1,0 +1,10 @@
+[Unit]
+Description=Read-only design-register audit (#8986, slice 5)
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20min
+WorkingDirectory=%h/.local/state/pm-aggregator
+EnvironmentFile=-%h/.local/state/pm-projector/.env
+ExecStart=/run/current-system/sw/bin/bun run %h/git/code/pm-stack/aggregator/scripts/design-register-audit.ts --feed %h/.local/state/pm-aggregator/fleet-feed.json --repo-root %h/git/code --out-dir %h/.local/state/pm-aggregator/design-register-audits
