@@ -580,7 +580,7 @@ Failures: an `<OUT>` path that already exists fails the command, exit `1`, and t
 Publishes a world's signed announcement to pkarr relays, and reads one back, so anyone holding the world id can find the node that hosts it (#10706). The encoding, timing and relay rules are in the design addendum `doc/2026-11-25T03-10-00Z_design_id10706_announcement_pkarr`. No world host is contacted: these commands talk only to the relays.
 
 ```
-id world announce --key-file <PATH> --node <NODE> --name <NAME> [--description <TEXT>] [--tag <TAG>]... [--listed] [--occupancy <has_room|near_full|full>] [--relay-hint <URL>] [--relay <BASE>]... [--lifetime <DURATION>] [--watch]
+id world announce --key-file <PATH> --node <NODE> --name <NAME> [--description <TEXT>] [--tag <TAG>]... [--listed] [--occupancy <has_room|near_full|full>] [--relay-hint <URL>] [--relay <BASE>]... [--lifetime <DURATION>] [--watch] [--ruleset <NAME> --capability <NAME>... --persistence-policy <POLICY> --platform <roc-world|gemini> [--facts-epoch <N>]]
 id world lookup <WORLD_ID> [--relay <BASE>]...
 ```
 
@@ -599,8 +599,13 @@ id world lookup <WORLD_ID> [--relay <BASE>]...
 | `--relay`       | base URL     | the developing-today relay | Repeatable. Each publish is `PUT <base>/<z32 world id>`.                                                             |
 | `--lifetime`    | duration     | `3h`                       | How long each announcement stays valid, at most 7 days.                                                              |
 | `--watch`       | switch       | off                        | Stay up and republish on the heartbeat (half of the lifetime or of 2 hours, whichever is shorter) until interrupted. |
+| `--ruleset`     | name         | none                       | Enable the signed pre-join facts record and name this world's ruleset or facet.                                      |
+| `--capability`  | catalogue name | none                     | Repeatable capabilities this world will exercise; all must be offered by the selected platform.                     |
+| `--persistence-policy` | policy | none                       | Enable facts and state whether persistence is `ephemeral`, `local-durable` or `replicated-durable`.                  |
+| `--platform`    | name         | none                       | Enable facts and cite the built-in `roc-world` or `gemini` platform declaration under the world operator key.        |
+| `--facts-epoch` | positive integer | `1` when facts are enabled | Forward-only facts version. Increment it when changing the published facts.                                          |
 
-Behaviour: signs a fresh announcement (its `seq` is the publish time in microseconds), sends it to every relay and prints one JSON line per publish: `world_id`, `world_z32`, `seq`, `expires_at`, `published` (at least one relay accepted), `contested` (a relay holds a newer announcement, so another publisher has the key) and one `relays` entry per relay with its outcome (`accepted`, `stale`, `refused` or `unreachable`).
+Behaviour: without facts flags, signs and publishes the announcement as before. Supplying any facts flag requires `--ruleset`, at least one `--capability`, `--persistence-policy` and `--platform` together. The CLI derives the platform digest and operator identity from the world key, validates the exercised capabilities against the selected platform, signs the facts and publishes them beside the announcement in the same pkarr packet. It prints one JSON line per publish with `facts_digest` (null when no facts were published), along with `world_id`, `world_z32`, `seq`, `expires_at`, `published` (at least one relay accepted), `contested` (a relay holds a newer announcement, so another publisher has the key) and one `relays` entry per relay with its outcome (`accepted`, `stale`, `refused` or `unreachable`).
 
 Exit behaviour: without `--watch`, exits `1` when no relay accepted the announcement. With `--watch`, a failed publish is printed and retried at the next heartbeat, and an interrupt exits `0`.
 
@@ -608,6 +613,7 @@ Example:
 
 ```
 $ id world announce --key-file ./toy-world.key --node 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --name harbor --tag calm
+$ id world announce --key-file ./toy-world.key --node 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --name harbor --ruleset harbor-rules-v1 --capability chat.say --capability players.list --persistence-policy local-durable --platform roc-world
 ```
 
 ### `lookup`

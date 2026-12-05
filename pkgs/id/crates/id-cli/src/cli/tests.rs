@@ -2927,7 +2927,10 @@ fn world_announce_accepts_complete_pre_join_facts_inputs() {
         "2",
     ]);
 
-    assert!(parsed.is_ok(), "pre-join facts flags should parse: {parsed:?}");
+    assert!(
+        parsed.is_ok(),
+        "pre-join facts flags should parse: {parsed:?}"
+    );
 }
 
 #[test]
