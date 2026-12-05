@@ -140,13 +140,29 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
         # Candidate times must be aware ISO timestamps; every candidate record
         # must be valid before selecting a global maximum.
         malformed = (
-            [{"id": "x", "time": "not-a-time", "hostname": "h", "paths": ["/"]}],
-            [{"id": "x", "time": "2026-12-05T02:00:00", "hostname": "h", "paths": ["/"]}],
-            [{"id": "x", "time": "2026-12-05T02:00:00Z", "hostname": "h", "paths": "/"}],
-            [{"time": "2026-12-05T02:00:00Z", "hostname": "h", "paths": ["/"]}],
-            [None],
+            (
+                [{"id": "x", "time": "not-a-time", "hostname": "h", "paths": ["/"]}],
+                "has an invalid timestamp",
+            ),
+            (
+                [{"id": "x", "time": "2026-12-05T02:00:00", "hostname": "h", "paths": ["/"]}],
+                "timestamp has no timezone",
+            ),
+            (
+                [{"id": "x", "time": "0001-01-01T00:00:00+23:59", "hostname": "h", "paths": ["/"]}],
+                "timestamp is out of range",
+            ),
+            (
+                [{"id": "x", "time": "2026-12-05T02:00:00Z", "hostname": "h", "paths": "/"}],
+                "malformed snapshot record",
+            ),
+            (
+                [{"time": "2026-12-05T02:00:00Z", "hostname": "h", "paths": ["/"]}],
+                "malformed snapshot record",
+            ),
+            ([None], "malformed snapshot record"),
         )
-        for records in malformed:
+        for records, expected_detail in malformed:
             with self.subTest(records=records), tempfile.TemporaryDirectory() as tmp:
                 fake = FakeRestic(tmp)
                 code, previous = self.run_verify(tmp, fake)
@@ -156,7 +172,8 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
                 code, receipt = self.run_verify(tmp, fake)
                 self.assertEqual(code, 1)
                 self.assertEqual(receipt["result"], "failed")
-                self.assertIn("atlas", receipt["detail"])
+                self.assertIn("database atlas:", receipt["detail"])
+                self.assertIn(expected_detail, receipt["detail"])
                 self.assertEqual(json.loads(record_path.read_text()), receipt)
                 self.assertNotEqual(receipt, previous)
 

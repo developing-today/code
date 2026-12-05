@@ -87,7 +87,13 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
             raise VerificationError(
                 f"database {db}: snapshot {snapshot['id']} timestamp has no timezone"
             )
-        candidates.append((timestamp.astimezone(timezone.utc), snapshot["id"]))
+        try:
+            timestamp_utc = timestamp.astimezone(timezone.utc)
+        except (OverflowError, ValueError) as exc:
+            raise VerificationError(
+                f"database {db}: snapshot {snapshot['id']} timestamp is out of range"
+            ) from exc
+        candidates.append((timestamp_utc, snapshot["id"]))
 
     # Restic --latest is per host/path. Break equal-time ties by ID so array
     # ordering never changes which snapshot the verifier selects.
