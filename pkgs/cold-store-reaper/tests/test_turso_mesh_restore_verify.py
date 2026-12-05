@@ -1,0 +1,122 @@
+"""Class-A restore verification writes watchdog receipts only after manifest matches."""
+
+import importlib.util
+import json
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "turso-mesh-restore-verify.py"
+SPEC = importlib.util.spec_from_file_location("turso_mesh_restore_verify", SCRIPT)
+VERIFY = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(VERIFY)
+
+
+class FakeRestic:
+    def __init__(self, root, corrupt_db=None, corrupt_dump_db=None):
+        self.root = Path(root)
+        self.corrupt_db = corrupt_db
+        self.corrupt_dump_db = corrupt_dump_db
+        self.commands = []
+        self.fixtures = {}
+        self.snapshot_db = {}
+        for db in VERIFY.CLASS_A_DATABASES:
+            fixture = self.root / "fixtures" / db
+            fixture.mkdir(parents=True)
+            dump = fixture / f"{db}.sql"
+            dump.write_text(f'CREATE TABLE sample(value TEXT); INSERT INTO sample VALUES ("{db}");\n')
+            sqlite_path = fixture / f"{db}.sqlite"
+            with sqlite3.connect(sqlite_path) as conn:
+                conn.executescript(dump.read_text())
+            manifest = VERIFY.CLASS_A.build_manifest_from_dump_file(
+                db, str(sqlite_path), str(dump), "2026-12-05T00:00:00Z"
+            )
+            if db == corrupt_db:
+                manifest["tables"][0]["rows"] += 1
+            (fixture / "manifest.json").write_text(json.dumps(manifest))
+            self.fixtures[db] = (dump, fixture / "manifest.json")
+            self.snapshot_db[f"snapshot-{db}"] = db
+
+    def __call__(self, argv, **kwargs):
+        self.commands.append(argv)
+        if "snapshots" in argv:
+            db = next(arg.removeprefix("db=") for arg in argv if arg.startswith("db="))
+            return subprocess.CompletedProcess(argv, 0, json.dumps([{"id": f"snapshot-{db}"}]), "")
+        if "restore" in argv:
+            snapshot = argv[argv.index("restore") + 1]
+            db = self.snapshot_db[snapshot]
+            target = Path(argv[argv.index("--target") + 1]) / "restored" / db
+            target.mkdir(parents=True)
+            dump, manifest = self.fixtures[db]
+            restored_dump = dump.read_bytes()
+            if db == self.corrupt_dump_db:
+                restored_dump += b"-- corrupted after restore\n"
+            (target / f"{db}.sql.zst").write_bytes(restored_dump)
+            (target / "manifest.json").write_bytes(manifest.read_bytes())
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if "zstd" in argv:
+            kwargs["stdout"].write(kwargs["stdin"].read())
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if "sqlite3" in argv[0]:
+            db_path = argv[-1]
+            with sqlite3.connect(db_path) as conn:
+                conn.executescript(kwargs["stdin"].read().decode())
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        raise AssertionError(f"unexpected command: {argv}")
+
+
+class TursoMeshRestoreVerifyTests(unittest.TestCase):
+    def run_verify(self, root, fake):
+        return VERIFY.run_verify(
+            store="r2",
+            repo="fixture-repo",
+            record_dir=Path(root) / "records",
+            scratch_parent=Path(root) / "scratch",
+            env={"RESTIC_PASSWORD": "fixture-password"},
+            runner=fake,
+            now="2026-12-05T01:00:00Z",
+        )
+
+    def test_all_class_a_manifests_match_before_success_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeRestic(tmp)
+            code, receipt = self.run_verify(tmp, fake)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(receipt["result"], "ok")
+            self.assertEqual(receipt["leg"], "class-a")
+            self.assertEqual(receipt["store"], "r2")
+            self.assertEqual(set(receipt["snapshots"]), set(VERIFY.CLASS_A_DATABASES))
+            stored = json.loads((Path(tmp) / "records" / "class-a.r2.json").read_text())
+            self.assertEqual(stored, receipt)
+            restore_commands = [cmd for cmd in fake.commands if "restore" in cmd]
+            self.assertEqual(len(restore_commands), 3)
+            self.assertTrue(all("--verify" in cmd for cmd in restore_commands))
+
+    def test_manifest_mismatch_writes_failed_receipt_naming_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeRestic(tmp, corrupt_db="fleet-platform")
+            code, receipt = self.run_verify(tmp, fake)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(receipt["result"], "failed")
+            self.assertIn("fleet-platform", receipt["detail"])
+            self.assertIn("row-count mismatch", receipt["detail"])
+            stored = json.loads((Path(tmp) / "records" / "class-a.r2.json").read_text())
+            self.assertEqual(stored["result"], "failed")
+
+    def test_corrupted_restored_snapshot_is_named_in_failed_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeRestic(tmp, corrupt_dump_db="atlas")
+            code, receipt = self.run_verify(tmp, fake)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(receipt["result"], "failed")
+            self.assertIn("atlas", receipt["detail"])
+            self.assertIn("dump SHA-256 mismatch", receipt["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()

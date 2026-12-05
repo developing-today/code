@@ -58,3 +58,30 @@ Restic re-encrypts snapshot metadata when copying between repositories, so a
 copied snapshot receives a new storage ID. Its `original` field retains the
 source snapshot ID. Mesh verification compares these lineage IDs and rejects
 missing, extra, or duplicate lineages without removing destination snapshots.
+
+## Class-A restore verification (code#13463, first R2 slice)
+
+`pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run`
+restores the newest tagged snapshot for each class-A database from one
+selected store (`r2`, `laptop`, or `drive`) into temporary scratch,
+rebuilds SQLite from the compressed dump, and compares the restored dump
+SHA-256 plus every table's row count and content hash with the adjacent
+export manifest. It writes the watchdog receipt
+`<record-dir>/class-a.<store>.json` only after all three databases pass;
+a failed restore or mismatch writes a failed receipt naming the database
+and the mismatch.
+
+Example, with the repository URL and password supplied by the existing
+environment file:
+
+```sh
+python3 pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run \
+  --store r2 \
+  --repo "$TURSO_MESH_R2_REPOSITORY" \
+  --record-dir "$HOME/backups/mesh/restore-verification"
+```
+
+The command reads the selected repository and writes only temporary
+restore data plus the receipt. This first slice covers class-A/R2
+verification; it does not schedule the remaining leg/store rotation or
+enable the mesh watchdog.
