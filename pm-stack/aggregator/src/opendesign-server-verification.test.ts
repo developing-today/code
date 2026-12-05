@@ -12,7 +12,7 @@ const credentials = () => ({ data: [
     value: { type: "session-cookie", quotaOnly: true, cookie: "", workspaceID: "wrk_fixture" } },
 ] });
 const quota = () => ({ data: { providerId: "opendesign", providerName: "Open Design", ok: true,
-  configured: true, fetchedAt: now, error: null, usage: { windows: { monthly: { usedPercent: 25 } } } } });
+  configured: true, credentialId: "cred_cookie", fetchedAt: now, error: null, usage: { windows: { monthly: { usedPercent: 25 } } } } });
 async function check(change?: (s: any, c: any, q: any) => void) {
   const s = schema(), c = credentials(), q = quota();
   change?.(s, c, q);
@@ -25,6 +25,9 @@ async function check(change?: (s: any, c: any, q: any) => void) {
   // Oracle: verification must never send any mutating HTTP method or return secrets.
   expect(requests.every(r => r.method === "GET")).toBe(true);
   expect(JSON.stringify(result)).not.toContain("DO_NOT_PRINT");
+  if (result.ok) expect(requests.map(r => new URL(r.url).pathname)).toEqual([
+    "/openapi.json", "/api/credential", "/api/experimental/credential/provider/opendesign/quota", "/api/credential",
+  ]);
   return result;
 }
 describe("OpenDesign adoption guards", () => {
@@ -42,6 +45,7 @@ describe("OpenDesign adoption guards", () => {
     ["inactive-quota-cookie", (_, c) => { c.data[1].value.cookie = "unredacted"; }],
     ["credentials", (_, c) => { c.data = {}; }],
     ["provider-answer", (_, __, q) => { q.data.providerId = "other"; }],
+    ["answered-credential", (_, __, q) => { q.data.credentialId = "other"; }],
     ["current-usage", (_, __, q) => { q.data.ok = false; }],
     ["current-usage", (_, __, q) => { q.data.configured = false; }],
     ["current-usage", (_, __, q) => { q.data.usage.windows = {}; }],
@@ -49,9 +53,30 @@ describe("OpenDesign adoption guards", () => {
     ["current-usage", (_, __, q) => { q.data.fetchedAt = now - 600_001; }],
     ["current-usage", (_, __, q) => { q.data.fetchedAt = now + 60_001; }],
   ];
-  for (const [guard, mutate] of cases) test(`fails closed: ${guard} ${cases.indexOf(cases.find(x => x[1] === mutate)!)}`, async () => {
+  for (const [index, [guard, mutate]] of cases.entries()) test(`fails closed: ${guard} ${index}`, async () => {
     // Oracle: one broken prerequisite cannot report successful adoption.
     expect(await check(mutate)).toMatchObject({ ok: false, guard });
+  });
+  test("rejects absent attribution and empty, non-finite, or out-of-range measurements", async () => {
+    // Oracle: missing evidence never upgrades to adoption-ready.
+    expect(await check((_, __, q) => { delete q.data.credentialId; })).toMatchObject({ guard: "answered-credential" });
+    for (const value of [null, -1, 101, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(await check((_, __, q) => { q.data.usage.windows.monthly.usedPercent = value; })).toMatchObject({ ok: false });
+    }
+  });
+  test("detects active inference key changes during quota fetch", async () => {
+    // Oracle: the post-answer credential snapshot must preserve the pre-recorded key.
+    let reads = 0;
+    const result = await verifyOpenDesignServer({ baseUrl: "http://localhost", auth: { username: "u", password: "p" }, expectedActiveCredential: "cred_key", now,
+      fetchImpl: (async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/openapi.json") return Response.json(schema());
+        if (path.endsWith("/quota")) return Response.json(quota());
+        const body = credentials();
+        if (++reads === 2) body.data[0]!.id = "changed";
+        return Response.json(body);
+      }) as typeof fetch });
+    expect(result).toEqual({ ok: false, guard: "active-inference" });
   });
   test("sanitizes transport and malformed JSON failures", async () => {
     // Oracle: neither thrown diagnostics nor response bodies leave the verifier.
