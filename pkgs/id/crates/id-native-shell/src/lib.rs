@@ -45,6 +45,7 @@ pub mod providers;
 pub mod render;
 pub mod scene;
 mod session;
+pub mod tag_suggestions;
 pub mod widget;
 
 pub use providers::{
