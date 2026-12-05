@@ -24,7 +24,7 @@ use atlas_core::shards::scan::{FanoutQuery, fanout_scan};
 use atlas_core::shards::{Tier, TierCeiling, open_from_spec};
 use atlas_core::stage::{
     ArtifactEntry, ChunkClassification, Registry, UnitState, chunk_classifications,
-    stage_classified_artifact_in_db,
+    stage_artifact_in_db, stage_classified_artifact_in_db,
 };
 
 const NOW: &str = "2026-11-22T00:00:00Z";
@@ -448,6 +448,139 @@ fn promotion_applies_per_chunk_effective_sensitivity() {
     .hits;
     assert_eq!(hits.len(), 1, "only the shareable chunk is served");
     assert_eq!(hits[0].chunk_id, 1);
+}
+
+#[test]
+fn promotion_fails_closed_for_unclassified_chunks_and_preserves_classified_visibility() {
+    // Oracle: explicit source classification records are authoritative;
+    // a missing record is secret-bearing and must not inherit the unit's
+    // internal/personal tier representative.
+    let dir = temp_dir("unclassified-fail-closed");
+    let (registry, db) = provision(&dir, "unit-unclassified-fail-closed");
+    let classified = [
+        ("shareable", Sensitivity::Public),
+        ("personal", Sensitivity::Internal),
+        ("local-only", Sensitivity::Private),
+        ("secret-bearing", Sensitivity::Sensitive),
+    ];
+    for (name, sensitivity) in classified {
+        let text = format!("classified {name} vector chunk");
+        let segments = [ClassificationSegment::certain(0, text.len(), sensitivity)];
+        stage_classified_artifact_in_db(
+            &db,
+            "unit-unclassified-fail-closed",
+            &entry(&format!("classified/{name}.md"), &text),
+            &segments,
+            NOW,
+        )
+        .unwrap();
+    }
+    let unclassified = "unclassified local-only vector chunk";
+    stage_artifact_in_db(
+        &db,
+        "unit-unclassified-fail-closed",
+        &entry("unclassified/local-only.md", unclassified),
+        NOW,
+    )
+    .unwrap();
+
+    let report = embed_unit_into_shard(
+        &registry,
+        "unit-unclassified-fail-closed",
+        &dir.join("shards"),
+        "visibility",
+        &KeywordEmbedder,
+        NOW,
+    )
+    .unwrap();
+    let conn = rusqlite::Connection::open(&report.shard_path).unwrap();
+    let rows = conn
+        .prepare("SELECT id, text, sensitivity FROM chunks ORDER BY id")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap();
+    let expected_sensitivity = [
+        ("classified shareable vector chunk", "shareable"),
+        ("classified personal vector chunk", "personal"),
+        ("classified local-only vector chunk", "local-only"),
+        ("classified secret-bearing vector chunk", "secret-bearing"),
+        (unclassified, "secret-bearing"),
+    ];
+    for (text, sensitivity) in expected_sensitivity {
+        assert_eq!(
+            rows.iter()
+                .find(|(_, row_text, _)| row_text == text)
+                .map(|(_, _, row_sensitivity)| row_sensitivity.as_str()),
+            Some(sensitivity),
+            "promotion sensitivity for {text:?}",
+        );
+    }
+
+    let ids_for = |max_sensitivity: Sensitivity| {
+        let ceiling = TierCeiling::from_sensitivity(max_sensitivity);
+        let set = open_from_spec(
+            &format!("dir:{}", dir.join("shards").display()),
+            ceiling,
+            atlas_core::DEFAULT_VEC_TABLE,
+        )
+        .unwrap();
+        let filters = Filters::new(
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            max_sensitivity.name(),
+            None,
+            None,
+        )
+        .unwrap();
+        fanout_scan(
+            &set,
+            &FanoutQuery {
+                qvec: &[1.0, 0.0, 0.0],
+                shard_top_k: 10,
+                global_top_k: 10,
+                filters: &filters,
+                topics: None,
+                ceiling,
+            },
+        )
+        .unwrap()
+        .hits
+        .into_iter()
+        .map(|hit| hit.chunk_id)
+        .collect::<std::collections::BTreeSet<_>>()
+    };
+    let ids_with_sensitivity = |names: &[&str]| {
+        rows.iter()
+            .filter(|(_, _, sensitivity)| names.contains(&sensitivity.as_str()))
+            .map(|(id, _, _)| *id)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+
+    assert_eq!(
+        ids_for(Sensitivity::Internal),
+        ids_with_sensitivity(&["shareable", "personal"]),
+        "personal readers exclude both local-only and unclassified chunks",
+    );
+    assert_eq!(
+        ids_for(Sensitivity::Private),
+        ids_with_sensitivity(&["shareable", "personal", "local-only"]),
+        "local-only readers retain their classified row but not unclassified content",
+    );
+    assert_eq!(
+        ids_for(Sensitivity::Sensitive),
+        ids_with_sensitivity(&["shareable", "personal", "local-only", "secret-bearing"]),
+        "full-trust readers retain all classified rows and the locked unclassified row",
+    );
 }
 
 /// A document embedder that counts its calls: the oracle for

@@ -2,7 +2,13 @@
 
 _Track E of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-02 against `main` at `222aabceb2`. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). The audit's code observations name files under `pkgs/id/` read at that revision; the dated updates below carry later measurements. Where a statement is an inference rather than a reading, it says so._
 
-## The answer first
+## Current status: held HTTP delivery (2026-12-04)
+
+The snapshot below describes the original audit, not today's HTTP carrier. [#18618](https://github.com/developing-today/code/issues/18618) landed the fourth transport in revision 18 of the [shell contract](https://github.com/developing-today/code/blob/main/pkgs/id/contract/shell-contract.v1.json). A client joins over `POST /id/session/{id}` and can submit later batches to that same held session without rejoining. It reads server frames on `GET /id/session/{id}/stream` using SSE event IDs; `Last-Event-ID` resumes within the held session, not after the session has ended. `DELETE /id/session/{id}` explicitly leaves.
+
+The earlier carrier test exercises chat, stream resume and leave. [#19592](https://github.com/developing-today/code/pull/19592) adds the shipped plain-text guest witness: separate join and input requests produce `count=0` and `count=1` on the same SSE stream without another snapshot, and DELETE returns 204. The [exact-head Fleet test](https://github.com/developing-today/fleet/actions/runs/47333424064) passed. This is in-process router evidence, not a live TLS test, a new latency measurement, or a new claim about GraphQL. For current participant-facing framing details see [the web UI and HTTP API](../reference/web-ui.md).
+
+## The answer first (original audit snapshot)
 
 ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. Loopback S1 measurements now exist for the shipped streaming carriers on a CI runner, plus one two-machine iroh run between two CI runners over the internet (about 31 ms per chat round trip). There is still no fleet-laptop reference baseline, so app authors should treat these numbers as one observed point, not as cross-network budgets.
 
@@ -134,12 +140,12 @@ Two facts about the carriers matter as well. iroh starts every connection throug
 
 **Observed S1 loopback results (2026-12-03, `ci-runner`, release build, 4 CPU threads):**
 
-| Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
-| --- | ---: | ---: | ---: |
-| iroh / direct (`standard-default`) | 1,654 µs | 1,137 µs | 639 µs |
-| iroh / local relay (`standard-relay-local`) | 1,839 µs | 1,312 µs | 785 µs |
-| WebSocket / loopback (`standard-default`) | 362 µs | 1,008 µs | 521 µs |
-| SSH exec / loopback (`standard-default`) | 723 µs | 1,056 µs | 642 µs |
+| Carrier/configuration                       | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
+| ------------------------------------------- | -------------------: | -----------------------------------: | -----------------: |
+| iroh / direct (`standard-default`)          |             1,654 µs |                             1,137 µs |             639 µs |
+| iroh / local relay (`standard-relay-local`) |             1,839 µs |                             1,312 µs |             785 µs |
+| WebSocket / loopback (`standard-default`)   |               362 µs |                             1,008 µs |             521 µs |
+| SSH exec / loopback (`standard-default`)    |               723 µs |                             1,056 µs |             642 µs |
 
 These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`](../../benches/results/2026-12-03T19-31Z-world-transport-s1-ci/).
 

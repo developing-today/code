@@ -141,14 +141,14 @@ The original enumeration is not a prohibition on filing the remaining Atlas work
 
 Filed Metadata follow-through (2026-12-04), all native children of #9095:
 
-| Slice | Issue / pilot task | Hard prerequisites |
-| --- | --- | --- |
-| C-META-01: field registry and historical byte boundary | #19497 / 27335 | none |
-| C-META-04: exact-byte identity helper | #19502 / 27336 | #19497 |
-| C-META-02: bounded corpus-envelope reader | #19503 / 27338 | #19497, #19502 |
-| C-META-03: executable projection fixtures and drift guard | #19505 / 27339 | #19503, #19502 |
-| C-META-05: shared writer and eight writer-path adapters | #19506 / 27340 | #19497, #19503 |
-| C-META-06: residual PM projection fixtures/coercion parity | #19510 / 27342 | none |
+| Slice                                                      | Issue / pilot task | Hard prerequisites |
+| ---------------------------------------------------------- | ------------------ | ------------------ |
+| C-META-01: field registry and historical byte boundary     | #19497 / 27335     | none               |
+| C-META-04: exact-byte identity helper                      | #19502 / 27336     | #19497             |
+| C-META-02: bounded corpus-envelope reader                  | #19503 / 27338     | #19497, #19502     |
+| C-META-03: executable projection fixtures and drift guard  | #19505 / 27339     | #19503, #19502     |
+| C-META-05: shared writer and eight writer-path adapters    | #19506 / 27340     | #19497, #19503     |
+| C-META-06: residual PM projection fixtures/coercion parity | #19510 / 27342     | none               |
 
 The [ticket specs](../2026-11-13T00-20-00Z_design_atlas_v1_program/metadata-implementation-issues.md) and [filing receipts](../2026-11-13T00-20-00Z_design_atlas_v1_program/metadata-issue-receipts.json) carry acceptance, owned paths and named oracles. Queue hard-edge verification is tracked separately from native GitHub edges; a queued task with `blocked_deps:null` is not safely dependency-gated. Producer adoption must preserve change detection across legacy/envelope shapes for all four mutable adapters, including repo_docs; no representation-only rewrite or chunk delete/reinsert of unchanged rows.
 

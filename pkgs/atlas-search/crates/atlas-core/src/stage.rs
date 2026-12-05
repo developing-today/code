@@ -55,6 +55,10 @@ use crate::boundary::{ClassificationSegment, split_by_boundaries};
 use crate::classification::{ClassificationProvenance, ClassificationRecord};
 use crate::error::{Error, Result};
 use crate::filters::Sensitivity;
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
+    write_item_metadata_v1,
+};
 use crate::shards::{EMBEDDING_MODEL_ID, Tier};
 
 /// The staging schema version this build knows how to provision and
@@ -488,7 +492,8 @@ pub fn stage_artifact(
     } else {
         "declaration"
     };
-    let meta = serde_json::json!({
+    let source = artifact_source(entry);
+    let legacy_metadata = serde_json::json!({
         "repo": entry.repo,
         "path": entry.path,
         "commit_sha": entry.commit_sha,
@@ -497,15 +502,28 @@ pub fn stage_artifact(
         "unit": unit,
         "embedded_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: &entry.kind,
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: unit,
+            chunk_count: chunks.len(),
+            producer: "stage_artifact",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     conn.execute(
         "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             unit_id,
             entry.kind,
-            artifact_source(entry),
+            source,
             entry.text,
             entry.sensitivity.name(),
             now,
@@ -572,13 +590,26 @@ pub fn stage_sweep_item(
             return Ok(false);
         }
         let chunks = chunk_artifact_text(text);
-        let meta = serde_json::json!({
+        let legacy_metadata = serde_json::json!({
             "source_class": source_class,
             "source_ref": source_ref,
             "content_address": content_address,
             "chunks": chunks.len(),
-        })
-        .to_string();
+        });
+        let meta = write_item_metadata_v1(
+            ItemMetadataV1Input {
+                unit_id,
+                source: source_ref,
+                text,
+                kind: "prose",
+                sensitivity: canonical_sensitivity_for_tier(sensitivity),
+                chunking_strategy: "boundary-safe",
+                chunk_count: chunks.len(),
+                producer: "stage_sweep_item",
+                staged_at: now,
+            },
+            &legacy_metadata,
+        )?;
         conn.execute(
             "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -758,9 +789,12 @@ pub fn chunk_classifications(
     let Some(meta) = meta else {
         return Ok(None);
     };
-    let meta: serde_json::Value = serde_json::from_str(&meta)
-        .map_err(|e| Error::backend(format!("staging: item {item_id} meta is not JSON: {e}")))?;
-    let Some(records) = meta.get("classification").and_then(|v| v.as_array()) else {
+    let Some(extras) = compatibility_extras(meta.as_bytes()) else {
+        return Err(Error::fatal(format!(
+            "staging: item {item_id} metadata cannot be safely projected"
+        )));
+    };
+    let Some(records) = extras.get("classification").and_then(|v| v.as_array()) else {
         return Ok(None);
     };
     Ok(Some(
@@ -836,7 +870,7 @@ pub fn stage_classified_artifact(
             classification_record_json(&source, idx, start, end, sensitivity, uncertain, now)
         })
         .collect();
-    let meta = serde_json::json!({
+    let legacy_metadata = serde_json::json!({
         "repo": entry.repo,
         "path": entry.path,
         "commit_sha": entry.commit_sha,
@@ -846,8 +880,21 @@ pub fn stage_classified_artifact(
         "embedded_at": now,
         "chunks": ranges.len(),
         "classification": records,
-    })
-    .to_string();
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: &entry.kind,
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: "classification-boundary",
+            chunk_count: ranges.len(),
+            producer: "stage_classified_artifact",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     conn.execute(
         "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -2765,12 +2812,15 @@ mod tests {
         assert_eq!(item.chunk_count, 1);
         let meta: serde_json::Value =
             serde_json::from_str(item.meta.as_deref().expect("meta")).expect("meta json");
-        assert_eq!(meta["repo"], "developing-today/code");
-        assert_eq!(meta["path"], "infra/dns/dns_config.yaml");
-        assert_eq!(meta["commit_sha"], "abc1234");
-        assert_eq!(meta["kind"], "config");
-        assert_eq!(meta["language"], "yaml");
-        assert_eq!(meta["unit"], "whole-file");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["fields"]["kind"], "config");
+        assert_eq!(meta["fields"]["source"], item.source.as_deref().unwrap());
+        assert_eq!(meta["extras"]["repo"], "developing-today/code");
+        assert_eq!(meta["extras"]["path"], "infra/dns/dns_config.yaml");
+        assert_eq!(meta["extras"]["commit_sha"], "abc1234");
+        assert_eq!(meta["extras"]["kind"], "config");
+        assert_eq!(meta["extras"]["language"], "yaml");
+        assert_eq!(meta["extras"]["unit"], "whole-file");
         // The single chunk is the whole text, hash-verified.
         let (chunk_text, chunk_hash): (String, String) = conn
             .query_row(
@@ -2816,7 +2866,8 @@ mod tests {
         assert_eq!(items[0].chunk_count, 200, "one chunk per top-level record");
         let meta: serde_json::Value =
             serde_json::from_str(items[0].meta.as_deref().expect("meta")).expect("meta json");
-        assert_eq!(meta["unit"], "declaration");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["extras"]["unit"], "declaration");
         // Lossless partition oracle: chunks in idx order rejoin to
         // the exact artifact bytes, and each chunk opens at a
         // top-level record line.

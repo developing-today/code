@@ -9,6 +9,7 @@ use super::*;
 
 /// Serve one session against its resolved world, starting from its first frame.
 pub(crate) async fn run_world_session<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     frame: ClientFrame,
@@ -34,6 +35,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 return;
             }
             joined(
+                hub,
                 service,
                 io,
                 world_name,
@@ -123,6 +125,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         | ClientFrame::Document { .. }
         | ClientFrame::DownloadModule { .. } => {
             query_session(
+                hub,
                 service,
                 io,
                 frame,
@@ -459,7 +462,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         ClientFrame::Compile {
             admin_token,
             files,
@@ -495,7 +498,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 }
             }
         }
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         ClientFrame::Compile { .. } => {
             audit_admin_frame(world_name, "Compile", "refused", serde_json::json!({}));
             let _ = send_error(
@@ -544,6 +547,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
 /// denies, or sends a frame that
 /// ends the session. A `join` frame switches to the joined session.
 async fn query_session<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     first: ClientFrame,
@@ -596,6 +600,7 @@ async fn query_session<I: SessionIo>(
                     return;
                 }
                 joined(
+                    hub,
                     service,
                     io,
                     world_name,
@@ -646,7 +651,9 @@ async fn query_session<I: SessionIo>(
                     Ok(_) => {
                         io.mark_authorized();
                         match service.world().metrics().await {
-                            Ok(metrics) => {
+                            Ok(mut metrics) => {
+                                metrics.host_capacity = Some(hub.capacity_metrics());
+                                metrics.overload = Some(hub.overload_report());
                                 if !send_json(
                                     service.frame_meter(),
                                     io,

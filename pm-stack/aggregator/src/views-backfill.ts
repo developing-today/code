@@ -32,6 +32,16 @@ export interface ViewsBackfillReport {
   verified: boolean;
 }
 
+/** Read and validate the canonical rows for a file-backend rollback.
+ * The caller writes this envelope only after an operator explicitly
+ * selects apply mode; malformed remote state is never serialized. */
+export async function readViewsForRestore(
+  remote: Pick<ViewsRemote, "loadAll">,
+): Promise<{ version: 1; views: SavedViewRow[] }> {
+  const views = parseViewsBackfillFile({ version: 1, views: await remote.loadAll() });
+  return { version: 1, views };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -102,9 +112,7 @@ export function parseViewsBackfillFile(value: unknown): SavedViewRow[] {
     }
     const normalized = normalizedViewName(row.name);
     if (names.has(normalized)) {
-      throw new Error(
-        `duplicate view name ${JSON.stringify(row.name)} for owner ${JSON.stringify(row.owner)}`,
-      );
+      throw new Error(`duplicate view name ${JSON.stringify(row.name)} for owner ${JSON.stringify(row.owner)}`);
     }
     names.add(normalized);
     if (row.isDefault) {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   backfillViewsToRemote,
   parseViewsBackfillFile,
+  readViewsForRestore,
   type SavedViewRow,
   type ViewsRemote,
 } from "../src/views-backfill.ts";
@@ -37,6 +38,13 @@ function remoteWith(initial: SavedViewRow[], calls: string[] = []): ViewsRemote 
 }
 
 describe("agg_views backfill", () => {
+  test("restore reads and validates the current remote envelope without changing it", async () => {
+    const source = parseViewsBackfillFile(file([view(), view({ id: "vw-def", name: "Roadmap", isDefault: true })]));
+    const remote = remoteWith(source);
+    expect(await readViewsForRestore(remote)).toEqual({ version: 1, views: source });
+    expect(await remote.loadAll()).toEqual(source);
+  });
+
   test("dry-run plans the id-keyed union and preserves remote-only rows", async () => {
     const remote = remoteWith(parseViewsBackfillFile(file([view()])));
     const bigger = parseViewsBackfillFile(file([view(), view({ id: "vw-def", name: "Roadmap" })]));
@@ -92,18 +100,13 @@ describe("agg_views backfill", () => {
       /duplicate view name/,
     );
     expect(() =>
-      parseViewsBackfillFile(
-        file([view({ isDefault: true }), view({ id: "vw-def", name: "Other", isDefault: true })]),
-      ),
+      parseViewsBackfillFile(file([view({ isDefault: true }), view({ id: "vw-def", name: "Other", isDefault: true })])),
     ).toThrow(/second default view/);
   });
 
   test("the same name under different owners and defaults for different owners are fine", () => {
     const rows = parseViewsBackfillFile(
-      file([
-        view({ isDefault: true }),
-        view({ id: "vw-def", owner: "agent:archer", isDefault: true }),
-      ]),
+      file([view({ isDefault: true }), view({ id: "vw-def", owner: "agent:archer", isDefault: true })]),
     );
     expect(rows).toHaveLength(2);
   });

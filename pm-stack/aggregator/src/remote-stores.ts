@@ -16,22 +16,18 @@ import type { AppendOnlyDocumentRemote, DocumentRemote } from "./aa-last-good.ts
 import type { SnapshotsRemote } from "./snapshots.ts";
 import type { DashComment, SnapshotRecord } from "./model.ts";
 import type { CommentsRemote } from "./comments.ts";
-import type { RoadmapAnnotation } from "./roadmap-annotations.ts";
+import type { RoadmapAnnotation, RoadmapAnnotationsRemote } from "./roadmap-annotations.ts";
 import type {
   QuotaCurrentEntryRow,
   QuotaCurrentRemote,
   QuotaCurrentSnapshot,
   QuotaCurrentWindowRow,
 } from "./quota-current-backfill.ts";
-import type {
-  CoverageRemote,
-  CoverageRepoRow,
-  CoverageReportRow,
-  CoverageSnapshot,
-} from "./coverage-backfill.ts";
+import type { CoverageRemote, CoverageRepoRow, CoverageReportRow, CoverageSnapshot } from "./coverage-backfill.ts";
 import type { FeedRemote, FeedSnapshotRow } from "./feed-backfill.ts";
 import type { IdentityRegistryRemote, IdentitySessionRow } from "./identity-registry-backfill.ts";
 import type { SavedViewRow, ViewsRemote } from "./views-backfill.ts";
+import type { SavedView, ViewsRuntimeRemote } from "./views.ts";
 import type {
   AlertIncidentEventRow,
   AlertIncidentRow,
@@ -50,6 +46,8 @@ export interface StoreRemotes {
   usage: SnapshotsRemote;
   aaLastGood: DocumentRemote & AppendOnlyDocumentRemote;
   comments: CommentsRemote;
+  roadmapAnnotations: RoadmapAnnotationsRemote;
+  views: ViewsRemote & ViewsRuntimeRemote;
 }
 
 type GetClient = () => Promise<SqlClient | null>;
@@ -563,7 +561,9 @@ export function createTursoCommentsRemote(getClient: GetClient = getTursoStoreCl
 // Backfill and the later live writer share this narrow remote contract.
 const ROADMAP_ANNOTATION_COLUMNS = "id, stable_ref, kind, annotation_date, author, body, created_at";
 
-export function createTursoRoadmapAnnotationsRemote(getClient: GetClient = getTursoStoreClient) {
+export function createTursoRoadmapAnnotationsRemote(
+  getClient: GetClient = getTursoStoreClient,
+): RoadmapAnnotationsRemote {
   return {
     async loadAll(): Promise<RoadmapAnnotation[]> {
       const db = await requireClient(getClient);
@@ -627,7 +627,6 @@ export function createTursoRoadmapAnnotationsRemote(getClient: GetClient = getTu
     },
   };
 }
-
 
 // ---------------------------------------------------------------------
 // quota-current.json -> public.agg_quota_current_entries + windows
@@ -701,9 +700,7 @@ export function quotaCurrentWindowFromRow(row: Record<string, unknown>): QuotaCu
   };
 }
 
-export function createTursoQuotaCurrentRemote(
-  getClient: GetClient = getTursoStoreClient,
-): QuotaCurrentRemote {
+export function createTursoQuotaCurrentRemote(getClient: GetClient = getTursoStoreClient): QuotaCurrentRemote {
   return {
     async loadAll(): Promise<QuotaCurrentSnapshot> {
       const db = await requireClient(getClient);
@@ -778,7 +775,6 @@ export function createTursoQuotaCurrentRemote(
     },
   };
 }
-
 
 // ---------------------------------------------------------------------
 // coverage-snapshot.json -> public.agg_coverage_reports + repos
@@ -913,7 +909,9 @@ const FEED_HASH_SHAPE = /^[0-9a-f]{64}$/;
 
 export function feedSnapshotFromRow(row: Record<string, unknown>): FeedSnapshotRow {
   if (Number(row.version) !== 1) {
-    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid version: ${JSON.stringify(row.version)}`);
+    throw new Error(
+      `agg_feed_snapshots row ${String(row.generated_at)} has an invalid version: ${JSON.stringify(row.version)}`,
+    );
   }
   if (typeof row.hash !== "string" || !FEED_HASH_SHAPE.test(row.hash)) {
     throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid hash`);
@@ -997,7 +995,12 @@ export function identitySessionFromRow(row: Record<string, unknown>): IdentitySe
     throw new Error(`agg_identity_sessions row has an invalid source: ${JSON.stringify(source)}`);
   }
   const provenance = row.provenance;
-  if (provenance !== null && provenance !== undefined && provenance !== "verified" && provenance !== "asserted-legacy") {
+  if (
+    provenance !== null &&
+    provenance !== undefined &&
+    provenance !== "verified" &&
+    provenance !== "asserted-legacy"
+  ) {
     throw new Error(
       `agg_identity_sessions row ${source}/${String(row.id)} has an invalid provenance: ${JSON.stringify(provenance)}`,
     );
@@ -1034,9 +1037,7 @@ export function identitySessionFromRow(row: Record<string, unknown>): IdentitySe
   };
 }
 
-export function createTursoIdentityRegistryRemote(
-  getClient: GetClient = getTursoStoreClient,
-): IdentityRegistryRemote {
+export function createTursoIdentityRegistryRemote(getClient: GetClient = getTursoStoreClient): IdentityRegistryRemote {
   return {
     async loadAll(): Promise<IdentitySessionRow[]> {
       const db = await requireClient(getClient);
@@ -1114,7 +1115,7 @@ export function viewFromRow(row: Record<string, unknown>): SavedViewRow {
   };
 }
 
-export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClient): ViewsRemote {
+export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClient): ViewsRemote & ViewsRuntimeRemote {
   return {
     async loadAll(): Promise<SavedViewRow[]> {
       const db = await requireClient(getClient);
@@ -1122,6 +1123,88 @@ export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClien
         `select ${VIEW_COLUMNS} from public.agg_views order by id asc`,
       );
       return rows.map(viewFromRow);
+    },
+
+    async insertView(view: SavedView): Promise<void> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `insert into public.agg_views (${VIEW_COLUMNS}) values (${[
+          sqlStr(view.id),
+          sqlStr(view.name),
+          sqlStr(view.owner),
+          sqlJson(view.filters),
+          view.isDefault ? "true" : "false",
+          `${sqlStr(view.createdAt)}::timestamptz`,
+          `${sqlStr(view.updatedAt)}::timestamptz`,
+        ].join(", ")}) returning ${VIEW_COLUMNS}`,
+      );
+      if (rows.length !== 1) throw new Error("agg_views insert did not return the saved view");
+    },
+
+    async renameView(id: string, owner: string, name: string, updatedAt: string): Promise<SavedView | null> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `update public.agg_views set name = ${sqlStr(name)}, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+          `where id = ${sqlStr(id)} and owner = ${sqlStr(owner)} returning ${VIEW_COLUMNS}`,
+      );
+      return rows[0] ? viewFromRow(rows[0]) : null;
+    },
+
+    async removeView(id: string, owner: string): Promise<boolean> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `delete from public.agg_views where id = ${sqlStr(id)} and owner = ${sqlStr(owner)} returning id`,
+      );
+      return rows.length > 0;
+    },
+
+    async setDefaultView(
+      id: string | null,
+      owner: string,
+      updatedAt: string,
+    ): Promise<{ changed: boolean; view: SavedView | null }> {
+      const db = await requireClient(getClient);
+      if (id === null) {
+        await db.query(
+          `update public.agg_views set is_default = false, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+            `where owner = ${sqlStr(owner)} and is_default = true`,
+        );
+        return { changed: true, view: null };
+      }
+
+      const existing = await db.query<Record<string, unknown>>(
+        `select ${VIEW_COLUMNS} from public.agg_views where id = ${sqlStr(id)} and owner = ${sqlStr(owner)}`,
+      );
+      if (!existing[0]) return { changed: false, view: null };
+      if (viewFromRow(existing[0]).isDefault) return { changed: true, view: viewFromRow(existing[0]) };
+      if (!db.batch) throw new Error("Turso store client does not support atomic saved-view default changes");
+
+      // The partial unique index allows one default per owner. Clearing
+      // the old row and setting the target must share one transaction;
+      // an UPDATE CASE can hit the unique index row-by-row depending on
+      // row order. The rollback guard runs if any write or COMMIT fails.
+      await db.batch([
+        { sql: "begin" },
+        {
+          condition: { type: "ok", step: 0 },
+          sql:
+            `update public.agg_views set is_default = false, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+            `where owner = ${sqlStr(owner)} and is_default = true`,
+        },
+        {
+          condition: { type: "ok", step: 1 },
+          sql:
+            `update public.agg_views set is_default = true, updated_at = ${sqlStr(updatedAt)}::timestamptz ` +
+            `where id = ${sqlStr(id)} and owner = ${sqlStr(owner)}`,
+        },
+        { condition: { type: "ok", step: 2 }, sql: "commit" },
+        { condition: { type: "not", cond: { type: "ok", step: 3 } }, sql: "rollback" },
+      ]);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${VIEW_COLUMNS} from public.agg_views where id = ${sqlStr(id)} and owner = ${sqlStr(owner)}`,
+      );
+      if (!rows[0]) throw new Error("agg_views default target disappeared during update");
+      return { changed: true, view: viewFromRow(rows[0]) };
     },
 
     async insertViews(views: readonly SavedViewRow[]): Promise<void> {
@@ -1142,9 +1225,7 @@ export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClien
               ].join(", ")})`,
           )
           .join(",\n");
-        await db.query(
-          `insert into public.agg_views (${VIEW_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
-        );
+        await db.query(`insert into public.agg_views (${VIEW_COLUMNS}) values\n${values}\non conflict (id) do nothing`);
       }
     },
   };
@@ -1372,5 +1453,7 @@ export function createTursoRemotes(
     usage: createTursoSnapshotsRemote(getClient),
     aaLastGood: createTursoDocumentRemote(getClient, writer),
     comments: createTursoCommentsRemote(getClient),
+    roadmapAnnotations: createTursoRoadmapAnnotationsRemote(getClient),
+    views: createTursoViewsRemote(getClient),
   };
 }

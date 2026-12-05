@@ -36,9 +36,9 @@ use anyhow::Result;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::world_caps::{CapsReport, DeviceManifest};
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_function_tick::FunctionTickDriver;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
 impl WorldHandle {
@@ -301,9 +301,9 @@ impl WorldHandle {
             core,
             program,
             journal,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             function_tick_driver: None,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             intent_resolver: None,
             metrics: metrics.clone(),
             audit: audit.clone(),
@@ -959,7 +959,7 @@ impl WorldHandle {
     /// # Errors
     ///
     /// Fails if the actor is closed or the world is not writable.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_function_tick_runtime(
         &self,
         driver: FunctionTickDriver,
@@ -1292,6 +1292,43 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped isolation response")?
+    }
+
+    /// Expel an account from the world (#18842, the governance action
+    /// **expel**): its live capabilities are revoked and the world mints it
+    /// none until it is admitted again. `authority` must carry `expel`.
+    /// Returns `false` when the account was already expelled.
+    pub async fn expel(&self, authority: Authority, subject: impl Into<String>) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::Expel {
+                authority,
+                subject: subject.into(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped expulsion response")?
+    }
+
+    /// Admit an expelled account again (#18842, the governance action
+    /// **admit**). `authority` must carry `admit`. Returns `false` when the
+    /// account was not expelled.
+    pub async fn admit(&self, authority: Authority, subject: impl Into<String>) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::Admit {
+                authority,
+                subject: subject.into(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped admission response")?
     }
 
     /// The world's isolation.

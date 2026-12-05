@@ -202,6 +202,24 @@ fn cached_derivative_serves_only_the_visible_cut() {
     assert_eq!(served, "alpha notes");
     assert_ne!(served, broad, "broad cache entry is never served whole");
 
+    // The production reader returns the same observables when both
+    // stores have the same public cut. Text is joined only after row
+    // filtering; count and digest are derived from those same bytes.
+    let served_summary = |items: &[StagedItem]| {
+        let visible: Vec<_> = items
+            .iter()
+            .filter(|item| item.sensitivity == "shareable")
+            .collect();
+        let text = visible
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let digest = atlas_core::classify::sha256_hex(text.as_bytes());
+        (visible.len(), text, digest)
+    };
+    assert_eq!(served_summary(&staged_a), served_summary(&staged_b));
+
     // The authorized full-trust view of store B still works.
     let mut full: Vec<String> = staged_b
         .iter()

@@ -8,7 +8,7 @@ The common per-command flags — `<NODE>`, `--admin-token` (environment fallback
 
 Exit behaviour, all commands in this chapter unless a command states otherwise: success exits `0`; a handler error prints `Error: <message>` to stderr and exits `1`; a clap parse error prints the error and usage to stderr and exits `2`. Three commands define their own non-zero behaviour in source and state it in their sections: `doctor`, `journal check`, and the offline pair `replay` / `verify`. `measure` and `contract` also narrow their failure conditions, stated in their sections.
 
-Feature gating follows the pattern documented in [World commands: joining and playing](cli-worlds.md) (disagreement CLI-10): `measure`, `replay` and `verify` are gated on the `sandbox` cargo feature at the parser level and do not exist in a build without it (clap error, exit `2`); every other command in this chapter parses in every build and fails at runtime with `this build has no world support`, exit `1`, in a build without the `world` feature.
+Feature gating follows [World commands: joining and playing](cli-worlds.md): all world command variants remain in the parser. Without `world-state`, dispatch reports `this build has no world-state support`, exit `1`. Without `sandbox-exec`, execution commands such as `measure`, `replay`, and `verify` remain visible but return an execution-unavailable error, exit `1`; journal inspection and backup stay available in a state-only build.
 
 The toy host used in the examples is the invented node ID `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`. Token and capability values in examples (`toy-cap-0001` and similar) are invented toy credentials; real values are never printed by these commands and are named, never valued, in this chapter.
 
@@ -216,7 +216,7 @@ Failures: `--check` together with `--check-suite` is a clap error, exit `2`. A m
 
 ## `measure`
 
-Measures a compiled `.wasm` world program's fuel use, offline. No host is contacted. This command exists only in `sandbox` builds.
+Measures a compiled `.wasm` world program's fuel use, offline. No host is contacted. It requires `sandbox-exec`; a state-only build keeps the command visible and reports execution unavailable.
 
 ```
 id world measure --module <FILE> [OPTIONS]
@@ -240,7 +240,7 @@ Example:
 $ id world measure --module ./toy-world.wasm --width 80 --height 24
 ```
 
-Failures: `--width` without `--height` (or the reverse) is a clap error, exit `2`. A module that fails to compile, or a call that traps, exits `1`. In a build without the `sandbox` feature the subcommand does not exist: clap error, exit `2`.
+Failures: `--width` without `--height` (or the reverse) is a clap error, exit `2`. A module that fails to compile, or a call that traps, exits `1`. Without `sandbox-exec`, the visible subcommand returns an execution-unavailable error, exit `1`.
 
 ## `logs`
 
@@ -312,7 +312,7 @@ Failures: a wrong admin token is refused by the host, exit `1`. Note what the fi
 
 ## `replay`
 
-Replays a recorded fixture offline through a module and compares records. No host is contacted. This command exists only in `sandbox` builds.
+Replays a recorded fixture offline through a module and compares records. No host is contacted. It requires `sandbox-exec`; a state-only build keeps the command visible and reports execution unavailable.
 
 ```
 id world replay --module <FILE> --fixture <FILE> --seed <N> [--allow-partial]
@@ -335,11 +335,11 @@ Example:
 $ id world replay --module ./toy-world.wasm --fixture ./toy-fixture.jsonl --seed 1
 ```
 
-Failures: omitting any of `--module`, `--fixture` or `--seed` is a clap error, exit `2`. A record mismatch exits `1` after the verdict line. In a build without the `sandbox` feature the subcommand does not exist: clap error, exit `2`.
+Failures: omitting any of `--module`, `--fixture` or `--seed` is a clap error, exit `2`. A record mismatch exits `1` after the verdict line. Without `sandbox-exec`, the visible subcommand returns an execution-unavailable error, exit `1`.
 
 ## `verify`
 
-Verifies a recorded fixture's determinism: replays it twice offline through a module and compares the records after every event. No host is contacted. This command exists only in `sandbox` builds.
+Verifies a recorded fixture's determinism: replays it twice offline through a module and compares the records after every event. No host is contacted. It requires `sandbox-exec`; a state-only build keeps the command visible and reports execution unavailable.
 
 ```
 id world verify --module <FILE> --fixture <FILE> --seed <N> [--allow-partial]
@@ -362,7 +362,7 @@ Example:
 $ id world verify --module ./toy-world.wasm --fixture ./toy-fixture.jsonl --seed 1
 ```
 
-Failures: omitting any of `--module`, `--fixture` or `--seed` is a clap error, exit `2`. A divergence exits `1` after the verdict line. In a build without the `sandbox` feature the subcommand does not exist: clap error, exit `2`.
+Failures: omitting any of `--module`, `--fixture` or `--seed` is a clap error, exit `2`. A divergence exits `1` after the verdict line. Without `sandbox-exec`, the visible subcommand returns an execution-unavailable error, exit `1`.
 
 ## `list` (admin form)
 
