@@ -92,6 +92,15 @@ const withHeader = (request: Request, name: string, value: string): Request => {
   return new Request(request, { headers });
 };
 
+/** A client cannot assert Tailscale identity through the public edge. The
+ * laptop trusts these headers only when Serve wrote them on its own path. */
+export function stripTailscaleIdentity(request: Request): Request {
+  const headers = new Headers(request.headers);
+  for (const name of ["Tailscale-User-Login", "Tailscale-User-Name", "Tailscale-User-Profile-Pic", "Tailscale-App-Capabilities"])
+    headers.delete(name);
+  return new Request(request, { headers });
+}
+
 /** A fixed edge-owned M1 page still honors an explicit tunnel flip. If
  * the hosted renderer breaks, its read falls visibly and retries the
  * same path through the tunnel; a later hosted success clears the fall. */
