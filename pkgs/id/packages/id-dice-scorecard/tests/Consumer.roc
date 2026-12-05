@@ -1,3 +1,4 @@
+import dice.TurnsText
 import dice.Scorecard
 import dice.Turns
 
@@ -30,4 +31,12 @@ expect match turn_replay {
         List.map(audit.accepted, |entry| entry.state.dice) == [[1, 1, 5, 2, 4], []] and
         audit.state.sequence == 2 and audit.state.rng == 1144108930 and
         Scorecard.totals(audit.state.card).lower == 13
+}
+
+text_game : List(Str)
+text_game = ["roll", "score ones", "roll", "score twos", "roll", "score threes", "roll", "score fours", "roll", "score fives", "roll", "score sixes", "roll", "score three-kind", "roll", "score four-kind", "roll", "score full-house", "roll", "score small-straight", "roll", "score large-straight", "roll", "score five-alike", "roll", "score chance"]
+
+expect match TurnsText.replay(37, text_game) {
+    Ok(audit) => audit.state.sequence == 26 and TurnsText.render(audit.state) == "Dice: -\nRolls remaining: 0 | Complete\nones: 1\ntwos: 0\nthrees: 0\nfours: 4\nfives: 0\nsixes: 18\nthree-kind: 0\nfour-kind: 0\nfull-house: 0\nsmall-straight: 0\nlarge-straight: 0\nfive-alike: 0\nchance: 15\nUpper: 23 | Lower: 15 | Bonus: 0 | Total: 38"
+    Err(_) => Bool.False
 }

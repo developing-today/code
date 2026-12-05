@@ -1,3 +1,4 @@
+import game.Transcript
 import game.Go9
 
 Consumer := {}.{}
@@ -38,3 +39,15 @@ expect match Go9.replay(area_history) {
         }
     }
 }
+
+portable_go : Str -> Bool
+portable_go = |wire| match Transcript.decode(wire) {
+    Err(_) => Bool.False
+    Ok(restored) => match (restored.state.status, Transcript.export(restored.trace)) {
+        (Go9.Status.ScoringReady, Ok(encoded)) => encoded == wire and restored.state.ply == 4 and
+            restored.trace.komi_half == 15 and restored.trace.dead == ["J1"] and
+            restored.score == "Black: 81 | White: 7.5 (komi 7.5)\nStones B1/W0 | Territory B80/W0 | Neutral 0\nBlack wins."
+        _ => Bool.False
+    }
+}
+expect portable_go("go9-v1|15|A9,J1,pass,pass|J1")

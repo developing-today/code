@@ -1,1 +1,1 @@
-package [Consumer] { arcade: "../package.roc" }
+package [Consumer, TextConsumer] { arcade: "../package.roc" }

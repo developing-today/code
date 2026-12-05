@@ -223,8 +223,11 @@ fn bridge_v2_receivers_require_the_verified_batch_adapter() {
             "crates/id-sync/src/bridge_http.rs",
             "bridge_ingest_verified",
         ),
-        ("hosted-worker/src/bridge-session.ts", "ingestVerifiedBatch"),
-        ("hosted-worker/src/user-do.ts", "ingestVerifiedBatch"),
+        (
+            "hosted-worker/src/bridge-session.ts",
+            "admitHostedBridgeBatch",
+        ),
+        ("hosted-worker/src/user-do.ts", "admitHostedBridgeBatch"),
     ] {
         let source_path = root.join(path);
         let source = fs::read_to_string(&source_path).unwrap_or_else(|e| {
@@ -288,4 +291,55 @@ fn bridge_v2_receivers_route_receipts_through_the_fixed_lifecycle() {
         write_path.status, "partial",
         "hosted and compatibility paths still remain"
     );
+}
+
+#[test]
+fn hosted_bridge_production_receivers_use_the_shared_lifecycle_adapter() {
+    let root = manifest_dir();
+    // Oracle: neither hosted production entry point may reach the
+    // event store directly after receipt verification; both hand the
+    // exact receipt-bound batch to the same ordered lifecycle adapter.
+    for path in [
+        "hosted-worker/src/user-do.ts",
+        "hosted-worker/src/bridge-session.ts",
+    ] {
+        let source_path = root.join(path);
+        let source = fs::read_to_string(&source_path).unwrap_or_else(|e| {
+            panic!(
+                "hosted Bridge receiver source {} must exist: {e}",
+                source_path.display()
+            )
+        });
+        assert!(
+            source.contains("admitHostedBridgeBatch"),
+            "{path}: production ingress must route through admitHostedBridgeBatch"
+        );
+    }
+
+    let adapter_path = root.join("hosted-worker/src/bridge-admission.ts");
+    let adapter = fs::read_to_string(&adapter_path).unwrap_or_else(|e| {
+        panic!(
+            "hosted Bridge lifecycle adapter {} must exist: {e}",
+            adapter_path.display()
+        )
+    });
+    for phase in [
+        "operationId",
+        "prepareHooks",
+        "currentTimeMs",
+        "outboxHooks",
+    ] {
+        assert!(
+            adapter.contains(phase),
+            "hosted Bridge adapter must include lifecycle phase {phase}"
+        );
+    }
+
+    let row = parse_rows(&inventory_text())
+        .into_iter()
+        .find(|row| row.id == "P-WR-02")
+        .expect("P-WR-02 remains in the canonical inventory");
+    assert!(row.gate.contains("Hosted Bridge V2 batch receivers"));
+    assert!(row.bypass.contains("bridge-do.test.ts"));
+    assert_eq!(row.status, "partial", "legacy compatibility callers remain");
 }

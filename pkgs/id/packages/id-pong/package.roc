@@ -1,1 +1,1 @@
-package [Pong] {}
+package [Pong, PongText] {}
