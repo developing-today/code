@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T03-45-56Z_verification_fork-upkeep-frontier-after-19982-19890/` — #19995 slice of #10395: frontier re-verification after PRs #19982 (OpenChamber lead feature gaps, merged 2026-12-05T02:30:04Z) and #19890 (desktop lifecycle gaps, merged 2026-12-05T02:57:39Z), on top of #18832 (OpenCode v2 comparison) — gap-analysis track landed; remaining frontier is acceptance item 1, upstream merges into both forks with both building green. Wake WAKE-2107O-10395. Author: Archer lane 2107-O.
+
 - `2026-12-05T03-05-32Z_verification_mcpx-maintenance-frontier-after-19934/` — #19988 slice of #12459: frontier re-verification after slice #19934 — strict wake still not fired (#10471 open, upd 2026-12-04T21:46:40Z, no new sub-issue); current-main `basic: test` timing verdict still outstanding on queue task 23683's parked dispatch path. Author: Archer lane 2037-I.
 
 - `2026-12-05T03-02-45Z_verification_mcpx-epic-frontier-after-19931/` — #19987 slice of #8993: frontier re-verification after slice #19931 — no movement; native sub-issues #8822 (closed) and #12459 (open, its own programme, updated by its #19934 landing), prose member #8809 remains a CORE §5(a) hands stop (Drew's own GitHub/Atlassian/Datadog logins). Author: Archer lane 2037-I.
