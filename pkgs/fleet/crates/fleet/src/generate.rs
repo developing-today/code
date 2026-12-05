@@ -1523,7 +1523,7 @@ mod tests {
                     b'a'..=b'f' => Ok(c - b'a' + 10),
                     _ => Err(()),
                 };
-                Ok((nibble(pair[0])? << 4) | nibble(pair[1])?)
+                Ok::<u8, ()>((nibble(pair[0])? << 4) | nibble(pair[1])?)
             }).collect();
             prop_assert_eq!(decoded.unwrap(), source);
             prop_assert_eq!(encoded.len(), source.len() * 2);
