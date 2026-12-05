@@ -1033,3 +1033,54 @@ of five repetitions, but its 1.929x worst run means the median alone does
 not establish a stable pass. These are repeatable reference-host bounds
 for the current scheduler and workload, not a claim that the hardware is
 the sole limit; the F12.10 isolation target remains unmet.
+
+## F12.10 epoch-yield recheck (2026-12-05; slice 2 before-fix)
+
+The current scheduler branch `51237f7f0519ef9e90ef77d2405e7729ee9f19e4`
+was built by Fleet personal run [47525058300](https://github.com/dezren39/fleet/actions/runs/47525058300).
+The exact-head `guest_burn` suite passed 18 tests; the optimized
+`world_bench` binary was exported with SHA-256
+`14a04fd9cfce9fb29776b41096f35ae8c7da5b4e992f9fd6ce5ca974df736171`.
+The AMD Ryzen 7 7840U reference host was outside `opencode.service` and
+`openchamber.service`. The parsed 5-minute load was 2.79 before the
+isolation set and 2.69 before the persistent set (gate: <=4). Each
+workload ran five times, sequentially, with no quick mode:
+
+```sh
+/tmp/agent-next-22-local-27221-run-47525058300/world_bench --only fuel_spin_isolation
+/tmp/agent-next-22-local-27221-run-47525058300/world_bench --only fuel_spin_persistent
+```
+
+Every run acknowledged all 300 spinning-phase samples. The isolation
+result is substantially outside target; persistent spinning also remains
+above the median target:
+
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Throughput, commands/s (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | -------------------------------------: |
+| `fuel_spin_isolation`  |                 1.314 (1.192–2.150) |                  62.196 (23.970–481.066) | 47.327 (14.389–403.733) |          0/5 |                     94.10 (82.44–94.43) |
+| `fuel_spin_persistent` |                 1.527 (1.451–1.690) |                    1.905 (1.487–2.120) |        1.231 (0.880–1.420) |          1/5 |                     96.93 (96.87–96.96) |
+
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ---------: |
+| `fuel_spin_isolation`  |   1 |        1.255 |           92.376 | 73.593 |      94.43 |
+| `fuel_spin_isolation`  |   2 |        1.314 |           62.196 | 47.327 |      93.63 |
+| `fuel_spin_isolation`  |   3 |        1.192 |          481.066 | 403.733 |      82.44 |
+| `fuel_spin_isolation`  |   4 |        2.150 |           30.938 | 14.389 |      94.10 |
+| `fuel_spin_isolation`  |   5 |        1.597 |           23.970 | 15.005 |      94.13 |
+| `fuel_spin_persistent` |   1 |        1.527 |            2.008 | 1.315 |      96.93 |
+| `fuel_spin_persistent` |   2 |        1.493 |            2.120 | 1.420 |      96.87 |
+| `fuel_spin_persistent` |   3 |        1.451 |            1.787 | 1.231 |      96.93 |
+| `fuel_spin_persistent` |   4 |        1.690 |            1.487 | 0.880 |      96.96 |
+| `fuel_spin_persistent` |   5 |        1.612 |            1.905 | 1.182 |      96.93 |
+
+The paired profiles report isolation spinning wake p99 median 52.196 ms
+(13.971–471.068), versus input-ack p99 median 17.070 ms
+(14.581–22.223); calm wake/input-ack medians were 1.193/0.221 ms.
+There were zero journal appends and `victim_queue_depth_max=0`. The
+budget recorded 900 victim waits, but zero spinner yields; the spinner
+max turn-fuel delta was 2 despite 35,433–40,472 turn checks. Persistent
+spinning recorded zero yields and `spinner_max_turn_fuel_spent=2,320,009`,
+below the 3,000,000 short-call classification threshold, so all 15 keys
+remained short. Both exit criteria remain unmet. Raw outputs were
+`/tmp/agent-next-22-local-27221-isolation-runs-20261205.txt` and
+`/tmp/agent-next-22-local-27221-persistent-runs-20261205.txt`.

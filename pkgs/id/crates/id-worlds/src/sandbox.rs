@@ -1929,6 +1929,39 @@ mod tests {
     }
 
     #[test]
+    fn an_epoch_callback_accumulates_fuel_to_the_guest_turn_threshold() {
+        // Oracle (#15577): the real Wasmtime epoch callback must report
+        // enough cumulative guest fuel to reach the adaptive turn threshold.
+        // A direct GuestBurnPermit unit test cannot catch a mismatch between
+        // the callback's fuel reading and the permit's per-turn accounting.
+        const SPIN_FUEL: u64 = 200_000_000;
+        let runner = compile(
+            SPIN,
+            SandboxLimits {
+                fuel: SPIN_FUEL,
+                ..SandboxLimits::default()
+            },
+        )
+        .unwrap();
+        let mut spinner = runner.instantiate(1).unwrap();
+        spinner.set_charge_key("epoch-spinner".to_owned());
+        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(1));
+        spinner.set_burn_budget(std::sync::Arc::clone(&budget));
+
+        let error = spinner.update(1, b"spin").unwrap_err();
+        assert!(format!("{error:#}").contains("fuel exhausted"));
+
+        let snapshot = budget.snapshot();
+        let charge = &snapshot.keys["epoch-spinner"];
+        assert!(charge.turn_checks > 0, "{snapshot:?}");
+        assert!(
+            charge.max_turn_fuel_spent >= crate::guest_burn::GUEST_YIELD_FUEL_PER_TURN,
+            "the epoch callback never accumulated enough fuel for one adaptive turn: {snapshot:?}"
+        );
+        assert_eq!(charge.settled_fuel, SPIN_FUEL);
+    }
+
+    #[test]
     fn a_registry_entry_charges_the_registry_account() {
         // Oracle (#1067 per-account quotas): a world with an admin
         // registry entry is charged to the registry's account, not
