@@ -1819,11 +1819,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796398837,
-        "narHash": "sha256-j1ob1aY5SW7SGy/ATKjL5L5R7wjrTuiRqcSicPIIkZk=",
+        "lastModified": 1796456534,
+        "narHash": "sha256-g7HMPmv0y1KIc3TIpf7hmCjY85viiGpcLKIMMqYlCS0=",
         "owner": "developing-today-forks",
         "repo": "openchamber",
-        "rev": "15007481829c980c1424c35590d90dd92834c094",
+        "rev": "3722679a03adf97feaf38cb2c8cfb4f9923a3ec5",
         "type": "github"
       },
       "original": {

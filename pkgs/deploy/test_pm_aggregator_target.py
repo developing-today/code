@@ -90,12 +90,14 @@ class PmAggregatorTargetTests(unittest.TestCase):
         )
         self.assertIn(
             '"${pkgs.coreutils}/bin/env PM_AGG_HOSTS=127.0.0.1 '
-            'PM_AGG_PORT=${toString cfg.aggregatorBackendPort} '
+            "PM_AGG_PORT=${toString cfg.aggregatorBackendPort} "
             'PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} "',
             self.pm_stack,
         )
         self.assertIn("aggregatorSocketActivation", self.pm_stack)
-        self.assertIn("ExecStartPost = lib.optional cfg.aggregatorSocketActivation", self.pm_stack)
+        self.assertIn(
+            "ExecStartPost = lib.optional cfg.aggregatorSocketActivation", self.pm_stack
+        )
         self.assertIn(
             '"${pkgs.bash}/bin/bash ${./pm-aggregator-backend-ready.sh} '
             '${toString cfg.aggregatorBackendPort} 30"',
@@ -106,22 +108,19 @@ class PmAggregatorTargetTests(unittest.TestCase):
         self.assertIn('"${pmAggregatorBackendReady}"', block)
         self.assertIn('"14870"', block)
         self.assertIn('"30"', block)
-        self.assertIn('aggregatorBackendPort = lib.mkOption', self.pm_stack)
-        self.assertIn('default = 14870;', self.pm_stack)
-        self.assertIn('default = 14871;', self.pm_stack)
+        self.assertIn("aggregatorBackendPort = lib.mkOption", self.pm_stack)
+        self.assertIn("default = 14870;", self.pm_stack)
+        self.assertIn("default = 14871;", self.pm_stack)
 
     def test_amd_handoff_gate_excludes_only_aggregator_after_cutover(self):
-        # Oracle: design PR #5764 §7 requires an explicit ownership
-        # handoff. After the #15827 cutover, Home Manager must exclude
-        # only the aggregator unit.
+        # Oracle: after the #15827 cutover, Home Manager must exclude only
+        # the aggregator unit while the deploy target remains registered.
+        self.assertIn("aggregatorDeployManaged = lib.mkEnableOption", self.pm_stack)
         self.assertIn(
-            'aggregatorDeployManaged = lib.mkEnableOption', self.pm_stack
-        )
-        self.assertIn(
-            'pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged)',
+            "pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged)",
             self.pm_stack,
         )
-        self.assertIn('aggregatorDeployManaged = true;', self.hosts)
+        self.assertIn("aggregatorDeployManaged = true;", self.hosts)
 
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
@@ -220,10 +219,10 @@ class PmAggregatorTargetTests(unittest.TestCase):
             unit_environment.get("PM_CORE_PROJECTOR_DATABASE_URL"),
             "file:${projState}/projector.db",
         )
-        self.assertEqual(target_values.get("PM_CORE_PROJECTOR_DATABASE_URL"), database_url)
         self.assertEqual(
-            target_values.get("PM_PROJECTOR_URL"), "http://127.0.0.1:7801"
+            target_values.get("PM_CORE_PROJECTOR_DATABASE_URL"), database_url
         )
+        self.assertEqual(target_values.get("PM_PROJECTOR_URL"), "http://127.0.0.1:7801")
 
         # Keep the rollback deployment available in this slice.
         self.assertRegex(

@@ -74,6 +74,7 @@ WATCHED_WORKFLOWS=(
   "identity build"
   "map build"
   "id bench"
+  "pm-console nightly"
 )
 
 # Watched workflows whose push-to-main trigger is path-filtered (verified
@@ -123,7 +124,53 @@ NON_PUSH_WORKFLOWS=(
   "identity build"
   "map build"
   "id bench"
+  # Added for #14297 (PR #15029): pm-console-nightly.yml declares
+  # schedule + workflow_dispatch only, so it is judged like nix ci.
+  "pm-console nightly"
 )
+
+# Read the watched names from the authoritative workflow_run list. Keep
+# this parser intentionally narrow: a formatting change in that YAML
+# fails closed until the release gate is updated to match it.
+main_broken_workflow_list() {
+  local script_dir
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  awk '
+    $0 == "  workflow_run:" { in_workflow=1; next }
+    in_workflow && /^  [^ ]/ { in_workflow=0 }
+    in_workflow && $0 == "    workflows:" { in_list=1; next }
+    in_list && /^      - / {
+      value=$0
+      sub(/^      - /, "", value)
+      sub(/^\"/, "", value)
+      sub(/\"$/, "", value)
+      print value
+      next
+    }
+    in_list && /^    [^ ]/ { exit }
+  ' "$script_dir/../workflows/main-broken.yml"
+}
+
+workflow_list_matches() {
+  [ "$1" = "$2" ]
+}
+
+check_watched_workflow_sync() {
+  local source watched
+  source="$(main_broken_workflow_list)" || return 1
+  [ -n "$source" ] || return 1
+  watched="$(printf '%s\n' "${WATCHED_WORKFLOWS[@]}")"
+  workflow_list_matches "$source" "$watched"
+}
+
+contains_workflow() {
+  local wanted="$1" candidate
+  shift
+  for candidate in "$@"; do
+    [ "$candidate" = "$wanted" ] && return 0
+  done
+  return 1
+}
 
 is_non_push() {
   local candidate="$1" wf
@@ -131,6 +178,39 @@ is_non_push() {
     [ "$wf" = "$candidate" ] && return 0
   done
   return 1
+}
+
+# extract_watched_from_main_broken <path>
+# Print the workflow names in main-broken.yml's
+# `workflow_run.workflows` list, one per line. Pure text parsing
+# (awk only, no network): the list is the indented "- \"name\"" block
+# directly under `workflow_run:` / `workflows:`.
+extract_watched_from_main_broken() {
+  awk '
+    /^  workflow_run:/ { in_wr = 1; next }
+    in_wr && /^    workflows:/ { in_list = 1; next }
+    in_list && /^      - / {
+      line = $0
+      sub(/^      - /, "", line)
+      gsub(/"/, "", line)
+      print line
+      next
+    }
+    in_list { exit }
+  ' "$1"
+}
+
+# watched_lists_match <path-to-main-broken.yml>
+# Exit 0 only when that file's workflow_run.workflows list and
+# WATCHED_WORKFLOWS name exactly the same set of workflows. This is
+# the automated drift check for the invariant in the header above:
+# the two lists are kept in sync by hand, so the self-test compares
+# them and fails loud when they disagree (#20114).
+watched_lists_match() {
+  local expected actual
+  expected="$(extract_watched_from_main_broken "$1" | sort)"
+  actual="$(printf '%s\n' "${WATCHED_WORKFLOWS[@]}" | sort)"
+  [ -n "$expected" ] && [ "$expected" = "$actual" ]
 }
 
 die() {
@@ -189,6 +269,10 @@ self_test() {
   check "skipped/completed is red" 1 -- verdict_for_conclusion skipped completed
   check "success/in_progress is red" 1 -- verdict_for_conclusion success in_progress
   check "empty conclusion is red" 1 -- verdict_for_conclusion "" completed
+  check "WATCHED_WORKFLOWS matches main-broken.yml exactly" 0 -- check_watched_workflow_sync
+  check "list comparator detects a missing workflow" 1 -- workflow_list_matches $'nix ci\npm-console nightly' $'nix ci'
+  check "pm-console nightly is watched" 0 -- contains_workflow "pm-console nightly" "${WATCHED_WORKFLOWS[@]}"
+  check "pm-console nightly uses the non-push rule" 0 -- contains_workflow "pm-console nightly" "${NON_PUSH_WORKFLOWS[@]}"
 
   # Exercise the full script against a tiny fake gh API. This proves that
   # failed/missing/pending runs refuse the SHA, that an all-green
@@ -209,7 +293,7 @@ case "$endpoint" in
     ;;
   */actions/workflows\?per_page=100)
     cat <<'JSON'
-{"workflows":[{"id":1,"name":"nix ci"},{"id":2,"name":"id"},{"id":3,"name":"mcpx"},{"id":4,"name":"mcpx conformance"},{"id":5,"name":"mcpx nix build"},{"id":6,"name":"go modules build"},{"id":7,"name":"identity build"},{"id":8,"name":"map build"},{"id":9,"name":"id bench"}]}
+{"workflows":[{"id":1,"name":"nix ci"},{"id":2,"name":"id"},{"id":3,"name":"mcpx"},{"id":4,"name":"mcpx conformance"},{"id":5,"name":"mcpx nix build"},{"id":6,"name":"go modules build"},{"id":7,"name":"identity build"},{"id":8,"name":"map build"},{"id":9,"name":"id bench"},{"id":10,"name":"pm-console nightly"}]}
 JSON
     ;;
   */actions/workflows/*/runs\?*)
@@ -307,6 +391,43 @@ FAKE_GH
   run_gate_ancestor_case nonpush 1 "$parent_sha" "$child_sha" "$parent_sha"
   rm -rf "$gtmp"
 
+  # Watched-list drift check (#20114): WATCHED_WORKFLOWS must match
+  # main-broken.yml's workflow_run.workflows list exactly. Exercise
+  # the comparison against synthetic files (matching passes, a
+  # missing or extra watched workflow fails), then, when the real
+  # main-broken.yml sits next to this script in a checkout, check
+  # the real pair too.
+  local drift_tmp
+  drift_tmp="$(mktemp -d)"
+  {
+    echo "  workflow_run:"
+    echo "    workflows:"
+    for wf in "${WATCHED_WORKFLOWS[@]}"; do
+      printf '      - "%s"\n' "$wf"
+    done
+    echo "    branches: [main]"
+  } >"$drift_tmp/main-broken-matching.yml"
+  {
+    echo "  workflow_run:"
+    echo "    workflows:"
+    for wf in "${WATCHED_WORKFLOWS[@]}"; do
+      if [ "$wf" != "pm-console nightly" ]; then
+        printf '      - "%s"\n' "$wf"
+      fi
+    done
+    echo "    branches: [main]"
+  } >"$drift_tmp/main-broken-drifted.yml"
+  check "watched list matches a matching main-broken.yml" 0 -- watched_lists_match "$drift_tmp/main-broken-matching.yml"
+  check "watched list fails a drifted main-broken.yml (pm-console nightly missing)" 1 -- watched_lists_match "$drift_tmp/main-broken-drifted.yml"
+  local script_dir
+  script_dir="$(cd "$(dirname "$0")" && pwd)"
+  if [ -f "$script_dir/../workflows/main-broken.yml" ]; then
+    check "watched list matches the checkout's main-broken.yml" 0 -- watched_lists_match "$script_dir/../workflows/main-broken.yml"
+  else
+    echo "ok: main-broken.yml not present next to the script (live drift check skipped)"
+  fi
+  rm -rf "$drift_tmp"
+
   # Argument handling (no network): unknown flags fail fast.
   local arg_status=0
   bash "$0" --bogus >/dev/null 2>&1 || arg_status=$?
@@ -349,6 +470,10 @@ while [ $# -gt 0 ]; do
     ;;
   esac
 done
+
+if ! check_watched_workflow_sync; then
+  die "WATCHED_WORKFLOWS does not match .github/workflows/main-broken.yml workflow_run.workflows"
+fi
 
 GH_REPO="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
 [ -n "$GH_REPO" ] || die "GH_REPO (or GITHUB_REPOSITORY) is required"

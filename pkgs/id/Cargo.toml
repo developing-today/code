@@ -201,7 +201,7 @@ rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tigerbeetle = { version = "=0.17.9", optional = true }
+tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }
 # TOML parser for the server config (P2.9).
 toml = "1"
