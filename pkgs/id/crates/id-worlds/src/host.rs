@@ -167,6 +167,48 @@ pub struct WorldRecord {
     /// (#13748). `None`: no limit. See [`check_disk_limit`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_limit_bytes: Option<u64>,
+    /// Explicit supervisor catalog binding, not a routing or residency guarantee.
+    /// Legacy and rebuilt records remain unassigned; never infer a label.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_jurisdiction"
+    )]
+    jurisdiction: Option<String>,
+}
+
+impl WorldRecord {
+    /// The explicitly recorded jurisdiction, or `None` for unassigned worlds.
+    pub fn jurisdiction(&self) -> Option<&str> {
+        self.jurisdiction.as_deref()
+    }
+}
+
+// Matches hosted_world_partition's label syntax without depending on the CLI
+// facade. Validation is syntax only: the caller must establish authority.
+fn validate_jurisdiction(label: &str) -> Result<()> {
+    if label.is_empty()
+        || label.len() > 63
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        bail!("invalid world jurisdiction label");
+    }
+    Ok(())
+}
+
+fn deserialize_jurisdiction<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let label = Option::<String>::deserialize(deserializer)?;
+    if let Some(label) = &label {
+        validate_jurisdiction(label).map_err(serde::de::Error::custom)?;
+    }
+    Ok(label)
 }
 
 /// The result of replaying a world the host file recorded live, when a
@@ -243,6 +285,28 @@ pub struct HostFile {
 }
 
 impl HostFile {
+    /// Explicitly bind an existing catalog record to a trusted jurisdiction.
+    /// Repeating the same binding is idempotent; reassignment is refused.
+    /// Call [`Self::save`] to persist. This does not bind a journal or change
+    /// routing, and is not a concurrent on-disk compare-and-swap.
+    ///
+    /// # Errors
+    ///
+    /// Refuses malformed labels, unknown worlds and changed bindings without
+    /// mutating the catalog. The caller must establish the label's authority.
+    pub fn bind_jurisdiction(&mut self, name: &str, jurisdiction: &str) -> Result<()> {
+        validate_jurisdiction(jurisdiction)?;
+        let record = self.record_mut(name)?;
+        match record.jurisdiction.as_deref() {
+            Some(stored) if stored != jurisdiction => {
+                bail!("world {name:?} jurisdiction cannot be reassigned");
+            }
+            Some(_) => {}
+            None => record.jurisdiction = Some(jurisdiction.to_owned()),
+        }
+        Ok(())
+    }
+
     /// Empty host file for `root`, naming it by its canonical path so a
     /// reader in any working directory finds the same root. A server
     /// that opens its data root by a relative path (`id serve` runs in
@@ -1464,12 +1528,12 @@ impl WorldRunLimits {
         hard: RuntimeLimits,
     ) -> Result<Self> {
         let resolved = profile.unwrap_or_default().resolve(hard)?;
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         let (wasm_fuel, wasm_memory_bytes) = (
             Some(resolved.sandbox.fuel),
             Some(u64::try_from(resolved.sandbox.memory_bytes)?),
         );
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         let (wasm_fuel, wasm_memory_bytes) = (None, None);
         Ok(Self {
             wasm_fuel,
@@ -3740,6 +3804,7 @@ mod tests {
                 }),
                 snapshots: None,
                 disk_limit_bytes: (pinned && !operator).then_some(1 << 20),
+                jurisdiction: None,
             });
         let file = (
             proptest::collection::hash_map(name, record, 0..5),

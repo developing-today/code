@@ -20,7 +20,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use crate::time::unix_ms;
 use crate::world::{JoinCapability, SessionId, WorldHandle, WorldMetrics, WorldScopes};
 use crate::world_compile::Compiler;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_compile::{COMPILE_TIMEOUT, CompileSpec};
 
 use super::types::{
@@ -33,7 +33,7 @@ use super::{
 };
 
 /// How an install takes over from the running program.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub(super) enum InstallAct<'a> {
     /// A fresh install: the program starts from its own initial state.
     Install,
@@ -97,10 +97,18 @@ impl WorldService {
             )
             .into());
         }
+        if let (Some(outbox), Some(gate)) = (&self.outbox, &self.envelope_boundary_gate) {
+            outbox.lock().await.set_boundary_gate(Arc::clone(gate));
+        }
         // The actor refuses an outbox-less server only when the change would queue for another server.
         let mut outcome = self
             .world
-            .directory(caller.clone(), action, self.outbox.is_some())
+            .directory_with_boundary_gate(
+                caller.clone(),
+                action,
+                self.outbox.is_some(),
+                self.envelope_boundary_gate.clone(),
+            )
             .await?;
         if let (Some(sink), Some(mail)) = (&self.mail, outcome.mail.take()) {
             let sink = Arc::clone(sink);
@@ -155,7 +163,12 @@ impl WorldService {
     /// Fails when the outbox file cannot be written.
     pub async fn flush_outbox(&self, endpoint: &iroh::Endpoint, now: u64) -> anyhow::Result<usize> {
         match &self.outbox {
-            Some(outbox) => crate::envelope_outbox::flush(outbox, endpoint, now).await,
+            Some(outbox) => {
+                if let Some(gate) = &self.envelope_boundary_gate {
+                    outbox.lock().await.set_boundary_gate(Arc::clone(gate));
+                }
+                crate::envelope_outbox::flush(outbox, endpoint, now).await
+            }
             None => Ok(0),
         }
     }
@@ -181,6 +194,7 @@ impl WorldService {
             runtime: crate::world_limits::RuntimeLimits::default(),
             mail: None,
             outbox: None,
+            envelope_boundary_gate: None,
             profile_operation: Arc::new(Mutex::new(())),
             next_session_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             resume_baselines: Arc::new(Mutex::new(super::resume::BaselineCache::default())),
@@ -329,7 +343,7 @@ impl WorldService {
     ///
     /// A human-readable refusal: unauthorized, disabled, or the compiler's
     /// own failure text (so an admin sees why their program did not build).
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn compile_and_install(
         &self,
         supplied_admin: Option<&str>,
@@ -472,7 +486,21 @@ impl WorldService {
     /// friend actions are refused.
     #[must_use]
     pub fn with_outbox(mut self, outbox: crate::envelope_outbox::Outbox) -> Self {
+        let mut outbox = outbox;
+        if let Some(gate) = &self.envelope_boundary_gate {
+            outbox.set_boundary_gate(Arc::clone(gate));
+        }
         self.outbox = Some(Arc::new(Mutex::new(outbox)));
+        self
+    }
+
+    /// Gate direct envelope egress before outbox enqueue and on every retry.
+    #[must_use]
+    pub fn with_envelope_boundary_gate(
+        mut self,
+        gate: Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>,
+    ) -> Self {
+        self.envelope_boundary_gate = Some(gate);
         self
     }
 
@@ -555,7 +583,7 @@ impl WorldService {
     /// Compile, instantiate and atomically install a Wasm program. The module
     /// is first pinned in Iroh's blob store; only then does the actor activate
     /// it. A failed compile or write leaves the running program unchanged.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_wasm(
         &self,
         supplied_admin: Option<&str>,
@@ -569,7 +597,7 @@ impl WorldService {
 
     /// As [`Self::install_wasm`], with an optional signer signature for
     /// servers that configure a non-empty module trust list.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_wasm_with_signature(
         &self,
         supplied_admin: Option<&str>,
@@ -609,7 +637,7 @@ impl WorldService {
     /// [`BundleInstallError::Bundle`] naming the failed check when the file
     /// does not verify, or [`BundleInstallError::Install`] when the world
     /// refuses the verified payload.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_bundle(
         &self,
         supplied_admin: Option<&str>,
@@ -637,7 +665,7 @@ impl WorldService {
     /// # Errors
     ///
     /// As for [`Self::install_bundle`].
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_bundle_with_policy(
         &self,
         supplied_admin: Option<&str>,
@@ -727,7 +755,7 @@ impl WorldService {
     /// [`BundleUpdate::ApprovalRequired`]: crate::program_update::BundleUpdate::ApprovalRequired
     /// [`BundleUpdateError`]: crate::program_update::BundleUpdateError
     /// [`BundleUpdateError::RolledBack`]: crate::program_update::BundleUpdateError::RolledBack
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn update_bundle(
         &self,
         supplied_admin: Option<&str>,
@@ -830,7 +858,7 @@ impl WorldService {
         }
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub(super) async fn install_wasm_reserved(
         &self,
         supplied_admin: Option<&str>,
@@ -1069,7 +1097,7 @@ impl WorldService {
     /// installs are **Wasm-only**: a native artifact is refused even
     /// when this host enables native execution, so builder authority
     /// can never reach the native installer.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_wasm_authorized(
         &self,
         token: JoinCapability,

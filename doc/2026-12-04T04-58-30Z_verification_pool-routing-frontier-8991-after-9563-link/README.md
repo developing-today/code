@@ -15,12 +15,12 @@ State moved on this epic since the #19324 record (PR #19330, merged 2026-12-03) 
 
 Unchanged frontier members:
 
-| Member | State | updated_at | Note |
-|---|---|---|---|
-| #1340 Meta-reviewer | OPEN | 2026-12-03T12:02:03Z | `status/blocked` + `queue/blocked` per lane 2052-H's firsthand read; criterion 1 sole unmet. Not drawn — blocked and owned. |
-| #1342 Controlled pool tests | OPEN | 2026-11-29T16:23:46Z | `status/blocked` + `queue/blocked`; unmoved since 2026-11-29. Not drawn. |
-| #1335 / #1338 | CLOSED | — | Closed children of #1334, unchanged. |
-| #1334 (member epic) | OPEN | 2026-12-04T04:04:36Z | Moved — ledger landings above; worked by its own queue lanes. |
+| Member                      | State  | updated_at           | Note                                                                                                                        |
+| --------------------------- | ------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| #1340 Meta-reviewer         | OPEN   | 2026-12-03T12:02:03Z | `status/blocked` + `queue/blocked` per lane 2052-H's firsthand read; criterion 1 sole unmet. Not drawn — blocked and owned. |
+| #1342 Controlled pool tests | OPEN   | 2026-11-29T16:23:46Z | `status/blocked` + `queue/blocked`; unmoved since 2026-11-29. Not drawn.                                                    |
+| #1335 / #1338               | CLOSED | —                    | Closed children of #1334, unchanged.                                                                                        |
+| #1334 (member epic)         | OPEN   | 2026-12-04T04:04:36Z | Moved — ledger landings above; worked by its own queue lanes.                                                               |
 
 ## Wake for the next programme lane
 

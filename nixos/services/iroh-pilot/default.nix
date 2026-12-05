@@ -5,7 +5,7 @@
   ...
 }:
 let
-  deploy = inputs.self.packages.${pkgs.system}.deploy;
+  deploy = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.deploy;
   sourceRev = inputs.self.rev or inputs.self.dirtyRev or "unknown";
   activation = pkgs.writeShellApplication {
     name = "iroh-pilot-deploy";

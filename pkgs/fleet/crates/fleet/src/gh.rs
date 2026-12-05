@@ -1726,9 +1726,11 @@ fn run_with_provider<P: TokenProvider>(
 
 /// run_with_provider, additionally handing back the final attempt's
 /// stdout when `capture_stdout` is set (the Metadata create path
-/// reads the created item's URL from it, #9073). The capture is a
-/// clone taken only on the path that asked for it, so the hot
-/// passthrough pays nothing.
+/// reads the created item's URL from it, #9073) and whether the
+/// final failure was rate-limit class (the content throttle's
+/// breaker recording keys on it, #2227). The capture is a clone
+/// taken only on the path that asked for it, so the hot passthrough
+/// pays nothing.
 fn run_with_provider_capturing<P: TokenProvider>(
     provider: &mut P,
     gh_bin: &str,
@@ -1737,9 +1739,10 @@ fn run_with_provider_capturing<P: TokenProvider>(
     trace: bool,
     capture_stdout: bool,
     stdin_bytes: Option<&[u8]>,
-) -> (i32, Option<Vec<u8>>) {
+) -> (i32, Option<Vec<u8>>, bool) {
     let read_only = is_read_call(args);
     let mut last: Option<Attempt> = None;
+    let mut last_rate_limited = false;
     let mut provider_errors: Vec<String> = Vec::new();
     for (idx, source) in sources.iter().enumerate() {
         let token = match provider.token_for(source) {
@@ -1759,13 +1762,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
             Ok(a) => a,
             Err(e) => {
                 eprintln!("fleet gh: {}", spawn_failure_message(gh_bin, &e));
-                return (EXIT_UNRESOLVED, None);
+                return (EXIT_UNRESOLVED, None, false);
             }
         };
         if attempt.code == 0 {
             let captured = capture_stdout.then(|| attempt.stdout.clone());
             emit(&attempt);
-            return (EXIT_OK, captured);
+            return (EXIT_OK, captured, false);
         }
         let combined = format!(
             "{}{}",
@@ -1787,12 +1790,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
                     }
                 );
             }
+            last_rate_limited = class == FailureClass::RateLimit;
             last = Some(attempt);
             continue;
         }
         let captured = capture_stdout.then(|| attempt.stdout.clone());
         emit(&attempt);
-        return (attempt.code, captured);
+        return (attempt.code, captured, class == FailureClass::RateLimit);
     }
     // No attempt produced output: either every source failed to
     // resolve, or the last failover had no successor. Prefer showing
@@ -1801,13 +1805,13 @@ fn run_with_provider_capturing<P: TokenProvider>(
         let code = attempt.code;
         let captured = capture_stdout.then(|| attempt.stdout.clone());
         emit(&attempt);
-        return (code, captured);
+        return (code, captured, last_rate_limited);
     }
     for e in distinct_errors(&provider_errors) {
         eprintln!("fleet gh: {e}");
     }
     eprintln!("fleet gh: no token source could be resolved");
-    (EXIT_UNRESOLVED, None)
+    (EXIT_UNRESOLVED, None, false)
 }
 
 /// Write an attempt's captured bytes to the real stdout/stderr,
@@ -2161,10 +2165,16 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     // reserves its shared-ledger row BEFORE any GitHub write. The
     // ledger owns the failure mode — a reservation failure refuses
     // the create (exit 5), never an unledgered filing.
-    // Content throttle (code#18375): an issue comment takes its
-    // shared-throttle slot first, before the ledger row and before
-    // any GitHub request; a refusal files nothing.
-    let throttle_slot = match gh_content_throttle::gate(&call_args) {
+    // Content throttle (code#18375, #2227): a content creation
+    // takes its shared-throttle slot first, before the ledger row
+    // and before any GitHub request; a refusal files nothing.
+    let throttle_settings = gh_content_throttle::Settings::from_env();
+    let mut throttle_clock = gh_content_throttle::SystemClock;
+    let throttle_slot = match gh_content_throttle::gate_with(
+        &throttle_settings,
+        &mut throttle_clock,
+        &call_args,
+    ) {
         Ok(slot) => slot,
         Err(r) => {
             eprintln!("fleet gh: {r}");
@@ -2212,7 +2222,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     let mut provider = FleetTokenProvider::new(config, tiers);
     let sources = rotation_sources(config, &mut provider, &call_args);
     let trace = std::env::var("FLEET_GH_TRACE").is_ok_and(|v| v == "1");
-    let (code, final_stdout) = run_with_provider_capturing(
+    let (code, final_stdout, rate_limited) = run_with_provider_capturing(
         &mut provider,
         &gh_bin,
         &call_args,
@@ -2241,9 +2251,14 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     if let Some(slot) = throttle_slot {
         let id = slot.id();
         let now = gh_content_throttle::Clock::now(&gh_content_throttle::SystemClock);
-        if let Err(e) = slot.release(gh_content_throttle::outcome_of(code), now) {
+        // Breaker recording (#2227): a rate-limited failure releases
+        // as `rate_limited` and counts toward the circuit; a created
+        // call resets the count.
+        let outcome = gh_content_throttle::outcome_of_failure(code, rate_limited);
+        if let Err(e) = slot.release(outcome, now) {
             eprintln!("fleet gh: throttle slot {id} release failed ({e}); it expires on its own");
         }
+        gh_content_throttle::note_outcome(&throttle_settings, outcome, now);
     }
     // Durable audit trail for App-token writes (#9177 control 3):
     // record the caller/session identity, the call, and its outcome
@@ -3736,7 +3751,7 @@ mod tests {
             TokenSource::Personal,
             TokenSource::app(GhApp::Fleet, "developing-today"),
         ];
-        let (code, _) = run_with_provider_capturing(
+        let (code, _, _) = run_with_provider_capturing(
             &mut provider,
             &script,
             &args,

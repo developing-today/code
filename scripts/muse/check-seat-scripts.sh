@@ -108,10 +108,10 @@ EOF
     NO_PROXY='heal-drift.invalid' \
     no_proxy='heal-drift.invalid' \
     run_laptop_channel_heal "$tmp/fake-heal.sh" "$pid" || {
-      echo "TEST FAIL (#19390): healthy-broker heal invocation failed"
-      _proxy_env_drift_cleanup
-      return 1
-    }
+    echo "TEST FAIL (#19390): healthy-broker heal invocation failed"
+    _proxy_env_drift_cleanup
+    return 1
+  }
 
   for expected in \
     'HTTPS_PROXY=http://broker-proxy:3130' \
@@ -136,10 +136,10 @@ EOF
 
   HEAL_CAPTURE="$tmp/recovery.env" HTTPS_PROXY='http://heal-drift:8080' \
     run_laptop_channel_heal "$tmp/fake-heal.sh" "" || {
-      echo "TEST FAIL (#19390): dead-broker recovery heal invocation failed"
-      _proxy_env_drift_cleanup
-      return 1
-    }
+    echo "TEST FAIL (#19390): dead-broker recovery heal invocation failed"
+    _proxy_env_drift_cleanup
+    return 1
+  }
   if ! grep -Fxq 'HTTPS_PROXY=http://heal-drift:8080' "$tmp/recovery.env"; then
     echo "TEST FAIL (#19390): no-broker heal did not retain its recovery environment"
     _proxy_env_drift_cleanup

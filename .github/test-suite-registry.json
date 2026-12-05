@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.signed-world.fixture-args",
+      "paths": ["pkgs/id/crates/id-web/examples/support/signed_world_args.rs"],
+      "invocation": "rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o $TMPDIR/signed-world-args-tests && $TMPDIR/signed-world-args-tests (test-e2e flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-e2e-nightly.yml",
+        "job_step": "full pkgs/id flake check / test-e2e buildPhase",
+        "state": "not yet audited",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pure Rust argument grammar and exhaustive port-domain invariants; not evidence of signed browser/VM coverage. The existing test-e2e derivation invokes it before building the fixture example."
+    },
+    {
       "id": "id.rust.id-pg.integration",
       "paths": ["pkgs/id/crates/id-pg/tests/*.rs"],
       "invocation": "nix develop ./pkgs/id --command bash pkgs/id/scripts/test-postgrest-contract.sh",
@@ -93,7 +106,7 @@
     },
     {
       "id": "id.rust.unit",
-      "paths": ["pkgs/id/src/**", "pkgs/id/crates/id-core/src/**", "pkgs/id/crates/id-store/src/**"],
+      "paths": ["pkgs/id/src/**", "pkgs/id/crates/id-core/src/**", "pkgs/id/crates/id-store/src/**", "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -189,8 +202,15 @@
     },
     {
       "id": "id.roc.library",
-      "paths": ["pkgs/id/examples/roc-world/**", "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh"],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check)",
+      "paths": [
+        "pkgs/id/examples/roc-world/**",
+        "pkgs/id/examples/roc-cap-demo/roc-cap-demo-test.sh",
+        "pkgs/id/packages/id-currency-quote/Quote.roc",
+        "pkgs/id/packages/id-currency-quote/package.roc",
+        "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
+        "pkgs/id/packages/id-currency-quote/tests/package.roc"
+      ],
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "check_each / roc-test",
@@ -198,8 +218,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957],
-      "notes": "Includes roc-cap-demo-test.sh through scripts/roc-test.sh; fails closed if the pinned Roc compiler is missing (#813)."
+      "related_issues": [5957, 19948],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
     },
     {
       "id": "id.roc.examples",
@@ -411,7 +431,7 @@
     },
     {
       "id": "id.native-shell.transcript",
-      "paths": ["pkgs/id/crates/id-native-shell/tests/*.rs"],
+      "paths": ["pkgs/id/crates/id-native-shell/tests/*.rs", "pkgs/id/crates/id-native-shell/src/tag_suggestions.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-native-shell runs cargo nextest -p id-native-shell)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -420,7 +440,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The native-shell check runs every integration target in this non-default workspace member; suite paths trued up 2026-11-17 while repairing the registry ratchet (#10329)."
+      "notes": "The native-shell check runs library and integration targets in this non-default workspace member; tag_suggestions unit tests use fake loopback HTTP and inert managed children, never real Ollama models (#20152). Integration suite paths trued up 2026-11-17 (#10329)."
     },
     {
       "id": "id.android-remote.session",
@@ -703,21 +723,6 @@
       "status": "mapped",
       "related_issues": [6866],
       "reason": "The active scripts-test PR workflow explicitly checks for this file before running the selector regressions; mcpx-test includes a separate dispatch-only step too."
-    },
-    {
-      "id": "mcpx.plugin.v1",
-      "paths": ["pkgs/mcpx/plugin/opencode/mcpx/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/",
-      "venue": {
-        "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "plugin / bun test",
-        "state": "active",
-        "dispatchable": true
-      },
-      "status": "uncovered-in-fact",
-      "phase3_issue": 6187,
-      "reason": "The mcpx workflow is active (Actions API read 2026-11-30, lane 0900-HX) but its latest scheduled main run concluded failure (2026-11-30T13:57:41Z), so no green run evidences this suite. The earlier disabled_manually claim was stale (#17898).",
-      "notes": "Five files; live-daemon ops cases require OPS_LIVE_SOCKET. Root .opencode mirror is diff-checked, not a separate suite."
     },
     {
       "id": "mcpx.plugin.v2",
@@ -1643,6 +1648,7 @@
       "paths": [
         "pm-stack/aggregator/test/*.test.ts",
         "pm-stack/aggregator/src/*.test.ts",
+        "pm-stack/aggregator/tests/*.test.ts",
         "pm-stack/aggregator/src/sources/repo-roadmap.test.ts"
       ],
       "invocation": "cd pm-stack/aggregator && bun test",
@@ -2833,6 +2839,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/c8_fingerprint.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_first_observed.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_profile.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/c8_report_sources.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_provenance.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/c8_unpushed.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/citation_conformance.rs",
@@ -2854,6 +2861,7 @@
         "pkgs/atlas-search/crates/atlas-core/tests/memory.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/memory_files.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs",
+        "pkgs/atlas-search/crates/atlas-core/tests/producer_metadata.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/notes.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/occurrences.rs",
         "pkgs/atlas-search/crates/atlas-core/tests/permission_model.rs",
@@ -2881,6 +2889,20 @@
       "related_issues": [18058],
       "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot).",
       "notes": "Paths truthed up by #18058: the entry previously named only five integration test files, but the venue's --all-targets steps execute every file in crates/atlas-core/tests and crates/atlas-search/tests — 39 further files (38 atlas-core, plus atlas-search/tests/version_output.rs) are now named explicitly."
+    },
+    {
+      "id": "atlas-search.gate-a-runner",
+      "paths": ["pkgs/atlas-search/tests/test_gate_a_runner.py"],
+      "invocation": "python3 -I pkgs/atlas-search/tests/test_gate_a_runner.py",
+      "venue": {
+        "workflow": ".github/workflows/atlas-search-pr.yml",
+        "job_step": "atlas-search / Test the Gate A regression runner contract",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [5350, 5351],
+      "notes": "Model-free runner contract only. Actual bit-identity inference stays laptop-only and explicit: devShells.gate-a plus tools/run_gate_a.py --laptop, under the Fleet build lock; committed fixture passes and temporary one-bit mutant must fail. No automatic model-inference coverage is claimed."
     },
     {
       "id": "atlas-search.github-comments-oracle",
@@ -3276,15 +3298,15 @@
     {
       "id": "mcpx.plugin.core",
       "paths": ["pkgs/mcpx/plugin/core/*.test.ts"],
-      "invocation": "bun test plugin/opencode/mcpx/ plugin/core/",
+      "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "Plugin tests (bun)",
+        "job_step": "bun test",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Registered 2026-11-14 (#6188 ratchet): the mcpx.yml Plugin tests step already runs plugin/core alongside the v1 plugin suite; the registry named only v1/v2 until now."
+      "notes": "Shared daemon client tests remain active after the v1 OpenCode adapter retirement; the V2 adapter imports this packaged core directly."
     },
     {
       "id": "mcpx.worker",
@@ -3604,7 +3626,11 @@
         "pkgs/id/crates/id-store/tests/related_links.rs",
         "pkgs/id/crates/id-store/tests/talk_page.rs",
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
-        "pkgs/id/crates/id-worlds/tests/kitty_golden.rs"
+        "pkgs/id/crates/id-worlds/tests/kitty_golden.rs",
+        "pkgs/id/crates/id-worlds/tests/partitioned_host_storage.rs",
+        "pkgs/id/crates/id-worlds/tests/replication_chaos_harness.rs",
+        "pkgs/id/crates/id-worlds/tests/replication_lag_reconnect.rs",
+        "pkgs/id/crates/id-worlds/tests/replication_partition_heal.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest run --all-features for default workspace members, which includes every crate listed here)",
       "venue": {
@@ -3615,7 +3641,7 @@
       },
       "status": "mapped",
       "related_issues": [17808],
-      "notes": "Registered by #17808: these 26 member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged all 25 as unwired. Registry-truthing only; no venue change."
+      "notes": "Registered by #17808: these member-crate integration suites always ran under the test-sandbox nextest invocation in the full flake check (all listed crates are default workspace members), but no registry row enumerated them, so check-suite-registry.sh flagged them as unwired. The deterministic replication chaos harness added in #19878 is included in that same invocation; no venue change."
     },
     {
       "id": "id.rust.hw-shell-tests",
@@ -3951,6 +3977,20 @@
       "status": "mapped",
       "related_issues": [17760, 17963],
       "notes": "Registered by #17963: the turso mesh snapshot verification suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step with a test -f existence guard) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "nixos.turso-mesh-replicate-drive",
+      "paths": ["nixos/home/turso_mesh_replicate_drive_test.py"],
+      "invocation": "python3 -m unittest discover -s nixos/home -p 'turso_mesh_replicate_drive_test.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run turso mesh R2 to Drive replication tests (#13457 slice 3)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [13457, 17963],
+      "notes": "Adds the failing-first oracle for the one-shot R2-to-Drive replication slice; the test verifies exact snapshot-set equality, Drive-specific failures, secret-name runtime configuration, and strict no-argument CLI parsing."
     },
     {
       "id": "nixos.lab-tunnel.watchdog",
@@ -4291,9 +4331,10 @@
         "pm-stack/opencode-claimant/test_poll_transport.py",
         "pm-stack/opencode-claimant/test_babysitter.py",
         "pm-stack/opencode-claimant/test_nudges.py",
-        "pm-stack/opencode-claimant/test_prompt_constants.py"
+        "pm-stack/opencode-claimant/test_prompt_constants.py",
+        "pm-stack/opencode-claimant/test_scheduled_bootstrap.py"
       ],
-      "invocation": "cd pm-stack/opencode-claimant && python3 -I run_hermetic_tests.py && python3 -m unittest test_claimant_args.py && python3 -m unittest test_harness_safety.py && python3 -m unittest test_poll_transport.py",
+      "invocation": "cd pm-stack/opencode-claimant && python3 -I run_hermetic_tests.py && python3 -m unittest test_claimant_args.py && python3 -m unittest test_harness_safety.py && python3 -m unittest test_poll_transport.py && python3 test_scheduled_bootstrap.py",
       "venue": {
         "workflow": ".github/workflows/pm-stack-tests.yml",
         "job_step": "aggregator + projector + dispatch + python suites + quota exporters / Test claimant hermetic runner and standalone suites",
@@ -4481,7 +4522,8 @@
         "pkgs/identity/web/auth_logging_test.go",
         "pkgs/identity/cmd/ssh/layout_test.go",
         "pkgs/identity/cmd/ssh/metrics_test.go",
-        "pkgs/identity/cmd/ssh/ssh_logging_test.go"
+        "pkgs/identity/cmd/ssh/ssh_logging_test.go",
+        "pkgs/identity/cmd/charm/wish_v1_graph_test.go"
       ],
       "invocation": "go test -tags ${{ matrix.tags }} ./... (working-directory pkgs/identity; both tag variants, sqlite and libsql)",
       "venue": {
@@ -4492,7 +4534,25 @@
       },
       "status": "mapped",
       "related_issues": [17783, 18027],
-      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all five suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all six suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "identity.charm-server.go",
+      "paths": [
+        "pkgs/identity/charm/server/auth_test.go",
+        "pkgs/identity/charm/server/http_test.go",
+        "pkgs/identity/charm/server/ssh_jwt_test.go"
+      ],
+      "invocation": "go test -tags ${{ matrix.tags }} ./server (working-directory pkgs/identity/charm; both tag variants, sqlite and libsql)",
+      "venue": {
+        "workflow": ".github/workflows/identity-build.yml",
+        "job_step": "build / Test identity-local Charm server",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [19047, 18273],
+      "notes": "Nested identity-local copy of the pinned Charm server; the explicit nested-module test step runs the existing SSH/JWT auth and HTTP access tests under both storage variants after the Wish v2 port."
     },
     {
       "id": "note-submission.rust",

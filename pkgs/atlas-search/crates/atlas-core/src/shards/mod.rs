@@ -147,9 +147,9 @@ pub struct TierCeiling(pub Tier);
 impl TierCeiling {
     pub fn from_sensitivity(s: Sensitivity) -> TierCeiling {
         TierCeiling(match s {
-            Sensitivity::Shareable => Tier::Public,
-            Sensitivity::Personal | Sensitivity::LocalOnly => Tier::Internal,
-            Sensitivity::SecretBearing => Tier::Secret,
+            Sensitivity::Public => Tier::Public,
+            Sensitivity::Internal | Sensitivity::Private => Tier::Internal,
+            Sensitivity::Sensitive => Tier::Secret,
         })
     }
 

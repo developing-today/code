@@ -946,14 +946,13 @@ No registry install or project link is performed unless prepare is requested.
 | `plugin.backend` | enum | `auto` | plugin | no | `--plugin-backend` | `MCPX_PLUGIN_BACKEND` | whether the plugin talks to the daemon or spawns the binary | `TestPluginBackendChoosesDaemonOrBinaryFromTheEnvironment` |
 | `plugin.bin` | string | `mcpx` | plugin | no | `--plugin-bin` | `MCPX_PLUGIN_BIN` | the executable the plugin invokes | `TestPluginBinInvokesTheConfiguredExecutableFromTheEnvironment` |
 | `plugin.binArgs` | list | *(empty)* | plugin | no | `--plugin-bin-args` | `MCPX_PLUGIN_BIN_ARGS` | arguments put in front of every plugin invocation of mcpx | `TestPluginBinArgsPrependsTheConfiguredArgumentsFromTheEnvironment` |
-| `plugin.daemonTools` | enum | `auto` | plugin | no | `--plugin-daemon-tools` | `MCPX_PLUGIN_DAEMON_TOOLS` | offer the tools that list and choose between daemons | `TestPluginDaemonToolsAreOfferedFromTheEnvironment` |
+| `plugin.daemonTools` | enum | `auto` | plugin | no | `--plugin-daemon-tools` | `MCPX_PLUGIN_DAEMON_TOOLS` | offer the tools that list and choose between daemons | Exempt — The Go e2e harness no longer embeds the retired V1 OpenCode adapter; V2 plugin behavior is tested in the Bun suite |
 | `plugin.disabledTools` | list | *(empty)* | plugin | no | `--plugin-disabled-tools` | `MCPX_PLUGIN_DISABLED_TOOLS` | model-facing mcpx tools hidden from every session | `TestPluginDisabledToolsHidesToolsFromTheEnvironment` |
 | `plugin.discoveryRetry` | duration | `1m0s` | plugin | no | `--plugin-discovery-retry` | `MCPX_PLUGIN_DISCOVERY_RETRY` | how long the plugin waits before looking for mcpx again | `TestPluginDiscoveryRetryDelaysRediscoveryFromTheEnvironment` |
-| `plugin.env` | enum | `full` | plugin | no | `--plugin-env` | `MCPX_PLUGIN_ENV` | how much session context is put into each command's environment | `TestPluginEnvLevelChangesShellEnvFromTheEnvironment` |
-| `plugin.headless` | enum | `auto` | plugin | no | `--plugin-headless` | `MCPX_PLUGIN_HEADLESS` | suppress toasts, because nobody is looking at a screen | `TestPluginHeadlessSuppressesToastsFromTheEnvironment` |
 | `plugin.instructions` | bool | `false` | plugin | no | `--plugin-instructions` | `MCPX_PLUGIN_INSTRUCTIONS` | add mcpx usage guidance to the system prompt | `TestPluginInstructionsAppendsTheContextParagraphFromTheEnvironment` |
+| `plugin.pinnedEndpoint` | bool | `false` | plugin | no | `--plugin-pinned-endpoint` | `MCPX_PLUGIN_PINNED_ENDPOINT` | refuse daemon selection for a surface-bound session | Exempt — The Go e2e harness does not host the V2 OpenCode plugin; endpoint selection is covered by its Bun suite |
 | `plugin.remember` | enum | `session` | plugin | no | `--plugin-remember` | `MCPX_PLUGIN_REMEMBER` | how long a chosen daemon stays chosen | `TestPluginRememberScopePersistsTheDaemonChoiceFromTheEnvironment` |
-| `plugin.toolTiming` | bool | `false` | plugin | no | `--plugin-tool-timing` | `MCPX_PLUGIN_TOOL_TIMING` | write every tool outcome into mcpx's log | `TestPluginToolTimingRecordsToolCallsFromTheEnvironment` |
+| `plugin.toolTiming` | bool | `false` | plugin | no | `--plugin-tool-timing` | `MCPX_PLUGIN_TOOL_TIMING` | write every tool outcome into mcpx's log | Exempt — The Go e2e harness no longer embeds the retired V1 OpenCode adapter; V2 plugin behavior is tested in the Bun suite |
 | `plugin.tools` | bool | `false` | plugin | no | `--plugin-tools` | `MCPX_PLUGIN_TOOLS` | expose mcpx itself as tools the model can call | `TestPluginToolsRegistersTheToolSetFromTheEnvironment` |
 
 ### plumbing

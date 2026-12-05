@@ -252,6 +252,44 @@ pub enum JournalEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revoked_at: Option<u64>,
     },
+    /// An account was expelled from the world (#18842, the governance
+    /// action **expel**). The `Revoked` entries for its live capabilities
+    /// come first; this entry records that the world mints no capability
+    /// acting for the account until an `Admitted` entry lifts it. Requires
+    /// [`JOURNAL_VERSION_MEMBERSHIP`].
+    Expelled {
+        /// The expelled account (a capability `subject`).
+        subject: String,
+        /// The signing key that expelled it, as lower-case hex. `None`
+        /// means the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the expulsion, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// An expelled account was admitted again (#18842, the governance
+    /// action **admit**): the world may mint capabilities for it once
+    /// more. Requires [`JOURNAL_VERSION_MEMBERSHIP`].
+    Admitted {
+        /// The admitted account.
+        subject: String,
+        /// The signing key that admitted it, as lower-case hex. `None`
+        /// means the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the admission, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// Explicit governance assignment, immutable for this participant. `None`
+    /// is trusted root bootstrap; `Some` names a prior attenuating grant.
+    /// Requires [`JOURNAL_VERSION_GOVERNANCE_GRANTS`].
+    GovernanceGranted {
+        participant_id: u64,
+        scopes: id_caps::governance::GovernanceScopes,
+        delegated_by: Option<u64>,
+    },
     /// A builder-scoped participant installed a program. Journal-only: it is
     /// the audit record for the builder authority, written alongside the
     /// `ProgramInstalled` event that carries the install itself.
@@ -1217,10 +1255,21 @@ pub const JOURNAL_VERSION_SAFETY_RECORDS: u32 = 25;
 /// header check instead.
 pub const JOURNAL_VERSION_INSTALL_POLICY: u32 = 26;
 
+/// Journal version 27 (#18842): the [`JournalEntry::Expelled`] and
+/// [`JournalEntry::Admitted`] membership entries. A version-26 binary
+/// cannot parse them, and if it skipped them an expelled account could
+/// be issued a capability again after a restart, so a journal containing
+/// one must be refused at the header check instead.
+pub const JOURNAL_VERSION_MEMBERSHIP: u32 = 27;
+
+/// Version 28: explicit participant governance assignments (#18842).
+/// Older readers must refuse rather than discard a grant's ancestry.
+pub const JOURNAL_VERSION_GOVERNANCE_GRANTS: u32 = 28;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_INSTALL_POLICY;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_GOVERNANCE_GRANTS;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1358,6 +1407,8 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
             JOURNAL_VERSION_SAFETY_RECORDS
         }
         JournalEntry::InstallPolicySet { .. } => JOURNAL_VERSION_INSTALL_POLICY,
+        JournalEntry::Expelled { .. } | JournalEntry::Admitted { .. } => JOURNAL_VERSION_MEMBERSHIP,
+        JournalEntry::GovernanceGranted { .. } => JOURNAL_VERSION_GOVERNANCE_GRANTS,
         JournalEntry::Checkpoint {
             transfers,
             lease,

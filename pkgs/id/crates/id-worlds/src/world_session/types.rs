@@ -99,6 +99,12 @@ pub trait SessionIo: Send {
     fn authenticated_caller_account(&self) -> Option<&str> {
         None
     }
+
+    /// Identity-free outbound send counters for this connection, when the
+    /// session runner provides them.
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        None
+    }
 }
 
 /// Tunables for [`run_session_with`].
@@ -238,7 +244,7 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
 ];
 
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ClientFrame {
@@ -642,7 +648,7 @@ pub struct ModuleSignature {
 }
 
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ServerFrame<'a> {
@@ -878,6 +884,9 @@ pub(crate) enum ServerFrame<'a> {
         /// error, so their serialized shape is unchanged.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
+        /// Whether the caller may retry this refusal after capacity recovers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retryable: Option<bool>,
     },
     /// A pointer event the host refused (#1831 slice S2): the event the
     /// environment cannot produce, or that the target app did not
@@ -984,7 +993,7 @@ pub enum InstallError {
 
 /// One source file in a compile request.
 #[derive(Debug, Deserialize)]
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 pub(crate) struct CompileFile {
     pub(crate) name: String,
     pub(crate) content: String,
@@ -1012,6 +1021,7 @@ pub struct WorldService {
     pub(crate) runtime: crate::world_limits::RuntimeLimits,
     pub(crate) mail: Option<Arc<dyn crate::directory_mail::MailSink>>,
     pub(crate) outbox: Option<Arc<Mutex<crate::envelope_outbox::Outbox>>>,
+    pub(crate) envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
     pub(crate) profile_operation: Arc<Mutex<()>>,
     /// The world's host metrics registry (F11.7), shared with the actor:
     /// the session layer records the frame bytes it sends into it.

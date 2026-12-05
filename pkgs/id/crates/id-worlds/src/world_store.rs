@@ -23,11 +23,21 @@
 //!
 //! The journal records capability digests, never the bearer secrets.
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use crate::world::{
     JOURNAL_VERSION, JournalAckMode, JournalEntry, WorldCore, WorldEventKind, WorldHandle,
@@ -1848,7 +1858,7 @@ pub const TEMPLATE_GAPS_FILE: &str = "template-gaps.json";
 /// `program_registry::write_atomically`. A bare `fs::write` reports
 /// success for a record a crash can tear or lose, and the only reader
 /// hard-fails on a torn or absent gaps file.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
     write_template_gaps_with_dir_sync(path, bytes, &sync_directory)
 }
@@ -1856,7 +1866,7 @@ fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
 /// [`write_template_gaps`] with the directory-sync step supplied, so a
 /// test can inject the post-rename sync failure that must be reported
 /// instead of acknowledged as durable.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn write_template_gaps_with_dir_sync(
     path: &Path,
     bytes: &[u8],
@@ -1890,14 +1900,14 @@ fn write_template_gaps_with_dir_sync(
 /// Remove the template-gaps file at `path` and sync its parent
 /// directory (#16274): without the directory sync a crash can
 /// resurrect an already-cleared gaps file.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn remove_template_gaps(path: &Path) -> Result<()> {
     remove_template_gaps_with_dir_sync(path, &sync_directory)
 }
 
 /// [`remove_template_gaps`] with the directory-sync step supplied, for
 /// fault injection in tests.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn remove_template_gaps_with_dir_sync(
     path: &Path,
     sync_dir: &dyn Fn(&Path) -> Result<()>,
@@ -1948,7 +1958,7 @@ pub struct TemplateWorld {
 /// A non-empty `dir`, a template naming more than one program (a world
 /// runs one program), template state the world store refuses, a bundle
 /// the install path refuses, and I/O failures.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn create_world_from_template(
     dir: &Path,
     import: &crate::world_template::TemplateImport,
@@ -1979,7 +1989,7 @@ pub async fn create_world_from_template(
     result
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 async fn populate_template_world(
     dir: &Path,
     import: &crate::world_template::TemplateImport,
@@ -2088,7 +2098,7 @@ pub struct TemplateResume {
 /// A directory with no recorded gaps, a world that already runs a
 /// program, a provenance violation, a bundle the install path refuses,
 /// and I/O failures.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn resume_template_world(
     dir: &Path,
     held: &[crate::program_bundle::ProgramBundle],
@@ -2180,13 +2190,13 @@ pub async fn resume_template_world(
 
 /// A durable world opened offline for one owner act on its program
 /// install (#8546): the service and the one-off admin secret it accepts.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 struct OfflineWorld {
     service: WorldService,
     admin: String,
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 impl OfflineWorld {
     /// Open the world in `dir` with a fresh admin secret, trusting
     /// `trusted_keys` for bundle installs. A world that a running host
@@ -2242,7 +2252,7 @@ impl OfflineWorld {
 /// rolled back ([`crate::program_update::BundleUpdateError`]); every
 /// refusal leaves the running program and its install record as they
 /// were.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn update_world_program(
     dir: &Path,
     bundle: &[u8],
@@ -2266,7 +2276,7 @@ pub async fn update_world_program(
 ///
 /// The world cannot be opened or closed, runs no bundle install, or the
 /// journal write fails.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn set_world_install_policy(
     dir: &Path,
     policy: crate::world::InstallPolicy,
@@ -2286,7 +2296,7 @@ pub async fn set_world_install_policy(
 /// # Errors
 ///
 /// The world cannot be opened or closed, or runs no bundle install.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub async fn discover_world_updates(
     dir: &Path,
     offered: &[crate::program_bundle::BundleRecord],
@@ -2419,7 +2429,7 @@ pub fn world_bundle_install_history(dir: &Path) -> Result<BundleInstallHistory> 
 /// Every path that builds a sandboxed world program goes through
 /// here, so a freshly installed program and the same program
 /// restored on reopen are admitted alike (#19350).
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub(crate) fn admit_guest_under(
     guest: &mut crate::sandbox::WorldInstance,
     runtime: &crate::world_limits::RuntimeLimits,
@@ -2463,7 +2473,7 @@ async fn restore_program(
                 spec.snapshot.as_deref(),
             )?)
         } else {
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             {
                 let mut guest =
                     crate::sandbox::Sandbox::compile(&wasm, runtime.sandbox)?.instantiate(seed)?;
@@ -2484,7 +2494,7 @@ async fn restore_program(
                 }
                 Box::new(guest)
             }
-            #[cfg(not(feature = "sandbox"))]
+            #[cfg(not(feature = "sandbox-exec"))]
             anyhow::bail!("wasm modules need a build with the `sandbox` feature");
         };
         for event in &replay {
@@ -2496,6 +2506,147 @@ async fn restore_program(
     })
     .await
     .context("program restore task")?
+}
+
+/// Signing domain of the world-journal admission carrier (P-WR-03,
+/// issue #10192): the payload is the UTF-8 JSON encoding of one
+/// [`JournalEntry`].
+pub const WORLD_JOURNAL_DOMAIN: &str = "id/worlds/journal";
+
+/// World journal append ingress routed through the fixed admission
+/// pipeline (P-WR-03, issue #10192).
+///
+/// The carrier gate enforces domain separation and JSON decoding of
+/// [`JournalEntry`] before any prepare hook runs or any replay-ledger
+/// entry is written; the commit step appends the entry to the target
+/// [`WorldJournal`] (such as [`FileJournal`]).
+pub struct WorldJournalAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for WorldJournalAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJournalAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorldJournalAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`WORLD_JOURNAL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`JournalEntry`] carrier through the fixed
+    /// pipeline and appends it to `journal` at commit time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_append<J: WorldJournal>(
+        &self,
+        journal: &mut J,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+    ) -> Result<WorldJournalAdmissionOutcome, LifecycleRejection> {
+        let entry = check_journal_carrier(envelope)?;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                journal
+                    .append(&entry)
+                    .map_err(|err| format!("world journal append failed: {err}"))
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => Ok(WorldJournalAdmissionOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+                entry,
+            }),
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(WorldJournalAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed world-journal append admission.
+#[derive(Debug)]
+pub enum WorldJournalAdmissionOutcome {
+    /// The entry was appended to the journal in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded journal entry that was appended.
+        entry: JournalEntry,
+    },
+    /// The operation was already committed earlier; no hook ran and
+    /// nothing was appended again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_journal_carrier(envelope: &Envelope) -> Result<JournalEntry, LifecycleRejection> {
+    if envelope.body.domain != WORLD_JOURNAL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the world-journal carrier domain",
+            },
+        )));
+    }
+    serde_json::from_slice::<JournalEntry>(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable world JournalEntry JSON payload",
+        }))
+    })
 }
 
 #[cfg(test)]
@@ -2598,7 +2749,7 @@ mod tests {
 
     // #16274 oracle: a template-gaps write reported as done installs
     // the exact bytes under the final name and leaves no staging file.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_write_installs_exact_bytes_and_leaves_no_staging_file() {
         let root = TempDir::new().unwrap();
@@ -2615,7 +2766,7 @@ mod tests {
     // #16274 oracle: a post-rename directory-sync failure is fatal,
     // not a successful gaps write — the caller must not be told the
     // resumable record is durable when a crash can lose the rename.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_write_propagates_a_directory_sync_failure() {
         let root = TempDir::new().unwrap();
@@ -2631,7 +2782,7 @@ mod tests {
 
     // #16274 oracle: removing the gaps file syncs the parent, and a
     // sync failure there is likewise reported instead of success.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn template_gaps_remove_propagates_a_directory_sync_failure() {
         let root = TempDir::new().unwrap();
@@ -2649,7 +2800,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     mod from_template {
         use super::*;
         use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
@@ -4170,7 +4321,7 @@ mod tests {
         world.shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn verified_replica_opens_offline_and_matches_writer_records_without_mutating_journal() {
         use crate::world::{
@@ -5278,7 +5429,7 @@ mod tests {
         service.world().shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_lower_server_ceiling_refuses_a_restored_grant_and_the_default_keeps_it() {
         // Lounge subscribes to `time.tick` in every `wants`, so the restored
@@ -5351,7 +5502,7 @@ mod tests {
         service.world().shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn restored_program_uses_the_current_server_runtime_ceiling() {
         use iroh_blobs::store::mem::MemStore;
@@ -5721,7 +5872,7 @@ mod tests {
         assert_eq!(modules.save(wasm).unwrap(), hash);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn roc_program_state_is_rebuilt_by_replay() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -5783,7 +5934,7 @@ mod tests {
         assert!(view(&svc, &ann).await.contains("count=4"));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_native_world_installs_and_plays_in_process() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter-native").to_vec();
@@ -5834,7 +5985,7 @@ mod tests {
             .collect()
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_journal_is_trimmed_behind_a_checkpoint_and_restart_resumes_from_it() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -6341,7 +6492,7 @@ mod tests {
         WorldCore::restore("w", WorldLimits::default(), committed).unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_missing_module_leaves_chat_working_and_the_program_unavailable() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec();
@@ -6387,7 +6538,7 @@ mod tests {
         svc.world().chat(ann, "still here").await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn view(svc: &WorldService, token: &crate::world::JoinCapability) -> String {
         svc.world().view(token.clone()).await.unwrap().unwrap()
     }
@@ -6508,7 +6659,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod offline_update_tests {
     use ed25519_dalek::SigningKey;
@@ -6697,7 +6848,7 @@ mod offline_update_tests {
     }
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod guest_admission_tests {
     use std::sync::Arc;

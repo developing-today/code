@@ -768,19 +768,34 @@ def run(args: argparse.Namespace) -> dict:
     partial.send("worker-A", 1)
     partial.apply_remote("required-issue-close")
     partial.readback("required-issue-close")
-    partial.hold = True  # cancel/hold after send retains external effect and prevents false complete
-    checks.ok(
-        "completion_cancel_after_send_preserves_remote_effect",
-        "required-issue-close" in partial.remote,
-    )
-    checks.ok(
-        "completion_hold_prevents_finalize",
-        not partial.finalize("required-issue-close") and partial.state == "completing",
-    )
-    partial.hold = False
     checks.ok(
         "completion_partial_required_effect_no_false_complete",
         not partial.finalize("required-issue-close") and partial.state == "completing",
+    )
+    # Isolate the hold veto: missing required receipts must not mask a
+    # broken guard. Every other finalization precondition is satisfied.
+    held = CompletionModel()
+    held.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="held-op")
+    held.send("worker-A", 1)
+    held.apply_remote("held-op")
+    held.readback("held-op")
+    held.hold = True
+    for restart in (False, True):
+        if restart:
+            held = CompletionModel.reload(held.serialize())
+        before_hold_finalize = held.serialize()
+        checks.ok(
+            "completion_cancel_after_send_preserves_remote_effect",
+            "held-op" in held.remote,
+        )
+        checks.ok(
+            "completion_hold_prevents_finalize",
+            not held.finalize("held-op") and held.serialize() == before_hold_finalize,
+        )
+    held.hold = False
+    checks.ok(
+        "completion_hold_release_allows_verified_finalize",
+        held.finalize("held-op") and held.state == "completed",
     )
     wrong = CompletionModel()
     wrong.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="op-A")

@@ -408,7 +408,7 @@ impl IntentResolver {
     /// binding that took the default intent submits nothing, so its entity
     /// takes the fallback chain (§3). Returns each returning binding's
     /// `world.intend` answer, in mapping order.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub fn submit_function_tick(
         &mut self,
         log: &crate::world_function_tick::FunctionTickLog,
@@ -430,7 +430,7 @@ impl IntentResolver {
 }
 
 /// One binding's submission from [`IntentResolver::submit_function_tick`].
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionSubmission {
     /// The binding's user.
@@ -671,7 +671,7 @@ mod tests {
         assert_eq!(resolver.close().effective.len(), 1);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn a_function_tick_feeds_the_function_channel() {
         use crate::world_function_tick::{BindingTick, FunctionTickLog, OutcomeRow, TickIntent};

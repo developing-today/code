@@ -25,6 +25,24 @@ pub fn join_frame(capability: &str, after: Option<u64>) -> Value {
     })
 }
 
+/// Create a join frame bound to the module identity the client verified
+/// before opening the session. Hosts with an active module refuse a join
+/// that omits this identity or names a different module.
+#[must_use]
+pub fn join_frame_with_module_identity(
+    capability: &str,
+    after: Option<u64>,
+    expected_module_hash: &str,
+    expected_release_identity: Option<&str>,
+) -> Value {
+    let mut frame = join_frame(capability, after);
+    frame["expected_module_hash"] = json!(expected_module_hash);
+    if let Some(identity) = expected_release_identity {
+        frame["expected_release_identity"] = json!(identity);
+    }
+    frame
+}
+
 /// A host view in the existing F13.1 contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionView {
@@ -382,6 +400,39 @@ pub async fn run_session(
         world,
         capability,
         after,
+        None,
+        outbound,
+        views,
+        provider_requests,
+        None,
+    )
+    .await
+}
+
+/// Run a live session after the client has verified the active module identity.
+/// The identity is sent in the join frame and rechecked by the host atomically
+/// with capability admission and snapshot creation.
+///
+/// # Errors
+///
+/// Fails under the same conditions as [`run_session`].
+pub async fn run_session_with_module_identity(
+    client: WorldClient,
+    world: Option<&str>,
+    capability: &str,
+    after: Option<u64>,
+    expected_module_hash: &str,
+    expected_release_identity: Option<&str>,
+    outbound: mpsc::Receiver<Value>,
+    views: mpsc::UnboundedSender<SessionView>,
+) -> Result<SessionState> {
+    let (provider_requests, _dropped) = mpsc::unbounded_channel();
+    run_session_inner(
+        client,
+        world,
+        capability,
+        after,
+        Some((expected_module_hash, expected_release_identity)),
         outbound,
         views,
         provider_requests,
@@ -416,6 +467,7 @@ pub async fn run_session_with_providers(
         world,
         capability,
         after,
+        None,
         outbound,
         views,
         provider_requests,
@@ -429,13 +481,25 @@ async fn run_session_inner(
     world: Option<&str>,
     capability: &str,
     after: Option<u64>,
+    module_identity: Option<(&str, Option<&str>)>,
     mut outbound: mpsc::Receiver<Value>,
     views: mpsc::UnboundedSender<SessionView>,
     provider_requests: mpsc::UnboundedSender<Value>,
     provider_offer: Option<Value>,
 ) -> Result<SessionState> {
     let (conn, mut send, mut recv) = client.into_parts();
-    let join = route_frame(&join_frame(capability, after), world);
+    let join = match module_identity {
+        Some((expected_module_hash, expected_release_identity)) => route_frame(
+            &join_frame_with_module_identity(
+                capability,
+                after,
+                expected_module_hash,
+                expected_release_identity,
+            ),
+            world,
+        ),
+        None => route_frame(&join_frame(capability, after), world),
+    };
     write_frame(&mut send, join.as_bytes())
         .await
         .context("send join frame")?;

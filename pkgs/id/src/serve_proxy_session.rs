@@ -195,6 +195,105 @@ impl ResumeRequest {
     }
 }
 
+/// A broker's accepted RESUME boundary: the highest contiguous sequence the
+/// broker will deliver in this replay batch for each restored stream.
+///
+/// Wire payload: stream count (`u32` big-endian), followed by sorted
+/// `(stream ID u32, replay-through sequence u64)` pairs, all big-endian.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumeAck {
+    replay_through: Vec<(u32, u64)>,
+}
+
+impl ResumeAck {
+    /// Builds the replay high-water vector from the accepted request and the
+    /// exact unacknowledged DATA frames returned by the registry.
+    pub fn from_replay(request: &ResumeRequest, replay: &[Frame]) -> Result<Self, ResumeError> {
+        let mut replay_through = request.delivered.clone();
+        for frame in replay {
+            if frame.ty != FrameType::Data || frame.stream_id == 0 {
+                return Err(ResumeError::Malformed);
+            }
+            let Some((_, through)) = replay_through
+                .iter_mut()
+                .find(|(stream_id, _)| *stream_id == frame.stream_id)
+            else {
+                return Err(ResumeError::MissingStream {
+                    stream_id: frame.stream_id,
+                });
+            };
+            *through = (*through).max(frame.seq);
+        }
+        replay_through.sort_unstable_by_key(|&(stream_id, _)| stream_id);
+        Ok(Self { replay_through })
+    }
+
+    /// Highest sequence included in this replay batch per stream, sorted by
+    /// leg-local stream ID. A value equal to the delivered position means
+    /// that stream has no DATA frame to replay.
+    pub fn replay_through(&self) -> &[(u32, u64)] {
+        &self.replay_through
+    }
+
+    /// Encodes this acknowledgement as a leg-level RESUME_ACK frame.
+    pub fn to_frame(&self) -> Result<Frame, ResumeError> {
+        if self.replay_through.len() > MAX_RESUME_STREAMS
+            || self
+                .replay_through
+                .iter()
+                .any(|(stream_id, _)| *stream_id == 0)
+            || !self
+                .replay_through
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        {
+            return Err(ResumeError::Malformed);
+        }
+        let count =
+            u32::try_from(self.replay_through.len()).map_err(|_overflow| ResumeError::Malformed)?;
+        let mut payload = Vec::with_capacity(COUNT_BYTES + self.replay_through.len() * ENTRY_BYTES);
+        payload.extend_from_slice(&count.to_be_bytes());
+        for (stream_id, sequence) in &self.replay_through {
+            payload.extend_from_slice(&stream_id.to_be_bytes());
+            payload.extend_from_slice(&sequence.to_be_bytes());
+        }
+        Frame::new(FrameType::ResumeAck, 0, 0, payload).map_err(|_invalid| ResumeError::Malformed)
+    }
+
+    /// Decodes and validates a leg-level RESUME_ACK frame.
+    pub fn from_frame(frame: &Frame) -> Result<Self, ResumeError> {
+        if frame.ty != FrameType::ResumeAck || frame.stream_id != 0 || frame.seq != 0 {
+            return Err(ResumeError::Malformed);
+        }
+        let (count, entries) = frame
+            .payload
+            .split_first_chunk::<COUNT_BYTES>()
+            .ok_or(ResumeError::Malformed)?;
+        let count = usize::try_from(u32::from_be_bytes(*count))
+            .map_err(|_overflow| ResumeError::Malformed)?;
+        if count > MAX_RESUME_STREAMS || entries.len() != count * ENTRY_BYTES {
+            return Err(ResumeError::Malformed);
+        }
+        let mut replay_through = Vec::with_capacity(count);
+        for entry in entries.as_chunks::<ENTRY_BYTES>().0 {
+            let (stream_id, sequence) = entry
+                .split_first_chunk::<4>()
+                .ok_or(ResumeError::Malformed)?;
+            let sequence = sequence.first_chunk::<8>().ok_or(ResumeError::Malformed)?;
+            let stream_id = u32::from_be_bytes(*stream_id);
+            if stream_id == 0
+                || replay_through
+                    .last()
+                    .is_some_and(|(previous, _)| *previous >= stream_id)
+            {
+                return Err(ResumeError::Malformed);
+            }
+            replay_through.push((stream_id, u64::from_be_bytes(*sequence)));
+        }
+        Ok(Self { replay_through })
+    }
+}
+
 fn unsigned_body(token: &SessionToken, delivered: &[(u32, u64)]) -> Vec<u8> {
     let mut out = Vec::with_capacity(FIXED_BYTES + delivered.len() * ENTRY_BYTES);
     out.extend_from_slice(token.as_bytes());

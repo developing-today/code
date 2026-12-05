@@ -1,136 +1,51 @@
-# FDR-0005 — Fleet init/run identity, GitHub carriage, and a backed-up transaction log
+# FDR-0005 — Fleet closure attribution without a general init contract
 
-- **Date:** 2026-11-17
-- **Status:** proposed
-- **Owner:** Fleet queue maintainers (index owner of record until an implementation owner is named)
-- **Decision maker:** none yet — this is Drew's recorded suggestion, explicitly **not adopted by filing** [#9178 §5](https://github.com/developing-today/code/issues/9178)
-- **Scope:** whether fleet work carries a minted run identity into GitHub operations, and whether a complete transaction log is required, backed up, and ingestible by Atlas
-- **Supersedes:** none
+- **Date:** 2026-12-04
+- **Status:** accepted
+- **Owner:** Fleet queue maintainers
+- **Decision maker:** agent-next-23-local, applying FDR-0013 to the unresolved choice in #9178 §5
+- **Scope:** attribution for issue/PR close and reopen operations performed through `fleet gh`
+- **Supersedes:** the broad proposal recorded below in #9178 §5; this record does not adopt general fleet-init or all-mutation transaction logging
 - **Superseded by:** none
-- **Related records:** FDR-0010 (completion evidence), FDR-0006 (park/stop attribution), FDR-0002 (override audit)
-- **Implementation:** [#9178 §5](https://github.com/developing-today/code/issues/9178) (decision checklist); consumers [#9016](https://github.com/developing-today/code/issues/9016), [#9075](https://github.com/developing-today/code/issues/9075), [#9073](https://github.com/developing-today/code/issues/9073), [#9221](https://github.com/developing-today/code/issues/9221)
+- **Related records:** FDR-0010 (completion evidence), FDR-0013 (no owner-decision gates)
+- **Implementation:** [#9221](https://github.com/developing-today/code/issues/9221) and merged PRs [#11440](https://github.com/developing-today/code/pull/11440) (reason-required closes and closure records) and [#17132](https://github.com/developing-today/code/pull/17132) (backup); remaining run-ID change [#19493](https://github.com/developing-today/code/issues/19493)
 
-## Context and problem
+## Context
 
-The automation that labeled [#9155](https://github.com/developing-today/code/issues/9155)
-`status:done` and closed it **during an active bound Summit run** has not been
-identified from the GitHub surface alone. Every fleet worker posts as the same
-account, so authorship keys nothing; the issue timeline records the event but not
-the run, task, or session behind it. The same gap makes "who stopped, merged,
-closed, or edited this?" an investigation rather than a lookup.
+The automation that closed [#9155](https://github.com/developing-today/code/issues/9155) during an active bound Summit run was not identifiable from the GitHub timeline. The original proposal in [#9178 §5](https://github.com/developing-today/code/issues/9178) called for a general `fleet init`, run identity on GitHub mutations, and a complete backed-up transaction log ingestible by Atlas. The incident concerns a close operation; a general contract for reads and unrelated writes would add scope without improving that specific attribution path.
 
-Drew's proposal ([#9178 §5](https://github.com/developing-today/code/issues/9178),
-verbatim in that issue): require a fleet init step that mints a unique run/task ID
-and stamps everything discoverable — or ties that ID to a task or cron job —
-carry the ID into GitHub operations so comments, edits, closes, and merges are
-attributable to the run that performed them, and log every fleet transaction to a
-durable, backed-up log that can be injected into Atlas.
+The closure-specific implementation now writes `fleet-closure/v1` records to `closure-records.jsonl`, exposes them through `fleet gh closures`, and includes the file in the Fleet backup set. Records currently include item, actor binding, reason, and time, but `binding.run_id` remains null until a general init exists.
 
-**This record does not adopt the proposal.** #9178 §5 states that appearing there
-authorizes nothing, and requires the decision to end in an explicit record. This
-record exists to make the open decision durable, owned, and falsifiable — not to
-pre-empt it.
+## Decision
 
-## Source links
+Narrow the proposal to Fleet-mediated issue and PR close/reopen operations:
 
-- Originating issue: [#9178 §5](https://github.com/developing-today/code/issues/9178)
-- Suggestion: Drew, recorded 2026-11-12 (not a ruling; explicitly "proposal to decide")
-- Motivating incident: [#9155](https://github.com/developing-today/code/issues/9155) closure by an unidentified automation
-- Prior defect pattern: [#7610](https://github.com/developing-today/code/issues/7610) (bot closes Refs-only issues on PR merge)
-- Companion: [#9221](https://github.com/developing-today/code/issues/9221) (closure records + reason-required closes), which builds on this record's transaction log
-- Existing pieces to compose with: [#9075](https://github.com/developing-today/code/issues/9075) (session id in env + worktree pwd-file), [#9073](https://github.com/developing-today/code/issues/9073) (create-path provenance stamping), [#9016](https://github.com/developing-today/code/issues/9016) (fleet gh verbs)
+1. **Scope.** `fleet gh issue close`, `fleet gh pr close`, and their reopen paths are covered. Reads, comments, body edits, unrelated GitHub mutations, and operations performed directly through GitHub UI/API are outside this decision. The Fleet entry point is the attribution boundary.
+2. **Identity contract.** Do not require a separate `fleet init` command. Use an inherited `FLEET_RUN_ID` when one exists; otherwise generate a unique opaque ID for the closure operation. Preserve worker, lane, task, session, and user bindings when available. Missing optional context does not block a close.
+3. **GitHub carriage.** Keep the existing reason-required close comment and `fleet-closure/v1` record. The record's target, reason, timestamp, actor binding, and non-null run ID are the attribution artifact; do not add hidden markers to issue or PR bodies.
+4. **Transaction record.** Keep the closure-only JSONL record at the Fleet state path and include it in the existing backup set. Do not create a general log for all Fleet transactions and do not add an Atlas ingestion pipeline for this closure-specific record.
+5. **Adoption boundary.** The reason-required close and closure-record path already landed in #9221; PR #17132 added backup coverage. #19493 implements the remaining non-null run ID. No additional implementation issues are needed for the narrowed decision.
+
+A direct GitHub UI/API close is outside this Fleet-specific guarantee. If a closure record cannot be appended after the GitHub operation, Fleet reports an unresolved result so the caller re-reads the target and record; it must not blindly retry the close. The historical #9155 close remains unattributed because its action predates this record.
 
 ## Options considered
 
-| Option                             | What it means                                                                                                                                                                            | Assessment                                                                                                                                                                              |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A. Full adoption as proposed       | Init mints a run ID; every fleet-mediated mutation carries it; all transactions to a durable backed-up log                                                                               | Strongest attribution. Cost: an init contract every caller must satisfy, a carriage encoding on every GitHub write, and a log pipeline with redaction, rotation, and backup obligations |
-| B. Narrowed adoption               | Adopt run identity + carriage for **mutations only** (comments, edits, closes, merges), leave reads out; transaction log as an append-only local file that joins the existing backup set | Meets the #9155 need (mutations) at lower cost; the read path is not implicated in the incident                                                                                         |
-| C. Adopt logging only              | Record transactions as they already occur; no init contract or carriage                                                                                                                  | Gets the audit trail but not attribution: the log would still need to attribute to _something_, and without a run ID it attributes to a session only when one exists                    |
-| D. Reject                          | Keep the current state; attribute by investigation                                                                                                                                       | Cheapest. Leaves the #9155 question unanswerable from the fleet side and leaves #9221 without a record to append to                                                                     |
-| E. Do nothing (as distinct from D) | Leave the decision open indefinitely                                                                                                                                                     | Fails #9178 §5's own acceptance criterion ("ends in an explicit decision record") — a proposal that never resolves is a silent abandonment                                              |
+| Option                                                                                                    | Decision                                                                                                               |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Full proposal: general init, run identity on every mutation, complete transaction log and Atlas ingestion | Rejected as broader than the incident and the existing closure-specific path.                                          |
+| Mutations-only run identity and a complete log for all writes                                             | Rejected for the same reason; unrelated comments, edits, and reads do not help identify a Fleet close.                 |
+| Closure-specific record with an operation ID and existing actor/task/session binding                      | Accepted. It records the operation that caused the incident and uses the existing reason, query, and backup machinery. |
+| No attribution record                                                                                     | Rejected; it leaves future Fleet closes as timeline-only events.                                                       |
 
-**Tradeoff comparison:** A and B differ mainly in scope of carriage and in how
-much of the read path must satisfy an init contract; B is the smaller change that
-still answers the incident. C is not independently sufficient for the motivating
-question. D and E are recorded because they were real: E is what has effectively
-been happening since 2026-11-12.
+## Evidence and rationale
 
-## What a settled decision must specify
+- PR #11440 merged the reason-required close path and `fleet-closure/v1` record.
+- PR #17132 merged the closure log into the Fleet backup set.
+- `pkgs/fleet/crates/fleet/src/gh_closure.rs` currently records `worker`, `lane`, `task_id`, `session_id`, and `user`; its `run_id` is still null.
+- The existing `fleet gh closures` query is the lookup path; no new general transaction store is needed for the close/reopen scope.
 
-The record that replaces this one must answer all five of #9178 §5's questions,
-each with a chosen default and the evidence for it:
+This decision is an inference about sufficient scope: a unique operation ID plus existing task/session binding makes a Fleet-mediated close traceable without requiring every Fleet caller to adopt a new initialization contract. The record does not claim attribution for direct GitHub actions or for the historical #9155 event.
 
-1. **Scope.** All fleet-mediated queue/GitHub mutations; all GitHub operations
-   including reads; interactive human use as well as agents/cron — or a phased
-   scope. Which bypasses remain allowed, and how they are detected.
-2. **Init contract.** What `fleet init` mints and stamps (run id, task id,
-   cron/job id, session id, host, worktree, repo, actor/route, start time); what is
-   inherited from env, the #9075 pwd-file, flags, and task claims; and what happens
-   when init is missing — fail closed for mutations, warn-and-log, or read-only
-   mode. Whether an audited emergency bypass exists.
-3. **GitHub carriage.** How the run id appears on issue/PR comments, edits,
-   closes, and merges — pm-metadata, a hidden marker, a database mapping, or a
-   combination — without noisy duplication on every operation.
-4. **Transaction log.** Append-only local file, queue/DB table, or both; required
-   fields; secret-redaction rules; rotation/retention; backup target and frequency;
-   failure behavior when logging fails; the Atlas ingestion path and schema.
-5. **Adoption boundary.** If adopted, separate implementation issues for
-   init/identity, GitHub carriage, and logging/backup/Atlas ingestion. If rejected
-   or narrowed, the rationale and the alternative attribution mechanism.
+## Monitoring and revisit triggers
 
-## Rationale and evidence
-
-**Measured / sourced facts:** the #9155 close is not attributable from the GitHub
-surface — every fleet writer shares one account, and the timeline records the
-event without a run identity. #7610 is a recorded prior instance of an automated
-close of work that should have stayed open. Existing provenance work already
-stamps session identity (#9075) and create-path metadata (#9073), so part of the
-stamping substrate exists.
-
-**Inference:** a run identity carried into mutations is the only mechanism that
-turns the #9155 question into a lookup; a log without identity still cannot answer
-"which run closed this". This is inference, not a measurement: no prototype of the
-carriage has been run, and the cost of the init contract is not estimated here.
-
-## Consequences (if adopted)
-
-- **Behavior changes:** fleet mutations would require an initialized run (subject
-  to the chosen missing-init behavior); GitHub writes gain a carriage marker.
-- **Compatibility / migration:** existing callers without init need the chosen
-  fallback path; `fleet gh` verbs gain a required-or-inherited identity input.
-- **New failure modes:** a missing or stale run id blocking legitimate work;
-  carriage noise on issues; log growth and a redaction failure leaking secrets.
-  Each is the reason #9178 §5 requires explicit answers, not defaults.
-- **Monitoring and tests required:** init presence/absence behavior; carriage
-  round-trip (write then read back the run id from the artifact); log append
-  durability and redaction; backup inclusion; Atlas ingestion of a sample.
-- **If rejected or narrowed:** the record must name the alternative attribution
-  mechanism (for example a queue-side only mapping from GitHub artifact to task),
-  or #9221 has nothing to append closure records to and must be rescoped.
-
-## Revisit triggers
-
-- Every closure or merge that cannot be attributed after the fact — the #9155
-  shape recurring. Each occurrence strengthens adoption and should be cited here.
-- #9221 needing a transaction record to exist before it can ship: that makes this
-  decision a blocker rather than an open item.
-- #9075 / #9073 landing a run or session identity that makes carriage nearly free.
-- A measured cost estimate showing the init contract would break existing callers
-  at a scale that argues for narrowing rather than adopting.
-
-## Open questions
-
-- **OQ-1 — scope: mutations only, or all operations including reads?**
-  **Default in force:** mutations only (option B's scope) — reads are not
-  implicated in the #9155 incident and are the expensive half to instrument.
-  Settled by: the decision issue listed below.
-- **OQ-2 — missing-init behavior: fail closed, warn-and-log, or read-only?**
-  **Default in force:** warn-and-log for the first release, because a fail-closed
-  default would break every existing unattended caller on the day it lands.
-  Settled by: the same decision issue, with the measured caller inventory.
-- **OQ-3 — who settles this and by when?** **Default in force:** the fleet queue
-  maintainers, in a decision issue answering §5's five questions; until then the
-  proposal is not adopted and no fleet-init implementation is authorized by
-  [#9178](https://github.com/developing-today/code/issues/9178). Settled by: that
-  issue being filed and ruled on.
+Reopen this decision if a Fleet-mediated close cannot be tied to its `fleet-closure/v1` record, or if a concrete incident demonstrates that a non-closure Fleet mutation needs the same attribution. The #19493 implementation must test inherited IDs, generated IDs, and distinct generated IDs across separate operations. The closure log remains backed up through the existing Fleet backup path.

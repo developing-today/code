@@ -610,6 +610,9 @@ fi
 # sandbox-boot-init, every 5 min), so hook a small boot script into it that
 # reruns the idempotent tailnet and fleet phases from a saved copy of this
 # script. When the tailnet is already up the hook returns in about a second.
+# The same persistent hook also checks the secrets reconcile cadence (immediate
+# on a fresh seat, then at most once per six hours); its shared marker makes
+# concurrent laptop/seat passes stand down safely.
 if want persist; then
   if [ -n "$SELF" ]; then
     [ "$SELF" = "$HOME/tools/muse-bootstrap.sh" ] ||
@@ -618,6 +621,11 @@ if want persist; then
     die "persist: run this script from a file (bash bootstrap.sh), not a pipe, so it can keep a copy"
   fi
   mkdir -p "$HOME/logs"
+  RECONCILE_DIR="$(dirname "$SELF")/../fleet/op-bws-reconcile"
+  if [ -f "$RECONCILE_DIR/op_bws_reconcile.py" ] && [ -f "$RECONCILE_DIR/seat-init.sh" ]; then
+    install -m 755 "$RECONCILE_DIR/op_bws_reconcile.py" "$HOME/tools/op_bws_reconcile.py"
+    install -m 755 "$RECONCILE_DIR/seat-init.sh" "$HOME/tools/op-bws-reconcile-seat-init.sh"
+  fi
   cat >"$HOME/tools/muse-boot.sh.tmp" <<EOF
 #!/usr/bin/env bash
 # muse-boot.sh — written by scripts/muse/bootstrap.sh (persist phase).
@@ -626,6 +634,9 @@ if want persist; then
 export HOME=$HOME
 exec >>"\$HOME/logs/muse-boot.log" 2>&1 </dev/null
 echo "== \$(date -u +%FT%TZ)"
+# Secrets reconcile cadence (#17142): immediate on a fresh seat, then <=6h;
+# the runner's shared marker stands the second seat down on overlap.
+[ -x "\$HOME/tools/op-bws-reconcile-seat-init.sh" ] && timeout 3600 "\$HOME/tools/op-bws-reconcile-seat-init.sh" || true
 # One run at a time: init.sh fires every few minutes.
 if command -v flock >/dev/null; then
   exec flock -n "\$HOME/tools/.muse-boot.lock" timeout 300 bash "\$HOME/tools/muse-bootstrap.sh" --only tailnet,fleet
