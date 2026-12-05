@@ -82,7 +82,7 @@ In Roc, do not build these documents by hand. `RocCap` is the client library: it
 
 ## Verify offline: the dev loop
 
-Four commands check a guest without a network, a running serve or a second participant. All four are gated on the `sandbox` feature: in a build without it, the subcommands do not exist. See [Building and testing](building.md) for the feature definitions.
+Four commands check a guest without a network, a running serve or a second participant. All four require `sandbox-exec`. In a `world-state`-only build they remain visible and return an execution-unavailable error; they do not disappear from the help tree. See [Building and testing](building.md) for the feature definitions.
 
 | Command                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,7 +91,7 @@ Four commands check a guest without a network, a running serve or a second parti
 | `id world replay --module <FILE> --fixture <FILE> --seed <N>` | Replays a recorded fixture against a compiled module. All three flags are required. The verdict line prints first; a record mismatch exits non-zero. `--allow-partial` accepts a partial fixture.                                                                                                                                                                                                                                                                                                 |
 | `id world verify --module <FILE> --fixture <FILE> --seed <N>` | The double-replay determinism check over the same three required flags: the module is replayed twice and the first divergence exits non-zero.                                                                                                                                                                                                                                                                                                                                                     |
 
-`id world measure --module <FILE>` also runs offline, under the same `sandbox` gate: it measures a compiled module's fuel use and prints one JSON object.
+`id world measure --module <FILE>` also runs offline, under the same `sandbox-exec` capability: it measures a compiled module's fuel use and prints one JSON object.
 
 A guest is verified when all of the following hold:
 

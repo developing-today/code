@@ -21,9 +21,8 @@
 //            statement on the success of the one before, COMMIT, and
 //            ROLLBACK unless the commit ran — the client's all-or-
 //            nothing transaction (kv_pipeline_malformed otherwise)
-//   class    admin statements (namespace definitions, grants) need the
-//            kv-admin role, or a service token scoped to the kv-admin
-//            door (kv_admin_required)
+//   class    admin statements need the kv-admin role, or a service
+//            token scoped to the kv-admin door (kv_admin_required)
 //   owner /  a person or agent caller may only write and read as its
 //   writer   own tenancy binding id (kv_identity_refused); a service
 //            token is a host daemon acting for its hosts' users and is
@@ -296,6 +295,13 @@ export function authorizeKvStatements(statements: KvStatement[], ctx: CallerCont
     }
     if (stmt.args.length !== entry.args) {
       malformed(`${entry.name} takes ${entry.args} arguments, got ${stmt.args.length}`);
+    }
+    if (entry.name === "grants.upsert") {
+      throw new FailClosed(
+        503,
+        "kv_membership_unavailable",
+        "grant admission is disabled until an authoritative, bindingId-keyed membership source is configured",
+      );
     }
     if (entry.class === "admin" && !isAdmin(ctx)) {
       throw new FailClosed(403, "kv_admin_required", `${entry.name} needs the ${KV_CATALOG.admin_role} role`);

@@ -38,7 +38,7 @@ pub async fn build_access_policy(
 }
 
 /// Root directory for durable worlds, relative to the data directory.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub const WORLDS_DIR: &str = ".id-worlds";
 
 /// Idle window when `--world-idle-secs` is not given.
@@ -68,11 +68,11 @@ pub fn resolve_world_idle_secs(given: Option<u64>, world_host: bool) -> Result<u
     }
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) const OUTBOX_FLUSH_SECS: u64 = 30;
 
 /// Directory of one durable world, relative to the data directory.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 #[must_use]
 pub fn world_dir(name: &str) -> PathBuf {
     PathBuf::from(WORLDS_DIR).join(name)
@@ -85,7 +85,7 @@ pub fn world_dir(name: &str) -> PathBuf {
 /// error. A conventional checkout that is not built (no
 /// `targets/wasm32/host.wasm`, as in a source tree or the nix test sandbox)
 /// only leaves compilation off: the operator never asked for it.
-#[cfg(feature = "world")]
+#[cfg(all(feature = "world-state", feature = "sandbox-exec"))]
 pub(super) fn resolve_compiler(
     roc_bin: Option<String>,
     roc_platform: Option<PathBuf>,
@@ -126,11 +126,22 @@ pub(super) fn resolve_compiler(
     Ok(Some(compiler.with_cache(std::sync::Arc::new(cache))))
 }
 
+/// State-only builds keep the world server available but do not probe or
+/// launch a compiler; execution requests receive the feature-unavailable
+/// response at the command boundary.
+#[cfg(all(feature = "world-state", not(feature = "sandbox-exec")))]
+pub(super) fn resolve_compiler(
+    _roc_bin: Option<String>,
+    _roc_platform: Option<PathBuf>,
+) -> Result<Option<id_worlds::world_compile::Compiler>> {
+    Ok(None)
+}
+
 /// The conventional platform checkout (`examples/roc-world`, or
 /// `../examples/roc-world` from a subdirectory such as `e2e/`) under
 /// `base`, when one is present and built. An unbuilt checkout is skipped
 /// with a warning rather than failing the server.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn discover_platform_dir(base: &Path) -> Option<PathBuf> {
     let found = ["examples/roc-world", "../examples/roc-world"]
         .into_iter()
@@ -152,7 +163,7 @@ pub(super) fn discover_platform_dir(base: &Path) -> Option<PathBuf> {
 /// as an admin upload, so it is pinned, downloadable and restored after a
 /// restart; it is only installed when it differs from the module the world
 /// already runs. It applies to the default world only.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn mail_sink(
     outbox: Option<PathBuf>,
     command: Option<PathBuf>,
@@ -178,7 +189,7 @@ pub(super) fn mail_sink(
 /// given — providers whose manifest default is `Excluded` do not join a
 /// server by registration alone (#838). Like a world ceiling, it names
 /// capabilities; `*` is refused.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn allowed_caps(names: Option<&[String]>) -> Result<std::collections::BTreeSet<String>> {
     match names {
         None => Ok(id_caps::world_caps::default_ceiling_names()),
@@ -189,7 +200,7 @@ pub(super) fn allowed_caps(names: Option<&[String]>) -> Result<std::collections:
     }
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) struct ServeWorlds {
     pub(super) ephemeral: bool,
     pub(super) admin_token: Option<String>,
@@ -214,7 +225,7 @@ pub(super) struct ServeWorlds {
     pub(super) partition: Option<String>,
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 impl id_worlds::world_hub::WorldOpener for ServeWorlds {
     fn open<'a>(&'a self, name: &'a str, create: bool) -> id_worlds::world_hub::OpenFuture<'a> {
         Box::pin(async move {
@@ -271,7 +282,7 @@ impl id_worlds::world_hub::WorldOpener for ServeWorlds {
 /// see. Unscoped, any journal counts; scoped to a partition (#3898), only
 /// a journal bound to that partition does, so worlds bound elsewhere,
 /// unassigned legacy worlds and malformed bindings all read as absent.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) -> bool {
     let dir = root.join(name);
     match partition {
@@ -281,7 +292,7 @@ pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) ->
 }
 
 /// The world names under `root` that [`world_visible`] admits, sorted.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn visible_worlds(root: &Path, partition: Option<&str>) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(root)
         .into_iter()
@@ -299,7 +310,7 @@ pub(super) fn visible_worlds(root: &Path, partition: Option<&str>) -> Vec<String
 /// journal or partition record is already there but the world is not
 /// bound to this partition. Fail closed; an interrupted creation that
 /// left only a record is for the operator to clear.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn partition_create_refused(root: &Path, name: &str, partition: Option<&str>) -> bool {
     let Some(partition) = partition else {
         return false;
@@ -311,7 +322,7 @@ pub(super) fn partition_create_refused(root: &Path, name: &str, partition: Optio
     present && !id_worlds::world_store::world_bound_to_partition(&dir, name, partition)
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 impl ServeWorlds {
     async fn open_world(&self, name: &str) -> Result<id_worlds::world_session::WorldService> {
         use id_worlds::world::{WorldCore, WorldHandle, WorldLimits};
@@ -449,7 +460,7 @@ impl ServeWorlds {
         Ok(service)
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn install_default_module(
         &self,
         service: &id_worlds::world_session::WorldService,
@@ -476,14 +487,14 @@ impl ServeWorlds {
         Ok(())
     }
 
-    #[cfg(not(feature = "sandbox"))]
+    #[cfg(not(feature = "sandbox-exec"))]
     #[allow(clippy::unused_async)]
     async fn install_default_module(
         &self,
         _service: &id_worlds::world_session::WorldService,
         _path: &std::path::Path,
     ) -> Result<()> {
-        anyhow::bail!("--world-module requires a build with the `sandbox` feature");
+        anyhow::bail!("--world-module requires a build with the `sandbox-exec` feature");
     }
 }
 

@@ -1,1 +1,1 @@
-package [Arithmetic, Input, Presentation] {}
+package [Arithmetic, Input, Presentation, Fields, TextEntry] {}
