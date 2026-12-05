@@ -74,6 +74,7 @@ WATCHED_WORKFLOWS=(
   "identity build"
   "map build"
   "id bench"
+  "pm-console nightly"
 )
 
 # Watched workflows whose push-to-main trigger is path-filtered (verified
@@ -123,6 +124,8 @@ NON_PUSH_WORKFLOWS=(
   "identity build"
   "map build"
   "id bench"
+  # Scheduled + workflow_dispatch only; the same cadence class as nix ci.
+  "pm-console nightly"
 )
 
 # Read the watched names from the authoritative workflow_run list. Keep
@@ -256,7 +259,7 @@ case "$endpoint" in
     ;;
   */actions/workflows\?per_page=100)
     cat <<'JSON'
-{"workflows":[{"id":1,"name":"nix ci"},{"id":2,"name":"id"},{"id":3,"name":"mcpx"},{"id":4,"name":"mcpx conformance"},{"id":5,"name":"mcpx nix build"},{"id":6,"name":"go modules build"},{"id":7,"name":"identity build"},{"id":8,"name":"map build"},{"id":9,"name":"id bench"}]}
+{"workflows":[{"id":1,"name":"nix ci"},{"id":2,"name":"id"},{"id":3,"name":"mcpx"},{"id":4,"name":"mcpx conformance"},{"id":5,"name":"mcpx nix build"},{"id":6,"name":"go modules build"},{"id":7,"name":"identity build"},{"id":8,"name":"map build"},{"id":9,"name":"id bench"},{"id":10,"name":"pm-console nightly"}]}
 JSON
     ;;
   */actions/workflows/*/runs\?*)
@@ -396,6 +399,10 @@ while [ $# -gt 0 ]; do
     ;;
   esac
 done
+
+if ! check_watched_workflow_sync; then
+  die "WATCHED_WORKFLOWS does not match .github/workflows/main-broken.yml workflow_run.workflows"
+fi
 
 GH_REPO="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
 [ -n "$GH_REPO" ] || die "GH_REPO (or GITHUB_REPOSITORY) is required"
