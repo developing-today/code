@@ -232,10 +232,12 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         ServerFrame::Error {
             message: "no",
             code: None,
+            retryable: None,
         },
         ServerFrame::Error {
             message: "denied",
             code: Some("actor_denied"),
+            retryable: None,
         },
         ServerFrame::ProviderRequest {
             nonce: "ab12",

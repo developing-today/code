@@ -884,6 +884,9 @@ pub(crate) enum ServerFrame<'a> {
         /// error, so their serialized shape is unchanged.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
+        /// Whether the caller may retry this refusal after capacity recovers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retryable: Option<bool>,
     },
     /// A pointer event the host refused (#1831 slice S2): the event the
     /// environment cannot produce, or that the target app did not
