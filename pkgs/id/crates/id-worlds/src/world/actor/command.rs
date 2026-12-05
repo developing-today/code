@@ -76,6 +76,9 @@ impl WorldCommand {
             Self::DeliverPortal { .. } => "DeliverPortal",
             Self::CapsInfo { .. } => "CapsInfo",
             Self::SetIsolation { .. } => "SetIsolation",
+            Self::TrustedBootstrapGovernance { .. } => "TrustedBootstrapGovernance",
+            Self::DelegateGovernance { .. } => "DelegateGovernance",
+            Self::AuthorizeGovernance { .. } => "AuthorizeGovernance",
             Self::Expel { .. } => "Expel",
             Self::Admit { .. } => "Admit",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
@@ -516,6 +519,23 @@ pub(crate) enum WorldCommand {
         authority: Authority,
         act: &'static str,
         reply: oneshot::Sender<Result<()>>,
+    },
+    TrustedBootstrapGovernance {
+        authority: Authority,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    DelegateGovernance {
+        token: JoinCapability,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    AuthorizeGovernance {
+        token: JoinCapability,
+        required: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
     },
     /// A holder of the governance action expel: expel an account (#18842).
     Expel {

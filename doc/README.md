@@ -2,6 +2,10 @@
 
 This page says where each kind of document lives in this repository and how it changes. [`planning/DOCUMENTATION_ARCHITECTURE.md`](../planning/DOCUMENTATION_ARCHITECTURE.md) gives the placement rules and their reasons. [`DOCUMENTATION_PROTOCOL.md`](DOCUMENTATION_PROTOCOL.md) says when to write a dated record and how to add to it. These are defaults: an exception is fine when the PR that makes it says why.
 
+## Recent implementation records
+
+- [Explicit participant governance grants (#18842)](2026-12-05T19-25-00Z_design_governance_grants/2026-12-05T19-25-00Z_design_governance_grants.md) — lane oc-code-02.
+
 ## Where things live
 
 - **Repository root.** Entry points, kept short:
