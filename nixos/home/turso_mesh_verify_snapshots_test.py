@@ -87,7 +87,7 @@ class SnapshotSetOracleTests(unittest.TestCase):
             {"status": "equal", "source": "r2", "snapshots": 2, "divergence": {}},
         )
 
-    def test_divergence_reports_missing_and_extra_snapshot_ids(self):
+    def test_divergence_reports_missing_and_extra_lineage_ids(self):
         responses = {
             "r2": completed("r2", ["a", "b"]),
             "laptop": completed("laptop", ["a", "c"]),
@@ -107,7 +107,12 @@ class SnapshotSetOracleTests(unittest.TestCase):
                 "status": "diverged",
                 "source": "r2",
                 "snapshots": 2,
-                "divergence": {"laptop": {"missing": ["b"], "extra": ["c"]}},
+                "divergence": {
+                    "laptop": {
+                        "missing_lineage_ids": ["b"],
+                        "extra_lineage_ids": ["c"],
+                    }
+                },
             },
         )
 
@@ -124,6 +129,44 @@ class SnapshotSetOracleTests(unittest.TestCase):
                     "r2": completed("r2", sorted(source)),
                     "laptop": completed("laptop", sorted(target)),
                     "drive": completed("drive", sorted(source)),
+                }
+                with (
+                    self.subTest(source=source, target=target),
+                    patch.object(
+                        MODULE.subprocess,
+                        "run",
+                        side_effect=lambda argv, **_: responses[argv[-1]],
+                    ),
+                ):
+                    result = MODULE.verify_snapshot_sets(
+                        "restic", {"r2": "r2", "laptop": "laptop", "drive": "drive"}
+                    )
+                self.assertEqual(result["status"] == "equal", source == target)
+
+    def test_lineage_equality_property_for_remapped_target_ids(self):
+        universe = ("a", "b", "c")
+        subsets = [
+            {value for value, present in zip(universe, bits) if present}
+            for bits in itertools.product((False, True), repeat=len(universe))
+        ]
+        for source in subsets:
+            for target in subsets:
+                responses = {
+                    "r2": completed("r2", sorted(source)),
+                    "laptop": completed(
+                        "laptop",
+                        [
+                            {"id": f"laptop-{value}", "original": value}
+                            for value in sorted(target)
+                        ],
+                    ),
+                    "drive": completed(
+                        "drive",
+                        [
+                            {"id": f"drive-{value}", "original": value}
+                            for value in sorted(source)
+                        ],
+                    ),
                 }
                 with (
                     self.subTest(source=source, target=target),
@@ -157,6 +200,19 @@ class SnapshotSetOracleTests(unittest.TestCase):
                 "r2",
                 ["source-a", {"id": "copy-a", "original": "source-a"}],
             ),
+        }
+
+        with patch.object(
+            MODULE.subprocess, "run", side_effect=lambda argv, **_: responses[argv[-1]]
+        ):
+            with self.assertRaises(MODULE.VerificationError):
+                MODULE.verify_snapshot_sets(
+                    "restic", {"r2": "r2", "laptop": "laptop", "drive": "drive"}
+                )
+
+    def test_invalid_original_id_is_rejected(self):
+        responses = {
+            "r2": completed("r2", [{"id": "source-a", "original": ""}]),
         }
 
         with patch.object(
