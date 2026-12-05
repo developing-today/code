@@ -461,6 +461,27 @@ mod tests {
         );
     }
 
+    /// Oracle for AUTH-04 marker integrity (#9208): a planned
+    /// replacement section must be a section, not a second body.
+    /// A section containing either managed marker would produce a
+    /// body the module's own parser refuses, so the planner must
+    /// refuse rather than hand the adapter an unparseable body.
+    #[test]
+    fn pmo_auth_planned_replacement_never_embeds_managed_markers() {
+        let baseline = baseline_body();
+        for new_section in [
+            format!("managed v2 {SECTION_START}"),
+            format!("managed v2 {SECTION_END}"),
+            format!("{SECTION_START} managed v2 {SECTION_END}"),
+        ] {
+            let refused = plan_update(&verified(), None, &baseline, &baseline, &new_section);
+            assert!(
+                matches!(refused, Err(Refusal::MalformedMarkers(MalformedMarkers::DuplicateMarkers))),
+                "replacement {new_section:?} must refuse, got {refused:?}"
+            );
+        }
+    }
+
     #[test]
     fn timeout_after_patch_is_unknown_until_reconciled() {
         let baseline = baseline_body();
