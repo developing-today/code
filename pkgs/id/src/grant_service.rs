@@ -68,12 +68,10 @@
 
 use std::collections::HashMap;
 
-use id_core::admission_gate::{
-    AdmissionAuthorizer, AdmissionContext, AdmissionRejection, Body as AdmissionBody,
-};
+use id_core::admission_gate::{AdmissionAuthorizer, AdmissionContext, AdmissionRejection};
 use id_core::canonical_cbor::{CborError, Value as CborValue, encode_canonical};
-use id_core::hash_profile::HashProfile;
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::id_shape::HashProfile;
+use id_core::signed_envelope::{Body as AdmissionBody, Envelope};
 use id_store::admission::{AdmissionPipeline, LifecycleRejection, OperationId, PipelineOutcome};
 use sha2::{Digest, Sha256};
 
@@ -1028,6 +1026,7 @@ mod tests {
     use id_core::admission_gate::{
         AdmissionGate, AdmissionReceipt, GatePolicy, StaticSignerDirectory,
     };
+    use id_core::signed_envelope::{Body, PayloadId, SUITE_ED25519};
     use id_store::admission::{
         HookId, MemoryOperationLedger, MemoryOutboxJournal, PrepareDecision, PrepareHook,
         PrepareInput, Reauthorizer,
