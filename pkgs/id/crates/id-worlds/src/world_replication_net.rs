@@ -727,7 +727,7 @@ mod tests {
 
     use iroh::{
         Endpoint, EndpointAddr, TransportAddr,
-        endpoint::{RelayMode, presets},
+        endpoint::{QuicTransportConfig, RelayMode, presets},
         protocol::Router,
     };
     use tempfile::TempDir;
@@ -741,6 +741,24 @@ mod tests {
     async fn endpoint() -> Endpoint {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    async fn outage_client_endpoint() -> Endpoint {
+        // Only the outage test needs a failed handshake to finish promptly. Iroh
+        // 1.5.0's socket unreachable-peer test uses a 200 ms max idle timeout;
+        // allow 1 s here for loaded CI loopback without the default 30 s wait.
+        // Let QUIC give up itself rather than canceling an in-flight handshake.
+        let loopback_test_budget = Duration::from_secs(1);
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .transport_config(
+                QuicTransportConfig::builder()
+                    .max_idle_timeout(Some(loopback_test_budget.try_into().unwrap()))
+                    .build(),
+            )
             .bind()
             .await
             .unwrap()
@@ -955,10 +973,10 @@ mod tests {
     }
 
     // Oracle: #806 phase 5 acceptance item 4 — a writer outage on the
-    // durable path loses nothing: a sync against the dead writer does
-    // not succeed and leaves the committed cursor and journal bytes
-    // untouched, and the restarted writer (same directory, same
-    // pinned source) resyncs the replica in place to the identical
+    // durable path loses nothing: a sync against the dead writer returns
+    // a transport error (not outer timeout cancellation), leaving the
+    // committed cursor and journal bytes untouched. The restarted writer
+    // (same directory, same pinned source) resyncs in place to the identical
     // verified cursor with no journal drift.
     #[tokio::test]
     async fn writer_outage_and_restart_resync_without_journal_drift() {
@@ -971,7 +989,7 @@ mod tests {
         let writer = start_writer(writer_dir.path()).await;
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let source = *signing_key.verifying_key().as_bytes();
-        let client_endpoint = endpoint().await;
+        let client_endpoint = outage_client_endpoint().await;
         let replica_dir = TempDir::new().unwrap();
         let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
 
@@ -1002,8 +1020,8 @@ mod tests {
         )
         .await;
         assert!(
-            !matches!(outage, Ok(Ok(_))),
-            "a sync against a dead writer must not succeed"
+            matches!(outage, Ok(Err(_))),
+            "a dead writer must cause a transport error before the outer safety timeout"
         );
         assert_eq!(receiver.committed_cursor(), Some(cursor));
         assert_eq!(

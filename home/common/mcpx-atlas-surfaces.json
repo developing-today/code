@@ -1,0 +1,14 @@
+{
+  "opencode": {
+    "port": 34006,
+    "endpoint": "http://127.0.0.1:34006",
+    "token_env": "ATLAS_SEARCH_OPENCODE_TOKEN",
+    "secret_name": "atlas.mcp.opencode-token"
+  },
+  "openchamber": {
+    "port": 34007,
+    "endpoint": "http://127.0.0.1:34007",
+    "token_env": "ATLAS_SEARCH_OPENCHAMBER_TOKEN",
+    "secret_name": "atlas.mcp.openchamber-token"
+  }
+}

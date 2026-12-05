@@ -2062,6 +2062,35 @@ impl WorldActor {
                 let result = self.accept_portal_delivery(&source, message).await;
                 let _ = reply.send(result);
             }
+            WorldCommand::TrustedBootstrapGovernance {
+                authority,
+                target,
+                scopes,
+                reply,
+            } => {
+                let result = self.trusted_bootstrap_governance(&authority, &target, scopes);
+                let _ = reply.send(result);
+            }
+            WorldCommand::DelegateGovernance {
+                token,
+                target,
+                scopes,
+                reply,
+            } => {
+                let result = self.delegate_governance(&token, &target, scopes);
+                let _ = reply.send(result);
+            }
+            WorldCommand::AuthorizeGovernance {
+                token,
+                required,
+                reply,
+            } => {
+                let result = self
+                    .core
+                    .authorize_governance(&token, required)
+                    .and_then(|id| self.check_admission(id).map(|()| id));
+                let _ = reply.send(result);
+            }
             WorldCommand::Expel {
                 authority,
                 subject,
@@ -2742,17 +2771,26 @@ mod replication_feed_tests {
                     world_id: "lobby".to_owned(),
                     version: JOURNAL_VERSION_MIRROR_RECEIPT,
                 },
-                JournalEntry::MirrorPositionReceipt {
-                    position: 5,
-                    epoch: 0,
-                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
-                },
+                // This actor appends as the DO: exercise the replay barrier
+                // on a handback, with a valid DO lease, not as a native holder.
                 JournalEntry::LeaseHandedOff {
                     from: DO_WRITE_LEASE_HOLDER.to_owned(),
                     to: "native-1".to_owned(),
                     epoch: 1,
                     expires_at_ms: Some(30_000),
                     position: 1,
+                },
+                JournalEntry::MirrorPositionReceipt {
+                    position: 5,
+                    epoch: 1,
+                    writer: "native-1".to_owned(),
+                },
+                JournalEntry::LeaseHandedOff {
+                    from: "native-1".to_owned(),
+                    to: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    epoch: 2,
+                    expires_at_ms: None,
+                    position: 2,
                 },
             ],
         )
@@ -2765,6 +2803,7 @@ mod replication_feed_tests {
                 entries: captured.clone(),
             })),
         );
+        assert!(actor.check_do_lease().is_ok());
         let error = actor
             .persist(JournalEntry::KvSet {
                 key: "k".to_owned(),
@@ -2774,9 +2813,9 @@ mod replication_feed_tests {
         assert_eq!(
             error.downcast_ref::<ReplayBarrierError>(),
             Some(&ReplayBarrierError::NotCleared {
-                replayed_position: 3,
+                replayed_position: 4,
                 target_position: 5,
-                outgoing_epoch: 0,
+                outgoing_epoch: 1,
             })
         );
         assert!(captured.lock().unwrap().is_empty());
@@ -2794,8 +2833,8 @@ mod replication_feed_tests {
         actor
             .persist(JournalEntry::MirrorPositionReceipt {
                 position: 5,
-                epoch: 1,
-                writer: "native-1".to_owned(),
+                epoch: 2,
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
             })
             .unwrap();
         assert_eq!(captured.lock().unwrap().len(), 2);
