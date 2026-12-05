@@ -27,7 +27,9 @@ function isJurisdiction(value: unknown): value is TenantJurisdiction {
 }
 
 /** Central lookup for an active hosted binding and its active tenant DB. */
-export function createD1TenantJurisdictionResolver(database: D1DatabaseLike): (bindingId: string) => Promise<TenantJurisdiction | null> {
+export function createD1TenantJurisdictionResolver(
+  database: D1DatabaseLike,
+): (bindingId: string) => Promise<TenantJurisdiction | null> {
   return async (bindingId) => {
     if (typeof bindingId !== "string" || bindingId.length === 0) return null;
     const statement = database.prepare(

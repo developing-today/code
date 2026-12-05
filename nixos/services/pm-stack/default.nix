@@ -215,6 +215,12 @@ in
       description = "Port the pm-projector listens on (loopback only).";
     };
 
+    coreProjectorPort = lib.mkOption {
+      type = lib.types.port;
+      default = 7802;
+      description = "Private loopback port for the embedded pm-aggregator projector listener.";
+    };
+
     projectorBackendPort = lib.mkOption {
       type = lib.types.port;
       default = 17801;
@@ -393,6 +399,7 @@ in
               "PM_PROJECTOR_URL=http://127.0.0.1:${toString cfg.projectorPort}"
               # #8570: read the same local projection database in-process;
               # leave PM_PROJECTOR_URL as the fallback for standalone runs.
+              "PM_CORE_PROJECTOR_PORT=${toString cfg.coreProjectorPort}"
               "PM_CORE_PROJECTOR_DATABASE_URL=file:${projState}/projector.db"
               # The Kaneo projects registry used to be reached through
               # the checkout working directory (../kaneo-projects.json

@@ -38,6 +38,11 @@ import {
   type AuthContext,
   type VerifiedBridgePeer,
 } from "./bridge-auth.ts";
+import {
+  admitHostedBridgeBatch,
+  type BridgeOutboxHook,
+  type BridgePrepareHook,
+} from "./bridge-admission.ts";
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
 import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
 import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
@@ -48,7 +53,6 @@ import {
   TAG,
   type BridgeSessionSnapshot,
   decodeBatch,
-  decodeEntries,
   encodeBatch,
   encodedEventBytes,
   DEFAULT_BRIDGE_LIMITS,
@@ -204,6 +208,11 @@ interface Env extends BlobsEnv {
   BRIDGE_WAITING_PER_AUTHOR?: string;
   BRIDGE_WAITING_TOTAL?: string;
   BRIDGE_WAITING_MAX_AGE_MS?: string;
+  /** Ordered per-tenant Bridge admission hooks supplied by the
+   * trusted Worker composition. Registration order is ignored; the
+   * lifecycle adapter sorts by priority and stable hook ID. */
+  BRIDGE_PREPARE_HOOKS?: readonly BridgePrepareHook[];
+  BRIDGE_OUTBOX_HOOKS?: readonly BridgeOutboxHook[];
   /** #15538: the tenant's own D1 database, once provisioning has
    * bound one. When present, blob uploads and deletes write the
    * authoritative reference record there before the local `blobs`
@@ -1360,6 +1369,8 @@ export class UserDO {
       irohHex: attachment.irohHex,
       transport,
       resume,
+      prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
+      outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
       onSettled: (snapshot) => {
         if (snapshot.authed) {
           const coord = this.syncCoord(attachment.bindingId);
@@ -1386,18 +1397,19 @@ export class UserDO {
       guardBatch: async (newBytes) => {
         try {
           await this.admitEventLogWrite(newBytes);
-          // ingestBatch follows synchronously: this is the commit point.
-          this.commitPoint();
         } catch (e) {
           if (e instanceof FailClosed && (e.code === "source_frozen" || e.code === "source_sealed")) {
             return { code: e.code, message: e.message };
           }
           return false;
         }
-        // The session ingests synchronously right after an admitted
-        // guard, so the batch commits at this watermark (#15483).
-        if (newBytes > 0) this.commit();
         return true;
+      },
+      beforeBatchCommit: () => this.commitPoint(),
+      afterBatchCommit: (outcomes) => {
+        if (outcomes.some((outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork")) {
+          this.commit();
+        }
       },
     });
     if (!resume) {
@@ -1696,29 +1708,40 @@ export class UserDO {
         const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
         const store: SyncEventStore = this.eventLog().store;
         const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
-        const entries = await decodeEntries(rawEvents);
-        // The ceiling is checked before anything is written, over
-        // the bytes this batch would add (verified events the store
-        // does not already hold in any form).
-        let newBytes = 0;
-        for (const entry of entries) {
-          if ("malformed" in entry) continue;
-          if (!(await store.heldEvent(entry.id))) newBytes += entry.bytes.length;
-        }
-        // Signed journal appends: allowed at every ladder step, refused
-        // only at the hard ceiling (#5868 decision 4 (d)).
-        await this.admitEventLogWrite(newBytes);
-        this.commitPoint();
         const receipt = mintVerifiedBridgeBatch(peer, body);
-        const outcomes = await store.ingestVerifiedBatch(
+        const admission = await admitHostedBridgeBatch({
+          journal: this.bridgeStore(),
+          eventStore: store,
           receipt,
           bindingId,
-          "push",
-          body,
+          topic: "push",
+          wireBatch: body,
           rawEvents,
-          Date.now(),
-        );
-        if (outcomes.some((o) => o.kind === "accepted" || o.kind === "waiting" || o.kind === "fork")) this.commit();
+          nowMs: Date.now(),
+          currentTimeMs: () => Date.now(),
+          prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
+          outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
+          preflight: async (events) => {
+            // The storage ceiling is checked after strict whole-batch
+            // decode, still before prepare hooks or any retained write.
+            let newBytes = 0;
+            for (const event of events) {
+              if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
+            }
+            await this.admitEventLogWrite(newBytes);
+          },
+          beforeCommit: () => this.commitPoint(),
+          afterCommit: (committed) => {
+            if (
+              committed.some(
+                (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+              )
+            ) {
+              this.commit();
+            }
+          },
+        });
+        const outcomes = admission.outcomes;
         // Fork proofs remain stored as evidence and are returned as
         // durable conflict reports; this path never selects a branch.
         return json({
