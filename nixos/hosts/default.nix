@@ -86,6 +86,7 @@ in
           enable = true;
           projectorSocketActivation = true;
           aggregatorSocketActivation = true;
+          aggregatorDeployManaged = true;
           dispatchSocketActivation = true;
         };
       }

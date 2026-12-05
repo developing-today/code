@@ -110,10 +110,10 @@ class PmAggregatorTargetTests(unittest.TestCase):
         self.assertIn('default = 14870;', self.pm_stack)
         self.assertIn('default = 14871;', self.pm_stack)
 
-    def test_amd_handoff_gate_preserves_current_owner_until_cutover(self):
+    def test_amd_handoff_gate_excludes_only_aggregator_after_cutover(self):
         # Oracle: design PR #5764 §7 requires an explicit ownership
-        # handoff. Keep the live host's Home Manager unit until the
-        # generation is actually deployed in the cutover slice.
+        # handoff. After the #15827 cutover, Home Manager must exclude
+        # only the aggregator unit.
         self.assertIn(
             'aggregatorDeployManaged = lib.mkEnableOption', self.pm_stack
         )
@@ -121,7 +121,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
             'pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged)',
             self.pm_stack,
         )
-        self.assertNotIn('aggregatorDeployManaged = true;', self.hosts)
+        self.assertIn('aggregatorDeployManaged = true;', self.hosts)
 
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
