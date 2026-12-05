@@ -4315,9 +4315,10 @@
         "pm-stack/opencode-claimant/test_poll_transport.py",
         "pm-stack/opencode-claimant/test_babysitter.py",
         "pm-stack/opencode-claimant/test_nudges.py",
-        "pm-stack/opencode-claimant/test_prompt_constants.py"
+        "pm-stack/opencode-claimant/test_prompt_constants.py",
+        "pm-stack/opencode-claimant/test_scheduled_bootstrap.py"
       ],
-      "invocation": "cd pm-stack/opencode-claimant && python3 -I run_hermetic_tests.py && python3 -m unittest test_claimant_args.py && python3 -m unittest test_harness_safety.py && python3 -m unittest test_poll_transport.py",
+      "invocation": "cd pm-stack/opencode-claimant && python3 -I run_hermetic_tests.py && python3 -m unittest test_claimant_args.py && python3 -m unittest test_harness_safety.py && python3 -m unittest test_poll_transport.py && python3 test_scheduled_bootstrap.py",
       "venue": {
         "workflow": ".github/workflows/pm-stack-tests.yml",
         "job_step": "aggregator + projector + dispatch + python suites + quota exporters / Test claimant hermetic runner and standalone suites",

@@ -442,7 +442,14 @@ Execution route/pool is recorded separately from work scope: the repo-health que
 | `ec118cad-0fd3-4652-91c4-27432f2f2efd` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
 | `c8b9355e-319a-4640-8096-7ad19480d151` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
 | `aea12c82-c5af-4e5a-9b66-f8e360f87177` | Queue lane (scheduled) - code           | `*/40 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | not recorded               | not recorded | not recorded  | not recorded | 2026-11-03  |
-| `f1b4a33b-14d5-4a69-9ad6-d221e42e3ac9` | Opencode lane claimant/executor - #3026 | `*/10 * * * *`                  | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded  | not recorded | 2026-11-03  |
+| `f1b4a33b-14d5-4a69-9ad6-d221e42e3ac9` | Opencode lane claimant/executor - #3026 | `*/5 * * * *`                   | True    | `~/.config/openchamber/projects/path_L2hvbWUvdXNlci9naXQvY29kZQ.json` | opencode-route / workhorse | not recorded | not recorded  | not recorded | 2026-12-05  |
+
+Claimant launch contract (#20225): `pm-stack/opencode-claimant/install.mjs`
+installs the executable bootstrap in sibling `prompt.md`. Each fire fetches
+`origin/main` through `bin/scratch-worktree.mjs`, runs `python3 -B` claimant
+from a unique clean token-owned task worktree, and removes only that owned
+clean tree. Primary-clone refusal (#8170), existing mode, lock and atomic
+binding remain unchanged; refresh preserves the existing enabled state.
 
 Surface 2a amended 2026-11-23: the 15 enabled queue-lane prompts in the
 `code` project store now use `fleet agent next` as their intake front door,
