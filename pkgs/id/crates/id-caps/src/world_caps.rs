@@ -2148,6 +2148,9 @@ mod tests {
             validate_http_fetch_entry("[2001:db8::1]:8443").unwrap(),
             "[2001:db8::1]:8443"
         );
+        for host in ["[2001:db8::1]", "2001:db8::1"] {
+            assert_eq!(validate_http_fetch_entry(host).unwrap(), host);
+        }
         for bad in [
             "",
             "https://example.com/",
@@ -2227,7 +2230,7 @@ mod tests {
         //! port admits exactly that port, a bare host admits exactly
         //! the scheme's default port, and an entry whose port suffix
         //! is not a valid port admits nothing.
-        use super::super::http_fetch_entry_admits;
+        use super::super::{http_fetch_entry_admits, validate_http_fetch_entry};
         use proptest::prelude::*;
 
         fn host() -> impl Strategy<Value = String> {
@@ -2276,11 +2279,16 @@ mod tests {
                 (scheme, _default) in scheme(),
                 suffix in prop_oneof![
                     Just(String::new()),
+                    "[a-z][a-z0-9]{0,8}",
+                    "[0-9]{1,5}[a-z]",
                     (65_536u32..10_000_000).prop_map(|port| port.to_string()),
                 ],
                 requested in 1u16..,
             ) {
                 let entry = format!("{host}:{suffix}");
+                // Oracle (#18746, #20238): a malformed declared port
+                // is rejected at admission, not stored as a dead source.
+                prop_assert!(validate_http_fetch_entry(&entry).is_err());
                 let ported = format!("{scheme}://{host}:{requested}/x");
                 let unported = format!("{scheme}://{host}/x");
                 prop_assert!(!http_fetch_entry_admits(&entry, &ported));
