@@ -112,6 +112,8 @@ mod discovery;
 pub use discovery::*;
 mod feed;
 pub use feed::*;
+mod navigation;
+pub use navigation::*;
 mod projection;
 pub use projection::*;
 mod receipts;
