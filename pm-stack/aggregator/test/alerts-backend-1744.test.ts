@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { AlertsStore, createAlertsStoreGetter, type Incident } from "../src/alerts.ts";
 import type { SqlClient } from "../src/sql-client.ts";
+import { parseArgs as parseExportArgs } from "../scripts/export-alerts-from-turso.ts";
+import { parseArgs as parseLegacyExportArgs } from "../scripts/export-alerts-from-legacy.ts";
+import { parseArgs as parseRestoreArgs } from "../scripts/backfill-alerts-from-turso.ts";
+import { createLegacyAlertsRemote } from "../src/remote-stores.ts";
 
 class RecordingSql implements SqlClient {
   readonly ref = "alerts-backend-1744-test";
@@ -42,6 +46,7 @@ async function makeStore(alertsBackend?: string) {
     async () => ledger,
     async () => pushRegistry,
     {
+      PM_AGG_STORE_BACKEND: "file",
       PM_AGG_ALERTS_BACKEND: alertsBackend,
       PM_PUSH_REGISTRY_BACKEND: "d1",
     } as NodeJS.ProcessEnv,
@@ -91,15 +96,96 @@ describe("alerts ledger backend selection (#1744 slice 3)", () => {
     expect(ledger.statements.some((sql) => /from alerts\.incidents/i.test(sql))).toBe(false);
   });
 
+  test("shared-mode incident write failure rejects without legacy fallback", async () => {
+    const { store, ledger } = await makeStore("shared");
+    ledger.failWhen = (sql) => /insert into public\.agg_alerts_incidents/i.test(sql);
+
+    await expect(
+      store.postIncident({ source: "test", key: "one", severity: "warning", title: "test incident" }),
+    ).rejects.toThrow("fake shared alert ledger failure");
+    expect(ledger.statements.some((sql) => /insert into alerts\.incidents/i.test(sql))).toBe(false);
+  });
+
   test("unknown backend is rejected before constructing a store", async () => {
     const ledger = new RecordingSql();
+    let clientRequested = false;
     const getStore = createAlertsStoreGetter(
-      async () => ledger,
+      async () => {
+        clientRequested = true;
+        return ledger;
+      },
       async () => new RecordingSql(),
       { PM_AGG_ALERTS_BACKEND: "typo" } as NodeJS.ProcessEnv,
     );
 
     await expect(getStore()).rejects.toThrow("PM_AGG_ALERTS_BACKEND");
+    expect(clientRequested).toBe(false);
     expect(ledger.statements).toEqual([]);
+  });
+
+  test("restore exporter parses its complete CLI strictly before remote access", () => {
+    expect(parseExportArgs(["--help"])).toEqual({ apply: false, replace: false, help: true });
+    expect(parseExportArgs(["--output", "alerts.json", "--apply", "--replace"])).toEqual({
+      output: "alerts.json",
+      apply: true,
+      replace: true,
+      help: false,
+    });
+    expect(() => parseExportArgs(["--output", "alerts.json", "--unknown"])).toThrow("unexpected argument");
+    expect(() => parseExportArgs(["--output=", "--apply"])).toThrow("--output requires a path");
+    expect(() => parseExportArgs(["--output", "alerts.json", "--replace"])).toThrow("--replace requires --apply");
+  });
+
+  test("legacy snapshot exporter parses its complete CLI strictly before remote access", () => {
+    expect(parseLegacyExportArgs(["--help"])).toEqual({ apply: false, replace: false, help: true });
+    expect(parseLegacyExportArgs(["--output", "legacy-alerts.json", "--apply"])).toEqual({
+      output: "legacy-alerts.json",
+      apply: true,
+      replace: false,
+      help: false,
+    });
+    expect(() => parseLegacyExportArgs(["--output", "legacy-alerts.json", "--unexpected"])).toThrow(
+      "unexpected argument",
+    );
+    expect(() => parseLegacyExportArgs(["--output", "legacy-alerts.json", "--replace"])).toThrow(
+      "--replace requires --apply",
+    );
+  });
+
+  test("rollback importer parses its complete CLI strictly before file or remote access", () => {
+    expect(parseRestoreArgs(["--help"])).toEqual({ apply: false, help: true });
+    expect(parseRestoreArgs(["--alerts", "shared-alerts.json", "--apply"])).toEqual({
+      alerts: "shared-alerts.json",
+      apply: true,
+      replace: false,
+      help: false,
+    });
+    expect(parseRestoreArgs(["--alerts", "shared-alerts.json", "--apply", "--replace"])).toEqual({
+      alerts: "shared-alerts.json",
+      apply: true,
+      replace: true,
+      help: false,
+    });
+    expect(() => parseRestoreArgs(["--alerts", "shared-alerts.json", "--unexpected"])).toThrow(
+      "unexpected argument",
+    );
+    expect(() => parseRestoreArgs(["--alerts", "shared-alerts.json", "--replace"])).toThrow(
+      "--replace requires --apply",
+    );
+    expect(() => parseRestoreArgs(["--alerts", "shared-alerts.json", "--alerts", "other.json"])).toThrow(
+      "--alerts may be supplied only once",
+    );
+  });
+
+  test("rollback clears the legacy child ledgers before incidents", async () => {
+    const db = new RecordingSql();
+    const remote = createLegacyAlertsRemote(async () => db);
+    await remote.clearAll();
+
+    expect(db.statements).toEqual([
+      "delete from alerts.notification_sends",
+      "delete from alerts.incident_events",
+      "delete from alerts.incidents",
+    ]);
   });
 });
