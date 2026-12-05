@@ -132,8 +132,20 @@ pub fn project_c8_link(
     mut lookup: impl FnMut(&str) -> Option<AtlasVersionKey>,
     mut authorized: impl FnMut(&AtlasVersionKey) -> bool,
 ) -> Option<ProjectedC8Link> {
-    let _ = (link, &mut lookup, &mut authorized);
-    None
+    if !(link.target_id.starts_with("https://") || link.target_id.starts_with("http://"))
+        || crate::c8_profile::sanitize_url(&link.target_id).as_deref()
+            != Some(link.target_id.as_str())
+    {
+        return None;
+    }
+    let target = lookup(&link.target_id)?;
+    if !authorized(&target) {
+        return None;
+    }
+    Some(ProjectedC8Link {
+        link: link.clone(),
+        target,
+    })
 }
 
 #[cfg(test)]
