@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   backfillViewsToRemote,
   parseViewsBackfillFile,
+  readViewsForRestore,
   type SavedViewRow,
   type ViewsRemote,
 } from "../src/views-backfill.ts";
@@ -37,6 +38,13 @@ function remoteWith(initial: SavedViewRow[], calls: string[] = []): ViewsRemote 
 }
 
 describe("agg_views backfill", () => {
+  test("restore reads and validates the current remote envelope without changing it", async () => {
+    const source = parseViewsBackfillFile(file([view(), view({ id: "vw-def", name: "Roadmap", isDefault: true })]));
+    const remote = remoteWith(source);
+    expect(await readViewsForRestore(remote)).toEqual({ version: 1, views: source });
+    expect(await remote.loadAll()).toEqual(source);
+  });
+
   test("dry-run plans the id-keyed union and preserves remote-only rows", async () => {
     const remote = remoteWith(parseViewsBackfillFile(file([view()])));
     const bigger = parseViewsBackfillFile(file([view(), view({ id: "vw-def", name: "Roadmap" })]));
