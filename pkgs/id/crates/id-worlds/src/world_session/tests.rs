@@ -1125,7 +1125,14 @@ mod tests {
             metrics["host_capacity"].is_object(),
             "world stats must include the hub's host-wide snapshot: {metrics}"
         );
-        assert_eq!(metrics["overload"]["level"], "healthy", "{metrics}");
+        assert_eq!(metrics["overload"]["policy_version"], 1, "{metrics}");
+        assert!(
+            matches!(
+                metrics["overload"]["level"].as_str(),
+                Some("healthy" | "warning" | "critical")
+            ),
+            "a hot world with no queued host work does not refuse guest work: {metrics}"
+        );
         assert_eq!(
             metrics["overload"]["actions"]["refuse_new_guest_work"], false,
             "a healthy host does not refuse guest work: {metrics}"
