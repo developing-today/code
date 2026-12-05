@@ -1,0 +1,31 @@
+{
+  "format": "mcpx-rust-pilot-workload/v1",
+  "protocol_version": "2026-07-28",
+  "client_policies": {
+    "full": ["echo", "fanout", "upstream-error", "resource", "prompt"],
+    "limited": ["echo", "resource"]
+  },
+  "request_classes": [
+    "tools-list",
+    "resources-list",
+    "prompts-list",
+    "tool-echo-small",
+    "tool-echo-large",
+    "tool-fanout",
+    "tool-upstream-error",
+    "tool-policy-denied",
+    "resource-read",
+    "prompt-get"
+  ],
+  "upstream": {
+    "resource_uri": "stub://doc/1",
+    "resource_bytes": 4096,
+    "prompt_name": "summary",
+    "tool_payload_bytes": 1024,
+    "fanout_servers": ["alpha", "beta"]
+  },
+  "load_points": [1, 10, 50],
+  "warmup_requests": 500,
+  "measured_requests_per_load_point": 10000,
+  "policy": "The `limited` client may echo and read; fanout and upstream-error calls require `full`."
+}
