@@ -37,6 +37,7 @@ fn selectorless_pr_closures_never_execute_gh_or_append_closure_records() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = std::env::temp_dir().join(format!("fleet-pr-selector-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let script = dir.join("fake-gh");
     let calls = dir.join("calls");
