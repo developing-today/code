@@ -2104,10 +2104,17 @@ impl ServerInner {
                     .ok_or_else(|| {
                         ServerError::new(404, "staged_unit_not_found", "staged unit not found")
                     })?;
-                // Hosted per-user output is scoped to the authenticated
-                // client's own unit. Other contexts still apply their
-                // sensitivity ceiling to every staged item below.
-                if context == DisclosureContext::HostedPerUser && unit.owner != client.name {
+                // A personal grant is tenant-scoped for every context
+                // that can disclose non-public data. The context query
+                // may narrow that grant to public, but cannot opt out of
+                // the owner's boundary by naming fleet-internal or
+                // local-owner. A stronger authenticated grant may read
+                // across owners unless it explicitly selects
+                // hosted-per-user.
+                let owner_scoped = context == DisclosureContext::HostedPerUser
+                    || (client.ceiling_cap == ProtoSensitivity::Personal
+                        && effective_ceiling > CoreSensitivity::Shareable);
+                if owner_scoped && unit.owner != client.name {
                     return Err(ServerError::forbidden(
                         "staged unit belongs to a different client",
                     ));
