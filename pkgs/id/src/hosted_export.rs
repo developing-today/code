@@ -46,7 +46,19 @@
 //! recorded in the spec as §6.3. Ingest itself (§6.2 step 4) lives
 //! in [`crate::hosted_ingest`], downstream of a verified import.
 
+use std::fmt as admission_fmt;
+use std::path::Path;
+use std::sync::Arc;
+
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -882,6 +894,200 @@ pub fn verify_import(
         client_side_encryption: manifest.client_side_encryption,
         export_fingerprint: export_fingerprint(export),
     })
+}
+
+/// Signing domain of the hosted-export import carrier envelope
+/// (P-ING-05, issue #10192): the payload is the UTF-8 JSON encoding
+/// of a [`HostedExport`].
+pub const HOSTED_IMPORT_DOMAIN: &str = "id/hosted-export/import";
+
+/// Hosted export import ingress routed through the fixed admission
+/// pipeline (P-ING-05, issue #10192).
+///
+/// The carrier gate enforces domain separation, JSON decoding of
+/// [`HostedExport`], signer binding against the export's trust-class
+/// signing key (`binding.iroh_id` for keyed exports,
+/// `service_public_key` for `unkeyed_export`), and full
+/// [`verify_import`] verification before any prepare hook runs, any
+/// replay-ledger entry is written, or the commit closure executes.
+pub struct HostedImportAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl admission_fmt::Debug for HostedImportAdmission {
+    fn fmt(&self, f: &mut admission_fmt::Formatter<'_>) -> admission_fmt::Result {
+        f.debug_struct("HostedImportAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostedImportAdmission {
+    /// Builds an admission adapter over a ready pipeline. The
+    /// pipeline's gate policy must admit [`HOSTED_IMPORT_DOMAIN`];
+    /// any other domain is refused at the carrier gate.
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable hosted-import admission adapter persisting
+    /// its operation ledger at `dir/admission-ledger` and outbox
+    /// journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits a signed hosted-export import carrier through the
+    /// fixed pipeline and runs `commit` only after carrier
+    /// verification, envelope verification, replay checks, ordered
+    /// prepare hooks, and commit-time reauthorization all succeed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_import<T>(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        confirm_untrusted: bool,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&HostedExport, &VerifiedImport) -> Result<T, String>,
+    ) -> Result<HostedImportAdmissionOutcome<T>, LifecycleRejection> {
+        let (export, verified) = check_import_carrier(envelope, confirm_untrusted)?;
+
+        let mut result_slot: Option<T> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                let committed = commit(&export, &verified)?;
+                result_slot = Some(committed);
+                Ok(())
+            })?;
+
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => match result_slot {
+                Some(result) => Ok(HostedImportAdmissionOutcome::Committed {
+                    receipt,
+                    annotations,
+                    pending_outbox,
+                    follow_ups,
+                    policy_epoch,
+                    verified,
+                    result,
+                }),
+                None => Err(LifecycleRejection::CommitFailed {
+                    problem: "the commit step did not record its import outcome".to_owned(),
+                }),
+            },
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(HostedImportAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// The outcome of one pipeline-backed hosted-export import admission.
+#[derive(Debug)]
+pub enum HostedImportAdmissionOutcome<T> {
+    /// The import committed in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The verified import summary produced by [`verify_import`].
+        verified: VerifiedImport,
+        /// The caller's commit-step result.
+        result: T,
+    },
+    /// The operation was already committed by an earlier run; no
+    /// hook ran and `commit` was not invoked again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_import_carrier(
+    envelope: &Envelope,
+    confirm_untrusted: bool,
+) -> Result<(HostedExport, VerifiedImport), LifecycleRejection> {
+    if envelope.body.domain != HOSTED_IMPORT_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the hosted import carrier domain",
+            },
+        )));
+    }
+    let export: HostedExport = serde_json::from_slice(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable hosted export JSON payload",
+        }))
+    })?;
+    let expected_key_hex = if export.manifest.unkeyed_export {
+        export.service_public_key.as_str()
+    } else {
+        export.binding.iroh_id.as_str()
+    };
+    if hex_encode(&envelope.body.key) != expected_key_hex {
+        return Err(LifecycleRejection::Gate(
+            AdmissionRejection::SignerBinding {
+                signer_id: envelope.body.signer_id.clone(),
+                problem: "the envelope signer does not match the export authority key",
+            },
+        ));
+    }
+    let verified = verify_import(&export, confirm_untrusted).map_err(map_export_error)?;
+    Ok((export, verified))
+}
+
+fn map_export_error(err: ExportError) -> LifecycleRejection {
+    let rejection = match err {
+        ExportError::ManifestSignatureInvalid
+        | ExportError::BindingKeySignatureInvalid
+        | ExportError::BindingAttestationInvalid
+        | ExportError::ObjectSignatureInvalid => AdmissionRejection::BadSignature,
+        ExportError::UnkeyedNotConfirmed => AdmissionRejection::Policy {
+            problem: err.to_string(),
+        },
+        _ => AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "failed hosted export verification",
+        }),
+    };
+    LifecycleRejection::Gate(rejection)
 }
 
 #[cfg(test)]
