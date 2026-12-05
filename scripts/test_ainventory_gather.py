@@ -251,6 +251,7 @@ class Gatherer(unittest.TestCase):
     def aa_variant(name="Model", effort="high"):
         return {
             "release_name": name, "release_slug": name.lower(), "effort": effort,
+            "creator_slug": "openai", "release_date": "2026-01-01",
             "intelligence_index": 10, "cost_per_task_usd": None,
             "output_tokens_per_task": None, "ttft_seconds": None,
             "output_tps_short": None, "source_ref": "https://example.invalid",
