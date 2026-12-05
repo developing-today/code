@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T05-36-46Z_verification_workers-programme-frontier-14866-after-20047/` — #20068 slice of #14866: frontier re-verification after slice #20047 (PR #20054) — frontier UNMOVED since 2026-12-05T04:57:06Z; newest non-slice roster update CF-6 #14946 at 2026-12-05T02:58:11Z predates the slice; 21-entry roster re-read; wake WAKE-2307I-14866 recorded. Author: Archer lane 2307-I.
+
 - `2026-12-05T05-32-19Z_verification_backup-mesh-frontier-9093-after-20046/` — #20067 slice of #9093: frontier re-verification after slice #20046 (PR #20053) — frontier MOVED: mesh leg #13457 updated 2026-12-05T04:54:09Z, after lane 2207-N's claim-scan for #20046 and seconds before that slice closed, so not covered by its verdict; all other roster entries unchanged; wake WAKE-2307I-9093 recorded. Author: Archer lane 2307-I.
 
 - `2026-12-05T05-29-09Z_verification_mcpx-maintenance-frontier-12459-after-20003/` — #20062 slice of #12459: frontier re-verification after slice #20003 (PR #20022 MERGED 2026-12-05T04:49:08Z) — frontier UNMOVED: tracker last updated 2026-12-05T03:07:55Z, sole open roster item #10471 last updated 2026-12-04T21:46:40Z; wake WAKE-2307I-12459 recorded. Author: Archer lane 2307-I.
