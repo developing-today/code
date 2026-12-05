@@ -2221,11 +2221,12 @@ mod tests {
 
     mod http_fetch_allowlist_properties {
         //! Property tests for the `http.fetch` allowlist's port rule
-        //! (#12659). The oracle is the rule itself: an entry with a
-        //! port admits exactly that port, a bare host admits exactly
-        //! the scheme's default port, and an entry whose port suffix
-        //! is not a valid port admits nothing.
-        use super::super::http_fetch_entry_admits;
+        //! (#12659) and declared-source grammar. The oracle is the
+        //! rule itself: an entry with a port admits exactly that
+        //! port, a bare host admits exactly the scheme's default
+        //! port, malformed suffixes admit nothing, and a declaration
+        //! only accepts an optional numeric port.
+        use super::super::{http_fetch_entry_admits, validate_http_fetch_entry};
         use proptest::prelude::*;
 
         fn host() -> impl Strategy<Value = String> {
@@ -2283,6 +2284,21 @@ mod tests {
                 let unported = format!("{scheme}://{host}/x");
                 prop_assert!(!http_fetch_entry_admits(&entry, &ported));
                 prop_assert!(!http_fetch_entry_admits(&entry, &unported));
+            }
+
+            #[test]
+            fn a_declared_source_rejects_empty_or_nonnumeric_port_suffixes(
+                host in host(),
+                suffix in prop_oneof![
+                    Just(String::new()),
+                    "[a-zA-Z][a-zA-Z0-9]{0,7}",
+                ],
+            ) {
+                let entry = format!("{host}:{suffix}");
+                prop_assert!(
+                    validate_http_fetch_entry(&entry).is_err(),
+                    "declared source accepted malformed port suffix {entry:?}"
+                );
             }
 
             #[test]
