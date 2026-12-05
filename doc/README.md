@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-05T11-49-02Z_verification_backup-freshness-frontier-15001/` — #20134 slice of the #15001 family: frontier re-verification — 9 open [backup-freshness] children; the three 2026-12-05 filings duplicate the 2026-12-04 ones (#20063/#15501, #20064/#15502, #20065/#15503), pointer comments posted; wake WAKE-0452L-15001 recorded. Author: Archer lane 0452-L.
+
 - `2026-12-05T11-42-34Z_verification_mcpx-ci-frontier-10471/` — #20133 slice of #10471: frontier re-verification — mcpx.yml last 15 runs: 0 success / 10 failure / 5 cancelled, 17–66 min each, no run started since 2026-12-04T12:27:39Z; wake WAKE-0452L-10471 recorded. Author: Archer lane 0452-L.
 
 - `2026-12-05T11-40-47Z_verification_issue-graph-frontier-14863/` — #20132 slice of #14863: frontier re-verification — open pool 683 vs audit baseline 777; zero legacy bands in the 546-issue priority scan; audit chain stalled at N23 since 2026-11-30; wake WAKE-0452L-14863 recorded. Author: Archer lane 0452-L.
