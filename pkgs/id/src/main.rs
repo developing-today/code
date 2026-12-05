@@ -425,7 +425,7 @@ async fn main() -> Result<()> {
                 telnet_app,
             };
             cmd_serve_with_protocol(serve_options, SERVE_PROXY_ALPN, ServeProxyProtocol::new())
-            .await
+                .await
         }
         Some(Command::Id { client }) => cmd_id(client).await,
         Some(Command::Key { command }) => id::commands::cmd_key(command).await,

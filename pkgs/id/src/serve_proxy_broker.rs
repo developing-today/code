@@ -17,7 +17,7 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 use crate::serve_proxy::{
     ErrorReason, Frame, FrameType, INITIAL_CONNECTION_CREDIT, INITIAL_STREAM_CREDIT,
 };
-use crate::serve_proxy_leg::{ServeProxyTransport, flush_live_leg};
+use crate::serve_proxy_leg::{DEFAULT_ESTABLISH_TIMEOUT, ServeProxyTransport, flush_live_leg};
 use crate::serve_proxy_route::LiveLeg;
 use crate::serve_proxy_scheduler::StreamPriority;
 use crate::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry};
@@ -85,18 +85,24 @@ impl ProtocolHandler for ServeProxyProtocol {
             Ok(identity) => identity,
             Err(_invalid_identity) => return Ok(()),
         };
-        let Ok((send, recv)) = connection.accept_bi().await else {
+        let accepted =
+            tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, connection.accept_bi()).await;
+        let Ok(Ok((send, recv))) = accepted else {
             return Ok(());
         };
         let stream = tokio::io::join(recv, send);
         let mut transport = crate::serve_proxy_leg::ByteStreamLeg::new(stream);
-        let first = match transport.recv_typed_frame().await {
-            Ok(first) => first,
-            Err(error) => {
-                tracing::debug!("serve-proxy RESUME frame rejected: {error:#}");
-                return Ok(());
-            }
-        };
+        let first =
+            match tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, transport.recv_typed_frame())
+                .await
+            {
+                Ok(Ok(first)) => first,
+                Ok(Err(error)) => {
+                    tracing::debug!("serve-proxy RESUME frame rejected: {error:#}");
+                    return Ok(());
+                }
+                Err(_timeout) => return Ok(()),
+            };
         let mut live_leg = LiveLeg::new();
         if let Some(frame) = &first
             && let Ok(request) = ResumeRequest::from_frame(frame)
