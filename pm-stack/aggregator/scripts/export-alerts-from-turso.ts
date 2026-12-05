@@ -66,9 +66,10 @@ async function writeAtomically(path: string, data: string, replace: boolean): Pr
 }
 
 export async function writeAlertsSnapshot(output: string, envelope: unknown, replace: boolean): Promise<void> {
+  const validated = parseAlertsBackfillFile(envelope);
   await writeAtomically(output, `${JSON.stringify(envelope, null, 2)}\n`, replace);
   const restored = parseAlertsBackfillFile(JSON.parse(await readFile(output, "utf8")));
-  if (JSON.stringify(restored) !== JSON.stringify(envelope)) {
+  if (JSON.stringify(restored) !== JSON.stringify(validated)) {
     throw new Error("restored alert export did not match the validated Turso rows");
   }
 }
