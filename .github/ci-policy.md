@@ -202,10 +202,13 @@ build`, `go modules build`, `identity build`, `map build`, `id bench`):
   contained in the release; these workflows have no push runs, so a
   push-only rule would refuse every tag release permanently.
 
-The script keeps its watched-workflow lists in sync with
-`main-broken.yml` and the workflow triggers explicitly; if a watched
-workflow is renamed or its trigger class changes, update both in the
-same change. A failed, cancelled, skipped, or in-progress verdict — or
+The script checks that `WATCHED_WORKFLOWS` exactly matches
+`main-broken.yml`'s `workflow_run.workflows` list and fails closed when
+they drift. The `workflow-lint.yml` `main-broken-contracts` job runs
+`release-gate.sh --self-test`, so list drift fails CI. The script also
+keeps its trigger-class lists explicit; if a watched workflow is renamed
+or its trigger class changes, update the corresponding list in the same
+change. A failed, cancelled, skipped, or in-progress verdict — or
 a workflow with no qualifying runs at all — refuses the release. A tag
 on a stale commit is refused even if its older runs were green. The
 checks use the Actions API and require `actions: read` permission.
