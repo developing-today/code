@@ -2155,6 +2155,11 @@ mod tests {
             "user@example.com",
             "*.example.com",
             "example.com:99999",
+            "example.com:",
+            "example.com:abc",
+            "example.com:80x",
+            "[2001:db8::1]:",
+            "[2001:db8::1]:abc",
             "exa mple.com",
         ] {
             assert!(validate_http_fetch_entry(bad).is_err(), "{bad:?}");
