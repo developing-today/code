@@ -31,6 +31,9 @@ import { dispatch } from "./router.ts";
 import { openD1DecisionsStore } from "./d1-decisions-store.ts";
 import { MemoryActionsExecStore, type ActionsExecStore } from "./actions-exec-store.ts";
 import { openD1ActionsExecStore } from "./d1-actions-exec-store.ts";
+import { openD1KvTenancyStore } from "./d1-kv-tenancy.ts";
+import type { D1DatabaseLike } from "./d1-queue-store.ts";
+import type { KvTenancyAuthority } from "./membership.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
@@ -103,6 +106,19 @@ const feedStore = new FixtureFeedStore();
 // in-memory fixture instance at module scope, with the
 // isolate-lifetime semantics of the other seams.
 const actionsExecStore = new MemoryActionsExecStore();
+
+// One D1 authority object per binding identity: buildDeps runs on every
+// fetch, while the D1 store caches its lazy schema check per instance.
+const kvTenancyStores = new WeakMap<D1DatabaseLike, KvTenancyAuthority>();
+
+function kvTenancyAuthorityFor(db: D1DatabaseLike): KvTenancyAuthority {
+  let store = kvTenancyStores.get(db);
+  if (!store) {
+    store = openD1KvTenancyStore(db);
+    kvTenancyStores.set(db, store);
+  }
+  return store;
+}
 
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
@@ -229,6 +245,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     backfillRunStore: resolvedBackfillRuns,
     ...(bridge ? { bridge } : {}),
     ...(kvPrimary ? { kvPrimary } : {}),
+    ...(env.TENANCY_D1 ? { kvTenancyAuthority: kvTenancyAuthorityFor(env.TENANCY_D1) } : {}),
     ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
