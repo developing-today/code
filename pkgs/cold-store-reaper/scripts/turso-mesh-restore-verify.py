@@ -64,10 +64,40 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
         ) from exc
     if not isinstance(snapshots, list) or not snapshots:
         raise VerificationError(f"database {db}: no class-a snapshot is available")
-    snapshot_id = snapshots[0].get("id") if isinstance(snapshots[0], dict) else None
-    if not isinstance(snapshot_id, str) or not snapshot_id:
-        raise VerificationError(f"database {db}: newest snapshot has no id")
-    return snapshot_id
+
+    candidates = []
+    for snapshot in snapshots:
+        if (
+            not isinstance(snapshot, dict)
+            or not isinstance(snapshot.get("id"), str)
+            or not snapshot["id"]
+            or not isinstance(snapshot.get("hostname"), str)
+            or not isinstance(snapshot.get("paths"), list)
+            or any(not isinstance(path, str) for path in snapshot["paths"])
+            or not isinstance(snapshot.get("time"), str)
+        ):
+            raise VerificationError(f"database {db}: restic returned a malformed snapshot record")
+        try:
+            timestamp = datetime.fromisoformat(snapshot["time"].replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise VerificationError(
+                f"database {db}: snapshot {snapshot['id']} has an invalid timestamp"
+            ) from exc
+        if timestamp.utcoffset() is None:
+            raise VerificationError(
+                f"database {db}: snapshot {snapshot['id']} timestamp has no timezone"
+            )
+        try:
+            timestamp_utc = timestamp.astimezone(timezone.utc)
+        except (OverflowError, ValueError) as exc:
+            raise VerificationError(
+                f"database {db}: snapshot {snapshot['id']} timestamp is out of range"
+            ) from exc
+        candidates.append((timestamp_utc, snapshot["id"]))
+
+    # Restic --latest is per host/path. Break equal-time ties by ID so array
+    # ordering never changes which snapshot the verifier selects.
+    return max(candidates)[1]
 
 
 def _restore_one(
