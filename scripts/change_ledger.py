@@ -227,9 +227,9 @@ def _markdown_events(lines):
             reference_text = (
                 raw_change if ref_pattern.search(raw_change) else current["summary"]
             )
-            reference = ref_pattern.search(reference_text)
-            change = reference.group(0) if reference else "none"
-            match_requires_ref = reference is not None
+            references = [match.group(0) for match in ref_pattern.finditer(reference_text)]
+            change = "; ".join(references) if references else "none"
+            match_requires_ref = bool(references)
         rationale = fields.get("Rationale", fields.get("Balance judgment", "")).strip()
         expected = fields.get("Expected effect", "").strip()
         review_by = fields.get("Review-by", "").strip()
