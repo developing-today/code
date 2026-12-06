@@ -79,6 +79,18 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.rust.id-import-atproto.integration",
+      "paths": ["pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs"],
+      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
       "id": "id.nix.signed-world-services-contract",
       "paths": ["pkgs/id/nix/tests/signed-world-services-contract.nix"],
       "invocation": "nix build ./pkgs/id#checks.x86_64-linux.signed-world-services-contract",
@@ -3867,6 +3879,20 @@
       "status": "mapped",
       "related_issues": [6369, 18033],
       "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "fleet.jobs-live-parity",
+      "paths": ["pkgs/fleet/tests/test_live_jobs_parity.py"],
+      "invocation": "python3 -I pkgs/fleet/tests/test_live_jobs_parity.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-python-tests.yml",
+        "job_step": "test / pkgs/fleet Python suites (#17753)",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [16088],
+      "notes": "Hermetic tests of the opt-in jobs parity evidence harness; the main-push venue enumerates test_*.py. Does not run the live harness or authorize cutover."
     },
     {
       "id": "fleet.python-client",

@@ -34,12 +34,21 @@ const REQUEST_TTL_SECS: i64 = 300;
 const MAX_CLOCK_SKEW_SECS: i64 = 60;
 
 #[derive(Clone, Debug)]
-struct PendingRequest {
+pub struct PendingRequest {
     request_id: String,
     entity_id: String,
     acs_url: String,
     relay_state: Option<String>,
     expires_at: i64,
+}
+
+impl PendingRequest {
+    pub(crate) fn entity_id(&self) -> &str {
+        &self.entity_id
+    }
+    pub(crate) fn expires_at(&self) -> i64 {
+        self.expires_at
+    }
 }
 
 /// Ephemeral, process-local single-use state for SAML requests. The request ID
@@ -75,7 +84,7 @@ impl SamlRuntime {
         Ok(handle)
     }
 
-    fn consume(&self, handle: &str) -> Result<PendingRequest, &'static str> {
+    pub(crate) fn consume(&self, handle: &str) -> Result<PendingRequest, &'static str> {
         let mut requests = self
             .pending
             .lock()
@@ -264,12 +273,25 @@ fn parse_request(
     })
 }
 
-fn login_form(handle: &str, error: Option<&str>) -> Response {
+fn login_form(flow: &FlowState, handle: &str, error: Option<&str>) -> Response {
+    let doors = flow
+        .doors
+        .iter()
+        .filter(|door| door.enabled())
+        .map(|door| {
+            format!(
+                "<p><a href=\"/saml/door/{}/start?handle={}\">Continue with {}</a></p>",
+                html_escape(&registry::url_encode(door.name())),
+                html_escape(handle),
+                html_escape(&door.config.display_name)
+            )
+        })
+        .collect::<String>();
     let error = error
         .map(|e| format!("<p role=\"alert\">{}</p>", html_escape(e)))
         .unwrap_or_default();
     Html(format!(
-        "<!doctype html><html><body><h1>Sign in</h1>{error}<form method=\"post\" action=\"/saml/sso\"><input type=\"hidden\" name=\"handle\" value=\"{}\"><label>Login ID <input name=\"login_id\" autocomplete=\"username\" required></label><label>Credential <input type=\"password\" name=\"credential\" autocomplete=\"current-password\" required></label><button type=\"submit\">Continue</button></form></body></html>",
+        "<!doctype html><html><body><h1>Sign in</h1>{error}<form method=\"post\" action=\"/saml/sso\"><input type=\"hidden\" name=\"handle\" value=\"{}\"><label>Login ID <input name=\"login_id\" autocomplete=\"username\" required></label><label>Credential <input type=\"password\" name=\"credential\" autocomplete=\"current-password\" required></label><button type=\"submit\">Continue</button></form>{doors}</body></html>",
         html_escape(handle)
     )).into_response()
 }
@@ -311,7 +333,7 @@ fn challenge(flow: &FlowState, runtime: &SamlRuntime, request: ParsedRequest) ->
         &request.entity_id,
         "",
     );
-    login_form(&handle, None)
+    login_form(flow, &handle, None)
 }
 
 fn get_sso_inner(state: &AppState, uri: &str, params: SsoParams) -> Response {
@@ -413,14 +435,89 @@ fn complete_login(
     ) {
         return denied(flow, "bad_credential", &request.entity_id, &identity);
     }
-    let account = match flow.account_by_id(&account_id) {
+    issue_response(
+        flow,
+        signer,
+        request,
+        &account_id,
+        &identity,
+        AuthenticationContext::VerifiedLocalPassword,
+        None,
+    )
+}
+
+pub(crate) fn complete_upstream(
+    flow: &FlowState,
+    signer: &MetadataSigner,
+    request: PendingRequest,
+    account_id: &str,
+    identity: &str,
+    door: &str,
+) -> Response {
+    issue_response(
+        flow,
+        signer,
+        request,
+        account_id,
+        identity,
+        AuthenticationContext::Upstream,
+        Some(door),
+    )
+}
+
+fn issue_response(
+    flow: &FlowState,
+    signer: &MetadataSigner,
+    request: PendingRequest,
+    account_id: &str,
+    identity: &str,
+    authentication: AuthenticationContext,
+    door: Option<&str>,
+) -> Response {
+    if request.expires_at < registry::now_unix() {
+        return denied(
+            flow,
+            "unknown_or_expired_request",
+            &request.entity_id,
+            identity,
+        );
+    }
+    let account = match flow.account_by_id(account_id) {
         Some(account) => account,
-        None => return denied(flow, "identity_unlinked", &request.entity_id, &identity),
+        None => return denied(flow, "identity_unlinked", &request.entity_id, identity),
     };
+    // SAML cannot yet continue a second factor. Neither local nor upstream
+    // first factors may bypass policy; an unreadable policy fails closed.
+    match flow
+        .factor_policies
+        .as_deref()
+        .map(|store| store.policy(&account.account_id))
+    {
+        Some(Ok(None)) => {}
+        Some(Ok(Some(_))) => {
+            return denied(
+                flow,
+                "factor_policy_requires_second_factor",
+                &request.entity_id,
+                identity,
+            );
+        }
+        _ => {
+            return denied(
+                flow,
+                "factor_policy_unavailable",
+                &request.entity_id,
+                identity,
+            );
+        }
+    }
     let sp = match flow.registry.saml_sp(&request.entity_id) {
         Some(sp) => sp,
         None => return denied(flow, "sp_not_registered", &request.entity_id, &identity),
     };
+    if !sp.accepts_acs(&request.acs_url) {
+        return denied(flow, "acs_mismatch", &request.entity_id, identity);
+    }
     let attributes = response_attributes(sp, &account.roles, &account.display_name);
     let response_xml = match signer.signed_response(
         &account.account_id,
@@ -428,7 +525,7 @@ fn complete_login(
         &request.acs_url,
         &request.request_id,
         &attributes,
-        AuthenticationContext::VerifiedLocalPassword,
+        authentication,
     ) {
         Ok(xml) => xml,
         Err(error) => {
@@ -456,6 +553,25 @@ fn complete_login(
             "server_error",
             "audit log unavailable",
         );
+    }
+    if let Some(door) = door {
+        if flow
+            .audit
+            .record(
+                &format!("door/{door}"),
+                "allowed",
+                "saml_assertion_issued",
+                &request.entity_id,
+                identity,
+            )
+            .is_err()
+        {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "audit log unavailable",
+            );
+        }
     }
     let encoded_response = B64.encode(response_xml.as_bytes());
     let relay_state = request
@@ -637,6 +753,57 @@ mod tests {
             assert!(sp
                 .parse_xml_response(&tampered, Some(&request_ids))
                 .is_err());
+        }
+    }
+
+    #[test]
+    fn opaque_handles_follow_single_use_reference_model() {
+        // Oracle: a two-entry set model. Exhaust every four-action sequence of
+        // consume-local/transfer-upstream/unknown/expire; either consumer removes
+        // the same handle and neither path can resurrect it or alter its fields.
+        for sequence in 0..256_u32 {
+            let runtime = SamlRuntime::default();
+            let mut expected = [true, true];
+            let mut handles = Vec::new();
+            for i in 0..2 {
+                handles.push(
+                    runtime
+                        .park(PendingRequest {
+                            request_id: format!("_request-{i}"),
+                            entity_id: format!("sp-{i}"),
+                            acs_url: format!("https://sp-{i}.example/acs"),
+                            relay_state: Some(format!("relay-{i}")),
+                            expires_at: registry::now_unix() + REQUEST_TTL_SECS,
+                        })
+                        .unwrap(),
+                );
+            }
+            let mut actions = sequence;
+            for _ in 0..4 {
+                let action = actions % 4;
+                actions /= 4;
+                match action {
+                    0 | 1 => {
+                        let i = action as usize;
+                        let consumed = runtime.consume(&handles[i]);
+                        assert_eq!(consumed.is_ok(), expected[i]);
+                        expected[i] = false;
+                        if let Ok(request) = consumed {
+                            assert_eq!(request.request_id, format!("_request-{i}"));
+                            assert_eq!(request.entity_id, format!("sp-{i}"));
+                            assert_eq!(request.acs_url, format!("https://sp-{i}.example/acs"));
+                            assert_eq!(request.relay_state, Some(format!("relay-{i}")));
+                        }
+                    }
+                    2 => assert!(runtime.consume("not-a-handle").is_err()),
+                    _ => {
+                        for request in runtime.pending.lock().unwrap().values_mut() {
+                            request.expires_at = registry::now_unix() - 1;
+                        }
+                        expected = [false, false];
+                    }
+                }
+            }
         }
     }
 

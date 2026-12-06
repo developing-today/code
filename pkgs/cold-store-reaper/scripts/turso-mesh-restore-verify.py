@@ -152,7 +152,6 @@ def _restore_one(
             or any(
                 not isinstance(table, dict)
                 or not isinstance(table.get("name"), str)
-                or not isinstance(table.get("rows"), int)
                 or not isinstance(table.get("sha256"), str)
                 for table in tables
             )
@@ -163,6 +162,13 @@ def _restore_one(
         table_names = set()
         for table in tables:
             name = table["name"]
+            # JSON booleans are Python ints, and True == 1. Reject them before
+            # comparing evidence so a malformed manifest cannot verify as ok.
+            rows = table.get("rows")
+            if type(rows) is not int or rows < 0:
+                raise ValueError(
+                    f"table {name} row count must be a nonnegative integer"
+                )
             if name in table_names:
                 raise ValueError(f"duplicate table entry {name}")
             table_names.add(name)
