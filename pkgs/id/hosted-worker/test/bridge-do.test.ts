@@ -875,15 +875,17 @@ function snapshotBody(
   );
 }
 
+/** One fixed recording time, so a record resent in a later snapshot is byte-identical. */
+const REVOCATION_RECORDED_AT_MS = Date.now() - 10_000;
+
 function authorRevocation(id: string, keyHex: string): WireRevocation {
-  const now = Date.now();
   return {
     record_id: id,
     subject: { kind: "key", value: keyHex },
-    effective_from_ms: now - 10_000,
+    effective_from_ms: REVOCATION_RECORDED_AT_MS,
     effective_until_ms: null,
     reason: "key_compromise",
-    recorded_at_ms: now - 10_000,
+    recorded_at_ms: REVOCATION_RECORDED_AT_MS,
   };
 }
 
@@ -920,13 +922,14 @@ test("the tenant root installs a live B02 snapshot that admission enforces", asy
   // No snapshot yet: admission is unavailable, not an empty allow-list.
   assert.equal((await pushOne(doA, root, allowedEvent)).status, 503);
 
-  const install = await publishSnapshot(doA, root, snapshotBody(1, [authorRevocation("r1", revoked.publicHex)]));
+  const published = snapshotBody(1, [authorRevocation("r1", revoked.publicHex)]);
+  const install = await publishSnapshot(doA, root, published);
   assert.equal(install.status, 200);
   assert.deepEqual(await install.json(), {
     installed: true,
     sequence: 1,
     records: 1,
-    expires_at_ms: JSON.parse(new TextDecoder().decode(snapshotBody(1, []))).expires_at_ms,
+    expires_at_ms: JSON.parse(new TextDecoder().decode(published)).expires_at_ms,
   });
 
   assert.equal((await pushOne(doA, root, revokedEvent)).status, 403, "a revoked author is refused");
