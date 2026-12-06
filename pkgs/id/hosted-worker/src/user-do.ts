@@ -190,6 +190,10 @@ interface DOState {
   getWebSockets?(): WsSocketLike[];
 }
 interface Env extends BlobsEnv {
+  /** WFP tenant script's immutable D1 identity. Such scripts serve
+   * only after migration activation records a verified state digest
+   * for this exact database id. */
+  TENANT_DB_ID?: string;
   /** Slice B (#9955): per-user storage ceiling in bytes, as a
    * string var. Absent/empty = no ceiling. A malformed value
    * fails writes closed (see ceilingBytes). */
@@ -785,13 +789,46 @@ export class UserDO {
 
   /** Refuse every client route while this object is a staged target. */
   private assertServing(): void {
-    if (this.stagedTarget() === null) return;
-    throw new RetryableRefusal(
-      503,
-      "target_not_serving",
-      "this store is being moved here and serves once the move completes",
-      FENCE_RETRY_AFTER_SECONDS,
-    );
+    if (this.stagedTarget() !== null) {
+      throw new RetryableRefusal(
+        503,
+        "target_not_serving",
+        "this store is being moved here and serves once the move completes",
+        FENCE_RETRY_AFTER_SECONDS,
+      );
+    }
+    const databaseId = this.env.TENANT_DB_ID;
+    if (databaseId === undefined) return;
+    let activated: unknown = null;
+    try {
+      activated = JSON.parse(this.meta("migration_activated") ?? "null");
+    } catch {
+      // Treat unreadable readiness state like absent proof.
+    }
+    const record = activated as {
+      tenant_database_id?: unknown;
+      digest?: unknown;
+      migration_id?: unknown;
+      routing_epoch?: unknown;
+    } | null;
+    if (
+      record === null ||
+      record.tenant_database_id !== databaseId ||
+      typeof record.migration_id !== "string" ||
+      !/^[A-Za-z0-9._:-]{1,128}$/.test(record.migration_id) ||
+      typeof record.routing_epoch !== "number" ||
+      !Number.isSafeInteger(record.routing_epoch) ||
+      record.routing_epoch < 1 ||
+      typeof record.digest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(record.digest)
+    ) {
+      throw new RetryableRefusal(
+        503,
+        "tenant_worker_not_activated",
+        "this tenant Worker has no verified state-transfer activation for its bound D1 database",
+        FENCE_RETRY_AFTER_SECONDS,
+      );
+    }
   }
 
   /** Import a source snapshot into this fresh object and stage it
@@ -1075,7 +1112,14 @@ export class UserDO {
       if (staged === null) {
         const done = this.meta("migration_activated");
         if (done !== null && (JSON.parse(done) as { migration_id?: string }).migration_id === request.migrationId) {
-          return json({ activated: JSON.parse(done), idempotent: true });
+          const activated = JSON.parse(done) as { tenant_database_id?: string };
+          if (
+            this.env.TENANT_DB_ID !== undefined &&
+            activated.tenant_database_id !== this.env.TENANT_DB_ID
+          ) {
+            throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+          }
+          return json({ activated, idempotent: true });
         }
         throw new FailClosed(409, "not_staged", "this object is not a staged migration target");
       }
@@ -1084,6 +1128,13 @@ export class UserDO {
       }
       if (request.routingEpoch <= staged.routing_epoch) {
         throw new FailClosed(409, "stale_epoch", "activation needs the switch epoch, newer than the import");
+      }
+      const tenantDatabaseId = (body as { tenant_database_id?: unknown } | null)?.tenant_database_id;
+      if (
+        this.env.TENANT_DB_ID !== undefined &&
+        (typeof tenantDatabaseId !== "string" || tenantDatabaseId !== this.env.TENANT_DB_ID)
+      ) {
+        throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
       }
       // Blob bytes are copied by the coordinator; the target serves
       // only once every reference it holds can be read here.
@@ -1126,7 +1177,12 @@ export class UserDO {
       if (now !== staged.digest) {
         throw new FailClosed(500, "staged_target_changed", "the staged data changed before activation; failing closed");
       }
-      const activated = { migration_id: staged.migration_id, routing_epoch: request.routingEpoch };
+      const activated = {
+        migration_id: staged.migration_id,
+        routing_epoch: request.routingEpoch,
+        digest: staged.digest,
+        ...(this.env.TENANT_DB_ID === undefined ? {} : { tenant_database_id: this.env.TENANT_DB_ID }),
+      };
       setMeta("migration_activated", JSON.stringify(activated));
       this.state.storage.sql.exec("DELETE FROM meta WHERE key = 'migration_target'");
       return json({ activated, idempotent: false });
