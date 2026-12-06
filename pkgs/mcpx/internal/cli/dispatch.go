@@ -49,6 +49,7 @@ func (a *App) handWritten() map[string]Handler {
 		"auth":         a.CmdAuth,
 		"config":       a.CmdConfig,
 		"init":         a.CmdInit,
+		"install":      a.CmdInstall,
 		"help":         a.CmdHelp,
 		"man":          a.CmdMan,
 		"completion":   a.CmdCompletion,

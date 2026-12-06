@@ -44,8 +44,10 @@
 //!   completes, rolls back, or re-routes anything (design §4/§5).
 
 use super::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, HandoffStage, STUCK_THRESHOLD_MS,
+    ActiveHandoff, Coordinator, CoordinatorError, CoordinatorJournalEntry, EntityInTransit,
+    EntityOwner, HandoffStage, STUCK_THRESHOLD_MS,
 };
+use crate::host::WorldRecord;
 
 /// Whether a client operation reads or writes entity data. In transit
 /// both fail closed (design #2818 §4); the distinction exists so the
@@ -189,6 +191,46 @@ pub struct HandoffOperations {
 }
 
 impl HandoffOperations {
+    /// Create the handoff surface from the world's catalog record.
+    /// The coordinator jurisdiction comes from that record, so callers
+    /// cannot bind this operations surface using request metadata.
+    /// Handoffs remain disabled until explicitly enabled.
+    pub fn new_for_world(
+        world: &WorldRecord,
+        region_map_epoch: u64,
+    ) -> Result<Self, CoordinatorError> {
+        let jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        Ok(Self::new(Coordinator::new_for_world(
+            world,
+            jurisdiction,
+            region_map_epoch,
+        )?))
+    }
+
+    /// Recover the handoff surface using the jurisdiction in the
+    /// world's catalog record. The journal and initial owners must be
+    /// loaded for this same world; the label alone does not prove their
+    /// identity. The feature gate remains disabled after recovery.
+    pub fn recover_for_world(
+        world: &WorldRecord,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+    ) -> Result<Self, CoordinatorError> {
+        let jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        Ok(Self::new(Coordinator::recover_for_world(
+            world,
+            jurisdiction,
+            journal,
+            region_map_epoch,
+            owners,
+        )?))
+    }
+
     /// A surface over `coordinator` with the feature gate **off**:
     /// handoffs are disabled by default (design §8 packet 5) until an
     /// operator explicitly enables them after the acceptance suite
