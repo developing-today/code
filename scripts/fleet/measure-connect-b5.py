@@ -31,22 +31,46 @@ def main():
                     argv += ["--grace", "0"]
                 argv += ["--", "/bin/echo", marker]
                 start = time.perf_counter_ns()
+                failure_kind = None
+                outer_timeout = False
                 try:
                     result = subprocess.run(argv, stdin=subprocess.DEVNULL,
                                             capture_output=True, text=True,
                                             timeout=120, check=False)
                     exit_code = result.returncode
                     stdout, stderr = result.stdout, result.stderr
-                except subprocess.TimeoutExpired:
-                    exit_code, stdout, stderr = 124, "", "outer 120s deadline exceeded"
+                except subprocess.TimeoutExpired as error:
+                    outer_timeout = True
+                    failure_kind = "outer_deadline"
+                    exit_code = 124
+                    stdout = (error.stdout or b"").decode(errors="replace")
+                    stderr = (error.stderr or b"").decode(errors="replace")
+                except OSError as error:
+                    exit_code, stdout, stderr = 127, "", ""
+                    failure_kind = f"launch_errno_{error.errno}"
                 elapsed = (time.perf_counter_ns() - start) / 1_000_000
                 exact_marker = stdout == marker + "\n"
                 announced = f"fleet: form T{tier[1]} {form}" in stderr
                 ok = exit_code == 0 and exact_marker and announced
-                # No raw response bodies: provenance and counters suffice, and
-                # credentials or arbitrary server diagnostics cannot be logged.
+                if not ok and failure_kind is None:
+                    # Allowlisted categories, never raw errors or credentials.
+                    failure_kind = "command_or_oracle_failure"
+                    for needle, category in (
+                        ("unresolved", "credential_unresolved"),
+                        ("token file", "token_file_unavailable"),
+                        ("HTTPS_PROXY is not set", "proxy_env_missing"),
+                        ("Connection refused", "connection_refused"),
+                        ("timed out", "transport_timeout"),
+                    ):
+                        if needle in stderr:
+                            failure_kind = category
+                            break
                 row = {"tier": tier, "phase": phase, "index": index,
                        "elapsed_ms": round(elapsed, 3), "exit_code": exit_code,
+                       "failure_kind": failure_kind,
+                       "outer_timeout": outer_timeout,
+                       "stdout_bytes": len(stdout.encode()),
+                       "stderr_bytes": len(stderr.encode()),
                        "marker_seen": exact_marker,
                        "form_announced": announced,
                        "ok": ok}
