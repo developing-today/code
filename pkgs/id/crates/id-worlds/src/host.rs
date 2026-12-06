@@ -1143,15 +1143,19 @@ impl HostLifecycle {
         self.lock().worlds.get(name).map(|record| record.state)
     }
 
-    /// Whether an existing catalog record belongs to `partition`.
+    /// Whether an existing catalog record exactly matches `partition`.
     ///
-    /// An absent record is not a mismatch: admission may create it with the
-    /// configured partition. This read-only check does not admit or wake it.
-    pub(crate) fn partition_visible(&self, name: &str, partition: Option<&str>) -> bool {
+    /// `None` means there is no catalog record; this read-only check does not
+    /// admit or wake it, and creation may still admit a genuinely absent name.
+    pub(crate) fn catalog_partition_matches(
+        &self,
+        name: &str,
+        partition: Option<&str>,
+    ) -> Option<bool> {
         self.lock()
             .worlds
             .get(name)
-            .is_none_or(|record| record.jurisdiction() == partition)
+            .map(|record| record.jurisdiction() == partition)
     }
 
     /// A copy of the host file as it stands.

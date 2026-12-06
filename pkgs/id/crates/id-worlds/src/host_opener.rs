@@ -29,8 +29,9 @@ impl<O: WorldOpener> HostedOpener<O> {
 
     /// Unscoped storage keeps legacy admission; configured storage hides
     /// catalog mismatches without inferring authority from journal metadata.
-    fn visible(&self, name: &str) -> bool {
-        self.host.partition_visible(name, self.storage.partition())
+    fn catalog_matches(&self, name: &str) -> Option<bool> {
+        self.host
+            .catalog_partition_matches(name, self.storage.partition())
     }
 
     /// The host file this opener records into.
@@ -57,7 +58,10 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
         Box::pin(async move {
             // A foreign (or unassigned) catalog record is unknown even to
             // an admin create, before any lifecycle write or storage open.
-            if !self.visible(name) || (!create && !self.storage.exists(name)) {
+            if self.catalog_matches(name) == Some(false)
+                || (self.catalog_matches(name).is_none() && !create)
+                || (!create && !self.storage.exists(name))
+            {
                 return Ok(None);
             }
             // Record the wake (or the create) before opening, and take it
@@ -77,14 +81,14 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn exists(&self, name: &str) -> bool {
-        self.visible(name) && self.storage.exists(name)
+        self.catalog_matches(name) == Some(true) && self.storage.exists(name)
     }
 
     fn list(&self) -> Vec<String> {
         self.storage
             .list()
             .into_iter()
-            .filter(|name| self.visible(name))
+            .filter(|name| self.catalog_matches(name) == Some(true))
             .collect()
     }
 
@@ -97,7 +101,7 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn stored_bytes(&self, name: &str) -> Option<u64> {
-        self.visible(name)
+        (self.catalog_matches(name) == Some(true))
             .then(|| self.storage.stored_bytes(name))
             .flatten()
     }
@@ -110,7 +114,8 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn pinned(&self, name: &str) -> bool {
-        self.visible(name) && (self.host.pinned(name) || self.storage.pinned(name))
+        self.catalog_matches(name) == Some(true)
+            && (self.host.pinned(name) || self.storage.pinned(name))
     }
 }
 
