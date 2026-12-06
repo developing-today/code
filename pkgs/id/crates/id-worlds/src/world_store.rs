@@ -1096,6 +1096,23 @@ pub(crate) fn save_function_tick_runtime(
         .context("write function tick runtime checkpoint")
 }
 
+/// Capture the existing publication checkpoint before staging a candidate.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn function_publication_checkpoint(world_dir: &Path) -> Result<Vec<u8>> {
+    std::fs::read(world_dir.join(FUNCTION_TICK_RUNTIME_FILE))
+        .context("read previous function publication checkpoint")
+}
+
+/// Restore the exact prior checkpoint, including after a failed post-rename
+/// directory sync. Orphaned content-addressed module files are harmless.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn restore_function_publication_checkpoint(
+    world_dir: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    write_function_tick_file(&world_dir.join(FUNCTION_TICK_RUNTIME_FILE), bytes)
+}
+
 /// Load and validate a host-private function tick checkpoint before actor
 /// startup. Missing artifacts, malformed state and content-hash mismatches
 /// are errors, so the actor cannot silently invoke a different or absent
@@ -5736,6 +5753,36 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
         svc.compile_and_publish_function(Some("admin"), "alice", &spec("two"))
             .await
             .unwrap();
+        // Refusals cannot supersede the already pending healthy candidate.
+        let mut widened = spec("two");
+        widened.granted.push("http.fetch".to_owned());
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "alice", &widened)
+                .await
+                .is_err()
+        );
+        let mut mismatch = spec("two");
+        mismatch.shape.state_schema = "another-schema".to_owned();
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "alice", &mismatch)
+                .await
+                .is_err()
+        );
+        let modules = dir.path().join(FUNCTION_TICK_MODULE_DIR);
+        let saved_modules = dir.path().join("saved-function-modules");
+        let sidecar_before = function_publication_checkpoint(dir.path()).unwrap();
+        std::fs::rename(&modules, &saved_modules).unwrap();
+        std::fs::write(&modules, b"placement fault").unwrap();
+        let refused = svc
+            .compile_and_publish_function(Some("admin"), "alice", &spec("restore-fails"))
+            .await;
+        assert!(refused.unwrap_err().contains("place function artifact"));
+        assert_eq!(
+            function_publication_checkpoint(dir.path()).unwrap(),
+            sidecar_before
+        );
+        std::fs::remove_file(&modules).unwrap();
+        std::fs::rename(&saved_modules, &modules).unwrap();
         for marker in ["healthy", "compile-fails", "restore-fails"] {
             if marker != "healthy" {
                 let result = svc

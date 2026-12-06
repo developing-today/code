@@ -2046,6 +2046,11 @@ impl WorldActor {
                         matches!(artifact.provenance, ModuleProvenance::SourceBuild(_)),
                         "function publication requires server-compiled source"
                     );
+                    let previous_checkpoint = self
+                        .function_tick_runtime_dir
+                        .as_deref()
+                        .map(crate::world_store::function_publication_checkpoint)
+                        .transpose()?;
                     let driver = self
                         .function_tick_driver
                         .as_mut()
@@ -2072,6 +2077,23 @@ impl WorldActor {
                             .context("function runtime disappeared")?
                             .host_mut()
                             .rollback_publication(&user, name, rollback);
+                        if let (Some(dir), Some(bytes)) = (
+                            self.function_tick_runtime_dir.as_deref(),
+                            previous_checkpoint,
+                        ) {
+                            if let Err(restore) =
+                                crate::world_store::restore_function_publication_checkpoint(
+                                    dir, &bytes,
+                                )
+                            {
+                                // A failed directory sync may follow a successful
+                                // rename. Never run with uncertain durable state.
+                                self.storage_failed = true;
+                                return Err(error.context(format!(
+                                    "publication rollback durability uncertain: {restore:#}"
+                                )));
+                            }
+                        }
                         return Err(error.context("place function artifact"));
                     }
                     Ok(accepted)
