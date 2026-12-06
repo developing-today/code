@@ -237,7 +237,7 @@ async function transferControlCall(
   path: string,
   tenantId: string,
   jurisdiction: Jurisdiction,
-  clientSideEncryption: boolean,
+  clientSideEncryption: boolean | undefined,
   databaseId: string | null,
   body?: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -245,9 +245,11 @@ async function transferControlCall(
     [HDR_BINDING]: tenantId,
     [HDR_JURISDICTION]: jurisdiction,
     [HDR_ROUTED]: "restricted",
-    [HDR_CSE]: clientSideEncryption ? "1" : "0",
     [HDR_MIGRATION]: "1",
   });
+  // Unknown source CSE is not false: omit the optional identity assertion
+  // until the bound source state or migration snapshot supplies it.
+  if (clientSideEncryption !== undefined) headers.set(HDR_CSE, clientSideEncryption ? "1" : "0");
   if (databaseId !== null) headers.set(HDR_TENANT_DATABASE_ID, databaseId);
   const response = await stub.fetch(new Request(`https://tenant-worker.internal${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -809,7 +811,7 @@ export class TenantOpsDO {
     }
     const source = userStub(this.env.USERS, row.tenant_id, jurisdiction);
     const target = tenantWorkerStub(this.env.TENANT_WORKERS, row.database_id);
-    let clientSideEncryption = false;
+    let clientSideEncryption: boolean | undefined;
     const activation = await transferTenantWorkerState(
       {
         tenantId: row.tenant_id,
@@ -821,12 +823,24 @@ export class TenantOpsDO {
       {
         sourceState: async () => {
           const state = await transferSourceState(source, row.tenant_id, jurisdiction);
-          clientSideEncryption = state.client_side_encryption === true;
+          if (typeof state.client_side_encryption === "boolean") clientSideEncryption = state.client_side_encryption;
           return state;
         },
         sourceFence: () => transferControlCall(source, "/v1/migration/fence", row.tenant_id, jurisdiction, clientSideEncryption, null),
-        sourceControl: (path, body) => transferControlCall(source, path, row.tenant_id, jurisdiction, clientSideEncryption, null, body),
-        targetControl: (path, body) => transferControlCall(target, path, row.tenant_id, jurisdiction, clientSideEncryption, row.database_id, body),
+        sourceControl: async (path, body) => {
+          const result = await transferControlCall(source, path, row.tenant_id, jurisdiction, clientSideEncryption, null, body);
+          if (path === "/v1/migration/snapshot" && result.binding_id === row.tenant_id &&
+            result.migration_id === body.migration_id && typeof result.client_side_encryption === "boolean") {
+            clientSideEncryption = result.client_side_encryption;
+          }
+          return result;
+        },
+        targetControl: (path, body) => {
+          if (clientSideEncryption === undefined) {
+            throw new FailClosed(503, "tenant_worker_transfer_failed", "source CSE identity is unproven");
+          }
+          return transferControlCall(target, path, row.tenant_id, jurisdiction, clientSideEncryption, row.database_id, body);
+        },
         publish: (proof) => new TenancyRegistry(this.env.TENANCY_DB).publishTenantWorkerActivation(row.tenant_id, proof),
       },
     );
