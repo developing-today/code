@@ -83,6 +83,7 @@ class KeeperTest(unittest.TestCase):
         self.target = self.tmp / "tools" / "fleet"
         self.target.parent.mkdir(parents=True)
         self.log_file = self.tmp / "state" / "keeper.log"
+        self.state_file = self.tmp / "state" / "keeper.state"
 
     # -- fixture helpers -------------------------------------------------
     def serve_release(self, tag, published_at, asset_bytes, *, sum_bytes=None):
@@ -110,22 +111,29 @@ class KeeperTest(unittest.TestCase):
             "fleet-static-aaaaaaa", "2026-11-20T05:41:00Z", b"stale fleet"
         )
 
-    def run_keeper(self, *extra, target_bytes=None):
+    def run_keeper(
+        self, *extra, target_bytes=None, health_command='test -x "$KEEPER_TARGET"'
+    ):
         if target_bytes is not None:
             self.target.write_bytes(target_bytes)
         env = dict(os.environ)
         env["PATH"] = f"{self.bin_dir}:/usr/bin:/bin"
         env["FAKE_GH_HOME"] = str(self.gh_home)
+        argv = [
+            "bash",
+            str(KEEPER),
+            "--target",
+            str(self.target),
+            "--log-file",
+            str(self.log_file),
+            "--state-file",
+            str(self.state_file),
+            "--health-command",
+            health_command,
+            *extra,
+        ]
         return subprocess.run(
-            [
-                "bash",
-                str(KEEPER),
-                "--target",
-                str(self.target),
-                "--log-file",
-                str(self.log_file),
-                *extra,
-            ],
+            argv,
             capture_output=True,
             text=True,
             env=env,
@@ -173,6 +181,18 @@ class KeeperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.target.read_bytes(), b"current fleet")
         self.assertIn("restored tag=fleet-static-bbbbbbb", self.keeper_log())
+
+    def test_failed_health_check_rolls_back_to_prior_binary(self):
+        """A swapped-in binary whose health probe fails must not replace
+        the running one (#18344): the retained prior is restored and the
+        keeper exits 1 (oracle: the post-swap health command's exit)."""
+        self.serve_release(
+            "fleet-static-bbbbbbb", "2026-11-25T05:41:00Z", b"current fleet"
+        )
+        result = self.run_keeper(target_bytes=b"stale fleet", health_command="false")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.target.read_bytes(), b"stale fleet")
+        self.assertIn("failed its post-swap health check", self.keeper_log())
 
     def test_corrupt_download_never_touches_target(self):
         self.serve_release(

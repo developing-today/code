@@ -530,31 +530,39 @@ export function inspectPoolOrdering(config, options = {}) {
         });
         const orderedKnown = orderedSeq.filter((pool) => expiry[pool] !== null);
         let inversion = null;
+        let reserveOverride = null;
         for (let i = 0; i < orderedKnown.length && !inversion; i += 1) {
           for (let j = i + 1; j < orderedKnown.length; j += 1) {
             if (expiry[orderedKnown[i]] > expiry[orderedKnown[j]]) {
-              inversion = { later: orderedKnown[i], earlier: orderedKnown[j] };
+              const pair = { later: orderedKnown[i], earlier: orderedKnown[j] };
+              const finalReserveOverride =
+                measuredByProvider !== null &&
+                reserve === 'pass' &&
+                backed[pair.earlier] &&
+                orderedSeq[orderedSeq.length - 1] === pair.earlier;
+              if (finalReserveOverride) {
+                reserveOverride ??= pair;
+                // An exempt pair must not hide a later actionable inversion.
+                continue;
+              }
+              inversion = pair;
               break;
             }
           }
+        }
+        if (reserveOverride) {
+          addNote(
+            `${tier} ${label}: measured expiry inversion for OpenAI final-reserve pool ` +
+              `"${reserveOverride.earlier}" is overridden by the final-reserve policy; it remains ` +
+              `last after "${reserveOverride.later}"`,
+          );
         }
         if (inversion) {
           const message =
             `${tier} ${label}: burn-by-expiry order differs from config order — ` +
             `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
             `"${inversion.later}" (expires ${expiry[inversion.later]})`;
-          const finalReserveOverride =
-            measuredByProvider !== null &&
-            reserve === 'pass' &&
-            backed[inversion.earlier] &&
-            orderedSeq[orderedSeq.length - 1] === inversion.earlier;
-          if (finalReserveOverride) {
-            addNote(
-              `${tier} ${label}: measured expiry inversion for OpenAI final-reserve pool ` +
-                `"${inversion.earlier}" is overridden by the final-reserve policy; it remains ` +
-                `last after "${inversion.later}"`,
-            );
-          } else if (measuredByProvider !== null) issues.push(message);
+          if (measuredByProvider !== null) issues.push(message);
           else addNote(message);
         }
         if (uncovered.size > 0) {

@@ -9,19 +9,15 @@
 //! seeds its chat evaluator from [`AbuseTerms::default`], whose rate
 //! is exactly the historical cap, so behaviour is unchanged.
 //!
-//! Three things are deliberately not here yet, each a later slice:
+//! The first carrier is [`crate::agent_delegation::JoinGrant`]: successful
+//! joins carry the fixed [`AbuseTerms::default`] world-chat posture. These
+//! locally attached terms are not configurable policy or a signed
+//! delegation claim. The carrier is not live enforcement: the runtime
+//! still seeds its evaluator independently from the same default.
 //!
-//! - **The carrier.** Whether the terms ride on the world manifest or
-//!   on each capability grant is an open decision on #18853. The
-//!   record is shaped to fit either: it is a plain serde value with
-//!   no reference to the artefact that holds it.
-//! - **Audience and admission cost.** The issue's other two terms
-//!   have no consumer in the runtime today, so they are not modelled
-//!   until one exists.
-//! - **Journaled refusals and report/block records.** A refusal is
-//!   still answered by the session driver and never reaches the
-//!   journal; recording it needs a journal-version bump under the
-//!   #227 contract.
+//! Journaled chat refusals and report/block records have landed in the
+//! world runtime. Audience and admission cost have no consumer there yet,
+//! so they remain unmodelled until one exists.
 
 use anyhow::{Result, ensure};
 use id_core::abuse::{AbusePolicy, BucketLimits};

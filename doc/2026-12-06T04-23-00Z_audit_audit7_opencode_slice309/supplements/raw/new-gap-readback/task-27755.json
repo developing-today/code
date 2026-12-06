@@ -1,0 +1,137 @@
+{
+  "task": {
+    "id": 27755,
+    "queue": "repo-health-opencode-pilot",
+    "title": "Preserve caller tool names across namespaced Muse attestation aliases",
+    "priority": 40,
+    "status": "claimed",
+    "dedupe_key": "repo-health:v1:fix:developing-today-forks/opencode:issue:3055",
+    "created_at": "2026-12-06T04:32:34Z",
+    "not_before": null,
+    "worker_id": "agent-next-20-local",
+    "claimed_at": "2026-12-06T04:33:04Z",
+    "lease_until": "2026-12-06T08:33:04Z",
+    "lane_id": "agent-next-20-local",
+    "platform": null,
+    "attempts": 1,
+    "max_attempts": 1000,
+    "claim_provider": null,
+    "claim_model": null,
+    "claim_variant": null,
+    "claim_session_id": null,
+    "resume_session_id": null,
+    "progress": {
+      "session_id": "asg_0eb5190a06554bffdb1d21dc56cb6de5",
+      "session_id_source": "assigned",
+      "launched_by": "agent-next-20-local",
+      "summary": "Inspecting provider flattening and Muse tests",
+      "last_checkpoint": {
+        "stage": "inspect",
+        "at": "2026-12-06T04:35:42Z"
+      }
+    },
+    "payload": {
+      "schema": "repo-task/v1",
+      "kind": "small_fix",
+      "repo": "developing-today-forks/opencode",
+      "issue": {
+        "number": 3055,
+        "url": "https://github.com/developing-today-forks/opencode/issues/3055",
+        "title": "fix(core): preserve namespaced tool names through muse attestation aliasing",
+        "state_checked_at": "2026-12-06T04:32:00Z"
+      },
+      "problem": "Muse attestation builds its forward/reverse alias map from leaf names before provider namespace flattening. A namespaced shell/bash tool can be sent as a prefixed run_command/terminal name that the reverse map does not recognize; a colliding flattened name can also be dropped.",
+      "evidence": [
+        "PR #1458 namespace-lowering review finding https://github.com/developing-today-forks/opencode/pull/1458#discussion_r4448905959",
+        "Current packages/core/src/muse-attestation.ts recursively aliases namespace children, but its reverse map is keyed by unqualified aliases; provider flattening applies the namespace prefix later.",
+        "PR #1599 fixed the separate own-property alias lookup finding, not namespace lowering; its evidence is preserved in the source archive."
+      ],
+      "acceptance": [
+        "Forward and reverse alias planning use the same lowered names as provider tool flattening.",
+        "Namespaced shell/bash tools round-trip to the exact caller-visible names in streaming and non-streaming responses.",
+        "A collision after flattening does not silently discard either tool."
+      ],
+      "scope": {
+        "include": [
+          "Change Muse attestation alias planning/reverse mapping and focused tests.",
+          "Test a namespaced shell/bash request and a lowered-name collision; oracle: exact upstream and caller tool names and retained tool count."
+        ],
+        "exclude": [
+          "Preserve PR #1599's own-property guard and existing flat-name behavior.",
+          "Do not change the accepted no-CLI-fallback decision recorded on #1443."
+        ]
+      },
+      "tests": [
+        "A named test proves a namespaced tool's flattened upstream alias is restored to the original caller name; oracle: exact tool-call name equality.",
+        "A named test proves a colliding lowered alias retains both tools or rejects the collision explicitly; oracle: exact flattened tool inventory."
+      ],
+      "risk": {
+        "level": "low",
+        "flags": []
+      },
+      "priority_reason": "Priority/normal: a bounded edge case in the merged Muse alias adapter; no current broad outage is established.",
+      "timebox_minutes": 45,
+      "max_attempts": 1000,
+      "context_refs": [
+        "https://github.com/developing-today-forks/opencode/issues/3055",
+        "https://github.com/developing-today-forks/opencode/issues/1443",
+        "https://github.com/developing-today-forks/opencode/pull/1458#discussion_r4448905959",
+        "https://github.com/developing-today-forks/opencode/pull/1599"
+      ],
+      "dedupe": {
+        "checked_at": "2026-12-06T04:32:00Z",
+        "basis": "Open issue search for namespaced shell/bash attestation aliasing found no tracked issue; PR #1599 fixes only own-property reads. The OpenCode pilot queue had no queued task for this namespace-lowering finding."
+      },
+      "labels": [
+        "app/core",
+        "effort/s",
+        "kind/bug",
+        "meta/enriched",
+        "priority/normal",
+        "source/pr-diff-review",
+        "status/needs-triage"
+      ]
+    },
+    "park_kind": null,
+    "wait_kind": null,
+    "ready_condition": null,
+    "last_error": null,
+    "blocked_deps": null,
+    "dep_next_recheck_at": null,
+    "dep_blocked_until": null,
+    "labels": [
+      "app/core",
+      "effort/s",
+      "kind/bug",
+      "meta/enriched",
+      "priority/normal",
+      "source/pr-diff-review",
+      "status/needs-triage"
+    ],
+    "labels_synced_at": "2026-12-06T04:33:07Z"
+  },
+  "notes": [],
+  "note_count": 0,
+  "history": [
+    {
+      "id": 569134,
+      "kind": "session_bound",
+      "created_at": "2026-12-06T04:33:06Z",
+      "session_id": "asg_0eb5190a06554bffdb1d21dc56cb6de5",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim"
+    },
+    {
+      "id": 569135,
+      "kind": "claimed",
+      "created_at": "2026-12-06T04:33:07Z",
+      "session_id": "asg_0eb5190a06554bffdb1d21dc56cb6de5",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    }
+  ]
+}

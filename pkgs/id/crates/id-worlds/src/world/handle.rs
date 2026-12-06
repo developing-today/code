@@ -41,6 +41,12 @@ use crate::world_function_tick::FunctionTickDriver;
 #[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
+#[derive(Default)]
+struct FunctionTickRuntimeInit {
+    #[cfg(feature = "sandbox-exec")]
+    restored: Option<(FunctionTickDriver, IntentResolver)>,
+}
+
 impl WorldHandle {
     /// Spawn a world actor on the current Tokio runtime.
     pub fn spawn(core: WorldCore) -> Self {
@@ -74,6 +80,30 @@ impl WorldHandle {
             HashMap::new(),
             device_manifest,
             true,
+        )
+    }
+
+    /// Spawn a restored writer with its previously installed host-private
+    /// function runtime already attached, before the actor can process its
+    /// next tick.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) fn spawn_restored_with_function_tick_runtime(
+        core: WorldCore,
+        program: Box<dyn WorldProgram>,
+        journal: Option<Box<dyn WorldJournal>>,
+        device_manifest: Option<DeviceManifest>,
+        restored: Option<(FunctionTickDriver, IntentResolver)>,
+    ) -> Self {
+        Self::spawn_durable_inner_gated_with_function_tick_runtime(
+            core,
+            program,
+            journal,
+            false,
+            HashMap::new(),
+            device_manifest,
+            true,
+            None,
+            FunctionTickRuntimeInit { restored },
         )
     }
 
@@ -252,6 +282,30 @@ impl WorldHandle {
     #[allow(clippy::too_many_arguments)]
     fn spawn_durable_inner_gated(
         core: WorldCore,
+        program: Box<dyn WorldProgram>,
+        journal: Option<Box<dyn WorldJournal>>,
+        read_only: bool,
+        presence: HashMap<u64, usize>,
+        device_manifest: Option<DeviceManifest>,
+        restored: bool,
+        admission_gate: Option<ReplicaAdmissionGate>,
+    ) -> Self {
+        Self::spawn_durable_inner_gated_with_function_tick_runtime(
+            core,
+            program,
+            journal,
+            read_only,
+            presence,
+            device_manifest,
+            restored,
+            admission_gate,
+            FunctionTickRuntimeInit::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_durable_inner_gated_with_function_tick_runtime(
+        core: WorldCore,
         mut program: Box<dyn WorldProgram>,
         journal: Option<Box<dyn WorldJournal>>,
         read_only: bool,
@@ -259,6 +313,7 @@ impl WorldHandle {
         device_manifest: Option<DeviceManifest>,
         restored: bool,
         admission_gate: Option<ReplicaAdmissionGate>,
+        function_tick_runtime: FunctionTickRuntimeInit,
     ) -> Self {
         let (commands, receiver) = mpsc::channel(256);
         let (events, _) = broadcast::channel(256);
@@ -297,14 +352,29 @@ impl WorldHandle {
         } else {
             BTreeSet::new()
         };
+        #[cfg(feature = "sandbox-exec")]
+        let (function_tick_driver, intent_resolver) = function_tick_runtime
+            .restored
+            .map_or((None, None), |(driver, resolver)| {
+                (Some(driver), Some(resolver))
+            });
+        #[cfg(not(feature = "sandbox-exec"))]
+        let _ = function_tick_runtime;
+        #[cfg(feature = "sandbox-exec")]
+        let function_tick_runtime_dir = journal
+            .as_ref()
+            .and_then(|journal| journal.host_private_state_dir())
+            .map(std::path::Path::to_path_buf);
         let actor = WorldActor {
             core,
             program,
             journal,
             #[cfg(feature = "sandbox-exec")]
-            function_tick_driver: None,
+            function_tick_driver,
             #[cfg(feature = "sandbox-exec")]
-            intent_resolver: None,
+            intent_resolver,
+            #[cfg(feature = "sandbox-exec")]
+            function_tick_runtime_dir,
             metrics: metrics.clone(),
             audit: audit.clone(),
             provider_broker: provider_broker.clone(),
@@ -953,12 +1023,14 @@ impl WorldHandle {
 
     /// Install the host-owned per-user function mapper and its configured
     /// intent resolver for this live world. The actor runs them after each
-    /// successfully delivered `time.tick` event. The installation is
-    /// in-memory; actor restart persistence is a separate integration step.
+    /// successfully delivered `time.tick` event. Journal-backed worlds save
+    /// the runtime and its module artifacts in a host-private sidecar before
+    /// acknowledging installation, then restore it before the next tick.
     ///
     /// # Errors
     ///
-    /// Fails if the actor is closed or the world is not writable.
+    /// Fails if the actor is closed, the world is not writable, or the
+    /// host-private checkpoint cannot be persisted.
     #[cfg(feature = "sandbox-exec")]
     pub async fn install_function_tick_runtime(
         &self,
@@ -977,6 +1049,29 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped function-driver install response")?
+    }
+
+    /// Internal server-compiler output only; not a client artifact upload API.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) async fn publish_compiled_function(
+        &self,
+        user: &str,
+        artifact: crate::world_compile::FunctionArtifact,
+        seed: u64,
+    ) -> Result<crate::world_functions::PublishAccepted> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::PublishFunction {
+                user: user.to_owned(),
+                artifact,
+                seed,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped function publication response")?
     }
 
     /// Admin: set this world's F12.14 portal grant for one peer world
@@ -1294,6 +1389,43 @@ impl WorldHandle {
             .context("world actor dropped isolation response")?
     }
 
+    /// Expel an account from the world (#18842, the governance action
+    /// **expel**): its live capabilities are revoked and the world mints it
+    /// none until it is admitted again. `authority` must carry `expel`.
+    /// Returns `false` when the account was already expelled.
+    pub async fn expel(&self, authority: Authority, subject: impl Into<String>) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::Expel {
+                authority,
+                subject: subject.into(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped expulsion response")?
+    }
+
+    /// Admit an expelled account again (#18842, the governance action
+    /// **admit**). `authority` must carry `admit`. Returns `false` when the
+    /// account was not expelled.
+    pub async fn admit(&self, authority: Authority, subject: impl Into<String>) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::Admit {
+                authority,
+                subject: subject.into(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped admission response")?
+    }
+
     /// The world's isolation.
     ///
     /// # Errors
@@ -1450,6 +1582,78 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped participant lookup response")?
+    }
+
+    /// Trusted host-only root provisioning (#18842). Requires process Admin,
+    /// not a role-derived governance grant. Explicitly requested scopes may
+    /// include SUCCEED; Admin itself still never carries that action. Each
+    /// participant may be assigned once. No network endpoint is added.
+    pub async fn trusted_bootstrap_governance(
+        &self,
+        authority: Authority,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+    ) -> Result<u64> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::TrustedBootstrapGovernance {
+                authority,
+                target,
+                scopes,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped governance bootstrap response")?
+    }
+
+    /// Assign a previously unassigned participant a subset of the issuer's
+    /// live explicit governance grant. Requires DELEGATE. Revocation/expiry of
+    /// either governance or participant ancestry disables use and delegation.
+    /// Both bearers are authenticated; target IDs alone confer no authority.
+    pub async fn delegate_governance(
+        &self,
+        token: JoinCapability,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+    ) -> Result<u64> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::DelegateGovernance {
+                token,
+                target,
+                scopes,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped governance delegation response")?
+    }
+
+    /// Check explicit governance scopes against a live authenticated bearer.
+    /// This changes no world state and is not a succession operation. Future
+    /// effect commands must repeat this check inside their actor transaction.
+    pub async fn authorize_governance(
+        &self,
+        token: JoinCapability,
+        required: id_caps::governance::GovernanceScopes,
+    ) -> Result<u64> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::AuthorizeGovernance {
+                token,
+                required,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped governance authorization response")?
     }
 
     /// Authorize a live capability for `required` scopes, returning the
