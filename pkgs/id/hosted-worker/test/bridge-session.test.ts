@@ -51,7 +51,12 @@ function makeStore(): BridgeStore {
   const sql = fakeSql();
   for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
   const store = new BridgeStore(sql as never);
-  new BridgeRevocationRegistry(store).synchronize([]);
+  new BridgeRevocationRegistry(store).synchronize([], {
+    bindingId: BINDING,
+    sequence: 1,
+    issuedAtMs: NOW - 1_000,
+    expiresAtMs: NOW + 3_600_000,
+  });
   return store;
 }
 

@@ -39,7 +39,10 @@ use crate::host_snapshots::{
     SNAPSHOT_DIR_NAME, SnapshotPolicy, SnapshotRun, SnapshotSet, is_due, list_sets, prune_plan,
     remove_sets, replaces_previous, set_file_name, usage, world_snapshot_dir,
 };
-use crate::world::{Authority, WorldHandle, WorldLimits};
+use crate::world::{
+    Authority, CoordinatorJournalEntry, HandoffOperations, OwnerAssignment, WorldHandle,
+    WorldLimits,
+};
 use crate::world_doctor::{JournalFacts, journal_facts};
 use crate::world_export::{
     ExportManifest, export_world_to_file, import_world_from_file, read_export_manifest,
@@ -47,7 +50,7 @@ use crate::world_export::{
 use crate::world_limits::RuntimeLimits;
 use crate::world_session::WorldService;
 use crate::world_storage::{JOURNAL_FILE, WalkLimits, inventory};
-use crate::world_store::{OpenReport, open_world};
+use crate::world_store::{OpenReport, open_world, open_world_in_partition};
 
 /// Version of the [`HostFile`] schema written by this module.
 pub const HOST_FILE_VERSION: u32 = 1;
@@ -167,6 +170,48 @@ pub struct WorldRecord {
     /// (#13748). `None`: no limit. See [`check_disk_limit`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_limit_bytes: Option<u64>,
+    /// Explicit supervisor catalog binding, not a routing or residency guarantee.
+    /// Legacy and rebuilt records remain unassigned; never infer a label.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_jurisdiction"
+    )]
+    jurisdiction: Option<String>,
+}
+
+impl WorldRecord {
+    /// The explicitly recorded jurisdiction, or `None` for unassigned worlds.
+    pub fn jurisdiction(&self) -> Option<&str> {
+        self.jurisdiction.as_deref()
+    }
+}
+
+// Matches hosted_world_partition's label syntax without depending on the CLI
+// facade. Validation is syntax only: the caller must establish authority.
+fn validate_jurisdiction(label: &str) -> Result<()> {
+    if label.is_empty()
+        || label.len() > 63
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        bail!("invalid world jurisdiction label");
+    }
+    Ok(())
+}
+
+fn deserialize_jurisdiction<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let label = Option::<String>::deserialize(deserializer)?;
+    if let Some(label) = &label {
+        validate_jurisdiction(label).map_err(serde::de::Error::custom)?;
+    }
+    Ok(label)
 }
 
 /// The result of replaying a world the host file recorded live, when a
@@ -243,6 +288,67 @@ pub struct HostFile {
 }
 
 impl HostFile {
+    /// Create the region-seam operations surface for a world from this
+    /// host catalog's stored jurisdiction. The caller supplies no
+    /// jurisdiction value, so request metadata cannot choose the
+    /// coordinator's partition. The returned surface keeps handoffs
+    /// disabled until an operator enables them.
+    pub fn handoff_operations(
+        &self,
+        name: &str,
+        region_map_epoch: u64,
+    ) -> Result<HandoffOperations> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::new_for_world(world, region_map_epoch)
+            .with_context(|| format!("cannot create handoff operations for world {name:?}"))
+    }
+
+    /// Recover a world-bound operations surface from its coordinator
+    /// journal and initial owner map, using this catalog's stored
+    /// jurisdiction as the authority. The caller must supply the journal
+    /// and owner map belonging to `name` plus a catalog-derived jurisdiction
+    /// for every owner region. This checks labels but does not authenticate
+    /// the catalog or owner-map source.
+    pub fn recover_handoff_operations(
+        &self,
+        name: &str,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = OwnerAssignment>,
+    ) -> Result<HandoffOperations> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::recover_for_world(world, journal, region_map_epoch, owners)
+            .with_context(|| format!("cannot recover handoff operations for world {name:?}"))
+    }
+
+    /// Explicitly bind an existing catalog record to a trusted jurisdiction.
+    /// Repeating the same binding is idempotent; reassignment is refused.
+    /// Call [`Self::save`] to persist. This does not bind a journal or change
+    /// routing, and is not a concurrent on-disk compare-and-swap.
+    ///
+    /// # Errors
+    ///
+    /// Refuses malformed labels, unknown worlds and changed bindings without
+    /// mutating the catalog. The caller must establish the label's authority.
+    pub fn bind_jurisdiction(&mut self, name: &str, jurisdiction: &str) -> Result<()> {
+        validate_jurisdiction(jurisdiction)?;
+        let record = self.record_mut(name)?;
+        match record.jurisdiction.as_deref() {
+            Some(stored) if stored != jurisdiction => {
+                bail!("world {name:?} jurisdiction cannot be reassigned");
+            }
+            Some(_) => {}
+            None => record.jurisdiction = Some(jurisdiction.to_owned()),
+        }
+        Ok(())
+    }
+
     /// Empty host file for `root`, naming it by its canonical path so a
     /// reader in any working directory finds the same root. A server
     /// that opens its data root by a relative path (`id serve` runs in
@@ -1079,6 +1185,21 @@ impl HostLifecycle {
         self.lock().worlds.get(name).map(|record| record.state)
     }
 
+    /// Whether an existing catalog record exactly matches `partition`.
+    ///
+    /// `None` means there is no catalog record; this read-only check does not
+    /// admit or wake it, and creation may still admit a genuinely absent name.
+    pub(crate) fn catalog_partition_matches(
+        &self,
+        name: &str,
+        partition: Option<&str>,
+    ) -> Option<bool> {
+        self.lock()
+            .worlds
+            .get(name)
+            .map(|record| record.jurisdiction() == partition)
+    }
+
     /// A copy of the host file as it stands.
     pub fn snapshot(&self) -> HostFile {
         self.lock().clone()
@@ -1094,8 +1215,47 @@ impl HostLifecycle {
     /// world the host file does not know, and a failed save (nothing is
     /// recorded then).
     pub fn admit_wake(&self, name: &str) -> Result<Admission> {
+        self.admit_open(name, false, None)
+    }
+
+    /// Admit a hosted open against the partition explicitly configured for
+    /// its underlying storage. Existing catalog bindings must match exactly;
+    /// a new world records the supplied binding before storage is opened.
+    pub fn admit_open(
+        &self,
+        name: &str,
+        create: bool,
+        partition: Option<&str>,
+    ) -> Result<Admission> {
+        if let Some(partition) = partition {
+            validate_jurisdiction(partition)?;
+        }
         let mut file = self.lock();
-        self.admit_known(&mut file, name)
+        if let Some(record) = file.worlds.get(name) {
+            if record.jurisdiction() != partition {
+                bail!("world {name:?} is unavailable");
+            }
+            return self.admit_known(&mut file, name);
+        }
+        if !create {
+            bail!("no world {name:?} in this data root");
+        }
+        validate_name(name)?;
+        let mut next = file.clone();
+        let mut record = WorldRecord {
+            state: LifecycleState::Live,
+            history: vec![StateChange {
+                at_secs: now_secs(),
+                actor: ADMIN_CREATE.to_owned(),
+                prior: LifecycleState::Asleep,
+            }],
+            ..WorldRecord::default()
+        };
+        record.jurisdiction = partition.map(str::to_owned);
+        next.worlds.insert(name.to_owned(), record);
+        self.save(&next)?;
+        *file = next;
+        Ok(Admission::Created)
     }
 
     /// Admit an admin-authorised request that may create `name`: a world
@@ -1108,27 +1268,7 @@ impl HostLifecycle {
     /// As [`HostLifecycle::admit_wake`] for a known world; for a new one,
     /// refuses a name that cannot be a world directory, and a failed save.
     pub fn admit_create(&self, name: &str) -> Result<Admission> {
-        let mut file = self.lock();
-        if file.worlds.contains_key(name) {
-            return self.admit_known(&mut file, name);
-        }
-        validate_name(name)?;
-        let mut next = file.clone();
-        next.worlds.insert(
-            name.to_owned(),
-            WorldRecord {
-                state: LifecycleState::Live,
-                history: vec![StateChange {
-                    at_secs: now_secs(),
-                    actor: ADMIN_CREATE.to_owned(),
-                    prior: LifecycleState::Asleep,
-                }],
-                ..WorldRecord::default()
-            },
-        );
-        self.save(&next)?;
-        *file = next;
-        Ok(Admission::Created)
+        self.admit_open(name, true, None)
     }
 
     fn admit_known(&self, file: &mut HostFile, name: &str) -> Result<Admission> {
@@ -1178,8 +1318,11 @@ impl HostLifecycle {
             if !only_created {
                 return Ok(());
             }
-            file.worlds.remove(name);
-            return self.save(&file);
+            let mut next = file.clone();
+            next.worlds.remove(name);
+            self.save(&next)?;
+            *file = next;
+            return Ok(());
         }
         self.undo_live(&mut file, name, WAKE_ON_CONNECT)
     }
@@ -1187,7 +1330,7 @@ impl HostLifecycle {
     /// Take back the last change to `name` when it was `actor` bringing it
     /// from asleep to live, as if it never happened.
     fn undo_live(&self, file: &mut HostFile, name: &str, actor: &str) -> Result<()> {
-        let Some(record) = file.worlds.get_mut(name) else {
+        let Some(record) = file.worlds.get(name) else {
             return Ok(());
         };
         let woke_last = record
@@ -1197,9 +1340,15 @@ impl HostLifecycle {
         if record.state != LifecycleState::Live || !woke_last {
             return Ok(());
         }
+        let mut next = file.clone();
+        let Some(record) = next.worlds.get_mut(name) else {
+            return Ok(());
+        };
         record.state = LifecycleState::Asleep;
         record.history.pop();
-        self.save(file)
+        self.save(&next)?;
+        *file = next;
+        Ok(())
     }
 
     /// An operator act on a serving node (#10697): move `name` from `from`
@@ -1537,21 +1686,52 @@ fn host_limits() -> (WorldLimits, RuntimeLimits) {
 /// # Errors
 ///
 /// Fails for a name that cannot be a world directory, a missing world
-/// directory, and a replay failure.
+/// directory, a corrupt existing host file, a catalog/journal partition
+/// mismatch, and a replay failure. An absent catalog remains unassigned;
+/// a journal's binding never supplies authority missing from the catalog.
 pub async fn open_in_root(root: &Path, name: &str) -> Result<(WorldService, OpenReport)> {
+    validate_name(name)?;
+    let file = if HostFile::path_for(root).try_exists()? {
+        Some(HostFile::load(root)?)
+    } else {
+        None
+    };
+    let jurisdiction = file
+        .as_ref()
+        .and_then(|file| file.worlds.get(name))
+        .and_then(WorldRecord::jurisdiction);
+    open_in_root_with_jurisdiction(root, name, jurisdiction).await
+}
+
+// Both standalone replay and supervisor transitions use the catalog's label,
+// never a request or the journal sidecar. The journal rechecks under its lock
+// before reading/recovering bytes or opening ancillary world stores.
+async fn open_in_root_with_jurisdiction(
+    root: &Path,
+    name: &str,
+    jurisdiction: Option<&str>,
+) -> Result<(WorldService, OpenReport)> {
     validate_name(name)?;
     let dir = root.join(name);
     anyhow::ensure!(dir.is_dir(), "no world named {name:?} in this data root");
     let (world_limits, runtime_limits) = host_limits();
-    open_world(
-        &dir,
-        name,
-        world_limits,
-        runtime_limits,
-        |handle: WorldHandle| WorldService::new(handle, None),
-    )
-    .await
-    .with_context(|| format!("replaying world {name:?}"))
+    let service = |handle: WorldHandle| WorldService::new(handle, None);
+    let opened = match jurisdiction {
+        Some(jurisdiction) => {
+            open_world_in_partition(
+                &dir,
+                name,
+                jurisdiction,
+                world_limits,
+                runtime_limits,
+                None,
+                service,
+            )
+            .await
+        }
+        None => open_world(&dir, name, world_limits, runtime_limits, service).await,
+    };
+    opened.with_context(|| format!("replaying world {name:?}"))
 }
 
 /// Inspect `name` in the data root `root` that `file` describes, reading
@@ -2360,7 +2540,12 @@ impl Supervisor {
     /// already have validated (and, on success, recorded) the transition.
     /// Replay `name` from its journal without recording or holding it.
     async fn open_unrecorded(&self, name: &str) -> Result<(WorldService, OpenReport)> {
-        open_in_root(&self.root, name).await
+        let record = self
+            .file
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this data root"))?;
+        open_in_root_with_jurisdiction(&self.root, name, record.jurisdiction()).await
     }
 
     async fn replay_live(&mut self, name: &str) -> Result<OpenReport> {
@@ -3740,6 +3925,7 @@ mod tests {
                 }),
                 snapshots: None,
                 disk_limit_bytes: (pinned && !operator).then_some(1 << 20),
+                jurisdiction: None,
             });
         let file = (
             proptest::collection::hash_map(name, record, 0..5),
@@ -4115,5 +4301,175 @@ mod tests {
     #[test]
     fn the_snapshot_directory_name_is_not_a_world_name() {
         assert!(validate_name(SNAPSHOT_DIR_NAME).is_err());
+    }
+
+    #[test]
+    fn host_catalog_constructs_handoff_operations_from_its_world_partition() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds.insert(
+            "arena".to_owned(),
+            WorldRecord {
+                jurisdiction: Some("us".to_owned()),
+                ..WorldRecord::default()
+            },
+        );
+
+        let operations = file.handoff_operations("arena", 7).unwrap();
+        assert_eq!(operations.coordinator().world_jurisdiction(), Some("us"));
+        assert_eq!(operations.coordinator().region_map_epoch(), 7);
+        assert!(!operations.handoffs_enabled());
+    }
+
+    #[test]
+    fn destination_jurisdiction_host_catalog_roundtrip() {
+        // Oracle: source and destination authority come from stored records;
+        // explicit destination equality survives host-backed journal recovery.
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        for (name, label) in [("arena", "us"), ("target", "us"), ("foreign", "eu")] {
+            file.worlds.insert(
+                name.to_owned(),
+                WorldRecord {
+                    jurisdiction: Some(label.to_owned()),
+                    ..WorldRecord::default()
+                },
+            );
+        }
+        let owners = [crate::world::OwnerAssignment {
+            entity_ref: "entity-1".to_owned(),
+            owner: crate::world::EntityOwner {
+                region: "region-a".to_owned(),
+                owner_epoch: 4,
+            },
+            jurisdiction: Some("us".to_owned()),
+        }];
+        let mut ops = file
+            .recover_handoff_operations("arena", Vec::new(), 8, owners.clone())
+            .unwrap();
+        ops.set_enabled(true);
+        let before = ops.coordinator().clone();
+        assert!(
+            ops.begin_handoff_in_jurisdiction(
+                "h1",
+                "entity-1",
+                "us",
+                file.worlds["foreign"].jurisdiction(),
+                "module",
+                "schema",
+                100
+            )
+            .is_err()
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.begin_handoff_in_jurisdiction(
+            "h1",
+            "entity-1",
+            "region-b",
+            file.worlds["target"].jurisdiction(),
+            "module",
+            "schema",
+            100,
+        )
+        .unwrap();
+        let recovered = file
+            .recover_handoff_operations(
+                "arena",
+                ops.coordinator().journal().to_vec(),
+                8,
+                owners.clone(),
+            )
+            .unwrap();
+        assert_eq!(recovered.coordinator(), ops.coordinator());
+        assert!(!recovered.handoffs_enabled());
+
+        let mut foreign_owner = owners[0].clone();
+        foreign_owner.jurisdiction = Some("eu".to_owned());
+        let error = file
+            .recover_handoff_operations("arena", Vec::new(), 8, [foreign_owner])
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("partition jurisdiction does not match"));
+    }
+
+    #[test]
+    fn owner_jurisdiction_host_catalog_assignment() {
+        // Oracle: shard assignment uses stored catalog labels, never region
+        // names; mismatched authority leaves the complete coordinator untouched.
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        for (name, label) in [("arena", "us"), ("shard", "us"), ("foreign", "eu")] {
+            file.worlds.insert(
+                name.to_owned(),
+                WorldRecord {
+                    jurisdiction: Some(label.to_owned()),
+                    ..WorldRecord::default()
+                },
+            );
+        }
+        let mut ops = file.handoff_operations("arena", 7).unwrap();
+        let before = ops.coordinator().clone();
+        assert!(
+            ops.coordinator_mut()
+                .register_owner_in_jurisdiction(
+                    "e1",
+                    "us",
+                    3,
+                    file.worlds["foreign"].jurisdiction()
+                )
+                .is_err()
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.coordinator_mut()
+            .register_owner_in_jurisdiction("e1", "shard", 3, file.worlds["shard"].jurisdiction())
+            .unwrap();
+        assert_eq!(ops.coordinator().owner_of("e1").unwrap().region, "shard");
+        assert!(!ops.handoffs_enabled());
+    }
+
+    #[test]
+    fn host_catalog_refuses_handoff_operations_for_an_unassigned_world() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds
+            .insert("arena".to_owned(), WorldRecord::default());
+
+        let error = file.handoff_operations("arena", 7).unwrap_err();
+        assert!(format!("{error:#}").contains("world jurisdiction is not assigned"));
+    }
+
+    #[test]
+    fn host_catalog_recovers_handoff_operations_with_its_world_partition() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds.insert(
+            "arena".to_owned(),
+            WorldRecord {
+                jurisdiction: Some("eu".to_owned()),
+                ..WorldRecord::default()
+            },
+        );
+        let owners = [crate::world::OwnerAssignment {
+            entity_ref: "entity-1".to_owned(),
+            owner: crate::world::EntityOwner {
+                region: "region-1".to_owned(),
+                owner_epoch: 4,
+            },
+            jurisdiction: Some("eu".to_owned()),
+        }];
+
+        let operations = file
+            .recover_handoff_operations("arena", Vec::new(), 8, owners)
+            .unwrap();
+        assert_eq!(operations.coordinator().world_jurisdiction(), Some("eu"));
+        assert_eq!(operations.coordinator().region_map_epoch(), 8);
+        assert_eq!(
+            operations
+                .coordinator()
+                .owner_of("entity-1")
+                .unwrap()
+                .owner_epoch,
+            4
+        );
+        assert!(!operations.handoffs_enabled());
     }
 }

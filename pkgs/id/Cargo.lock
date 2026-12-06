@@ -5141,6 +5141,7 @@ dependencies = [
  "id-groups",
  "id-store",
  "id-sync",
+ "id-transport-nats",
  "id-web",
  "id-worlds",
  "iroh",
@@ -5341,6 +5342,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2 0.6.0",
+ "bao-tree",
  "base64 0.23.1",
  "blake3",
  "cbor-core",
@@ -5348,6 +5350,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "flate2",
  "futures-lite",
+ "futures-util",
  "idna",
  "iroh",
  "iroh-base",
@@ -5509,6 +5512,7 @@ dependencies = [
  "ecdsa",
  "k256 0.14.0",
  "p256 0.14.0",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5521,6 +5525,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
@@ -5684,6 +5689,13 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "id-transport-nats"
+version = "0.1.0"
+dependencies = [
+ "id-core",
 ]
 
 [[package]]

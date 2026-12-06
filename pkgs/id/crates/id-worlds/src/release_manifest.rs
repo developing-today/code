@@ -197,7 +197,8 @@ mod tests {
         assert_eq!(err.version, too_new);
         assert_eq!(err.window, JournalFormatWindow::current());
         assert!(
-            err.to_string().contains("outside this release's support window"),
+            err.to_string()
+                .contains("outside this release's support window"),
             "the refusal must name the window it fell outside: {err}"
         );
     }
@@ -207,8 +208,8 @@ mod tests {
     /// is never a journal header, so it stands in for below-floor.
     #[test]
     fn below_window_journal_is_refused_loudly() {
-        let err = check_journal_version(0)
-            .expect_err("a journal below the support floor must refuse");
+        let err =
+            check_journal_version(0).expect_err("a journal below the support floor must refuse");
         assert_eq!(err.version, 0);
     }
 

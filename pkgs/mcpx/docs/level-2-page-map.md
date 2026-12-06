@@ -135,7 +135,7 @@ Two smaller points from #1848 that pages must also get right:
   `MCPX_SCRIPT_DIRS`, `MCPX_RUNTIME` — and `docs/environment.md` is
   generated from it, with a test holding the two directions together
   (`scriptenv_test.go`). So the caller identity the plugin sets
-  (the retired V1 `plugin/opencode/mcpx-session.ts` adapter) and the names the generated
+  (the retired V1 [retired V1 session adapter](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts) adapter) and the names the generated
   client reads (`internal/codegen/emit.go`) are already declared, not
   hand-written. What an env-var page must add beyond the two
   generators is the small remainder neither declares — config

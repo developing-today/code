@@ -49,8 +49,8 @@ def _restic_env(env, password_env):
 
 def _latest_snapshot(db, repo, restic_bin, child_env, runner):
     cmd = [restic_bin, "--repo", repo, "snapshots", "--json", "--latest", "1"]
-    for tag in SNAPSHOT_TAGS + (f"db={db}",):
-        cmd += ["--tag", tag]
+    # Restic ORs repeated --tag filters; one comma-separated group is AND.
+    cmd += ["--tag", ",".join(SNAPSHOT_TAGS + (f"db={db}",))]
     result = runner(cmd, capture_output=True, text=True, env=child_env, check=False)
     if result.returncode != 0:
         raise VerificationError(
@@ -64,10 +64,42 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
         ) from exc
     if not isinstance(snapshots, list) or not snapshots:
         raise VerificationError(f"database {db}: no class-a snapshot is available")
-    snapshot_id = snapshots[0].get("id") if isinstance(snapshots[0], dict) else None
-    if not isinstance(snapshot_id, str) or not snapshot_id:
-        raise VerificationError(f"database {db}: newest snapshot has no id")
-    return snapshot_id
+
+    candidates = []
+    for snapshot in snapshots:
+        if (
+            not isinstance(snapshot, dict)
+            or not isinstance(snapshot.get("id"), str)
+            or not snapshot["id"]
+            or not isinstance(snapshot.get("hostname"), str)
+            or not isinstance(snapshot.get("paths"), list)
+            or any(not isinstance(path, str) for path in snapshot["paths"])
+            or not isinstance(snapshot.get("time"), str)
+        ):
+            raise VerificationError(
+                f"database {db}: restic returned a malformed snapshot record"
+            )
+        try:
+            timestamp = datetime.fromisoformat(snapshot["time"].replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise VerificationError(
+                f"database {db}: snapshot {snapshot['id']} has an invalid timestamp"
+            ) from exc
+        if timestamp.utcoffset() is None:
+            raise VerificationError(
+                f"database {db}: snapshot {snapshot['id']} timestamp has no timezone"
+            )
+        try:
+            timestamp_utc = timestamp.astimezone(timezone.utc)
+        except (OverflowError, ValueError) as exc:
+            raise VerificationError(
+                f"database {db}: snapshot {snapshot['id']} timestamp is out of range"
+            ) from exc
+        candidates.append((timestamp_utc, snapshot["id"]))
+
+    # Restic --latest is per host/path. Break equal-time ties by ID so array
+    # ordering never changes which snapshot the verifier selects.
+    return max(candidates)[1]
 
 
 def _restore_one(
@@ -109,6 +141,8 @@ def _restore_one(
         )
     try:
         expected = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(expected, dict):
+            raise ValueError("manifest must be a JSON object")
         exported_at = expected["exported_at"]
         tables = expected["tables"]
         if (
@@ -118,7 +152,6 @@ def _restore_one(
             or any(
                 not isinstance(table, dict)
                 or not isinstance(table.get("name"), str)
-                or not isinstance(table.get("rows"), int)
                 or not isinstance(table.get("sha256"), str)
                 for table in tables
             )
@@ -126,9 +159,22 @@ def _restore_one(
             raise ValueError(
                 "manifest identifies another database or has no export time"
             )
+        table_names = set()
+        for table in tables:
+            name = table["name"]
+            # JSON booleans are Python ints, and True == 1. Reject them before
+            # comparing evidence so a malformed manifest cannot verify as ok.
+            rows = table.get("rows")
+            if type(rows) is not int or rows < 0:
+                raise ValueError(
+                    f"table {name} row count must be a nonnegative integer"
+                )
+            if name in table_names:
+                raise ValueError(f"duplicate table entry {name}")
+            table_names.add(name)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         raise VerificationError(
-            f"database {db}: restored manifest is unreadable"
+            f"database {db}: restored manifest is unreadable ({exc})"
         ) from exc
 
     dump = scratch / f"{db}.sql"
@@ -245,7 +291,6 @@ def run_verify(
     if not isinstance(repo, str) or not repo.strip():
         raise VerificationError("repository URL must be non-empty")
     environment = os.environ if env is None else env
-    child_env = _restic_env(environment, password_env)
     record_dir = Path(record_dir)
     scratch_root = Path(scratch_parent) if scratch_parent else None
     verified_at = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -253,6 +298,9 @@ def run_verify(
     result = "ok"
     detail = "all three database dumps and table manifests match"
     try:
+        # Credential failure is a failed attempt, not permission to retain an
+        # earlier success receipt. Validate before scratch or subprocess work.
+        child_env = _restic_env(environment, password_env)
         if scratch_root is not None:
             scratch_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(

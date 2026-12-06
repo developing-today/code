@@ -79,6 +79,12 @@ pub trait WorldOpener: Send + Sync + 'static {
     /// Names of the worlds in storage.
     fn list(&self) -> Vec<String>;
 
+    /// Explicit server-configured storage partition, never a client hint or a
+    /// value inferred from a journal. `None` denotes legacy unassigned storage.
+    fn partition(&self) -> Option<&str> {
+        None
+    }
+
     /// Whether a closed world can be reopened from storage. Only durable
     /// worlds are ever evicted.
     fn durable(&self) -> bool;
@@ -668,10 +674,12 @@ impl WorldHub {
             if snapshot.hotness.band > hotness.band {
                 hotness.band = snapshot.hotness.band;
             }
-            hotness.fired.extend(snapshot.hotness.fired.iter().map(|fired| FiredSignal {
-                signal: fired.signal,
-                band: fired.band,
-            }));
+            hotness
+                .fired
+                .extend(snapshot.hotness.fired.iter().map(|fired| FiredSignal {
+                    signal: fired.signal,
+                    band: fired.band,
+                }));
         }
         if let Ok(mut controller) = self.inner.overload.lock() {
             controller.observe(&hotness, &host);
@@ -683,10 +691,10 @@ impl WorldHub {
     /// refreshes it from the current shared metrics before this is read.
     #[must_use]
     pub fn overload_report(&self) -> OverloadReport {
-        self.inner
-            .overload
-            .lock()
-            .map_or_else(|_| OverloadReport::default(), |controller| controller.report())
+        self.inner.overload.lock().map_or_else(
+            |_| OverloadReport::default(),
+            |controller| controller.report(),
+        )
     }
 
     /// Claim `name` (default world when `None`) for a session.

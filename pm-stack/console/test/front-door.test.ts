@@ -168,23 +168,14 @@ test("an unknown browser page gets the front-door 404 with app chrome and servin
 test("known target pages and API requests keep their existing routing", async () => {
   const known = { state: 0 };
   expect(
-    (
-      await route(
-        new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }),
-        io(known),
-      )
-    ).status,
+    (await route(new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }), io(known))).status,
   ).toBe(200);
   expect(known.state).toBe(1);
 
   const api = { state: 0 };
   expect(
-    (
-      await route(
-        new Request("https://pm.security.cab/api/not-a-page", { headers: { accept: "text/html" } }),
-        io(api),
-      )
-    ).status,
+    (await route(new Request("https://pm.security.cab/api/not-a-page", { headers: { accept: "text/html" } }), io(api)))
+      .status,
   ).toBe(200);
   expect(api.state).toBe(1);
 });
@@ -270,10 +261,10 @@ test("a failed hosted GET falls to the tunnel and records the fall", async () =>
       calls.failed++;
     },
   } as unknown as Io;
-  const response = await route(
-    new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }),
-    { ...dependencies, now: () => 1_765_000_000_000 } as unknown as Io,
-  );
+  const response = await route(new Request("https://pm.security.cab/board", { headers: { accept: "text/html" } }), {
+    ...dependencies,
+    now: () => 1_765_000_000_000,
+  } as unknown as Io);
 
   expect(response.status).toBe(200);
   expect(await response.text()).toBe("real tunnel board");
