@@ -1143,6 +1143,21 @@ impl HostLifecycle {
         self.lock().worlds.get(name).map(|record| record.state)
     }
 
+    /// Whether an existing catalog record exactly matches `partition`.
+    ///
+    /// `None` means there is no catalog record; this read-only check does not
+    /// admit or wake it, and creation may still admit a genuinely absent name.
+    pub(crate) fn catalog_partition_matches(
+        &self,
+        name: &str,
+        partition: Option<&str>,
+    ) -> Option<bool> {
+        self.lock()
+            .worlds
+            .get(name)
+            .map(|record| record.jurisdiction() == partition)
+    }
+
     /// A copy of the host file as it stands.
     pub fn snapshot(&self) -> HostFile {
         self.lock().clone()
@@ -1158,8 +1173,47 @@ impl HostLifecycle {
     /// world the host file does not know, and a failed save (nothing is
     /// recorded then).
     pub fn admit_wake(&self, name: &str) -> Result<Admission> {
+        self.admit_open(name, false, None)
+    }
+
+    /// Admit a hosted open against the partition explicitly configured for
+    /// its underlying storage. Existing catalog bindings must match exactly;
+    /// a new world records the supplied binding before storage is opened.
+    pub fn admit_open(
+        &self,
+        name: &str,
+        create: bool,
+        partition: Option<&str>,
+    ) -> Result<Admission> {
+        if let Some(partition) = partition {
+            validate_jurisdiction(partition)?;
+        }
         let mut file = self.lock();
-        self.admit_known(&mut file, name)
+        if let Some(record) = file.worlds.get(name) {
+            if record.jurisdiction() != partition {
+                bail!("world {name:?} is unavailable");
+            }
+            return self.admit_known(&mut file, name);
+        }
+        if !create {
+            bail!("no world {name:?} in this data root");
+        }
+        validate_name(name)?;
+        let mut next = file.clone();
+        let mut record = WorldRecord {
+            state: LifecycleState::Live,
+            history: vec![StateChange {
+                at_secs: now_secs(),
+                actor: ADMIN_CREATE.to_owned(),
+                prior: LifecycleState::Asleep,
+            }],
+            ..WorldRecord::default()
+        };
+        record.jurisdiction = partition.map(str::to_owned);
+        next.worlds.insert(name.to_owned(), record);
+        self.save(&next)?;
+        *file = next;
+        Ok(Admission::Created)
     }
 
     /// Admit an admin-authorised request that may create `name`: a world
@@ -1172,27 +1226,7 @@ impl HostLifecycle {
     /// As [`HostLifecycle::admit_wake`] for a known world; for a new one,
     /// refuses a name that cannot be a world directory, and a failed save.
     pub fn admit_create(&self, name: &str) -> Result<Admission> {
-        let mut file = self.lock();
-        if file.worlds.contains_key(name) {
-            return self.admit_known(&mut file, name);
-        }
-        validate_name(name)?;
-        let mut next = file.clone();
-        next.worlds.insert(
-            name.to_owned(),
-            WorldRecord {
-                state: LifecycleState::Live,
-                history: vec![StateChange {
-                    at_secs: now_secs(),
-                    actor: ADMIN_CREATE.to_owned(),
-                    prior: LifecycleState::Asleep,
-                }],
-                ..WorldRecord::default()
-            },
-        );
-        self.save(&next)?;
-        *file = next;
-        Ok(Admission::Created)
+        self.admit_open(name, true, None)
     }
 
     fn admit_known(&self, file: &mut HostFile, name: &str) -> Result<Admission> {
@@ -1242,8 +1276,11 @@ impl HostLifecycle {
             if !only_created {
                 return Ok(());
             }
-            file.worlds.remove(name);
-            return self.save(&file);
+            let mut next = file.clone();
+            next.worlds.remove(name);
+            self.save(&next)?;
+            *file = next;
+            return Ok(());
         }
         self.undo_live(&mut file, name, WAKE_ON_CONNECT)
     }
@@ -1251,7 +1288,7 @@ impl HostLifecycle {
     /// Take back the last change to `name` when it was `actor` bringing it
     /// from asleep to live, as if it never happened.
     fn undo_live(&self, file: &mut HostFile, name: &str, actor: &str) -> Result<()> {
-        let Some(record) = file.worlds.get_mut(name) else {
+        let Some(record) = file.worlds.get(name) else {
             return Ok(());
         };
         let woke_last = record
@@ -1261,9 +1298,15 @@ impl HostLifecycle {
         if record.state != LifecycleState::Live || !woke_last {
             return Ok(());
         }
+        let mut next = file.clone();
+        let Some(record) = next.worlds.get_mut(name) else {
+            return Ok(());
+        };
         record.state = LifecycleState::Asleep;
         record.history.pop();
-        self.save(file)
+        self.save(&next)?;
+        *file = next;
+        Ok(())
     }
 
     /// An operator act on a serving node (#10697): move `name` from `from`

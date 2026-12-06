@@ -20,6 +20,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::host::WorldRecord;
+
 use super::CoordinatorJournalEntry;
 
 /// Age after which an exported handoff with no coordinator-observed
@@ -261,6 +263,13 @@ pub enum CoordinatorError {
     /// machine; automatic recovery stops (design §5).
     #[error("coordinator journal integrity error: {0}")]
     Integrity(String),
+    /// The world has no authoritative stored jurisdiction.
+    #[error("world jurisdiction is not assigned")]
+    WorldJurisdictionUnassigned,
+    /// The requested coordinator partition differs from the world's
+    /// stored jurisdiction.
+    #[error("coordinator jurisdiction does not match the world's jurisdiction")]
+    PartitionMismatch,
 }
 
 impl fmt::Display for HandoffStage {
@@ -287,13 +296,16 @@ pub struct Coordinator {
     active: BTreeMap<String, ActiveHandoff>,
     used_handoff_ids: BTreeSet<String>,
     region_map_epoch: u64,
+    world_jurisdiction: Option<String>,
 }
 
 impl Coordinator {
     /// A coordinator with an empty journal and owner map at the given
     /// region-map epoch. Seed owners with
     /// [`Coordinator::register_owner`], or rebuild from a journal with
-    /// [`Coordinator::recover`].
+    /// [`Coordinator::recover`]. This legacy constructor is unbound and
+    /// provides no jurisdiction assurance; hosted callers must use a checked
+    /// constructor rather than infer authority from a region name.
     #[must_use]
     pub fn new(region_map_epoch: u64) -> Self {
         Self {
@@ -302,7 +314,49 @@ impl Coordinator {
             active: BTreeMap::new(),
             used_handoff_ids: BTreeSet::new(),
             region_map_epoch,
+            world_jurisdiction: None,
         }
+    }
+
+    /// Create a coordinator bound to a world's stored jurisdiction.
+    /// The requested shard/coordinator partition must match the immutable
+    /// catalog binding before coordinator state is initialized.
+    ///
+    /// This opt-in creation seam is not yet called by the hosted lifecycle.
+    /// It records a jurisdiction label, not world identity or catalog provenance,
+    /// and does not fence owner registration, handoff destinations or receipts.
+    /// The caller must obtain `world` from its authoritative catalog.
+    pub fn new_for_world(
+        world: &WorldRecord,
+        coordinator_jurisdiction: &str,
+        region_map_epoch: u64,
+    ) -> Result<Self, CoordinatorError> {
+        let world_jurisdiction =
+            Self::validate_world_jurisdiction(world, coordinator_jurisdiction)?;
+        let mut coordinator = Self::new(region_map_epoch);
+        coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
+        Ok(coordinator)
+    }
+
+    fn validate_world_jurisdiction<'a>(
+        world: &'a WorldRecord,
+        coordinator_jurisdiction: &str,
+    ) -> Result<&'a str, CoordinatorError> {
+        let world_jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        if world_jurisdiction != coordinator_jurisdiction {
+            return Err(CoordinatorError::PartitionMismatch);
+        }
+        Ok(world_jurisdiction)
+    }
+
+    /// The stored jurisdiction this coordinator is bound to, when created
+    /// through [`Coordinator::new_for_world`] or recovered through
+    /// [`Coordinator::recover_for_world`].
+    #[must_use]
+    pub fn world_jurisdiction(&self) -> Option<&str> {
+        self.world_jurisdiction.as_deref()
     }
 
     /// Rebuild a coordinator by replaying its journal (design #2818
@@ -312,6 +366,11 @@ impl Coordinator {
     /// advance both. Any entry sequence this state machine could not
     /// have produced is an [`CoordinatorError::Integrity`] error and
     /// recovery stops.
+    ///
+    /// Journal entries do not carry jurisdiction. This legacy recovery API
+    /// always returns an unbound coordinator, even after a bound live instance
+    /// wrote the journal. Hosted recovery must independently revalidate the
+    /// catalog and requested partition; this API does not preserve authority.
     pub fn recover(
         journal: Vec<CoordinatorJournalEntry>,
         region_map_epoch: u64,
@@ -323,11 +382,35 @@ impl Coordinator {
             active: BTreeMap::new(),
             used_handoff_ids: BTreeSet::new(),
             region_map_epoch,
+            world_jurisdiction: None,
         };
         for entry in journal {
             coordinator.replay(&entry)?;
             coordinator.journal.push(entry);
         }
+        Ok(coordinator)
+    }
+
+    /// Replay a coordinator journal bound to a world's stored jurisdiction.
+    /// Validate the catalog binding before consuming `owners` or replaying any
+    /// entry, then preserve the replay semantics of [`Coordinator::recover`].
+    ///
+    /// This opt-in seam is not wired into the hosted lifecycle. The caller must
+    /// obtain `world` from its authoritative catalog. Label equality does not
+    /// authenticate world identity, catalog provenance, owners, epoch or journal;
+    /// journal entries carry no jurisdiction and cannot establish this binding.
+    /// See the [authority limits and verification contract](../../../../../../doc/2026-12-06T01-02-00Z_design_checked_coordinator_recovery/2026-12-06T01-02-00Z_design_checked_coordinator_recovery.md).
+    pub fn recover_for_world(
+        world: &WorldRecord,
+        coordinator_jurisdiction: &str,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+    ) -> Result<Self, CoordinatorError> {
+        let world_jurisdiction =
+            Self::validate_world_jurisdiction(world, coordinator_jurisdiction)?;
+        let mut coordinator = Self::recover(journal, region_map_epoch, owners)?;
+        coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
         Ok(coordinator)
     }
 
@@ -931,11 +1014,173 @@ fn check_receipt_start(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::path::Path;
+
+    use crate::host::{HostFile, WorldRecord};
+
     use super::*;
 
     const ENTITY: &str = "entity-1";
     const HANDOFF: &str = "0123456789abcdef0123456789abcdef";
     const DIGEST: &str = "blake3:payload";
+
+    fn world_with_jurisdiction(jurisdiction: &str) -> WorldRecord {
+        let mut host = HostFile::empty(Path::new("/srv/id-worlds"));
+        host.worlds
+            .insert("arena".to_owned(), WorldRecord::default());
+        host.bind_jurisdiction("arena", jurisdiction).unwrap();
+        host.worlds.remove("arena").unwrap()
+    }
+
+    #[test]
+    fn partition_bound_coordinator_uses_stored_world_jurisdiction() {
+        // Oracle: a stored jurisdiction must equal the requested partition;
+        // caller input cannot reassign a world's catalog binding.
+        let world = world_with_jurisdiction("us");
+        let coordinator = Coordinator::new_for_world(&world, "us", 7).unwrap();
+        assert_eq!(coordinator.world_jurisdiction(), Some("us"));
+
+        assert_eq!(
+            Coordinator::new_for_world(&world, "eu", 7).unwrap_err(),
+            CoordinatorError::PartitionMismatch
+        );
+    }
+
+    #[test]
+    fn partition_bound_coordinator_refuses_unassigned_world() {
+        // Oracle: missing authority fails closed; there is no default partition.
+        let world = WorldRecord::default();
+        assert_eq!(
+            Coordinator::new_for_world(&world, "us", 7).unwrap_err(),
+            CoordinatorError::WorldJurisdictionUnassigned
+        );
+    }
+
+    proptest::proptest! {
+        // Oracle: equality of the trusted stored and requested labels is the
+        // entire construction predicate, independent of epoch and label value.
+        #[test]
+        fn partition_bound_coordinator_matches_equality_model(
+            stored in "[a-z][a-z0-9-]{0,15}",
+            requested in "[a-z][a-z0-9-]{0,15}",
+            epoch in proptest::num::u64::ANY,
+        ) {
+            let world = world_with_jurisdiction(&stored);
+            let result = Coordinator::new_for_world(&world, &requested, epoch);
+            proptest::prop_assert_eq!(result.is_ok(), stored == requested);
+            if let Ok(coordinator) = result {
+                proptest::prop_assert_eq!(coordinator.world_jurisdiction(), Some(stored.as_str()));
+                proptest::prop_assert_eq!(coordinator.region_map_epoch(), epoch);
+                proptest::prop_assert!(coordinator.journal().is_empty());
+            }
+            // Include the successful case even when generated labels differ.
+            let same = Coordinator::new_for_world(&world, &stored, epoch).unwrap();
+            proptest::prop_assert_eq!(same.world_jurisdiction(), Some(stored.as_str()));
+        }
+    }
+
+    #[test]
+    fn checked_recovery_retains_binding_and_handoff_replay_state() {
+        // Oracle: legacy replay plus only the authoritative jurisdiction label.
+        let world = world_with_jurisdiction("us");
+        let mut live = imported();
+        live.complete(HANDOFF).unwrap();
+        for prefix in 1..=live.journal().len() {
+            let journal = live.journal()[..prefix].to_vec();
+            let owners = coordinator().owners;
+            let mut expected = Coordinator::recover(journal.clone(), 7, owners.clone()).unwrap();
+            expected.world_jurisdiction = Some("us".to_owned());
+            let checked = Coordinator::recover_for_world(&world, "us", journal, 7, owners).unwrap();
+            assert_eq!(checked.world_jurisdiction(), Some("us"));
+            assert_eq!(checked, expected);
+        }
+    }
+
+    #[test]
+    fn checked_recovery_valid_binding_preserves_integrity_errors() {
+        // Oracle: the existing replay integrity decision is unchanged.
+        let world = world_with_jurisdiction("us");
+        let journal = vec![CoordinatorJournalEntry::HandoffExportObserved {
+            handoff_id: HANDOFF.to_owned(),
+            payload_digest: DIGEST.to_owned(),
+            observed_at: 2_000,
+        }];
+        let expected = Coordinator::recover(journal.clone(), 7, []).unwrap_err();
+        assert_eq!(
+            Coordinator::recover_for_world(&world, "us", journal, 7, []).unwrap_err(),
+            expected
+        );
+    }
+
+    proptest::proptest! {
+        // Oracle: missing stored authority fails first; otherwise exact equality
+        // permits replay. Invalid authority must not convert/consume the owners.
+        #[test]
+        fn checked_recovery_matches_equality_model_before_replay(
+            stored in "[a-z][a-z0-9-]{0,15}",
+            requested in "[a-z][a-z0-9-]{0,15}",
+            epoch in proptest::num::u64::ANY,
+        ) {
+            for binding in [None, Some(stored.as_str())] {
+                let world = binding.map_or_else(WorldRecord::default, world_with_jurisdiction);
+                // Always exercise success as well as generated mismatches.
+                for requested in [requested.as_str(), stored.as_str()] {
+                    let converted = std::cell::Cell::new(false);
+                    let consumed = std::cell::Cell::new(false);
+                    struct Owners<'a> {
+                        converted: &'a std::cell::Cell<bool>,
+                        consumed: &'a std::cell::Cell<bool>,
+                    }
+                    impl<'a> IntoIterator for Owners<'a> {
+                        type Item = (String, EntityOwner);
+                        type IntoIter = Box<dyn Iterator<Item = Self::Item> + 'a>;
+                        fn into_iter(self) -> Self::IntoIter {
+                            self.converted.set(true);
+                            Box::new(std::iter::once_with(move || {
+                                self.consumed.set(true);
+                                (ENTITY.to_owned(), EntityOwner {
+                                    region: "region-a".to_owned(),
+                                    owner_epoch: 3,
+                                })
+                            }))
+                        }
+                    }
+                    let expected_error = match binding {
+                        None => Some(CoordinatorError::WorldJurisdictionUnassigned),
+                        Some(label) if label != requested => Some(CoordinatorError::PartitionMismatch),
+                        Some(_) => None,
+                    };
+                    // An invalid replay must not override an authority refusal.
+                    let journal = if expected_error.is_some() {
+                        vec![CoordinatorJournalEntry::HandoffExportObserved {
+                            handoff_id: HANDOFF.to_owned(),
+                            payload_digest: DIGEST.to_owned(),
+                            observed_at: 2_000,
+                        }]
+                    } else {
+                        Vec::new()
+                    };
+                    let result = Coordinator::recover_for_world(
+                        &world, requested, journal, epoch,
+                        Owners { converted: &converted, consumed: &consumed },
+                    );
+                    if let Some(error) = expected_error {
+                        proptest::prop_assert_eq!(result, Err(error));
+                        proptest::prop_assert!(!converted.get());
+                        proptest::prop_assert!(!consumed.get());
+                    } else {
+                        let checked = result.unwrap();
+                        proptest::prop_assert_eq!(checked.world_jurisdiction(), binding);
+                        proptest::prop_assert_eq!(checked.region_map_epoch(), epoch);
+                        proptest::prop_assert_eq!(&checked.owners, &coordinator().owners);
+                        proptest::prop_assert!(checked.journal().is_empty());
+                        proptest::prop_assert!(converted.get());
+                        proptest::prop_assert!(consumed.get());
+                    }
+                }
+            }
+        }
+    }
 
     fn coordinator() -> Coordinator {
         let mut c = Coordinator::new(7);

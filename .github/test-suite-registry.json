@@ -106,7 +106,12 @@
     },
     {
       "id": "id.rust.unit",
-      "paths": ["pkgs/id/src/**", "pkgs/id/crates/id-core/src/**", "pkgs/id/crates/id-store/src/**", "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"],
+      "paths": [
+        "pkgs/id/src/**",
+        "pkgs/id/crates/id-core/src/**",
+        "pkgs/id/crates/id-store/src/**",
+        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
+      ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -1487,6 +1492,20 @@
       "status": "mapped",
       "related_issues": [17911, 17729],
       "reason": "Wired suite registered by #17911: laptop-agent-tests.yml (active; workflow_dispatch + push to main + pull_request on pkgs/laptop-agent/**) asserts all 7 suite files exist, then runs python3 -m unittest discover with a non-vacuous guard; latest main run completed/success 2026-11-30T22:12:06Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+    },
+    {
+      "id": "pm-service.project-reconcile",
+      "paths": ["pm-stack/pm-service/tools/project-reconcile.test.sh"],
+      "invocation": "bash pm-stack/pm-service/tools/project-reconcile.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test Project reconcile shell suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [10972, 19441],
+      "reason": "Hermetic PATH-stub fixtures cover lease fencing, hosted sync, partial-add convergence, and epic discovery Kind; the workflow asserts the suite file exists before running it."
     },
     {
       "id": "pm-service.tenant-store",
@@ -3375,6 +3394,7 @@
         "pkgs/id/crates/id-core/tests/social_graph_traversal.rs",
         "pkgs/id/crates/id-core/tests/succeeds_dag.rs",
         "pkgs/id/crates/id-core/tests/swarm_bench.rs",
+        "pkgs/id/crates/id-core/tests/swarm_live.rs",
         "pkgs/id/crates/id-core/tests/typed_value.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
@@ -3628,6 +3648,7 @@
         "pkgs/id/crates/id-sync/tests/part_c_profile_compat.rs",
         "pkgs/id/crates/id-worlds/tests/kitty_golden.rs",
         "pkgs/id/crates/id-worlds/tests/partitioned_host_storage.rs",
+        "pkgs/id/crates/id-worlds/tests/hosted_partition_admission.rs",
         "pkgs/id/crates/id-worlds/tests/replication_chaos_harness.rs",
         "pkgs/id/crates/id-worlds/tests/replication_lag_reconnect.rs",
         "pkgs/id/crates/id-worlds/tests/replication_partition_heal.rs"

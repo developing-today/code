@@ -4871,6 +4871,129 @@ mod tests {
         wasm
     }
 
+    /// Oracle: verified same-line/newer identities are the only candidates;
+    /// unauthorized replies are identical regardless of world/install existence,
+    /// and discovery preserves the module, provenance, sequence and history.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn session_admin_program_update_discovery_is_read_only_and_admin_gated() {
+        use crate::world::InstallPolicy;
+
+        let author = SigningKey::from_bytes(&[61; 32]);
+        let other_author = SigningKey::from_bytes(&[62; 32]);
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        let mut tampered = counter_release(&author, "counter", 3, counter_v2_payload()).record();
+        tampered.manifest = tampered.manifest.replace("counter", "countex");
+        let offered = vec![
+            v2.record(),
+            counter_release(&author, "counter", 1, counter_v2_payload()).record(),
+            counter_release(&author, "other", 3, counter_v2_payload()).record(),
+            counter_release(&other_author, "counter", 3, counter_v2_payload()).record(),
+            tampered,
+            v2.record(),
+            counter_release(&author, "counter", 0, counter_v2_payload()).record(),
+        ];
+        for policy in [InstallPolicy::Pinned, InstallPolicy::Tracking] {
+            let (service, world, guest, _) = counted_bundle_world(&author, policy).await;
+            let hash_before = service.active_module_hash().await;
+            let provenance_before = service.active_module_provenance().await;
+            let sequence_before = world
+                .snapshot(guest.clone())
+                .await
+                .unwrap()
+                .current_sequence;
+            let history_before = admin_history(service.clone()).await;
+
+            // Omission, null, invalid/guest and oversized credentials must all
+            // fail before looking up even a nonexistent named world.
+            for token in [
+                None,
+                Some(serde_json::Value::Null),
+                Some(serde_json::json!("")),
+                Some(serde_json::json!("wrong")),
+                Some(serde_json::json!(guest.expose())),
+                Some(serde_json::json!("x".repeat(MAX_ADMIN_TOKEN_BYTES + 1))),
+            ] {
+                for name in ["lobby", "does-not-exist"] {
+                    let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+                    let mut frame = serde_json::json!({
+                        "type": "discover_updates", "world": name, "offered": offered,
+                    });
+                    if let Some(token) = token.clone() {
+                        frame["admin_token"] = token;
+                    }
+                    peer.say(frame).await;
+                    assert_eq!(
+                        peer.next().await.unwrap(),
+                        serde_json::json!({
+                            "type": "error", "message": "admin denied",
+                        })
+                    );
+                    assert!(peer.next().await.is_none());
+                    peer.close().await;
+                }
+            }
+            let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "discover_updates", "admin_token": "admin", "offered": offered,
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "updates_discovered");
+            assert_eq!(reply["candidates"], serde_json::json!([v2.identity()]));
+            let unverified = reply["unverified"].as_array().unwrap();
+            assert_eq!(unverified.len(), 1);
+            assert_eq!(unverified[0][0], 4);
+            assert!(
+                unverified[0][1]
+                    .as_str()
+                    .unwrap()
+                    .contains("bundle_signature")
+            );
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+            assert_eq!(service.active_module_hash().await, hash_before);
+            assert_eq!(service.active_module_provenance().await, provenance_before);
+            assert_eq!(
+                world
+                    .snapshot(guest.clone())
+                    .await
+                    .unwrap()
+                    .current_sequence,
+                sequence_before
+            );
+            assert_eq!(admin_history(service.clone()).await, history_before);
+            assert!(shows_count(&world, &guest, 2).await);
+        }
+
+        // Even an existing world with no bundle must not disclose that fact
+        // until the admin authenticates.
+        let raw_world =
+            WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let raw_service = WorldService::new(raw_world, Some("admin".to_owned()));
+        for token in [None, Some("wrong"), Some("admin")] {
+            let mut peer = Peer::connect(raw_service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "discover_updates", "admin_token": token, "offered": [],
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "error");
+            if token == Some("admin") {
+                assert!(
+                    reply["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("not a bundle install")
+                );
+            } else {
+                assert_eq!(reply["message"], "admin denied");
+            }
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+        }
+    }
+
     /// #8546 acceptance: a pinned install is only reported on until the
     /// owner approves; the approved update carries the running state, and
     /// the install record names the new identity with the policy kept.

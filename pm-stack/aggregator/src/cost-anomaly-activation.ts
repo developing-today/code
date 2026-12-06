@@ -28,11 +28,7 @@
 import type { CostEvidence } from "./cost-anomaly.ts";
 import type { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import { loadCostAnomalyEvidence, type CostAnomalyProducerDeps } from "./cost-anomaly-producer.ts";
-import {
-  certifiedBusiestRoot,
-  certifiedClosedChildren,
-  certifiedSourceTotal,
-} from "./cost-anomaly-rollup-sources.ts";
+import { certifiedBusiestRoot, certifiedClosedChildren, certifiedSourceTotal } from "./cost-anomaly-rollup-sources.ts";
 
 export const COST_ANOMALY_ENABLED_ENV = "PM_COST_ANOMALY_ENABLED";
 

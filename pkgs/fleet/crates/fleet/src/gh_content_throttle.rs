@@ -688,7 +688,9 @@ pub fn acquire(
         Ok(conn.last_insert_rowid())
     })?;
     let started = now;
-    let outcome = wait_for_grant(&conn, &ledger, settings, clock, slot_id, repo, kind, started);
+    let outcome = wait_for_grant(
+        &conn, &ledger, settings, clock, slot_id, repo, kind, started,
+    );
     if let Err(refusal) = &outcome {
         if !matches!(refusal, Refusal::Infra(_)) {
             let at = clock.now();
