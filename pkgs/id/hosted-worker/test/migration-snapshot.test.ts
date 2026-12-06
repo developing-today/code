@@ -48,7 +48,7 @@ function fakeBucket() {
   };
 }
 
-function makeDO(jurisdiction: string) {
+function makeDO(jurisdiction: string, tenantDatabaseId?: string) {
   const bucket = fakeBucket();
   const state = {
     id: { name: A },
@@ -63,6 +63,7 @@ function makeDO(jurisdiction: string) {
       : jurisdiction === "eu"
         ? { BLOBS_EU: bucket }
         : { BLOBS_FEDRAMP: bucket };
+  if (tenantDatabaseId !== undefined) Object.assign(env, { TENANT_DB_ID: tenantDatabaseId });
   return { d: new UserDO(state as never, env as never), bucket, jurisdiction };
 }
 
@@ -189,6 +190,45 @@ test("import, stage, then activate after the switch: the target serves the sourc
   assert.equal((exported.body.blobs as unknown[]).length, 1);
   assert.equal(exported.body.jurisdiction, "eu");
   assert.equal((await call(dst, routed(dst, "/v1/kv/after", { method: "PUT", body: "moved" }))).status, 200);
+});
+
+test("a tenant Worker UserDO stays fail-closed until activation proves the bound D1 id", async () => {
+  const src = await seedSource();
+  const snap = await snapshotOf(src);
+  const databaseId = "11111111-2222-3333-4444-555555555555";
+  const dst = makeDO("eu", databaseId);
+
+  // A fresh script-local namespace must never serve an empty UserDO.
+  const fresh = await call(dst, routed(dst, "/v1/kv/note"));
+  assert.equal(fresh.status, 503);
+  assert.equal(fresh.body.error, "tenant_worker_not_activated");
+
+  assert.equal((await call(dst, control(dst, "/v1/migration/import", snap))).status, 200);
+  const noDatabaseProof = await call(dst, control(dst, "/v1/migration/activate", {
+    migration_id: "m-1",
+    routing_epoch: 2,
+  }));
+  assert.equal(noDatabaseProof.status, 409);
+  assert.equal(noDatabaseProof.body.error, "tenant_database_proof_mismatch");
+
+  const wrongDatabaseProof = await call(dst, control(dst, "/v1/migration/activate", {
+    migration_id: "m-1",
+    routing_epoch: 2,
+    tenant_database_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+  }));
+  assert.equal(wrongDatabaseProof.status, 409);
+  assert.equal(wrongDatabaseProof.body.error, "tenant_database_proof_mismatch");
+
+  for (const [key, value] of src.bucket.objects) dst.bucket.objects.set(key, value);
+  const active = await call(dst, control(dst, "/v1/migration/activate", {
+    migration_id: "m-1",
+    routing_epoch: 2,
+    tenant_database_id: databaseId,
+  }));
+  assert.equal(active.status, 200, JSON.stringify(active.body));
+  const served = await call(dst, routed(dst, "/v1/kv/note"));
+  assert.equal(served.status, 200);
+  assert.equal(served.body.value, "hello");
 });
 
 test("the target refuses a tampered, foreign or non-fresh import and leaves itself empty", async () => {
