@@ -142,7 +142,7 @@ export async function deviceSummary(req: Request, docs: Docs, phones: Phones): P
   // Before the queue has been read once there is nothing true to show:
   // the phone keeps what it has and asks again.
   if (missing.includes("board")) return json({ error: "not ready yet" }, 503);
-  return json(summary(data, at));
+  return json({ ...summary(data, at), deviceId: device.id });
 }
 
 /** A write must come from this site. A browser sends Origin on every

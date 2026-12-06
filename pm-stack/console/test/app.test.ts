@@ -49,6 +49,7 @@ import {
   keptGroups,
   keptSaid,
   heldWaitsSaid,
+  keepSubscribed,
   enrollSaid,
   levelHeadings,
   listed,
@@ -69,6 +70,7 @@ import {
   platformCounts,
   prCheck,
   runSaid,
+  rememberPushDeviceId,
   sharedGoal,
   sharedGoalSaid,
   sentSaid,
@@ -118,6 +120,17 @@ test("a device is labelled by what it runs on, not by the engine's name", () => 
   expect(deviceLabel(`(${"x".repeat(100)})`)).toHaveLength(60);
 });
 
+test("the TWA remembers the linked phone id handed off by native link completion", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  };
+  expect(rememberPushDeviceId("?theme=dark&pm_device_id=device-1", storage)).toBe("device-1");
+  expect(rememberPushDeviceId("?theme=dark", storage)).toBe("device-1");
+  expect(rememberPushDeviceId("?pm_device_id=not%20an%20id", storage)).toBe("device-1");
+});
+
 test("priority bands in words", () => {
   expect([1, 2, 3, 4, 5, 7, 9].map(band)).toEqual(["Top", "High", "Normal", "Low", "Low", "Later", "Later"]);
   expect([band(null), band(undefined), band("")]).toEqual(["Normal", "Normal", "Normal"]);
@@ -143,6 +156,89 @@ test("a device with notifications on tells whether the sender still has it, and 
   // No answer worth acting on: leave it.
   expect(subscriptionState("KEY-OLD", "mine", { key: "" })).toBe("keep");
   expect(subscriptionState("KEY-OLD", "mine", null)).toBe("keep");
+});
+
+test("an authorized TWA renews against the shared registry without asking permission again", async () => {
+  const endpoint = "https://fcm.googleapis.com/fcm/send/android-twa";
+  const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
+  const previous = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of ["navigator", "window", "Notification", "localStorage"]) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  }
+  const previousFetch = globalThis.fetch;
+  let permissionRequests = 0;
+  let oldUnsubscribed = false;
+  const subscribeOptions: PushSubscriptionOptionsInit[] = [];
+  const refreshed = {
+    endpoint,
+    options: { applicationServerKey: Uint8Array.from([1, 2, 3]).buffer },
+    toJSON: () => ({ endpoint, keys: { p256dh: "fresh-p256dh", auth: "fresh-auth" } }),
+  };
+  const registration = {
+    pushManager: {
+      getSubscription: async () => ({
+        endpoint,
+        options: { applicationServerKey: Uint8Array.from([9, 8, 7]).buffer },
+        toJSON: () => ({ endpoint, keys: { p256dh: "old-p256dh", auth: "old-auth" } }),
+        unsubscribe: async () => {
+          oldUnsubscribed = true;
+          return true;
+        },
+      }),
+      subscribe: async (options: PushSubscriptionOptionsInit) => {
+        subscribeOptions.push(options);
+        return refreshed;
+      },
+    },
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { userAgent: "Android TWA", serviceWorker: { getRegistration: async () => registration } },
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { PushManager: {} } });
+  Object.defineProperty(globalThis, "Notification", {
+    configurable: true,
+    value: {
+      permission: "granted",
+      requestPermission: async () => {
+        permissionRequests++;
+        return "granted";
+      },
+    },
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (key: string) => (key === "pm-push-device-id" ? "device-1" : null) },
+  });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method: init?.method ?? "GET", body });
+    return Response.json(init?.method ? { ok: true } : { key: "AQID", known: [], devices: 1 });
+  }) as typeof fetch;
+
+  try {
+    await keepSubscribed();
+    expect(oldUnsubscribed).toBe(true);
+    expect(subscribeOptions[0]?.applicationServerKey).toEqual(Uint8Array.from([1, 2, 3]));
+    expect(permissionRequests).toBe(0);
+    expect(calls.map(({ url, method }) => [url, method])).toEqual([
+      ["/api/push/status", "GET"],
+      ["/api/push/subscriptions", "POST"],
+    ]);
+    expect(calls[1]?.body).toMatchObject({
+      endpoint,
+      client: "android-app",
+      deviceId: "device-1",
+      label: "Android TWA",
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
 });
 
 test("the contact given to push services is the project's page, never a person's address", () => {
