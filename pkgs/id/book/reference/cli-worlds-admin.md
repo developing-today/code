@@ -238,9 +238,15 @@ The manifest pins the runner's embedded contract with its exact `version`,
 `revision` and `digest` (`blake3:<64 lowercase hex digits>`). Each shell entry
 requires an artifact name, version and BLAKE3 digest plus a target triple;
 unknown fields in the profile and capability statement are errors. Relative
-`session` paths resolve from the manifest's directory. The JSON report records
-`profile: "strict-public/v1"`. This profile reuses the shipped checker; it does
-not add wire frames or change the rule that shells ignore unknown server frames.
+`session` and `workflow_evidence` paths resolve from the manifest's directory.
+The workflow evidence document follows
+[`workflow-evidence.v1.schema.json`](../../contract/workflow-evidence.v1.schema.json).
+The JSON report records its digest and one `unverified` outcome per behavioral
+case. A transcript PASS does not execute or certify those behaviors; use the
+independent test references in the evidence document. The copyable example is
+[`contract/examples/public-shell/`](../../contract/examples/public-shell/README.md).
+This profile reuses the shipped checker; it does not add wire frames or change
+the rule that shells ignore unknown server frames.
 The permissive first-party `shell-suite` format reports `profile: "legacy"` and
 is not public certification evidence.
 

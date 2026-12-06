@@ -154,6 +154,7 @@ fn public_suite_profile_requires_an_exact_contract_pin_and_closed_manifest_shape
             "revision": contract().revision,
             "digest": format!("blake3:{digest}"),
         },
+        "workflow_evidence": "workflow-evidence.json",
         "shells": [{
             "name": "external-shell",
             "artifact": {

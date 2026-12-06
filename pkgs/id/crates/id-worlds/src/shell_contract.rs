@@ -790,8 +790,70 @@ pub struct PublicShellSuite {
     pub version: u32,
     /// Exact embedded contract pin used by this runner.
     pub contract: PublicContractPin,
+    /// Independent workflow expectations. The CLI hashes this exact file into
+    /// its report and labels every referenced behavior unverified.
+    #[serde(default)]
+    pub workflow_evidence: Option<String>,
     /// External shells to assess.
     pub shells: Vec<PublicSuiteShell>,
+}
+
+/// Independent behavioral expectations referenced by a public suite. The
+/// transcript checker records but does not execute or certify these cases.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicWorkflowEvidence {
+    /// Evidence document kind.
+    pub schema: String,
+    /// Evidence document schema version.
+    pub version: u32,
+    /// Oracle description.
+    pub oracle: String,
+    /// Independently specified expected behaviors.
+    pub cases: Vec<PublicWorkflowEvidenceCase>,
+}
+
+/// One expected behavior and its independent source references.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicWorkflowEvidenceCase {
+    /// Stable behavior identifier.
+    pub id: String,
+    /// Expected observable outcomes.
+    pub expected: Vec<String>,
+    /// Test or source references that define the behavioral oracle.
+    pub evidence: Vec<String>,
+}
+
+impl PublicWorkflowEvidence {
+    /// Parse and validate a workflow evidence document.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let evidence: Self =
+            id_core::json_unique::from_slice_without_duplicate_keys(text.as_bytes())
+                .map_err(|error| error.to_string())?;
+        if evidence.schema != "id-shell-workflow-evidence" || evidence.version != 1 {
+            return Err("unsupported public workflow evidence schema or version".to_owned());
+        }
+        if evidence.oracle.trim().is_empty() || evidence.cases.is_empty() {
+            return Err("workflow evidence requires an oracle and at least one case".to_owned());
+        }
+        let mut ids = BTreeSet::new();
+        for case in &evidence.cases {
+            if case.id.trim().is_empty()
+                || case.expected.is_empty()
+                || case.expected.iter().any(|item| item.trim().is_empty())
+                || case.evidence.is_empty()
+                || case.evidence.iter().any(|item| item.trim().is_empty())
+                || !ids.insert(case.id.as_str())
+            {
+                return Err(
+                    "workflow evidence cases need unique ids, expectations, and references"
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(evidence)
+    }
 }
 
 /// Contract version, revision and content digest asserted by an external kit.
@@ -878,6 +940,9 @@ impl PublicShellSuite {
                 "unsupported public shell suite version {}",
                 suite.version
             ));
+        }
+        if !matches!(suite.workflow_evidence.as_deref(), Some(path) if !path.is_empty()) {
+            return Err("public shell suite requires workflow_evidence".to_owned());
         }
         let expected_digest = blake3::hash(SHELL_CONTRACT_JSON.as_bytes())
             .to_hex()

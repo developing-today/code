@@ -1947,6 +1947,29 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
         )
     };
     let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let workflow_evidence_report = if profile == "strict-public/v1" {
+        let relative = manifest_value["workflow_evidence"]
+            .as_str()
+            .context("strict public suite has no workflow_evidence path")?;
+        let evidence_bytes = std::fs::read(base.join(relative))
+            .with_context(|| format!("read workflow evidence {relative}"))?;
+        let evidence_text = std::str::from_utf8(&evidence_bytes)
+            .with_context(|| format!("workflow evidence {relative} is not UTF-8"))?;
+        let evidence = id_worlds::shell_contract::PublicWorkflowEvidence::parse(evidence_text)
+            .map_err(anyhow::Error::msg)?;
+        Some(serde_json::json!({
+            "path": relative,
+            "digest": {"algorithm": "blake3", "value": blake3::hash(&evidence_bytes).to_hex().to_string()},
+            "checks": evidence.cases.iter().map(|case| serde_json::json!({
+                "id": case.id,
+                "outcome": "unverified",
+                "expected": case.expected,
+                "evidence": case.evidence,
+            })).collect::<Vec<_>>(),
+        }))
+    } else {
+        None
+    };
     let loaded: Vec<Option<Result<Vec<u8>, String>>> = suite
         .shells
         .iter()
@@ -2067,7 +2090,7 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
                 })
             })
             .collect::<Vec<_>>();
-        let report = serde_json::json!({
+        let mut report = serde_json::json!({
             "schema": "id-shell-conformance-report",
             "schema_version": 1,
             "profile": profile,
@@ -2089,6 +2112,9 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
             "checks": shells,
             "passed": failed == 0 && recorded == suite.shells.len(),
         });
+        if let Some(workflow_evidence) = workflow_evidence_report {
+            report["workflow_evidence"] = workflow_evidence;
+        }
         return serde_json::to_string_pretty(&report).context("serialize conformance report");
     }
     let report = lines.join("\n");
@@ -2857,6 +2883,7 @@ mod tests {
                 "revision": contract.revision,
                 "digest": format!("blake3:{digest}"),
             },
+            "workflow_evidence": "workflow-evidence.json",
             "shells": [{
                 "name": "external",
                 "artifact": {
@@ -2876,9 +2903,18 @@ mod tests {
             }]
         });
         std::fs::write(&manifest, value.to_string()).unwrap();
+        std::fs::write(
+            dir.path().join("workflow-evidence.json"),
+            r#"{"schema":"id-shell-workflow-evidence","version":1,"oracle":"independent fixture","cases":[{"id":"join","expected":["join is accepted"],"evidence":["runtime-test"]}]}"#,
+        )
+        .unwrap();
         let report: serde_json::Value =
             serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
         assert_eq!(report["profile"], "strict-public/v1");
+        assert_eq!(
+            report["workflow_evidence"]["checks"][0]["outcome"],
+            "unverified"
+        );
         assert_eq!(
             report["checks"][0]["artifact"]["digest"],
             format!("blake3:{}", "b".repeat(64))
@@ -2897,6 +2933,131 @@ mod tests {
                 .to_string()
                 .contains("contract pin does not match")
         );
+    }
+
+    #[test]
+    fn the_public_shell_external_fixture_and_negative_cases_match_the_oracle() {
+        let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contract/examples/public-shell");
+        let manifest_bytes = std::fs::read(fixture_dir.join("suite.json")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = temp.path().join("suite.json");
+        std::fs::write(&manifest, &manifest_bytes).unwrap();
+        std::fs::copy(
+            fixture_dir.join("workflow-evidence.json"),
+            temp.path().join("workflow-evidence.json"),
+        )
+        .unwrap();
+        for session in [
+            "join-read-act.jsonl",
+            "reconnect.jsonl",
+            "stale-state-and-handoff.jsonl",
+        ] {
+            std::fs::create_dir_all(temp.path().join("sessions")).unwrap();
+            std::fs::copy(
+                fixture_dir.join("sessions").join(session),
+                temp.path().join("sessions").join(session),
+            )
+            .unwrap();
+        }
+
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["profile"], "strict-public/v1");
+        assert_eq!(report["passed"], true);
+        assert_eq!(
+            report["workflow_evidence"]["checks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert!(
+            report["workflow_evidence"]["digest"]["value"]
+                .as_str()
+                .unwrap()
+                .len()
+                == 64
+        );
+        assert_eq!(report["checks"].as_array().unwrap().len(), 3);
+        for check in report["checks"].as_array().unwrap() {
+            assert_eq!(check["checks"][0]["outcome"], "pass");
+            assert_eq!(check["evidence"]["kind"], "recorded-session");
+            assert_eq!(check["evidence"]["blake3"].as_str().unwrap().len(), 64);
+        }
+
+        let original: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+        let negatives: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(fixture_dir.join("negative-cases.json")).unwrap(),
+        )
+        .unwrap();
+        let negative_ids: Vec<&str> = negatives["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|case| case["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            negative_ids,
+            [
+                "overclaim",
+                "missing-recording",
+                "bad-frame",
+                "incompatible-pin",
+                "broken-continuity"
+            ]
+        );
+
+        // An overclaim: the contract has no `pixels` server frame.
+        let mut overclaim = original.clone();
+        overclaim["shells"][0]["statement"]["presents"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!("pixels"));
+        std::fs::write(&manifest, overclaim.to_string()).unwrap();
+        let error = check_suite_file(&manifest, true).unwrap_err().to_string();
+        assert!(error.contains("contract v1.22 does not name"), "{error}");
+
+        // Missing recording: JSON mode emits a failed report, never a pass.
+        let mut missing = original.clone();
+        missing["shells"][0]["session"] = serde_json::Value::Null;
+        std::fs::write(&manifest, missing.to_string()).unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "unrecorded");
+
+        // Bad frame: malformed JSON in a recorded transcript fails the shell.
+        std::fs::write(
+            temp.path().join("sessions/join-read-act.jsonl"),
+            "not-json\n",
+        )
+        .unwrap();
+        std::fs::write(&manifest, &manifest_bytes).unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "fail");
+
+        // An incompatible contract revision is rejected before checking sessions.
+        let mut pin = original.clone();
+        pin["contract"]["revision"] = serde_json::json!(23);
+        std::fs::write(&manifest, pin.to_string()).unwrap();
+        let error = check_suite_file(&manifest, true).unwrap_err().to_string();
+        assert!(error.contains("contract pin does not match"), "{error}");
+
+        // Broken continuity: a joined-phase action cannot precede the opening join.
+        std::fs::write(
+            temp.path().join("sessions/join-read-act.jsonl"),
+            "{\"from\":\"client\",\"frame\":{\"type\":\"chat\",\"text\":\"early\"}}\n",
+        )
+        .unwrap();
+        std::fs::write(&manifest, &manifest_bytes).unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "fail");
+        assert!(temp.path().exists());
     }
 
     #[test]

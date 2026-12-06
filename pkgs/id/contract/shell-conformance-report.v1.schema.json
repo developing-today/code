@@ -80,6 +80,29 @@
         }
       }
     },
+    "workflow_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "digest", "checks"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "outcome", "expected", "evidence"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "outcome": { "const": "unverified" },
+              "expected": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        }
+      }
+    },
     "passed": { "type": "boolean" }
   },
   "$defs": {
