@@ -289,15 +289,24 @@ impl WorldActor {
     /// Durably checkpoint the installed function mapper and resolver without
     /// adding private state to the participant-visible world journal.
     #[cfg(feature = "sandbox-exec")]
-    pub(crate) fn persist_function_tick_runtime(&self) -> Result<()> {
-        let (Some(dir), Some(driver), Some(resolver)) = (
+    pub(crate) fn persist_function_tick_runtime(&mut self) -> Result<()> {
+        self.prepare_function_tick_runtime(None)
+    }
+
+    /// The exact public event accompanies advanced private state until the
+    /// journal has durably accepted it. A failed delivery must leave it intact.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) fn prepare_function_tick_runtime(&mut self, pending: Option<String>) -> Result<()> {
+        let (Some(dir), Some(driver), Some(resolver), Some(journal)) = (
             self.function_tick_runtime_dir.as_deref(),
             self.function_tick_driver.as_ref(),
             self.intent_resolver.as_ref(),
+            self.journal.as_mut(),
         ) else {
             return Ok(());
         };
-        crate::world_store::save_function_tick_runtime(dir, driver, resolver)
+        let position = journal.function_tick_position()?;
+        crate::world_store::save_function_tick_runtime(dir, driver, resolver, position, pending)
     }
 
     fn audit_record(
@@ -473,6 +482,13 @@ impl WorldActor {
         };
         match compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut()) {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
             }
@@ -2000,7 +2016,14 @@ impl WorldActor {
             } => {
                 let result = self.check_writable().and_then(|()| {
                     if let Some(dir) = &self.function_tick_runtime_dir {
-                        crate::world_store::save_function_tick_runtime(dir, &driver, &resolver)?;
+                        let journal = self
+                            .journal
+                            .as_mut()
+                            .context("function runtime has no journal")?;
+                        let position = journal.function_tick_position()?;
+                        crate::world_store::save_function_tick_runtime(
+                            dir, &driver, &resolver, position, None,
+                        )?;
                     }
                     self.function_tick_driver = Some(driver);
                     self.intent_resolver = Some(resolver);
@@ -2367,6 +2390,13 @@ impl WorldActor {
         };
         match compacted {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
             }
@@ -2418,8 +2448,19 @@ impl WorldActor {
         let compacted = compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut());
         match compacted {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
+                ensure!(
+                    !self.storage_failed,
+                    "function runtime cursor refresh failed after compaction"
+                );
                 Ok(())
             }
             Ok(false) => {
@@ -4701,7 +4742,7 @@ impl WorldActor {
     pub(crate) fn for_test(
         core: WorldCore,
         mut program: Box<dyn WorldProgram>,
-        journal: Option<Box<dyn WorldJournal>>,
+        #[allow(unused_mut)] mut journal: Option<Box<dyn WorldJournal>>,
     ) -> Self {
         let (events, _) = broadcast::channel(256);
         let (revocations, _) = broadcast::channel(256);
@@ -4723,19 +4764,23 @@ impl WorldActor {
             .map(PathBuf::from);
         #[cfg(feature = "sandbox-exec")]
         let (function_tick_driver, intent_resolver, storage_failed) =
-            match function_tick_runtime_dir.as_deref() {
-                Some(dir) => match crate::world_store::load_function_tick_runtime(
+            match (function_tick_runtime_dir.as_deref(), journal.as_mut()) {
+                (Some(dir), Some(journal)) => match crate::world_store::load_function_tick_runtime(
                     dir,
                     crate::sandbox::SandboxLimits::default(),
+                    journal.as_mut(),
                 ) {
-                    Ok(Some((driver, resolver))) => (Some(driver), Some(resolver), false),
+                    Ok(Some(runtime)) if runtime.pending_intent.is_none() => {
+                        (Some(runtime.driver), Some(runtime.resolver), false)
+                    }
+                    Ok(Some(_)) => (None, None, true),
                     Ok(None) => (None, None, false),
                     Err(error) => {
                         tracing::error!("world function tick checkpoint restore failed: {error:#}");
                         (None, None, true)
                     }
                 },
-                None => (None, None, false),
+                _ => (None, None, false),
             };
         #[cfg(not(feature = "sandbox-exec"))]
         let storage_failed = false;

@@ -1587,6 +1587,14 @@ pub trait WorldJournal: Send + 'static {
         None
     }
 
+    /// Synced journal cursor used to fence host-private function checkpoints.
+    #[cfg(feature = "sandbox-exec")]
+    fn function_tick_position(
+        &mut self,
+    ) -> Result<crate::world_store::FunctionTickJournalPosition> {
+        anyhow::bail!("journal does not support private function runtime durability")
+    }
+
     /// The acknowledgement mode this journal runs (see
     /// [`JournalAckMode`]). The default is [`JournalAckMode::Sync`],
     /// the original durability-before-ack contract; a journal that

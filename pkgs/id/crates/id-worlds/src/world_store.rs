@@ -661,6 +661,15 @@ impl WorldJournal for FileJournal {
         self.path.parent()
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    fn function_tick_position(&mut self) -> Result<FunctionTickJournalPosition> {
+        // A reopened relaxed journal can contain unsynced bytes from the
+        // previous process even though this instance's counter starts at zero.
+        sync_journal_file(&mut self.file)?;
+        self.unsynced_appends = 0;
+        FunctionTickJournalPosition::capture(&self.path)
+    }
+
     fn ack_mode(&self) -> JournalAckMode {
         self.ack_mode
     }
@@ -984,6 +993,79 @@ struct FunctionTickRuntimeSidecar {
     schema_version: u32,
     driver: crate::world_function_tick::FunctionTickDriverCheckpoint,
     resolver: crate::world_intent::IntentResolverCheckpoint,
+    position: FunctionTickJournalPosition,
+    pending_intent: Option<String>,
+}
+
+/// A private cursor into the source journal. System events do not advance
+/// WorldCore's participant sequence, so that sequence cannot fence recovery.
+#[cfg(feature = "sandbox-exec")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FunctionTickJournalPosition {
+    journal_name: String,
+    offset: u64,
+    tail_hash: String,
+}
+
+#[cfg(feature = "sandbox-exec")]
+impl FunctionTickJournalPosition {
+    fn capture(path: &Path) -> Result<Self> {
+        use std::io::{Seek, SeekFrom};
+        let mut file = File::open(path)?;
+        let offset = file.metadata()?.len();
+        let start = offset.saturating_sub(64);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        file.read_to_end(&mut tail)?;
+        Ok(Self {
+            journal_name: path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("journal name is not UTF-8")?
+                .to_owned(),
+            offset,
+            tail_hash: crate::world_cache::artifact_hash(&tail),
+        })
+    }
+
+    fn suffix(&self, dir: &Path) -> Result<Vec<JournalEntry>> {
+        use std::io::{Seek, SeekFrom};
+        let mut components = Path::new(&self.journal_name).components();
+        ensure!(
+            matches!(components.next(), Some(std::path::Component::Normal(_)))
+                && components.next().is_none(),
+            "invalid function runtime journal name"
+        );
+        let mut file = File::open(dir.join(&self.journal_name))?;
+        ensure!(
+            file.metadata()?.len() >= self.offset,
+            "function runtime journal cursor was truncated"
+        );
+        let start = self.offset.saturating_sub(64);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = vec![0; (self.offset - start) as usize];
+        file.read_exact(&mut tail)?;
+        ensure!(
+            crate::world_cache::artifact_hash(&tail) == self.tail_hash,
+            "function runtime journal cursor no longer matches history"
+        );
+        let mut suffix = String::new();
+        file.read_to_string(&mut suffix)?;
+        suffix
+            .lines()
+            .map(|line| {
+                serde_json::from_str(line).context("decode function runtime journal suffix")
+            })
+            .collect()
+    }
+}
+
+#[cfg(feature = "sandbox-exec")]
+pub(crate) struct RestoredFunctionTickRuntime {
+    pub(crate) driver: crate::world_function_tick::FunctionTickDriver,
+    pub(crate) resolver: crate::world_intent::IntentResolver,
+    pub(crate) pending_intent: Option<String>,
 }
 
 /// Persist the host-private function tick runtime beside, but outside, the
@@ -995,14 +1077,18 @@ pub(crate) fn save_function_tick_runtime(
     world_dir: &Path,
     driver: &crate::world_function_tick::FunctionTickDriver,
     resolver: &crate::world_intent::IntentResolver,
+    position: FunctionTickJournalPosition,
+    pending_intent: Option<String>,
 ) -> Result<()> {
     for (hash, module) in driver.checkpoint_modules() {
         store_function_tick_module(world_dir, &hash, &module)?;
     }
     let checkpoint = FunctionTickRuntimeSidecar {
-        schema_version: 1,
+        schema_version: 2,
         driver: driver.checkpoint(),
         resolver: resolver.checkpoint(),
+        position,
+        pending_intent,
     };
     let bytes =
         serde_json::to_vec(&checkpoint).context("encode function tick runtime checkpoint")?;
@@ -1018,12 +1104,8 @@ pub(crate) fn save_function_tick_runtime(
 pub(crate) fn load_function_tick_runtime(
     world_dir: &Path,
     limits: crate::sandbox::SandboxLimits,
-) -> Result<
-    Option<(
-        crate::world_function_tick::FunctionTickDriver,
-        crate::world_intent::IntentResolver,
-    )>,
-> {
+    journal: &mut dyn WorldJournal,
+) -> Result<Option<RestoredFunctionTickRuntime>> {
     let path = world_dir.join(FUNCTION_TICK_RUNTIME_FILE);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
@@ -1033,7 +1115,7 @@ pub(crate) fn load_function_tick_runtime(
     let checkpoint: FunctionTickRuntimeSidecar = serde_json::from_slice(&bytes)
         .with_context(|| format!("decode function tick runtime checkpoint {}", path.display()))?;
     ensure!(
-        checkpoint.schema_version == 1,
+        checkpoint.schema_version == 2,
         "unsupported function tick runtime checkpoint version {}",
         checkpoint.schema_version
     );
@@ -1050,7 +1132,62 @@ pub(crate) fn load_function_tick_runtime(
     .context("restore function tick driver")?;
     let resolver = crate::world_intent::IntentResolver::from_checkpoint(checkpoint.resolver)
         .context("restore function intent resolver")?;
-    Ok(Some((driver, resolver)))
+    let current_position = journal.function_tick_position()?;
+    ensure!(
+        checkpoint.position.journal_name == current_position.journal_name,
+        "function runtime checkpoint belongs to a different journal"
+    );
+    let suffix = checkpoint.position.suffix(world_dir)?;
+    // Stamps may survive without their mutation after a torn append. They
+    // carry no guest effect; all other entries must obey the protocol below.
+    let mutations: Vec<_> = suffix
+        .iter()
+        .filter(|entry| !matches!(entry, JournalEntry::AppendStamp { .. }))
+        .collect();
+    let pending_intent = match checkpoint.pending_intent {
+        Some(text) => {
+            let value: serde_json::Value = serde_json::from_str(&text)?;
+            let tick = value["intent_tick"]["tick_id"].as_u64();
+            ensure!(
+                value["cap"] == "world.intent.tick"
+                    && tick.and_then(|tick| tick.checked_add(1)) == Some(resolver.open_tick()),
+                "pending function intent does not match resolver position"
+            );
+            match mutations.as_slice() {
+                [] => Some(text),
+                [JournalEntry::System { event }]
+                    if event.sequence == 0
+                        && event.participant_id == 0
+                        && event.kind
+                            == (crate::world::WorldEventKind::System {
+                                event: text.clone(),
+                            }) =>
+                {
+                    None
+                }
+                _ => bail!("pending function intent conflicts with journal suffix"),
+            }
+        }
+        None => {
+            for entry in mutations {
+                if let JournalEntry::System { event } = entry
+                    && let crate::world::WorldEventKind::System { event: text } = &event.kind
+                    && let Ok(value) = serde_json::from_str::<serde_json::Value>(text)
+                {
+                    ensure!(
+                        value["cap"] != "time.tick" && value["cap"] != "world.intent.tick",
+                        "function runtime has an unmatched journal tick; refusing ambiguous recovery"
+                    );
+                }
+            }
+            None
+        }
+    };
+    Ok(Some(RestoredFunctionTickRuntime {
+        driver,
+        resolver,
+        pending_intent,
+    }))
 }
 
 #[cfg(feature = "sandbox-exec")]
@@ -1232,7 +1369,7 @@ async fn open_world_inner(
     let id = world_id.to_owned();
     let ack_mode = limits.journal_ack_mode;
     let jurisdiction = jurisdiction.map(str::to_owned);
-    let (journal, entries) = tokio::task::spawn_blocking(move || match jurisdiction {
+    let (mut journal, entries) = tokio::task::spawn_blocking(move || match jurisdiction {
         Some(jurisdiction) => {
             FileJournal::open_in_partition(&journal_path, &id, &jurisdiction, ack_mode)
         }
@@ -1241,6 +1378,40 @@ async fn open_world_inner(
     .await
     .context("journal open task")??;
     let journal_entries = entries.len();
+    #[cfg(feature = "sandbox-exec")]
+    let mut function_tick_runtime = load_function_tick_runtime(dir, runtime.sandbox, &mut journal)?;
+    #[cfg(feature = "sandbox-exec")]
+    let mut recovery_append = Vec::new();
+    #[cfg(feature = "sandbox-exec")]
+    let entries = {
+        let mut entries = entries;
+        if let Some(text) = function_tick_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.pending_intent.as_ref())
+        {
+            let core = WorldCore::restore_with_runtime(
+                world_id,
+                limits.clone(),
+                runtime,
+                entries.clone(),
+            )?
+            .core;
+            // Derive the next append stamp from repaired history, including an
+            // orphan stamp. Never reuse an operation id already in the journal.
+            recovery_append.push(core.append_stamp());
+            recovery_append.push(JournalEntry::System {
+                event: crate::world::WorldEvent {
+                    sequence: 0,
+                    participant_id: 0,
+                    kind: crate::world::WorldEventKind::System {
+                        event: text.clone(),
+                    },
+                },
+            });
+            entries.extend(recovery_append.iter().cloned());
+        }
+        entries
+    };
     let mut restored = WorldCore::restore_with_runtime(world_id, limits, runtime, entries)?;
     let directory_path = dir.join("directory.jsonl");
     let directory =
@@ -1287,6 +1458,10 @@ async fn open_world_inner(
                 program
             }
             Err(error) => {
+                #[cfg(feature = "sandbox-exec")]
+                if !recovery_append.is_empty() {
+                    return Err(error).context("guest rejected pending function intent recovery");
+                }
                 let message = format!("{error:#}");
                 tracing::error!("world {world_id}: could not restore program: {message}");
                 report.program_error = Some(message.clone());
@@ -1296,7 +1471,19 @@ async fn open_world_inner(
     };
     report.sequence = restored.core.current_sequence();
     #[cfg(feature = "sandbox-exec")]
-    let function_tick_runtime = load_function_tick_runtime(dir, runtime.sandbox)?;
+    if let Some(functions) = function_tick_runtime.as_mut() {
+        if !recovery_append.is_empty() {
+            journal.append_batch(&recovery_append)?;
+        }
+        // A previous append may have survived before its pending-clear did.
+        // Force durability even in relaxed ack modes before clearing it now.
+        let position = journal.function_tick_position()?;
+        save_function_tick_runtime(dir, &functions.driver, &functions.resolver, position, None)?;
+        functions.pending_intent = None;
+    }
+    #[cfg(feature = "sandbox-exec")]
+    let function_tick_runtime =
+        function_tick_runtime.map(|runtime| (runtime.driver, runtime.resolver));
     #[cfg(feature = "sandbox-exec")]
     let handle = WorldHandle::spawn_restored_with_function_tick_runtime(
         restored.core,
@@ -5073,6 +5260,172 @@ mod tests {
 
     #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
+    async fn function_runtime_production_open_reconciles_interrupted_delivery() {
+        // Oracle: the private write-ahead state table. Prepare and orphan-stamp
+        // states recover exactly one public intent; delivered/clean states do
+        // not redeliver. A second production open must leave the count at one.
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+
+        for stage in ["prepared", "orphan_stamp", "delivered", "clean"] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("journal.jsonl");
+            let id = "function-recovery";
+            // Explicitly exercise relaxed append acknowledgement: the private
+            // checkpoint must force source/result journal sync itself.
+            let (mut journal, entries) =
+                FileJournal::open_with_ack_mode(&path, id, JournalAckMode::Async).unwrap();
+            let mut core = WorldCore::restore(id, WorldLimits::default(), entries)
+                .unwrap()
+                .core;
+            let source = JournalEntry::System {
+                event: WorldEvent {
+                    sequence: 0,
+                    participant_id: 0,
+                    kind: WorldEventKind::System {
+                        event: serde_json::json!({"cap": "time.tick", "now": 123, "interval": 20})
+                            .to_string(),
+                    },
+                },
+            };
+            let stamp = core.append_stamp();
+            journal.append_batch(&[stamp.clone(), source]).unwrap();
+            core.note_append_stamp(&stamp);
+            let driver = FunctionTickDriver::new(FunctionHost::new(
+                crate::sandbox::SandboxLimits::default(),
+            ));
+            let mut resolver = IntentResolver::new(7);
+            let intent_tick = resolver.close();
+            let text = serde_json::json!({"cap": "world.intent.tick", "tick": 7,
+                "intent_tick": intent_tick, "function_submissions": []})
+            .to_string();
+            let prepared_at = journal.function_tick_position().unwrap();
+            save_function_tick_runtime(
+                dir.path(),
+                &driver,
+                &resolver,
+                prepared_at,
+                Some(text.clone()),
+            )
+            .unwrap();
+            if stage != "prepared" {
+                journal.append(&core.append_stamp()).unwrap();
+            }
+            if stage == "delivered" || stage == "clean" {
+                journal
+                    .append(&JournalEntry::System {
+                        event: WorldEvent {
+                            sequence: 0,
+                            participant_id: 0,
+                            kind: WorldEventKind::System {
+                                event: text.clone(),
+                            },
+                        },
+                    })
+                    .unwrap();
+            }
+            if stage == "clean" {
+                let position = journal.function_tick_position().unwrap();
+                save_function_tick_runtime(dir.path(), &driver, &resolver, position, None).unwrap();
+            }
+            drop(journal); // Simulate interruption without the clear step.
+            for _ in 0..2 {
+                let (opened, _) = open_world(
+                    dir.path(),
+                    id,
+                    WorldLimits::default(),
+                    RuntimeLimits::default(),
+                    service(None),
+                )
+                .await
+                .unwrap();
+                opened.world().shutdown().await.unwrap();
+                drop(opened);
+                let (mut journal, _) = FileJournal::open(&path, id).unwrap();
+                let runtime = load_function_tick_runtime(
+                    dir.path(),
+                    crate::sandbox::SandboxLimits::default(),
+                    &mut journal,
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(runtime.resolver.open_tick(), 8, "{stage}");
+                assert!(runtime.pending_intent.is_none(), "{stage}");
+                let entries = read_journal_entries(&path).unwrap();
+                let count = entries
+                    .iter()
+                    .filter(|entry| {
+                        matches!(entry, JournalEntry::System { event }
+                    if event.kind == (WorldEventKind::System { event: text.clone() }))
+                    })
+                    .count();
+                assert_eq!(
+                    count, 1,
+                    "{stage}: recovery must not lose or duplicate the saved intent"
+                );
+                assert!(
+                    !std::fs::read_to_string(&path)
+                        .unwrap()
+                        .contains("tail_hash")
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn function_runtime_production_open_refuses_unprepared_or_conflicting_tick() {
+        // Oracle: the protocol refuses an unmatched source tick or any effect
+        // replacing a prepared intent; it never guesses by rerunning functions.
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+        for pending in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("journal.jsonl");
+            let id = "function-gap";
+            let (mut journal, entries) = FileJournal::open(&path, id).unwrap();
+            let core = WorldCore::restore(id, WorldLimits::default(), entries)
+                .unwrap()
+                .core;
+            let driver = FunctionTickDriver::new(FunctionHost::new(
+                crate::sandbox::SandboxLimits::default(),
+            ));
+            let mut resolver = IntentResolver::new(7);
+            let text = pending.then(|| {
+                serde_json::json!({"cap": "world.intent.tick", "intent_tick": resolver.close()})
+                    .to_string()
+            });
+            let position = journal.function_tick_position().unwrap();
+            save_function_tick_runtime(dir.path(), &driver, &resolver, position, text).unwrap();
+            journal.append_batch(&[core.append_stamp(), JournalEntry::System { event: WorldEvent {
+                sequence: 0, participant_id: 0, kind: WorldEventKind::System {
+                    event: serde_json::json!({"cap": "time.tick", "interval": 20, "now": 1}).to_string()
+                }
+            }}]).unwrap();
+            drop(journal);
+            let before = std::fs::read(&path).unwrap();
+            let result = open_world(
+                dir.path(),
+                id,
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                service(None),
+            )
+            .await;
+            assert!(
+                result.is_err(),
+                "pending={pending}: ambiguous history must fail closed"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
     async fn world_actor_function_runtime_survives_restart() {
         // Oracle: the function tick state machine's contract from #5964
         // §3.2/§4. After one successful call and one trap, a strike limit
@@ -5293,12 +5646,22 @@ mod tests {
             .join(format!("{module_hash}.wasm"));
         std::fs::remove_file(&module_path).unwrap();
         assert!(
-            load_function_tick_runtime(dir.path(), SandboxLimits::default()).is_err(),
+            load_function_tick_runtime(
+                dir.path(),
+                SandboxLimits::default(),
+                reopened.journal.as_mut().unwrap().as_mut()
+            )
+            .is_err(),
             "restore refuses a missing content-addressed function module"
         );
         std::fs::write(&module_path, b"mismatched module bytes").unwrap();
         assert!(
-            load_function_tick_runtime(dir.path(), SandboxLimits::default()).is_err(),
+            load_function_tick_runtime(
+                dir.path(),
+                SandboxLimits::default(),
+                reopened.journal.as_mut().unwrap().as_mut()
+            )
+            .is_err(),
             "restore refuses module bytes that do not match their checkpoint hash"
         );
         std::fs::write(&module_path, module_bytes).unwrap();
