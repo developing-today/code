@@ -109,12 +109,16 @@ in `TENANT_WORKER_BLOB_BUCKETS`. Absent configuration fails closed.
 
 The deterministic PUT sends one D1 binding, its plain-text identity, the local
 SQLite UserDO namespace and only the selected jurisdiction's blob bucket. No
-account credential is included in these bindings. The returned upload receipt is
-persisted in the operations journal but **does not activate or switch routing**.
-The state-transfer coordinator and central readiness record remain required:
-existing snapshots omit retained metering/residency metadata. Keep parent PR
-#20331 draft until those are verified. No production deployment is part of this
-slice. See the [upload design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
+account credential is included in these bindings. The upload receipt is only
+code/binding acknowledgement. TenantOps then freezes the current shared UserDO,
+imports the snapshot, verifies its staged digest, activates the matching D1
+target, writes a central activation proof and seals the source. The snapshot
+digest covers KV, blob-serving references, bridge state and whitelisted
+continuity metadata for request metering, request windows, budget steps,
+event-log residency and store watermarks. The front door keeps the shared
+UserDO selected until the central proof matches the registry D1 id and
+deterministic WFP script. No production deployment is part of this code-only
+change. See the [upload design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
 
 ## Storage contract, budget ladder and backend manifest (#15483)
 
