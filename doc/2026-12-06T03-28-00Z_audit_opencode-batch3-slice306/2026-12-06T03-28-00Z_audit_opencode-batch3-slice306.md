@@ -79,3 +79,12 @@ This was a source audit and tracker update; no software tests were run. The trac
 ## 2026-12-06T03:40:40Z Update: report PR opened
 
 The dated record and all supplements are in [code PR #20385](https://github.com/developing-today/code/pull/20385), branch `audit/agent-next-19-local-opencode-batch3-s306-20261206`. PR head: `3bd62212e94630dc78821efc290d5796b99016a0`. It contains the report, README index line, and 140 source JSON files. `git diff --check` passes; no software tests were run for this audit record.
+
+---
+
+## 2026-12-06T03:49:30Z Update: terminal evidence and next slice
+
+- PR #20385 merged at 2026-12-06T03:47:38Z as merge commit `0947b31d93c3ecf60a82d9d891860e43cda1f3d0`.
+- The next exact 20-number range is routed as task [27725](https://github.com/developing-today/code/issues/13879), `repo-health-code-pilot`; readback showed it claimed by `repo-worker-code`.
+- Disposition readback for code#13879, task 27720, at 03:48:07Z is `merged_verified`, with live successor task 27725 recorded as follow-up. The tracker issue remains open for later slices.
+- The separate interop verifier task 27722 is parked on the interactive sign-in action and has follow-up issue #3049/task 27724; its current queue readbacks are in `supplements/tracking/`.
