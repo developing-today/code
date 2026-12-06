@@ -45,6 +45,10 @@ impl ToolDefinition {
     }
 }
 
+/// Optional `world.join` arguments that bind the join to the program the
+/// agent verified before connecting; forwarded into the host's `join` frame.
+const JOIN_PREFLIGHT_KEYS: [&str; 2] = ["expected_module_hash", "expected_release_identity"];
+
 /// The eight approved v1 MCP tools, in their pinned wire order.
 ///
 /// One entry is pinned but can never succeed: `presence.set` is refused
@@ -363,14 +367,16 @@ impl BridgeSession {
             "after": after,
             "agent_profile": true,
         });
-        // A host with a program installed admits a join only when it
-        // names the active module (and, for a signed bundle, its
-        // release) the client verified (#19253); pass both through.
-        for field in ["expected_module_hash", "expected_release_identity"] {
-            match arguments.get(field) {
+        // A world with an active program admits a join only when it names
+        // the module (and signed release, for bundle installs) the agent
+        // verified before connecting (#19253). Carry them through verbatim
+        // when given; omit them otherwise, as the host expects for worlds
+        // with no program.
+        for key in JOIN_PREFLIGHT_KEYS {
+            match arguments.get(key) {
                 None | Some(serde_json::Value::Null) => {}
                 Some(serde_json::Value::String(value)) => {
-                    frame[field] = serde_json::Value::String(value.clone());
+                    frame[key] = serde_json::Value::String(value.clone());
                 }
                 Some(_) => {
                     return Err(BridgeError::InvalidArguments {
@@ -569,47 +575,6 @@ mod tests {
     }
 
     #[test]
-    fn join_passes_the_verified_module_and_release_through() {
-        let mut session = started();
-        let action = session
-            .tool_action(
-                "world.join",
-                &json!({
-                    "capability": "cap-1",
-                    "expected_module_hash": "ab",
-                    "expected_release_identity": "cd",
-                }),
-            )
-            .unwrap();
-        assert_eq!(
-            action,
-            ToolAction::SendFrame(json!({
-                "type": "join",
-                "capability": "cap-1",
-                "after": null,
-                "agent_profile": true,
-                "expected_module_hash": "ab",
-                "expected_release_identity": "cd",
-            }))
-        );
-        let mut fresh = started();
-        assert!(matches!(
-            fresh.tool_action(
-                "world.join",
-                &json!({ "capability": "cap-1", "expected_module_hash": 7 }),
-            ),
-            Err(BridgeError::InvalidArguments {
-                tool: "world.join",
-                ..
-            })
-        ));
-        assert!(
-            !fresh.is_joined(),
-            "a refused join leaves the session unjoined"
-        );
-    }
-
-    #[test]
     fn join_rejects_a_second_join_and_a_missing_capability() {
         let mut session = joined();
         assert_eq!(
@@ -625,6 +590,48 @@ mod tests {
             })
         ));
         assert!(!fresh.is_joined());
+    }
+
+    // Oracle: the host's join frame contract (#19253) — a world with an
+    // active program admits only a join naming the verified module, so the
+    // bridge must forward the preflight fields exactly as given.
+    #[test]
+    fn join_forwards_the_verified_program_identity() {
+        let mut session = started();
+        let action = session
+            .tool_action(
+                "world.join",
+                &json!({
+                    "capability": "cap-1",
+                    "expected_module_hash": "abc123",
+                    "expected_release_identity": "rel-9",
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            action,
+            ToolAction::SendFrame(json!({
+                "type": "join",
+                "capability": "cap-1",
+                "after": null,
+                "agent_profile": true,
+                "expected_module_hash": "abc123",
+                "expected_release_identity": "rel-9",
+            }))
+        );
+
+        let mut bad = started();
+        assert!(matches!(
+            bad.tool_action(
+                "world.join",
+                &json!({ "capability": "cap-1", "expected_module_hash": 7 })
+            ),
+            Err(BridgeError::InvalidArguments {
+                tool: "world.join",
+                ..
+            })
+        ));
+        assert!(!bad.is_joined());
     }
 
     #[test]

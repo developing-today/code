@@ -98,8 +98,12 @@ pub async fn cmd_login(command: LoginCommand, json: bool) -> Result<()> {
             };
             let secret = load_or_create_keypair(path).await?;
             let key = SigningKey::from_bytes(&secret.to_bytes());
-            let password = Zeroizing::new(rpassword::prompt_password("Login password: ")?);
-            let stored = enrol(&args, password.as_bytes(), key).await?;
+            let stored = if args.oidc {
+                enrol_oidc(&args, key, prompt_redirect).await?
+            } else {
+                let password = Zeroizing::new(rpassword::prompt_password("Login password: ")?);
+                enrol(&args, password.as_bytes(), key).await?
+            };
             println!("{}", render_binding(Some(&stored), json));
             Ok(())
         }
@@ -123,7 +127,11 @@ pub const OPAQUE_SECRETS_FILE: &str = "opaque-server.key";
 /// As [`open_authorizer`], or the address cannot be bound.
 #[cfg(feature = "web")]
 pub async fn serve(args: &crate::cli::login::LoginServeArgs) -> Result<()> {
-    let authorizer = open_authorizer(&args.dir, &args.audience, args.ttl).await?;
+    let oidc = oidc_settings(args).await?;
+    let provider = oidc
+        .as_ref()
+        .map(|oidc| format!("{} (redirecting to {})", oidc.issuer, oidc.redirect_uri));
+    let authorizer = open_authorizer(&args.dir, &args.audience, args.ttl, oidc).await?;
     let listener = tokio::net::TcpListener::bind(args.bind)
         .await
         .with_context(|| format!("could not listen on {}", args.bind))?;
@@ -132,6 +140,9 @@ pub async fn serve(args: &crate::cli::login::LoginServeArgs) -> Result<()> {
         "login authorizer for audience {} on http://{address}",
         args.audience
     );
+    if let Some(provider) = provider {
+        eprintln!("OIDC logins with {provider}");
+    }
     if !address.ip().is_loopback() {
         eprintln!("this listener is plain HTTP; serve it to clients through an HTTPS proxy");
     }
@@ -143,19 +154,96 @@ pub async fn serve(args: &crate::cli::login::LoginServeArgs) -> Result<()> {
     .context("login listener failed")
 }
 
-/// The authorizer `id login serve` runs: bindings and OPAQUE accounts in
-/// `dir`'s login database, OPAQUE logins with the secrets in `dir`
-/// (created owner-only on first use), challenges for `audience`.
+/// The OIDC provider `id login serve` takes logins from.
+#[cfg(feature = "web")]
+pub struct OidcSettings {
+    /// The provider's exact issuer; its endpoints are discovered from it.
+    pub issuer: String,
+    /// The client id registered with the provider.
+    pub client_id: String,
+    /// The redirect URI registered with the provider.
+    pub redirect_uri: String,
+    /// The client secret, for providers that issue one.
+    pub client_secret: Option<Zeroizing<String>>,
+    /// Seconds of clock skew allowed on an ID Token's times.
+    pub leeway_secs: u64,
+}
+
+#[cfg(feature = "web")]
+impl std::fmt::Debug for OidcSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OidcSettings")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_secret| ".."),
+            )
+            .field("leeway_secs", &self.leeway_secs)
+            .finish()
+    }
+}
+
+/// The OIDC settings `args` asks for, with the client secret read from
+/// its file (one line; surrounding whitespace is dropped).
+///
+/// # Errors
+///
+/// The secret file cannot be read, is not UTF-8 or holds no secret.
+#[cfg(feature = "web")]
+pub async fn oidc_settings(
+    args: &crate::cli::login::LoginServeArgs,
+) -> Result<Option<OidcSettings>> {
+    let (Some(issuer), Some(client_id), Some(redirect_uri)) = (
+        args.oidc_issuer.as_ref(),
+        args.oidc_client_id.as_ref(),
+        args.oidc_redirect_uri.as_ref(),
+    ) else {
+        return Ok(None);
+    };
+    let client_secret = match &args.oidc_client_secret_file {
+        None => None,
+        Some(path) => {
+            let text = Zeroizing::new(
+                tokio::fs::read_to_string(path)
+                    .await
+                    .with_context(|| format!("could not read {}", path.display()))?,
+            );
+            let secret = text.trim();
+            if secret.is_empty() {
+                bail!("{} holds no OIDC client secret", path.display());
+            }
+            Some(Zeroizing::new(secret.to_owned()))
+        }
+    };
+    Ok(Some(OidcSettings {
+        issuer: issuer.clone(),
+        client_id: client_id.clone(),
+        redirect_uri: redirect_uri.clone(),
+        client_secret,
+        leeway_secs: args.oidc_leeway,
+    }))
+}
+
+/// The authorizer `id login serve` runs.
+///
+/// Bindings and OPAQUE accounts live in `dir`'s login database, OPAQUE
+/// logins use the secrets in `dir` (created owner-only on first use),
+/// and challenges name `audience`. With `oidc`, it also takes OIDC
+/// logins with that provider, whose endpoints are discovered first.
 ///
 /// # Errors
 ///
 /// The directory, database or secrets cannot be opened or created, the
-/// secrets do not decode, or `audience` or `ttl_secs` is refused.
+/// secrets do not decode, `audience` or `ttl_secs` is refused, or the
+/// OIDC provider's discovery fails or its configuration is refused.
 #[cfg(feature = "web")]
 pub async fn open_authorizer(
     dir: &std::path::Path,
     audience: &str,
     ttl_secs: u64,
+    oidc: Option<OidcSettings>,
 ) -> Result<id_store::login_authorizer::LoginAuthorizer> {
     use id_store::login_authorizer::LoginAuthorizer;
     use id_store::login_binding::LoginBindingStore;
@@ -173,7 +261,26 @@ pub async fn open_authorizer(
     let database = std::sync::Arc::new(database);
     let store = LoginBindingStore::new(std::sync::Arc::clone(&database))?;
     let accounts = OpaqueAccountStore::new(database)?;
-    Ok(LoginAuthorizer::new(store, audience, ttl_secs)?.with_opaque(server, accounts))
+    let authorizer = LoginAuthorizer::new(store, audience, ttl_secs)?.with_opaque(server, accounts);
+    let Some(oidc) = oidc else {
+        return Ok(authorizer);
+    };
+    // Discovery is a blocking HTTPS fetch.
+    let (config, provider) = tokio::task::spawn_blocking(move || {
+        id_store::oidc_http::HttpOidcProvider::discover(
+            &oidc.issuer,
+            &oidc.client_id,
+            oidc.client_secret
+                .as_ref()
+                .map(|secret| secret.as_str().to_owned()),
+            &oidc.redirect_uri,
+            oidc.leeway_secs,
+        )
+    })
+    .await
+    .context("OIDC discovery task failed")?
+    .context("could not set up OIDC logins")?;
+    authorizer.with_oidc(config, Box::new(provider))
 }
 
 /// The OPAQUE server secrets at `path`, generated and written
@@ -305,7 +412,10 @@ pub async fn enrol(
     password: &[u8],
     key: SigningKey,
 ) -> Result<StoredBinding> {
-    let account = AuthAccount::opaque(&args.opaque).map_err(|err| anyhow!("--opaque: {err}"))?;
+    let Some(opaque) = args.opaque.as_deref() else {
+        bail!("a password enrolment needs --opaque");
+    };
+    let account = AuthAccount::opaque(opaque).map_err(|err| anyhow!("--opaque: {err}"))?;
     let recovery_commitment = parse_commitment(&args.recovery_commitment)?;
     let statement = BindingStatement {
         id_public_key: key.verifying_key().to_bytes(),
@@ -341,6 +451,165 @@ pub async fn enrol(
     })
     .await
     .context("login request task failed")?
+}
+
+/// Bind `key` as the first binding of the account an OIDC login authenticates.
+///
+/// Starts the login, hands the provider's authorization URL to `redirect`
+/// (which answers with the URL the browser was sent back to), finishes the
+/// login with its code, then signs and enrols the statement with the
+/// login's single-use session.
+///
+/// # Errors
+///
+/// A bad recovery commitment (before anything is sent), an
+/// authorization URL that is not https (or http on a loopback host),
+/// a returned URL for another login, a provider error or no code in
+/// it, a failed request (the server refuses a bound account), or a
+/// stored binding other than the one signed.
+pub async fn enrol_oidc(
+    args: &LoginEnrolArgs,
+    key: SigningKey,
+    redirect: impl FnOnce(&str) -> Result<String> + Send + 'static,
+) -> Result<StoredBinding> {
+    let recovery_commitment = parse_commitment(&args.recovery_commitment)?;
+    let custody = custody_profile(args.custody);
+    let server = args.server.clone();
+    tokio::task::spawn_blocking(move || {
+        let client = LoginHttpClient::new(&server)?;
+        let LoginResponse::OidcLoginStarted {
+            authorization_url,
+            state,
+        } = client.call(&LoginRequest::OidcLoginStart)?
+        else {
+            bail!("login server answered an OIDC start with another response");
+        };
+        if !secure_url(&authorization_url) {
+            bail!(
+                "login server sent an authorization URL that is not https (or http on a \
+                 loopback host); nothing was opened"
+            );
+        }
+        let returned = redirect(&authorization_url)?;
+        let code = redirect_code(&returned, &state)?;
+        let LoginResponse::OidcLoggedIn { session, account } =
+            client.call(&LoginRequest::OidcLoginFinish { state, code })?
+        else {
+            bail!("login server answered an OIDC finish with another response");
+        };
+        let statement = BindingStatement {
+            id_public_key: key.verifying_key().to_bytes(),
+            account,
+            custody,
+            recovery_commitment,
+            generation: 1,
+            prev: None,
+        };
+        let signed = SignedBinding::enrol(statement, &key)
+            .map_err(|err| anyhow!("could not sign the binding: {err}"))?;
+        let expected = signed.statement.clone();
+        let LoginResponse::Binding(stored) =
+            client.call(&LoginRequest::EnrolWithSession { session, signed })?
+        else {
+            bail!("login server answered an enrolment with another response");
+        };
+        if stored.statement != expected {
+            bail!("login server stored a different binding than the one signed");
+        }
+        Ok(stored)
+    })
+    .await
+    .context("login request task failed")?
+}
+
+/// Show the provider's authorization URL and read back the URL the
+/// browser was sent to after the login.
+fn prompt_redirect(authorization_url: &str) -> Result<String> {
+    use std::io::Write as _;
+    eprintln!("Open this URL in a browser and log in:\n\n  {authorization_url}\n");
+    eprint!("Then paste the full URL the browser was sent back to: ");
+    std::io::stderr().flush()?;
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .context("could not read the returned URL")?;
+    Ok(line.trim().to_owned())
+}
+
+/// Whether `url` is https, or plain http on a loopback host.
+fn secure_url(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit_once('@').map_or(host, |(_user, host)| host);
+    let host = if let Some(inner) = host.strip_prefix('[') {
+        inner
+            .split_once(']')
+            .map_or(inner, |(address, _port)| address)
+    } else {
+        host.split(':').next().unwrap_or_default()
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// The authorization code in the URL (or bare query) the browser was
+/// sent back to, refusing one whose `state` is not `state`.
+///
+/// # Errors
+///
+/// The provider's `error` answer, a `state` for another login, no
+/// code, or a malformed %-escape.
+fn redirect_code(returned: &str, state: &str) -> Result<String> {
+    let query = returned
+        .split_once('?')
+        .map_or(returned, |(_url, query)| query);
+    let query = query
+        .split_once('#')
+        .map_or(query, |(query, _fragment)| query);
+    let (mut code, mut returned_state, mut error) = (None, None, None);
+    for pair in query.split('&') {
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        match name {
+            "code" => code = Some(percent_decode(value)?),
+            "state" => returned_state = Some(percent_decode(value)?),
+            "error" => error = Some(percent_decode(value)?),
+            _ => {}
+        }
+    }
+    if let Some(error) = error {
+        bail!("the provider refused the login: {error}");
+    }
+    if returned_state.as_deref() != Some(state) {
+        bail!("the returned URL is for another login (its state does not match); nothing was sent");
+    }
+    code.filter(|code| !code.is_empty())
+        .ok_or_else(|| anyhow!("the returned URL has no authorization code"))
+}
+
+/// Decode a query value's %-escapes and `+` spaces.
+fn percent_decode(text: &str) -> Result<String> {
+    let digit = |byte: Option<u8>| byte.and_then(|byte| char::from(byte).to_digit(16));
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let (Some(high), Some(low)) = (digit(bytes.next()), digit(bytes.next())) else {
+                    bail!("a malformed %-escape in the returned URL");
+                };
+                out.push(u8::try_from(high * 16 + low)?);
+            }
+            byte => out.push(byte),
+        }
+    }
+    String::from_utf8(out).map_err(|_err| anyhow!("the returned URL is not UTF-8"))
 }
 
 /// What `id login prove` asks to sign: a login, or a new-device
@@ -1065,6 +1334,271 @@ mod tests {
         })
     }
 
+    const ISSUER: &str = "https://accounts.example";
+    const CLIENT: &str = "id-client";
+    const REDIRECT: &str = "https://id.example/login/oidc/callback";
+
+    /// An in-process OIDC provider: it grants a code on "consent" and
+    /// signs an ES256 ID Token for it at the token endpoint. (PKCE is
+    /// the authorizer's concern and is tested there.)
+    struct FakeProvider {
+        issuer: String,
+        issued_at: u64,
+        pair: ring::signature::EcdsaKeyPair,
+        rng: ring::rand::SystemRandom,
+        /// code → (subject, nonce)
+        grants: std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
+    }
+
+    impl FakeProvider {
+        fn new() -> std::sync::Arc<Self> {
+            Self::at(ISSUER, NOW)
+        }
+
+        /// A provider for `issuer` whose tokens are issued at `issued_at`.
+        fn at(issuer: &str, issued_at: u64) -> std::sync::Arc<Self> {
+            use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+            let rng = ring::rand::SystemRandom::new();
+            let pkcs8 =
+                EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+            let pair =
+                EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+                    .unwrap();
+            std::sync::Arc::new(Self {
+                issuer: issuer.to_owned(),
+                issued_at,
+                pair,
+                rng,
+                grants: std::sync::Mutex::new(std::collections::HashMap::new()),
+            })
+        }
+
+        /// The user consents at the authorization URL; the redirect the
+        /// browser is sent to. The code holds a `/`, as Google's do, so
+        /// it arrives %-escaped.
+        fn consent(&self, authorization_url: &str, subject: &str) -> String {
+            let (endpoint, query) = authorization_url.split_once('?').unwrap();
+            assert_eq!(endpoint, format!("{}/authorize", self.issuer));
+            let param = |name: &str| {
+                query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+                    .unwrap()
+                    .to_owned()
+            };
+            let code = format!("4/{}", id_core::oidc_login::random_token());
+            self.grants
+                .lock()
+                .unwrap()
+                .insert(code.clone(), (subject.to_owned(), param("nonce")));
+            format!(
+                "{REDIRECT}?state={}&code={}&scope=openid",
+                param("state"),
+                code.replace('/', "%2F")
+            )
+        }
+    }
+
+    struct Shared(std::sync::Arc<FakeProvider>);
+
+    impl id_store::oidc_relying_party::OidcProvider for Shared {
+        fn exchange_code(&self, body: &str) -> Result<String> {
+            use base64::Engine as _;
+            use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+            let code = body
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("code="))
+                .unwrap();
+            let Some((subject, nonce)) =
+                self.0.grants.lock().unwrap().remove(&percent_decode(code)?)
+            else {
+                return Ok(json!({"error": "invalid_grant"}).to_string());
+            };
+            let header = json!({"alg": "ES256", "kid": "ec-1", "typ": "JWT"});
+            let claims = json!({
+                "iss": self.0.issuer, "aud": CLIENT, "sub": subject, "nonce": nonce,
+                "iat": self.0.issued_at, "exp": self.0.issued_at + 3600,
+            });
+            let input = format!(
+                "{}.{}",
+                URL_SAFE_NO_PAD.encode(header.to_string()),
+                URL_SAFE_NO_PAD.encode(claims.to_string())
+            );
+            let signature = self.0.pair.sign(&self.0.rng, input.as_bytes()).unwrap();
+            let token = format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()));
+            Ok(
+                json!({"access_token": "opaque", "token_type": "Bearer", "id_token": token})
+                    .to_string(),
+            )
+        }
+
+        fn jwks(&self) -> Result<String> {
+            use base64::Engine as _;
+            use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+            use ring::signature::KeyPair as _;
+            let point = self.0.pair.public_key().as_ref();
+            Ok(json!({"keys": [{
+                "kty": "EC", "crv": "P-256", "kid": "ec-1", "use": "sig",
+                "x": URL_SAFE_NO_PAD.encode(&point[1..33]),
+                "y": URL_SAFE_NO_PAD.encode(&point[33..65]),
+            }]})
+            .to_string())
+        }
+    }
+
+    /// A loopback authorizer for `audience` that takes OIDC logins
+    /// through a [`FakeProvider`].
+    fn oidc_server(
+        directory: &tempfile::TempDir,
+        audience: &str,
+    ) -> (String, Seen, std::sync::Arc<FakeProvider>) {
+        let database =
+            std::sync::Arc::new(redb::Database::create(directory.path().join("id.redb")).unwrap());
+        let store = LoginBindingStore::new(database).unwrap();
+        let provider = FakeProvider::new();
+        let config = id_store::oidc_relying_party::OidcConfig {
+            authorization_endpoint: "https://accounts.example/authorize".to_owned(),
+            redirect_uri: REDIRECT.to_owned(),
+            policy: id_core::oidc_login::IdTokenPolicy {
+                issuer: ISSUER.to_owned(),
+                client_id: CLIENT.to_owned(),
+                leeway_secs: 60,
+            },
+        };
+        let authorizer = LoginAuthorizer::new(store, audience, 300)
+            .unwrap()
+            .with_oidc(config, Box::new(Shared(std::sync::Arc::clone(&provider))))
+            .unwrap();
+        let (base, seen) = answering(move |line, body| {
+            let route = OIDC_ROUTES
+                .into_iter()
+                .find(|route| line == format!("{} {} HTTP/1.1", route.method(), route.path()));
+            match route.map(|route| serve(&authorizer, route, body, NOW)) {
+                Some(Ok(answer)) => (200, answer),
+                Some(Err(_)) => (403, Vec::new()),
+                None => (404, Vec::new()),
+            }
+        });
+        (base, seen, provider)
+    }
+
+    /// The routes the OIDC test server answers.
+    const OIDC_ROUTES: [LoginRoute; 4] = [
+        LoginRoute::ReadBinding,
+        LoginRoute::OidcLoginStart,
+        LoginRoute::OidcLoginFinish,
+        LoginRoute::EnrolWithSession,
+    ];
+
+    fn oidc_enrol_args(server: &str) -> LoginEnrolArgs {
+        LoginEnrolArgs {
+            server: server.to_owned(),
+            opaque: None,
+            oidc: true,
+            recovery_commitment: "04".repeat(32),
+            custody: LoginCustody::UserHeld,
+            client: false,
+        }
+    }
+
+    // Oracle: #13710 scope item 2 + acceptance "OIDC account-pointer
+    // binding completes over the client-held ID key" — the account is
+    // the (iss, sub) pointer the ID Token names, the binding is signed
+    // by this node's key, and a second login cannot replace it
+    // (#5885 invariant 2).
+    #[tokio::test]
+    async fn an_oidc_login_enrols_the_first_binding_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen, provider) = oidc_server(&directory, "id-login");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let consenting = std::sync::Arc::clone(&provider);
+        let stored = enrol_oidc(&oidc_enrol_args(&base), key.clone(), move |url| {
+            Ok(consenting.consent(url, "110169484474386276334"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            stored.statement.account,
+            AuthAccount::oidc(ISSUER, "110169484474386276334").unwrap()
+        );
+        assert_eq!(
+            stored.statement.id_public_key,
+            key.verifying_key().to_bytes()
+        );
+        assert_eq!(stored.statement.recovery_commitment, [4; 32]);
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [
+                "POST /login/oidc/start HTTP/1.1",
+                "POST /login/oidc/finish HTTP/1.1",
+                "POST /login/session/bindings HTTP/1.1",
+            ]
+        );
+
+        // The same account logging in again cannot replace the binding.
+        let consenting = std::sync::Arc::clone(&provider);
+        let other = SigningKey::from_bytes(&[8; 32]);
+        assert!(
+            enrol_oidc(&oidc_enrol_args(&base), other, move |url| {
+                Ok(consenting.consent(url, "110169484474386276334"))
+            })
+            .await
+            .is_err()
+        );
+    }
+
+    // Oracle: the login's `state` binds the returned code to the login
+    // this client started — a returned URL for another login is
+    // refused before the code reaches the server.
+    #[tokio::test]
+    async fn a_returned_url_for_another_login_sends_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen, provider) = oidc_server(&directory, "id-login");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let err = enrol_oidc(&oidc_enrol_args(&base), key, move |url| {
+            let returned = provider.consent(url, "1101");
+            Ok(returned.replacen("state=", "state=x", 1))
+        })
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("another login"), "{err}");
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            ["POST /login/oidc/start HTTP/1.1"]
+        );
+    }
+
+    // Oracle: RFC 6749 §4.1.2 — the redirect carries `code` and
+    // `state` as query parameters (or `error` on refusal).
+    #[test]
+    fn returned_urls_give_their_code_only_for_the_started_login() {
+        assert_eq!(
+            redirect_code("https://id.example/cb?state=s1&code=4%2Fab+c", "s1").unwrap(),
+            "4/ab c"
+        );
+        assert_eq!(redirect_code("code=c&state=s1#frag", "s1").unwrap(), "c");
+        assert!(redirect_code("https://id.example/cb?state=s2&code=c", "s1").is_err());
+        assert!(redirect_code("https://id.example/cb?code=c", "s1").is_err());
+        assert!(redirect_code("https://id.example/cb?state=s1", "s1").is_err());
+        assert!(redirect_code("https://id.example/cb?state=s1&code=", "s1").is_err());
+        assert!(redirect_code("https://id.example/cb?state=s1&code=%zz", "s1").is_err());
+        let refused =
+            redirect_code("https://id.example/cb?state=s1&error=access_denied", "s1").unwrap_err();
+        assert!(refused.to_string().contains("access_denied"), "{refused}");
+    }
+
+    #[test]
+    fn authorization_urls_must_be_https_or_loopback_http() {
+        assert!(secure_url("https://accounts.example/authorize?x=1"));
+        assert!(secure_url("http://127.0.0.1:9/authorize"));
+        assert!(secure_url("http://localhost/authorize"));
+        assert!(secure_url("http://[::1]:8080/authorize"));
+        assert!(!secure_url("http://accounts.example/authorize"));
+        assert!(!secure_url("http://127.0.0.1.evil.example/authorize"));
+        assert!(!secure_url("http://user@evil.example/authorize"));
+        assert!(!secure_url("javascript:alert(1)"));
+    }
+
     fn bound_server(directory: &tempfile::TempDir, audience: &str) -> (String, Seen) {
         login_server(directory, audience, true)
     }
@@ -1450,7 +1984,7 @@ mod tests {
             (base, task)
         };
 
-        let (base, task) = start(open_authorizer(&dir, "id-login", 300).await.unwrap()).await;
+        let (base, task) = start(open_authorizer(&dir, "id-login", 300, None).await.unwrap()).await;
         register(&register_args(&base, None), password, key.clone())
             .await
             .unwrap();
@@ -1467,13 +2001,13 @@ mod tests {
 
         // A restart reuses the same secrets, so the password still opens the key.
         // The first server's connections may still hold the database briefly.
-        let mut reopened = open_authorizer(&dir, "id-login", 300).await;
+        let mut reopened = open_authorizer(&dir, "id-login", 300, None).await;
         for _ in 0..100 {
             if reopened.is_ok() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            reopened = open_authorizer(&dir, "id-login", 300).await;
+            reopened = open_authorizer(&dir, "id-login", 300, None).await;
         }
         let (base, task) = start(reopened.unwrap()).await;
         let unlocked = unlock(&unlock_args(&base), password).await.unwrap();
@@ -1488,7 +2022,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join(OPAQUE_SECRETS_FILE), b"not secrets").unwrap();
         assert!(
-            open_authorizer(directory.path(), "id-login", 300)
+            open_authorizer(directory.path(), "id-login", 300, None)
                 .await
                 .is_err()
         );
@@ -1498,10 +2032,192 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "web")]
+    fn serve_args(dir: &std::path::Path) -> crate::cli::login::LoginServeArgs {
+        crate::cli::login::LoginServeArgs {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            audience: "id-login".to_owned(),
+            dir: dir.join("login"),
+            ttl: 300,
+            oidc_issuer: None,
+            oidc_client_id: None,
+            oidc_redirect_uri: None,
+            oidc_client_secret_file: None,
+            oidc_leeway: 60,
+        }
+    }
+
+    // Oracle: `id login serve --oidc-issuer …` discovers a real provider
+    // over HTTP and takes an OIDC login end to end: the CLI's enrol flow
+    // binds the `(iss, sub)` the provider's signed ID Token names, and
+    // the token request carries the client secret read from its file.
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn serve_takes_oidc_logins_from_a_discovered_provider() {
+        use id_store::oidc_relying_party::OidcProvider as _;
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let provider = FakeProvider::at(&issuer, now);
+        let shared = std::sync::Arc::new(Shared(std::sync::Arc::clone(&provider)));
+        let document = json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "jwks_uri": format!("{issuer}/jwks"),
+        })
+        .to_string();
+        let authorization = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (token, keys, heard) = (
+            std::sync::Arc::clone(&shared),
+            std::sync::Arc::clone(&shared),
+            std::sync::Arc::clone(&authorization),
+        );
+        let app = axum::Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                axum::routing::get(move || {
+                    let document = document.clone();
+                    async move { document }
+                }),
+            )
+            .route(
+                "/token",
+                axum::routing::post(move |headers: axum::http::HeaderMap, body: String| {
+                    let (token, heard) =
+                        (std::sync::Arc::clone(&token), std::sync::Arc::clone(&heard));
+                    async move {
+                        if let Some(value) = headers.get("authorization") {
+                            heard
+                                .lock()
+                                .unwrap()
+                                .push(value.to_str().unwrap().to_owned());
+                        }
+                        token.exchange_code(&body).unwrap()
+                    }
+                }),
+            )
+            .route(
+                "/jwks",
+                axum::routing::get(move || {
+                    let keys = std::sync::Arc::clone(&keys);
+                    async move { keys.jwks().unwrap() }
+                }),
+            );
+        let provider_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let directory = tempfile::tempdir().unwrap();
+        let secret = directory.path().join("oidc-secret");
+        std::fs::write(&secret, "s3cret\n").unwrap();
+        let mut args = serve_args(directory.path());
+        args.oidc_issuer = Some(issuer.clone());
+        args.oidc_client_id = Some(CLIENT.to_owned());
+        args.oidc_redirect_uri = Some(REDIRECT.to_owned());
+        args.oidc_client_secret_file = Some(secret);
+        let settings = oidc_settings(&args).await.unwrap();
+        let authorizer = open_authorizer(&args.dir, &args.audience, args.ttl, settings)
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                id_web::login_router(std::sync::Arc::new(authorizer)),
+            )
+            .await
+            .unwrap();
+        });
+
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let consenting = std::sync::Arc::clone(&provider);
+        let stored = enrol_oidc(&oidc_enrol_args(&base), key.clone(), move |url| {
+            Ok(consenting.consent(url, "1101"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            stored.statement.account,
+            AuthAccount::oidc(&issuer, "1101").unwrap()
+        );
+        assert_eq!(
+            stored.statement.id_public_key,
+            key.verifying_key().to_bytes()
+        );
+        {
+            use base64::Engine as _;
+            let expected = format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{CLIENT}:s3cret"))
+            );
+            assert_eq!(authorization.lock().unwrap().as_slice(), [expected]);
+        }
+        task.abort();
+        provider_task.abort();
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn oidc_settings_need_an_issuer_and_a_secret_file_that_holds_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut args = serve_args(directory.path());
+        assert!(oidc_settings(&args).await.unwrap().is_none());
+
+        args.oidc_issuer = Some("https://accounts.example".to_owned());
+        args.oidc_client_id = Some(CLIENT.to_owned());
+        args.oidc_redirect_uri = Some(REDIRECT.to_owned());
+        let settings = oidc_settings(&args).await.unwrap().unwrap();
+        assert!(settings.client_secret.is_none());
+        assert!(!format!("{settings:?}").contains("s3cret"));
+
+        let secret = directory.path().join("oidc-secret");
+        std::fs::write(&secret, "  \n").unwrap();
+        args.oidc_client_secret_file = Some(secret.clone());
+        assert!(oidc_settings(&args).await.is_err());
+        args.oidc_client_secret_file = Some(directory.path().join("missing"));
+        assert!(oidc_settings(&args).await.is_err());
+
+        std::fs::write(&secret, "s3cret\n").unwrap();
+        args.oidc_client_secret_file = Some(secret);
+        let settings = oidc_settings(&args).await.unwrap().unwrap();
+        assert_eq!(
+            settings.client_secret.as_deref().map(String::as_str),
+            Some("s3cret")
+        );
+        assert!(!format!("{settings:?}").contains("s3cret"));
+    }
+
+    // Oracle: an authorizer whose OIDC provider cannot be discovered does
+    // not start, rather than serving logins it cannot finish.
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn an_undiscoverable_oidc_provider_stops_the_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = OidcSettings {
+            issuer: "http://127.0.0.1:9".to_owned(),
+            client_id: CLIENT.to_owned(),
+            redirect_uri: REDIRECT.to_owned(),
+            client_secret: None,
+            leeway_secs: 60,
+        };
+        let err = open_authorizer(directory.path(), "id-login", 300, Some(settings))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("could not set up OIDC logins"),
+            "{err:#}"
+        );
+    }
+
     fn enrol_args(server: &str) -> LoginEnrolArgs {
         LoginEnrolArgs {
             server: server.to_owned(),
-            opaque: "alice".to_owned(),
+            opaque: Some("alice".to_owned()),
+            oidc: false,
             recovery_commitment: "04".repeat(32),
             custody: LoginCustody::UserHeld,
             client: false,
