@@ -147,7 +147,11 @@ test("state transfer preserves metering, request-window, and event-log residency
     store_seq: "12",
     store_seq_at: "2026-12-05T23:59:00.000Z",
   })) {
-    src.sql.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+    src.sql.exec(
+      "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
+    );
   }
 
   const snap = await snapshotOf(src);
@@ -162,11 +166,25 @@ test("state transfer preserves metering, request-window, and event-log residency
     store_seq_at: "2026-12-05T23:59:00.000Z",
   });
 
-  const dst = makeDO("eu");
+  const dst = makeDO("eu", "tenant-d1");
   const imported = await call(dst, control(dst, "/v1/migration/import", snap));
   assert.equal(imported.status, 200, JSON.stringify(imported.body));
-  const restored = dst.sql.exec("SELECT key, value FROM meta WHERE key IN ('requests', 'request_window_start_ms', 'request_window_count', 'budget_step', 'd1_budget_step', 'event_log_residency', 'store_seq', 'store_seq_at') ORDER BY key").toArray();
-  assert.deepEqual(restored, Object.entries(snap.continuity).map(([key, value]) => ({ key, value })));
+  for (const [key, value] of src.bucket.objects) dst.bucket.objects.set(key, value);
+  const activated = await call(
+    dst,
+    control(dst, "/v1/migration/activate", {
+      migration_id: "m-1",
+      routing_epoch: 2,
+      tenant_database_id: "tenant-d1",
+    }),
+  );
+  assert.equal(activated.status, 200, JSON.stringify(activated.body));
+  const restored = dst.sql
+    .exec(
+      "SELECT key, value FROM meta WHERE key IN ('requests', 'request_window_start_ms', 'request_window_count', 'budget_step', 'd1_budget_step', 'event_log_residency', 'store_seq', 'store_seq_at') ORDER BY key",
+    )
+    .toArray();
+  assert.deepEqual(restored, Object.entries(snap.continuity ?? {}).map(([key, value]) => ({ key, value })));
   const again = await step(src, "snapshot");
   assert.equal(again.body.digest, snap.digest, "the frozen source's continuity state is part of the stable digest");
 });

@@ -76,12 +76,16 @@ import {
 } from "./migration-fence.ts";
 import {
   MAX_SNAPSHOT_BYTES,
+  clearMigrationContinuity,
   clearMigratedTables,
+  migrationContinuityEmpty,
   migratedTablesEmpty,
   parseSnapshot,
+  readMigrationContinuity,
   readMigratedTables,
   readStagedTarget,
   snapshotDigest,
+  writeMigrationContinuity,
   writeMigratedTables,
   type MigrationSnapshot,
   type StagedTarget,
@@ -862,6 +866,7 @@ export class UserDO {
       snap.client_side_encryption,
       snap.schema_version,
       snap.tables,
+      snap.continuity,
     );
     if (claimed !== snap.digest) {
       throw new FailClosed(422, "snapshot_digest_mismatch", "the snapshot does not match its digest");
@@ -879,8 +884,8 @@ export class UserDO {
     if (this.sourceFence() !== null) {
       throw new FailClosed(409, "target_is_fenced_source", "a fenced source cannot be a migration target");
     }
-    if (!migratedTablesEmpty(sql)) {
-      throw new FailClosed(409, "target_not_empty", "a migration target must start empty");
+    if (!migratedTablesEmpty(sql) || !migrationContinuityEmpty(sql)) {
+      throw new FailClosed(409, "target_not_empty", "a migration target must start without user data or continuity state");
     }
     const record: StagedTarget = {
       v: 1,
@@ -891,8 +896,10 @@ export class UserDO {
     };
     try {
       writeMigratedTables(sql, snap.tables);
+      writeMigrationContinuity(sql, snap.continuity ?? {});
     } catch (error) {
       clearMigratedTables(sql);
+      clearMigrationContinuity(sql);
       throw new FailClosed(422, "snapshot_unwritable", `the snapshot could not be written: ${String(error)}`);
     }
     this.setMeta("migration_target", JSON.stringify(record));
@@ -901,9 +908,11 @@ export class UserDO {
       identity.clientSideEncryption,
       SCHEMA_VERSION,
       readMigratedTables(sql),
+      readMigrationContinuity(sql),
     );
     if (written !== snap.digest) {
       clearMigratedTables(sql);
+      clearMigrationContinuity(sql);
       sql.exec("DELETE FROM meta WHERE key = 'migration_target'");
       throw new FailClosed(500, "snapshot_verify_failed", "the imported data does not match the snapshot digest");
     }
@@ -1094,6 +1103,7 @@ export class UserDO {
         throw new FailClosed(500, "fence_breached", "a mutation committed after the freeze; failing closed");
       }
       const tables = readMigratedTables(this.state.storage.sql);
+      const continuity = readMigrationContinuity(this.state.storage.sql);
       const snapshot: MigrationSnapshot = {
         v: 1,
         migration_id: request.migrationId,
@@ -1103,7 +1113,8 @@ export class UserDO {
         schema_version: SCHEMA_VERSION,
         watermark: current.watermark,
         tables,
-        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables),
+        ...(Object.keys(continuity).length === 0 ? {} : { continuity }),
+        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables, continuity),
       };
       return json(snapshot);
     }
@@ -1173,6 +1184,7 @@ export class UserDO {
         identity.clientSideEncryption,
         SCHEMA_VERSION,
         readMigratedTables(this.state.storage.sql),
+        readMigrationContinuity(this.state.storage.sql),
       );
       if (now !== staged.digest) {
         throw new FailClosed(500, "staged_target_changed", "the staged data changed before activation; failing closed");
@@ -1581,14 +1593,22 @@ export class UserDO {
     await this.ready;
     try {
       const { bindingId, jurisdiction, clientSideEncryption } = this.guard(req);
-      this.state.storage.sql.exec(
-        "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
-      );
       const url = new URL(req.url);
+      const isMigration = url.pathname.startsWith("/v1/migration/");
+      // Coordinator traffic and requests rejected by a staged or
+      // unactivated target are not tenant requests. In particular,
+      // they must not change metering while an activation digest is
+      // being verified.
+      const targetStaged = this.stagedTarget() !== null;
+      const targetActivated = this.env.TENANT_DB_ID === undefined || this.meta("migration_activated") !== null;
+      if (!isMigration && !targetStaged && targetActivated) {
+        this.state.storage.sql.exec(
+          "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+        );
+      }
       const isUsage = url.pathname === "/v1/usage" && req.method === "GET";
       // Migration control is never capped: a capped tenant must still
       // be able to move (#3404).
-      const isMigration = url.pathname.startsWith("/v1/migration/");
       if (isMigration) {
         return await this.migrationControl(req, url, { bindingId, jurisdiction, clientSideEncryption });
       }
