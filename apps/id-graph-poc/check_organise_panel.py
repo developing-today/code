@@ -8,8 +8,8 @@ read what the panel asked the API and what it showed:
 
 - the panel follows the renderer's selection for "what links here" and
   the composed view;
-- the composed view draws a readable embed in and says nothing about one
-  the viewer may not read;
+- the composed view draws a readable embed in (an embedded collection
+  with its members) and says nothing about one the viewer may not read;
 - each control posts as the page's viewer, about the selected object;
 - "start collection" never replaces an existing collection;
 - a refusal is said in words and changes nothing on the page;
@@ -95,7 +95,10 @@ globalThis.fetch = (url, init) => {
     answer = id === "n-reply"
       ? { ok: true, kind: "object", id, title: "A reply", body: "Reply words.", version: "v1", embeds: [
           { link_id: "e1", status: "shown", kind: "live", id: "n-quoted", title: "Quoted", body: process.argv[4] },
-          { link_id: "e2", status: "unavailable" }] }
+          { link_id: "e2", status: "unavailable" },
+          { link_id: "e3", status: "shown", kind: "live", id: "col-thread", collection: true,
+            members: [{ id: "m-chat", title: "Chat message", body: "Me too." }] },
+          { link_id: "e4", status: "shown", kind: "live", id: "col-empty", collection: true, members: [] }] }
       : id === "n-focus"
         ? { ok: true, kind: "object", id, title: "Focus", body: "Focus words.", version: "v1", embeds: [] }
         : { ok: false, status: "unavailable" };
@@ -230,6 +233,10 @@ def main():
             "Reply words.",
             f"[live] Quoted: {HOSTILE}",
             "[embed not available to you]",
+            "[live] collection col-thread",
+            "  Chat message: Me too.",
+            "[live] collection col-empty",
+            "  Nothing in it that you can read.",
         ],
     )
     expect(
