@@ -411,6 +411,25 @@ impl WorldService {
         Ok((hash, sequence, diagnostics))
     }
 
+    /// Compile source for an existing per-user binding on this server.
+    /// This trusted-host surface requires the world admin credential; it does
+    /// not grant players authority to select another user's binding.
+    /// Publication is pending until the next actor-owned function tick.
+    ///
+    /// # Errors
+    /// Refuses unauthorized, disabled, invalid, or failed compilations and
+    /// publications without replacing the previously active function.
+    #[cfg(feature = "sandbox-exec")]
+    pub async fn compile_and_publish_function(
+        &self,
+        supplied_admin: Option<&str>,
+        user: &str,
+        spec: &crate::world_compile::FunctionSpec,
+    ) -> Result<crate::world_functions::PublishAccepted, String> {
+        let _ = (supplied_admin, user, spec);
+        Err("function source publication is not enabled".to_owned())
+    }
+
     /// Attach the world's records document and start mirroring program
     /// records into it.
     #[must_use]
