@@ -185,7 +185,12 @@ test("state transfer preserves metering, request-window, and event-log residency
       "SELECT key, value FROM meta WHERE key IN ('requests', 'request_window_start_ms', 'request_window_count', 'budget_step', 'd1_budget_step', 'event_log_residency', 'store_seq', 'store_seq_at') ORDER BY key",
     )
     .toArray();
-  assert.deepEqual(restored, Object.entries(snap.continuity ?? {}).map(([key, value]) => ({ key, value })));
+  // node:sqlite rows have null prototypes; normalize only their shape,
+  // retaining strict equality for every returned key and value.
+  assert.deepEqual(
+    restored.map((row) => ({ ...row })),
+    Object.entries(snap.continuity ?? {}).map(([key, value]) => ({ key, value })),
+  );
   const again = await step(src, "snapshot");
   assert.equal(again.body.digest, snap.digest, "the frozen source's continuity state is part of the stable digest");
 });
