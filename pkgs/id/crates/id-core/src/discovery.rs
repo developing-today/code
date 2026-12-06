@@ -490,11 +490,16 @@ impl PeerDiscovery {
     ///   may replace stored state.
     /// - **Ordering.** An announcement older than the stored one for
     ///   the same node is dropped: out-of-order delivery never
-    ///   regresses the table. Equal timestamps are a tie, broken
-    ///   deterministically — the most recent arrival wins.
+    ///   regresses the table. Equal timestamps are a content tie, broken
+    ///   deterministically — the most recent arrival wins — but do not
+    ///   advance local liveness. Only a strictly newer timestamp refreshes
+    ///   `last_seen`, so replaying an equal-stamped announcement cannot keep
+    ///   a departed peer live.
     ///
-    /// An announcement that passes both checks replaces the stored one
-    /// (or inserts a new peer), stamped with the local arrival time. The table
+    /// An announcement that passes both checks replaces the stored content
+    /// (or inserts a new peer). Inserts and strictly newer announcements
+    /// receive the local arrival time; an equal-timestamp replacement keeps
+    /// the previous liveness time. The table
     /// retains at most [`MAX_PEERS`]: a new identity may replace the oldest
     /// stale entry (ties break by endpoint-ID bytes); if every entry is fresh,
     /// the new identity is refused. Names longer than [`MAX_PEER_NAME_BYTES`]
@@ -524,6 +529,12 @@ impl PeerDiscovery {
             }
 
             let now = Instant::now();
+            let last_seen = peers
+                .get(&node_id)
+                .filter(|existing| {
+                    announcement.timestamp_secs == existing.announcement.timestamp_secs
+                })
+                .map_or(now, |existing| existing.last_seen);
             if !peers.contains_key(&node_id) && peers.len() >= MAX_PEERS {
                 let victim = peers
                     .iter()
@@ -544,7 +555,7 @@ impl PeerDiscovery {
                 node_id,
                 PeerInfo {
                     announcement,
-                    last_seen: now,
+                    last_seen,
                 },
             );
         }
