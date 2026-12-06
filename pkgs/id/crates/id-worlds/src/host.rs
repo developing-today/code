@@ -323,7 +323,11 @@ impl HostFile {
     /// and owner map belonging to `name` plus a catalog-derived jurisdiction
     /// for every owner region. This checks labels but does not authenticate
     /// the catalog or owner-map source.
-    pub fn recover_handoff_operations(
+    ///
+    /// Crate-private since #3898: callers outside this crate recover through
+    /// [`Self::recover_handoff_operations_from_catalog`], which derives every
+    /// owner label from the catalog instead of trusting the caller's.
+    pub(crate) fn recover_handoff_operations(
         &self,
         name: &str,
         journal: Vec<CoordinatorJournalEntry>,
@@ -1355,6 +1359,46 @@ impl HostLifecycle {
         let mut file = self.lock();
         let mut next = file.clone();
         next.set_snapshot_policy(world, policy)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Bind `name` to `jurisdiction` and save (#3898), so the partition
+    /// label outlives this process. Repeating the same binding is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails (nothing
+    /// changes then, on disk or in memory).
+    pub fn bind_jurisdiction(&self, name: &str, jurisdiction: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_jurisdiction(name, jurisdiction)?;
+        if next == *file {
+            return Ok(());
+        }
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard` and
+    /// save (#3898). Shard creation calls this once the shard world exists
+    /// and carries its coordinator's jurisdiction; owner registration,
+    /// handoffs and recovery then resolve the region through the saved map.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_region`], and when the save fails (nothing
+    /// changes then, on disk or in memory).
+    pub fn bind_region(&self, name: &str, region: &str, shard: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_region(name, region, shard)?;
+        if next == *file {
+            return Ok(());
+        }
         self.save(&next)?;
         *file = next;
         Ok(())
