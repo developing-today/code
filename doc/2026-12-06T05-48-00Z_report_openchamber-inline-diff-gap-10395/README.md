@@ -1,7 +1,8 @@
 # Pass 6 OpenChamber inline diff highlighting gap (#10395)
 
-**Snapshot:** 2026-12-06 05:48 UTC  
-**Lane:** `code-g`  
+**Snapshot:** 2026-12-06 05:48 UTC
+
+**Lane:** `code-g`
 **Scope:** one upstream feature: word-level change highlights across unified/split Changes views and chat tool diff surfaces. This is a design acceptance slice, not a fork implementation or another frontier census.
 
 ## Compared refs and source oracle
