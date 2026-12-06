@@ -241,7 +241,7 @@ test("normal kv and blob PUTs still succeed end to end through the front door", 
   assert.equal(usage.storage_bytes, 15);
 });
 
-test("D1 tenants dispatch to only the Worker bound to their registry database id", async () => {
+test("activated D1 tenants dispatch only to the Worker bound to their registry database id", async () => {
   const dbA = "11111111-2222-3333-4444-555555555555";
   const dbB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
   const bindingB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -269,6 +269,14 @@ test("D1 tenants dispatch to only the Worker bound to their registry database id
     tenant_state: "active",
     tenant_backend: "d1",
     tenant_database_id: bindingId === A ? dbA : dbB,
+    tenant_worker_activation: JSON.stringify({
+      databaseId: bindingId === A ? dbA : dbB,
+      scriptName: `tenant-d1-${bindingId === A ? dbA : dbB}`,
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-06T00:00:00.000Z",
+    }),
   })));
   Object.assign(env, {
     FRONT_DOOR_CALLERS: JSON.stringify([
@@ -298,6 +306,21 @@ test("D1 tenants dispatch to only the Worker bound to their registry database id
   assert.equal(staticCalls.stub, 0, "D1 tenants never fall back to the shared UserDO namespace");
 });
 
+test("a D1 tenant stays on the existing UserDO until central activation proof exists", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: "11111111-2222-3333-4444-555555555555",
+    tenant_worker_activation: null,
+  })));
+  const response = await worker.fetch(front("/v1/state"), env);
+  assert.equal(response.status, 200);
+  assert.equal(calls.stub, 1, "the previous shared UserDO remains authoritative until activation is recorded");
+});
+
 test("a D1 tenant fails closed when its per-tenant Worker namespace is missing", async () => {
   const { env, calls } = makeEnv({}, registryDb(() => ({
     binding_id: A,
@@ -306,6 +329,14 @@ test("a D1 tenant fails closed when its per-tenant Worker namespace is missing",
     tenant_state: "active",
     tenant_backend: "d1",
     tenant_database_id: "11111111-2222-3333-4444-555555555555",
+    tenant_worker_activation: JSON.stringify({
+      databaseId: "11111111-2222-3333-4444-555555555555",
+      scriptName: "tenant-d1-11111111-2222-3333-4444-555555555555",
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-06T00:00:00.000Z",
+    }),
   })));
   const response = await worker.fetch(front("/v1/state"), env as never);
   assert.equal(response.status, 503);
