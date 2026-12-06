@@ -3450,6 +3450,21 @@
       "notes": "Model-based append-admission state-machine oracle for A-GRAPH-9127-02 (#10237); deletion_state_machine is the model oracle for A-GRAPH-9130-01 (requests, moderation, projection hide and server-local true deletion stay distinct; batches idempotent; retained evidence verifiable)."
     },
     {
+      "id": "id.rust.id-events.chat-anchor-navigation.unit",
+      "paths": [
+        "pkgs/id/crates/id-events/src/local_events/chat_anchor_navigation_tests.rs"
+      ],
+      "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-events --lib chat_anchor_navigation_tests",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Independent typed-graph oracle for the #19702 chat-anchor amendment: canonical relations, disputed part selectors and talk candidates, roster visibility, and cursor-resume revalidation."
+    },
+    {
       "id": "id.rust.e6-persistence.unit",
       "paths": [
         "pkgs/id/crates/id-events/src/event_store/persistence_tests.rs",

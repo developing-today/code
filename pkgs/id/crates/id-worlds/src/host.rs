@@ -40,8 +40,8 @@ use crate::host_snapshots::{
     remove_sets, replaces_previous, set_file_name, usage, world_snapshot_dir,
 };
 use crate::world::{
-    Authority, CoordinatorJournalEntry, HandoffOperations, OwnerAssignment, WorldHandle,
-    WorldLimits,
+    Authority, CoordinatorJournalEntry, EntityOwner, HandoffOperations, OwnerAssignment,
+    WorldHandle, WorldLimits,
 };
 use crate::world_doctor::{JournalFacts, journal_facts};
 use crate::world_export::{
@@ -178,12 +178,23 @@ pub struct WorldRecord {
         deserialize_with = "deserialize_jurisdiction"
     )]
     jurisdiction: Option<String>,
+    /// Region name → shard world name, for a coordinator world (#3898).
+    /// Bound only by [`HostFile::bind_region`], never reassigned; an owner's
+    /// jurisdiction is resolved from the shard world's stored record, not
+    /// from a caller-supplied label.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    regions: BTreeMap<String, String>,
 }
 
 impl WorldRecord {
     /// The explicitly recorded jurisdiction, or `None` for unassigned worlds.
     pub fn jurisdiction(&self) -> Option<&str> {
         self.jurisdiction.as_deref()
+    }
+
+    /// The shard world this coordinator world binds `region` to, if any.
+    pub fn region_shard(&self, region: &str) -> Option<&str> {
+        self.regions.get(region).map(String::as_str)
     }
 }
 
@@ -312,7 +323,11 @@ impl HostFile {
     /// and owner map belonging to `name` plus a catalog-derived jurisdiction
     /// for every owner region. This checks labels but does not authenticate
     /// the catalog or owner-map source.
-    pub fn recover_handoff_operations(
+    ///
+    /// Crate-private since #3898: callers outside this crate recover through
+    /// [`Self::recover_handoff_operations_from_catalog`], which derives every
+    /// owner label from the catalog instead of trusting the caller's.
+    pub(crate) fn recover_handoff_operations(
         &self,
         name: &str,
         journal: Vec<CoordinatorJournalEntry>,
@@ -325,6 +340,194 @@ impl HostFile {
             .with_context(|| format!("no world {name:?} in this host catalog"))?;
         HandoffOperations::recover_for_world(world, journal, region_map_epoch, owners)
             .with_context(|| format!("cannot recover handoff operations for world {name:?}"))
+    }
+
+    /// Recover a world-bound operations surface whose owner jurisdictions
+    /// come from this catalog (#3898): each owner's region resolves through
+    /// the world's region map ([`Self::bind_region`]) to a shard world, and
+    /// that shard's stored jurisdiction is the owner's label. No caller label
+    /// is read, so a caller cannot vouch for an owner the catalog does not
+    /// place in the world's partition.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown world, an unassigned world jurisdiction, and any
+    /// owner whose region is unbound, whose shard world is missing or
+    /// unassigned, or whose shard sits in another jurisdiction.
+    pub fn recover_handoff_operations_from_catalog(
+        &self,
+        name: &str,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+    ) -> Result<HandoffOperations> {
+        let owners = owners
+            .into_iter()
+            .map(|(entity_ref, owner)| {
+                let jurisdiction = self
+                    .owner_jurisdiction(name, &owner.region)
+                    .with_context(|| format!("owner of entity {entity_ref:?}"))?
+                    .to_owned();
+                Ok(OwnerAssignment {
+                    entity_ref,
+                    owner,
+                    jurisdiction: Some(jurisdiction),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.recover_handoff_operations(name, journal, region_map_epoch, owners)
+    }
+
+    /// Register `entity_ref` as owned by `region` on `operations`, a surface
+    /// for world `name`, with the owner jurisdiction read from this catalog's
+    /// region map (#3898) instead of a caller label.
+    ///
+    /// # Errors
+    ///
+    /// Refuses everything [`Self::owner_jurisdiction`] refuses, a surface
+    /// whose jurisdiction is not world `name`'s, and anything the coordinator
+    /// refuses; a refusal leaves the coordinator unchanged. Label equality is
+    /// the only check that `operations` belongs to `name`.
+    pub fn register_owner_from_catalog(
+        &self,
+        operations: &mut HandoffOperations,
+        name: &str,
+        entity_ref: &str,
+        region: &str,
+        owner_epoch: u64,
+    ) -> Result<()> {
+        let jurisdiction = self.surface_region_jurisdiction(operations, name, region)?;
+        operations
+            .coordinator_mut()
+            .register_owner_in_jurisdiction(entity_ref, region, owner_epoch, Some(jurisdiction))
+            .with_context(|| format!("cannot register entity {entity_ref:?} in region {region:?}"))
+    }
+
+    /// Begin a handoff of `entity_ref` to `target_region` on `operations`, a
+    /// surface for world `name`, with the destination jurisdiction read from
+    /// this catalog's region map (#3898) instead of a caller label. The
+    /// surface's feature gate still applies.
+    ///
+    /// # Errors
+    ///
+    /// Refuses everything [`Self::owner_jurisdiction`] refuses, a surface
+    /// whose jurisdiction is not world `name`'s, a disabled surface and
+    /// anything the coordinator refuses; a refusal leaves it unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_handoff_from_catalog(
+        &self,
+        operations: &mut HandoffOperations,
+        name: &str,
+        handoff_id: &str,
+        entity_ref: &str,
+        target_region: &str,
+        program_module_hash: &str,
+        payload_schema: &str,
+        requested_at: u64,
+    ) -> Result<()> {
+        let destination = self.surface_region_jurisdiction(operations, name, target_region)?;
+        operations
+            .begin_handoff_in_jurisdiction(
+                handoff_id,
+                entity_ref,
+                target_region,
+                Some(destination),
+                program_module_hash,
+                payload_schema,
+                requested_at,
+            )
+            .with_context(|| {
+                format!("cannot begin handoff {handoff_id:?} to region {target_region:?}")
+            })
+    }
+
+    fn surface_region_jurisdiction(
+        &self,
+        operations: &HandoffOperations,
+        name: &str,
+        region: &str,
+    ) -> Result<&str> {
+        let jurisdiction = self.owner_jurisdiction(name, region)?;
+        if operations.coordinator().world_jurisdiction() != Some(jurisdiction) {
+            bail!("handoff operations are not bound to world {name:?}'s jurisdiction");
+        }
+        Ok(jurisdiction)
+    }
+
+    /// The jurisdiction of the shard world that `region` of world `name` is
+    /// bound to, read from this catalog. The shard must still be in the
+    /// catalog and still share the world's jurisdiction.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown world, an unassigned world, an unbound region, a
+    /// missing or unassigned shard, and a shard in another jurisdiction.
+    pub fn owner_jurisdiction(&self, name: &str, region: &str) -> Result<&str> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        let world_jurisdiction = world
+            .jurisdiction()
+            .with_context(|| format!("world {name:?} jurisdiction is not assigned"))?;
+        let shard = world.region_shard(region).with_context(|| {
+            format!("region {region:?} is not bound to a shard of world {name:?}")
+        })?;
+        let shard_jurisdiction = self.shard_jurisdiction(shard)?;
+        if shard_jurisdiction != world_jurisdiction {
+            bail!(
+                "region {region:?} shard world {shard:?} is in another jurisdiction than world {name:?}"
+            );
+        }
+        Ok(shard_jurisdiction)
+    }
+
+    fn shard_jurisdiction(&self, shard: &str) -> Result<&str> {
+        self.worlds
+            .get(shard)
+            .with_context(|| format!("no shard world {shard:?} in this host catalog"))?
+            .jurisdiction()
+            .with_context(|| format!("shard world {shard:?} jurisdiction is not assigned"))
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard`
+    /// (#3898). The shard must be a different world in this catalog with the
+    /// same stored jurisdiction as `name` (shards inherit their coordinator's
+    /// partition). Repeating the same binding is idempotent; rebinding a
+    /// region to another shard is refused. Call [`Self::save`] to persist.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unknown or unassigned worlds and shards, a shard in another
+    /// jurisdiction, a world bound to itself and a changed binding, without
+    /// mutating the catalog. The caller must establish the binding's authority.
+    pub fn bind_region(&mut self, name: &str, region: &str, shard: &str) -> Result<()> {
+        if region.is_empty() || region.len() > 128 {
+            bail!("region name must be 1..=128 bytes");
+        }
+        if shard == name {
+            bail!("world {name:?} cannot be its own shard");
+        }
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        let world_jurisdiction = world
+            .jurisdiction()
+            .with_context(|| format!("world {name:?} jurisdiction is not assigned"))?;
+        if let Some(bound) = world.region_shard(region) {
+            if bound == shard {
+                return Ok(());
+            }
+            bail!("region {region:?} of world {name:?} is already bound to another shard");
+        }
+        if self.shard_jurisdiction(shard)? != world_jurisdiction {
+            bail!("shard world {shard:?} is in another jurisdiction than world {name:?}");
+        }
+        self.record_mut(name)?
+            .regions
+            .insert(region.to_owned(), shard.to_owned());
+        Ok(())
     }
 
     /// Explicitly bind an existing catalog record to a trusted jurisdiction.
@@ -489,8 +692,10 @@ impl HostFile {
     ///
     /// # Errors
     ///
-    /// Fails on any filesystem error; the previous host file is left
-    /// untouched (rename is atomic on the same filesystem).
+    /// Fails on any filesystem error. A failure before the rename leaves
+    /// the previous host file untouched (rename is atomic on the same
+    /// filesystem); a failure to fsync the data root after the rename
+    /// leaves the new file in place, but its durability unconfirmed.
     pub fn save(&self, root: &Path) -> Result<()> {
         let path = Self::path_for(root);
         let tmp = path.with_extension("json.tmp");
@@ -1161,6 +1366,50 @@ impl HostLifecycle {
         Ok(())
     }
 
+    /// Bind `name` to `jurisdiction` and save (#3898), so the partition
+    /// label outlives this process. Repeating the same binding is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
+    pub fn bind_jurisdiction(&self, name: &str, jurisdiction: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_jurisdiction(name, jurisdiction)?;
+        if next == *file {
+            return Ok(());
+        }
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard` and
+    /// save (#3898). Shard creation calls this once the shard world exists
+    /// and carries its coordinator's jurisdiction; owner registration,
+    /// handoffs and recovery then resolve the region through the saved map.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_region`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
+    pub fn bind_region(&self, name: &str, region: &str, shard: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_region(name, region, shard)?;
+        if next == *file {
+            return Ok(());
+        }
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
     /// Set or lift `name`'s disk limit, and save (#13748).
     ///
     /// # Errors
@@ -1796,13 +2045,22 @@ pub fn settings_body(file: &HostFile, world: &str) -> Result<serde_json::Value> 
         .worlds
         .get(world)
         .with_context(|| format!("no world {world:?} in this data root"))?;
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "world": world,
         "state": record.state,
         "pinned": record.pinned,
         "wake": record.wake,
         "disk_limit_bytes": record.disk_limit_bytes,
-    }))
+    });
+    // Partition facts (#3898) appear only once bound, so an unbound world's
+    // settings read as before.
+    if let Some(jurisdiction) = record.jurisdiction() {
+        body["jurisdiction"] = serde_json::json!(jurisdiction);
+    }
+    if !record.regions.is_empty() {
+        body["regions"] = serde_json::json!(record.regions);
+    }
+    Ok(body)
 }
 
 /// Take a due snapshot set of a live world, then prune its sets (#13739).
@@ -2389,6 +2647,38 @@ impl Supervisor {
         next.set_pinned(name, pinned)?;
         next.save(&self.root)?;
         self.file = next;
+        Ok(())
+    }
+
+    /// Bind `name` to `jurisdiction` and save (#3898). Repeating the
+    /// same binding writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails.
+    pub fn bind_jurisdiction(&mut self, name: &str, jurisdiction: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.bind_jurisdiction(name, jurisdiction)?;
+        if next != self.file {
+            next.save(&self.root)?;
+            self.file = next;
+        }
+        Ok(())
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard`
+    /// and save (#3898). Repeating the same binding writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_region`], and when the save fails.
+    pub fn bind_region(&mut self, name: &str, region: &str, shard: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.bind_region(name, region, shard)?;
+        if next != self.file {
+            next.save(&self.root)?;
+            self.file = next;
+        }
         Ok(())
     }
 
@@ -3926,6 +4216,7 @@ mod tests {
                 snapshots: None,
                 disk_limit_bytes: (pinned && !operator).then_some(1 << 20),
                 jurisdiction: None,
+                regions: BTreeMap::new(),
             });
         let file = (
             proptest::collection::hash_map(name, record, 0..5),
@@ -4336,9 +4627,9 @@ mod tests {
                 },
             );
         }
-        let owners = [crate::world::OwnerAssignment {
+        let owners = [OwnerAssignment {
             entity_ref: "entity-1".to_owned(),
-            owner: crate::world::EntityOwner {
+            owner: EntityOwner {
                 region: "region-a".to_owned(),
                 owner_epoch: 4,
             },
@@ -4448,9 +4739,9 @@ mod tests {
                 ..WorldRecord::default()
             },
         );
-        let owners = [crate::world::OwnerAssignment {
+        let owners = [OwnerAssignment {
             entity_ref: "entity-1".to_owned(),
-            owner: crate::world::EntityOwner {
+            owner: EntityOwner {
                 region: "region-1".to_owned(),
                 owner_epoch: 4,
             },
