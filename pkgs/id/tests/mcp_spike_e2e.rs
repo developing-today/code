@@ -303,9 +303,14 @@ async fn spike_run_joins_reads_chats_invokes_once_and_leaves() {
     let mut bo = WorldClient::connect(&client_ep, addr.clone())
         .await
         .unwrap();
-    bo.send_json(&json!({ "type": "join", "capability": bo_cap.expose(), "after": null }))
-        .await
-        .unwrap();
+    bo.send_json(&json!({
+        "type": "join",
+        "capability": bo_cap.expose(),
+        "expected_module_hash": module_hash(TIC_TAC_TOE),
+        "after": null,
+    }))
+    .await
+    .unwrap();
     let snapshot = bo.recv_json().await.unwrap().unwrap();
     assert_eq!(snapshot["type"], "snapshot");
     bo.send_json(&json!({ "type": "chat", "text": "hello agent" }))
