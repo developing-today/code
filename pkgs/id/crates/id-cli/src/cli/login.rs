@@ -68,19 +68,29 @@ pub enum LoginCommand {
     /// id login unlock --server https://login.example --opaque alice --client --json
     /// ```
     Unlock(LoginUnlockArgs),
-    /// Bind this node's ID key to an OPAQUE account, after a password login.
+    /// Bind this node's ID key to a login account, after a password or OIDC login.
     ///
-    /// Prompts for the password once and runs an OPAQUE login. The wrapped key the account's
-    /// password opens must be this node's ID key; any other refuses the enrolment. Then signs
-    /// the first `id/login-binding/v1` statement with that key and enrols it with the login's
-    /// single-use session (`POST /login/session/bindings`). An account that is already bound is
-    /// refused by the server: a login never replaces a binding.
+    /// With `--opaque`, prompts for the password once and runs an OPAQUE login. The wrapped key
+    /// the account's password opens must be this node's ID key; any other refuses the
+    /// enrolment.
+    ///
+    /// With `--oidc`, asks the authorizer to start a login with its OIDC provider
+    /// (authorization code with PKCE), prints the provider's URL, and reads back the URL the
+    /// browser was sent to after the login. Its `state` must be the one this login started;
+    /// any other is refused before the code is sent. The account is the `(iss, sub)` pointer
+    /// the provider's ID Token names.
+    ///
+    /// Either way, then signs the first `id/login-binding/v1` statement with this node's key
+    /// and enrols it with the login's single-use session (`POST /login/session/bindings`). An
+    /// account that is already bound is refused by the server: a login never replaces a
+    /// binding.
     ///
     /// # Examples
     ///
     /// ```bash
     /// id login enrol --server https://login.example --opaque alice \
     ///     --recovery-commitment 5f1c…e2 --custody b-user-held
+    /// id login enrol --server https://login.example --oidc --recovery-commitment 5f1c…e2
     /// ```
     Enrol(LoginEnrolArgs),
     /// Run a login authorizer: serve the login routes for one audience over HTTP.
@@ -193,15 +203,23 @@ pub struct LoginServeArgs {
     pub ttl: u64,
 }
 
-/// The authorizer, OPAQUE account and statement fields for `id login enrol`.
+/// The authorizer, login and statement fields for `id login enrol`.
 #[derive(Args, Debug)]
+#[command(group(
+    ArgGroup::new("login")
+        .required(true)
+        .args(["opaque", "oidc"])
+))]
 pub struct LoginEnrolArgs {
     /// The authorizer's base URL: https, or http on a loopback host.
     #[arg(long, value_name = "URL")]
     pub server: String,
-    /// The OPAQUE (password) account identifier.
+    /// Log in with this OPAQUE (password) account identifier.
     #[arg(long, value_name = "ACCOUNT_ID")]
-    pub opaque: String,
+    pub opaque: Option<String>,
+    /// Log in with the authorizer's OIDC provider instead of a password.
+    #[arg(long)]
+    pub oidc: bool,
     /// SHA-256 of the identity's current recovery set, as 64 hex digits.
     #[arg(long, value_name = "HEX")]
     pub recovery_commitment: String,
