@@ -355,6 +355,41 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
                 self.assertNotIn(db, failed["snapshots"])
                 self.assertEqual(json.loads(record.read_text()), failed)
 
+    def test_invalid_row_counts_replace_prior_success_receipt(self):
+        # Oracle: manifest row counts are nonnegative JSON integers, never
+        # booleans or floats (even though Python True == 1 and 1.0 == 1).
+        # Exhaust the JSON type classes plus negative integer boundaries.
+        invalid_counts = (True, False, 1.0, 0.0, -1, -(2**63), None, "1", [], {})
+        for db, rows in itertools.product(VERIFY.CLASS_A_DATABASES, invalid_counts):
+            with (
+                self.subTest(database=db, rows=rows),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                fake = FakeRestic(tmp)
+                code, successful = self.run_verify(tmp, fake)
+                self.assertEqual(code, 0)
+                record = Path(tmp) / "records" / "class-a.r2.json"
+                self.assertEqual(json.loads(record.read_text()), successful)
+
+                manifest_path = fake.fixtures[db][1]
+                manifest = json.loads(manifest_path.read_text())
+                manifest["tables"][0]["rows"] = rows
+                manifest_path.write_text(json.dumps(manifest))
+                fake.commands.clear()
+
+                code, failed = self.run_verify(tmp, fake)
+                self.assertEqual(code, 1)
+                self.assertEqual(failed["result"], "failed")
+                self.assertIn(f"database {db}:", failed["detail"])
+                self.assertIn("row count must be a nonnegative integer", failed["detail"])
+                self.assertNotIn(db, failed["snapshots"])
+                self.assertEqual(json.loads(record.read_text()), failed)
+                # Reject before decompressing or rebuilding this database.
+                self.assertEqual(
+                    sum("zstd" in cmd for cmd in fake.commands),
+                    list(VERIFY.CLASS_A_DATABASES).index(db),
+                )
+
     def test_duplicate_manifest_tables_replace_prior_success_receipt(self):
         # Oracle: table identity is unique; a dict-based comparison must not
         # erase duplicate or contradictory evidence from the source manifest.
