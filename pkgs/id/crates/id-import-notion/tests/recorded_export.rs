@@ -688,8 +688,16 @@ fn uuid_free_match_rejects_inventory_shorter_than_export_ancestry() {
         .unwrap();
         let ledger = match_export(&archive, &manifest.inventory);
         let matched = ledger.get(path).unwrap();
-        assert_eq!(matched.confidence, MatchConfidence::TitlePathUnique, "{path}");
-        assert_eq!(matched.inventory_id.as_deref(), Some(NESTED_REPORT), "{path}");
+        assert_eq!(
+            matched.confidence,
+            MatchConfidence::TitlePathUnique,
+            "{path}"
+        );
+        assert_eq!(
+            matched.inventory_id.as_deref(),
+            Some(NESTED_REPORT),
+            "{path}"
+        );
     }
 }
 

@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::serve_proxy::{ErrorReason, Frame, FrameType, SchedulingClass, HEADER_BYTES};
+use crate::serve_proxy::{ErrorReason, Frame, FrameType, HEADER_BYTES, SchedulingClass};
 
 /// Maximum queued non-DATA frames per leg, independent of DATA credit.
 pub const MAX_CONTROL_QUEUE_FRAMES: usize = 256;

@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id::serve_proxy::{Frame, FrameType};
-use id::serve_proxy_leg::{route_paired_frame, PairedLegSide};
+use id::serve_proxy_leg::{PairedLegSide, route_paired_frame};
 use id::serve_proxy_mux::StreamIdMap;
 use id::serve_proxy_route::LiveLeg;
 use id::serve_proxy_scheduler::StreamPriority;
@@ -84,14 +84,15 @@ fn control_byte_limit_rejects_atomically_including_frames_bypassing_codec() {
     assert_eq!(leg.queued_frames(), 4);
     assert_eq!(leg.pop_next(), Some(frame.clone()));
     leg.enqueue_control(frame).unwrap();
-    assert!(leg
-        .enqueue_control(Frame {
+    assert!(
+        leg.enqueue_control(Frame {
             ty: FrameType::Ping,
             stream_id: 0,
             seq: 0,
             payload: vec![0; CONTROL_BYTES + 1]
         })
-        .is_err());
+        .is_err()
+    );
     assert_eq!(leg.queued_frames(), 4);
     while leg.pop_next().is_some() {}
     leg.enqueue_control(ping(vec![])).unwrap();
