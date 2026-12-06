@@ -211,6 +211,7 @@ pub use id_events::admission as events_admission;
 pub use id_events::attestation;
 pub mod backup;
 pub mod bench_ack_mode;
+pub mod bench_only_filter;
 pub mod blob_gate;
 #[cfg(feature = "world-state")]
 pub mod boards;

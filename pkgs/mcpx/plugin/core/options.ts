@@ -44,6 +44,8 @@ export type Options = {
   tools?: boolean;
   /** Offer mcpx_daemon_status and mcpx_daemon_select. Default: when unclear. */
   daemonTools?: boolean;
+  /** Refuse daemon selection when this surface is bound to its configured endpoint. Env: MCPX_PLUGIN_PINNED_ENDPOINT. */
+  pinnedEndpoint?: boolean;
   /** Report ambiguity on tool results. Default on. */
   annotate?: boolean;
   /**
@@ -126,6 +128,7 @@ export function resolveOptions(raw: Options | undefined, env: Record<string, str
     tools: o.tools ?? truthy(env.MCPX_PLUGIN_TOOLS) ?? false,
     instructions: o.instructions ?? truthy(env.MCPX_PLUGIN_INSTRUCTIONS) ?? false,
     daemonTools: o.daemonTools ?? truthy(env.MCPX_PLUGIN_DAEMON_TOOLS),
+    pinnedEndpoint: o.pinnedEndpoint ?? truthy(env.MCPX_PLUGIN_PINNED_ENDPOINT) ?? false,
     annotate: o.annotate ?? truthy(env.MCPX_PLUGIN_ANNOTATE) ?? true,
     toolTiming: o.toolTiming ?? truthy(env.MCPX_PLUGIN_TOOL_TIMING) ?? false,
     answerSampling: o.answerSampling ?? true,

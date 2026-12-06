@@ -17,10 +17,10 @@
 //!   workload + profile + scale + surface) or it is a debugging
 //!   session, not a measurement.
 //! - **Surfaces behind one trait.** [`Target`] is the surface
-//!   contract of record §2 (`InProcess` / `LocalSocket` / `Iroh`).
+//!   contract of record §2 (`InProcess` / `WebSocket` / `Iroh`).
 //!   Step 1 ships the scheduler and the `InProcess` surface (the
 //!   `world_bench` pattern: direct calls on the core types, provided
-//!   by the bench). `LocalSocket` and `Iroh` are steps 3 and 5.
+//!   by the bench). `WebSocket` and `Iroh` are steps 3 and 5.
 //! - **The generator asserts nothing.** It reports counts, errors
 //!   and latencies; verdicts belong to the consumers (#5894
 //!   baselines, #5892 scenarios). The measurement header/summary
@@ -203,6 +203,345 @@ impl MixTable {
     }
 }
 
+/// One action of the #5894 standard workloads: the rows of the
+/// standard server baseline record's §2 workload table
+/// (`doc/2026-11-08T09-55-28Z_design_standard_server_baseline/`).
+/// An action is finer than an [`OpKind`] family: W1's five identity
+/// actions all report under [`OpKind::Identity`], so the per-family
+/// summary stays the record §4 shape while a surface still knows
+/// exactly which action to perform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Action {
+    // W1 identity operations.
+    IdentityCreate,
+    ResolveByPetname,
+    ResolveByKey,
+    SignVerify,
+    RotateKey,
+    // W2 capability checks.
+    CapabilityGrant,
+    AllowedCheck,
+    DeniedCheck,
+    DelegatedCheck,
+    // W3 journal append/read, over the 2,000-entry fixture journal.
+    JournalAppend,
+    JournalFullRead,
+    JournalTailRead,
+    JournalCompact,
+    // W4 world sync.
+    WorldJoin,
+    /// Replays the scale's [`Scale::catch_up_replay_events`].
+    CatchUpReplay,
+    /// Fans one input out to the scale's connected clients.
+    LiveFanOut,
+    // W5 blob transfer.
+    BlobPutSmall,
+    BlobPutMedium,
+    BlobPutLarge,
+    BlobGetSmall,
+    BlobGetMedium,
+    BlobGetLarge,
+    /// Fetches a seeded blob from a peer; sizes round-robin over the
+    /// three W5 sizes (see [`ActionMix::blob_bytes_at`]).
+    BlobPeerFetch,
+}
+
+/// W5's small blob size, 4 KiB.
+pub const BLOB_SMALL_BYTES: usize = 4 * 1024;
+/// W5's medium blob size, 1 MiB.
+pub const BLOB_MEDIUM_BYTES: usize = 1024 * 1024;
+/// W5's large blob size, 64 MiB.
+pub const BLOB_LARGE_BYTES: usize = 64 * 1024 * 1024;
+/// The W5 sizes in the order peer fetches cycle through them.
+pub const BLOB_SIZES: [usize; 3] = [BLOB_SMALL_BYTES, BLOB_MEDIUM_BYTES, BLOB_LARGE_BYTES];
+
+impl Action {
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::IdentityCreate => "identity_create",
+            Action::ResolveByPetname => "resolve_by_petname",
+            Action::ResolveByKey => "resolve_by_key",
+            Action::SignVerify => "sign_verify",
+            Action::RotateKey => "rotate_key",
+            Action::CapabilityGrant => "capability_grant",
+            Action::AllowedCheck => "allowed_check",
+            Action::DeniedCheck => "denied_check",
+            Action::DelegatedCheck => "delegated_check",
+            Action::JournalAppend => "journal_append",
+            Action::JournalFullRead => "journal_full_read",
+            Action::JournalTailRead => "journal_tail_read",
+            Action::JournalCompact => "journal_compact",
+            Action::WorldJoin => "world_join",
+            Action::CatchUpReplay => "catch_up_replay",
+            Action::LiveFanOut => "live_fan_out",
+            Action::BlobPutSmall => "blob_put_4k",
+            Action::BlobPutMedium => "blob_put_1m",
+            Action::BlobPutLarge => "blob_put_64m",
+            Action::BlobGetSmall => "blob_get_4k",
+            Action::BlobGetMedium => "blob_get_1m",
+            Action::BlobGetLarge => "blob_get_64m",
+            Action::BlobPeerFetch => "blob_peer_fetch",
+        }
+    }
+
+    /// The summary family this action reports under.
+    pub fn family(self) -> OpKind {
+        match self {
+            Action::IdentityCreate
+            | Action::ResolveByPetname
+            | Action::ResolveByKey
+            | Action::SignVerify
+            | Action::RotateKey => OpKind::Identity,
+            Action::CapabilityGrant
+            | Action::AllowedCheck
+            | Action::DeniedCheck
+            | Action::DelegatedCheck => OpKind::CapabilityCheck,
+            Action::JournalAppend => OpKind::JournalAppend,
+            Action::JournalFullRead | Action::JournalTailRead => OpKind::JournalRead,
+            Action::JournalCompact => OpKind::JournalCompact,
+            Action::WorldJoin | Action::CatchUpReplay | Action::LiveFanOut => OpKind::WorldSync,
+            Action::BlobPutSmall | Action::BlobPutMedium | Action::BlobPutLarge => OpKind::BlobPut,
+            Action::BlobGetSmall
+            | Action::BlobGetMedium
+            | Action::BlobGetLarge
+            | Action::BlobPeerFetch => OpKind::BlobGet,
+        }
+    }
+
+    /// The fixed blob size of a W5 put or local get. `None` for
+    /// actions that carry no blob, and for a peer fetch, whose size
+    /// depends on its position ([`ActionMix::blob_bytes_at`]).
+    pub fn fixed_blob_bytes(self) -> Option<usize> {
+        match self {
+            Action::BlobPutSmall | Action::BlobGetSmall => Some(BLOB_SMALL_BYTES),
+            Action::BlobPutMedium | Action::BlobGetMedium => Some(BLOB_MEDIUM_BYTES),
+            Action::BlobPutLarge | Action::BlobGetLarge => Some(BLOB_LARGE_BYTES),
+            _ => None,
+        }
+    }
+}
+
+/// Why an action mix cannot be built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActionMixError {
+    /// Counts must sum to exactly 1,000.
+    TotalNotThousand(u32),
+    /// The same action appears twice; state its total once.
+    DuplicateAction(Action),
+    /// A family's actions are not adjacent, so the family stream
+    /// ([`ActionMix::family_mix`]) could not agree with the action
+    /// stream position by position.
+    SplitFamily(OpKind),
+}
+
+impl fmt::Display for ActionMixError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ActionMixError::TotalNotThousand(total) => {
+                write!(f, "action counts sum to {total}, not 1000")
+            }
+            ActionMixError::DuplicateAction(action) => {
+                write!(f, "mix states {} twice", action.name())
+            }
+            ActionMixError::SplitFamily(kind) => {
+                write!(f, "the {} actions are not adjacent", kind.name())
+            }
+        }
+    }
+}
+
+impl std::error::Error for ActionMixError {}
+
+/// The operation selector for a standard workload: exact action
+/// counts per 1,000 measured operations, in the same pure,
+/// index-driven shape as [`MixTable`]. Position `i` is decided by
+/// `i % 1000` walking the table in declaration order, so the stream
+/// is periodic and needs no seed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionMix {
+    entries: Vec<(Action, u32)>,
+}
+
+impl ActionMix {
+    /// # Errors
+    ///
+    /// Fails unless the counts sum to exactly 1,000, no action is
+    /// stated twice, and each family's actions are adjacent.
+    pub fn new(entries: &[(Action, u32)]) -> Result<Self, ActionMixError> {
+        let mut total = 0u32;
+        let mut seen: Vec<Action> = Vec::new();
+        let mut closed: Vec<OpKind> = Vec::new();
+        let mut current: Option<OpKind> = None;
+        for &(action, count) in entries {
+            if seen.contains(&action) {
+                return Err(ActionMixError::DuplicateAction(action));
+            }
+            seen.push(action);
+            let family = action.family();
+            if current != Some(family) {
+                if closed.contains(&family) {
+                    return Err(ActionMixError::SplitFamily(family));
+                }
+                if let Some(previous) = current {
+                    closed.push(previous);
+                }
+                current = Some(family);
+            }
+            total = total.saturating_add(count);
+        }
+        if total != 1_000 {
+            return Err(ActionMixError::TotalNotThousand(total));
+        }
+        Ok(Self {
+            entries: entries.to_vec(),
+        })
+    }
+
+    /// The action at stream position `index`. Pure: the same index
+    /// always yields the same action.
+    pub fn action_at(&self, index: u64) -> Action {
+        self.locate(index).0
+    }
+
+    /// The declared count per 1,000 ops for an action (0 if absent).
+    pub fn count(&self, action: Action) -> u32 {
+        self.entries
+            .iter()
+            .find(|&&(a, _)| a == action)
+            .map_or(0, |&(_, c)| c)
+    }
+
+    /// The per-family mix this selector reports under. Its
+    /// [`MixTable::op_at`] equals `action_at(i).family()` at every
+    /// position, so a run over the family table and a surface acting
+    /// on the action stream agree on every operation.
+    pub fn family_mix(&self) -> MixTable {
+        let mut families: Vec<(OpKind, u32)> = Vec::new();
+        for &(action, count) in &self.entries {
+            match families.last_mut() {
+                Some((kind, total)) if *kind == action.family() => *total += count,
+                _ => families.push((action.family(), count)),
+            }
+        }
+        MixTable { entries: families }
+    }
+
+    /// The blob size of the operation at `index`, if it moves one.
+    /// Puts and local gets have their action's fixed size. Peer
+    /// fetches cycle through [`BLOB_SIZES`] by their position within
+    /// the period, so 20 fetches per 1,000 split 7 small, 7 medium
+    /// and 6 large.
+    pub fn blob_bytes_at(&self, index: u64) -> Option<usize> {
+        let (action, offset) = self.locate(index);
+        match action {
+            Action::BlobPeerFetch => {
+                let slot = usize::try_from(offset % 3).unwrap_or(0);
+                Some(BLOB_SIZES[slot])
+            }
+            other => other.fixed_blob_bytes(),
+        }
+    }
+
+    /// The action at `index` and its offset within that action's
+    /// block of the period.
+    fn locate(&self, index: u64) -> (Action, u64) {
+        let mut at = index % 1_000;
+        for &(action, count) in &self.entries {
+            if at < u64::from(count) {
+                return (action, at);
+            }
+            at -= u64::from(count);
+        }
+        // The table sums to 1,000, so some entry always claims the
+        // position; the last entry is the unreachable fallback.
+        let (action, count) = self.entries[self.entries.len() - 1];
+        (action, u64::from(count.saturating_sub(1)))
+    }
+}
+
+/// The five standard workloads of the #5894 baseline record §2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StandardWorkload {
+    W1,
+    W2,
+    W3,
+    W4,
+    W5,
+}
+
+impl StandardWorkload {
+    pub const ALL: [StandardWorkload; 5] = [
+        StandardWorkload::W1,
+        StandardWorkload::W2,
+        StandardWorkload::W3,
+        StandardWorkload::W4,
+        StandardWorkload::W5,
+    ];
+
+    /// The workload's name as run headers record it.
+    pub fn name(self) -> &'static str {
+        match self {
+            StandardWorkload::W1 => "w1_identity",
+            StandardWorkload::W2 => "w2_capability",
+            StandardWorkload::W3 => "w3_journal",
+            StandardWorkload::W4 => "w4_world_sync",
+            StandardWorkload::W5 => "w5_blob_transfer",
+        }
+    }
+
+    /// The record's action counts per 1,000 measured operations,
+    /// verbatim. Changing one is a MAJOR baseline version event
+    /// under #5894 and a [`GENERATOR_VERSION`] event here.
+    pub fn entries(self) -> &'static [(Action, u32)] {
+        match self {
+            StandardWorkload::W1 => &[
+                (Action::IdentityCreate, 50),
+                (Action::ResolveByPetname, 250),
+                (Action::ResolveByKey, 250),
+                (Action::SignVerify, 400),
+                (Action::RotateKey, 50),
+            ],
+            StandardWorkload::W2 => &[
+                (Action::CapabilityGrant, 100),
+                (Action::AllowedCheck, 500),
+                (Action::DeniedCheck, 300),
+                (Action::DelegatedCheck, 100),
+            ],
+            StandardWorkload::W3 => &[
+                (Action::JournalAppend, 600),
+                (Action::JournalFullRead, 100),
+                (Action::JournalTailRead, 250),
+                (Action::JournalCompact, 50),
+            ],
+            StandardWorkload::W4 => &[
+                (Action::WorldJoin, 100),
+                (Action::CatchUpReplay, 100),
+                (Action::LiveFanOut, 800),
+            ],
+            // Puts first, then local gets and peer fetches, so each
+            // family is one adjacent block.
+            StandardWorkload::W5 => &[
+                (Action::BlobPutSmall, 400),
+                (Action::BlobPutMedium, 80),
+                (Action::BlobPutLarge, 10),
+                (Action::BlobGetSmall, 400),
+                (Action::BlobGetMedium, 80),
+                (Action::BlobGetLarge, 10),
+                (Action::BlobPeerFetch, 20),
+            ],
+        }
+    }
+
+    /// The workload's operation selector. The tables in
+    /// [`Self::entries`] are fixed, and the tests check that each one
+    /// passes [`ActionMix::new`], so this skips the check.
+    pub fn mix(self) -> ActionMix {
+        ActionMix {
+            entries: self.entries().to_vec(),
+        }
+    }
+}
+
 /// The seeded payload corpus (record decision 4): payloads are
 /// generated from the run's seed, never fetched, so a run's traffic
 /// is a pure function of (seed, actor, op index).
@@ -350,7 +689,7 @@ impl Profile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     InProcess,
-    LocalSocket,
+    WebSocket,
     Iroh,
 }
 
@@ -358,7 +697,7 @@ impl Surface {
     pub fn name(self) -> &'static str {
         match self {
             Surface::InProcess => "in_process",
-            Surface::LocalSocket => "local_socket",
+            Surface::WebSocket => "websocket",
             Surface::Iroh => "iroh",
         }
     }
@@ -984,6 +1323,149 @@ mod tests {
     }
 
     #[test]
+    fn standard_workloads_are_the_baseline_record_table() {
+        // Oracle: the #5894 baseline record §2 table, copied here
+        // independently of `StandardWorkload::entries`.
+        let expected: [(StandardWorkload, &[(&str, u32)]); 5] = [
+            (
+                StandardWorkload::W1,
+                &[
+                    ("identity_create", 50),
+                    ("resolve_by_petname", 250),
+                    ("resolve_by_key", 250),
+                    ("sign_verify", 400),
+                    ("rotate_key", 50),
+                ],
+            ),
+            (
+                StandardWorkload::W2,
+                &[
+                    ("capability_grant", 100),
+                    ("allowed_check", 500),
+                    ("denied_check", 300),
+                    ("delegated_check", 100),
+                ],
+            ),
+            (
+                StandardWorkload::W3,
+                &[
+                    ("journal_append", 600),
+                    ("journal_full_read", 100),
+                    ("journal_tail_read", 250),
+                    ("journal_compact", 50),
+                ],
+            ),
+            (
+                StandardWorkload::W4,
+                &[
+                    ("world_join", 100),
+                    ("catch_up_replay", 100),
+                    ("live_fan_out", 800),
+                ],
+            ),
+            (
+                StandardWorkload::W5,
+                &[
+                    ("blob_put_4k", 400),
+                    ("blob_put_1m", 80),
+                    ("blob_put_64m", 10),
+                    ("blob_get_4k", 400),
+                    ("blob_get_1m", 80),
+                    ("blob_get_64m", 10),
+                    ("blob_peer_fetch", 20),
+                ],
+            ),
+        ];
+        for (workload, rows) in expected {
+            ActionMix::new(workload.entries()).unwrap();
+            let mix = workload.mix();
+            let mut counted: BTreeMap<&str, u32> = BTreeMap::new();
+            for i in 0..1_000 {
+                *counted.entry(mix.action_at(i).name()).or_insert(0) += 1;
+            }
+            let want: BTreeMap<&str, u32> = rows.iter().copied().collect();
+            assert_eq!(counted, want, "{}", workload.name());
+            for &(action, count) in workload.entries() {
+                assert_eq!(mix.count(action), count);
+            }
+        }
+    }
+
+    #[test]
+    fn action_stream_agrees_with_its_family_table() {
+        for workload in StandardWorkload::ALL {
+            let mix = workload.mix();
+            let families = mix.family_mix();
+            let total: u32 = OpKind::ALL.iter().map(|&k| families.count(k)).sum();
+            assert_eq!(total, 1_000);
+            for i in 0..2_000 {
+                assert_eq!(
+                    mix.action_at(i).family(),
+                    families.op_at(i),
+                    "{} at {i}",
+                    workload.name()
+                );
+                assert_eq!(mix.action_at(i), mix.action_at(i + 1_000));
+            }
+        }
+        let w3 = StandardWorkload::W3.mix().family_mix();
+        assert_eq!(w3.count(OpKind::JournalAppend), 600);
+        assert_eq!(w3.count(OpKind::JournalRead), 350);
+        assert_eq!(w3.count(OpKind::JournalCompact), 50);
+    }
+
+    #[test]
+    fn w5_blob_sizes_follow_the_record() {
+        let mix = StandardWorkload::W5.mix();
+        let mut by_size: BTreeMap<(OpKind, usize), u32> = BTreeMap::new();
+        let mut peer: BTreeMap<usize, u32> = BTreeMap::new();
+        for i in 0..1_000 {
+            let size = mix.blob_bytes_at(i).unwrap();
+            *by_size
+                .entry((mix.action_at(i).family(), size))
+                .or_insert(0) += 1;
+            if mix.action_at(i) == Action::BlobPeerFetch {
+                *peer.entry(size).or_insert(0) += 1;
+            }
+        }
+        // The bounded W5 fixture: ten 64 MiB puts and ten 64 MiB
+        // local gets per 1,000, plus the large share of peer fetches.
+        assert_eq!(by_size[&(OpKind::BlobPut, BLOB_LARGE_BYTES)], 10);
+        assert_eq!(by_size[&(OpKind::BlobPut, BLOB_MEDIUM_BYTES)], 80);
+        assert_eq!(by_size[&(OpKind::BlobPut, BLOB_SMALL_BYTES)], 400);
+        assert_eq!(
+            peer,
+            BTreeMap::from([
+                (BLOB_SMALL_BYTES, 7),
+                (BLOB_MEDIUM_BYTES, 7),
+                (BLOB_LARGE_BYTES, 6)
+            ])
+        );
+        assert_eq!(by_size[&(OpKind::BlobGet, BLOB_LARGE_BYTES)], 16);
+        assert_eq!(StandardWorkload::W1.mix().blob_bytes_at(0), None);
+    }
+
+    #[test]
+    fn action_mix_rejects_bad_tables() {
+        assert_eq!(
+            ActionMix::new(&[(Action::JournalAppend, 999)]),
+            Err(ActionMixError::TotalNotThousand(999))
+        );
+        assert_eq!(
+            ActionMix::new(&[(Action::JournalAppend, 500), (Action::JournalAppend, 500)]),
+            Err(ActionMixError::DuplicateAction(Action::JournalAppend))
+        );
+        assert_eq!(
+            ActionMix::new(&[
+                (Action::BlobPutSmall, 400),
+                (Action::BlobGetSmall, 400),
+                (Action::BlobPutMedium, 200),
+            ]),
+            Err(ActionMixError::SplitFamily(OpKind::BlobPut))
+        );
+    }
+
+    #[test]
     fn corpus_is_deterministic_per_seed() {
         // The acceptance invariant of #8307: same seed, same
         // workload sequence — the corpus is part of that sequence.
@@ -1344,10 +1826,11 @@ mod tests {
     #[test]
     fn honest_spec_takes_its_actors_from_the_scale() {
         let workload = spec(1).workload;
-        let honest = RunSpec::honest(11, workload, Scale::S1, Surface::LocalSocket);
+        let honest = RunSpec::honest(11, workload, Scale::S1, Surface::WebSocket);
         assert_eq!(honest.actors, 32);
         assert_eq!(honest.scale, "S1");
         assert_eq!(honest.profile, Profile::honest("honest-s1"));
+        assert_eq!(Surface::WebSocket.name(), "websocket");
         let header = honest.header_line();
         for field in [
             "scale=S1",

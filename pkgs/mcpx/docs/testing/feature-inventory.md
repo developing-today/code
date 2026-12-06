@@ -13,13 +13,13 @@ the counts are re-derivable at any time from the guard's own enumeration
 
 ## Headline counts
 
-| Surface           | Count   | Source                                                                                                                                                 |
-| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/v1` ops         | **87**  | `api.Ops()` (`internal/api/ops*.go`: literal + proto/consumer/exec/settings/resolve/secrets)                                                           |
-| CLI commands      | **72**  | `cli.Commands()` = hand-written + generated (`internal/cli/manual.go:43`); the guard's required set adds the 6 alias-only `App.Handlers()` keys for 78 |
-| Settings          | **238** | `settings.Registry()` (`internal/settings/registry.go:15`)                                                                                             |
-| OpenCode V2 plugin test files | **15** | `plugin/opencode/v2/*.test.ts` (profile, permissions, tools, sampling, picker, session state)                                                         |
-| e2e `Test*` funcs | **377** | `internal/e2e/*_test.go` (including the coverage guard's own tests)                                                                                    |
+| Surface                       | Count   | Source                                                                                                                                                 |
+| ----------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/v1` ops                     | **87**  | `api.Ops()` (`internal/api/ops*.go`: literal + proto/consumer/exec/settings/resolve/secrets)                                                           |
+| CLI commands                  | **72**  | `cli.Commands()` = hand-written + generated (`internal/cli/manual.go:43`); the guard's required set adds the 6 alias-only `App.Handlers()` keys for 78 |
+| Settings                      | **238** | `settings.Registry()` (`internal/settings/registry.go:15`)                                                                                             |
+| OpenCode V2 plugin test files | **15**  | `plugin/opencode/v2/*.test.ts` (profile, permissions, tools, sampling, picker, session state)                                                          |
+| e2e `Test*` funcs             | **377** | `internal/e2e/*_test.go` (including the coverage guard's own tests)                                                                                    |
 
 The issue’s stale row is confirmed stale: CLI commands are enumerable — `cli.Commands()` for help/man/completion and the runtime dispatch table `(&cli.App{}).Handlers()` (`internal/cli/dispatch.go:92`).
 
@@ -101,6 +101,7 @@ The issue’s stale row is confirmed stale: CLI commands are enumerable — `cli
 | `servers_list`           | `GET /v1/servers`                 | mcpx_servers_list                     |     |
 | `servers_remove`         | `DELETE /v1/servers/{name}`       | mcpx_servers_remove                   |     |
 | `session_release`        | `POST /v1/session/release`        | mcpx_session_release                  |     |
+| `session_resume`         | `POST /v1/session/resume`         | mcpx_session_resume                   |     |
 | `sessions_read`          | `GET /v1/sessions`                | mcpx_sessions_read                    |     |
 | `settings_get`           | `GET /v1/settings/{path}`         | mcpx_settings_get                     |     |
 | `settings_list`          | `GET /v1/settings`                | mcpx_settings_list                    |     |

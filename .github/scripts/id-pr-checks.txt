@@ -58,3 +58,4 @@ just-recipes-drift
 build-sh-test
 just-recipes-alias-admission
 doc
+signed-world-services-contract

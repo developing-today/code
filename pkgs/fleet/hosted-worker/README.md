@@ -248,6 +248,17 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
   not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+  Group grant admission also requires the namespace owner to be the
+  authenticated caller. Group grant admission and group-door requests
+  require the separate authoritative `TENANCY_D1` binding. `POST
+/v1/kv/memberships` appends kv-admin membership add/remove events;
+  `POST /v1/kv/namespace-owners` appends namespace-owner assignments
+  and revocations. Both require `mutation_id` and `expected_revision`;
+  records retain the actor binding, target, operation, revision, and
+  UTC time. Without `TENANCY_D1`, mutations, grant admission, and
+  membership-dependent group access fail closed with 503. Fixture
+  membership never enables production access. The binding is kept
+  separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
 - **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
   the PM stack's hosted path to the message bridge, over the same
   service binding and PM credential the console's edge Worker uses.

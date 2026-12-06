@@ -160,6 +160,10 @@ pub struct FileOps<'a> {
 /// sharing the store would need store-level compare-and-set instead.
 static ARCHIVE_CLAIM_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+// Serialize hash-bound replacement commits, including their archive metadata.
+// This is separate from archive-name allocation (which commits also use).
+static REPLACEMENT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The archive tag for `name` at `ts`, bumped past any archive tag that
 /// already exists: `{name}.archive.{ts}`, then `{name}.archive.{ts + 1}`,
 /// and so on until the name is free.
@@ -428,6 +432,51 @@ impl<'a> FileOps<'a> {
             .await
             .map_err(anyhow::Error::from)?;
         self.stamp(name, false).await;
+        Ok(())
+    }
+
+    /// Install exactly `hash`, preserving different existing content as an archive.
+    ///
+    /// There is no temporary user name to collide with, resolve, or delete.
+    /// Verify bytes before any mutation and serialize replacement commits so
+    /// concurrent transfers preserve each other's installed content in archives.
+    pub async fn put_replacing(&self, name: &str, hash: Hash) -> Result<(), FileOpError> {
+        Self::validate_name(name)?;
+        if !self.blob_present(hash).await? {
+            return Err(FileOpError::BlobMissing(hash));
+        }
+        let _guard = REPLACEMENT_LOCK.lock().await;
+        if self
+            .store
+            .tags()
+            .get(name)
+            .await
+            .map_err(anyhow::Error::from)?
+            .is_some_and(|existing| existing.hash == hash)
+        {
+            return Ok(());
+        }
+        let archived = self.archive_existing(name, now_unix()).await?;
+        self.store
+            .tags()
+            .set(name, hash)
+            .await
+            .map_err(anyhow::Error::from)?;
+        self.stamp(name, true).await;
+        if let Some(archive) = archived
+            && let Err(e) = self
+                .tags
+                .set_tag(
+                    &self.tags.global,
+                    name.as_bytes(),
+                    b"archive.replace",
+                    Some(archive.as_bytes()),
+                    b"",
+                )
+                .await
+        {
+            tracing::warn!("failed to set archive.replace tag on {name}: {e:#}");
+        }
         Ok(())
     }
 

@@ -505,6 +505,34 @@ pub struct RestoreReceipt {
 /// record shape. Bound-device registrations and restore-notification
 /// state are server registry data, NOT part of a backup record's
 /// stored field set.
+///
+/// Production writes must enter through [`BackupAdmission`] so the
+/// fixed gate, replay ledger, hooks, and commit-time reauthorization
+/// run before the store changes. The raw mutation methods are private
+/// to this module; tests in this module may still exercise the store
+/// primitive directly.
+///
+/// External callers cannot bypass the admission boundary with a raw
+/// upload:
+///
+/// ```compile_fail
+/// use id::backup::BackupStore;
+///
+/// fn bypass(store: &mut BackupStore, key: &[u8; 32], envelope: &[u8], signature: &[u8; 64]) {
+///     let _ = store.upload(key, envelope, 1, signature, 0);
+/// }
+/// ```
+///
+/// External callers cannot bypass the admission boundary with a raw
+/// delete either:
+///
+/// ```compile_fail
+/// use id::backup::BackupStore;
+///
+/// fn bypass(store: &mut BackupStore, key: &[u8; 32], signature: &[u8; 64]) {
+///     let _ = store.delete(key, signature);
+/// }
+/// ```
 #[derive(Default)]
 pub struct BackupStore {
     entries: HashMap<[u8; 32], BackupEntry>,
@@ -596,10 +624,11 @@ impl BackupStore {
         self.generations.get(hash).copied().unwrap_or(0)
     }
 
-    /// Upload endpoint (#5033 item 4): verify the signature against
-    /// the named public key, reject non-increasing epochs, overwrite
-    /// only on a valid higher-epoch upload.
-    pub fn upload(
+    /// Raw store primitive for upload endpoint (#5033 item 4): verify
+    /// the signature against the named public key, reject
+    /// non-increasing epochs, and overwrite only on a valid
+    /// higher-epoch upload. Production callers use `BackupAdmission`.
+    fn upload(
         &mut self,
         public_key: &[u8; 32],
         envelope: &[u8],
@@ -746,10 +775,11 @@ impl BackupStore {
         })
     }
 
-    /// Delete endpoint: signed by the identity key at the record's
-    /// current epoch. Drops the ciphertext and counters and leaves
-    /// only the tombstone.
-    pub fn delete(
+    /// Raw store primitive for delete endpoint: verify the signature
+    /// at the record's current epoch, drop ciphertext and counters,
+    /// and leave only the tombstone. Production callers use
+    /// `BackupAdmission`.
+    fn delete(
         &mut self,
         public_key: &[u8; 32],
         signature: &[u8; 64],
