@@ -891,7 +891,7 @@ pub fn verify_import(
         || manifest
             .watermarks
             .as_ref()
-            .is_some_and(|marks| marks.events.watermark != manifest.object_count)
+            .is_some_and(|marks| marks.events.watermark != export.objects.len() as u64)
     {
         return Err(ExportError::CountMismatch);
     }
