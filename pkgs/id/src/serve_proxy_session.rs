@@ -31,6 +31,7 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use crate::serve_proxy::{Frame, FrameType, HEADER_BYTES, MAX_FRAME_BODY};
 use crate::serve_proxy_keepalive::ResumeWindow;
 use crate::serve_proxy_resume::{ReplayBuffer, ReplayError};
+use crate::serve_proxy_scheduler::StreamPriority;
 
 /// Length of an opaque session token.
 pub const SESSION_TOKEN_BYTES: usize = 32;
@@ -373,6 +374,7 @@ impl std::error::Error for ResumeError {}
 struct Session {
     identity: VerifyingKey,
     replay: ReplayBuffer,
+    priorities: HashMap<u32, StreamPriority>,
     dead: Option<ResumeWindow>,
 }
 
@@ -402,6 +404,7 @@ impl SessionRegistry {
             Session {
                 identity,
                 replay: ReplayBuffer::new(),
+                priorities: HashMap::new(),
                 dead: None,
             },
         );
@@ -423,6 +426,30 @@ impl SessionRegistry {
         self.sessions
             .get_mut(token)
             .map(|session| &mut session.replay)
+    }
+
+    /// Opens a replay stream with the priority negotiated for the session.
+    pub fn open_stream(
+        &mut self,
+        token: &SessionToken,
+        stream_id: u32,
+        priority: StreamPriority,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(token) else {
+            return false;
+        };
+        if !session.replay.open_stream(stream_id) {
+            return false;
+        }
+        session.priorities.insert(stream_id, priority);
+        true
+    }
+
+    /// Priority restored for one stream on a resumed leg.
+    pub fn stream_priority(&self, token: &SessionToken, stream_id: u32) -> Option<StreamPriority> {
+        self.sessions
+            .get(token)
+            .and_then(|session| session.priorities.get(&stream_id).copied())
     }
 
     /// Records that the session's leg died at `now`, opening its resume
