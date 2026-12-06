@@ -331,19 +331,29 @@ impl Coordinator {
         coordinator_jurisdiction: &str,
         region_map_epoch: u64,
     ) -> Result<Self, CoordinatorError> {
+        let world_jurisdiction =
+            Self::validate_world_jurisdiction(world, coordinator_jurisdiction)?;
+        let mut coordinator = Self::new(region_map_epoch);
+        coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
+        Ok(coordinator)
+    }
+
+    fn validate_world_jurisdiction<'a>(
+        world: &'a WorldRecord,
+        coordinator_jurisdiction: &str,
+    ) -> Result<&'a str, CoordinatorError> {
         let world_jurisdiction = world
             .jurisdiction()
             .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
         if world_jurisdiction != coordinator_jurisdiction {
             return Err(CoordinatorError::PartitionMismatch);
         }
-        let mut coordinator = Self::new(region_map_epoch);
-        coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
-        Ok(coordinator)
+        Ok(world_jurisdiction)
     }
 
     /// The stored jurisdiction this coordinator is bound to, when created
-    /// through [`Coordinator::new_for_world`].
+    /// through [`Coordinator::new_for_world`] or recovered through
+    /// [`Coordinator::recover_for_world`].
     #[must_use]
     pub fn world_jurisdiction(&self) -> Option<&str> {
         self.world_jurisdiction.as_deref()
@@ -381,15 +391,27 @@ impl Coordinator {
         Ok(coordinator)
     }
 
-    /// Recover with an explicit catalog binding (checked implementation follows).
+    /// Replay a coordinator journal bound to a world's stored jurisdiction.
+    /// Validate the catalog binding before consuming `owners` or replaying any
+    /// entry, then preserve the replay semantics of [`Coordinator::recover`].
+    ///
+    /// This opt-in seam is not wired into the hosted lifecycle. The caller must
+    /// obtain `world` from its authoritative catalog. Label equality does not
+    /// authenticate world identity, catalog provenance, owners, epoch or journal;
+    /// journal entries carry no jurisdiction and cannot establish this binding.
+    /// See the [authority limits and verification contract](../../../../../../doc/2026-12-06T01-02-00Z_design_checked_coordinator_recovery/2026-12-06T01-02-00Z_design_checked_coordinator_recovery.md).
     pub fn recover_for_world(
-        _world: &WorldRecord,
-        _coordinator_jurisdiction: &str,
+        world: &WorldRecord,
+        coordinator_jurisdiction: &str,
         journal: Vec<CoordinatorJournalEntry>,
         region_map_epoch: u64,
         owners: impl IntoIterator<Item = (String, EntityOwner)>,
     ) -> Result<Self, CoordinatorError> {
-        Self::recover(journal, region_map_epoch, owners)
+        let world_jurisdiction =
+            Self::validate_world_jurisdiction(world, coordinator_jurisdiction)?;
+        let mut coordinator = Self::recover(journal, region_map_epoch, owners)?;
+        coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
+        Ok(coordinator)
     }
 
     /// The coordinator's journal, in append order.
