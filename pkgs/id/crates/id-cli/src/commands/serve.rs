@@ -1343,19 +1343,38 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 [node_id].into_iter().collect()
             }
         };
+    let blob_range_budgets = {
+        #[cfg(feature = "world-state")]
+        {
+            started_server_config
+                .as_ref()
+                .map(|started| started.config.budgets().clone())
+                .unwrap_or_default()
+        }
+        #[cfg(not(feature = "world-state"))]
+        {
+            id_core::abuse::BudgetPolicy::default()
+        }
+    };
     let blobs = match &blob_gate {
         Some(gate) => BlobsProtocol::new(
             &store_handle,
-            Some(crate::blob_gate::blob_events(
+            Some(crate::blob_gate::blob_events_with_blocks_and_range_budgets(
                 Arc::clone(gate),
                 crate::blob_gate::BlobPolicy::default(),
                 access.clone(),
+                None,
                 local_readers,
+                blob_range_budgets,
             )),
         ),
         None => BlobsProtocol::new(
             &store_handle,
-            Some(id_core::access::blobs_events(access.clone())),
+            Some(id_core::access::blobs_events_with_range_budgets(
+                access.clone(),
+                blob_range_budgets,
+                local_readers,
+            )),
         ),
     };
 

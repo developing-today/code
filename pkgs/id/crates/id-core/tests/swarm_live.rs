@@ -17,9 +17,13 @@ use std::time::{Duration, Instant};
 
 use bao_tree::ChunkNum;
 use id_core::holders::HeldRanges;
-use id_core::swarm::{ByteRange, Scheduler, CHUNK_GROUP_BYTES};
+use id_core::swarm::{ByteRange, CHUNK_GROUP_BYTES, Scheduler};
 use id_core::swarm_fetch::{FetchOutcome, byte_range_to_chunks, drive_with_accounting};
-use iroh::{Endpoint, EndpointAddr, endpoint::{RelayMode, presets}, protocol::Router};
+use iroh::{
+    Endpoint, EndpointAddr,
+    endpoint::{RelayMode, presets},
+    protocol::Router,
+};
 use iroh_base::SecretKey;
 use iroh_blobs::{
     ALPN as BLOBS_ALPN, BlobFormat, BlobsProtocol, Hash,
@@ -166,7 +170,10 @@ async fn two_holders_split_ranges_live() {
     .await;
     let wall = started.elapsed();
 
-    assert!(stats.complete, "fetch must complete, provenance={provenance:?}");
+    assert!(
+        stats.complete,
+        "fetch must complete, provenance={provenance:?}"
+    );
     assert_eq!(read_all(&fetcher.store, hash).await, bytes);
     let holders = holder_names(&provenance);
     assert!(
@@ -178,6 +185,60 @@ async fn two_holders_split_ranges_live() {
         stats.waves,
         stats.duplicated_bytes,
         holders.len(),
+    );
+}
+
+#[tokio::test]
+async fn downloaded_partial_holder_can_re_serve_its_ranges_live() {
+    let bytes = blob_bytes();
+    let blob_size = bytes.len() as u64;
+    let (source, hash) = node(71, Some(&bytes)).await;
+    let hash = hash.unwrap();
+    let (middle, _) = node(72, None).await;
+    let (downstream, _) = node(73, None).await;
+
+    // The middle node has no preloaded copy: it downloads only the first
+    // half from the source and must then serve those verified ranges.
+    let partial = ByteRange::new(0, 4 * CHUNK_GROUP_BYTES);
+    let (outcome, fetched_bytes) =
+        live_fetch(&middle.endpoint, &middle.store, &source.addr, hash, partial).await;
+    assert_eq!(outcome, FetchOutcome::Verified);
+    assert_eq!(fetched_bytes, partial.end - partial.start);
+
+    // The third node obtains the complete blob from both the original
+    // source and the freshly partial middle holder. The advertised range
+    // set is the verified half that the middle node actually downloaded.
+    let holders = vec![source.addr.clone(), middle.addr.clone()];
+    let mut scheduler = Scheduler::new(
+        blob_size,
+        vec![
+            ("source".to_string(), HeldRanges::Complete),
+            (
+                "middle".to_string(),
+                HeldRanges::Ranges(vec![(partial.start, partial.end)]),
+            ),
+        ],
+    );
+    let (stats, provenance) = drive_with_accounting(&mut scheduler, blob_size, |holder, range| {
+        let (endpoint, store, addr) = (
+            downstream.endpoint.clone(),
+            downstream.store.clone(),
+            holders[holder].clone(),
+        );
+        async move { live_fetch(&endpoint, &store, &addr, hash, range).await }
+    })
+    .await;
+
+    assert!(stats.complete, "relay fetch must complete: {provenance:?}");
+    assert_eq!(read_all(&downstream.store, hash).await, bytes);
+    let served_by = holder_names(&provenance);
+    assert!(
+        served_by.contains("middle"),
+        "the partial holder must re-serve its downloaded range: {provenance:?}"
+    );
+    assert!(
+        served_by.contains("source"),
+        "the original source must serve the remaining range: {provenance:?}"
     );
 }
 
@@ -256,7 +317,10 @@ async fn holder_leaving_mid_fetch_live() {
     .await;
     let wall = started.elapsed();
 
-    assert!(stats.complete, "fetch must survive the leaver, provenance={provenance:?}");
+    assert!(
+        stats.complete,
+        "fetch must survive the leaver, provenance={provenance:?}"
+    );
     assert_eq!(read_all(&fetcher.store, hash).await, bytes);
     let holders = holder_names(&provenance);
     assert!(
