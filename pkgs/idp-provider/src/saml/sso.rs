@@ -595,6 +595,18 @@ mod tests {
                     .as_deref(),
                 Some(expected_class),
             );
+            // Oracle: XML-DSig must cover the authentication claim. Editing
+            // just the class URI without re-signing must fail SP verification.
+            let other_class = if expected_class.ends_with(":Password") {
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified"
+            } else {
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:Password"
+            };
+            let tampered_context = xml.replace(expected_class, other_class);
+            assert_ne!(tampered_context, xml);
+            assert!(sp
+                .parse_xml_response(&tampered_context, Some(&request_ids))
+                .is_err());
             let name_id = assertion.subject.unwrap().name_id.unwrap();
             assert_eq!(name_id.value, "account-123");
             assert_eq!(
