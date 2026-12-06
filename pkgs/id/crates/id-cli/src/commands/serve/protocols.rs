@@ -1463,6 +1463,82 @@ mod tests {
         handles.shutdown().await;
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn standalone_gemini_listener_updates_the_shipped_text_counter_and_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps_dir = tmp.path().join("apps");
+        let app_dir = apps_dir.join("text-counter");
+        let program_dir = app_dir.join("program");
+        fs::create_dir_all(&program_dir).unwrap();
+        fs::write(
+            app_dir.join("app.toml"),
+            "[app]\nid = \"text-counter\"\nname = \"Text Counter\"\nversion = \"0.1.0\"\n\n[interfaces.web]\nmode = \"adapter\"\nroute = \"/text-counter\"\n\n[program]\nkind = \"roc-world\"\nsource = \"program/\"\n\n[platforms]\nsupported = [\"roc-gemini\"]\n",
+        )
+        .unwrap();
+        let artifact = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/roc-text-counter/text-counter.wasm");
+        fs::copy(artifact, program_dir.join("text-counter.wasm")).unwrap();
+
+        let discovery = discover_apps(&apps_dir);
+        assert!(
+            discovery.errors.is_empty(),
+            "counter fixture should be discovered: {:?}",
+            discovery.errors
+        );
+        let app = discovery
+            .apps
+            .iter()
+            .find(|app| app.manifest.app.id == "text-counter")
+            .expect("counter fixture is discovered");
+        let driver = Arc::new(ServeAppDriver::from_discovered(app));
+        let registry = GeminiRegistry::new();
+        registry.register("text-counter", driver.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let tls_id =
+            generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+        let expected_fingerprint = tls_id.sha256_fingerprint.clone();
+        let acceptor = build_tls_acceptor(&tls_id).unwrap();
+        let server = tokio::spawn(serve_gemini(listener, acceptor, registry));
+
+        let base_url = format!("gemini://{addr}/apps/text-counter");
+        let (initial_fingerprint, initial_bytes) = fetch_gemini_tofu(addr, "localhost", &base_url)
+            .await
+            .unwrap();
+        assert_eq!(initial_fingerprint, expected_fingerprint);
+        let initial = String::from_utf8(initial_bytes).unwrap();
+        assert!(initial.starts_with("20 text/gemini\r\n"), "got {initial:?}");
+        assert!(initial.contains("count=0"), "got {initial:?}");
+
+        let (input_fingerprint, input_bytes) =
+            fetch_gemini_tofu(addr, "localhost", &format!("{base_url}/action/inc"))
+                .await
+                .unwrap();
+        assert_eq!(input_fingerprint, expected_fingerprint);
+        let after_input = String::from_utf8(input_bytes).unwrap();
+        assert!(
+            after_input.starts_with("20 text/gemini\r\n"),
+            "got {after_input:?}"
+        );
+        assert!(after_input.contains("count=1"), "got {after_input:?}");
+
+        let records = driver
+            .instance
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("Gemini request instantiated the counter")
+            .records()
+            .unwrap()
+            .expect("counter publishes records");
+        assert_eq!(records, br#"{"count":1}"#);
+
+        server.abort();
+        let _ = server.await;
+    }
+
     #[test]
     fn telnet_session_driver_projects_semantic_and_screen_surfaces_without_json_leak() {
         let driver = TelnetSessionDriver::new(&BTreeMap::new(), None, true);
