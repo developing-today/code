@@ -66,6 +66,11 @@ The normative contracts are [#5884 §§4–8](../../../doc/2026-11-08T23-17-06Z_
 and [#5888 §§3, 9](../../../doc/2026-11-08T10-03-00Z_design_id_recovery_codes/2026-11-08T10-03-00Z_design_id_recovery_codes.md).
 An implementation of these shared operations is outside task 27756's
 firmware-only ownership; closing those design tickets did not implement it.
+The executable prerequisite is [shared setup/RecoverySet implementation
+#20411](https://github.com/developing-today/code/issues/20411), queued as task
+**27759** in `repo-health-code-pilot` by lane `oc-code-05`. Firmware task
+27756 resumes after that shared API meets its behavioral oracles; this
+checkpoint does not mark either implementation complete.
 
 ### Resume and acceptance boundary
 
