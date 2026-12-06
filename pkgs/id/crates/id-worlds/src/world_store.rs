@@ -5832,6 +5832,9 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
                     .await;
                 assert_eq!(result.is_err(), marker == "compile-fails");
             }
+            // Presence is currently off and the previous command barrier
+            // completed: discard older tick notifications before this window.
+            while ticks.try_recv().is_ok() {}
             svc.world().presence(1, true).await;
             tokio::time::timeout(Duration::from_secs(5), ticks.recv())
                 .await
@@ -5841,6 +5844,14 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
             // A command round trip is a barrier after tick persistence.
             assert_eq!(svc.world().active_install().await.unwrap(), before_install);
             let mut observed = observed_driver(dir.path());
+            assert!(
+                observed
+                    .host()
+                    .registry()
+                    .pending("alice", "counter")
+                    .is_none(),
+                "{marker}: candidate must have crossed the activation boundary"
+            );
             let mut call = || match observed.host_mut().call("alice", "counter", b"tick") {
                 CallOutcome::Returned { output, .. } => {
                     u32::from_le_bytes(output.try_into().unwrap())
