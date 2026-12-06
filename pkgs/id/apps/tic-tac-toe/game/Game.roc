@@ -306,3 +306,20 @@ expect update(init(0), 1, slow_release) == init(0)
 expect update(init(0), 1, click_release("1", "1")) == init(0)
 expect update(init(0), 1, click_release("9", "0")) == init(0)
 expect update(init(0), 1, "{not json") == init(0)
+
+# Resume the turn-taking starter from a two-ply checkpoint and mix
+# keyboard/pointer events. Replaying an occupied cell cannot spend a turn.
+expect {
+    first = update(init(0), 11, "0")
+    checkpoint = update(first, 22, click_release("3", "0"))
+    restored = restore(snapshot(checkpoint))
+    rejected = update(restored, 11, click_release("3", "0"))
+    third = update(rejected, 11, "1")
+    fourth = update(third, 22, "4")
+    finished = update(fourth, 11, click_release("2", "0"))
+    view(restored) == "X--O-----  plays=2 next=X"
+    and rejected == restored
+    and finished.board == "XXXOO----"
+    and finished.plays == 5
+    and records(finished) == records(win_seq)
+}

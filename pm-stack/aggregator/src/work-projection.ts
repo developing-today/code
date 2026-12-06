@@ -41,10 +41,9 @@ import {
 
 export const WORK_VIEW_SCHEMA_VERSION = "pm_work_view/v1";
 
-/** Projection-local staleness bounds handed to the MOB-02 policy. The
- *  design record's §11 production bounds stay open on #9469; these are
- *  the wiring slice's explicit defaults, injected through the policy's
- *  options — the policy itself reads no clock and no config. */
+/** Staleness bounds handed to the MOB-02 policy. Broker/session bounds
+ *  follow the five-minute source-read default in design §11 Q1 (#9469).
+ *  The policy itself reads no clock and no config. */
 export const LIFECYCLE_STALE_AFTER_MS: LifecyclePolicyOptions["stale_after_ms"] = {
   fleet_broker: 5 * 60_000,
   session_adapter: 5 * 60_000,
@@ -105,6 +104,10 @@ export interface ClaimInput {
 export interface WorkProjectionInput {
   work: { authority_id: string; work_id: string };
   generated_at: string;
+  /** Observation time of the source broker read supplying queue/claim.
+   *  Preserve across cached/delayed projections; never use generated_at.
+   *  Missing/invalid timestamps retain evidence but cannot promote work. */
+  broker_observed_at?: string;
   source_refs?: SourceRef[];
   revisions?: {
     fleet_work_version?: string;
@@ -245,7 +248,10 @@ function boolRead(value: boolean | undefined, source: string, now: string): Read
  *    `session_binding: "verified"`. */
 export function buildLifecycleEvidence(input: WorkProjectionInput): LifecycleEvidence {
   const now = input.generated_at;
-  const nowMs = Date.parse(now);
+  // Read<T> requires a string. Empty means unknown, which the policy
+  // treats as stale; substituting projection time would renew old evidence.
+  const brokerObservedAt = input.broker_observed_at ?? "";
+  const brokerObservedMs = Date.parse(brokerObservedAt);
   const q = input.queue;
   const c = input.claim;
   const hardBlockers = [...(q?.hard_blocker_refs ?? [])].sort();
@@ -261,17 +267,17 @@ export function buildLifecycleEvidence(input: WorkProjectionInput): LifecycleEvi
         : c?.state === "claimed"
           ? "claimed"
           : "queued";
+    // Even a parseable observation can overflow Date when the bound is
+    // added. An unrepresentable compatibility lease cannot prove liveness.
+    const leaseDate = new Date(brokerObservedMs + LIFECYCLE_STALE_AFTER_MS.fleet_broker);
+    const compatibilityLeaseUntil =
+      c?.fresh === true && Number.isFinite(leaseDate.getTime()) ? leaseDate.toISOString() : brokerObservedAt;
     const task: BrokerTaskRead = {
       task_id: input.work.work_id,
       status,
       worker_id: c?.worker ?? null,
       lane_id: c?.lane ?? null,
-      lease_until:
-        c?.state === "claimed"
-          ? c.fresh === true
-            ? new Date(nowMs + LIFECYCLE_STALE_AFTER_MS.fleet_broker).toISOString()
-            : now
-          : null,
+      lease_until: c?.state === "claimed" ? compatibilityLeaseUntil : null,
       attempts: 0,
       max_attempts: 1,
       manual_only: q?.manual_only === true,
@@ -303,7 +309,7 @@ export function buildLifecycleEvidence(input: WorkProjectionInput): LifecycleEvi
         hard_blocker_refs: hardBlockers,
       },
     };
-    broker = { state: "present", value: task, source: "fleet-queue", observed_at: now };
+    broker = { state: "present", value: task, source: "fleet-queue", observed_at: brokerObservedAt };
   }
 
   const sessionSourced =
@@ -357,9 +363,9 @@ export function buildLifecycleEvidence(input: WorkProjectionInput): LifecycleEvi
             observed_at: now,
           },
     policy: {
-      high_or_above: boolRead(q?.high_or_above, "fleet-queue", now),
-      explicitly_prepared: boolRead(q?.explicitly_prepared, "fleet-queue", now),
-      owner_assigned: boolRead(q?.owner_assigned, "fleet-queue", now),
+      high_or_above: boolRead(q?.high_or_above, "fleet-queue", brokerObservedAt),
+      explicitly_prepared: boolRead(q?.explicitly_prepared, "fleet-queue", brokerObservedAt),
+      owner_assigned: boolRead(q?.owner_assigned, "fleet-queue", brokerObservedAt),
       triage_required: boolRead(input.triage_required, "projection-input", now),
     },
     dispatch_directive: sourcedRead(input.dispatch_directive, now, (v) => v),
@@ -441,7 +447,8 @@ export function projectWorkView(
       ? {
           value: claimInput.fresh ? "claimed" : "claimed_unverified",
           source: "fleet-queue",
-          freshness: "live",
+          observed_at: input.broker_observed_at,
+          freshness: lifecycle.stale_facets.includes("broker") ? "stale" : "live",
           worker: claimInput.worker,
           lane: claimInput.lane,
         }

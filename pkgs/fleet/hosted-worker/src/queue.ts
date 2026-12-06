@@ -39,6 +39,8 @@ import {
   iso,
   labelBandPriority,
   parseRfc3339Epoch,
+  PRIORITY_MAX,
+  PRIORITY_MIN,
   taskFromPacket,
   validateNotBeforeAt,
   validatePacket,
@@ -4964,13 +4966,9 @@ async function verbResolutionBackfill(store: QueueStore, _env: QueueEnv, _req: R
 // seam every other door verb writes through).
 // ---------------------------------------------------------------------------
 
-/** The fleet.queue v1 profile (validate.rs PRIORITY_PROFILE):
- *  the design scale plus Drew's ratified 15/25 bands. */
-const PRIORITY_PROFILE = [10, 15, 20, 25, 30, 40, 50, 70, 90];
-
-/** Mirror of validate.rs resolve_priority: an integer on the
- *  profile (numeric strings accepted and parsed); anything else
- *  fails with the native profile errors. */
+/** Mirror of validate.rs resolve_priority: any integer in the free
+ *  priority range (numeric strings accepted and parsed) is returned
+ *  unchanged; values outside the range fail at the boundary. */
 function resolvePriorityOrFail(raw: Json | undefined): number {
   let n: number | null = null;
   if (typeof raw === "number" && Number.isInteger(raw)) {
@@ -4979,13 +4977,10 @@ function resolvePriorityOrFail(raw: Json | undefined): number {
     n = Number.parseInt(raw.trim(), 10);
   }
   if (n !== null) {
-    if (PRIORITY_PROFILE.includes(n)) return n;
-    fail(2, `priority: ${n} is not on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90]`);
+    if (n >= PRIORITY_MIN && n <= PRIORITY_MAX) return n;
+    fail(2, `priority: ${n} is out of range (priority must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX})`);
   }
-  fail(
-    2,
-    "priority: must be an integer on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90] (10, 15, 20, 25, 30, 40, 50, 70, 90)",
-  );
+  fail(2, `priority: must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX}`);
 }
 
 /** Mirror of validate.rs category_for_priority: ≤10 critical ·

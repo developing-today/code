@@ -78,21 +78,53 @@ impl WorldActor {
         text: String,
         participant_id: Option<u64>,
     ) -> DeliveryOutcome {
+        let event = WorldEvent {
+            sequence: 0,
+            participant_id: 0,
+            kind: WorldEventKind::System { event: text },
+        };
+        self.deliver_host_event(event, participant_id).await
+    }
+
+    /// Deliver an Input produced by the per-user function mapper. It is
+    /// host-authored (participant 0) and is journaled as a system entry, so
+    /// no participant capability is synthesized for function output.
+    #[cfg(feature = "sandbox-exec")]
+    pub(in crate::world::actor) async fn deliver_function_input(
+        &mut self,
+        input: Vec<u8>,
+    ) -> DeliveryOutcome {
+        self.deliver_host_event(
+            WorldEvent {
+                sequence: 0,
+                participant_id: 0,
+                kind: WorldEventKind::Input(input),
+            },
+            None,
+        )
+        .await
+    }
+
+    async fn deliver_host_event(
+        &mut self,
+        event: WorldEvent,
+        participant_id: Option<u64>,
+    ) -> DeliveryOutcome {
         if self.read_only {
             return DeliveryOutcome::Failed;
         }
         if !self.program_healthy || self.storage_failed {
             return DeliveryOutcome::Failed;
         }
-        if text.len() > crate::world_caps::MAX_EVENT_BYTES {
+        let bytes = match &event.kind {
+            WorldEventKind::System { event } => event.len(),
+            WorldEventKind::Input(input) => input.len(),
+            _ => 0,
+        };
+        if bytes > crate::world_caps::MAX_EVENT_BYTES {
             tracing::error!("world event exceeds the delivery bound; dropped");
             return DeliveryOutcome::Failed;
         }
-        let event = WorldEvent {
-            sequence: 0,
-            participant_id: 0,
-            kind: WorldEventKind::System { event: text },
-        };
         if let Err(error) = self.program.update(&event) {
             if super::super::is_fuel_rate_refusal(&error) {
                 // Recoverable admission refusal (#1067): the program

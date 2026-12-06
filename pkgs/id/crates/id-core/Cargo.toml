@@ -7,9 +7,12 @@ description = "Foundation leaf modules of the id crate (Phase 1 of the pkgs/id c
 license = "MIT OR Apache-2.0"
 
 [features]
-default = ["world", "sandbox"]
-world = ["dep:rmp-serde", "dep:flate2", "dep:serde_bytes"]
-sandbox = []
+default = ["world-state", "sandbox-exec"]
+world-state = ["dep:rmp-serde", "dep:flate2", "dep:serde_bytes"]
+sandbox-exec = ["world-state"]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
 web = ["dep:qrcode"]
 test-utils = []
 # Registry exit proof for #1061: registers one test-only provider through the
@@ -23,6 +26,8 @@ argon2 = "0.6"
 chacha20poly1305 = "0.11"
 # Signed transport advertisements (transport_advertisement.rs, #8214).
 ed25519-dalek = { version = "3", features = ["rand_core"] }
+# Concurrent per-holder fetch driving for the #2261 PoC.
+futures-util = "0.3"
 # OPAQUE (RFC 9807) password login over a client-held ID key
 # (opaque_login.rs, #13710). opaque-ke 4 pins the digest 0.10 / rand_core
 # 0.6 generation, so its SHA-512 and OS RNG come from those versions.
@@ -75,6 +80,8 @@ unicode-segmentation = "1.13"
 unicode-width = "0.2"
 
 [dev-dependencies]
+# Chunk-number ranges for the #2261 live-holder PoC test (swarm_live.rs).
+bao-tree = "0.16"
 # Decodes the QR images rendered by the extracted module's round-trip tests.
 rqrr = { version = "0.11.0", default-features = false }
 # Crate-split fallout (#3447): the presentation ANSI-diff tests and the

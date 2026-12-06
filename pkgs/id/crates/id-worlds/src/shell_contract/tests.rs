@@ -57,6 +57,7 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::Revoked { .. } => "revoked",
         ServerFrame::ProgramChanged { .. } => "program_changed",
         ServerFrame::EventHistoryBegin { .. } => "event_history_begin",
+        ServerFrame::UpdatesDiscovered { .. } => "updates_discovered",
         ServerFrame::EventHistoryEvent { .. } => "event_history_event",
         ServerFrame::Error { .. } => "error",
         ServerFrame::ProviderRequest { .. } => "provider_request",
@@ -96,6 +97,7 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "module_installed",
     "revoked",
     "program_changed",
+    "updates_discovered",
     "event_history_begin",
     "event_history_event",
     "error",
@@ -166,6 +168,10 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         kind: crate::world::WorldEventKind::Chat("x".to_owned()),
     };
     for frame in [
+        ServerFrame::UpdatesDiscovered {
+            candidates: vec![],
+            unverified: vec![],
+        },
         ServerFrame::FormResultStatus {
             form_id: "form-1",
             ok: false,
@@ -232,10 +238,12 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         ServerFrame::Error {
             message: "no",
             code: None,
+            retryable: None,
         },
         ServerFrame::Error {
             message: "denied",
             code: Some("actor_denied"),
+            retryable: None,
         },
         ServerFrame::ProviderRequest {
             nonce: "ab12",
@@ -608,7 +616,7 @@ fn pointer_and_hover_frames_conform_to_the_input_event_model() {
     // (class event), hover is ephemeral, refusals name a reason from
     // the design's table, and scroll deltas are signed cell units.
     let contract = contract();
-    assert_eq!(contract.revision, 18);
+    assert!(contract.revision >= 18, "additive revisions only grow");
     assert_eq!(contract.client_frames["pointer"].class, FrameClass::Event);
     assert_eq!(contract.client_frames["hover"].class, FrameClass::Ephemeral);
     assert_eq!(
@@ -721,7 +729,7 @@ fn agent_profile_frames_conform_and_are_additive() {
     // stale-decision token on agent input frames. Human shells, which
     // never set the flag or send the new frames, are unaffected.
     let contract = contract();
-    assert_eq!(contract.revision, 18);
+    assert!(contract.revision >= 18, "additive revisions only grow");
     assert_eq!(
         contract.client_frames["screen_subscribe"].class,
         FrameClass::Ephemeral

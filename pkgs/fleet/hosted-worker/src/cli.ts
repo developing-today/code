@@ -67,7 +67,9 @@
 //                             [--add-issue <owner/repo#n>
 //                              [--add-status <Status>]
 //                              | --set-status <owner/repo#n>=<Status>
-//                              | --set-item-status <item-id>=<Status>]...
+//                              | --set-item-status <item-id>=<Status>
+//                              | --set-field <owner/repo#n>=<field>=<value>
+//                              | --set-item-field <item-id>=<field>=<value>]...
 //   fleet-hosted sync flow --flow <verdict|tend|review>
 //                             --repo <owner/name> --number <n>
 //                             [--kind issue|pr] --marker <token>

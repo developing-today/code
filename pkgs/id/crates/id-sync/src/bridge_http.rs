@@ -32,6 +32,7 @@
 //! [`ReqwestHttp`]; tests speak to anything that answers.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -42,8 +43,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use id_store::event_types::{Ingest, Refusal};
 
+use crate::admission::BridgeBatchAdmission;
 use crate::bridge::{
-    BridgeLimits, BridgeStore, Head, auth_transcript, body_hash_hex, decode_batch, encode_batch,
+    BridgeLimits, BridgeStore, Head, VerifiedBridgeBatchReceipt, auth_transcript, body_hash_hex,
+    decode_batch, encode_batch,
 };
 use crate::hex::hex_encode;
 
@@ -373,6 +376,7 @@ pub struct BridgeHttpClient {
     key: SigningKey,
     base: String,
     limits: BridgeLimits,
+    admission: Option<Arc<BridgeBatchAdmission>>,
 }
 
 impl std::fmt::Debug for BridgeHttpClient {
@@ -400,7 +404,16 @@ impl BridgeHttpClient {
             key,
             base: base.trim_end_matches('/').to_owned(),
             limits: BridgeLimits::default(),
+            admission: None,
         }
+    }
+
+    /// Attaches the fixed admission pipeline used when the client
+    /// commits batches received from HTTP pull.
+    #[must_use]
+    pub fn with_admission(mut self, admission: Arc<BridgeBatchAdmission>) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     /// Sets the receipt bounds (the push leg also enforces them
@@ -670,6 +683,11 @@ fn key_author_seq(key: &[u8]) -> Option<(String, u64)> {
 /// hosted next sequence on, in bounded batches, and tallies the
 /// outcomes. A re-sent event is a duplicate, never a second copy,
 /// so a push that stopped part way is safe to run again.
+///
+/// A sync-set event the local store lists but has no bytes for is
+/// never skipped silently: the push fails, naming the ids it could
+/// not send, rather than report a complete success that left the
+/// hosted store short of the local index (#20206).
 pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
     client: &BridgeHttpClient,
     http: &mut H,
@@ -681,6 +699,7 @@ pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
         .map(|head| (head.author.as_str(), head.next_seq))
         .collect();
     let mut events = Vec::new();
+    let mut missing = Vec::new();
     for (key, id) in store.bridge_sync_entries()? {
         let Some((author, seq)) = key_author_seq(&key) else {
             continue;
@@ -690,6 +709,8 @@ pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
         }
         if let Some(bytes) = store.bridge_event_bytes(&id)? {
             events.push(bytes);
+        } else {
+            missing.push(hex_encode(&id));
         }
     }
     let mut report = TransferReport {
@@ -705,6 +726,12 @@ pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
         }
         report.heads = pushed.heads;
     }
+    ensure!(
+        missing.is_empty(),
+        "{} indexed event(s) hold no bytes and would not be pushed: {}",
+        missing.len(),
+        missing.join(", ")
+    );
     Ok(report)
 }
 
@@ -722,6 +749,10 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
     store: &mut S,
     now_ms: u64,
 ) -> Result<TransferReport> {
+    let admission = client
+        .admission
+        .as_deref()
+        .context("native Bridge HTTP pull requires a configured admission pipeline")?;
     let mut positions: BTreeMap<String, u64> = store
         .bridge_heads()?
         .into_iter()
@@ -747,7 +778,27 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         report.calls += 1;
         report.events += pulled.events.len();
         report.heads = pulled.heads;
-        for outcome in store.bridge_ingest(&pulled.events, now_ms)? {
+        let peer_id = client
+            .base
+            .strip_prefix("https://")
+            .filter(|peer| !peer.is_empty())
+            .context("Bridge HTTP pull requires a TLS-authenticated HTTPS peer")?;
+        let wire_batch = encode_batch(&pulled.events);
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            &client.binding_id,
+            peer_id,
+            "http/pull",
+            &wire_batch,
+        );
+        let outcome = admission.admit(
+            store,
+            &receipt,
+            &client.binding_id,
+            "http/pull",
+            &wire_batch,
+            now_ms,
+        )?;
+        for outcome in outcome.ingest {
             report.tally_ingest(&outcome);
         }
         let mut advanced = false;
@@ -780,6 +831,8 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
 mod tests {
     use super::*;
 
+    use std::sync::{Arc, Mutex};
+
     use ed25519_dalek::{Signature as DalekSignature, Verifier as _, VerifyingKey};
     use p2panda_core::SigningKey as PandaSigningKey;
 
@@ -788,10 +841,14 @@ mod tests {
     use id_store::chain::{ChainExt, sign};
     use id_store::event_types::{Ingest, Refusal};
 
+    use crate::admission::BridgeBatchAdmission;
+    use crate::bridge::VerifiedBridgeBatchReceipt;
+    use crate::federation::slices::b02_key_revocation::RevocationRegistry;
     use crate::hex::hex_to_array;
+    use id_store::range::{Id, Key};
 
     const BINDING: &str = "binding-1";
-    const BASE: &str = "http://mirror";
+    const BASE: &str = "https://mirror";
     const NOW_MS: u64 = 0;
     const NONCE_TTL_MS: u64 = 5 * 60 * 1000;
 
@@ -845,7 +902,9 @@ mod tests {
     }
 
     fn client(seed: u8) -> BridgeHttpClient {
-        BridgeHttpClient::new(BINDING, dalek_key(seed), BASE)
+        BridgeHttpClient::new(BINDING, dalek_key(seed), BASE).with_admission(Arc::new(
+            BridgeBatchAdmission::memory(BINDING, Arc::new(Mutex::new(RevocationRegistry::new()))),
+        ))
     }
 
     // ----- the mirror: the hosted routes, in memory ---------------
@@ -1035,7 +1094,23 @@ mod tests {
                             return Ok(Self::refusal(400, "invalid_batch", &format!("{err}")));
                         }
                     };
-                    let outcomes = self.store.bridge_ingest(&events, NOW_MS).unwrap();
+                    let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                        BINDING,
+                        &hex_encode(&self.bound_key.to_bytes()),
+                        "http/push",
+                        &request.body,
+                    );
+                    let outcomes = self
+                        .store
+                        .bridge_ingest_verified(
+                            &events,
+                            &receipt,
+                            BINDING,
+                            "http/push",
+                            &request.body,
+                            NOW_MS,
+                        )
+                        .unwrap();
                     Ok(Self::json(
                         200,
                         serde_json::json!({
@@ -1349,9 +1424,72 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
         if !events.is_empty() {
-            store.bridge_ingest(events, NOW_MS).unwrap();
+            EventStore::ingest_batch(&mut store, events, NOW_MS).unwrap();
         }
         (store, dir)
+    }
+
+    /// A local store whose event bytes are absent for one indexed
+    /// sync-set id: a store that still lists the event in its range
+    /// sync set but can no longer produce its payload (#20206).
+    struct MissingBytes {
+        store: EventStore,
+        missing: Id,
+        _dir: tempfile::TempDir,
+    }
+
+    impl MissingBytes {
+        fn new(events: &[Vec<u8>], missing_index: usize) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
+            if !events.is_empty() {
+                EventStore::ingest_batch(&mut store, events, NOW_MS).unwrap();
+            }
+            let missing = store.bridge_sync_entries().unwrap()[missing_index].1;
+            Self {
+                store,
+                missing,
+                _dir: dir,
+            }
+        }
+    }
+
+    impl BridgeStore for MissingBytes {
+        fn bridge_heads(&self) -> Result<Vec<Head>> {
+            self.store.bridge_heads()
+        }
+
+        fn bridge_sync_entries(&self) -> Result<Vec<(Key, Id)>> {
+            self.store.bridge_sync_entries()
+        }
+
+        fn bridge_event_bytes(&self, id: &Id) -> Result<Option<Vec<u8>>> {
+            if *id == self.missing {
+                return Ok(None);
+            }
+            self.store.bridge_event_bytes(id)
+        }
+
+        fn bridge_ingest(&mut self, batch: &[Vec<u8>], now_ms: u64) -> Result<Vec<Ingest>> {
+            self.store.bridge_ingest(batch, now_ms)
+        }
+
+        fn bridge_ingest_verified(
+            &mut self,
+            batch: &[Vec<u8>],
+            receipt: &VerifiedBridgeBatchReceipt,
+            binding_id: &str,
+            topic: &str,
+            wire_batch: &[u8],
+            now_ms: u64,
+        ) -> Result<Vec<Ingest>> {
+            self.store
+                .bridge_ingest_verified(batch, receipt, binding_id, topic, wire_batch, now_ms)
+        }
+
+        fn bridge_chain_next_seq(&self, author: &[u8; 32]) -> Result<u64> {
+            self.store.bridge_chain_next_seq(author)
+        }
     }
 
     #[tokio::test]
@@ -1424,6 +1562,62 @@ mod tests {
             .unwrap();
         assert_eq!((pulled.events, pulled.calls), (5, 3));
         assert_eq!(fresh.bridge_heads().unwrap(), local.bridge_heads().unwrap());
+    }
+
+    #[tokio::test]
+    async fn push_all_fails_when_an_indexed_event_has_no_bytes() {
+        // One indexed, not-yet-hosted event has no bytes in the local
+        // store: the push must fail, naming the id, rather than
+        // succeed with the event silently omitted (#20206).
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let events = make_events(7, 3);
+        let local = MissingBytes::new(&events, 1);
+        let missing_id = hex_encode(&local.missing);
+
+        let err = push_all(&client, &mut mirror, &local).await.unwrap_err();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("hold no bytes"),
+            "the failure names the condition: {message}"
+        );
+        assert!(
+            message.contains(&missing_id),
+            "the failure names the missing event id {missing_id}: {message}"
+        );
+
+        // The two readable events still reached the hosted store; only
+        // the bytes-less one is missing, and the hosted frontier shows
+        // the gap.
+        let heads = client.heads(&mut mirror).await.unwrap();
+        let author = author_hex(7);
+        let head = heads.iter().find(|head| head.author == author).unwrap();
+        assert_eq!(head.next_seq, 1, "only seq 0 applied");
+    }
+
+    #[tokio::test]
+    async fn push_all_still_succeeds_when_every_indexed_event_has_bytes() {
+        // The missing-bytes guard must not fire on a healthy store.
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let events = make_events(7, 4);
+        let (local, _dir) = local_store(&events);
+        let pushed = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((pushed.events, pushed.accepted), (4, 4));
+    }
+
+    #[tokio::test]
+    async fn push_all_does_not_require_bytes_for_an_already_hosted_event() {
+        // The host already holds the complete chain, so an unavailable
+        // local payload for an event below its frontier is irrelevant.
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        let events = make_events(7, 3);
+        client.push(&mut mirror, &events).await.unwrap();
+        let local = MissingBytes::new(&events, 1);
+
+        let report = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((report.events, report.calls), (0, 0));
     }
 
     #[tokio::test]

@@ -32,7 +32,7 @@ use crate::world::{
     SessionId, WorldHandle, WorldMetrics, WorldPolicy, WorldScopes, emit_audit_record,
     next_audit_correlation_id,
 };
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_compile::CompileSpec;
 use crate::world_hub::{WorldHub, WorldLease};
 pub(crate) use id_core::json_unique::parse_json_without_duplicate_keys;
@@ -61,10 +61,8 @@ mod audit;
 /// Document store API (split from this module, #8594).
 mod documents;
 
-/// Producer-side Android gesture translation (#1831 slice S3a). Inert
-/// until the S3 app shell wires it to a live session (slice S3b); its
-/// translation contract is proven by its own tests.
-#[allow(dead_code)]
+/// Producer-side Android gesture translation (#1831 slice S3a), used by
+/// the Android shell bridge through [`AndroidGestures`] (slice S3d).
 mod gesture;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
@@ -78,6 +76,7 @@ mod read_only;
 mod signing;
 /// View state and view sending (split from this module, #8594).
 mod view;
+pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
 pub(crate) use read_only::ReadOnlyIo;
@@ -134,6 +133,7 @@ struct SendDeadlineIo<'a, I> {
     timeout: Duration,
     idle_timeout: Duration,
     closed: bool,
+    outbound: std::sync::Arc<crate::world::SessionQueueMetrics>,
 }
 
 impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
@@ -169,6 +169,10 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
 
     fn supports_bytes(&self) -> bool {
         self.inner.supports_bytes()
+    }
+
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        Some(self.outbound.clone())
     }
 
     fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
@@ -209,6 +213,7 @@ pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
         // phase 3); only a supplied one is an admin credential.
         ClientFrame::InstallBegin { admin_token, .. } => admin_token.as_deref(),
         ClientFrame::EventHistoryAdmin { admin_token } => Some(admin_token),
+        ClientFrame::DiscoverUpdates { admin_token, .. } => admin_token.as_deref(),
         ClientFrame::SetExecutionProfile { admin_token, .. } => Some(admin_token),
         ClientFrame::SetPresentationPolicy { admin_token, .. } => Some(admin_token),
         _ => None,
@@ -234,6 +239,7 @@ async fn run_session_with_send_deadline<I: SessionIo>(
         timeout: send_timeout,
         idle_timeout: config.idle_timeout,
         closed: false,
+        outbound: std::sync::Arc::new(crate::world::SessionQueueMetrics::default()),
     };
     run_session_inner(hub, &mut io, config).await;
 }
@@ -395,12 +401,15 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         _ => {}
     }
-    if let ClientFrame::EventHistoryAdmin { admin_token } = &frame
-        && (admin_token.len() > MAX_ADMIN_TOKEN_BYTES || !hub.admin_ok(admin_token))
+    if matches!(
+        &frame,
+        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
+    ) && !frame_admin_token(&frame)
+        .is_some_and(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES && hub.admin_ok(token))
     {
         audit_admin_frame(
             world.as_deref().unwrap_or("hub"),
-            "EventHistoryAdmin",
+            admin_frame_name(&frame),
             "refused",
             serde_json::json!({}),
         );
@@ -408,7 +417,10 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         return;
     }
     let admin = frame_admin_token(&frame).filter(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES);
-    let create_token = if matches!(&frame, ClientFrame::EventHistoryAdmin { .. }) {
+    let create_token = if matches!(
+        &frame,
+        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
+    ) {
         None
     } else {
         admin
@@ -426,6 +438,12 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
             return;
         }
     };
+    if let Some(outbound) = io.outbound_metrics() {
+        lease
+            .service()
+            .frame_meter()
+            .register_session_outbound(&outbound);
+    }
     if admin.is_some_and(|token| lease.service().authorize_admin(Some(token)).is_ok()) {
         io.mark_authorized();
     }
@@ -488,6 +506,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         // never delivers it to the world.
         let mut io = ReadOnlyIo { inner: io };
         run_world_session(
+            hub,
             lease.service(),
             &mut io,
             frame,
@@ -498,6 +517,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
     } else {
         run_world_session(
+            hub,
             lease.service(),
             io,
             frame,
@@ -906,6 +926,7 @@ async fn send_module_bytes<I: SessionIo>(
 }
 
 async fn joined<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     world_name: &str,
@@ -941,7 +962,11 @@ async fn joined<I: SessionIo>(
         return;
     };
     let Ok(snapshot) = world
-        .snapshot_for_module(token.clone(), expected_module_hash, expected_release_identity)
+        .snapshot_for_module(
+            token.clone(),
+            expected_module_hash,
+            expected_release_identity,
+        )
         .await
     else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
@@ -1101,6 +1126,7 @@ async fn joined<I: SessionIo>(
             inbound = io.recv() => match inbound {
                 Inbound::Text(text) => {
                     if !handle_client_frame(
+                        hub,
                         service,
                         io,
                         &token,
@@ -1335,8 +1361,23 @@ fn semantic_event_change(
     }
 }
 
+/// Required scope for a guest operation that may dispatch user code.
+fn guest_work_scope(frame: &ClientFrame) -> Option<WorldScopes> {
+    match frame {
+        ClientFrame::Chat { .. } => Some(WorldScopes::CHAT),
+        ClientFrame::Input { .. } | ClientFrame::Paste { .. } | ClientFrame::Pointer { .. } => {
+            Some(WorldScopes::INPUT)
+        }
+        // Form results have an additional live effect grant checked inside
+        // the actor; they remain on that existing boundary until it has a
+        // side-effect-free preflight for the grant as well as JOIN.
+        _ => None,
+    }
+}
+
 /// Handle one frame from a joined participant. Returns `false` to end the session.
 async fn handle_client_frame<I: SessionIo>(
+    hub: &WorldHub,
     service: &WorldService,
     io: &mut I,
     token: &JoinCapability,
@@ -1401,6 +1442,7 @@ async fn handle_client_frame<I: SessionIo>(
                 &ServerFrame::Error {
                     message: &message,
                     code: Some("stale_decision"),
+                    retryable: None,
                 },
             )
             .await
@@ -1416,6 +1458,24 @@ async fn handle_client_frame<I: SessionIo>(
                 view_state,
                 screen_patches,
                 caller_account,
+            )
+            .await;
+        }
+    }
+    if let Some(required) = guest_work_scope(&frame) {
+        if world.authorize(token.clone(), required).await.is_err() {
+            return send_error(service.frame_meter(), io, "join denied").await;
+        }
+        let _ = hub.capacity_metrics();
+        if hub.overload_report().actions.refuse_new_guest_work {
+            return send_json(
+                service.frame_meter(),
+                io,
+                &ServerFrame::Error {
+                    message: "host capacity is temporarily saturated; retry this guest operation",
+                    code: Some("capacity_overload"),
+                    retryable: Some(true),
+                },
             )
             .await;
         }
@@ -2006,7 +2066,9 @@ async fn handle_client_frame<I: SessionIo>(
                 return send_error(service.frame_meter(), io, "join denied").await;
             }
             match world.metrics().await {
-                Ok(metrics) => {
+                Ok(mut metrics) => {
+                    metrics.host_capacity = Some(hub.capacity_metrics());
+                    metrics.overload = Some(hub.overload_report());
                     return send_json(service.frame_meter(), io, &ServerFrame::Metrics { metrics })
                         .await;
                 }
@@ -2275,7 +2337,8 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::Compile { .. }
         | ClientFrame::DownloadModule { .. }
         | ClientFrame::DownloadModuleAdmin { .. }
-        | ClientFrame::EventHistoryAdmin { .. } => {
+        | ClientFrame::EventHistoryAdmin { .. }
+        | ClientFrame::DiscoverUpdates { .. } => {
             if frame_admin_token(&frame).is_some() {
                 audit_admin_frame(
                     world_name,
@@ -2311,9 +2374,22 @@ async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl 
     match serde_json::to_string(frame) {
         Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => {
             let bytes = encoded.len() as u64;
+            let session_queue = io.outbound_metrics();
+            let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
+            let world_queue = meter.outbound_metrics();
+            let world_ticket = world_queue.enqueue(bytes);
             let sent = io.send(encoded).await;
             if sent {
                 meter.add_frame_bytes(bytes);
+                world_queue.deliver(world_ticket);
+                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+                    metrics.deliver(ticket);
+                }
+            } else {
+                world_queue.refuse(world_ticket);
+                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+                    metrics.refuse(ticket);
+                }
             }
             sent
         }
@@ -2327,9 +2403,22 @@ async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<
         return false;
     }
     let bytes = frame.len() as u64;
+    let session_queue = io.outbound_metrics();
+    let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
+    let world_queue = meter.outbound_metrics();
+    let world_ticket = world_queue.enqueue(bytes);
     let sent = io.send_bytes(frame).await;
     if sent {
         meter.add_frame_bytes(bytes);
+        world_queue.deliver(world_ticket);
+        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+            metrics.deliver(ticket);
+        }
+    } else {
+        world_queue.refuse(world_ticket);
+        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
+            metrics.refuse(ticket);
+        }
     }
     sent
 }
@@ -2346,7 +2435,16 @@ async fn send_error_with_code<I: SessionIo>(
     code: Option<&str>,
     message: &str,
 ) -> bool {
-    send_json(meter, io, &ServerFrame::Error { message, code }).await
+    send_json(
+        meter,
+        io,
+        &ServerFrame::Error {
+            message,
+            code,
+            retryable: None,
+        },
+    )
+    .await
 }
 
 async fn send_delegation<I: SessionIo>(
@@ -2371,21 +2469,12 @@ pub(crate) fn enqueue_all(
     queue: &mut crate::envelope_outbox::Outbox,
     outbound: Vec<crate::directory_view::Outbound>,
 ) -> anyhow::Result<Vec<String>> {
-    use crate::envelope_outbox::Payload;
-    let mut keys = Vec::with_capacity(outbound.len());
-    for crate::directory_view::Outbound { target, payload } in outbound {
-        let key = payload.key(&target);
-        let queued = match payload {
-            Payload::Envelope(envelope) => queue.enqueue(&target, envelope),
-            Payload::Artifact(artifact) => queue.enqueue_artifact(&target, artifact),
-        };
-        if let Err(error) = queued {
-            withdraw_all(queue, &keys);
-            return Err(error);
-        }
-        keys.push(key);
-    }
-    Ok(keys)
+    queue.enqueue_many(
+        outbound
+            .into_iter()
+            .map(|crate::directory_view::Outbound { target, payload }| (target, payload))
+            .collect(),
+    )
 }
 
 pub(crate) fn withdraw_all(queue: &mut crate::envelope_outbox::Outbox, keys: &[String]) {

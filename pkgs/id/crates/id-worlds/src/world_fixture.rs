@@ -12,9 +12,9 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::sandbox::Sandbox;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world::WorldProgram;
 use crate::world::{Records, WorldEvent, WorldEventKind, parse_records};
 use crate::world_net::WorldClient;
@@ -364,7 +364,7 @@ pub fn check_module(header: &FixtureHeader, wasm: &[u8]) -> Result<()> {
 ///
 /// A partial window without `allow_partial`; an event kind that cannot be
 /// replayed; or a guest failure in any segment.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub fn replay(
     runner: &Sandbox,
     seed: u64,
@@ -423,7 +423,7 @@ pub fn replay(
 /// # Errors
 ///
 /// The same refusals as [`replay`], from either run.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub fn verify(
     runner: &Sandbox,
     seed: u64,
@@ -446,7 +446,7 @@ pub fn verify(
 /// after every event the program sees (and at the head) as snapshots.
 /// `records` is documented as a pure function of state and the sandbox resets
 /// fuel per guest call, so reading it per step cannot disturb the replay.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn replay_collecting(
     runner: &Sandbox,
     seed: u64,
@@ -512,7 +512,7 @@ fn replay_collecting(
 
 /// The records of a replay in progress; a program that keeps none reads as
 /// an empty map, as in [`verdict`].
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn snapshot_records(world: &mut impl WorldProgram) -> Result<Records> {
     match WorldProgram::records(world).context("replay records")? {
         Some(text) => parse_records(&text).context("the replayed records"),
@@ -745,7 +745,7 @@ fn check_window(header: &FixtureHeader, events: &[FixtureEvent]) -> Result<()> {
 }
 
 /// Whether `event` is the install boundary.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn is_install(event: &FixtureEvent) -> bool {
     matches!(event, FixtureEvent::Other { name, .. } if name == INSTALL_NAME)
 }
@@ -757,7 +757,7 @@ fn is_install(event: &FixtureEvent) -> bool {
 /// recorded module, and only the final segment's records and view are the
 /// replay's result. A segment the program rejects fails the replay, so a
 /// fixture with an unreplayable segment is still refused.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn segments(events: &[FixtureEvent]) -> Result<Vec<&[FixtureEvent]>> {
     for event in events {
         if let FixtureEvent::Other { sequence, name } = event {
@@ -784,7 +784,7 @@ fn segments(events: &[FixtureEvent]) -> Result<Vec<&[FixtureEvent]>> {
 /// Whether the retained events still cover the final program epoch from
 /// its install, so replaying the final segment is a complete replay of
 /// that epoch and its records can be compared with the header's.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn final_epoch_covered(header: &FixtureHeader, events: &[FixtureEvent]) -> bool {
     let has_install = events.iter().any(is_install);
     let reaches_head = events
@@ -797,7 +797,7 @@ fn final_epoch_covered(header: &FixtureHeader, events: &[FixtureEvent]) -> bool 
 
 /// The event a replay feeds the program, or `None` for events it never sees.
 /// Input and host events take the same path as the live actor's `update`.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn replay_event(event: &FixtureEvent) -> Option<WorldEvent> {
     match event {
         FixtureEvent::Input {
@@ -824,7 +824,7 @@ fn replay_event(event: &FixtureEvent) -> Option<WorldEvent> {
 /// compared only when it still covers the final program epoch (see
 /// [`final_epoch_covered`]); a program that keeps no records replays to an
 /// empty map.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn verdict(
     header: &FixtureHeader,
     records: Option<&str>,
@@ -1121,7 +1121,7 @@ mod tests {
         assert!(check_module(&recorded, other).is_err());
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     mod replay_tests {
         use iroh::{
             Endpoint, EndpointAddr, TransportAddr,
@@ -1643,6 +1643,7 @@ mod tests {
                 .send_json(&serde_json::json!({
                     "type": "join",
                     "capability": capability.expose(),
+                    "expected_module_hash": module_hash(wasm),
                 }))
                 .await
                 .unwrap();

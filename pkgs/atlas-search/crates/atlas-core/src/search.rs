@@ -778,7 +778,7 @@ pub fn run_get_chunk(backend: &dyn SearchBackend, chunk_id: i64, neighbors: usiz
         chunk_id,
         neighbors,
         DisclosureContext::LocalOwner,
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
     )
 }
 

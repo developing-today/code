@@ -35,7 +35,7 @@
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
-//!   login        Read login bindings from an authorizer's login routes
+//!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
 //!   host       Host mode: run a data root of world directories and operate it
@@ -2182,6 +2182,6 @@ mod tests;
 /// `world_limits` in the Phase 1 crate split (#3447): they parse this
 /// crate's CLI, so they live with it; the profile/resolve tests stayed
 /// in `id-core`'s `world_limits`.
-#[cfg(all(test, feature = "world"))]
+#[cfg(all(test, feature = "world-state"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod world_limits_args_tests;

@@ -382,6 +382,54 @@ mod tests {
     }
 
     #[test]
+    fn simultaneous_disagreements_keep_source_side_and_stable_order() {
+        use DisagreementKind::{
+            ComponentNotOffered, DeclaredNotScanned, NotOffered, ScannedExceedsDeclared,
+        };
+
+        let report = preflight(
+            &declared(
+                &["layout.self", "embed.slot", "layout.inspect.page"],
+                &["text"],
+            ),
+            &scanned(&["time.tick", "layout.self", "layout.inspect.page"], true),
+            &offered(&["layout.self", "chat.read"], &["screen"]),
+        );
+        let reordered = preflight(
+            &declared(
+                &["layout.inspect.page", "embed.slot", "layout.self"],
+                &["text"],
+            ),
+            &scanned(&["layout.inspect.page", "layout.self", "time.tick"], true),
+            &offered(&["chat.read", "layout.self"], &["screen"]),
+        );
+        assert_eq!(report, reordered);
+        assert!(!report.passes());
+        assert_eq!(report.blocking().count(), 5);
+        let diagnostics: Vec<_> = report
+            .disagreements
+            .iter()
+            .map(|d| (d.subject.as_str(), d.is_component, d.kind, d.present_on))
+            .collect();
+        assert_eq!(
+            diagnostics,
+            [
+                ("embed.slot", false, NotOffered, Some(Side::Declared)),
+                ("embed.slot", false, DeclaredNotScanned, None),
+                (
+                    "layout.inspect.page",
+                    false,
+                    NotOffered,
+                    Some(Side::Scanned)
+                ),
+                ("text", true, ComponentNotOffered, None),
+                ("time.tick", false, ScannedExceedsDeclared, None),
+                ("time.tick", false, NotOffered, Some(Side::Scanned)),
+            ]
+        );
+    }
+
+    #[test]
     fn offered_side_is_a_field_copy_of_the_platform_declaration() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::gemini_platform_declaration;
@@ -608,11 +656,7 @@ mod tests {
             version: ContractVersion { major: 1, minor: 0 },
             issued_at: 1_700_000_000,
             expires_at: None,
-            components: vec![
-                "screen".to_string(),
-                "text".to_string(),
-                "form".to_string(),
-            ],
+            components: vec!["screen".to_string(), "text".to_string(), "form".to_string()],
             offered_capabilities: vec!["chat.say".to_string(), "records.read".to_string()],
             reserved_extensions: RESERVED_EXTENSIONS
                 .iter()

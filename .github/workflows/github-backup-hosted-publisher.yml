@@ -120,14 +120,15 @@ jobs:
         # independent, so this leg attempts its run even when the R2
         # upload failed — the run at 45811916838 hid the rehost
         # evidence behind the R2 failure. The job still reports
-        # failure when any leg did.
+        # failure when any leg did. The rehost bucket has a separate
+        # bucket-scoped token from the supabase-backups bundle bucket.
         if: always()
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           RCLONE_CONFIG_R2BAK_TYPE: s3
           RCLONE_CONFIG_R2BAK_PROVIDER: Cloudflare
-          RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_REHOST_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_REHOST_SECRET_ACCESS_KEY }}
           RCLONE_CONFIG_R2BAK_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
           RCLONE_CONFIG_R2BAK_REGION: auto
           RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
