@@ -107,7 +107,7 @@ impl AndroidInputQueue {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use id_worlds::world_session::AndroidGestures;
+    use id_worlds::world_session::{AndroidGestureOutput, AndroidGestures};
 
     #[test]
     fn test_fling_bounds_order_and_termination() {
@@ -172,11 +172,16 @@ mod tests {
             .collect();
         let frames: Vec<_> = outputs
             .into_iter()
-            .map(|output| format!("{output:?}"))
+            .map(|output| match output {
+                AndroidGestureOutput::Frame(frame) => frame,
+                AndroidGestureOutput::Refused { .. } => {
+                    unreachable!("single contact must be supported")
+                }
+            })
             .collect();
-        assert!(frames[1].contains("drag_move"));
-        assert!(frames[2].contains("release"));
-        assert!(frames[3..].iter().all(|frame| frame.contains("scroll")));
+        assert_eq!(frames[1]["event"], "drag_move");
+        assert_eq!(frames[2]["event"], "release");
+        assert!(frames[3..].iter().all(|frame| frame["event"] == "scroll"));
         queue.push_touch(TouchInput::Down {
             pointer_id: 0,
             x: 0,
@@ -206,8 +211,90 @@ mod tests {
             queue
                 .drain()
                 .flat_map(|sample| gestures.handle(sample))
-                .any(|output| format!("{output:?}").contains("Refused"))
+                .any(|output| matches!(output, AndroidGestureOutput::Refused { .. }))
         );
+    }
+
+    #[test]
+    fn test_generated_fling_invariants_and_atomic_capacity() {
+        // Oracle: independent invariants, not a duplicate conversion loop:
+        // finite batches, fixed anchor, bounded monotone magnitude, preserved
+        // sign, atomic rejection and a hard cap irrespective of velocity.
+        // Deterministic bit-pattern generator covers signs/exponents without
+        // adding a dependency to the small Android bridge crate.
+        let mut bits = 0x1234_5678_9abc_def0_u64;
+        for _ in 0..4096 {
+            bits = bits.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let vx = f64::from_bits(bits);
+            let vy = f64::from_bits(bits.rotate_left(23));
+            let mut queue = AndroidInputQueue::default();
+            let accepted = queue.push_fling(17, 29, vx, vy);
+            let samples: Vec<_> = queue.drain().collect();
+            assert_eq!(accepted, !samples.is_empty());
+            assert!(samples.len() <= MAX_FLING_SAMPLES);
+            let mut previous = (MAX_FLING_DELTA, MAX_FLING_DELTA);
+            for sample in samples {
+                let TouchInput::Pan { x, y, dx, dy } = sample else {
+                    unreachable!()
+                };
+                assert_eq!((x, y), (17, 29));
+                assert_ne!((dx, dy), (0, 0));
+                assert!(dx.abs() <= previous.0 && dy.abs() <= previous.1);
+                assert!(dx == 0 || (dx > 0) == (vx > 0.0));
+                assert!(dy == 0 || (dy > 0) == (vy > 0.0));
+                previous = (dx.abs(), dy.abs());
+            }
+            if vx.is_finite() && vy.is_finite() {
+                for _ in 0..MAX_INPUT_SAMPLES + 1 {
+                    let before = queue.samples.len();
+                    if !queue.push_fling(17, 29, vx, vy) {
+                        assert_eq!(queue.samples.len(), before, "no partial enqueue");
+                        break;
+                    }
+                    assert!(queue.samples.len() <= MAX_INPUT_SAMPLES);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_generated_contact_state_is_independent_of_drain_schedule() {
+        // Oracle: down is active until Up or Cancel, regardless of worker
+        // drain boundaries; neither rejection nor a drain creates scroll.
+        for schedule in 0_u32..256 {
+            let mut queue = AndroidInputQueue::default();
+            for step in 0..8 {
+                assert!(queue.push_touch(TouchInput::Down {
+                    pointer_id: step,
+                    x: 0,
+                    y: 0,
+                    at_ms: u64::from(step) * 100,
+                }));
+                if schedule & (1 << step) != 0 {
+                    queue.drain().for_each(drop);
+                }
+                let before = queue.samples.len();
+                assert!(!queue.push_fling(0, 0, 1000.0, 0.0));
+                assert_eq!(queue.samples.len(), before);
+                let end = if step % 2 == 0 {
+                    TouchInput::Up {
+                        pointer_id: step,
+                        x: 0,
+                        y: 0,
+                        at_ms: u64::from(step) * 100 + 50,
+                    }
+                } else {
+                    TouchInput::Cancel { pointer_id: step }
+                };
+                assert!(queue.push_touch(end));
+                if schedule & (1 << step) == 0 {
+                    queue.drain().for_each(drop);
+                }
+                assert!(queue.contacts.is_empty());
+                assert!(queue.push_fling(0, 0, 1000.0, 0.0));
+                queue.drain().for_each(drop);
+            }
+        }
     }
 
     #[test]
