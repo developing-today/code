@@ -200,7 +200,7 @@ id world contract [--check <FILE> | --check-suite <FILE> [--json]]
 | Flag            | Argument  | Default  | Meaning                                                                                                                                                         |
 | --------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--check`       | file path | — (none) | Transcript to check. `-` reads stdin. Without `--check` or `--check-suite`, the command prints the shell contract itself. Conflicts with `--check-suite`.       |
-| `--check-suite` | file path | — (none) | Suite manifest to run (`contract/shell-suite.v1.json`): every shell's capability statement and recorded session, checked in one pass. Conflicts with `--check`. |
+| `--check-suite` | file path | — (none) | Suite manifest to run: every shell's capability statement and recorded session, checked in one pass. `shell-suite` is the compatible first-party format; `id-shell-conformance-suite` opts into the strict external-author profile. Conflicts with `--check`. |
 | `--json`        | —         | off       | With `--check-suite`, emit a versioned `id-shell-conformance-report` JSON object. It binds the manifest bytes, embedded contract bytes and revision, each shell's declared artifact, target, capability statement and exclusions, and each recorded session's bytes. |
 
 Behaviour: a transcript has one JSON object per line, of the form `{"from": "client"|"server", "frame": {...}}`. The check prints each violation.
@@ -231,6 +231,17 @@ Example — emit the evidence-bound report:
 ```
 $ id world contract --check-suite ./suite.json --json > report.json
 ```
+
+External authors should use `suite: "id-shell-conformance-suite"`, version `1`.
+The manifest pins the runner's embedded contract with its exact `version`,
+`revision` and `digest` (`blake3:<64 lowercase hex digits>`). Each shell entry
+requires an artifact name, version and BLAKE3 digest plus a target triple;
+unknown fields in the profile and capability statement are errors. Relative
+`session` paths resolve from the manifest's directory. The JSON report records
+`profile: "strict-public/v1"`. This profile reuses the shipped checker; it does
+not add wire frames or change the rule that shells ignore unknown server frames.
+The permissive first-party `shell-suite` format reports `profile: "legacy"` and
+is not public certification evidence.
 
 ## `measure`
 
