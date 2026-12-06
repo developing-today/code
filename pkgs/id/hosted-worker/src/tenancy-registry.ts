@@ -171,6 +171,16 @@ const LOOKUP_EVENT_LOG_RESIDENCY = `
 `;
 
 function validateTenantWorkerActivation(value: TenantWorkerActivation): TenantWorkerActivation {
+  if (
+    typeof value.databaseId !== "string" ||
+    typeof value.scriptName !== "string" ||
+    typeof value.moduleDigest !== "string" ||
+    typeof value.stateDigest !== "string" ||
+    typeof value.migrationId !== "string" ||
+    typeof value.activatedAt !== "string"
+  ) {
+    throw new FailClosed(400, "invalid_worker_activation", "activation proof fields have invalid types");
+  }
   let expectedScript: string;
   try {
     expectedScript = tenantWorkerScriptName(value.databaseId);
