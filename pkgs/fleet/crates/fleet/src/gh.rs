@@ -909,10 +909,16 @@ impl RawMinter {
     }
 
     fn resolve_named(&self, name: &str) -> Result<String, String> {
-        Resolver::default_chain(&self.config)
-            .resolve(name)
-            .map(|v| v.expose().to_string())
-            .map_err(|e| format!("secret '{name}' unresolved: {e}"))
+        // The mint runs behind a client's deadline, so the broker
+        // leg gets the short cache budget, not the interactive
+        // 120s one (#20484).
+        Resolver::default_chain_with_broker_budget(
+            &self.config,
+            fleet_secrets::CACHE_BROKER_RETRY_BUDGET,
+        )
+        .resolve(name)
+        .map(|v| v.expose().to_string())
+        .map_err(|e| format!("secret '{name}' unresolved: {e}"))
     }
 
     /// Resolve and memoize an App ID. Configured Apps may use a public
