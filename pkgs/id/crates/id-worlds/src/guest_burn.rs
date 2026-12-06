@@ -296,7 +296,7 @@ struct AccountQueue {
 }
 
 impl AccountQueue {
-    fn unfiled() -> Self {
+    const fn unfiled() -> Self {
         // Filed under a rank no live entry has; the caller's refile
         // replaces it with the real one.
         Self {
