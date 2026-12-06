@@ -49,7 +49,8 @@ pub async fn cmd_login(command: LoginCommand, json: bool) -> Result<()> {
             };
             let secret = load_or_create_keypair(path).await?;
             let key = SigningKey::from_bytes(&secret.to_bytes());
-            let verified = prove(&args.target, &args.audience, key).await?;
+            let purpose = prove_purpose(args.device_key.as_deref(), &args.scope)?;
+            let verified = prove(&args.target, &args.audience, key, purpose).await?;
             println!("{}", render_verified(&verified, json));
             Ok(())
         }
@@ -342,6 +343,36 @@ pub async fn enrol(
     .context("login request task failed")?
 }
 
+/// What `id login prove` asks to sign: a login, or a new-device
+/// enrolment for `device_key` naming the requested `scope`.
+///
+/// # Errors
+///
+/// A device key that is not 32 bytes of hex or not a valid Ed25519
+/// public key, or a device key without a scope.
+fn prove_purpose(device_key: Option<&str>, scope: &[String]) -> Result<ChallengePurpose> {
+    let Some(device_key) = device_key else {
+        if !scope.is_empty() {
+            bail!("--scope needs --device-key");
+        }
+        return Ok(ChallengePurpose::LoginAcceptance);
+    };
+    if scope.is_empty() {
+        bail!("--device-key needs at least one --scope");
+    }
+    let bytes = crate::commands::tag::hex_decode(device_key)
+        .map_err(|err| anyhow!("--device-key: {err}"))?;
+    let device_key: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_bytes| anyhow!("--device-key must be 32 bytes (64 hex digits)"))?;
+    ed25519_dalek::VerifyingKey::from_bytes(&device_key)
+        .map_err(|_err| anyhow!("--device-key is not an Ed25519 public key"))?;
+    Ok(ChallengePurpose::DeviceEnrolment {
+        device_key,
+        scope: scope.to_vec(),
+    })
+}
+
 /// A 32-byte recovery commitment from 64 hex digits.
 fn parse_commitment(text: &str) -> Result<[u8; 32]> {
     let bytes = crate::commands::tag::hex_decode(text)
@@ -565,18 +596,20 @@ pub async fn read_binding(args: &LoginBindingArgs) -> Result<Option<StoredBindin
     }
 }
 
-/// Prove that `key` is the ID key bound to the account: ask for a login
-/// challenge, check it, sign it and have the server verify the answer.
+/// Prove that `key` is the ID key bound to the account: ask for a
+/// `purpose` challenge (a login, or a new-device enrolment naming its
+/// scope), check it, sign it and have the server verify the answer.
 ///
 /// # Errors
 ///
 /// As [`account`] and [`check_challenge`], a failed request (the
-/// server refuses an answer from a key other than the bound one), or a
-/// confirmation for another challenge or key.
+/// server refuses an answer from a key other than the bound one, or a
+/// malformed purpose), or a confirmation for another challenge or key.
 pub async fn prove(
     target: &LoginBindingArgs,
     audience: &str,
     key: SigningKey,
+    purpose: ChallengePurpose,
 ) -> Result<VerifiedChallenge> {
     let account = account(target)?;
     let server = target.server.clone();
@@ -585,17 +618,12 @@ pub async fn prove(
         let client = LoginHttpClient::new(&server)?;
         let LoginResponse::Challenge(challenge) = client.call(&LoginRequest::IssueChallenge {
             account: account.clone(),
-            purpose: ChallengePurpose::LoginAcceptance,
+            purpose: purpose.clone(),
         })?
         else {
             bail!("login server answered a challenge request with another response");
         };
-        check_challenge(
-            &challenge,
-            &account,
-            &audience,
-            &ChallengePurpose::LoginAcceptance,
-        )?;
+        check_challenge(&challenge, &account, &audience, &purpose)?;
         let response = challenge
             .sign(&key)
             .map_err(|err| anyhow!("could not sign the challenge: {err}"))?;
@@ -647,22 +675,45 @@ pub fn check_challenge(
 pub fn render_verified(verified: &VerifiedChallenge, json: bool) -> String {
     let challenge = &verified.challenge;
     if json {
-        json!({
+        let mut out = json!({
             "account": account_label(&challenge.account),
             "signer": hex_encode(&verified.signer),
             "audience": challenge.audience,
             "issued_at": challenge.issued_at,
             "expires_at": challenge.expires_at,
-        })
-        .to_string()
+            "purpose": purpose_label(&challenge.purpose),
+        });
+        if let ChallengePurpose::DeviceEnrolment { device_key, scope } = &challenge.purpose {
+            out["device_key"] = Value::String(hex_encode(device_key));
+            out["scope"] = json!(scope);
+        }
+        out.to_string()
     } else {
+        let enrolment = match &challenge.purpose {
+            ChallengePurpose::DeviceEnrolment { device_key, scope } => format!(
+                " purpose=device-enrolment device_key={} scope={}",
+                hex_encode(device_key),
+                scope.join(","),
+            ),
+            ChallengePurpose::LoginAcceptance | ChallengePurpose::PasswordReplacement => {
+                String::new()
+            }
+        };
         format!(
-            "verified account={} signer={} audience={} expires_at={}",
+            "verified account={} signer={} audience={} expires_at={}{enrolment}",
             account_label(&challenge.account),
             hex_encode(&verified.signer),
             challenge.audience,
             challenge.expires_at,
         )
+    }
+}
+
+const fn purpose_label(purpose: &ChallengePurpose) -> &'static str {
+    match purpose {
+        ChallengePurpose::LoginAcceptance => "login",
+        ChallengePurpose::DeviceEnrolment { .. } => "device-enrolment",
+        ChallengePurpose::PasswordReplacement => "password-replacement",
     }
 }
 
@@ -1156,7 +1207,14 @@ mod tests {
         let (base, seen) = bound_server(&directory, "id-login");
         let alice = args(&base, Some("alice"), None);
         let key = SigningKey::from_bytes(&[9; 32]);
-        let verified = prove(&alice, "id-login", key.clone()).await.unwrap();
+        let verified = prove(
+            &alice,
+            "id-login",
+            key.clone(),
+            ChallengePurpose::LoginAcceptance,
+        )
+        .await
+        .unwrap();
         assert_eq!(verified.signer, key.verifying_key().to_bytes());
         assert_eq!(
             verified.challenge.account,
@@ -1172,11 +1230,81 @@ mod tests {
 
         // Another key's answer is refused by the server.
         let other = SigningKey::from_bytes(&[8; 32]);
-        assert!(prove(&alice, "id-login", other).await.is_err());
+        assert!(
+            prove(&alice, "id-login", other, ChallengePurpose::LoginAcceptance)
+                .await
+                .is_err()
+        );
 
         // An unbound account gets no challenge.
         let bob = args(&base, Some("bob"), None);
-        assert!(prove(&bob, "id-login", key).await.is_err());
+        assert!(
+            prove(&bob, "id-login", key, ChallengePurpose::LoginAcceptance)
+                .await
+                .is_err()
+        );
+    }
+
+    // Oracle: #13710 scope item 4 — a new-device enrolment challenge
+    // names the device key and the requested scope, the bound key
+    // signs it, and the server's confirmation carries both back.
+    #[tokio::test]
+    async fn the_bound_key_proves_a_device_enrolment_naming_its_scope() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen) = bound_server(&directory, "id-login");
+        let alice = args(&base, Some("alice"), None);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let device = SigningKey::from_bytes(&[5; 32]).verifying_key().to_bytes();
+        let scope = vec!["world:alpha:read".to_owned(), "world:alpha:post".to_owned()];
+        let purpose = prove_purpose(Some(&hex_encode(&device)), &scope).unwrap();
+        let verified = prove(&alice, "id-login", key.clone(), purpose.clone())
+            .await
+            .unwrap();
+        assert_eq!(verified.signer, key.verifying_key().to_bytes());
+        assert_eq!(verified.challenge.purpose, purpose);
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [
+                "POST /login/challenges HTTP/1.1",
+                "POST /login/challenges/verify HTTP/1.1"
+            ]
+        );
+        let line = render_verified(&verified, false);
+        assert!(
+            line.ends_with(&format!(
+                " purpose=device-enrolment device_key={} scope=world:alpha:read,world:alpha:post",
+                hex_encode(&device)
+            )),
+            "{line}"
+        );
+        let parsed: Value = serde_json::from_str(&render_verified(&verified, true)).unwrap();
+        assert_eq!(parsed["purpose"], "device-enrolment");
+        assert_eq!(parsed["device_key"], hex_encode(&device));
+        assert_eq!(parsed["scope"], json!(scope));
+
+        // Another key cannot prove the enrolment.
+        let other = SigningKey::from_bytes(&[8; 32]);
+        assert!(prove(&alice, "id-login", other, purpose).await.is_err());
+    }
+
+    // Oracle: the CLI flags — a device key needs a scope and a scope
+    // needs a device key; the key must be 32 bytes of hex.
+    #[test]
+    fn prove_purposes_come_from_the_flags() {
+        let device = hex_encode(&SigningKey::from_bytes(&[5; 32]).verifying_key().to_bytes());
+        let scope = vec!["world:read".to_owned()];
+        assert_eq!(
+            prove_purpose(None, &[]).unwrap(),
+            ChallengePurpose::LoginAcceptance
+        );
+        assert!(matches!(
+            prove_purpose(Some(&device), &scope).unwrap(),
+            ChallengePurpose::DeviceEnrolment { .. }
+        ));
+        assert!(prove_purpose(None, &scope).is_err());
+        assert!(prove_purpose(Some(&device), &[]).is_err());
+        assert!(prove_purpose(Some("0505"), &scope).is_err());
+        assert!(prove_purpose(Some("not hex"), &scope).is_err());
     }
 
     #[tokio::test]
@@ -1185,7 +1313,11 @@ mod tests {
         let (base, seen) = bound_server(&directory, "elsewhere");
         let alice = args(&base, Some("alice"), None);
         let key = SigningKey::from_bytes(&[9; 32]);
-        assert!(prove(&alice, "id-login", key).await.is_err());
+        assert!(
+            prove(&alice, "id-login", key, ChallengePurpose::LoginAcceptance)
+                .await
+                .is_err()
+        );
         assert_eq!(
             seen.lock().unwrap().as_slice(),
             ["POST /login/challenges HTTP/1.1"]
@@ -1409,7 +1541,14 @@ mod tests {
 
         // The binding is live: the key now proves itself, and unlock sees it.
         let alice = args(&base, Some("alice"), None);
-        prove(&alice, "id-login", key.clone()).await.unwrap();
+        prove(
+            &alice,
+            "id-login",
+            key.clone(),
+            ChallengePurpose::LoginAcceptance,
+        )
+        .await
+        .unwrap();
         assert!(unlock(&unlock_args(&base), password).await.unwrap().bound);
 
         // A second login never replaces the binding.
