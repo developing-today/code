@@ -78,6 +78,7 @@ if EXISTING_PARENT=other bash "$root/attach-scheduled-issues-to-epic.sh" \
   exit 1
 fi
 ! grep -F addSubIssue "$GH_CALLS" >/dev/null
+! grep -F 'issue edit 505' "$GH_CALLS" >/dev/null
 
 if FAIL_MUTATION=1 bash "$root/attach-scheduled-issues-to-epic.sh" \
   --repo developing-today/code --bolt 101; then

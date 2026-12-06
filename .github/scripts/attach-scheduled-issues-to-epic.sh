@@ -48,8 +48,6 @@ fi
 for issue in "$bolt" "$palette" "$suggestions"; do
   [[ -n "$issue" ]] || continue
 
-  gh issue edit "$issue" --repo "$repo" --add-label epic/scheduled-tasks
-
   ids="$(gh api graphql \
     -f query='query($owner:String!,$name:String!,$parent:Int!,$child:Int!){repository(owner:$owner,name:$name){parent:issue(number:$parent){id} child:issue(number:$child){id parent{id number}}}}' \
     -F owner=developing-today \
@@ -63,21 +61,23 @@ for issue in "$bolt" "$palette" "$suggestions"; do
   if [[ -n "$child_parent_id" ]]; then
     if [[ "$child_parent_id" == "$parent_id" ]]; then
       echo "Issue #$issue is already a sub-issue of #8979"
-      continue
+    else
+      echo "::error::issue #$issue already has a different native parent; refusing to replace it" >&2
+      exit 1
     fi
-    echo "::error::issue #$issue already has a different native parent; refusing to replace it" >&2
-    exit 1
+  else
+    linked="$(gh api graphql \
+      -f query='mutation($issueId:ID!,$subIssueId:ID!){addSubIssue(input:{issueId:$issueId,subIssueId:$subIssueId}){subIssue{id number}}}' \
+      -F issueId="$parent_id" \
+      -F subIssueId="$child_id")"
+    jq -e --arg id "$child_id" --argjson number "$issue" \
+      '.data.addSubIssue.subIssue.id == $id and .data.addSubIssue.subIssue.number == $number' \
+      <<<"$linked" >/dev/null || {
+      echo "::error::native sub-issue relationship was not confirmed for #$issue under #8979" >&2
+      exit 1
+    }
+    echo "Attached #$issue to #8979"
   fi
-
-  linked="$(gh api graphql \
-    -f query='mutation($issueId:ID!,$subIssueId:ID!){addSubIssue(input:{issueId:$issueId,subIssueId:$subIssueId}){subIssue{id number}}}' \
-    -F issueId="$parent_id" \
-    -F subIssueId="$child_id")"
-  jq -e --arg id "$child_id" --argjson number "$issue" \
-    '.data.addSubIssue.subIssue.id == $id and .data.addSubIssue.subIssue.number == $number' \
-    <<<"$linked" >/dev/null || {
-    echo "::error::native sub-issue relationship was not confirmed for #$issue under #8979" >&2
-    exit 1
-  }
-  echo "Attached #$issue to #8979 with epic/scheduled-tasks"
+  gh issue edit "$issue" --repo "$repo" --add-label epic/scheduled-tasks
+  echo "Applied epic/scheduled-tasks to #$issue"
 done
