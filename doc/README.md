@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Partition-local non-hosted serving storage (#3898)](2026-12-05T23-55-00Z_feature_partition_serving_storage/2026-12-05T23-55-00Z_feature_partition_serving_storage.md) — lane oc-code-03.
+- [OpenChamber mobile feature gaps (#10395)](2026-12-06T00-05-41Z_report_openchamber-mobile-gap-10395/README.md) — touch transcript anchoring and iOS keyboard-follow deltas; fork-only mobile features classified separately.
 - [More shells v4: third-party shell outline (#6299)](2026-12-05T23-45-00Z_design_more_shells_v4/2026-12-05T23-45-00Z_design_more_shells_v4.md) — public kit, provider author guide, registry listing profile; lane oc-code-08.
 - [Explicit participant governance grants (#18842)](2026-12-05T19-25-00Z_design_governance_grants/2026-12-05T19-25-00Z_design_governance_grants.md) — lane oc-code-02.
 
