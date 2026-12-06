@@ -273,7 +273,7 @@ tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/design/residency-jurisdiction.md", "doc/2026-11-01_design_id3398.md"]
 depends_on = "boundary config (shipped), evidence domains; Bridge semantics; jurisdiction partitions"
-unblocks = "jurisdiction-aware hosting, sanctions boundary (#5878); Launch gates for hosted federation; IDEA-0560"
+unblocks = "jurisdiction-aware hosting, sanctions boundary (#5878); Launch gates for hosted federation; IDEA-0560, IDEA-0654"
 
 [[idea]]
 id = "IDEA-0021"
@@ -1666,7 +1666,7 @@ tier = 3
 status = "recorded"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Fork proofs; multi-device delegation"
-unblocks = "Safe recovery from copied keys and restored backups"
+unblocks = "Safe recovery from copied keys and restored backups; IDEA-0656"
 
 [[idea]]
 id = "IDEA-0127"
@@ -5880,10 +5880,10 @@ area = "capabilities"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs"]
 depends_on = "—"
-unblocks = "—; IDEA-0543, IDEA-0548, IDEA-0555, IDEA-0556, IDEA-0579, IDEA-0580, IDEA-0581, IDEA-0582, IDEA-0583, IDEA-0601, IDEA-0608, IDEA-0621, IDEA-0634"
+unblocks = "—; IDEA-0543, IDEA-0548, IDEA-0555, IDEA-0556, IDEA-0579, IDEA-0580, IDEA-0581, IDEA-0582, IDEA-0583, IDEA-0601, IDEA-0608, IDEA-0621, IDEA-0634, IDEA-0651"
 
 [[idea]]
 id = "IDEA-0447"
@@ -5893,10 +5893,10 @@ area = "capabilities"
 kind = "idea"
 size = "L"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by the tutorial verifier; not parsed or enforced by any host)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by verify_specializations.py and id-caps::specialization; not enforced by runtime hosts yet)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "—"
-unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649"
+unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649, IDEA-0652"
 
 [[idea]]
 id = "IDEA-0448"
@@ -5919,10 +5919,10 @@ area = "store-and-data"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
 depends_on = "—"
-unblocks = "—; IDEA-0553, IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0586, IDEA-0594, IDEA-0600, IDEA-0601, IDEA-0602, IDEA-0604, IDEA-0610, IDEA-0624, IDEA-0635"
+unblocks = "—; IDEA-0553, IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0586, IDEA-0594, IDEA-0600, IDEA-0601, IDEA-0602, IDEA-0604, IDEA-0610, IDEA-0624, IDEA-0635, IDEA-0655, IDEA-0656"
 
 [[idea]]
 id = "IDEA-0450"
@@ -5932,10 +5932,10 @@ area = "store-and-data"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs"]
 depends_on = "—"
-unblocks = "—; IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0560, IDEA-0586, IDEA-0599, IDEA-0600, IDEA-0604, IDEA-0605, IDEA-0606, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0641, IDEA-0643"
+unblocks = "—; IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0560, IDEA-0586, IDEA-0599, IDEA-0600, IDEA-0604, IDEA-0605, IDEA-0606, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0641, IDEA-0643, IDEA-0654"
 
 [[idea]]
 id = "IDEA-0451"
@@ -5945,10 +5945,10 @@ area = "platform-and-language"
 kind = "idea"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)", "pkgs/id/crates/id-caps/src/world_caps/purity.rs", "pkgs/id/crates/id-caps/src/composition_purity.rs"]
 depends_on = "—"
-unblocks = "—; IDEA-0468, IDEA-0544, IDEA-0553, IDEA-0599, IDEA-0600, IDEA-0605, IDEA-0608, IDEA-0615"
+unblocks = "—; IDEA-0468, IDEA-0544, IDEA-0553, IDEA-0599, IDEA-0600, IDEA-0605, IDEA-0608, IDEA-0615, IDEA-0653"
 
 [[idea]]
 id = "IDEA-0452"
@@ -5958,8 +5958,8 @@ area = "apps"
 kind = "idea"
 size = "L"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "partially-landed"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "—; IDEA-0552, IDEA-0578, IDEA-0634"
 unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603"
 
@@ -6940,10 +6940,10 @@ area = "platforms"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
-sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0525; the 25-step port conformance fixture pattern"
-unblocks = "Track F fantasy consoles as first examinees; third-party platforms"
+unblocks = "Track F fantasy consoles as first examinees; third-party platforms; IDEA-0652"
 
 [[idea]]
 id = "IDEA-0532"
@@ -6966,10 +6966,10 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0473; IDEA-0471"
-unblocks = "client pre-flight; conformance capability-honesty checks; IDEA-0534, IDEA-0536, IDEA-0579"
+unblocks = "client pre-flight; conformance capability-honesty checks; IDEA-0534, IDEA-0536, IDEA-0579, IDEA-0652"
 
 [[idea]]
 id = "IDEA-0534"
@@ -6979,10 +6979,10 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs"]
 depends_on = "IDEA-0001; IDEA-0533"
-unblocks = "platform generation; client pre-flight; dry-run negotiation; IDEA-0535, IDEA-0536, IDEA-0539"
+unblocks = "platform generation; client pre-flight; dry-run negotiation; IDEA-0535, IDEA-0536, IDEA-0539, IDEA-0651"
 
 [[idea]]
 id = "IDEA-0535"
@@ -7044,8 +7044,8 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0532; IDEA-0534; IDEA-0577, IDEA-0583"
 unblocks = "third-party platforms users can trust; IDEA-0634"
 
@@ -7294,7 +7294,7 @@ tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "https://github.com/dalek-cryptography/curve25519-dalek/blob/main/ed25519-dalek/README.md"]
 depends_on = "IDEA-0005, IDEA-0006, IDEA-0008, IDEA-0449, IDEA-0450"
-unblocks = "IDEA-0456, IDEA-0624"
+unblocks = "IDEA-0456, IDEA-0624, IDEA-0655"
 
 [[idea]]
 id = "IDEA-0559"
@@ -7320,7 +7320,7 @@ tier = 3
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
 depends_on = "IDEA-0499; IDEA-0020, IDEA-0169, IDEA-0450"
-unblocks = "—"
+unblocks = "IDEA-0654"
 
 [[idea]]
 id = "IDEA-0561"
@@ -7619,7 +7619,7 @@ tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
 depends_on = "IDEA-0536; IDEA-0060, IDEA-0446, IDEA-0447, IDEA-0579"
-unblocks = "IDEA-0350, IDEA-0585, IDEA-0539"
+unblocks = "IDEA-0350, IDEA-0585, IDEA-0539, IDEA-0651"
 
 [[idea]]
 id = "IDEA-0584"
@@ -8032,10 +8032,10 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-caps/src/world_caps/purity.rs", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/ceiling_audit.rs"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-caps/src/world_caps/purity.rs", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/ceiling_audit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0001, IDEA-0451"
-unblocks = "IDEA-0060, IDEA-0475, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0621, IDEA-0622, IDEA-0623, IDEA-0624"
+unblocks = "IDEA-0060, IDEA-0475, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0621, IDEA-0622, IDEA-0623, IDEA-0624, IDEA-0653"
 
 [[idea]]
 id = "IDEA-0616"
@@ -8268,7 +8268,7 @@ size = "L"
 tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#103-the-5-year-no-stranded-world-guarantee-four-concrete-mechanisms", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
-depends_on = "IDEA-0170, IDEA-0175, IDEA-0268, IDEA-0269, IDEA-0444, IDEA-0647, IDEA-0650"
+depends_on = "IDEA-0170, IDEA-0175, IDEA-0268, IDEA-0269, IDEA-0444, IDEA-0647, IDEA-0650, IDEA-0654, IDEA-0655"
 unblocks = "—"
 
 [[idea]]
@@ -8334,7 +8334,7 @@ tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#34-cryptographic-key-loss-rotation--recovery-identities--delegated-capabilities", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 depends_on = "IDEA-0120, IDEA-0132, IDEA-0137"
-unblocks = "—"
+unblocks = "IDEA-0655"
 
 [[idea]]
 id = "IDEA-0639"
@@ -8491,3 +8491,81 @@ status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#102-formal-5-stage-deprecation-lifecycle", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 depends_on = "IDEA-0004, IDEA-0342, IDEA-0649"
 unblocks = "IDEA-0633"
+
+[[idea]]
+id = "IDEA-0651"
+title = "Capability-expression agreement diffing and silent-narrowing approval policy"
+statement = "Define a structural diff and lattice-subsumption rule over CapRequirementsDoc and EvalOutcome agreements (id-caps::cap_expr) so routine app upgrades and lease renewals auto-approve strictly-narrower or branch-equivalent agreements without prompt fatigue while forcing explicit re-consent with per-clause param and branch diffs on any widening, new required clause, or fallback-priority inversion."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/cap_expr.rs"]
+depends_on = "IDEA-0446, IDEA-0534, IDEA-0583"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0652"
+title = "Specialization parity-drift detector across shell and platform upgrades"
+statement = "Compare a world's pinned SpecializationManifest digest and evaluated SpecializationPreflight parity cards across sequential PlatformDeclaration epochs so shell upgrades surface explicit parity-drift warnings whenever an active specialization loses a required capability, changes divergence severity, or diverges from its recorded other_platform_behavior."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/specialization.rs"]
+depends_on = "IDEA-0447, IDEA-0529, IDEA-0533"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0653"
+title = "Purity-envelope regression gate and per-slot diff badges for embedded worlds"
+statement = "Pin an expected WorldPurityVector ceiling (self_level and per-slot envelope_level from id-caps::composition_purity) per workspace layout so embedded-app updates that raise a slot's PurityLevel or introduce an EmbedBreach surface a per-slot diff badge and require explicit operator confirmation before activating."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/composition_purity.rs"]
+depends_on = "IDEA-0451, IDEA-0615"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0654"
+title = "Blob re-encryption, dedup-tier promotion, and residency-scope migration workflow"
+statement = "Define an idempotent BlobObjectV1 re-encryption and residency/dedup-tier migration pipeline in id-store that emits verified BlobLineageKind::Succeeds (id/succeeds) lineage edges for a LogicalBlobId when rotating BlobEncryptionProfile KeyedTenantAead key_epoch or GroupE2ee group_epoch values, switching between LocalSingleUserPlaintext, MultiTenantPartitionedAead, and PublicImmutablePlaintext dedup tiers, or changing BlobResidencyScope without breaking existing graph links or triggering premature GC."
+area = "store-and-data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs"]
+depends_on = "IDEA-0020, IDEA-0450, IDEA-0560"
+unblocks = "IDEA-0633"
+
+[[idea]]
+id = "IDEA-0655"
+title = "Journal checkpoint witness-set rotation and archival compaction without trust-chain breaks"
+statement = "Extend id.journal/v1 (id-core::graph::journal and id-store::graph_journal_store) with signed witness-set handover checkpoints and verifiable prefix-pruning tombstones so multi-year journals can rotate CheckpointTrustPolicy witness keys and compact pre-checkpoint raw entries to cold storage without breaking chain_acc_hash verification or fast-resume trust."
+area = "store-and-data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+depends_on = "IDEA-0449, IDEA-0558, IDEA-0638"
+unblocks = "IDEA-0633"
+
+[[idea]]
+id = "IDEA-0656"
+title = "Operator-facing journal fork-proof reconciliation and branch-reintegration UX"
+statement = "Build a deterministic reconciliation workflow over JournalForkProof and GraphJournalStore high-water pins that lets an operator inspect equivocating entries side by side, revoke or fence the equivocating writer key, record a signed fork-resolution successor or archive the losing branch, and cleanly unfreeze a JournalStatus::Forked journal for routine peers."
+area = "store-and-data"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+depends_on = "IDEA-0126, IDEA-0449"
+unblocks = "—"
