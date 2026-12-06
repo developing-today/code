@@ -34,10 +34,11 @@ func TestInstallOpenCodeConfigAddsServerOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	first := append([]byte(nil), raw...)
 	if !strings.Contains(string(raw), "Keep this project setting") {
 		t.Fatal("install discarded the existing JSONC comment")
 	}
-	standard, err := hujson.Standardize(raw)
+	standard, err := hujson.Standardize(append([]byte(nil), raw...))
 	if err != nil {
 		t.Fatalf("installed config is not valid OpenCode JSONC: %v\n%s", err, raw)
 	}
@@ -63,7 +64,6 @@ func TestInstallOpenCodeConfigAddsServerOnce(t *testing.T) {
 		t.Fatalf("installed server = %#v, want %#v", server, want)
 	}
 
-	first := append([]byte(nil), raw...)
 	changed, err = installOpenCodeConfig(path)
 	if err != nil {
 		t.Fatal(err)
