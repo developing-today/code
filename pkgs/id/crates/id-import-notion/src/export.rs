@@ -493,11 +493,19 @@ pub fn match_export(
             .filter(|(id, _)| object_title(inventory, id).as_deref() == Some(entry.title.as_str()))
             .filter(|(id, _)| {
                 let chain = inventory_ancestor_titles(inventory, id);
-                entry
-                    .ancestors
-                    .iter()
-                    .zip(chain.iter())
-                    .all(|(a, b)| a == b)
+                // Every export ancestor must have a corresponding
+                // inventory ancestor: a shorter inventory chain cannot
+                // satisfy the export path (a root page's empty chain
+                // would otherwise zip-match every ancestry). The
+                // export may still omit outer inventory ancestors
+                // (partial export), so the inventory chain may be
+                // longer than the export's.
+                chain.len() >= entry.ancestors.len()
+                    && entry
+                        .ancestors
+                        .iter()
+                        .zip(chain.iter())
+                        .all(|(a, b)| a == b)
             })
             .map(|(id, _)| id.clone())
             .collect();
