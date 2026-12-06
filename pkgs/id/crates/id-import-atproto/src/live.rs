@@ -173,6 +173,14 @@ fn parse_jetstream_json(json: &Json) -> Result<LiveEvent> {
                     .and_then(Json::as_str)
                     .ok_or_else(|| Error::Live("jetstream commit has no `operation`".into()))?,
             )?;
+            // Every operation of a commit carries the commit's rev; the
+            // follow orders and dedupes Jetstream events by it and
+            // `time_us`, so a commit without one cannot be applied.
+            let rev = commit
+                .get("rev")
+                .and_then(Json::as_str)
+                .ok_or_else(|| Error::Live("jetstream commit has no `rev`".into()))?
+                .to_string();
             let collection = commit
                 .get("collection")
                 .and_then(Json::as_str)
@@ -199,7 +207,7 @@ fn parse_jetstream_json(json: &Json) -> Result<LiveEvent> {
                 kind: LiveEventKind::Commit,
                 did,
                 seq: None,
-                rev: commit.get("rev").and_then(Json::as_str).map(str::to_string),
+                rev: Some(rev),
                 time_us,
                 commit: None,
                 ops: vec![RepoOp {
@@ -1027,6 +1035,20 @@ mod tests {
         ));
         assert_eq!(current(&store).len(), 2);
         assert_eq!(follow.resume_cursor(), Some(13));
+    }
+
+    /// Oracle: a Jetstream commit without the commit's `rev` is
+    /// refused at parse time, so it can neither apply unordered nor
+    /// slip past the follow's cursor.
+    #[test]
+    fn jetstream_commit_without_rev_is_refused() {
+        let mut message: Json =
+            serde_json::from_slice(&jetstream_commit(DID, REV1, "delete", "A", None)).unwrap();
+        message["commit"].as_object_mut().unwrap().remove("rev");
+        assert!(matches!(
+            parse_jetstream_event(&serde_json::to_vec(&message).unwrap()),
+            Err(Error::Live(_))
+        ));
     }
 
     /// Oracle (#20379): a follow seeded from a snapshot's rev has no
