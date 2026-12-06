@@ -56,38 +56,38 @@ No automatic permanent badge: evidence remains immutable and version-specific. A
 
 ## Trust boundaries and failure cases
 
-| Boundary | Required behavior |
-| --- | --- |
-| Untrusted shell → world | Parse/check frames and authorize actions under the existing contract; listing trust cannot bypass this. |
-| World/provider → device | Existing ceiling, consent and revocation enforcement; a provider declaration does not authorize invocation. |
-| Publisher → registry/mirror | Authenticate attributable publication and content; no automatic install, execution or platform approval. |
-| Kit report → reader | Bind evidence to artifact/statement/contract; label self-report vs reproduction, unsupported and unexercised claims. |
-| Offline replica → adoption | Reveal observed head/staleness; no claim of globally current delisting or revocation. |
-| Hosted backstop → local user | Same contract and decisions; loss of hosted service cannot prevent local kit use or owned-world operation. |
+| Boundary                     | Required behavior                                                                                                    |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Untrusted shell → world      | Parse/check frames and authorize actions under the existing contract; listing trust cannot bypass this.              |
+| World/provider → device      | Existing ceiling, consent and revocation enforcement; a provider declaration does not authorize invocation.          |
+| Publisher → registry/mirror  | Authenticate attributable publication and content; no automatic install, execution or platform approval.             |
+| Kit report → reader          | Bind evidence to artifact/statement/contract; label self-report vs reproduction, unsupported and unexercised claims. |
+| Offline replica → adoption   | Reveal observed head/staleness; no claim of globally current delisting or revocation.                                |
+| Hosted backstop → local user | Same contract and decisions; loss of hosted service cannot prevent local kit use or owned-world operation.           |
 
 ## Questions decided or explicitly deferred
 
 No decision is waiting on Drew or another owner.
 
-| Question | Disposition and reason | Revisit point |
-| --- | --- | --- |
-| Must authors register centrally or earn our signature? | **No.** Plural/self-hosted publishing and Phase 14 local-first parity prohibit a central admission dependency. | Only a separately scoped optional verifier service, never a prerequisite. |
-| Is a transcript enough for certification? | **No.** v1/v2 require behavioral completion as well; kit evidence is subset-specific, not a safety certificate. | Add workflow fixtures when a new capability is claimed. |
-| Which languages get new SDKs? | **Deferred, no new SDK commitment.** Document current exported seams first; language demand and binding gaps need evidence. | Provider-guide child records concrete missing seam and files a bounded follow-up if needed. |
-| Do we add provider negotiation/new frames? | **No new protocol in v4.** Revision 22 already carries offer/request/reply messages; document those rather than preserving stale v1/v2 out-of-band-only prose. Contract changes belong to the contract track/F11.12 gate. | A demonstrated unrepresentable workflow, not convenience alone. |
-| Exact report/profile schemas and executable command? | **Deferred to their bounded implementation children**, with the required fields/negative fixtures above fixed as constraints. Avoid specifying a second incompatible schema before checking shipped APIs. | Kit child before publishing the report; registry child before adding the profile. |
-| Is physical hardware required now? | **No.** Adopt the three recorded v3 decisions; fake-device software evidence does not certify hardware release. | A hardware-release issue names exact target, board/cost and physical evidence. |
-| Does hosted quota design block local work? | **No.** Live #1067 is closed, unlike historical v1/v2 snapshots. Consume the actual quota implementation if a hosted path is added; invent no quota semantics here. | A hosted integration names the current API and its tests. |
+| Question                                               | Disposition and reason                                                                                                                                                                                                    | Revisit point                                                                               |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Must authors register centrally or earn our signature? | **No.** Plural/self-hosted publishing and Phase 14 local-first parity prohibit a central admission dependency.                                                                                                            | Only a separately scoped optional verifier service, never a prerequisite.                   |
+| Is a transcript enough for certification?              | **No.** v1/v2 require behavioral completion as well; kit evidence is subset-specific, not a safety certificate.                                                                                                           | Add workflow fixtures when a new capability is claimed.                                     |
+| Which languages get new SDKs?                          | **Deferred, no new SDK commitment.** Document current exported seams first; language demand and binding gaps need evidence.                                                                                               | Provider-guide child records concrete missing seam and files a bounded follow-up if needed. |
+| Do we add provider negotiation/new frames?             | **No new protocol in v4.** Revision 22 already carries offer/request/reply messages; document those rather than preserving stale v1/v2 out-of-band-only prose. Contract changes belong to the contract track/F11.12 gate. | A demonstrated unrepresentable workflow, not convenience alone.                             |
+| Exact report/profile schemas and executable command?   | **Deferred to their bounded implementation children**, with the required fields/negative fixtures above fixed as constraints. Avoid specifying a second incompatible schema before checking shipped APIs.                 | Kit child before publishing the report; registry child before adding the profile.           |
+| Is physical hardware required now?                     | **No.** Adopt the three recorded v3 decisions; fake-device software evidence does not certify hardware release.                                                                                                           | A hardware-release issue names exact target, board/cost and physical evidence.              |
+| Does hosted quota design block local work?             | **No.** Live #1067 is closed, unlike historical v1/v2 snapshots. Consume the actual quota implementation if a hosted path is added; invent no quota semantics here.                                                       | A hosted integration names the current API and its tests.                                   |
 
 ## Bounded next steps
 
 The linked children below are the implementation deliverable, not prerequisites for closing this **outline** issue. The public-kit and provider-guide children are independently actionable; the registry child depends on the kit's evidence schema. No dependency on all of #6298 or #12819 is introduced.
 
-| Child | Native relationship | Live pilot task at filing | Bounded done check |
-| --- | --- | --- | --- |
-| [#20318 public conformance kit](https://github.com/developing-today/code/issues/20318) | Parent #6299 | **27698**, queued at filing; claimed at readback | External golden plus negative profile fixtures, machine report, independently assessed workflow evidence; no hosted dependency. |
-| [#20319 capability-provider author guide](https://github.com/developing-today/code/issues/20319) | Parent #6299; independent of kit | **27699**, queued at filing; claimed by 23:45Z review | Current-API local walkthrough plus ceiling/revocation refusal evidence, no invented SDK seam. |
-| [#20320 portable shell-listing profile](https://github.com/developing-today/code/issues/20320) | Parent #6299; **blocked_by #20318** | **27700**, queued at filing; claimed by 23:45Z review | Pinned report/listing positive and negative fixtures, same semantic result locally and on two independent registries. |
+| Child                                                                                            | Native relationship                 | Live pilot task at filing                             | Bounded done check                                                                                                              |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [#20318 public conformance kit](https://github.com/developing-today/code/issues/20318)           | Parent #6299                        | **27698**, queued at filing; claimed at readback      | External golden plus negative profile fixtures, machine report, independently assessed workflow evidence; no hosted dependency. |
+| [#20319 capability-provider author guide](https://github.com/developing-today/code/issues/20319) | Parent #6299; independent of kit    | **27699**, queued at filing; claimed by 23:45Z review | Current-API local walkthrough plus ceiling/revocation refusal evidence, no invented SDK seam.                                   |
+| [#20320 portable shell-listing profile](https://github.com/developing-today/code/issues/20320)   | Parent #6299; **blocked_by #20318** | **27700**, queued at filing; claimed by 23:45Z review | Pinned report/listing positive and negative fixtures, same semantic result locally and on two independent registries.           |
 
 All three were enqueued in `repo-health-code-pilot` with urgency 70 in the filing pass; native relations were read back via GitHub. By the reviewer's 23:45Z readback all three tasks were **claimed by other lanes** (27698 at 23:41:41Z, 27699 at 23:41:54Z, 27700 at 23:42:03Z). Before that readback, `fleet queue block` refused the then-unclaimed registry task; this worker never claimed it or reported it as queue-blocked. Its native dependency and packet scope explicitly require #20318 first. No parent claim state was changed. See `verification.md` for the acceptance mapping and readback snapshot.
 

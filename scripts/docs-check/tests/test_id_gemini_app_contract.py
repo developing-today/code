@@ -26,7 +26,9 @@ def _program_fields(source: str) -> set[str]:
     )
     if match is None:
         raise AssertionError("platform contract must declare its program fields")
-    return set(re.findall(r"^\s*([a-z][a-z0-9_]*)\s*:", match.group("body"), re.MULTILINE))
+    return set(
+        re.findall(r"^\s*([a-z][a-z0-9_]*)\s*:", match.group("body"), re.MULTILINE)
+    )
 
 
 def _demo_record_fields(source: str) -> set[str]:
@@ -45,8 +47,13 @@ class GeminiAppContractTests(unittest.TestCase):
         self.assertEqual(_demo_record_fields(demo), gemini_contract)
         self.assertIn('"inc"', demo)
         self.assertIn('Ui.action("inc", "inc", "Increment")', demo)
-        self.assertRegex(demo, r"expect\s+update\(init\(0\),\s*1,\s*\"inc\"\)\.count\s*==\s*1")
-        self.assertRegex(demo, r"expect\s+Str\.contains\(view\(init\(0\)\),\s*\"\\\"kind\\\":\\\"semantic\\\"\"\)")
+        self.assertRegex(
+            demo, r"expect\s+update\(init\(0\),\s*1,\s*\"inc\"\)\.count\s*==\s*1"
+        )
+        self.assertRegex(
+            demo,
+            r"expect\s+Str\.contains\(view\(init\(0\)\),\s*\"\\\"kind\\\":\\\"semantic\\\"\"\)",
+        )
 
     def test_app_chapter_records_the_gemini_contract_and_its_limit(self) -> None:
         chapter = _CHAPTER.read_text(encoding="utf-8")
@@ -55,17 +62,30 @@ class GeminiAppContractTests(unittest.TestCase):
             chapter,
             re.MULTILINE | re.DOTALL,
         )
-        self.assertIsNotNone(section, "the chapter must record the Gemini guest witness")
+        self.assertIsNotNone(
+            section, "the chapter must record the Gemini guest witness"
+        )
         assert section is not None
         body = section.group("body")
         self.assertIn("roc-gemini/demo.roc", body)
         self.assertIn("roc test pkgs/id/examples/roc-gemini/demo.roc", body)
         self.assertIn("same eight-function program contract", body)
-        for field in ("init", "update", "view", "layout", "records", "wants", "snapshot", "restore"):
+        for field in (
+            "init",
+            "update",
+            "view",
+            "layout",
+            "records",
+            "wants",
+            "snapshot",
+            "restore",
+        ):
             self.assertIn(f"`{field}`", body)
         self.assertIn("semantic page", body)
         self.assertIn("`inc` action", body)
-        self.assertIn("does not establish the unchanged four-surface counter walkthrough", body)
+        self.assertIn(
+            "does not establish the unchanged four-surface counter walkthrough", body
+        )
 
 
 if __name__ == "__main__":

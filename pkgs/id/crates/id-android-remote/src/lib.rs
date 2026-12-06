@@ -3,6 +3,9 @@
 //! The bridge speaks the existing `/id-world/1` shell session protocol and
 //! stays a client: it never starts a world host or listener.
 
+/// Native Android input conversion and bounded session queue.
+pub mod android_input;
+
 use std::{net::SocketAddr, time::Duration};
 
 use anyhow::{Context, Result, bail};

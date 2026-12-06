@@ -15,7 +15,7 @@ secret references.
    the managed Muse MCP entry into ~/.config/muse/settings.json.
 4. Restart the client services so existing processes pick up their bindings:
 
-    systemctl --user restart opencode openchamber openclaw-gateway t3code
+   systemctl --user restart opencode openchamber openclaw-gateway t3code
 
 OpenClaw and T3 Muse receive their own endpoint and pinned-endpoint setting in
 their process/provider configuration. OpenChamber uses its own OpenCode process
@@ -27,9 +27,9 @@ when isolation is on.
    managed Muse MCP entry, and the T3 seed removes the Muse endpoint it wrote.
 2. Stop the four surface daemons and restart the clients:
 
-    systemctl --user stop mcpx-atlas-opencode mcpx-atlas-openchamber \
-      mcpx-atlas-openclaw mcpx-atlas-muse
-    systemctl --user restart opencode openchamber openclaw-gateway t3code
+   systemctl --user stop mcpx-atlas-opencode mcpx-atlas-openchamber \
+   mcpx-atlas-openclaw mcpx-atlas-muse
+   systemctl --user restart opencode openchamber openclaw-gateway t3code
 
 The shared mcpx.service and its existing Atlas gate remain available throughout
 the rollback.

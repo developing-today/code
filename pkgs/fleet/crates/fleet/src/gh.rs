@@ -2170,17 +2170,14 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     // and before any GitHub request; a refusal files nothing.
     let throttle_settings = gh_content_throttle::Settings::from_env();
     let mut throttle_clock = gh_content_throttle::SystemClock;
-    let throttle_slot = match gh_content_throttle::gate_with(
-        &throttle_settings,
-        &mut throttle_clock,
-        &call_args,
-    ) {
-        Ok(slot) => slot,
-        Err(r) => {
-            eprintln!("fleet gh: {r}");
-            return r.exit_code();
-        }
-    };
+    let throttle_slot =
+        match gh_content_throttle::gate_with(&throttle_settings, &mut throttle_clock, &call_args) {
+            Ok(slot) => slot,
+            Err(r) => {
+                eprintln!("fleet gh: {r}");
+                return r.exit_code();
+            }
+        };
     let ledger_pending = match gh_content_ledger::start(&call_args) {
         Ok(pending) => pending,
         Err(e) => {

@@ -21,7 +21,9 @@ SPEC.loader.exec_module(VERIFY)
 
 def matching_snapshots(argv, snapshots):
     """Oracle: Restic ORs repeated filters; tags within one filter are ANDed."""
-    groups = [set(argv[i + 1].split(",")) for i, arg in enumerate(argv) if arg == "--tag"]
+    groups = [
+        set(argv[i + 1].split(",")) for i, arg in enumerate(argv) if arg == "--tag"
+    ]
     return [
         snapshot
         for snapshot in snapshots
@@ -117,7 +119,10 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
         for store, password_env in itertools.product(
             VERIFY.STORES, ("RESTIC_PASSWORD", "MESH_TEST_PASSWORD")
         ):
-            with self.subTest(store=store, password_env=password_env), tempfile.TemporaryDirectory() as tmp:
+            with (
+                self.subTest(store=store, password_env=password_env),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
                 fake = FakeRestic(tmp)
                 records = Path(tmp) / "records"
                 options = dict(
@@ -164,17 +169,35 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
         )
         for db in VERIFY.CLASS_A_DATABASES:
             candidates = [
-                {"id": f"older-{db}", "time": older, "hostname": "host-a", "paths": ["/a"]},
-                {"id": f"newer-{db}", "time": newer, "hostname": "host-b", "paths": ["/b"]},
-                {"id": f"tie-z-{db}", "time": newer, "hostname": "host-c", "paths": ["/c"]},
+                {
+                    "id": f"older-{db}",
+                    "time": older,
+                    "hostname": "host-a",
+                    "paths": ["/a"],
+                },
+                {
+                    "id": f"newer-{db}",
+                    "time": newer,
+                    "hostname": "host-b",
+                    "paths": ["/b"],
+                },
+                {
+                    "id": f"tie-z-{db}",
+                    "time": newer,
+                    "hostname": "host-c",
+                    "paths": ["/c"],
+                },
             ]
             for ordered in itertools.permutations(candidates):
+
                 def runner(argv, **kwargs):
                     return subprocess.CompletedProcess(argv, 0, json.dumps(ordered), "")
 
                 with self.subTest(database=db, order=ordered[0]["id"]):
                     self.assertEqual(
-                        VERIFY._latest_snapshot(db, "fixture-repo", "restic", {}, runner),
+                        VERIFY._latest_snapshot(
+                            db, "fixture-repo", "restic", {}, runner
+                        ),
                         f"tie-z-{db}",
                     )
 
@@ -187,15 +210,36 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
                 "has an invalid timestamp",
             ),
             (
-                [{"id": "x", "time": "2026-12-05T02:00:00", "hostname": "h", "paths": ["/"]}],
+                [
+                    {
+                        "id": "x",
+                        "time": "2026-12-05T02:00:00",
+                        "hostname": "h",
+                        "paths": ["/"],
+                    }
+                ],
                 "timestamp has no timezone",
             ),
             (
-                [{"id": "x", "time": "0001-01-01T00:00:00+23:59", "hostname": "h", "paths": ["/"]}],
+                [
+                    {
+                        "id": "x",
+                        "time": "0001-01-01T00:00:00+23:59",
+                        "hostname": "h",
+                        "paths": ["/"],
+                    }
+                ],
                 "timestamp is out of range",
             ),
             (
-                [{"id": "x", "time": "2026-12-05T02:00:00Z", "hostname": "h", "paths": "/"}],
+                [
+                    {
+                        "id": "x",
+                        "time": "2026-12-05T02:00:00Z",
+                        "hostname": "h",
+                        "paths": "/",
+                    }
+                ],
                 "malformed snapshot record",
             ),
             (

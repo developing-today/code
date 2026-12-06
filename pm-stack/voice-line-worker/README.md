@@ -127,10 +127,13 @@ Deploy needs (account-side, one time):
 The default is still Turso HTTP (`LEDGER_BACKEND` absent or `turso`), with
 unchanged `TURSO_URL` / `TURSO_TOKEN` handling. A `D1GW` binding alone does
 not select D1. Explicit `LEDGER_BACKEND=d1-gateway` selects the same-account
-`d1-gateway` Worker's `Gateway` entrypoint and calls
-`D1GW.pipeline("voice-line-ledger", body)` without a bearer token. A missing
-RPC binding, unknown backend, RPC failure, SQL error, or incomplete execution
-list fails closed; there is no fallback write to Turso.
+`d1-gateway` Worker's dedicated `VoiceLineGateway` entrypoint and calls
+`D1GW.pipeline("voice-line-ledger", body)` without a bearer token. That
+entrypoint accepts only the exact canonical `voice-line-ledger` name; the
+existing general-purpose `Gateway` remains broader and is not confined to this
+database. This boundary restricts the selected database, not caller identity.
+A missing RPC binding, unknown backend, RPC failure, SQL error, or incomplete
+execution list fails closed; there is no fallback write to Turso.
 
 This is transport support only: neither deployment config enables it. Before
 activation, verify the deployed gateway's named RPC entrypoint, refresh and
