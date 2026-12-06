@@ -4320,6 +4320,63 @@ mod tests {
     }
 
     #[test]
+    fn destination_jurisdiction_host_catalog_roundtrip() {
+        // Oracle: source and destination authority come from stored records;
+        // explicit destination equality survives host-backed journal recovery.
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        for (name, label) in [("arena", "us"), ("target", "us"), ("foreign", "eu")] {
+            file.worlds.insert(
+                name.to_owned(),
+                WorldRecord {
+                    jurisdiction: Some(label.to_owned()),
+                    ..WorldRecord::default()
+                },
+            );
+        }
+        let owners = [(
+            "entity-1".to_owned(),
+            crate::world::EntityOwner {
+                region: "region-a".to_owned(),
+                owner_epoch: 4,
+            },
+        )];
+        let mut ops = file
+            .recover_handoff_operations("arena", Vec::new(), 8, owners.clone())
+            .unwrap();
+        ops.set_enabled(true);
+        let before = ops.coordinator().clone();
+        assert!(
+            ops.begin_handoff_in_jurisdiction(
+                "h1",
+                "entity-1",
+                "us",
+                file.worlds["foreign"].jurisdiction(),
+                "module",
+                "schema",
+                100
+            )
+            .is_err()
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.begin_handoff_in_jurisdiction(
+            "h1",
+            "entity-1",
+            "region-b",
+            file.worlds["target"].jurisdiction(),
+            "module",
+            "schema",
+            100,
+        )
+        .unwrap();
+        let recovered = file
+            .recover_handoff_operations("arena", ops.coordinator().journal().to_vec(), 8, owners)
+            .unwrap();
+        assert_eq!(recovered.coordinator(), ops.coordinator());
+        assert!(!recovered.handoffs_enabled());
+    }
+
+    #[test]
     fn host_catalog_refuses_handoff_operations_for_an_unassigned_world() {
         let root = TempDir::new().unwrap();
         let mut file = HostFile::empty(root.path());
