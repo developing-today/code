@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/developing-today/code/pkgs/mcpx/internal/config"
 	"github.com/tailscale/hujson"
 )
 
@@ -38,8 +37,12 @@ func TestInstallOpenCodeConfigAddsServerOnce(t *testing.T) {
 	if !strings.Contains(string(raw), "Keep this project setting") {
 		t.Fatal("install discarded the existing JSONC comment")
 	}
+	standard, err := hujson.Standardize(raw)
+	if err != nil {
+		t.Fatalf("installed config is not valid OpenCode JSONC: %v\n%s", err, raw)
+	}
 	var got map[string]any
-	if err := json.Unmarshal(config.StripJSONC(raw), &got); err != nil {
+	if err := json.Unmarshal(standard, &got); err != nil {
 		t.Fatalf("installed config is not valid OpenCode JSONC: %v\n%s", err, raw)
 	}
 	var server map[string]any
@@ -83,7 +86,7 @@ func TestInstallOpenCodeConfigRefusesConflictingServer(t *testing.T) {
 	if err := os.WriteFile(path, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installOpenCodeConfig(path); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := installOpenCodeConfig(path); err == nil || !strings.Contains(err.Error(), "already has") {
 		t.Fatalf("conflicting server: err = %v, want actionable conflict", err)
 	}
 	after, err := os.ReadFile(path)
@@ -108,8 +111,12 @@ func TestInstallOpenCodeConfigPreservesOtherMCPServers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	standard, err := hujson.Standardize(raw)
+	if err != nil {
+		t.Fatalf("updated config is invalid: %v", err)
+	}
 	var got map[string]any
-	if err := json.Unmarshal(config.StripJSONC(raw), &got); err != nil {
+	if err := json.Unmarshal(standard, &got); err != nil {
 		t.Fatalf("updated config is invalid: %v", err)
 	}
 	servers := got["mcp"].(map[string]any)["servers"].(map[string]any)
