@@ -1779,7 +1779,7 @@ async fn zettelkasten_reply_thread_works_end_to_end_in_the_core_app() {
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
 
-    let get = |router: &axum::Router, path: String| {
+    let get = |router: &Router, path: String| {
         let router = router.clone();
         async move {
             let (s, _, raw) = get_req(&router, &path).await;
