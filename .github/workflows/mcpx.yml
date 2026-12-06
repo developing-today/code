@@ -529,7 +529,7 @@ jobs:
     if: github.event_name == 'pull_request'
     needs: seed
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -593,14 +593,13 @@ jobs:
           fi
           if [ -n "$e2e" ]; then
             echo "e2e package (-count=3): $e2e"
-            # One e2e race pass is about fifteen minutes on ubuntu-latest
-            # (#18294), and -count=3 runs every pass inside one test
-            # binary, so go test's default 10m timeout cannot hold it
-            # (#10489). The explicit timeout sits under the job's 75m,
-            # so a hang still panics with goroutine dumps instead of a
-            # runner kill.
+            # One e2e pass is about five minutes of real-time waits, and
+            # -count=3 runs every pass inside one test binary, so go
+            # test's default 10m timeout cannot hold it (#10489). The
+            # explicit timeout sits under the job's 30m, so a hang still
+            # panics with goroutine dumps instead of a runner kill.
             # shellcheck disable=SC2086
-            go test $e2e -race -shuffle=$seed -count=3 -timeout 60m
+            go test $e2e -race -shuffle=$seed -count=3 -timeout 25m
           fi
 
       - name: Upload runtime feature coverage ledger
