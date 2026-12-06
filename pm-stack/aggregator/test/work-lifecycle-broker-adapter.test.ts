@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { adaptQueueSnapshotForLifecycle } from "../src/work-lifecycle-broker.ts";
-import { buildLifecycleEvidence, projectWorkView, type WorkProjectionInput } from "../src/work-projection.ts";
+import { buildLifecycleEvidence, LIFECYCLE_STALE_AFTER_MS, projectWorkView, type WorkProjectionInput } from "../src/work-projection.ts";
+import { projectLifecycleColumn } from "../src/work-lifecycle-policy.ts";
 import type { QueueSnapshot } from "../src/queue.ts";
 
 const observed = Date.parse("2026-12-06T04:00:00.000Z");
@@ -69,8 +70,12 @@ describe("QueueSnapshot to MOB-02 lifecycle adapter", () => {
     );
     const evidence = buildLifecycleEvidence(input);
     expect(evidence.broker.state).toBe("present");
+    const verdict = projectLifecycleColumn(evidence, {
+      now: input.generated_at,
+      stale_after_ms: LIFECYCLE_STALE_AFTER_MS,
+    });
+    expect(verdict.stale_facets).toContain("broker");
     expect(projectWorkView(input).projection.column).not.toBe("Ready");
-    expect(projectWorkView(input).freshness.state).toBe("stale");
   });
 
   test.each([
