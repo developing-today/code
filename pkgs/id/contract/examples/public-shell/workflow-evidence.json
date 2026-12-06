@@ -25,8 +25,8 @@
     },
     {
       "id": "unsupported-feature-handoff",
-      "expected": ["unsupported input receives a typed refusal", "the shell must present a supported handoff path"],
-      "evidence": ["pkgs/id/crates/id-worlds/src/shell_contract/tests.rs::pointer_and_hover_frames_conform_to_the_input_event_model"]
+      "expected": ["unsupported input receives a typed refusal", "the shell surfaces the refusal nonfatally and remains connected for the next view"],
+      "evidence": ["pkgs/id/crates/id-android-remote/tests/live_session.rs::translated_drag_and_tap_reach_the_live_host", "pkgs/id/crates/id-android-remote/src/lib.rs::host_input_refusal_is_a_nonfatal_update_before_the_next_view", "pkgs/id/crates/id-android-remote/src/android_jni.rs::RemoteSessionUpdate::InputRefused"]
     }
   ]
 }
