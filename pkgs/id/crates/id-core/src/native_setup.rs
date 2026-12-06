@@ -16,7 +16,7 @@ use rand::Rng as _;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
-use crate::canonical_cbor::{Value, encode_canonical};
+use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 
 /// Domain for recovery-set signatures (#5888).
 pub const RECOVERY_SET_DOMAIN: &[u8] = b"id-recovery-set-v1";
@@ -25,6 +25,40 @@ pub const SETUP_DOMAIN: &[u8] = b"id-setup-v1";
 /// Ceremony identifier for native genesis setup.
 pub const NATIVE_SETUP_CEREMONY: &str = "native-setup-v1";
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+fn text_fields(bytes: &[u8]) -> Result<Vec<(String, Value)>, CborError> {
+    match decode_canonical(bytes)? {
+        Value::Map(entries) => entries
+            .into_iter()
+            .map(|(key, value)| match key {
+                Value::Text(name) => Ok((name, value)),
+                _ => Err(CborError::InvalidMapKey),
+            })
+            .collect(),
+        _ => Err(CborError::InvalidMapKey),
+    }
+}
+
+fn take_field(fields: &mut Vec<(String, Value)>, name: &str) -> Option<Value> {
+    fields
+        .iter()
+        .position(|(field, _)| field == name)
+        .map(|index| fields.remove(index).1)
+}
+
+fn take_bytes<const N: usize>(value: Option<Value>) -> Option<[u8; N]> {
+    match value? {
+        Value::Bytes(bytes) => bytes.try_into().ok(),
+        _ => None,
+    }
+}
+
+fn take_uint(value: Option<Value>) -> Option<u64> {
+    match value? {
+        Value::UInt(value) => Some(value),
+        _ => None,
+    }
+}
 
 /// A volatile 100-bit recovery code. Its seed is never serialized or logged.
 pub struct RecoveryCode {
@@ -93,6 +127,12 @@ impl RecoveryCode {
         slot: u8,
     ) -> Result<[u8; 32], RecoveryCodeError> {
         derive_recovery_key_seed(identity, &self.seed_bytes, slot)
+    }
+}
+
+impl fmt::Debug for RecoveryCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RecoveryCode([REDACTED])")
     }
 }
 
@@ -231,6 +271,53 @@ impl SetupStatement {
         .map_err(SetupError::Encoding)
     }
 
+    /// Decode a canonical statement body, rejecting missing or unknown fields.
+    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, SetupError> {
+        let mut fields = text_fields(bytes).map_err(SetupError::Encoding)?;
+        if fields.len() != 7
+            || take_uint(take_field(&mut fields, "version")) != Some(1)
+            || take_field(&mut fields, "ceremony")
+                != Some(Value::Text(NATIVE_SETUP_CEREMONY.into()))
+        {
+            return Err(SetupError::MalformedEncoding);
+        }
+        let identity =
+            take_bytes(take_field(&mut fields, "identity")).ok_or(SetupError::MalformedEncoding)?;
+        let custody_variant = match take_field(&mut fields, "custody_variant") {
+            Some(Value::Text(value)) => match value.as_str() {
+                "a" => CustodyVariant::A,
+                "b" => CustodyVariant::B,
+                "c" => CustodyVariant::C,
+                "d-ready" => CustodyVariant::DReady,
+                _ => return Err(SetupError::MalformedEncoding),
+            },
+            _ => return Err(SetupError::MalformedEncoding),
+        };
+        let recovery_set = take_bytes(take_field(&mut fields, "recovery_set"))
+            .ok_or(SetupError::MalformedEncoding)?;
+        let prev = match take_field(&mut fields, "prev") {
+            Some(Value::Null) => None,
+            Some(Value::Bytes(bytes)) => Some(
+                bytes
+                    .try_into()
+                    .map_err(|_| SetupError::MalformedEncoding)?,
+            ),
+            _ => return Err(SetupError::MalformedEncoding),
+        };
+        let created_at = take_uint(take_field(&mut fields, "created_at"))
+            .ok_or(SetupError::MalformedEncoding)?;
+        if !fields.is_empty() {
+            return Err(SetupError::MalformedEncoding);
+        }
+        Ok(Self {
+            identity,
+            custody_variant,
+            recovery_set,
+            prev,
+            created_at,
+        })
+    }
+
     /// Sign this genesis statement with its identity key.
     pub fn sign(&self, key: &SigningKey) -> Result<SignedSetupStatement, SetupError> {
         if self.prev.is_some() || key.verifying_key().to_bytes() != self.identity {
@@ -276,6 +363,31 @@ impl SignedSetupStatement {
             ),
         ]))
         .map_err(SetupError::Encoding)
+    }
+
+    /// Decode a signed setup object from its canonical public encoding.
+    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, SetupError> {
+        let mut fields = text_fields(bytes).map_err(SetupError::Encoding)?;
+        if fields.len() != 3 {
+            return Err(SetupError::MalformedEncoding);
+        }
+        let statement_bytes = match take_field(&mut fields, "statement") {
+            Some(Value::Bytes(bytes)) => bytes,
+            _ => return Err(SetupError::MalformedEncoding),
+        };
+        let statement = SetupStatement::from_canonical_bytes(&statement_bytes)?;
+        let hash =
+            take_bytes(take_field(&mut fields, "hash")).ok_or(SetupError::MalformedEncoding)?;
+        let signature = take_bytes(take_field(&mut fields, "signature"))
+            .ok_or(SetupError::MalformedEncoding)?;
+        if !fields.is_empty() {
+            return Err(SetupError::MalformedEncoding);
+        }
+        Ok(Self {
+            statement,
+            hash,
+            signature,
+        })
     }
 
     /// Verify genesis, identity binding, hash and domain-separated signature.
@@ -354,6 +466,43 @@ impl RecoverySet {
         .map_err(RecoverySetError::Encoding)
     }
 
+    /// Decode a canonical commitment-only recovery set.
+    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, RecoverySetError> {
+        let mut fields = text_fields(bytes).map_err(RecoverySetError::Encoding)?;
+        if fields.len() != 4 {
+            return Err(RecoverySetError::MalformedEncoding);
+        }
+        let identity = take_bytes(take_field(&mut fields, "identity"))
+            .ok_or(RecoverySetError::MalformedEncoding)?;
+        let set_generation = take_uint(take_field(&mut fields, "set_generation"))
+            .ok_or(RecoverySetError::MalformedEncoding)?;
+        let slots = match take_field(&mut fields, "slots") {
+            Some(Value::Array(slots)) if slots.len() == RECOVERY_SLOT_COUNT => slots
+                .into_iter()
+                .map(|slot| match slot {
+                    Value::Bytes(bytes) => bytes
+                        .try_into()
+                        .map_err(|_| RecoverySetError::MalformedEncoding),
+                    _ => Err(RecoverySetError::MalformedEncoding),
+                })
+                .collect::<Result<Vec<[u8; 32]>, _>>()?
+                .try_into()
+                .map_err(|_| RecoverySetError::MalformedEncoding)?,
+            _ => return Err(RecoverySetError::MalformedEncoding),
+        };
+        let created_at = take_uint(take_field(&mut fields, "created_at"))
+            .ok_or(RecoverySetError::MalformedEncoding)?;
+        if !fields.is_empty() {
+            return Err(RecoverySetError::MalformedEncoding);
+        }
+        Ok(Self {
+            identity,
+            set_generation,
+            slots,
+            created_at,
+        })
+    }
+
     /// Sign a set with the identity key that it names.
     pub fn sign(&self, key: &SigningKey) -> Result<SignedRecoverySet, RecoverySetError> {
         if self.set_generation == 0 || key.verifying_key().to_bytes() != self.identity {
@@ -391,6 +540,28 @@ impl SignedRecoverySet {
             ),
         ]))
         .map_err(RecoverySetError::Encoding)
+    }
+
+    /// Decode a signed recovery set from its canonical public encoding.
+    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, RecoverySetError> {
+        let mut fields = text_fields(bytes).map_err(RecoverySetError::Encoding)?;
+        if fields.len() != 2 {
+            return Err(RecoverySetError::MalformedEncoding);
+        }
+        let body = match take_field(&mut fields, "recovery_set") {
+            Some(Value::Bytes(bytes)) => bytes,
+            _ => return Err(RecoverySetError::MalformedEncoding),
+        };
+        let recovery_set = RecoverySet::from_canonical_bytes(&body)?;
+        let signature = take_bytes(take_field(&mut fields, "signature"))
+            .ok_or(RecoverySetError::MalformedEncoding)?;
+        if !fields.is_empty() {
+            return Err(RecoverySetError::MalformedEncoding);
+        }
+        Ok(Self {
+            recovery_set,
+            signature,
+        })
     }
 
     /// Canonical set digest referenced by the setup statement.
@@ -452,6 +623,9 @@ pub enum SetupError {
     /// Setup signature is not valid under the bound identity.
     #[error("invalid setup signature")]
     InvalidSignature,
+    /// A canonical object had missing, unknown or incorrectly typed fields.
+    #[error("malformed setup encoding")]
+    MalformedEncoding,
 }
 
 /// Recovery-set validation errors.
@@ -469,11 +643,15 @@ pub enum RecoverySetError {
     /// Recovery-set signature is not valid under the bound identity.
     #[error("invalid recovery-set signature")]
     InvalidSignature,
+    /// A canonical object had missing, unknown or incorrectly typed fields.
+    #[error("malformed recovery-set encoding")]
+    MalformedEncoding,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn from_hex<const N: usize>(hex: &str) -> [u8; N] {
         assert_eq!(hex.len(), N * 2);
@@ -523,6 +701,19 @@ mod tests {
         assert_eq!(parsed.to_string(), "0082-0C20-A1G7-104G-M2RC");
     }
 
+    proptest! {
+        #[test]
+        fn native_setup_recovery_code_round_trips_all_100_bit_seeds(mut seed in any::<[u8; 13]>()) {
+            // Oracle: #5888 §3.1; all 100-bit values must round-trip through
+            // the canonical five-groups-of-four Crockford representation.
+            seed[0] &= 0x0f;
+            let code = RecoveryCode::from_seed_bytes(seed).unwrap();
+            let printed = code.to_string();
+            let parsed = RecoveryCode::parse(&printed).unwrap();
+            prop_assert_eq!(parsed.to_string(), printed);
+        }
+    }
+
     #[test]
     fn native_setup_signs_and_verifies_the_recovery_genesis_link() {
         // Oracle: #5884 §§4, 7-8; a genesis is valid only when both signed
@@ -546,6 +737,17 @@ mod tests {
         .sign(&key)
         .unwrap();
         assert_eq!(statement.verify_recovery_set(&recovery_set), Ok(()));
+        let encoded_recovery = recovery_set.canonical_bytes().unwrap();
+        let decoded_recovery = SignedRecoverySet::from_canonical_bytes(&encoded_recovery).unwrap();
+        assert_eq!(decoded_recovery, recovery_set);
+        let encoded_statement = statement.canonical_bytes().unwrap();
+        let decoded_statement =
+            SignedSetupStatement::from_canonical_bytes(&encoded_statement).unwrap();
+        assert_eq!(decoded_statement, statement);
+        assert_eq!(
+            decoded_statement.verify_recovery_set(&decoded_recovery),
+            Ok(())
+        );
 
         let mut tampered_set = recovery_set.clone();
         tampered_set.recovery_set.slots[0] = [8; 32];
