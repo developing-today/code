@@ -277,7 +277,6 @@ def run_verify(
     if not isinstance(repo, str) or not repo.strip():
         raise VerificationError("repository URL must be non-empty")
     environment = os.environ if env is None else env
-    child_env = _restic_env(environment, password_env)
     record_dir = Path(record_dir)
     scratch_root = Path(scratch_parent) if scratch_parent else None
     verified_at = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -285,6 +284,9 @@ def run_verify(
     result = "ok"
     detail = "all three database dumps and table manifests match"
     try:
+        # Credential failure is a failed attempt, not permission to retain an
+        # earlier success receipt. Validate before scratch or subprocess work.
+        child_env = _restic_env(environment, password_env)
         if scratch_root is not None:
             scratch_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
