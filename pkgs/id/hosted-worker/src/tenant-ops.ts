@@ -788,6 +788,30 @@ export class TenantOpsDO {
     if (!uploader) {
       throw new FailClosed(503, "tenant_worker_upload_unavailable", "no platform tenant Worker uploader is configured");
     }
+    const registry = new TenancyRegistry(this.env.TENANCY_DB);
+    const existingActivation = (await registry.binding(row.tenant_id))?.tenantWorkerActivation ?? null;
+    let candidateModuleDigest: string;
+    try {
+      candidateModuleDigest = await uploader.moduleDigest();
+    } catch {
+      throw new FailClosed(503, "tenant_worker_upload_unavailable", "the tenant Worker module digest could not be verified before upload");
+    }
+    if (!/^[0-9a-f]{64}$/.test(candidateModuleDigest)) {
+      throw new FailClosed(503, "tenant_worker_upload_unavailable", "the tenant Worker module digest is malformed");
+    }
+    if (existingActivation !== null &&
+        (existingActivation.databaseId !== row.database_id.toLowerCase() || existingActivation.scriptName !== scriptName)) {
+      throw new FailClosed(409, "tenant_worker_activation_mismatch", "the existing activation does not match this tenant's deterministic script");
+    }
+    // A WFP namespace has one deterministic script name and the front door
+    // routes by D1 id. Replacing its code while the old proof is active would
+    // make the old route point at unverified code if transfer later fails.
+    // Keep the current route authoritative until versioned scripts can be
+    // switched atomically with a new central proof.
+    if (existingActivation !== null && existingActivation.moduleDigest !== candidateModuleDigest) {
+      throw new FailClosed(409, "tenant_worker_module_update_requires_versioned_script",
+        "an active tenant Worker cannot change modules until a versioned script route is available");
+    }
     const receipt = await uploader.upload({
       tenantId: row.tenant_id,
       databaseId: row.database_id,
@@ -800,7 +824,8 @@ export class TenantOpsDO {
       receipt.jurisdiction !== row.jurisdiction ||
       receipt.scriptName !== scriptName ||
       typeof receipt.moduleDigest !== "string" ||
-      !/^[0-9a-f]{64}$/.test(receipt.moduleDigest)
+      !/^[0-9a-f]{64}$/.test(receipt.moduleDigest) ||
+      receipt.moduleDigest !== candidateModuleDigest
     ) {
       throw new FailClosed(503, "tenant_worker_upload_mismatch", "the upload receipt does not match this tenant's database and script");
     }
@@ -841,7 +866,7 @@ export class TenantOpsDO {
           }
           return transferControlCall(target, path, row.tenant_id, jurisdiction, clientSideEncryption, row.database_id, body);
         },
-        publish: (proof) => new TenancyRegistry(this.env.TENANCY_DB).publishTenantWorkerActivation(row.tenant_id, proof),
+        publish: (proof) => registry.publishTenantWorkerActivation(row.tenant_id, proof),
       },
     );
     this.journal(at, "tenant_worker_activated", row.state, row.state, actor, { ...activation });
