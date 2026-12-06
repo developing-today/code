@@ -3251,6 +3251,58 @@ test("audio leaf model: malformed or ambiguous multipart never reaches providers
   }
 });
 
+// Oracle: exact synthetic PCM frames and multipart wire bytes, not the VAD implementation.
+function vadWav(pcm) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28);
+  h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+function vadFrames(n, value = 0) {
+  const b = Buffer.alloc(n * 640);
+  for (let i = 0; i < b.length; i += 2) b.writeInt16LE(value, i);
+  return b;
+}
+function vadForm(audio, model) {
+  return Buffer.concat([
+    Buffer.from('--vad\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
+    audio,
+    Buffer.from(`\r\n--vad\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n--vad\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--vad--\r\n`),
+  ]);
+}
+test('WAV preprocessing: trims once before failover, preserves voiced samples and form fields', async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = 'rate';
+    const voice = vadFrames(8, 8000);
+    const original = vadWav(Buffer.concat([vadFrames(20), voice, vadFrames(20)]));
+    const expected = vadWav(Buffer.concat([vadFrames(5), voice, vadFrames(5)]));
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=vad' },
+      body: vadForm(original, 'opencode-route/t-transcribe'),
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(p.leafA.last.raw, vadForm(expected, 'm-a'));
+    assert.deepEqual(p.leafB.last.raw, vadForm(expected, 'm-b'));
+    assert.equal((await waitForAttempts(p, 2)).length, 2);
+  } finally { await p.cleanup(); }
+});
+test('WAV preprocessing: all silence makes zero provider calls', async () => {
+  const p = await startProxy();
+  try {
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=vad' },
+      body: vadForm(vadWav(vadFrames(20)), 'opencode-route/t-transcribe'),
+    });
+    assert.equal(res.status, 400);
+    assert.match(await res.text(), /no speech detected/);
+    assert.equal(p.leafA.hits, 0); assert.equal(p.leafB.hits, 0);
+  } finally { await p.cleanup(); }
+});
+
 test("guard serves chat-shaped calls through the guard pool only (#13675 P2)", async () => {
   const p = await startProxy();
   try {

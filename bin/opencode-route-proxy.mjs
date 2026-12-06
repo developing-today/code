@@ -60,6 +60,7 @@
 //                                    route window gates — tests and
 //                                    incident replay; unset = wall clock
 import { createServer } from "node:http";
+import { trimTranscriptionWav } from "./opencode-route-wav.mjs";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -3729,6 +3730,7 @@ const multipartModelForm = (buf, contentType) => {
   };
   let boundary = nextBoundary(0);
   let model = null;
+  const files = [];
   while (boundary && !boundary.closed) {
     const headerStart = boundary.end + 2;
     const next = nextBoundary(headerStart);
@@ -3743,9 +3745,12 @@ const multipartModelForm = (buf, contentType) => {
       if (model) return null; // duplicate model fields are ambiguous
       model = { start: headerEnd + 4, end: next.at - 2 };
     }
+    if (disposition.get("name") === "file") {
+      files.push({ start: headerEnd + 4, end: next.at - 2 });
+    }
     boundary = next;
   }
-  return boundary?.closed ? { part: model, closing: boundary.at, marker } : null;
+  return boundary?.closed ? { part: model, files, closing: boundary.at, marker } : null;
 };
 
 const rewriteMultipartModel = (buf, contentType, model) => {
@@ -3773,6 +3778,15 @@ const handleTranscriptions = async (req, res, raw, contentType) => {
     ? raw.subarray(form.part.start, form.part.end).toString("utf8").trim()
     : new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get("model");
   if (!modelRaw) return sendError(res, 400, "multipart model field is required");
+  // Preprocess exactly once, before the attempt loop; every door sees the
+  // same audio. Compressed/unsupported formats remain byte-preserving.
+  if (form.files.length > 1) return sendError(res, 400, "ambiguous multipart file fields");
+  if (form.files.length === 1) {
+    const file = form.files[0];
+    const trimmed = trimTranscriptionWav(raw.subarray(file.start, file.end));
+    if (trimmed?.allSilence) return sendError(res, 400, "no speech detected");
+    if (trimmed) raw = Buffer.concat([raw.subarray(0, file.start), trimmed.audio, raw.subarray(file.end)]);
+  }
   const { routeId, variant: reqVariant } = parseRouteModel(modelRaw);
   const clientCtl = new AbortController();
   res.on("close", () => {
