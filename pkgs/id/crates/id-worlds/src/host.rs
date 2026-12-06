@@ -4582,7 +4582,7 @@ mod tests {
         }
         let owners = [OwnerAssignment {
             entity_ref: "entity-1".to_owned(),
-            owner: crate::world::EntityOwner {
+            owner: EntityOwner {
                 region: "region-a".to_owned(),
                 owner_epoch: 4,
             },
@@ -4692,9 +4692,9 @@ mod tests {
                 ..WorldRecord::default()
             },
         );
-        let owners = [crate::world::OwnerAssignment {
+        let owners = [OwnerAssignment {
             entity_ref: "entity-1".to_owned(),
-            owner: crate::world::EntityOwner {
+            owner: EntityOwner {
                 region: "region-1".to_owned(),
                 owner_epoch: 4,
             },
