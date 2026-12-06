@@ -79,6 +79,18 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.rust.id-import-atproto.integration",
+      "paths": ["pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs"],
+      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
       "id": "id.nix.signed-world-services-contract",
       "paths": ["pkgs/id/nix/tests/signed-world-services-contract.nix"],
       "invocation": "nix build ./pkgs/id#checks.x86_64-linux.signed-world-services-contract",
