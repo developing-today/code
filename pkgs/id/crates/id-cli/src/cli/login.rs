@@ -97,15 +97,21 @@ pub enum LoginCommand {
     ///
     /// Keeps its binding and OPAQUE account database and its OPAQUE server secrets under
     /// `--dir`; the secrets file is created owner-only on first start and reused after, so
-    /// passwords registered once keep working across restarts. OIDC login is not configured
-    /// here. The listener speaks plain HTTP: clients accept it only on a loopback address, so
-    /// put an HTTPS proxy in front of any other bind.
+    /// passwords registered once keep working across restarts. With `--oidc-issuer`, also
+    /// takes OIDC logins from that provider, whose endpoints are discovered at start; the
+    /// client secret, if the provider issued one, is read from `--oidc-client-secret-file`.
+    /// The listener speaks plain HTTP: clients accept it only on a loopback address, so put an
+    /// HTTPS proxy in front of any other bind.
     ///
     /// # Examples
     ///
     /// ```bash
     /// id login serve --audience id-login
     /// id login serve --audience id-login --bind 127.0.0.1:8787 --dir /var/lib/id-login
+    /// id login serve --audience id-login --oidc-issuer https://accounts.google.com \
+    ///     --oidc-client-id 1234.apps.googleusercontent.com \
+    ///     --oidc-redirect-uri https://login.example/callback \
+    ///     --oidc-client-secret-file /etc/id-login/oidc-secret
     /// ```
     #[cfg(feature = "web")]
     Serve(LoginServeArgs),
@@ -201,6 +207,32 @@ pub struct LoginServeArgs {
     /// Seconds a challenge, a pending login and a login session stay valid.
     #[arg(long, value_name = "SECONDS", default_value_t = 300)]
     pub ttl: u64,
+    /// Also take OIDC logins from this provider (its exact issuer); its endpoints are
+    /// discovered from `<ISSUER>/.well-known/openid-configuration` at start.
+    #[arg(
+        long,
+        value_name = "ISSUER",
+        requires_all = ["oidc_client_id", "oidc_redirect_uri"]
+    )]
+    pub oidc_issuer: Option<String>,
+    /// The client id registered with the OIDC provider.
+    #[arg(long, value_name = "CLIENT_ID", requires = "oidc_issuer")]
+    pub oidc_client_id: Option<String>,
+    /// The redirect URI registered with the OIDC provider.
+    #[arg(long, value_name = "URI", requires = "oidc_issuer")]
+    pub oidc_redirect_uri: Option<String>,
+    /// A file holding the OIDC client secret, for providers that issue one. The secret is
+    /// never taken on the command line.
+    #[arg(long, value_name = "FILE", requires = "oidc_issuer")]
+    pub oidc_client_secret_file: Option<std::path::PathBuf>,
+    /// Seconds of clock skew allowed when checking an ID Token's times.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = 60,
+        requires = "oidc_issuer"
+    )]
+    pub oidc_leeway: u64,
 }
 
 /// The authorizer, login and statement fields for `id login enrol`.

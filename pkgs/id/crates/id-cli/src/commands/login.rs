@@ -127,7 +127,11 @@ pub const OPAQUE_SECRETS_FILE: &str = "opaque-server.key";
 /// As [`open_authorizer`], or the address cannot be bound.
 #[cfg(feature = "web")]
 pub async fn serve(args: &crate::cli::login::LoginServeArgs) -> Result<()> {
-    let authorizer = open_authorizer(&args.dir, &args.audience, args.ttl).await?;
+    let oidc = oidc_settings(args).await?;
+    let provider = oidc
+        .as_ref()
+        .map(|oidc| format!("{} (redirecting to {})", oidc.issuer, oidc.redirect_uri));
+    let authorizer = open_authorizer(&args.dir, &args.audience, args.ttl, oidc).await?;
     let listener = tokio::net::TcpListener::bind(args.bind)
         .await
         .with_context(|| format!("could not listen on {}", args.bind))?;
@@ -136,6 +140,9 @@ pub async fn serve(args: &crate::cli::login::LoginServeArgs) -> Result<()> {
         "login authorizer for audience {} on http://{address}",
         args.audience
     );
+    if let Some(provider) = provider {
+        eprintln!("OIDC logins with {provider}");
+    }
     if !address.ip().is_loopback() {
         eprintln!("this listener is plain HTTP; serve it to clients through an HTTPS proxy");
     }
@@ -147,19 +154,95 @@ pub async fn serve(args: &crate::cli::login::LoginServeArgs) -> Result<()> {
     .context("login listener failed")
 }
 
+/// The OIDC provider `id login serve` takes logins from.
+#[cfg(feature = "web")]
+pub struct OidcSettings {
+    /// The provider's exact issuer; its endpoints are discovered from it.
+    pub issuer: String,
+    /// The client id registered with the provider.
+    pub client_id: String,
+    /// The redirect URI registered with the provider.
+    pub redirect_uri: String,
+    /// The client secret, for providers that issue one.
+    pub client_secret: Option<Zeroizing<String>>,
+    /// Seconds of clock skew allowed on an ID Token's times.
+    pub leeway_secs: u64,
+}
+
+#[cfg(feature = "web")]
+impl std::fmt::Debug for OidcSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OidcSettings")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_secret| ".."),
+            )
+            .field("leeway_secs", &self.leeway_secs)
+            .finish()
+    }
+}
+
+/// The OIDC settings `args` asks for, with the client secret read from
+/// its file (one line; surrounding whitespace is dropped).
+///
+/// # Errors
+///
+/// The secret file cannot be read, is not UTF-8 or holds no secret.
+#[cfg(feature = "web")]
+pub async fn oidc_settings(
+    args: &crate::cli::login::LoginServeArgs,
+) -> Result<Option<OidcSettings>> {
+    let (Some(issuer), Some(client_id), Some(redirect_uri)) = (
+        args.oidc_issuer.as_ref(),
+        args.oidc_client_id.as_ref(),
+        args.oidc_redirect_uri.as_ref(),
+    ) else {
+        return Ok(None);
+    };
+    let client_secret = match &args.oidc_client_secret_file {
+        None => None,
+        Some(path) => {
+            let text = Zeroizing::new(
+                tokio::fs::read_to_string(path)
+                    .await
+                    .with_context(|| format!("could not read {}", path.display()))?,
+            );
+            let secret = text.trim();
+            if secret.is_empty() {
+                bail!("{} holds no OIDC client secret", path.display());
+            }
+            Some(Zeroizing::new(secret.to_owned()))
+        }
+    };
+    Ok(Some(OidcSettings {
+        issuer: issuer.clone(),
+        client_id: client_id.clone(),
+        redirect_uri: redirect_uri.clone(),
+        client_secret,
+        leeway_secs: args.oidc_leeway,
+    }))
+}
+
 /// The authorizer `id login serve` runs: bindings and OPAQUE accounts in
 /// `dir`'s login database, OPAQUE logins with the secrets in `dir`
-/// (created owner-only on first use), challenges for `audience`.
+/// (created owner-only on first use), challenges for `audience`, and,
+/// with `oidc`, OIDC logins with that provider, whose endpoints are
+/// discovered first.
 ///
 /// # Errors
 ///
 /// The directory, database or secrets cannot be opened or created, the
-/// secrets do not decode, or `audience` or `ttl_secs` is refused.
+/// secrets do not decode, `audience` or `ttl_secs` is refused, or the
+/// OIDC provider's discovery fails or its configuration is refused.
 #[cfg(feature = "web")]
 pub async fn open_authorizer(
     dir: &std::path::Path,
     audience: &str,
     ttl_secs: u64,
+    oidc: Option<OidcSettings>,
 ) -> Result<id_store::login_authorizer::LoginAuthorizer> {
     use id_store::login_authorizer::LoginAuthorizer;
     use id_store::login_binding::LoginBindingStore;
@@ -177,7 +260,26 @@ pub async fn open_authorizer(
     let database = std::sync::Arc::new(database);
     let store = LoginBindingStore::new(std::sync::Arc::clone(&database))?;
     let accounts = OpaqueAccountStore::new(database)?;
-    Ok(LoginAuthorizer::new(store, audience, ttl_secs)?.with_opaque(server, accounts))
+    let authorizer = LoginAuthorizer::new(store, audience, ttl_secs)?.with_opaque(server, accounts);
+    let Some(oidc) = oidc else {
+        return Ok(authorizer);
+    };
+    // Discovery is a blocking HTTPS fetch.
+    let (config, provider) = tokio::task::spawn_blocking(move || {
+        id_store::oidc_http::HttpOidcProvider::discover(
+            &oidc.issuer,
+            &oidc.client_id,
+            oidc.client_secret
+                .as_ref()
+                .map(|secret| secret.as_str().to_owned()),
+            &oidc.redirect_uri,
+            oidc.leeway_secs,
+        )
+    })
+    .await
+    .context("OIDC discovery task failed")?
+    .context("could not set up OIDC logins")?;
+    authorizer.with_oidc(config, Box::new(provider))
 }
 
 /// The OPAQUE server secrets at `path`, generated and written
@@ -1239,6 +1341,8 @@ mod tests {
     /// signs an ES256 ID Token for it at the token endpoint. (PKCE is
     /// the authorizer's concern and is tested there.)
     struct FakeProvider {
+        issuer: String,
+        issued_at: u64,
         pair: ring::signature::EcdsaKeyPair,
         rng: ring::rand::SystemRandom,
         /// code → (subject, nonce)
@@ -1247,6 +1351,11 @@ mod tests {
 
     impl FakeProvider {
         fn new() -> std::sync::Arc<Self> {
+            Self::at(ISSUER, NOW)
+        }
+
+        /// A provider for `issuer` whose tokens are issued at `issued_at`.
+        fn at(issuer: &str, issued_at: u64) -> std::sync::Arc<Self> {
             use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
             let rng = ring::rand::SystemRandom::new();
             let pkcs8 =
@@ -1255,6 +1364,8 @@ mod tests {
                 EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
                     .unwrap();
             std::sync::Arc::new(Self {
+                issuer: issuer.to_owned(),
+                issued_at,
                 pair,
                 rng,
                 grants: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1266,7 +1377,7 @@ mod tests {
         /// it arrives %-escaped.
         fn consent(&self, authorization_url: &str, subject: &str) -> String {
             let (endpoint, query) = authorization_url.split_once('?').unwrap();
-            assert_eq!(endpoint, "https://accounts.example/authorize");
+            assert_eq!(endpoint, format!("{}/authorize", self.issuer));
             let param = |name: &str| {
                 query
                     .split('&')
@@ -1304,8 +1415,8 @@ mod tests {
             };
             let header = json!({"alg": "ES256", "kid": "ec-1", "typ": "JWT"});
             let claims = json!({
-                "iss": ISSUER, "aud": CLIENT, "sub": subject, "nonce": nonce,
-                "iat": NOW, "exp": NOW + 3600,
+                "iss": self.0.issuer, "aud": CLIENT, "sub": subject, "nonce": nonce,
+                "iat": self.0.issued_at, "exp": self.0.issued_at + 3600,
             });
             let input = format!(
                 "{}.{}",
@@ -1872,7 +1983,7 @@ mod tests {
             (base, task)
         };
 
-        let (base, task) = start(open_authorizer(&dir, "id-login", 300).await.unwrap()).await;
+        let (base, task) = start(open_authorizer(&dir, "id-login", 300, None).await.unwrap()).await;
         register(&register_args(&base, None), password, key.clone())
             .await
             .unwrap();
@@ -1889,13 +2000,13 @@ mod tests {
 
         // A restart reuses the same secrets, so the password still opens the key.
         // The first server's connections may still hold the database briefly.
-        let mut reopened = open_authorizer(&dir, "id-login", 300).await;
+        let mut reopened = open_authorizer(&dir, "id-login", 300, None).await;
         for _ in 0..100 {
             if reopened.is_ok() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            reopened = open_authorizer(&dir, "id-login", 300).await;
+            reopened = open_authorizer(&dir, "id-login", 300, None).await;
         }
         let (base, task) = start(reopened.unwrap()).await;
         let unlocked = unlock(&unlock_args(&base), password).await.unwrap();
@@ -1910,13 +2021,194 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join(OPAQUE_SECRETS_FILE), b"not secrets").unwrap();
         assert!(
-            open_authorizer(directory.path(), "id-login", 300)
+            open_authorizer(directory.path(), "id-login", 300, None)
                 .await
                 .is_err()
         );
         assert_eq!(
             std::fs::read(directory.path().join(OPAQUE_SECRETS_FILE)).unwrap(),
             b"not secrets"
+        );
+    }
+
+    #[cfg(feature = "web")]
+    fn serve_args(dir: &std::path::Path) -> crate::cli::login::LoginServeArgs {
+        crate::cli::login::LoginServeArgs {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            audience: "id-login".to_owned(),
+            dir: dir.join("login"),
+            ttl: 300,
+            oidc_issuer: None,
+            oidc_client_id: None,
+            oidc_redirect_uri: None,
+            oidc_client_secret_file: None,
+            oidc_leeway: 60,
+        }
+    }
+
+    // Oracle: `id login serve --oidc-issuer …` discovers a real provider
+    // over HTTP and takes an OIDC login end to end: the CLI's enrol flow
+    // binds the `(iss, sub)` the provider's signed ID Token names, and
+    // the token request carries the client secret read from its file.
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn serve_takes_oidc_logins_from_a_discovered_provider() {
+        use id_store::oidc_relying_party::OidcProvider as _;
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let provider = FakeProvider::at(&issuer, now);
+        let shared = std::sync::Arc::new(Shared(std::sync::Arc::clone(&provider)));
+        let document = json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "jwks_uri": format!("{issuer}/jwks"),
+        })
+        .to_string();
+        let authorization = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (token, keys, heard) = (
+            std::sync::Arc::clone(&shared),
+            std::sync::Arc::clone(&shared),
+            std::sync::Arc::clone(&authorization),
+        );
+        let app = axum::Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                axum::routing::get(move || {
+                    let document = document.clone();
+                    async move { document }
+                }),
+            )
+            .route(
+                "/token",
+                axum::routing::post(move |headers: axum::http::HeaderMap, body: String| {
+                    let (token, heard) =
+                        (std::sync::Arc::clone(&token), std::sync::Arc::clone(&heard));
+                    async move {
+                        if let Some(value) = headers.get("authorization") {
+                            heard
+                                .lock()
+                                .unwrap()
+                                .push(value.to_str().unwrap().to_owned());
+                        }
+                        token.exchange_code(&body).unwrap()
+                    }
+                }),
+            )
+            .route(
+                "/jwks",
+                axum::routing::get(move || {
+                    let keys = std::sync::Arc::clone(&keys);
+                    async move { keys.jwks().unwrap() }
+                }),
+            );
+        let provider_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let directory = tempfile::tempdir().unwrap();
+        let secret = directory.path().join("oidc-secret");
+        std::fs::write(&secret, "s3cret\n").unwrap();
+        let mut args = serve_args(directory.path());
+        args.oidc_issuer = Some(issuer.clone());
+        args.oidc_client_id = Some(CLIENT.to_owned());
+        args.oidc_redirect_uri = Some(REDIRECT.to_owned());
+        args.oidc_client_secret_file = Some(secret);
+        let settings = oidc_settings(&args).await.unwrap();
+        let authorizer = open_authorizer(&args.dir, &args.audience, args.ttl, settings)
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                id_web::login_router(std::sync::Arc::new(authorizer)),
+            )
+            .await
+            .unwrap();
+        });
+
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let consenting = std::sync::Arc::clone(&provider);
+        let stored = enrol_oidc(&oidc_enrol_args(&base), key.clone(), move |url| {
+            Ok(consenting.consent(url, "1101"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            stored.statement.account,
+            AuthAccount::oidc(&issuer, "1101").unwrap()
+        );
+        assert_eq!(
+            stored.statement.id_public_key,
+            key.verifying_key().to_bytes()
+        );
+        {
+            use base64::Engine as _;
+            let expected = format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{CLIENT}:s3cret"))
+            );
+            assert_eq!(authorization.lock().unwrap().as_slice(), [expected]);
+        }
+        task.abort();
+        provider_task.abort();
+    }
+
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn oidc_settings_need_an_issuer_and_a_secret_file_that_holds_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut args = serve_args(directory.path());
+        assert!(oidc_settings(&args).await.unwrap().is_none());
+
+        args.oidc_issuer = Some("https://accounts.example".to_owned());
+        args.oidc_client_id = Some(CLIENT.to_owned());
+        args.oidc_redirect_uri = Some(REDIRECT.to_owned());
+        let settings = oidc_settings(&args).await.unwrap().unwrap();
+        assert!(settings.client_secret.is_none());
+        assert!(!format!("{settings:?}").contains("s3cret"));
+
+        let secret = directory.path().join("oidc-secret");
+        std::fs::write(&secret, "  \n").unwrap();
+        args.oidc_client_secret_file = Some(secret.clone());
+        assert!(oidc_settings(&args).await.is_err());
+        args.oidc_client_secret_file = Some(directory.path().join("missing"));
+        assert!(oidc_settings(&args).await.is_err());
+
+        std::fs::write(&secret, "s3cret\n").unwrap();
+        args.oidc_client_secret_file = Some(secret);
+        let settings = oidc_settings(&args).await.unwrap().unwrap();
+        assert_eq!(
+            settings.client_secret.as_deref().map(String::as_str),
+            Some("s3cret")
+        );
+        assert!(!format!("{settings:?}").contains("s3cret"));
+    }
+
+    // Oracle: an authorizer whose OIDC provider cannot be discovered does
+    // not start, rather than serving logins it cannot finish.
+    #[cfg(feature = "web")]
+    #[tokio::test]
+    async fn an_undiscoverable_oidc_provider_stops_the_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = OidcSettings {
+            issuer: "http://127.0.0.1:9".to_owned(),
+            client_id: CLIENT.to_owned(),
+            redirect_uri: REDIRECT.to_owned(),
+            client_secret: None,
+            leeway_secs: 60,
+        };
+        let err = open_authorizer(directory.path(), "id-login", 300, Some(settings))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("could not set up OIDC logins"),
+            "{err:#}"
         );
     }
 
