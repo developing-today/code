@@ -487,13 +487,29 @@ impl Coordinator {
     /// Record an entity's current owner in the map (bootstrap and
     /// region-map seeding; the map's own journaling is the host's
     /// concern, design §6). Refused while a handoff for the entity is
-    /// in flight.
+    /// in flight. This legacy entry point supplies no owner jurisdiction and
+    /// refuses on bound coordinators; use the explicit registration API there.
     pub fn register_owner(
         &mut self,
         entity_ref: &str,
         region: &str,
         owner_epoch: u64,
     ) -> Result<(), CoordinatorError> {
+        self.register_owner_in_jurisdiction(entity_ref, region, owner_epoch, None)
+    }
+
+    /// Bootstrap an owner/shard route with an explicit catalog-derived
+    /// jurisdiction. Bound coordinators refuse missing or mismatched authority
+    /// before changing state. Labels do not authenticate shard identity or
+    /// validate the initial owner map supplied to recovery.
+    pub fn register_owner_in_jurisdiction(
+        &mut self,
+        entity_ref: &str,
+        region: &str,
+        owner_epoch: u64,
+        owner_jurisdiction: Option<&str>,
+    ) -> Result<(), CoordinatorError> {
+        self.validate_destination_jurisdiction(owner_jurisdiction)?;
         if self.active.contains_key(entity_ref) {
             return Err(CoordinatorError::InvalidTransition(
                 "cannot re-register an entity with an active handoff",
@@ -1108,6 +1124,45 @@ mod tests {
         host.worlds.remove("arena").unwrap()
     }
 
+    proptest::proptest! {
+        // Oracle: exact optional-label equality before mutation, with the
+        // existing active-handoff prohibition retained even for matching labels.
+        #[test]
+        fn owner_jurisdiction_assignment_matches_equality_model(
+            stored in "[a-z][a-z0-9-]{0,15}",
+            other in "[a-z][a-z0-9-]{0,15}",
+        ) {
+            let world = world_with_jurisdiction(&stored);
+            for label in [None, Some(other.as_str()), Some(stored.as_str())] {
+                let mut c = Coordinator::new_for_world(&world, &stored, 7).unwrap();
+                let before = c.clone();
+                let result = c.register_owner_in_jurisdiction(ENTITY, "region-a", 3, label);
+                let expected = match label {
+                    None => Err(CoordinatorError::WorldJurisdictionUnassigned),
+                    Some(value) if value != stored => Err(CoordinatorError::PartitionMismatch),
+                    Some(_) => Ok(()),
+                };
+                proptest::prop_assert_eq!(&result, &expected);
+                if result.is_err() {
+                    proptest::prop_assert_eq!(c, before);
+                    continue;
+                }
+                proptest::prop_assert_eq!(c.owner_of(ENTITY), Some(EntityOwner { region: "region-a".to_owned(), owner_epoch: 3 }));
+                // Existing owners cannot be overwritten using foreign authority.
+                let assigned = c.clone();
+                proptest::prop_assert_eq!(c.register_owner_in_jurisdiction(ENTITY, "region-z", 99, None), Err(CoordinatorError::WorldJurisdictionUnassigned));
+                proptest::prop_assert_eq!(&c, &assigned);
+                c.start_handoff_in_jurisdiction(HANDOFF, ENTITY, "region-b", Some(&stored), "module", "schema", 100).unwrap();
+                let active = c.clone();
+                proptest::prop_assert_eq!(c.register_owner_in_jurisdiction(ENTITY, "region-z", 99, Some(&stored)), Err(CoordinatorError::InvalidTransition("cannot re-register an entity with an active handoff")));
+                proptest::prop_assert_eq!(c, active);
+            }
+            // Legacy standalone coordinators remain usable without authority.
+            let mut legacy = Coordinator::new(7);
+            proptest::prop_assert_eq!(legacy.register_owner(ENTITY, "region-a", 3), Ok(()));
+        }
+    }
+
     #[test]
     fn owner_jurisdiction_legacy_registration_refuses_bound_coordinator() {
         // Oracle: a region label is not shard-jurisdiction authority; refusal
@@ -1115,7 +1170,10 @@ mod tests {
         let world = world_with_jurisdiction("us");
         let mut c = Coordinator::new_for_world(&world, "us", 7).unwrap();
         let before = c.clone();
-        assert_eq!(c.register_owner(ENTITY, "us", 3), Err(CoordinatorError::WorldJurisdictionUnassigned));
+        assert_eq!(
+            c.register_owner(ENTITY, "us", 3),
+            Err(CoordinatorError::WorldJurisdictionUnassigned)
+        );
         assert_eq!(c, before);
     }
 
@@ -1125,7 +1183,8 @@ mod tests {
         // even if the region name happens to resemble the stored jurisdiction.
         let world = world_with_jurisdiction("us");
         let mut c = Coordinator::new_for_world(&world, "us", 7).unwrap();
-        c.register_owner(ENTITY, "region-a", 3).unwrap();
+        c.register_owner_in_jurisdiction(ENTITY, "region-a", 3, Some("us"))
+            .unwrap();
         let before = c.clone();
         assert_eq!(
             c.start_handoff(HANDOFF, ENTITY, "us", "module-hash", "schema-v1", 1_000),
@@ -1145,7 +1204,7 @@ mod tests {
             let world = world_with_jurisdiction(&stored);
             for destination in [None, Some(other.as_str()), Some(stored.as_str())] {
                 let mut c = Coordinator::new_for_world(&world, &stored, 7).unwrap();
-                c.register_owner(ENTITY, "region-a", 3).unwrap();
+                c.register_owner_in_jurisdiction(ENTITY, "region-a", 3, Some(&stored)).unwrap();
                 let before = c.clone();
                 let result = c.start_handoff_in_jurisdiction(
                     HANDOFF, ENTITY, "region-b", destination, "module-hash", "schema-v1", 1_000,
