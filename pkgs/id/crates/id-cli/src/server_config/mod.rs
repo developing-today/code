@@ -32,7 +32,7 @@
 //!                                #  event store's `blocks` table, #2245, and gates read it
 //!                                #  from there via `id_events::event_store::BlockList`)
 //!
-//! [budgets]                        # absent: the #2247 code defaults apply
+//! [budgets]                        # absent: the #2247/#2262 code defaults apply
 //! app_inbound_bytes_per_second = 33554432    # 32 MiB/s app-wide inbound
 //! app_inbound_bytes_per_hour = 21474836480   # 20 GiB/h app-wide inbound
 //! app_outbound_bytes_per_second = 67108864   # 64 MiB/s app-wide outbound

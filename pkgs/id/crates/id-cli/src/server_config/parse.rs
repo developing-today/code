@@ -360,7 +360,7 @@ pub(super) fn parse(text: &str) -> Result<ServerConfig, ConfigError> {
     })
 }
 
-/// The #2247 budgets from their `[budgets]` table. Every field the
+/// The #2247/#2262 budgets from their `[budgets]` table. Every field the
 /// table leaves unset keeps its code default, so a table that sets
 /// one knob changes only that knob. Counterparty `peer` names a
 /// declared user key or a raw 64-hex public key; each peer may have
