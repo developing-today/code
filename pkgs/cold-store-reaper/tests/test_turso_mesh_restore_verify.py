@@ -355,6 +355,34 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
                 self.assertNotIn(db, failed["snapshots"])
                 self.assertEqual(json.loads(record.read_text()), failed)
 
+    def test_nonnegative_integer_row_counts_match_restored_contents(self):
+        # Oracle: SQLite COUNT(*) over generated tables, including an empty
+        # table, agrees with the export manifest and remains valid evidence.
+        for db, rows in itertools.product(VERIFY.CLASS_A_DATABASES, range(4)):
+            with (
+                self.subTest(database=db, rows=rows),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                fake = FakeRestic(tmp)
+                dump, manifest_path = fake.fixtures[db]
+                sql = "CREATE TABLE sample(value TEXT);\n" + (
+                    "INSERT INTO sample VALUES ('fixture');\n" * rows
+                )
+                dump.write_text(sql)
+                sqlite_path = dump.with_suffix(".sqlite")
+                with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
+                    conn.executescript("DROP TABLE sample;\n" + sql)
+                manifest = VERIFY.CLASS_A.build_manifest_from_dump_file(
+                    db, str(sqlite_path), str(dump), "2026-12-05T00:00:00Z"
+                )
+                self.assertEqual(manifest["tables"][0]["rows"], rows)
+                manifest_path.write_text(json.dumps(manifest))
+
+                code, receipt = self.run_verify(tmp, fake)
+                self.assertEqual(code, 0)
+                self.assertEqual(receipt["result"], "ok")
+                self.assertEqual(set(receipt["snapshots"]), set(VERIFY.CLASS_A_DATABASES))
+
     def test_invalid_row_counts_replace_prior_success_receipt(self):
         # Oracle: manifest row counts are nonnegative JSON integers, never
         # booleans or floats (even though Python True == 1 and 1.0 == 1).
