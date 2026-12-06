@@ -1399,28 +1399,43 @@ Failures: none specific to this subcommand beyond the common exit behaviour.
 
 ### `login serve`
 
-Runs a login authorizer: serves the login routes for one audience over HTTP. Built only with the `web` feature. Keeps its binding and OPAQUE account database and its OPAQUE server secrets under `--dir`; the secrets file is created owner-only on first start and reused after, so passwords registered once keep working across restarts. OIDC login is not configured here. The listener speaks plain HTTP: clients accept it only on a loopback address, so put an HTTPS proxy in front of any other bind.
+Runs a login authorizer: serves the login routes for one audience over HTTP. Built only with the `web` feature. Keeps its binding and OPAQUE account database and its OPAQUE server secrets under `--dir`; the secrets file is created owner-only on first start and reused after, so passwords registered once keep working across restarts.
+
+With `--oidc-issuer`, it also takes OIDC logins (authorization code with PKCE) from that provider. Its authorization, token and JWKS endpoints are discovered from `<ISSUER>/.well-known/openid-configuration` at start, and the document must name the same issuer. Every provider URL must be https, or http on a loopback host. If the provider issued a client secret, it is read from `--oidc-client-secret-file` and sent to the token endpoint as HTTP Basic; it is never taken on the command line and never printed.
+
+The listener speaks plain HTTP: clients accept it only on a loopback address, so put an HTTPS proxy in front of any other bind.
 
 ```
-id login serve --audience <AUDIENCE> [--bind <ADDR>] [--dir <DIR>] [--ttl <SECONDS>] [--json]
+id login serve --audience <AUDIENCE> [--bind <ADDR>] [--dir <DIR>] [--ttl <SECONDS>]
+    [--oidc-issuer <ISSUER> --oidc-client-id <CLIENT_ID> --oidc-redirect-uri <URI>
+     [--oidc-client-secret-file <FILE>] [--oidc-leeway <SECONDS>]] [--json]
 ```
 
-| Flag         | Argument | Default          | Meaning                                                                         |
-| ------------ | -------- | ---------------- | ------------------------------------------------------------------------------- |
-| `--bind`     | address  | `127.0.0.1:8787` | The address to listen on.                                                       |
-| `--audience` | string   | required         | The relying-party name every challenge names; clients refuse to sign any other. |
-| `--dir`      | path     | `.id-login`      | The directory holding the login database and the OPAQUE server secrets.         |
-| `--ttl`      | seconds  | `300`            | Seconds a challenge, a pending login and a login session stay valid.            |
-| `--json`     | switch   | off              | Print JSON instead of lines (the family-level flag).                            |
+| Flag                        | Argument  | Default          | Meaning                                                                         |
+| --------------------------- | --------- | ---------------- | ------------------------------------------------------------------------------- |
+| `--bind`                    | address   | `127.0.0.1:8787` | The address to listen on.                                                       |
+| `--audience`                | string    | required         | The relying-party name every challenge names; clients refuse to sign any other. |
+| `--dir`                     | path      | `.id-login`      | The directory holding the login database and the OPAQUE server secrets.         |
+| `--ttl`                     | seconds   | `300`            | Seconds a challenge, a pending login and a login session stay valid.            |
+| `--oidc-issuer`             | URL       | none             | Also take OIDC logins from this provider (its exact issuer).                    |
+| `--oidc-client-id`          | string    | none             | The client id registered with the provider; needed with `--oidc-issuer`.        |
+| `--oidc-redirect-uri`       | URL       | none             | The redirect URI registered with the provider; needed with `--oidc-issuer`.     |
+| `--oidc-client-secret-file` | file path | none             | A file holding the provider's client secret, for providers that issue one.      |
+| `--oidc-leeway`             | seconds   | `60`             | Clock skew allowed when checking an ID Token's times.                           |
+| `--json`                    | switch    | off              | Print JSON instead of lines (the family-level flag).                            |
 
 Examples:
 
 ```
 $ id login serve --audience id-login
 $ id login serve --audience id-login --bind 127.0.0.1:8787 --dir /var/lib/id-login
+$ id login serve --audience id-login --oidc-issuer https://accounts.google.com \
+    --oidc-client-id 1234.apps.googleusercontent.com \
+    --oidc-redirect-uri https://login.example/callback \
+    --oidc-client-secret-file /etc/id-login/oidc-secret
 ```
 
-Failures: none specific to this subcommand beyond the common exit behaviour.
+Failures: with `--oidc-issuer`, a provider that cannot be discovered, a discovery document for another issuer, an endpoint that is neither https nor loopback http, or an unreadable or empty secret file stops the start, exit `1`.
 
 ## `peers`
 
