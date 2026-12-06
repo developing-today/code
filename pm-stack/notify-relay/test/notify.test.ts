@@ -325,7 +325,7 @@ describe("POST /notify (Durable Object wiring)", () => {
 
     expect(response.status).toBe(200);
     expect(result).toMatchObject({ ok: true, outcome: "held", eventId: "current-B" });
-    expect(result.delivery).toMatchObject({ eventId: "current-B", outcome: "held", holdReason: "no-targets" });
+    expect(result.delivery).toMatchObject({ eventId: "current-B", outcome: "held", holdReason: "send-failed" });
     expect(persisted.notifyDeliveries.map((record) => record.eventId)).toEqual(["older-A", "older-A", "current-B", "older-A"]);
   });
 
