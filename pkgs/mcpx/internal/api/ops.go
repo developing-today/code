@@ -711,6 +711,21 @@ func Ops() []Op {
 			},
 		},
 		{
+			Name: "session_resume", Method: "POST", Path: "/v1/session/resume",
+			Permission: PermissionAdmin,
+			Summary:    "Rejoin a session's still-warm instances",
+			Description: "Refresh the idle lifetime of live session:<session> instances " +
+				"without changing caller leases, starting a process or taking a busy " +
+				"holder's place. Continue subsequent calls with the same session identity " +
+				"(MCPX_SESSION_ID, --session or X-Mcpx-Session). Returns the key and resumed " +
+				"instance count; 404 if no live instance serves that key. Does not restore " +
+				"stopped or killed processes, per-call/PID keys, plugin sessions, or upstream state.",
+			Admin: true, Mutating: true, Idempotent: true,
+			Params: []Param{
+				{Name: "session", In: InBody, Type: "string", Required: true, Desc: "the host session identity whose warm scope key should be rejoined; HTTP also accepts X-Mcpx-Session when omitted"},
+			},
+		},
+		{
 			Name: "session_kill", Method: "POST", Path: "/v1/session/kill",
 			Permission: PermissionAdmin,
 			Summary:    "End the instances a session created, even when busy",
