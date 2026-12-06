@@ -455,6 +455,70 @@ class CompletionModelTest(unittest.TestCase):
         self.assertEqual(model.state, "completed")
         self.assertEqual(model.remote, {"held-op"})
 
+    def test_experiment_detects_missing_completion_required_receipts_guard(self):
+        # Oracle: component #9209 §5 verified completion requires every
+        # required receipt to be verified before finalization. Removing
+        # just that guard from finalize() must make the experiment fail,
+        # not leave a green report because another precondition masks it.
+        source = EXPERIMENT.read_text()
+        guard = '            or not self.op["required"] <= self.op["verified"]\n'
+        start = source.index("    def finalize(")
+        end = source.index("\n    def webhook(", start)
+        finalize = source[start:end]
+        self.assertEqual(finalize.count(guard), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            mutant = Path(directory) / "experiment.py"
+            mutant.write_text(
+                source[:start] + finalize.replace(guard, "", 1) + source[end:]
+            )
+            shutil.copyfile(FIXTURES, mutant.parent / "fixtures.json")
+            result = _run_cli(mutant, "--cases", "25", "--draws", "200")
+        self.assertEqual(result.returncode, 1, result.stdout.decode())
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["result"], "fail")
+        self.assertEqual(
+            verdict["error"],
+            "completion_finalize_unverified_rejected: invariant failed at check 1",
+        )
+
+    def test_verified_completion_rejects_unverified_receipt_without_mutation(self):
+        # Oracle: the remote effect is applied but its receipt was never
+        # read back, so verified is empty; every other finalize condition
+        # (identity, completing state, no hold, no newer work) holds. The
+        # rejected attempt must be inert, before and after a restart.
+        model = runner.CompletionModel()
+        self.assertTrue(
+            model.prepare(
+                "worker-A",
+                1,
+                authorized=True,
+                deps_clear=True,
+                operation="unverified-op",
+            )
+        )
+        self.assertTrue(model.send("worker-A", 1))
+        model.apply_remote("unverified-op")
+        self.assertIn("unverified-op", model.remote)
+        self.assertFalse(model.op["required"] <= model.op["verified"])
+        self.assertFalse(model.hold)
+        self.assertFalse(model.newer_work)
+        self.assertEqual(model.state, "completing")
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                if restart:
+                    model = runner.CompletionModel.reload(model.serialize())
+                self.assertFalse(model.op["required"] <= model.op["verified"])
+                before = model.serialize()
+                self.assertFalse(model.finalize("unverified-op"))
+                self.assertEqual(model.serialize(), before)
+        # Positive control: readback verifies the receipt, and only then
+        # does finalization complete.
+        self.assertTrue(model.readback("unverified-op"))
+        self.assertTrue(model.op["required"] <= model.op["verified"])
+        self.assertTrue(model.finalize("unverified-op"))
+        self.assertEqual(model.state, "completed")
+        self.assertEqual(model.remote, {"unverified-op"})
+
     def test_cursor_crash_recovery_at_every_cut(self):
         model = runner.CompletionModel()
 
