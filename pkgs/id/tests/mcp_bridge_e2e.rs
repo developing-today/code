@@ -164,7 +164,13 @@ async fn agent_joins_reads_via_semantic_diffs_posts_chat_and_leaves() {
     // host answers with a snapshot and the first view, which the
     // bridge renders for screen.read.
     agent
-        .call("world.join", json!({ "capability": agent_cap.expose() }))
+        .call(
+            "world.join",
+            json!({
+                "capability": agent_cap.expose(),
+                "expected_module_hash": module_hash(TIC_TAC_TOE),
+            }),
+        )
         .await;
     agent
         .pump_until("the join view", |bridge| bridge.screen_text().is_some())
@@ -192,9 +198,14 @@ async fn agent_joins_reads_via_semantic_diffs_posts_chat_and_leaves() {
     let mut bo = WorldClient::connect(&client_ep, addr.clone())
         .await
         .unwrap();
-    bo.send_json(&json!({ "type": "join", "capability": bo_cap.expose(), "after": null }))
-        .await
-        .unwrap();
+    bo.send_json(&json!({
+        "type": "join",
+        "capability": bo_cap.expose(),
+        "after": null,
+        "expected_module_hash": module_hash(TIC_TAC_TOE),
+    }))
+    .await
+    .unwrap();
     let snapshot = bo.recv_json().await.unwrap().unwrap();
     assert_eq!(snapshot["type"], "snapshot");
     bo.send_json(&json!({ "type": "chat", "text": "hello agent" }))

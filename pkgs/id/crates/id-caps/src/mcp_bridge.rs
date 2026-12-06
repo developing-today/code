@@ -357,13 +357,31 @@ impl BridgeSession {
                 problem: "capability must be a string",
             })?;
         let after = arguments.get("after").and_then(serde_json::Value::as_u64);
-        self.joined = true;
-        Ok(ToolAction::SendFrame(serde_json::json!({
+        let mut frame = serde_json::json!({
             "type": "join",
             "capability": capability,
             "after": after,
             "agent_profile": true,
-        })))
+        });
+        // A host with a program installed admits a join only when it
+        // names the active module (and, for a signed bundle, its
+        // release) the client verified (#19253); pass both through.
+        for field in ["expected_module_hash", "expected_release_identity"] {
+            match arguments.get(field) {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::String(value)) => {
+                    frame[field] = serde_json::Value::String(value.clone());
+                }
+                Some(_) => {
+                    return Err(BridgeError::InvalidArguments {
+                        tool: "world.join",
+                        problem: "expected_module_hash and expected_release_identity must be strings",
+                    });
+                }
+            }
+        }
+        self.joined = true;
+        Ok(ToolAction::SendFrame(frame))
     }
 
     fn object_inspect(&self, arguments: &serde_json::Value) -> Result<String, BridgeError> {
@@ -548,6 +566,47 @@ mod tests {
             }))
         );
         session
+    }
+
+    #[test]
+    fn join_passes_the_verified_module_and_release_through() {
+        let mut session = started();
+        let action = session
+            .tool_action(
+                "world.join",
+                &json!({
+                    "capability": "cap-1",
+                    "expected_module_hash": "ab",
+                    "expected_release_identity": "cd",
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            action,
+            ToolAction::SendFrame(json!({
+                "type": "join",
+                "capability": "cap-1",
+                "after": null,
+                "agent_profile": true,
+                "expected_module_hash": "ab",
+                "expected_release_identity": "cd",
+            }))
+        );
+        let mut fresh = started();
+        assert!(matches!(
+            fresh.tool_action(
+                "world.join",
+                &json!({ "capability": "cap-1", "expected_module_hash": 7 }),
+            ),
+            Err(BridgeError::InvalidArguments {
+                tool: "world.join",
+                ..
+            })
+        ));
+        assert!(
+            !fresh.is_joined(),
+            "a refused join leaves the session unjoined"
+        );
     }
 
     #[test]

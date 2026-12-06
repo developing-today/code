@@ -255,7 +255,13 @@ async fn spike_run_joins_reads_chats_invokes_once_and_leaves() {
     // Join: admitted through the policy point; the host answers with
     // a snapshot and the first view.
     let outcome = agent
-        .call("world.join", json!({ "capability": agent_cap.expose() }))
+        .call(
+            "world.join",
+            json!({
+                "capability": agent_cap.expose(),
+                "expected_module_hash": module_hash(TIC_TAC_TOE),
+            }),
+        )
         .await;
     assert!(
         matches!(outcome, PolicyOutcome::Executed(ToolAction::SendFrame(_))),
@@ -295,9 +301,14 @@ async fn spike_run_joins_reads_chats_invokes_once_and_leaves() {
     let mut bo = WorldClient::connect(&client_ep, addr.clone())
         .await
         .unwrap();
-    bo.send_json(&json!({ "type": "join", "capability": bo_cap.expose(), "after": null }))
-        .await
-        .unwrap();
+    bo.send_json(&json!({
+        "type": "join",
+        "capability": bo_cap.expose(),
+        "after": null,
+        "expected_module_hash": module_hash(TIC_TAC_TOE),
+    }))
+    .await
+    .unwrap();
     let snapshot = bo.recv_json().await.unwrap().unwrap();
     assert_eq!(snapshot["type"], "snapshot");
     bo.send_json(&json!({ "type": "chat", "text": "hello agent" }))
