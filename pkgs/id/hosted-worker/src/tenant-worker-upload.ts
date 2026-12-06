@@ -18,6 +18,7 @@ export interface TenantWorkerUploadReceipt extends TenantWorkerUploadIntent {
 export interface TenantWorkerUploader {
   /** Same intent + module always addresses the same script and namespace.
    * The caller serializes updates for one tenant. No activation side effect. */
+  moduleDigest(): Promise<string>;
   upload(intent: TenantWorkerUploadIntent): Promise<TenantWorkerUploadReceipt>;
 }
 
@@ -66,6 +67,12 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
     this.fetchFn = config.fetch ?? ((input, init) => fetch(input, init));
   }
 
+  async moduleDigest(): Promise<string> {
+    const bytes = new TextEncoder().encode(this.config.module);
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   async upload(intent: TenantWorkerUploadIntent): Promise<TenantWorkerUploadReceipt> {
     const tenantId = parseBindingId(intent.tenantId);
     const jurisdiction = parseJurisdiction(intent.jurisdiction);
@@ -73,9 +80,7 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
     const databaseId = intent.databaseId.toLowerCase();
     const bucket = this.config.blobBuckets[jurisdiction];
     if (typeof bucket !== "string" || !BUCKET.test(bucket)) throw unavailable();
-    const bytes = new TextEncoder().encode(this.config.module);
-    const moduleDigest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-      (b) => b.toString(16).padStart(2, "0")).join("");
+    const moduleDigest = await this.moduleDigest();
     const metadata = {
       main_module: "tenant.js",
       compatibility_date: "2026-11-01",

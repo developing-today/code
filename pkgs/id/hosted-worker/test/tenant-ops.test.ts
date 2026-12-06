@@ -295,6 +295,7 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
     USERS: users,
     TENANT_WORKERS: workers,
     TENANT_WORKER_UPLOADER: {
+      async moduleDigest() { return "a".repeat(64); },
       async upload(intent: Record<string, unknown>) {
         uploads.push(intent);
         return { ...intent, scriptName: `tenant-d1-${databaseId}`, moduleDigest: "a".repeat(64) };
@@ -414,6 +415,7 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
     USERS: users,
     TENANT_WORKERS: workers,
     TENANT_WORKER_UPLOADER: {
+      async moduleDigest() { return "a".repeat(64); },
       async upload(intent: { tenantId: string; databaseId: string; jurisdiction: string }) {
         return {
           ...intent,
@@ -486,13 +488,59 @@ test("tenant Worker upload refuses absent uploader and mismatched receipts witho
   await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
   await post(ops, "/v1/tenant/provision", PLATFORM);
   assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
-  const wrong = makeOps(db, { TENANT_WORKER_UPLOADER: { async upload() {
+  const wrong = makeOps(db, { TENANT_WORKER_UPLOADER: { async moduleDigest() { return "b".repeat(64); }, async upload() {
     return { tenantId: OTHER_BINDING, databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       scriptName: "tenant-d1-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", moduleDigest: "b".repeat(64) };
   } } });
   assert.equal((await post(wrong, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
   assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get(), undefined);
   assert.equal(tenantRow(db)?.state, "db_ready");
+});
+
+test("an active tenant Worker refuses a changed module before overwriting its deterministic script", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const provider = new FakeProvider();
+  provider.onCreate = async () => ({ dbId: databaseId });
+  let digestReads = 0;
+  let uploadCalls = 0;
+  const ops = makeOps(db, {
+    TENANT_DB_PROVIDER: provider,
+    TENANT_WORKER_UPLOADER: {
+      async moduleDigest() { digestReads++; return "b".repeat(64); },
+      async upload() {
+        uploadCalls++;
+        return {
+          tenantId: BINDING,
+          databaseId,
+          jurisdiction: "us",
+          scriptName: tenantWorkerScriptName(databaseId),
+          moduleDigest: "b".repeat(64),
+        };
+      },
+    },
+  });
+  await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
+  await post(ops, "/v1/tenant/provision", PLATFORM);
+  const registry = new TenancyRegistry(fakeTenancyDb(db));
+  const previous = {
+    databaseId,
+    scriptName: tenantWorkerScriptName(databaseId),
+    moduleDigest: "a".repeat(64),
+    stateDigest: "c".repeat(64),
+    migrationId: `tenant-worker-${databaseId}`,
+    activatedAt: T0,
+  };
+  await registry.publishTenantWorkerActivation(BINDING, previous);
+
+  const response = await post(ops, "/v1/tenant/worker/upload", PLATFORM);
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error, "tenant_worker_module_update_requires_versioned_script");
+  assert.equal(digestReads, 1, "the candidate digest is checked before upload");
+  assert.equal(uploadCalls, 0, "a changed module never overwrites a script still selected by old proof");
+  assert.deepEqual((await registry.binding(BINDING))?.tenantWorkerActivation, previous);
+  assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get(), undefined);
 });
 
 test("tenant transfer keeps the old source authoritative when target proof is incomplete or mismatched", async () => {
@@ -694,7 +742,7 @@ test("tenant Worker CSE transfer uses real ops ports for fresh, frozen and seale
     TENANT_DB_PROVIDER: provider,
     USERS: { jurisdiction: () => ({ idFromName: (name: string) => name, get: () => ({ fetch: sourceFetch }) }) },
     TENANT_WORKERS: { get: () => ({ fetch: targetFetch }) },
-    TENANT_WORKER_UPLOADER: { async upload(intent: Record<string, unknown>) {
+    TENANT_WORKER_UPLOADER: { async moduleDigest() { return input.moduleDigest; }, async upload(intent: Record<string, unknown>) {
       return { ...intent, scriptName: `tenant-d1-${input.databaseId}`, moduleDigest: input.moduleDigest };
     } },
   });
