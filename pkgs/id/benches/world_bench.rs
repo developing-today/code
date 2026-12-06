@@ -40,6 +40,10 @@
 //! - `namespace_resolution` — cliff 5 of #18847: search plus layer
 //!   arbitration over a synthetic namespace in three registry layers,
 //!   all up and with the first layer failed; one `profile` line per size.
+//! - `blob_gc_partition` — cliff 4 of #18847: the real reference-generation
+//!   collector on two hosts plus the backstop, one host offline for half
+//!   the run, a GC pass mid-partition; one `profile` line per grace setting
+//!   counts referenced blobs that lost their last copy.
 //! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
 //!   one hot world with N subscribed members under a sustained chat
 //!   input stream at a stated rate for a stated duration. Inputs rotate
@@ -2078,6 +2082,10 @@ use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan
 #[path = "world_bench/namespace_resolution.rs"]
 mod namespace_resolution;
 
+/// Cliff 4 of #18847: blob GC safety under partition.
+#[path = "world_bench/blob_gc_partition.rs"]
+mod blob_gc_partition;
+
 /// Loadgen-core workloads (split from this file, #19013 S5).
 #[path = "world_bench/load_workloads.rs"]
 mod load_workloads;
@@ -2105,9 +2113,10 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 20] = [
+    const BENCHMARKS: [&str; 21] = [
         "journal_append_fsync",
         "namespace_resolution",
+        "blob_gc_partition",
         "checkpoint_compaction",
         "guest_replay",
         "journal_replay_long",
@@ -2170,6 +2179,9 @@ fn main() -> Result<()> {
     }
     if run("namespace_resolution") {
         namespace_resolution::bench_namespace_resolution(quick)?;
+    }
+    if run("blob_gc_partition") {
+        blob_gc_partition::bench_blob_gc_partition(quick)?;
     }
     if run("session_fanout") {
         report(
