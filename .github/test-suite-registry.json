@@ -3746,6 +3746,26 @@
       "reason": "mcpx-test.yml runs this suite (step 'Run-seed wrapper regressions (#1949)'). Row was stale; updated by #10330 triage."
     },
     {
+      "id": "mcpx.rust-pilot.contract",
+      "paths": [
+        "pkgs/mcpx/rust-pilot/go-reference/main_test.go",
+        "pkgs/mcpx/rust-pilot/rust/src/main.rs",
+        "pkgs/mcpx/scripts/rust-pilot/replay.py",
+        "pkgs/mcpx/scripts/rust-pilot/workload-v1.json",
+        "pkgs/mcpx/scripts/rust-pilot/tests/test_replay_contract.py"
+      ],
+      "invocation": "From pkgs/mcpx: go test ./rust-pilot/go-reference -count=1; go build -o target/rust-pilot-go-reference ./rust-pilot/go-reference; cargo test --locked --manifest-path rust-pilot/rust/Cargo.toml; cargo build --locked --release --manifest-path rust-pilot/rust/Cargo.toml; python3 -I scripts/rust-pilot/tests/test_replay_contract.py; python3 -I scripts/rust-pilot/replay.py --go-bin target/rust-pilot-go-reference --rust-bin <cargo-target-directory>/release/mcpx-rust-pilot --contract-only",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-rust-pilot.yml",
+        "job_step": "mcpx Rust pilot response-equivalence and replay-contract checks",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [13669],
+      "notes": "Pilot-only remote checks; the workload and pre-registered decision remain scoped to issue #13669, with no production cutover."
+    },
+    {
       "id": "mcpx.scripts.darwin-compile-check",
       "paths": ["pkgs/mcpx/scripts/darwin-compile-check.sh"],
       "invocation": "bash scripts/darwin-compile-check.sh (working-directory pkgs/mcpx)",
