@@ -1,0 +1,30 @@
+{
+  "checked_at": "2026-12-06T03:48:07Z",
+  "source": "fleet gh readback",
+  "issue": {
+    "number": 13879,
+    "state": "open",
+    "state_reason": null,
+    "closed_at": null,
+    "closed_by": null
+  },
+  "pulls": [
+    {
+      "number": 18646,
+      "state": "merged",
+      "is_draft": false,
+      "merged_at": "2026-12-02T23:17:46Z"
+    },
+    {
+      "number": 20385,
+      "state": "merged",
+      "is_draft": false,
+      "merged_at": "2026-12-06T03:47:38Z"
+    }
+  ],
+  "verdict": "merged_verified",
+  "follow_up": {
+    "task_id": 27725,
+    "reason": "Slice 306 receipt is merged in #20385; #13879 remains open for the next exact 20-PR slice, task 27725, now live on the same tracker."
+  }
+}
