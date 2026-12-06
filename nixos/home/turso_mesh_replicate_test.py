@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One-shot R2-to-laptop replication tests.
 
-Oracle: after a successful copy the laptop snapshot IDs must equal R2's IDs;
-the fake runner records command direction and makes source mutation observable.
+Oracle: after a successful copy the laptop snapshot lineages must equal R2's
+IDs; the fake runner records command direction and makes source mutation visible.
 """
 
 import importlib.util
@@ -32,7 +32,7 @@ ENV = {
 class FakeRestic:
     def __init__(self, source=("a", "b"), laptop=(), copy_returncode=0, copied=None):
         self.source = set(source)
-        self.laptop = set(laptop)
+        self.laptop = {snapshot_id: None for snapshot_id in laptop}
         self.copy_returncode = copy_returncode
         self.copied = None if copied is None else set(copied)
         self.calls = []
@@ -41,7 +41,18 @@ class FakeRestic:
         self.calls.append((argv, kwargs))
         if argv[1] == "copy":
             if self.copy_returncode == 0:
-                self.laptop |= self.source if self.copied is None else self.copied
+                copied = self.source if self.copied is None else self.copied
+                lineages = {
+                    original or snapshot_id
+                    for snapshot_id, original in self.laptop.items()
+                }
+                self.laptop.update(
+                    {
+                        f"laptop-{snapshot_id}": snapshot_id
+                        for snapshot_id in copied
+                        if snapshot_id not in lineages
+                    }
+                )
             return type(
                 "Result",
                 (),
@@ -49,15 +60,20 @@ class FakeRestic:
             )()
         if argv[1] == "snapshots":
             repository = argv[argv.index("--repo") + 1]
-            ids = self.source if repository in ("r2", "r2-canonical") else self.laptop
+            snapshots = (
+                [{"id": snapshot_id} for snapshot_id in sorted(self.source)]
+                if repository in ("r2", "r2-canonical")
+                else [
+                    {"id": snapshot_id, **({"original": original} if original else {})}
+                    for snapshot_id, original in sorted(self.laptop.items())
+                ]
+            )
             return type(
                 "Result",
                 (),
                 {
                     "returncode": 0,
-                    "stdout": json.dumps(
-                        [{"id": snapshot_id} for snapshot_id in sorted(ids)]
-                    ),
+                    "stdout": json.dumps(snapshots),
                     "stderr": "",
                 },
             )()
@@ -89,7 +105,7 @@ def assert_no_maintenance(test, fake):
 
 
 class ReplicationTests(unittest.TestCase):
-    def test_copy_then_verify_exact_snapshot_sets(self):
+    def test_copy_then_verify_exact_snapshot_lineages(self):
         fake = FakeRestic()
         result, output, error = run(fake)
         self.assertEqual(result, 0, error)
@@ -102,7 +118,10 @@ class ReplicationTests(unittest.TestCase):
             copy_argv[1:], ["copy", "--from-repo", "r2", "--repo", "laptop"]
         )
         self.assertEqual(fake.source, {"a", "b"})
-        self.assertEqual(fake.laptop, fake.source)
+        self.assertEqual(
+            {original or snapshot_id for snapshot_id, original in fake.laptop.items()},
+            fake.source,
+        )
         for _argv, kwargs in fake.calls:
             self.assertEqual(kwargs["env"]["RESTIC_PASSWORD"], "test-password")
             self.assertEqual(kwargs["env"]["RESTIC_FROM_PASSWORD"], "test-password")
@@ -132,8 +151,11 @@ class ReplicationTests(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(output, "")
         self.assertIn("laptop", error)
-        self.assertIn("extra snapshot IDs ['extra']", error)
-        self.assertEqual(fake.laptop, {"a", "b", "extra"})
+        self.assertIn("extra snapshot lineage IDs ['extra']", error)
+        self.assertEqual(
+            {original or snapshot_id for snapshot_id, original in fake.laptop.items()},
+            {"a", "b", "extra"},
+        )
         self.assertEqual(fake.source, {"a", "b"})
         assert_no_maintenance(self, fake)
 
@@ -150,7 +172,13 @@ class ReplicationTests(unittest.TestCase):
                     result, _output, _error = run(fake)
                     self.assertEqual(result == 0, target <= source)
                     self.assertEqual(fake.source, source)
-                    self.assertEqual(fake.laptop, target | source)
+                    self.assertEqual(
+                        {
+                            original or snapshot_id
+                            for snapshot_id, original in fake.laptop.items()
+                        },
+                        target | source,
+                    )
                     assert_no_maintenance(self, fake)
 
     def test_environment_is_validated_before_restic_runs(self):

@@ -1,0 +1,23 @@
+{
+  "pr": 1936,
+  "url": "https://github.com/developing-today-forks/opencode/pull/1936",
+  "verdict": "audit:complete",
+  "spawning_issue": 1909,
+  "issue_url": "https://github.com/developing-today-forks/opencode/issues/1909",
+  "merge_sha": "2f7f264e217b986b7a57df8bc253655774eda780",
+  "reason": "Entire diff is comment-only as required. types.ts corrects antigravity transforms to exported pure transforms and records #1768 conforming behaviors; mistral row records clamped percent/amount consistency and #1785 conforming disposition. Shared matrix header removes these from known-lossy list and names both dedicated describes as rule-7 pins, exactly matching triage option B in issue comment 6702878787. No production behavior change. Completion comment reports quota suite 126 pass.",
+  "files_read": 2,
+  "patches_complete": true,
+  "issue_comments_expected": 9,
+  "issue_comments_read": 9,
+  "pr_comments_read": 0,
+  "inline_comments_read": 0,
+  "reviews_read": 0,
+  "evidence": [
+    "https://github.com/developing-today-forks/opencode/pull/1936/files",
+    "https://github.com/developing-today-forks/opencode/issues/1909#issuecomment-6702878787",
+    "https://github.com/developing-today-forks/opencode/issues/1909#issuecomment-6705134849"
+  ],
+  "remainder": [],
+  "later_work_search": "Not needed: no candidate omission/bug found."
+}

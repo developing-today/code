@@ -120,7 +120,9 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     expect(FakeSocket.all).toHaveLength(0);
     await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
     expect(q("[data-world-release-summary]").textContent).toContain("This tab has not accepted this publisher key.");
-    expect(q("[data-world-release-summary]").textContent).toContain("Publisher key: 3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f");
+    expect(q("[data-world-release-summary]").textContent).toContain(
+      "Publisher key: 3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+    );
     expect(q<HTMLButtonElement>("[data-world-connect-once]").textContent).toBe("Accept publisher and connect once");
     q<HTMLButtonElement>("[data-world-connect-once]").click();
     expect(sessionStorage.getItem(`id-world-accepted-publisher:${window.location.host}:default`)).toBe(

@@ -169,8 +169,17 @@ fn every_row_is_complete_and_anchored_to_source() {
                 source_path.display()
             )
         });
+        // A `Type::method` symbol names a method: the file must hold both
+        // the type and `fn method`, since the qualified path itself never
+        // appears literally in the source.
+        let anchored = match symbol.rsplit_once("::") {
+            Some((owner, method)) => {
+                source.contains(owner.trim()) && source.contains(&format!("fn {}", method.trim()))
+            }
+            None => source.contains(symbol),
+        };
         assert!(
-            source.contains(symbol),
+            anchored,
             "{}: entry point symbol `{symbol}` not found in {file}",
             row.id
         );
@@ -212,6 +221,58 @@ fn completeness_claim_matches_row_statuses() {
              the completeness claim with `Completeness: NOT COMPLETE`"
         );
     }
+}
+
+#[test]
+fn backup_store_mutations_are_private_and_inventoried_as_gated() {
+    let root = manifest_dir();
+    let source_path = root.join("src/backup.rs");
+    let source = fs::read_to_string(&source_path).unwrap_or_else(|e| {
+        panic!(
+            "backup admission source {} must exist: {e}",
+            source_path.display()
+        )
+    });
+    assert!(
+        source.contains("fn upload("),
+        "raw backup upload must exist"
+    );
+    assert!(
+        source.contains("fn delete("),
+        "raw backup delete must exist"
+    );
+    assert!(
+        !source.contains("pub fn upload("),
+        "raw backup upload must not be exposed outside its module"
+    );
+    assert!(
+        !source.contains("pub fn delete("),
+        "raw backup delete must not be exposed outside its module"
+    );
+
+    let admission = source
+        .split_once("impl BackupAdmission {")
+        .map(|(_, rest)| rest)
+        .expect("BackupAdmission implementation remains present");
+    let admission = admission
+        .split_once("/// The outcome of one pipeline-backed backup admission.")
+        .map_or(admission, |(body, _)| body);
+    assert!(
+        admission.contains(".upload("),
+        "production upload must commit through BackupAdmission"
+    );
+    assert!(
+        admission.contains(".delete("),
+        "production delete must commit through BackupAdmission"
+    );
+
+    let row = parse_rows(&inventory_text())
+        .into_iter()
+        .find(|row| row.id == "P-ING-06")
+        .expect("P-ING-06 remains in the retained backup-ingress inventory");
+    assert_eq!(row.status, "gated");
+    assert_eq!(row.bypass, "tests/backup_admission.rs");
+    assert!(row.gate.contains("private to the module"));
 }
 
 #[test]

@@ -1,0 +1,69 @@
+{
+  "pr": 1938,
+  "spawning_issue": 1913,
+  "verdict": "audit:complete",
+  "reason": "The unlimited-path guard now reads a negative usage_monthly as absent and returns the existing no-data result. This is explicitly restricted to limit === null, so limited/over-limit behavior is untouched. The two new quota tests pin negative-spend failure and zero-spend success; existing positive control is retained. The PR and issue completion comment record 133 passing tests and a failing negative control without the source fix. All acceptance criteria are covered by the complete source/test diff and recorded verification.",
+  "acceptance": [
+    {
+      "criterion": "negative unlimited spend receives an explicit disposition",
+      "evidence": "openrouter.ts guard usageMonthly === null || usageMonthly < 0; code comment and PR body record read-as-absent disposition"
+    },
+    {
+      "criterion": "positive and zero unlimited spend unchanged",
+      "evidence": "guard admits zero and positives; new $0.00 test and retained $12.50 context control"
+    },
+    {
+      "criterion": "limited path and over-limit unchanged",
+      "evidence": "guard has limit === null; no limited-path modifications"
+    },
+    {
+      "criterion": "negative test beside #1799 and green suite",
+      "evidence": "quota.test.ts adds negative and zero tests; PR body and completion note record 133/0 plus negative control"
+    }
+  ],
+  "links": [
+    "https://github.com/developing-today-forks/opencode/pull/1938",
+    "https://github.com/developing-today-forks/opencode/pull/1938/files",
+    "https://github.com/developing-today-forks/opencode/issues/1913",
+    "https://github.com/developing-today-forks/opencode/issues/1913#issuecomment-6705167414"
+  ],
+  "remainders": [],
+  "uncertainty": [
+    "Tests were not rerun in this read-only audit; pass/fail evidence is the archived PR body and issue completion note."
+  ],
+  "repository": "developing-today-forks/opencode",
+  "audited_at": "2026-12-06T03:56:20.911333+00:00",
+  "merge_commit_sha": "59834b063f6b0c7d4506f9e218052ccdad442bc4",
+  "merged_at": "2026-11-07T09:40:01Z",
+  "scope": "Read-only exact-set audit: 1938,1940,1944. No mutations. No census or other PR audits.",
+  "evidence_completeness": {
+    "pr_body_read": true,
+    "files_expected": 2,
+    "files_read": 2,
+    "patch_checks": [
+      {
+        "path": "packages/ai/src/quota/providers/openrouter.ts",
+        "patch_complete": true,
+        "additions": 7,
+        "deletions": 1
+      },
+      {
+        "path": "packages/ai/test/quota.test.ts",
+        "patch_complete": true,
+        "additions": 14,
+        "deletions": 0
+      }
+    ],
+    "raw_diff_fallback_required": false,
+    "issue_comments_expected": 9,
+    "issue_comments_read": 9,
+    "pr_comments_expected": 0,
+    "pr_comments_read": 0,
+    "review_comments_expected": 0,
+    "review_comments_read": 0,
+    "reviews_read": 0,
+    "pagination": "Each collection has fewer than100 items; file/comment counts matched metadata. No missing/truncated patches; no subsequent pages/raw fallback required."
+  },
+  "duplicate_gap_check": "No gap or bug suggested, so no later-work search or duplicate filing necessary.",
+  "mutations": []
+}

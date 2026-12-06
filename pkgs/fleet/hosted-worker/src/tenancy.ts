@@ -76,6 +76,27 @@ export interface TenancyDirectory {
   lookupGroupMembership(bindingId: string, groupId: string): Promise<GroupMembershipRecord | null>;
 }
 
+/** Keeps the established identity and service-token sources while
+ * replacing fixture membership reads with the authoritative backend. */
+export class MembershipBackedTenancyDirectory implements TenancyDirectory {
+  constructor(
+    private readonly identities: TenancyDirectory,
+    private readonly membership: Pick<TenancyDirectory, "lookupGroupMembership">,
+  ) {}
+
+  resolveSubject(issuer: string, subject: string): Promise<SubjectRecord | null> {
+    return this.identities.resolveSubject(issuer, subject);
+  }
+
+  findServiceToken(tokenSha256Hex: string): Promise<ServiceTokenRecord | null> {
+    return this.identities.findServiceToken(tokenSha256Hex);
+  }
+
+  lookupGroupMembership(bindingId: string, groupId: string): Promise<GroupMembershipRecord | null> {
+    return this.membership.lookupGroupMembership(bindingId, groupId);
+  }
+}
+
 interface FixtureSubject {
   issuer: string;
   subject: string;
