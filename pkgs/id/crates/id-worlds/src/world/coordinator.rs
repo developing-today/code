@@ -93,6 +93,21 @@ pub struct EntityOwner {
     pub owner_epoch: u64,
 }
 
+/// An initial owner-map entry supplied to catalog-bound recovery.
+///
+/// The jurisdiction must come from the same authoritative shard catalog as
+/// the owner map. The coordinator checks the label but cannot authenticate its
+/// source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerAssignment {
+    /// Application-defined stable entity reference.
+    pub entity_ref: String,
+    /// Region and epoch recorded for this entity.
+    pub owner: EntityOwner,
+    /// Explicit catalog-derived jurisdiction for the owner's region.
+    pub jurisdiction: Option<String>,
+}
+
 /// How far an active handoff has progressed through the coordinator
 /// journal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,9 +287,11 @@ pub enum CoordinatorError {
     /// The world has no authoritative stored jurisdiction.
     #[error("world jurisdiction is not assigned")]
     WorldJurisdictionUnassigned,
-    /// The requested coordinator partition differs from the world's
-    /// stored jurisdiction.
-    #[error("coordinator jurisdiction does not match the world's jurisdiction")]
+    /// An initial owner-map entry has no catalog-derived jurisdiction.
+    #[error("owner jurisdiction is not assigned")]
+    OwnerJurisdictionUnassigned,
+    /// A supplied partition label differs from the world's stored jurisdiction.
+    #[error("partition jurisdiction does not match the world's jurisdiction")]
     PartitionMismatch,
 }
 
@@ -414,14 +431,13 @@ impl Coordinator {
 
     /// Replay a coordinator journal bound to a world's stored jurisdiction.
     /// Validate the catalog binding before consuming `owners` or replaying any
-    /// entry. Every historical start must have the same explicit destination
-    /// jurisdiction; legacy unlabeled journals fail closed on this checked API.
+    /// entry. Every initial owner and historical start must carry the same
+    /// explicit jurisdiction; missing or foreign labels fail closed.
     ///
     /// The catalog-backed `HostFile` recovery entry point uses this seam.
     /// Direct callers must obtain `world` from their authoritative catalog.
-    /// Label equality does not
-    /// authenticate world identity, catalog provenance, owners, epoch or journal;
-    /// journal labels cannot establish this binding. See also the
+    /// Label equality does not authenticate world identity, catalog provenance,
+    /// owners, epoch or journal; labels cannot establish this binding. See also the
     /// [destination-jurisdiction contract](../../../../../../doc/2026-12-06T02-14-00Z_design_handoff_destination_jurisdiction/2026-12-06T02-14-00Z_design_handoff_destination_jurisdiction.md).
     /// See the [authority limits and verification contract](../../../../../../doc/2026-12-06T01-02-00Z_design_checked_coordinator_recovery/2026-12-06T01-02-00Z_design_checked_coordinator_recovery.md).
     pub fn recover_for_world(
@@ -429,7 +445,7 @@ impl Coordinator {
         coordinator_jurisdiction: &str,
         journal: Vec<CoordinatorJournalEntry>,
         region_map_epoch: u64,
-        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+        owners: impl IntoIterator<Item = OwnerAssignment>,
     ) -> Result<Self, CoordinatorError> {
         let world_jurisdiction =
             Self::validate_world_jurisdiction(world, coordinator_jurisdiction)?;
@@ -447,9 +463,32 @@ impl Coordinator {
                 }
             }
         }
+        let owners = owners
+            .into_iter()
+            .map(|assignment| {
+                Self::validate_owner_jurisdiction(
+                    world_jurisdiction,
+                    assignment.jurisdiction.as_deref(),
+                )?;
+                Ok((assignment.entity_ref, assignment.owner))
+            })
+            .collect::<Result<Vec<_>, CoordinatorError>>()?;
         let mut coordinator = Self::recover(journal, region_map_epoch, owners)?;
         coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
         Ok(coordinator)
+    }
+
+    fn validate_owner_jurisdiction(
+        world_jurisdiction: &str,
+        owner_jurisdiction: Option<&str>,
+    ) -> Result<(), CoordinatorError> {
+        let owner_jurisdiction =
+            owner_jurisdiction.ok_or(CoordinatorError::OwnerJurisdictionUnassigned)?;
+        if owner_jurisdiction == world_jurisdiction {
+            Ok(())
+        } else {
+            Err(CoordinatorError::PartitionMismatch)
+        }
     }
 
     /// The coordinator's journal, in append order.
@@ -1124,6 +1163,20 @@ mod tests {
         host.worlds.remove("arena").unwrap()
     }
 
+    fn owner_assignments(
+        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+        jurisdiction: &str,
+    ) -> Vec<OwnerAssignment> {
+        owners
+            .into_iter()
+            .map(|(entity_ref, owner)| OwnerAssignment {
+                entity_ref,
+                owner,
+                jurisdiction: Some(jurisdiction.to_owned()),
+            })
+            .collect()
+    }
+
     proptest::proptest! {
         // Oracle: exact optional-label equality before mutation, with the
         // existing active-handoff prohibition retained even for matching labels.
@@ -1175,6 +1228,65 @@ mod tests {
             Err(CoordinatorError::WorldJurisdictionUnassigned)
         );
         assert_eq!(c, before);
+    }
+
+    proptest::proptest! {
+        // Oracle: every recovered owner must carry the exact world jurisdiction;
+        // missing and foreign labels are rejected before the owner map is restored.
+        #[test]
+        fn recovery_owner_jurisdiction_matches_world_by_exact_equality(
+            stored in "[a-z][a-z0-9-]{0,15}",
+            other in "[a-z][a-z0-9-]{0,15}",
+        ) {
+            let mismatch = if other == stored { format!("{other}-foreign") } else { other };
+            proptest::prop_assert_eq!(
+                Coordinator::validate_owner_jurisdiction(&stored, None),
+                Err(CoordinatorError::OwnerJurisdictionUnassigned),
+            );
+            proptest::prop_assert_eq!(
+                Coordinator::validate_owner_jurisdiction(&stored, Some(&mismatch)),
+                Err(CoordinatorError::PartitionMismatch),
+            );
+            proptest::prop_assert_eq!(
+                Coordinator::validate_owner_jurisdiction(&stored, Some(&stored)),
+                Ok(()),
+            );
+
+            let world = world_with_jurisdiction(&stored);
+            for (label, expected) in [
+                (None, Err(CoordinatorError::OwnerJurisdictionUnassigned)),
+                (Some(mismatch.as_str()), Err(CoordinatorError::PartitionMismatch)),
+                (Some(stored.as_str()), Ok(())),
+            ] {
+                let recovered = Coordinator::recover_for_world(
+                    &world,
+                    &stored,
+                    Vec::new(),
+                    7,
+                    [OwnerAssignment {
+                        entity_ref: ENTITY.to_owned(),
+                        owner: EntityOwner {
+                            region: "region-a".to_owned(),
+                            owner_epoch: 3,
+                        },
+                        jurisdiction: label.map(str::to_owned),
+                    }],
+                );
+                match expected {
+                    Ok(()) => {
+                        let recovered = recovered.unwrap();
+                        proptest::prop_assert_eq!(
+                            recovered.owner_of(ENTITY),
+                            Some(EntityOwner {
+                                region: "region-a".to_owned(),
+                                owner_epoch: 3,
+                            }),
+                        );
+                    }
+                    Err(error) => proptest::prop_assert_eq!(recovered, Err(error)),
+                }
+            }
+        }
     }
 
     #[test]
@@ -1257,7 +1369,13 @@ mod tests {
                     // Serialization and deserialization preserve the explicit label.
                     let json = serde_json::to_string(&journal).unwrap();
                     let decoded = serde_json::from_str(&json).unwrap();
-                    let recovered = Coordinator::recover_for_world(&world, &stored, decoded, 7, before.owners.clone()).unwrap();
+                    let recovered = Coordinator::recover_for_world(
+                        &world,
+                        &stored,
+                        decoded,
+                        7,
+                        owner_assignments(before.owners.clone(), &stored),
+                    ).unwrap();
                     let mut expected = Coordinator::recover(journal, 7, before.owners.clone()).unwrap();
                     expected.world_jurisdiction = Some(stored.clone());
                     proptest::prop_assert_eq!(&recovered, &expected);
@@ -1291,9 +1409,16 @@ mod tests {
                 assert!(!json.contains("destination_jurisdiction"));
             }
             let decoded: Vec<CoordinatorJournalEntry> = serde_json::from_str(&json).unwrap();
-            assert!(Coordinator::recover(decoded.clone(), 7, coordinator().owners).is_ok());
+            let owner_map = coordinator().owners;
+            assert!(Coordinator::recover(decoded.clone(), 7, owner_map.clone()).is_ok());
             assert_eq!(
-                Coordinator::recover_for_world(&world, "us", decoded, 7, coordinator().owners),
+                Coordinator::recover_for_world(
+                    &world,
+                    "us",
+                    decoded,
+                    7,
+                    owner_assignments(owner_map, "us"),
+                ),
                 Err(if destination.is_none() {
                     CoordinatorError::WorldJurisdictionUnassigned
                 } else {
@@ -1367,8 +1492,12 @@ mod tests {
         }
         for prefix in 1..=live.journal().len() {
             let journal = live.journal()[..prefix].to_vec();
-            let owners = coordinator().owners;
-            let mut expected = Coordinator::recover(journal.clone(), 7, owners.clone()).unwrap();
+            let owners = owner_assignments(coordinator().owners, "us");
+            let owner_map = owners
+                .iter()
+                .map(|assignment| (assignment.entity_ref.clone(), assignment.owner.clone()))
+                .collect::<Vec<_>>();
+            let mut expected = Coordinator::recover(journal.clone(), 7, owner_map).unwrap();
             expected.world_jurisdiction = Some("us".to_owned());
             let checked = Coordinator::recover_for_world(&world, "us", journal, 7, owners).unwrap();
             assert_eq!(checked.world_jurisdiction(), Some("us"));
@@ -1410,18 +1539,24 @@ mod tests {
                     struct Owners<'a> {
                         converted: &'a std::cell::Cell<bool>,
                         consumed: &'a std::cell::Cell<bool>,
+                        jurisdiction: String,
                     }
                     impl<'a> IntoIterator for Owners<'a> {
-                        type Item = (String, EntityOwner);
+                        type Item = OwnerAssignment;
                         type IntoIter = Box<dyn Iterator<Item = Self::Item> + 'a>;
                         fn into_iter(self) -> Self::IntoIter {
                             self.converted.set(true);
+                            let jurisdiction = self.jurisdiction;
                             Box::new(std::iter::once_with(move || {
                                 self.consumed.set(true);
-                                (ENTITY.to_owned(), EntityOwner {
-                                    region: "region-a".to_owned(),
-                                    owner_epoch: 3,
-                                })
+                                OwnerAssignment {
+                                    entity_ref: ENTITY.to_owned(),
+                                    owner: EntityOwner {
+                                        region: "region-a".to_owned(),
+                                        owner_epoch: 3,
+                                    },
+                                    jurisdiction: Some(jurisdiction),
+                                }
                             }))
                         }
                     }
@@ -1442,7 +1577,11 @@ mod tests {
                     };
                     let result = Coordinator::recover_for_world(
                         &world, requested, journal, epoch,
-                        Owners { converted: &converted, consumed: &consumed },
+                        Owners {
+                            converted: &converted,
+                            consumed: &consumed,
+                            jurisdiction: stored.clone(),
+                        },
                     );
                     if let Some(error) = expected_error {
                         proptest::prop_assert_eq!(result, Err(error));
