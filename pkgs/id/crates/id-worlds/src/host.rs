@@ -374,6 +374,82 @@ impl HostFile {
         self.recover_handoff_operations(name, journal, region_map_epoch, owners)
     }
 
+    /// Register `entity_ref` as owned by `region` on `operations`, a surface
+    /// for world `name`, with the owner jurisdiction read from this catalog's
+    /// region map (#3898) instead of a caller label.
+    ///
+    /// # Errors
+    ///
+    /// Refuses everything [`Self::owner_jurisdiction`] refuses, a surface
+    /// whose jurisdiction is not world `name`'s, and anything the coordinator
+    /// refuses; a refusal leaves the coordinator unchanged. Label equality is
+    /// the only check that `operations` belongs to `name`.
+    pub fn register_owner_from_catalog(
+        &self,
+        operations: &mut HandoffOperations,
+        name: &str,
+        entity_ref: &str,
+        region: &str,
+        owner_epoch: u64,
+    ) -> Result<()> {
+        let jurisdiction = self.surface_region_jurisdiction(operations, name, region)?;
+        operations
+            .coordinator_mut()
+            .register_owner_in_jurisdiction(entity_ref, region, owner_epoch, Some(jurisdiction))
+            .with_context(|| format!("cannot register entity {entity_ref:?} in region {region:?}"))
+    }
+
+    /// Begin a handoff of `entity_ref` to `target_region` on `operations`, a
+    /// surface for world `name`, with the destination jurisdiction read from
+    /// this catalog's region map (#3898) instead of a caller label. The
+    /// surface's feature gate still applies.
+    ///
+    /// # Errors
+    ///
+    /// Refuses everything [`Self::owner_jurisdiction`] refuses, a surface
+    /// whose jurisdiction is not world `name`'s, a disabled surface and
+    /// anything the coordinator refuses; a refusal leaves it unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_handoff_from_catalog(
+        &self,
+        operations: &mut HandoffOperations,
+        name: &str,
+        handoff_id: &str,
+        entity_ref: &str,
+        target_region: &str,
+        program_module_hash: &str,
+        payload_schema: &str,
+        requested_at: u64,
+    ) -> Result<()> {
+        let destination = self.surface_region_jurisdiction(operations, name, target_region)?;
+        operations
+            .begin_handoff_in_jurisdiction(
+                handoff_id,
+                entity_ref,
+                target_region,
+                Some(destination),
+                program_module_hash,
+                payload_schema,
+                requested_at,
+            )
+            .with_context(|| {
+                format!("cannot begin handoff {handoff_id:?} to region {target_region:?}")
+            })
+    }
+
+    fn surface_region_jurisdiction(
+        &self,
+        operations: &HandoffOperations,
+        name: &str,
+        region: &str,
+    ) -> Result<&str> {
+        let jurisdiction = self.owner_jurisdiction(name, region)?;
+        if operations.coordinator().world_jurisdiction() != Some(jurisdiction) {
+            bail!("handoff operations are not bound to world {name:?}'s jurisdiction");
+        }
+        Ok(jurisdiction)
+    }
+
     /// The jurisdiction of the shard world that `region` of world `name` is
     /// bound to, read from this catalog. The shard must still be in the
     /// catalog and still share the world's jurisdiction.

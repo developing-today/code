@@ -372,3 +372,73 @@ fn catalog_owner_recovery_fails_closed_without_a_valid_shard_binding() {
         .unwrap_err();
     assert!(format!("{error:#}").contains("another jurisdiction"));
 }
+
+/// Oracle (#3898): owner registration and handoff destinations on a catalog
+/// surface take their jurisdiction from the region map alone. An unbound
+/// region is refused and leaves the coordinator exactly as it was; a surface
+/// built for another partition is refused; a bound region works, and the
+/// destination label recorded in the journal is the shard's stored one.
+#[test]
+fn catalog_registration_and_handoff_resolve_regions_through_the_catalog() {
+    let root = tempdir().unwrap();
+    let mut file = catalog_with(
+        root.path(),
+        &[
+            ("arena", Some("eu")),
+            ("shard-a", Some("eu")),
+            ("shard-b", Some("eu")),
+            ("other", Some("us")),
+        ],
+    );
+    file.bind_region("arena", "region-a", "shard-a").unwrap();
+    file.bind_region("arena", "region-b", "shard-b").unwrap();
+
+    let mut ops = file.handoff_operations("arena", 7).unwrap();
+    let before = ops.coordinator().clone();
+    let unbound = file
+        .register_owner_from_catalog(&mut ops, "arena", "e1", "region-z", 1)
+        .unwrap_err();
+    assert!(format!("{unbound:#}").contains("not bound to a shard"));
+    assert_eq!(ops.coordinator(), &before);
+
+    let mut foreign_ops = file.handoff_operations("other", 7).unwrap();
+    let foreign_before = foreign_ops.coordinator().clone();
+    let mismatch = file
+        .register_owner_from_catalog(&mut foreign_ops, "arena", "e1", "region-a", 1)
+        .unwrap_err();
+    assert!(format!("{mismatch:#}").contains("not bound to world"));
+    assert_eq!(foreign_ops.coordinator(), &foreign_before);
+
+    file.register_owner_from_catalog(&mut ops, "arena", "e1", "region-a", 1)
+        .unwrap();
+    assert_eq!(ops.coordinator().owner_of("e1").unwrap().region, "region-a");
+
+    // The surface's feature gate still applies to catalog handoffs.
+    let gated = ops.coordinator().clone();
+    assert!(
+        file.begin_handoff_from_catalog(&mut ops, "arena", "h1", "e1", "region-b", "m", "s", 10)
+            .is_err()
+    );
+    assert_eq!(ops.coordinator(), &gated);
+
+    ops.set_enabled(true);
+    let enabled = ops.coordinator().clone();
+    let unbound = file
+        .begin_handoff_from_catalog(&mut ops, "arena", "h1", "e1", "region-z", "m", "s", 10)
+        .unwrap_err();
+    assert!(format!("{unbound:#}").contains("not bound to a shard"));
+    assert_eq!(ops.coordinator(), &enabled);
+
+    file.begin_handoff_from_catalog(&mut ops, "arena", "h1", "e1", "region-b", "m", "s", 10)
+        .unwrap();
+    assert!(
+        ops.coordinator().journal().iter().any(|entry| matches!(
+            entry,
+            id_worlds::world::CoordinatorJournalEntry::HandoffStarted {
+                destination_jurisdiction: Some(label),
+                ..
+            } if label == "eu"
+        )),
+        "the journal should record the shard's stored jurisdiction"
+    );
+}
