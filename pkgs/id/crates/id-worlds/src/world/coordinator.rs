@@ -1109,6 +1109,17 @@ mod tests {
     }
 
     #[test]
+    fn owner_jurisdiction_legacy_registration_refuses_bound_coordinator() {
+        // Oracle: a region label is not shard-jurisdiction authority; refusal
+        // must preserve the entire coordinator including its owner map.
+        let world = world_with_jurisdiction("us");
+        let mut c = Coordinator::new_for_world(&world, "us", 7).unwrap();
+        let before = c.clone();
+        assert_eq!(c.register_owner(ENTITY, "us", 3), Err(CoordinatorError::WorldJurisdictionUnassigned));
+        assert_eq!(c, before);
+    }
+
+    #[test]
     fn destination_jurisdiction_missing_cannot_start_bound_handoff() {
         // Oracle: no explicit destination authority means refusal and no mutation,
         // even if the region name happens to resemble the stored jurisdiction.
