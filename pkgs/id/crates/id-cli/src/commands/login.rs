@@ -226,11 +226,12 @@ pub async fn oidc_settings(
     }))
 }
 
-/// The authorizer `id login serve` runs: bindings and OPAQUE accounts in
-/// `dir`'s login database, OPAQUE logins with the secrets in `dir`
-/// (created owner-only on first use), challenges for `audience`, and,
-/// with `oidc`, OIDC logins with that provider, whose endpoints are
-/// discovered first.
+/// The authorizer `id login serve` runs.
+///
+/// Bindings and OPAQUE accounts live in `dir`'s login database, OPAQUE
+/// logins use the secrets in `dir` (created owner-only on first use),
+/// and challenges name `audience`. With `oidc`, it also takes OIDC
+/// logins with that provider, whose endpoints are discovered first.
 ///
 /// # Errors
 ///
