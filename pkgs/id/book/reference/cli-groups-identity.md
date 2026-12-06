@@ -1288,27 +1288,33 @@ Failures: an account with no binding is an answer, not an error — the command 
 
 Proves to an authorizer that this node's ID key is the one bound to a login account. Asks for a fresh login challenge (`POST /login/challenges`), signs it with the local ID key and sends the answer back (`POST /login/challenges/verify`). The challenge is signed only if it is a login challenge for the named account and the `--audience` you expect, so a server cannot pass on another relying party's challenge. Nothing is enrolled or changed; the key never leaves this machine.
 
+With `--device-key` and `--scope`, the challenge is a new-device enrolment instead: the bound key signs a challenge naming the new device's public key and the pseudo-login scope it requests, and nothing else is signed. The proof does not itself grant the scope.
+
 ```
-id login prove --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) --audience <AUDIENCE> [--client] [--json]
+id login prove --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) --audience <AUDIENCE> [--device-key <HEX> --scope <ENTRY>...] [--client] [--json]
 ```
 
-| Flag             | Argument   | Default  | Meaning                                                                   |
-| ---------------- | ---------- | -------- | ------------------------------------------------------------------------- |
-| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.             |
-| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                  |
-| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.                 |
-| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.                 |
-| `--audience`     | string     | required | The relying party the challenge must name; any other is refused unsigned. |
-| `--client`       | switch     | off      | Sign with the client key instead of the server key.                       |
-| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                      |
+| Flag             | Argument   | Default  | Meaning                                                                                   |
+| ---------------- | ---------- | -------- | ----------------------------------------------------------------------------------------- |
+| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.                             |
+| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                                  |
+| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.                                 |
+| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.                                 |
+| `--audience`     | string     | required | The relying party the challenge must name; any other is refused unsigned.                 |
+| `--device-key`   | hex        | none     | Prove a new-device enrolment for this device public key (64 hex digits); needs `--scope`. |
+| `--scope`        | entry      | none     | A pseudo-login scope entry the new device requests; repeat for several.                   |
+| `--client`       | switch     | off      | Sign with the client key instead of the server key.                                       |
+| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                                      |
 
 Example:
 
 ```
 $ id login prove --server https://login.example --audience id-login --opaque alice
+$ id login prove --server https://login.example --audience id-login --opaque alice \
+    --device-key <64 hex digits> --scope world:alpha:read --scope world:alpha:post
 ```
 
-Failures: a challenge that names another account or another audience is refused unsigned.
+Failures: a challenge that names another account, another audience or another purpose (a different device or scope) is refused unsigned.
 
 ### `login register`
 

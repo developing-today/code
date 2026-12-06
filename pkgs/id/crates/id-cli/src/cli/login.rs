@@ -26,10 +26,16 @@ pub enum LoginCommand {
     /// so a server cannot pass on another relying party's challenge. Nothing is enrolled or
     /// changed; the key never leaves this machine.
     ///
+    /// With `--device-key` and `--scope`, the challenge is a new-device enrolment instead: the
+    /// bound key signs a challenge naming the new device's public key and the pseudo-login scope
+    /// it requests, and nothing else is signed. The proof does not itself grant the scope.
+    ///
     /// # Examples
     ///
     /// ```bash
     /// id login prove --server https://login.example --audience id-login --opaque alice
+    /// id login prove --server https://login.example --audience id-login --opaque alice \
+    ///     --device-key <64 hex digits> --scope world:alpha:read --scope world:alpha:post
     /// ```
     Prove(LoginProveArgs),
     /// Set up (or change) the password login for an OPAQUE account.
@@ -129,6 +135,13 @@ pub struct LoginProveArgs {
     /// Sign with the client key instead of the server key.
     #[arg(long)]
     pub client: bool,
+    /// Prove a new-device enrolment for this device public key (64 hex digits) instead of a
+    /// login.
+    #[arg(long, value_name = "HEX", requires = "scope")]
+    pub device_key: Option<String>,
+    /// A pseudo-login scope entry the new device requests; repeat for several.
+    #[arg(long, value_name = "ENTRY", requires = "device_key")]
+    pub scope: Vec<String>,
 }
 
 /// The authorizer and OPAQUE account for `id login register`.

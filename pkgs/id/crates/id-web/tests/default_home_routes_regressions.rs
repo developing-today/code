@@ -1487,6 +1487,31 @@ async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
 }
 
 #[tokio::test]
+async fn home_apps_bar_launches_the_core_graph_beside_its_sibling_apps() {
+    let (router, _dir) = make_router().await;
+
+    for home in ["/", "/?mode=zero-js"] {
+        let (s, _, body) = get_req(&router, home).await;
+        assert_eq!(s, StatusCode::OK, "{home}");
+        let html = String::from_utf8(body).unwrap();
+        let start = html.find(r#"<nav id="apps-launcher""#).expect(home);
+        let nav = &html[start..start + html[start..].find("</nav>").unwrap()];
+        let hrefs: Vec<&str> = nav
+            .split(r#"href=""#)
+            .skip(1)
+            .map(|rest| &rest[..rest.find('"').unwrap()])
+            .collect();
+        assert_eq!(hrefs.first(), Some(&"/apps/graph"), "{nav}");
+        assert!(hrefs.len() >= 4, "{nav}");
+        // Every app the bar offers opens.
+        for href in hrefs {
+            let (s, _, _) = get_req(&router, href).await;
+            assert_eq!(s, StatusCode::OK, "{href}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn graph_app_page_carries_the_organising_panel_without_a_form() {
     let (router, _dir) = make_router().await;
     let (s, _, body) = get_req(&router, "/apps/graph?viewer=ana").await;
@@ -1670,6 +1695,219 @@ async fn composed_view_draws_embeds_in_live_and_hides_what_the_viewer_cannot_rea
         j["members"],
         json!([{ "id": "pub-item", "title": "Public Item", "body": "Visible member" }])
     );
+}
+
+/// #14037's acceptance case: a note, its replies from other apps (a chat
+/// message and a forum post), and a composed page embedding the thread, all
+/// in one graph, discovered, composed live and carried by a D4 bundle.
+#[tokio::test]
+async fn zettelkasten_reply_thread_works_end_to_end_in_the_core_app() {
+    let (from, _from_dir) = make_router().await;
+    let (into, _into_dir) = make_router().await;
+    let object = |id: &str, title: &str, body: &str, owner: &str, area: &str, policy: &str| {
+        json!({ "id": id, "title": title, "body": body, "owner": owner, "area": area,
+                "object_policy": policy, "actor": owner })
+    };
+    for body in [
+        object(
+            "zk-note",
+            "Slip 21a",
+            "Links beat folders.",
+            "ana",
+            "area:notes",
+            "public",
+        ),
+        object(
+            "zk-chat",
+            "Chat message",
+            "Agreed, mostly.",
+            "bob",
+            "area:chat",
+            "public",
+        ),
+        object(
+            "zk-forum",
+            "Forum post",
+            "Folders still help.",
+            "carol",
+            "area:forum",
+            "public",
+        ),
+        object(
+            "zk-dm",
+            "Private aside",
+            "PRIVATE-ASIDE-BODY",
+            "bob",
+            "area:chat",
+            "private",
+        ),
+    ] {
+        let (s, j, _) = post_json(&from, "/api/core-graph/object", body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    for (id, source, actor) in [
+        ("zk-r1", "zk-chat", "bob"),
+        ("zk-r2", "zk-forum", "carol"),
+        ("zk-r3", "zk-dm", "bob"),
+    ] {
+        let (s, j, _) = post_json(
+            &from,
+            "/api/core-graph/link",
+            json!({ "id": id, "verb": "reply", "source": source, "target": "zk-note", "actor": actor }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    let (s, j, _) = post_json(
+        &from,
+        "/api/core-graph/collection",
+        json!({ "id": "zk-thread", "owner": "ana", "actor": "ana", "create_only": true,
+                "members": ["zk-note", "zk-chat", "zk-forum", "zk-dm"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, j, _) = post_json(
+        &from,
+        "/api/core-graph/object",
+        json!({ "id": "zk-page", "title": "On folders", "body": "The thread so far:",
+                "owner": "ana", "object_policy": "public", "actor": "ana",
+                "inner_embeds": [
+                    { "link_id": "zk-e-thread", "target_id": "zk-thread", "kind": "live" },
+                    { "link_id": "zk-e-note", "target_id": "zk-note", "kind": "live" }
+                ] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let get = |router: &Router, path: String| {
+        let router = router.clone();
+        async move {
+            let (s, _, raw) = get_req(&router, &path).await;
+            (s, serde_json::from_slice::<Value>(&raw).unwrap())
+        }
+    };
+    let member_ids = |embed: &Value| -> Vec<String> {
+        embed["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Discovery: the note's replies from both apps, and the page that
+    // embeds it; not the private aside.
+    let (s, j) = get(
+        &from,
+        "/api/core-graph/backlinks?id=zk-note&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let mut seen: Vec<(String, String)> = j["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["verb"].as_str().unwrap().into(),
+                l["source"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("embed".to_owned(), "zk-page".to_owned()),
+            ("reply".to_owned(), "zk-chat".to_owned()),
+            ("reply".to_owned(), "zk-forum".to_owned()),
+        ]
+    );
+
+    // The composed page draws the thread in, live, by each viewer's rights.
+    let (s, j) = get(
+        &from,
+        "/api/core-graph/compose?id=zk-page&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["embeds"][0]["collection"], true);
+    assert_eq!(
+        member_ids(&j["embeds"][0]),
+        ["zk-note", "zk-chat", "zk-forum"]
+    );
+    assert_eq!(j["embeds"][1]["body"], "Links beat folders.");
+    assert!(!j.to_string().contains("PRIVATE-ASIDE-BODY"));
+    let (_, j) = get(
+        &from,
+        "/api/core-graph/compose?id=zk-page&viewer=bob".into(),
+    )
+    .await;
+    assert_eq!(
+        member_ids(&j["embeds"][0]),
+        ["zk-note", "zk-chat", "zk-forum", "zk-dm"]
+    );
+    let (s, _, _) = post_json(
+        &from,
+        "/api/core-graph/edit",
+        json!({ "id": "zk-forum", "body": "Folders help, links win.", "actor": "carol" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, j) = get(
+        &from,
+        "/api/core-graph/compose?id=zk-page&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(
+        j["embeds"][0]["members"][2]["body"],
+        "Folders help, links win."
+    );
+
+    // Carried to another graph, the page still composes the thread for its
+    // importer, and nothing the exporter could not read went with it.
+    let (s, export, _) = post_json(
+        &from,
+        "/api/d5/export",
+        json!({ "focus": "zk-page", "viewer": "outsider" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{export}");
+    assert!(!export.to_string().contains("zk-dm"));
+    let (s, j, _) = post_json(
+        &into,
+        "/api/d5/import",
+        json!({ "bundle_b64": export["bundle_b64"], "actor": "dana" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, j) = get(
+        &into,
+        "/api/core-graph/compose?id=zk-page&viewer=dana".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    // A bundle carries its entries in id order, so find each embed by its link.
+    let embed = |link: &str| {
+        j["embeds"]
+            .as_array()
+            .and_then(|all| all.iter().find(|e| e["link_id"] == link))
+            .cloned()
+            .unwrap_or_else(|| panic!("{link} not carried: {j}"))
+    };
+    let thread = embed("zk-e-thread");
+    assert_eq!(thread["collection"], true, "{j}");
+    let carried = member_ids(&thread);
+    for id in ["zk-note", "zk-chat", "zk-forum"] {
+        assert!(carried.contains(&id.to_owned()), "{id} not carried: {j}");
+    }
+    assert_eq!(embed("zk-e-note")["body"], "Links beat folders.");
+    let (s, _) = get(
+        &into,
+        "/api/core-graph/compose?id=zk-page&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
