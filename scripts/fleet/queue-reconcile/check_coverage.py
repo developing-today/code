@@ -1112,7 +1112,10 @@ def enqueue_packet(
     response = _enqueue_response(out.stdout)
     if not _is_terminal_dedupe_response(response):
         if not _is_live_task_response(response):
-            return False, f"enqueue returned no live task acknowledgement: {out.stdout.strip()[:240]}"
+            return (
+                False,
+                f"enqueue returned no live task acknowledgement: {out.stdout.strip()[:240]}",
+            )
         return True, out.stdout.strip()[:300]
 
     retry_key = _terminal_retry_key(packet)

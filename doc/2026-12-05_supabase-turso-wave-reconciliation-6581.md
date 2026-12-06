@@ -191,24 +191,24 @@ bounds unless explicitly stated. Approximate/provisional rows remain so.
 The matrix has no per-day or per-watermark inventory: its larger totals do
 not certify that any earlier window is a subset, nor measure loss or growth.
 
-| Window | Matrix table | Historical count | Matrix archive count | Relationship / explicit gap |
-| --- | --- | ---: | ---: | --- |
-| E-audit-S1 | agent.events | 158802 | 215529 | November 4 census; gap: no key/window overlap proof. |
-| E-checklist-S2 | agent.events | ~196000 | 215529 | Older approximate checklist; gap: capture bound and exact count unknown. |
-| E-verified-S2 | agent.events | 213066 | 215529 | November 6 census; gap: no same-window key comparison. |
-| E-backup-S4 | agent.events | 203004 | 215529 | Corrected history loaded separately; gap: cross-archive key/value comparison absent. |
-| E-tail-S4 | agent.events | unknown | 215529 | IDs >206247 through 19:25Z outage; gap: count and later archive membership unproven. |
-| E-archive-S5 | agent.events | 215529 | 215529 | Exact archive; live queue key comparison only, no history-table parity or replay. |
-| E-history-S6 | agent.events | 203004 | 215529 | November 23 separate history count repeats S4; gap: not proof of tail backfill. |
-| Q-audit-S1 | agent.quota_records | 8163 | 11418 | November 4 census; gap: exact earlier-window membership unproven. |
-| Q-provisional-S2 | agent.quota_records | ~9300 | 11418 | Provisional November 6 report; gap: approximate, not accepted parity evidence. |
-| Q-verified-S2 | agent.quota_records | 11167 | 11418 | Verified census before copy; gap: no earlier-window key manifest. |
-| Q-shadow-S3 | agent.quota_records | 11222 | 11418 | Bounded November 6 copy; same count as later present keys, but gap: count equality does not identify the same key set. |
-| Q-recorder-S3 | agent.quota_records | 11245 | 11418 | 23 additions reported at writer flip; gap: no cross-window overlap/deployment proof. |
-| Q-gatherer-before-S3 | agent.quota_records | 2425 | 11418 | Scoped opencode-quota counter; gap: not a whole-table census. |
-| Q-gatherer-after-S3 | agent.quota_records | 2442 | 11418 | Same scoped counter after 17 additions; gap: no cross-archive membership proof. |
-| Q-archive-S5 | agent.quota_records | 11418 | 11418 | Exact archive; 11222 keys present +196 missing inserted, zero remaining missing; value conflicts retained. |
-| Q-platform-S6 | agent.quota_records | 75024 | 11418 | Later platform total; gap: no historical interval/value parity proof. |
+| Window               | Matrix table        | Historical count | Matrix archive count | Relationship / explicit gap                                                                                            |
+| -------------------- | ------------------- | ---------------: | -------------------: | ---------------------------------------------------------------------------------------------------------------------- |
+| E-audit-S1           | agent.events        |           158802 |               215529 | November 4 census; gap: no key/window overlap proof.                                                                   |
+| E-checklist-S2       | agent.events        |          ~196000 |               215529 | Older approximate checklist; gap: capture bound and exact count unknown.                                               |
+| E-verified-S2        | agent.events        |           213066 |               215529 | November 6 census; gap: no same-window key comparison.                                                                 |
+| E-backup-S4          | agent.events        |           203004 |               215529 | Corrected history loaded separately; gap: cross-archive key/value comparison absent.                                   |
+| E-tail-S4            | agent.events        |          unknown |               215529 | IDs >206247 through 19:25Z outage; gap: count and later archive membership unproven.                                   |
+| E-archive-S5         | agent.events        |           215529 |               215529 | Exact archive; live queue key comparison only, no history-table parity or replay.                                      |
+| E-history-S6         | agent.events        |           203004 |               215529 | November 23 separate history count repeats S4; gap: not proof of tail backfill.                                        |
+| Q-audit-S1           | agent.quota_records |             8163 |                11418 | November 4 census; gap: exact earlier-window membership unproven.                                                      |
+| Q-provisional-S2     | agent.quota_records |            ~9300 |                11418 | Provisional November 6 report; gap: approximate, not accepted parity evidence.                                         |
+| Q-verified-S2        | agent.quota_records |            11167 |                11418 | Verified census before copy; gap: no earlier-window key manifest.                                                      |
+| Q-shadow-S3          | agent.quota_records |            11222 |                11418 | Bounded November 6 copy; same count as later present keys, but gap: count equality does not identify the same key set. |
+| Q-recorder-S3        | agent.quota_records |            11245 |                11418 | 23 additions reported at writer flip; gap: no cross-window overlap/deployment proof.                                   |
+| Q-gatherer-before-S3 | agent.quota_records |             2425 |                11418 | Scoped opencode-quota counter; gap: not a whole-table census.                                                          |
+| Q-gatherer-after-S3  | agent.quota_records |             2442 |                11418 | Same scoped counter after 17 additions; gap: no cross-archive membership proof.                                        |
+| Q-archive-S5         | agent.quota_records |            11418 |                11418 | Exact archive; 11222 keys present +196 missing inserted, zero remaining missing; value conflicts retained.             |
+| Q-platform-S6        | agent.quota_records |            75024 |                11418 | Later platform total; gap: no historical interval/value parity proof.                                                  |
 
 The quota matrix targets `agent_quota_records` (fleet-platform in the final
 receipt), composite key `(source,id,ts)`. It records **8,907 same-key differing
@@ -240,17 +240,17 @@ are key-only, not value or namespace equivalence. Missing keys stay archived:
 stale tasks, enabled lanes, worker states and control records must not be
 silently reactivated. This policy also covers the event row, not just tasks.
 
-| No-replay source | Archive/source | Destination rows | Present keys | Missing keys |
-| --- | ---: | ---: | ---: | ---: |
-| agent.checkpoints | 2 | 9271 | 2 | 0 |
-| agent.events | 215529 | 307555 | 215440 | 89 |
-| agent.lanes | 45 | 174 | 30 | 15 |
-| agent.repo_snapshots | 7 | 4 | 4 | 3 |
-| agent.repo_task_lane_ledger | 3702 | 9669 | 3313 | 389 |
-| agent.tasks | 9028 | 17792 | 9023 | 5 |
-| agent.watermarks | 5 | 6 | 2 | 3 |
-| agent.workers | 34 | 65 | 0 | 34 |
-| **Total** | **228352** | **344536** | **227814** | **538** |
+| No-replay source            | Archive/source | Destination rows | Present keys | Missing keys |
+| --------------------------- | -------------: | ---------------: | -----------: | -----------: |
+| agent.checkpoints           |              2 |             9271 |            2 |            0 |
+| agent.events                |         215529 |           307555 |       215440 |           89 |
+| agent.lanes                 |             45 |              174 |           30 |           15 |
+| agent.repo_snapshots        |              7 |                4 |            4 |            3 |
+| agent.repo_task_lane_ledger |           3702 |             9669 |         3313 |          389 |
+| agent.tasks                 |           9028 |            17792 |         9023 |            5 |
+| agent.watermarks            |              5 |                6 |            2 |            3 |
+| agent.workers               |             34 |               65 |            0 |           34 |
+| **Total**                   |     **228352** |       **344536** |   **227814** |      **538** |
 
 `agent.leases` is separately archive-only-empty (0 rows), not a ninth
 key-reconciled row. Summed destination counts are bookkeeping across eight

@@ -39,7 +39,9 @@ class MeshWatchdogConfigTests(unittest.TestCase):
                     r"type = lib\.types\.addCheck\s*\(lib\.types\.listOf\s*\(lib\.types\.enum",
                 )
                 self.assertIn("(values: values != [ ])", declaration)
-                enum = re.search(r"lib\.types\.enum\s*\[(.*?)\]", declaration, re.DOTALL)
+                enum = re.search(
+                    r"lib\.types\.enum\s*\[(.*?)\]", declaration, re.DOTALL
+                )
                 default = re.search(r"default = \[(.*?)\];", declaration, re.DOTALL)
                 self.assertIsNotNone(enum)
                 self.assertIsNotNone(default)

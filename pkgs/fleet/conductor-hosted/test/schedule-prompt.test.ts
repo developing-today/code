@@ -24,7 +24,7 @@ test("the laptop conductor holds the hosted lease around its session cycle", () 
   expect(prompt).toContain("FINALIZE LAPTOP CYCLE (always run after a successful claim, including on errors)");
   expect(prompt).toContain("put the exact failing command/result in `notes`");
   expect(prompt).toContain("use `null` for unmeasured counts");
-  expect(prompt).toContain("driver: \"laptop\"");
+  expect(prompt).toContain('driver: "laptop"');
   expect(prompt).toContain("finished_at");
   expect(finalize).toBeGreaterThan(lease);
   expect(record).toBeGreaterThan(finalize);

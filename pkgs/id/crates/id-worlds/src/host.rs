@@ -1143,6 +1143,21 @@ impl HostLifecycle {
         self.lock().worlds.get(name).map(|record| record.state)
     }
 
+    /// Whether an existing catalog record exactly matches `partition`.
+    ///
+    /// `None` means there is no catalog record; this read-only check does not
+    /// admit or wake it, and creation may still admit a genuinely absent name.
+    pub(crate) fn catalog_partition_matches(
+        &self,
+        name: &str,
+        partition: Option<&str>,
+    ) -> Option<bool> {
+        self.lock()
+            .worlds
+            .get(name)
+            .map(|record| record.jurisdiction() == partition)
+    }
+
     /// A copy of the host file as it stands.
     pub fn snapshot(&self) -> HostFile {
         self.lock().clone()

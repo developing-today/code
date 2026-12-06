@@ -1,6 +1,6 @@
 //! Small JNI surface for the Kotlin Android shell.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, LazyLock, Mutex,
@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use jni::JNIEnv;
 use jni::objects::{JObject, JString};
-use jni::sys::{jboolean, jint, jlong, jstring};
+use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use serde::Serialize;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
@@ -19,8 +19,8 @@ use zeroize::{Zeroize, Zeroizing};
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
 use crate::{
-    RemoteSessionUpdate, RemoteView, bind_public_client_endpoint, join_world_session,
-    parse_endpoint_addr,
+    RemoteSessionUpdate, RemoteView, android_input::AndroidInputQueue, bind_public_client_endpoint,
+    join_world_session, parse_endpoint_addr,
 };
 
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
@@ -44,7 +44,7 @@ struct SessionControl {
     /// Raw touch samples queued by the UI thread (`nativeTouch`),
     /// drained in order by the session worker thread, which owns the
     /// gesture translator and the live session.
-    touches: Mutex<VecDeque<TouchInput>>,
+    touches: Mutex<AndroidInputQueue>,
     /// The session's monotonic clock origin: `Down` and `Up` samples
     /// and the long-press timer are stamped against it.
     started: Instant,
@@ -128,7 +128,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             notice: None,
         }),
         cancel,
-        touches: Mutex::new(VecDeque::new()),
+        touches: Mutex::new(AndroidInputQueue::default()),
         started: Instant::now(),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
@@ -193,7 +193,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                                 let queued: Vec<TouchInput> = session_control
                                     .touches
                                     .lock()
-                                    .map(|mut touches| touches.drain(..).collect())
+                                    .map(|mut touches| touches.drain().collect())
                                     .unwrap_or_default();
                                 let mut outputs = Vec::new();
                                 for sample in queued {
@@ -362,9 +362,60 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeTouch(
                     .touches
                     .lock()
                     .ok()
-                    .map(|mut touches| touches.push_back(sample))
+                    .map(|mut touches| touches.push_touch(sample))
             });
-        u8::from(queued.is_some())
+        if queued == Some(false) {
+            if let Some(control) = SESSIONS
+                .lock()
+                .ok()
+                .and_then(|sessions| sessions.get(&id).cloned())
+            {
+                note_refusals(
+                    &control,
+                    vec!["touch queue full: contacts cancelled".to_owned()],
+                );
+            }
+        }
+        u8::from(queued == Some(true))
+    }))
+    .unwrap_or(0)
+}
+
+/// Queue a bounded release-only fling in surface cells/second. The shared
+/// queue refuses active contacts, multi-touch and invalid inputs atomically.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFling(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    id: jlong,
+    x: jint,
+    y: jint,
+    vx: jdouble,
+    vy: jdouble,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let control = SESSIONS
+            .lock()
+            .ok()
+            .and_then(|sessions| sessions.get(&id).cloned());
+        let Some(control) = control else {
+            return 0;
+        };
+        let accepted = control
+            .touches
+            .lock()
+            .ok()
+            .is_some_and(|mut touches| touches.push_fling(x, y, vx, vy));
+        if !accepted {
+            note_refusals(
+                &control,
+                vec![
+                    "fling refused: active contact, multi-touch, invalid input or queue capacity"
+                        .to_owned(),
+                ],
+            );
+        }
+        u8::from(accepted)
     }))
     .unwrap_or(0)
 }

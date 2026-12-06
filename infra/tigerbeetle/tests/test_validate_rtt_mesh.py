@@ -4,6 +4,7 @@ Oracles: complete directed-graph model, nearest-rank definition, explicit inclus
 policy inequalities, and permutation invariance. CLI oracle: argparse usage exit 2
 must precede attempts to open the deliberately nonexistent input.
 """
+
 import copy
 import importlib.util
 import itertools
@@ -23,11 +24,18 @@ spec.loader.exec_module(mesh)
 
 
 def fixture():
-    return {"sites": ["a", "b", "c"], "paths": [
-        {"source": a, "destination": b, "duration_seconds": 86400,
-         "samples_ms": [1, 2, 3, 4, None]}
-        for a, b in itertools.permutations(["a", "b", "c"], 2)
-    ]}
+    return {
+        "sites": ["a", "b", "c"],
+        "paths": [
+            {
+                "source": a,
+                "destination": b,
+                "duration_seconds": 86400,
+                "samples_ms": [1, 2, 3, 4, None],
+            }
+            for a, b in itertools.permutations(["a", "b", "c"], 2)
+        ],
+    }
 
 
 class MeshTests(unittest.TestCase):
@@ -39,8 +47,9 @@ class MeshTests(unittest.TestCase):
     def test_missing_reverse_path(self):
         """Oracle: every ordered distinct site pair must occur exactly once."""
         data = fixture()
-        data["paths"] = [p for p in data["paths"]
-                         if (p["source"], p["destination"]) != ("b", "a")]
+        data["paths"] = [
+            p for p in data["paths"] if (p["source"], p["destination"]) != ("b", "a")
+        ]
         with self.assertRaisesRegex(ValueError, "missing"):
             self.validate(data)
 
@@ -58,7 +67,17 @@ class MeshTests(unittest.TestCase):
 
     def test_invalid_samples(self):
         """Oracle: successful samples are finite, nonnegative real numbers, not bool."""
-        for value in [True, False, float("nan"), float("inf"), -float("inf"), -1, "1", {}, []]:
+        for value in [
+            True,
+            False,
+            float("nan"),
+            float("inf"),
+            -float("inf"),
+            -1,
+            "1",
+            {},
+            [],
+        ]:
             with self.subTest(value=value):
                 data = fixture()
                 data["paths"][0]["samples_ms"].append(value)
@@ -143,12 +162,26 @@ class MeshTests(unittest.TestCase):
 
     def test_cli_strict_before_read(self):
         """Oracle: invalid CLI exits 2 with usage, never nonexistent-file error."""
-        base = [sys.executable, str(SCRIPT), "--input", "/nonexistent/rtt-mesh.json",
-                "--max-p95-ms", "4", "--max-loss-fraction", "0.2",
-                "--min-successful-samples", "2"]
-        for extra in [["--unknown"], ["stray"], ["--max-p95-ms"],
-                      ["--max-p95", "4"], ["--max-p95-ms", "nan"],
-                      ["--min-successful-samples", "1"]]:
+        base = [
+            sys.executable,
+            str(SCRIPT),
+            "--input",
+            "/nonexistent/rtt-mesh.json",
+            "--max-p95-ms",
+            "4",
+            "--max-loss-fraction",
+            "0.2",
+            "--min-successful-samples",
+            "2",
+        ]
+        for extra in [
+            ["--unknown"],
+            ["stray"],
+            ["--max-p95-ms"],
+            ["--max-p95", "4"],
+            ["--max-p95-ms", "nan"],
+            ["--min-successful-samples", "1"],
+        ]:
             run = subprocess.run(base + extra, capture_output=True, text=True)
             with self.subTest(extra=extra):
                 self.assertEqual(run.returncode, 2)
@@ -160,15 +193,23 @@ class MeshTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "mesh.json"
             path.write_text(json.dumps(fixture()))
-            base = [sys.executable, str(SCRIPT), f"--input={path}",
-                    "--max-p95-ms=4", "--max-loss-fraction=0.2", "--min-successful-samples=2"]
+            base = [
+                sys.executable,
+                str(SCRIPT),
+                f"--input={path}",
+                "--max-p95-ms=4",
+                "--max-loss-fraction=0.2",
+                "--min-successful-samples=2",
+            ]
             run = subprocess.run(base, capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue(json.loads(run.stdout)["passed"])
-            run = subprocess.run(base + ["--max-p95-ms=3"], capture_output=True, text=True)
+            run = subprocess.run(
+                base + ["--max-p95-ms=3"], capture_output=True, text=True
+            )
             self.assertEqual(run.returncode, 1)
             self.assertFalse(json.loads(run.stdout)["passed"])
-            for raw in ['{"sites":[],"sites":[]}', '{"sites":NaN}', '[]', '{']:
+            for raw in ['{"sites":[],"sites":[]}', '{"sites":NaN}', "[]", "{"]:
                 path.write_text(raw)
                 run = subprocess.run(base, capture_output=True, text=True)
                 self.assertEqual(run.returncode, 2)
