@@ -178,6 +178,10 @@ export function getTests() {
           );
 
           // Interact: post live message to Global Stream & launch BG game session
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'J1 __idWasmHost ready',
+          });
           await page.fill('#stream-input', 'Journey 1 live stream post');
           await page.click('#stream-submit');
           await page.evaluate(`new Promise((resolve, reject) => {
@@ -515,8 +519,20 @@ export function getTests() {
           });
           const editorInfo = await page.queryInfo('#editor-container');
           ctx.assert.assert(editorInfo.exists && editorInfo.visible, 'J4 #editor-container must be visible');
+          await page.waitForFunction(
+            'typeof window.__idDraftState === "object" && window.__idDraftState !== null && typeof window.__idWasmHost === "object"',
+            { timeoutMs: 5000, label: 'J4 draft handler script ready' },
+          );
           await page.click('#simulate-offline-btn');
+          await page.waitForFunction('Boolean(window.__idDraftState?.offline)', {
+            timeoutMs: 3000,
+            label: 'J4 offline mode engaged',
+          });
           await page.fill('#editor-textarea', obs.data.body);
+          await page.waitForFunction('Boolean(window.__idDraftState?.persisted)', {
+            timeoutMs: 3000,
+            label: 'J4 offline edit persisted',
+          }).catch(() => false);
           const persisted = await page.evaluate('Boolean(window.__idDraftState?.persisted)');
           ctx.assert.assertEqual(persisted, true, 'J4 offline edit must persist draft locally');
           await page.click('#reopen-online-btn');

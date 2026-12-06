@@ -327,6 +327,10 @@ class PageController {
       await this.cdp.send('Page.enable', {}, rem('Page.enable'));
       await this.cdp.send('Page.setLifecycleEventsEnabled', { enabled: true }, rem('Page.setLifecycleEventsEnabled'));
       await this.cdp.send('Runtime.enable', {}, rem('Runtime.enable'));
+      // Bypass Chrome's asynchronous cold-profile HTTP disk cache init, which otherwise
+      // intermittently aborts parallel ES module / WASM subresource fetches with status 0.
+      await this.cdp.send('Network.enable', {}, rem('Network.enable'));
+      await this.cdp.send('Network.setCacheDisabled', { cacheDisabled: true }, rem('Network.setCacheDisabled'));
       await this.setViewport(width, height, { mobile, timeoutMs: rem('setViewport') });
 
       if (settleInitial) {
@@ -745,6 +749,289 @@ class PageController {
     }
   }
 
+  /**
+   * Wait for a genuine new document navigation triggered by `actionFn` (e.g. clicking
+   * a native `<form method="POST">` submit button). Combines CDP navigation/lifecycle
+   * events with `Page.getFrameTree` + `document.readyState` fallback polling so missed
+   * `Page.loadEventFired` events during Chrome `--headless=new` renderer swaps do not
+   * hang, while still failing if no new navigation commits before `timeoutMs`.
+   */
+  async waitForNavigationAfter(actionFn, { timeoutMs = 10000 } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    const remainingMs = () => deadline - Date.now();
+    const requireRemaining = (phase) => {
+      const rem = remainingMs();
+      if (rem <= 0) {
+        throw new TimeoutError(`waitForNavigationAfter (${phase})`, timeoutMs);
+      }
+      return rem;
+    };
+
+    const { frameTree: beforeTree } = await this.cdp.send(
+      'Page.getFrameTree',
+      {},
+      requireRemaining('pre-action Page.getFrameTree'),
+    );
+    const targetFrameId = beforeTree?.frame?.id || '';
+    const initialLoaderId = beforeTree?.frame?.loaderId || '';
+
+    const events = [];
+    let signalResolve = null;
+    const notifyEvent = () => {
+      if (signalResolve) {
+        const r = signalResolve;
+        signalResolve = null;
+        r();
+      }
+    };
+
+    let targetCrashed = false;
+    const unsubs = [
+      this.cdp.on('Page.frameNavigated', (params) => {
+        events.push({
+          kind: 'frameNavigated',
+          frameId: params?.frame?.id || '',
+          loaderId: params?.frame?.loaderId || '',
+          url: params?.frame?.url || '',
+        });
+        notifyEvent();
+      }),
+      this.cdp.on('Page.lifecycleEvent', (params) => {
+        events.push({
+          kind: 'lifecycle',
+          name: params?.name || '',
+          frameId: params?.frameId || '',
+          loaderId: params?.loaderId || '',
+        });
+        notifyEvent();
+      }),
+      this.cdp.on('Page.frameStoppedLoading', (params) => {
+        events.push({
+          kind: 'frameStoppedLoading',
+          frameId: params?.frameId || '',
+        });
+        notifyEvent();
+      }),
+      this.cdp.on('Page.loadEventFired', () => {
+        events.push({ kind: 'loadEventFired', frameId: targetFrameId });
+        notifyEvent();
+      }),
+      this.cdp.on('Inspector.targetCrashed', () => {
+        targetCrashed = true;
+        notifyEvent();
+      }),
+    ];
+
+    let recoverUrlAfterCrash = null;
+    let recoveredLoaderId = '';
+    try {
+      await actionFn();
+
+      let polledLoaderId = '';
+      let polledNavigatedUrl = '';
+      let lastInspectedEventCount = -1;
+      let nextFallbackCheckAt = Date.now() + NAV_FALLBACK_POLL_MS;
+
+      const evaluateEvents = () => {
+        let activeLoaderId = polledLoaderId;
+        let sawNewLoader = Boolean(activeLoaderId && activeLoaderId !== initialLoaderId);
+        let navigatedUrl = polledNavigatedUrl;
+        let loadSignal = false;
+        let errorUrl = null;
+
+        for (const ev of events) {
+          if (targetFrameId && ev.frameId && ev.frameId !== targetFrameId) {
+            continue;
+          }
+          if (ev.kind === 'frameNavigated') {
+            if (isChromeErrorUrl(ev.url)) {
+              errorUrl = ev.url;
+            } else if (ev.loaderId && ev.loaderId !== initialLoaderId) {
+              activeLoaderId = ev.loaderId;
+              sawNewLoader = true;
+              if (ev.url) navigatedUrl = ev.url;
+              loadSignal = false;
+            } else if (!initialLoaderId && ev.url) {
+              sawNewLoader = true;
+              navigatedUrl = ev.url;
+              loadSignal = false;
+            }
+          } else if (ev.kind === 'lifecycle') {
+            if (ev.loaderId && ev.loaderId !== initialLoaderId) {
+              activeLoaderId = ev.loaderId;
+              sawNewLoader = true;
+              if (ev.name === 'load') {
+                loadSignal = true;
+              }
+            }
+          } else if (ev.kind === 'loadEventFired' || ev.kind === 'frameStoppedLoading') {
+            if (sawNewLoader) {
+              loadSignal = true;
+            }
+          }
+        }
+
+        return { activeLoaderId, sawNewLoader, navigatedUrl, loadSignal, errorUrl };
+      };
+
+      while (true) {
+        const evCountAtLoopStart = events.length;
+        const evState = evaluateEvents();
+
+        if (evState.errorUrl) {
+          throw new E2EAssertionError(`Navigation after action failed: landed on ${evState.errorUrl}`, {
+            code: 'NAVIGATION_FAILED',
+          });
+        }
+
+        if (targetCrashed) {
+          if (evState.sawNewLoader && evState.navigatedUrl && !isChromeErrorUrl(evState.navigatedUrl)) {
+            recoverUrlAfterCrash = evState.navigatedUrl;
+            recoveredLoaderId = evState.activeLoaderId;
+            break;
+          }
+          throw new E2EAssertionError('Navigation after action failed: target renderer crashed', {
+            code: 'CDP_TARGET_CRASHED',
+          });
+        }
+
+        const now = Date.now();
+        if (deadline - now <= 0) {
+          throw new TimeoutError('waitForNavigationAfter exceeded timeout before readyState complete', timeoutMs);
+        }
+
+        const hasNewLoadEvent = evState.loadSignal && evCountAtLoopStart !== lastInspectedEventCount;
+        const shouldInspectDom = hasNewLoadEvent || now >= nextFallbackCheckAt;
+
+        if (shouldInspectDom) {
+          lastInspectedEventCount = evCountAtLoopStart;
+          let frameCommitted = evState.sawNewLoader;
+
+          if (!hasNewLoadEvent || !frameCommitted) {
+            try {
+              const { frameTree } = await this.cdp.send(
+                'Page.getFrameTree',
+                {},
+                Math.min(requireRemaining('Page.getFrameTree'), 2000),
+              );
+              const mainFrame = frameTree?.frame;
+              const frameUrl = mainFrame?.url || '';
+              const frameLoaderId = mainFrame?.loaderId || '';
+              if (isChromeErrorUrl(frameUrl)) {
+                throw new E2EAssertionError(`Navigation after action failed: landed on ${frameUrl}`, {
+                  code: 'NAVIGATION_FAILED',
+                });
+              }
+              if (frameLoaderId && frameLoaderId !== initialLoaderId) {
+                polledLoaderId = frameLoaderId;
+                if (frameUrl) polledNavigatedUrl = frameUrl;
+                frameCommitted = true;
+              }
+            } catch (err) {
+              if (err?.code === 'CDP_TARGET_CRASHED' || targetCrashed) {
+                targetCrashed = true;
+                continue;
+              }
+              if (err instanceof TimeoutError && targetCrashed) {
+                continue;
+              }
+              throw err;
+            }
+          }
+
+          if (frameCommitted) {
+            let pageState = null;
+            try {
+              pageState = await this.evaluate(
+                '({ readyState: document.readyState, href: window.location.href })',
+                { timeoutMs: Math.min(requireRemaining('readyState check'), 2000) },
+              );
+            } catch (err) {
+              if (err?.code === 'CDP_TARGET_CRASHED' || targetCrashed) {
+                targetCrashed = true;
+                continue;
+              }
+              if (err instanceof TimeoutError || this.cdp.closed) {
+                throw err;
+              }
+              if (!isTransientEvalContextError(err)) {
+                throw err;
+              }
+            }
+
+            if (pageState) {
+              if (isChromeErrorUrl(pageState.href)) {
+                throw new E2EAssertionError(`Navigation after action failed: landed on ${pageState.href}`, {
+                  code: 'NAVIGATION_FAILED',
+                });
+              }
+              if (pageState.readyState === 'complete') {
+                return { url: pageState.href, loaderId: polledLoaderId || evState.activeLoaderId };
+              }
+            }
+          }
+
+          nextFallbackCheckAt = Date.now() + NAV_FALLBACK_POLL_MS;
+        }
+
+        if (events.length !== evCountAtLoopStart || targetCrashed) {
+          continue;
+        }
+
+        const waitMs = Math.min(
+          Math.max(1, nextFallbackCheckAt - Date.now()),
+          Math.max(0, deadline - Date.now()),
+        );
+        if (waitMs <= 0) {
+          throw new TimeoutError('waitForNavigationAfter exceeded timeout before readyState complete', timeoutMs);
+        }
+
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            if (signalResolve === finish) {
+              signalResolve = null;
+            }
+            resolve();
+          };
+          const timer = setTimeout(finish, waitMs);
+          signalResolve = finish;
+          if (events.length !== evCountAtLoopStart || targetCrashed || this.cdp.closed) {
+            finish();
+          }
+        });
+        if (this.cdp.closed) {
+          throw new E2EAssertionError('CDP session closed while waiting for post-action navigation');
+        }
+      }
+    } finally {
+      for (const unsub of unsubs) {
+        unsub();
+      }
+    }
+
+    if (recoverUrlAfterCrash) {
+      // Chrome --headless=new intermittently crashes the renderer right after committing
+      // a 303 redirect target that mounts WASM. Revive the renderer with a pure GET to the
+      // already-committed post-redirect URL (never re-submitting any POST request).
+      const rem = requireRemaining('crash recovery');
+      await this.cdp.send('Page.setLifecycleEventsEnabled', { enabled: true }, Math.min(250, rem)).catch(() => {});
+      if (this.lastViewport) {
+        await this.setViewport(this.lastViewport.width, this.lastViewport.height, {
+          deviceScaleFactor: this.lastViewport.deviceScaleFactor,
+          mobile: this.lastViewport.mobile,
+          timeoutMs: Math.min(250, rem),
+        }).catch(() => {});
+      }
+      await this.goto(recoverUrlAfterCrash, { timeoutMs: requireRemaining('crash recovery goto') });
+      return { url: recoverUrlAfterCrash, loaderId: recoveredLoaderId };
+    }
+    return { url: '', loaderId: '' };
+  }
+
   async setContent(html, { timeoutMs = 10000 } = {}) {
     const deadline = Date.now() + timeoutMs;
     const { frameTree } = await this.cdp.send('Page.getFrameTree', {}, timeoutMs);
@@ -862,6 +1149,34 @@ class PageController {
     }
   }
 
+  async waitForFunction(expression, { timeoutMs = 5000, pollMs = 25, label = 'waitForFunction' } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new TimeoutError(label, timeoutMs);
+      }
+      try {
+        const value = await this.evaluate(expression, { timeoutMs: remaining });
+        if (value) {
+          return value;
+        }
+      } catch (err) {
+        if (err instanceof TimeoutError || this.cdp.closed) {
+          throw err;
+        }
+        if (!isTransientEvalContextError(err)) {
+          throw err;
+        }
+      }
+      const sleepMs = Math.min(pollMs, Math.max(0, deadline - Date.now()));
+      if (sleepMs <= 0) {
+        throw new TimeoutError(label, timeoutMs);
+      }
+      await new Promise((r) => setTimeout(r, sleepMs));
+    }
+  }
+
   async checkNoHorizontalOverflow(tolerancePx = 1) {
     return this.evaluate(`(() => {
       const innerWidth = window.innerWidth;
@@ -955,6 +1270,9 @@ export async function launchBrowser({ executablePath = null, timeoutMs = 15000 }
     '--no-default-browser-check',
     '--disable-background-networking',
     '--disable-extensions',
+    '--no-proxy-server',
+    '--disk-cache-size=1',
+    '--enable-features=NetworkServiceInProcess',
     '--disable-features=RenderDocument,BackForwardCache,PaintHolding,SpareRendererForSitePerProcess',
     '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
@@ -1022,7 +1340,6 @@ export async function launchBrowser({ executablePath = null, timeoutMs = 15000 }
   });
 
   const openPages = [];
-  let usedInitialTarget = false;
 
   async function listPageTargets() {
     let lastErr;
@@ -1074,13 +1391,18 @@ export async function launchBrowser({ executablePath = null, timeoutMs = 15000 }
         return left;
       };
 
+      // Always open a fresh page target instead of reusing Chrome's initial startup
+      // about:blank tab, which can race with first-run browser initialization and abort
+      // early subresource/module fetches with net::ERR_ABORTED.
       let target;
-      if (!usedInitialTarget) {
-        usedInitialTarget = true;
-        const targets = await listPageTargets();
-        target = targets[0] ?? (await createNewPageTarget());
-      } else {
+      try {
         target = await createNewPageTarget();
+      } catch {
+        const targets = await listPageTargets();
+        target = targets[0];
+      }
+      if (!target || !target.webSocketDebuggerUrl) {
+        throw new E2EAssertionError('Failed to allocate Chrome CDP page target');
       }
 
       const cdp = new CdpSession(target.webSocketDebuggerUrl);

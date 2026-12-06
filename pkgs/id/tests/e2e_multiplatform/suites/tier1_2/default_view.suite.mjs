@@ -111,6 +111,11 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view __idWasmHost ready',
+          });
+          await page.evaluate('window.__idWasmHost.whenIdle()');
 
           // Verify all 4 stream kinds rendered
           const kinds = await page.evaluate(`Array.from(document.querySelectorAll('#stream-entries .stream-entry')).map(e => e.getAttribute('data-kind'))`);
@@ -124,15 +129,7 @@ export function getTests() {
           await page.fill('#stream-reply-to', 'st-1');
           await page.fill('#stream-body', uniqueMsg);
 
-          const waiter = page.cdp.createEventWaiter('Page.loadEventFired', 8000);
-          waiter.promise.catch(() => {});
-          try {
-            await page.click('#stream-submit');
-            await waiter.promise;
-            await page.waitForReadyStateComplete(5000);
-          } finally {
-            waiter.cancel();
-          }
+          await page.waitForNavigationAfter(() => page.click('#stream-submit'), { timeoutMs: 8000 });
 
           // Reload and verify persistence
           await page.goto(`${baseUrl}/`);
@@ -167,6 +164,10 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view __idWasmHost ready',
+          });
           await page.evaluate('window.__idWasmHost.whenIdle()');
 
           const embedUpgrade = await page.evaluate(`(() => {
@@ -263,15 +264,7 @@ export function getTests() {
           // Native HTML <form method="POST"> submission without JS
           const msg = `ZeroJS POST ${Date.now()}`;
           await page.fill('#stream-body', msg);
-          const waiter = page.cdp.createEventWaiter('Page.loadEventFired', 8000);
-          waiter.promise.catch(() => {});
-          try {
-            await page.click('#stream-submit');
-            await waiter.promise;
-            await page.waitForReadyStateComplete(5000);
-          } finally {
-            waiter.cancel();
-          }
+          await page.waitForNavigationAfter(() => page.click('#stream-submit'), { timeoutMs: 8000 });
 
           await page.goto(`${baseUrl}/`);
           const streamText = (await page.queryInfo('#stream-entries')).text;
@@ -423,6 +416,10 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view __idWasmHost ready',
+          });
           await page.evaluate('window.__idWasmHost.whenIdle()');
           ctx.assert.assertEqual(
             await page.evaluate('window.__idWasmHost.isRealSessionPool()'),

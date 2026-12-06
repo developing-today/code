@@ -1229,6 +1229,10 @@ export function getTests() {
           });
 
           // 1. Start/capture live background WASM game session via WasmSessionPool
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'T3 __idWasmHost ready',
+          });
           await page.evaluate('window.__idWasmHost.whenIdle()');
           await page.click('#launch-bg-game-btn');
           await page.evaluate('window.__idWasmHost.whenIdle()');
@@ -1246,8 +1250,20 @@ export function getTests() {
           // 2. Verify #editor-container & #17070 offline draft reopen enables #save-btn
           const editorInfo = await page.queryInfo('#editor-container');
           ctx.assert.assert(editorInfo.exists && editorInfo.visible, '#editor-container must be visible');
+          await page.waitForFunction(
+            'typeof window.__idDraftState === "object" && window.__idDraftState !== null',
+            { timeoutMs: 5000, label: 'T3 draft handler script ready' },
+          );
           await page.click('#simulate-offline-btn');
+          await page.waitForFunction('Boolean(window.__idDraftState?.offline)', {
+            timeoutMs: 3000,
+            label: 'T3 offline mode engaged',
+          });
           await page.fill('#editor-textarea', 'Offline edited draft content #17070');
+          await page.waitForFunction('Boolean(window.__idDraftState?.persisted)', {
+            timeoutMs: 3000,
+            label: 'T3 offline edit persisted',
+          }).catch(() => false);
           const persisted = await page.evaluate('Boolean(window.__idDraftState?.persisted)');
           ctx.assert.assertEqual(persisted, true, 'Offline edit must persist draft locally');
 
