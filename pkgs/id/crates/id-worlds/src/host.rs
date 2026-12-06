@@ -4580,7 +4580,7 @@ mod tests {
                 },
             );
         }
-        let owners = [crate::world::OwnerAssignment {
+        let owners = [OwnerAssignment {
             entity_ref: "entity-1".to_owned(),
             owner: crate::world::EntityOwner {
                 region: "region-a".to_owned(),
