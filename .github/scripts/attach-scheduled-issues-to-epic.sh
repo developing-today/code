@@ -51,21 +51,30 @@ for issue in "$bolt" "$palette" "$suggestions"; do
   gh issue edit "$issue" --repo "$repo" --add-label epic/scheduled-tasks
 
   ids="$(gh api graphql \
-    -f query='query($owner:String!,$name:String!,$parent:Int!,$child:Int!){repository(owner:$owner,name:$name){parent:issue(number:$parent){id} child:issue(number:$child){id}}}' \
+    -f query='query($owner:String!,$name:String!,$parent:Int!,$child:Int!){repository(owner:$owner,name:$name){parent:issue(number:$parent){id} child:issue(number:$child){id parent{id number}}}}' \
     -F owner=developing-today \
     -F name=code \
     -F parent=8979 \
     -F child="$issue")"
   parent_id="$(jq -er '.data.repository.parent.id // empty' <<<"$ids")"
   child_id="$(jq -er '.data.repository.child.id // empty' <<<"$ids")"
+  child_parent_id="$(jq -r '.data.repository.child.parent.id // empty' <<<"$ids")"
   [[ -n "$parent_id" && -n "$child_id" ]] || { echo "::error::could not resolve epic and child issue IDs for #$issue" >&2; exit 1; }
+  if [[ -n "$child_parent_id" ]]; then
+    if [[ "$child_parent_id" == "$parent_id" ]]; then
+      echo "Issue #$issue is already a sub-issue of #8979"
+      continue
+    fi
+    echo "::error::issue #$issue already has a different native parent; refusing to replace it" >&2
+    exit 1
+  fi
 
   linked="$(gh api graphql \
-    -f query='mutation($issueId:ID!,$parentIssueId:ID!){addSubIssue(input:{issueId:$issueId,parentIssueId:$parentIssueId}){issue{id number}}}' \
-    -F issueId="$child_id" \
-    -F parentIssueId="$parent_id")"
+    -f query='mutation($issueId:ID!,$subIssueId:ID!){addSubIssue(input:{issueId:$issueId,subIssueId:$subIssueId}){subIssue{id number}}}' \
+    -F issueId="$parent_id" \
+    -F subIssueId="$child_id")"
   jq -e --arg id "$child_id" --argjson number "$issue" \
-    '.data.addSubIssue.issue.id == $id and .data.addSubIssue.issue.number == $number' \
+    '.data.addSubIssue.subIssue.id == $id and .data.addSubIssue.subIssue.number == $number' \
     <<<"$linked" >/dev/null || {
     echo "::error::native sub-issue relationship was not confirmed for #$issue under #8979" >&2
     exit 1

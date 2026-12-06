@@ -21,14 +21,23 @@ if [[ "$*" == *'query($owner:String!'* ]]; then
   for arg in "$@"; do
     [[ "$arg" == child=* ]] && child="${arg#child=}"
   done
-  printf '{"data":{"repository":{"parent":{"id":"PARENT_ID"},"child":{"id":"CHILD_%s"}}}}\n' "$child"
+  if [[ "${EXISTING_PARENT:-none}" == same ]]; then
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID"},"child":{"id":"CHILD_%s","parent":{"id":"PARENT_ID","number":8979}}}}}\n' "$child"
+  elif [[ "${EXISTING_PARENT:-none}" == other ]]; then
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID"},"child":{"id":"CHILD_%s","parent":{"id":"OTHER_PARENT","number":12}}}}}\n' "$child"
+  else
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID"},"child":{"id":"CHILD_%s","parent":null}}}}\n' "$child"
+  fi
 elif [[ "$*" == *addSubIssue* ]]; then
+  parent=""
   child=""
   for arg in "$@"; do
-    [[ "$arg" == issueId=* ]] && child="${arg#issueId=}"
+    [[ "$arg" == issueId=* ]] && parent="${arg#issueId=}"
+    [[ "$arg" == subIssueId=* ]] && child="${arg#subIssueId=}"
   done
   number="${child#CHILD_}"
-  printf '{"data":{"addSubIssue":{"issue":{"id":"%s","number":%s}}}}\n' "$child" "$number"
+  [[ "$parent" == PARENT_ID ]] || exit 1
+  printf '{"data":{"addSubIssue":{"subIssue":{"id":"%s","number":%s}}}}\n' "$child" "$number"
 fi
 MOCK
 chmod +x "$tmp/gh"
@@ -41,9 +50,9 @@ bash "$root/attach-scheduled-issues-to-epic.sh" \
 for issue in 101 202 303; do
   grep -F "issue edit $issue --repo developing-today/code --add-label epic/scheduled-tasks" "$GH_CALLS" >/dev/null
   grep -F -- "-F child=$issue" "$GH_CALLS" >/dev/null
-  grep -F -- "-F issueId=CHILD_$issue" "$GH_CALLS" >/dev/null
+  grep -F -- "-F subIssueId=CHILD_$issue" "$GH_CALLS" >/dev/null
 done
-grep -F -- '-F parentIssueId=PARENT_ID' "$GH_CALLS" >/dev/null
+grep -F -- '-F issueId=PARENT_ID' "$GH_CALLS" >/dev/null
 [[ "$(grep -c addSubIssue "$GH_CALLS")" == 3 ]]
 
 : >"$GH_CALLS"
@@ -55,6 +64,20 @@ bash "$root/attach-scheduled-issues-to-epic.sh" \
 bash "$root/attach-scheduled-issues-to-epic.sh" \
   --repo developing-today/zettel --bolt 101 --palette 202 --suggestions 303
 test ! -s "$GH_CALLS"
+
+: >"$GH_CALLS"
+EXISTING_PARENT=same bash "$root/attach-scheduled-issues-to-epic.sh" \
+  --repo developing-today/code --bolt 404
+grep -F 'issue edit 404 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
+! grep -F addSubIssue "$GH_CALLS" >/dev/null
+
+: >"$GH_CALLS"
+if EXISTING_PARENT=other bash "$root/attach-scheduled-issues-to-epic.sh" \
+  --repo developing-today/code --bolt 505; then
+  echo "expected a conflicting native parent to fail" >&2
+  exit 1
+fi
+! grep -F addSubIssue "$GH_CALLS" >/dev/null
 
 if FAIL_MUTATION=1 bash "$root/attach-scheduled-issues-to-epic.sh" \
   --repo developing-today/code --bolt 101; then
