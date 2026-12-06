@@ -100,7 +100,7 @@ def main():
                                  if r["phase"] == "batch"),
     }
     report = {"run_url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
-              "oracle": "exit 0 + exact marker present + tier announced; failed latency excluded",
+              "oracle": "exit 0 + exact marker with terminal CR/LF normalization + tier announced; failed latency excluded",
               "samples": samples, "summary": summaries, "checks": checks}
     output = Path(os.environ.get("FLEET_OUTPUT_DIR", "target/fleet-output"))
     output.mkdir(parents=True, exist_ok=True)
