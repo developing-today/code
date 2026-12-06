@@ -50,6 +50,7 @@ members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -75,6 +76,7 @@ default-members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
   "crates/id-cli",
   "crates/id-import-notion",
   "crates/id-import-atproto",
@@ -113,6 +115,9 @@ dht = ["id-sync/dht", "id-cli/dht"]
 # Rust client, pinned to the harness server version (harness.rs). Off by
 # default so normal builds do not link the client native tb_client library.
 currency-poc-tb = ["dep:tigerbeetle"]
+# Explicitly opt in to the durable currency-registry Postgres adapter.
+# Ordinary `id` builds keep Postgres out of their dependency graph.
+currency-registry-postgres = ["id-currency-registry/postgres"]
 
 [dependencies]
 num-bigint = { version = "0.5.1", optional = true }
@@ -201,7 +206,7 @@ rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tigerbeetle = { version = "=0.17.9", optional = true }
+tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }
 # TOML parser for the server config (P2.9).
 toml = "1"
@@ -267,6 +272,9 @@ id-core = { path = "crates/id-core", default-features = false, features = [
 id-caps = { path = "crates/id-caps", default-features = false, features = [
   "test-provider",
 ] }
+# The NATS JetStream-shaped ordered-stream adapter (slice 9110-08, #10215);
+# its contract tests live in tests/nats_stream_contract.rs. Dev only.
+id-transport-nats = { path = "crates/id-transport-nats" }
 # The versioned config contract (slice 9111-01, #10178); its invariant
 # tests live in tests/config_invariants.rs.
 id-config = { path = "crates/id-config" }

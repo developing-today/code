@@ -6,13 +6,13 @@ Start with a guest that owns its state, describes its view, and does not assume 
 
 The level is a set of input classes, not a ladder. Add a class when a rerun needs that input, and record outward effects separately. In a world manifest that supports this declaration, the optional `[level]` table records `classes` and `outward`. A declaration is not a capability grant or proof of reproducibility. The bundle install gate compares it against the used-capability scan and refuses declarations that omit a required class or outward effects, or whose derivation cannot be certified. See [Capabilities, ceilings and providers](../concepts/capabilities.md) and #18744.
 
-| Input class | What to account for |
-| --- | --- |
-| `declared` | Content-addressed inputs declared before the run; the capability scan does not infer this class. |
-| `journal` | Ordered participant input and the recorded host events consumed by the guest. |
-| `graph_snapshot` | A pinned graph snapshot, not current state; the existing classifier defines this class but does not yet derive it from a registered capability. |
-| `external_captures` | Recorded answers from outside the world, with their capture constraints. |
-| `phase_records` | Records from earlier phases needed to repeat a later phase. |
+| Input class         | What to account for                                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `declared`          | Content-addressed inputs declared before the run; the capability scan does not infer this class.                                                |
+| `journal`           | Ordered participant input and the recorded host events consumed by the guest.                                                                   |
+| `graph_snapshot`    | A pinned graph snapshot, not current state; the existing classifier defines this class but does not yet derive it from a registered capability. |
+| `external_captures` | Recorded answers from outside the world, with their capture constraints.                                                                        |
+| `phase_records`     | Records from earlier phases needed to repeat a later phase.                                                                                     |
 
 An empty derived capability level does not mean there is nothing to record for an interactive replay: the counter has no capability requests, but replaying a session still needs the ordered participant inputs.
 
@@ -33,15 +33,27 @@ For replay evidence, preserve the same initial seed and ordered input fixture. T
 
 These tests pin specific behaviors of the starter. A passing test is evidence for its stated boundary, not certification of every surface.
 
-| Boundary | Automated witness | Limit |
-| --- | --- | --- |
-| Guest runtime | [`shipped_text_counter_keeps_view_and_records_in_sync_after_restore`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/tests/starter_text_counter.rs) checks input, an ignored near-match, and matching view and records after restore. | No transport or renderer. |
-| Browser WebSocket server | [`browser_websocket_can_upload_and_run_a_text_only_roc_module`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/world_ws.rs) uploads the artifact, joins, and observes the plain view move from zero to one. | WebSocket protocol, not DOM or browser rendering. |
-| Signed Firefox browser | [`plain-counter.spec.ts`](https://github.com/developing-today/code/blob/main/pkgs/id/e2e/signed-world-text/plain-counter.spec.ts) follows release verification and consent, then compares plain DOM and records after actual `inc` and an ignored near-match. Select the isolated fixture with `ID_SIGNED_WORLD_E2E_PROGRAM=text-counter` in `signed-world.config.ts`. | The existing nightly Nix check runs it in its own signed loopback process, separate from screen specs. No live deployment, TUI, Gemini, or VM coverage. |
-| Native TUI pane | [`concurrent_live_multi_pane_wasm_renders_screen_text_and_plain_simultaneously`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-tui-shell/tests/world_mux.rs) shows the plain starter alongside a structured guest in a test terminal buffer. | In-process pane presentation, not an interactive remote terminal. |
-| Held HTTP carrier | [`shipped_text_counter_accepts_input_on_held_http_session`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/tests/starter_http_counter.rs) observes zero and one over one SSE stream after separate join and input requests, then verifies leave. | In-process HTTP router, not a TLS deployment. |
+| Boundary                 | Automated witness                                                                                                                                                                                                                                                                                                                                                      | Limit                                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Guest runtime            | [`shipped_text_counter_keeps_view_and_records_in_sync_after_restore`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/tests/starter_text_counter.rs) checks input, an ignored near-match, and matching view and records after restore.                                                                                                     | No transport or renderer.                                                                                                                               |
+| Browser WebSocket server | [`browser_websocket_can_upload_and_run_a_text_only_roc_module`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/world_ws.rs) uploads the artifact, joins, and observes the plain view move from zero to one.                                                                                                                              | WebSocket protocol, not DOM or browser rendering.                                                                                                       |
+| Signed Firefox browser   | [`plain-counter.spec.ts`](https://github.com/developing-today/code/blob/main/pkgs/id/e2e/signed-world-text/plain-counter.spec.ts) follows release verification and consent, then compares plain DOM and records after actual `inc` and an ignored near-match. Select the isolated fixture with `ID_SIGNED_WORLD_E2E_PROGRAM=text-counter` in `signed-world.config.ts`. | The existing nightly Nix check runs it in its own signed loopback process, separate from screen specs. No live deployment, TUI, Gemini, or VM coverage. |
+| Native TUI pane          | [`concurrent_live_multi_pane_wasm_renders_screen_text_and_plain_simultaneously`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-tui-shell/tests/world_mux.rs) shows the plain starter alongside a structured guest in a test terminal buffer.                                                                                                    | In-process pane presentation, not an interactive remote terminal.                                                                                       |
+| Held HTTP carrier        | [`shipped_text_counter_accepts_input_on_held_http_session`](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/tests/starter_http_counter.rs) observes zero and one over one SSE stream after separate join and input requests, then verifies leave.                                                                                             | In-process HTTP router, not a TLS deployment.                                                                                                           |
 
 No entry above establishes Gemini behavior or the complete four-surface exercise. Keep a separate observation for the adapter you use, and identify whether it merely renders a view or accepts guest input. See the [starter catalogue](../research/research-apps.md#first-witnesses-the-repository-already-ships) for the structured screen and bounded-grid recipes.
+
+## Gemini guest contract witness
+
+The standalone [`roc-gemini` demo](../../examples/roc-gemini/demo.roc) is a small interactive guest using the same eight-function program contract as [`roc-world`](../../examples/roc-world/platform.roc): `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore`. Its view contains a semantic page and an `inc` action; the guest's built-in expectations check that `inc` advances the count and that the view is semantic. The source-driven docs test compares both platform contracts and the demo's program record, then checks those two behaviors. The standalone platform serves semantic output as Gemtext and exposes Gemini input prompts, as documented by the [`roc-gemini` example](../../examples/roc-gemini/README.md).
+
+Run the guest's behavior checks with:
+
+```sh
+roc test pkgs/id/examples/roc-gemini/demo.roc
+```
+
+This is a Gemini guest contract witness; it does not establish the unchanged four-surface counter walkthrough, a live TLS request, or complete four-surface conformance. Those checks remain part of the App Development demo.
 
 ## Add a specialization without breaking the baseline
 

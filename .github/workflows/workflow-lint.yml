@@ -97,6 +97,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      - name: Contract test for release-gate watched workflow sync (#20114)
+        run: bash .github/scripts/release-gate.sh --self-test
       - name: Contract tests for the remediation budget (#1782)
         run: bash .github/scripts/main-broken-budget.test.sh
       - name: Contract tests for the find-existing helper (#9546)
