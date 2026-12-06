@@ -151,10 +151,21 @@ describe("MOB-02 source observation provenance", () => {
           generated_at: row.now,
           broker_observed_at: row.observed_at,
           queue: { eligible: true, high_or_above: true },
-          ...(hasClaim ? {
-            claim: { state: "claimed" as const, worker: "worker", fresh: true, session_binding: "verified" as const },
-            session: { value: { provider: "opencode", state: "active" }, source: "session_adapter", observed_at: row.now },
-          } : {}),
+          ...(hasClaim
+            ? {
+                claim: {
+                  state: "claimed" as const,
+                  worker: "worker",
+                  fresh: true,
+                  session_binding: "verified" as const,
+                },
+                session: {
+                  value: { provider: "opencode", state: "active" },
+                  source: "session_adapter",
+                  observed_at: row.now,
+                },
+              }
+            : {}),
         };
         const evidence = buildLifecycleEvidence(input);
         expect(evidence.broker.state).toBe("present");
@@ -164,11 +175,11 @@ describe("MOB-02 source observation provenance", () => {
         // Invalid read time also makes the compatibility lease unprovable;
         // the existing policy checks lease liveness before source freshness.
         const staleColumn = hasClaim && !row.invalid ? "Inbox/Triage" : "Backlog";
-        expect(view.projection.column).toBe(row.fresh
-          ? (hasClaim ? "In Progress" : "Ready")
-          : staleColumn);
+        expect(view.projection.column).toBe(row.fresh ? (hasClaim ? "In Progress" : "Ready") : staleColumn);
         if (!row.fresh) {
-          expect(view.projection.reason_codes).toContain(hasClaim && !row.invalid ? "claim_read_stale" : "eligibility_stale");
+          expect(view.projection.reason_codes).toContain(
+            hasClaim && !row.invalid ? "claim_read_stale" : "eligibility_stale",
+          );
           if (hasClaim && row.invalid) {
             expect(view.projection.reason_codes).toContain("claim_lease_expired_awaiting_reclaim");
           }

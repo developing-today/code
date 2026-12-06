@@ -89,8 +89,11 @@ export function createLedger(env: LedgerEnv): TursoClient {
     // Like the dispatch-hosted consumer, reject SQL errors and incomplete
     // execution lists. Never turn an RPC failure into a second Turso write.
     const expected = body.requests.filter((r) => r.type === "execute").length;
-    if (!Array.isArray(out?.results) || out.results.some((r) => r.type !== "ok") ||
-      out.results.filter((r) => r.response?.type === "execute" && r.response.result).length !== expected) {
+    if (
+      !Array.isArray(out?.results) ||
+      out.results.some((r) => r.type !== "ok") ||
+      out.results.filter((r) => r.response?.type === "execute" && r.response.result).length !== expected
+    ) {
       throw new Error("d1-gateway pipeline failed or returned incomplete results");
     }
     return out;

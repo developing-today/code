@@ -4,14 +4,14 @@
 
 ## Acceptance mapping
 
-| #6299 requirement | Evidence |
-| --- | --- |
-| Refined scope/non-goals/key decisions | Main record: Scope and non-goals, D1–D4, trust-boundary table. |
-| Open questions/rulings explicit | Main record: Questions decided or explicitly deferred; none waits on an owner; schema details have named implementation children and revisit points. |
-| Concrete native-linked follow-ups | #20318, #20319, #20320; native parent #6299 on all three, #20320 blocked_by #20318. |
-| Sibling relationships | Main record: v1 #6296, v2 #6297, v3 #6298; no blanket implementation gate from their open containers. |
-| Phase 14 constraints | Main record and each child: local-first, anyone-hostable, p2p parity, hosted public backstop only. |
-| Live coverage | Pilot tasks 27698, 27699 and 27700: all queued when filed, all claimed by other lanes at the reviewer's 23:45Z readback. |
+| #6299 requirement                     | Evidence                                                                                                                                             |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Refined scope/non-goals/key decisions | Main record: Scope and non-goals, D1–D4, trust-boundary table.                                                                                       |
+| Open questions/rulings explicit       | Main record: Questions decided or explicitly deferred; none waits on an owner; schema details have named implementation children and revisit points. |
+| Concrete native-linked follow-ups     | #20318, #20319, #20320; native parent #6299 on all three, #20320 blocked_by #20318.                                                                  |
+| Sibling relationships                 | Main record: v1 #6296, v2 #6297, v3 #6298; no blanket implementation gate from their open containers.                                                |
+| Phase 14 constraints                  | Main record and each child: local-first, anyone-hostable, p2p parity, hosted public backstop only.                                                   |
+| Live coverage                         | Pilot tasks 27698, 27699 and 27700: all queued when filed, all claimed by other lanes at the reviewer's 23:45Z readback.                             |
 
 ## Live external readback
 

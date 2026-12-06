@@ -296,13 +296,17 @@ class CompletionModelTest(unittest.TestCase):
             "completion_wrong_finalize_operation_prevents_completion: invariant failed at check 1",
         )
 
-    def test_verified_completion_rejects_wrong_finalize_operation_without_mutation(self):
+    def test_verified_completion_rejects_wrong_finalize_operation_without_mutation(
+        self,
+    ):
         # Oracle: all local criteria and effect receipts hold; only the
         # operation identity is wrong. The rejected attempt must be inert.
         model = runner.CompletionModel()
-        self.assertTrue(model.prepare(
-            "worker-A", 1, authorized=True, deps_clear=True, operation="actual-op"
-        ))
+        self.assertTrue(
+            model.prepare(
+                "worker-A", 1, authorized=True, deps_clear=True, operation="actual-op"
+            )
+        )
         self.assertTrue(model.send("worker-A", 1))
         model.apply_remote("actual-op")
         self.assertTrue(model.readback("actual-op"))
@@ -339,9 +343,11 @@ class CompletionModelTest(unittest.TestCase):
     def test_verified_completion_rejects_wrong_state_without_mutation(self):
         # Oracle: only the lifecycle state is wrong; all effects are verified.
         model = runner.CompletionModel()
-        self.assertTrue(model.prepare(
-            "worker-A", 1, authorized=True, deps_clear=True, operation="state-op"
-        ))
+        self.assertTrue(
+            model.prepare(
+                "worker-A", 1, authorized=True, deps_clear=True, operation="state-op"
+            )
+        )
         self.assertTrue(model.send("worker-A", 1))
         model.apply_remote("state-op")
         self.assertTrue(model.readback("state-op"))
@@ -380,9 +386,15 @@ class CompletionModelTest(unittest.TestCase):
     def test_verified_completion_newer_work_survives_restart_without_mutation(self):
         # Oracle: §5.1/§8 newer-work veto with all other conditions met.
         model = runner.CompletionModel()
-        self.assertTrue(model.prepare(
-            "worker-A", 1, authorized=True, deps_clear=True, operation="newer-work-op"
-        ))
+        self.assertTrue(
+            model.prepare(
+                "worker-A",
+                1,
+                authorized=True,
+                deps_clear=True,
+                operation="newer-work-op",
+            )
+        )
         self.assertTrue(model.send("worker-A", 1))
         model.apply_remote("newer-work-op")
         self.assertTrue(model.readback("newer-work-op"))
@@ -422,9 +434,11 @@ class CompletionModelTest(unittest.TestCase):
     def test_verified_completion_hold_survives_restart_without_mutation(self):
         # Oracle: §5.1/§8 hold veto, with all other finalize conditions met.
         model = runner.CompletionModel()
-        self.assertTrue(model.prepare(
-            "worker-A", 1, authorized=True, deps_clear=True, operation="held-op"
-        ))
+        self.assertTrue(
+            model.prepare(
+                "worker-A", 1, authorized=True, deps_clear=True, operation="held-op"
+            )
+        )
         self.assertTrue(model.send("worker-A", 1))
         model.apply_remote("held-op")
         self.assertTrue(model.readback("held-op"))

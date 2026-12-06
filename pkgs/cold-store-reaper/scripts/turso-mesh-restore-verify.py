@@ -76,7 +76,9 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
             or any(not isinstance(path, str) for path in snapshot["paths"])
             or not isinstance(snapshot.get("time"), str)
         ):
-            raise VerificationError(f"database {db}: restic returned a malformed snapshot record")
+            raise VerificationError(
+                f"database {db}: restic returned a malformed snapshot record"
+            )
         try:
             timestamp = datetime.fromisoformat(snapshot["time"].replace("Z", "+00:00"))
         except ValueError as exc:
