@@ -96,9 +96,18 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             Err(e) => die(2, &e),
         }
     }
-    // --session-id: the claiming session's own id, recorded as a
-    // mark on the claimed event when the surface knows it (#8187).
-    if let Some(sid) = args.get("session-id") {
+    // Resolve once for the request mark and model lookup (#16904).
+    // Fleet exports its initialized session; direct OpenCode callers
+    // can supply theirs without remembering --session-id.
+    let explicit_session_id = args.get("session-id");
+    let fleet_session_id = std::env::var("FLEET_SESSION_ID").ok();
+    let opencode_session_id = std::env::var("OPENCODE_SESSION_ID").ok();
+    let session_id = resolve_claim_session_id(
+        explicit_session_id.as_deref(),
+        fleet_session_id.as_deref(),
+        opencode_session_id.as_deref(),
+    );
+    if let Some(sid) = session_id {
         body["session_id"] = json!(sid);
     }
     // --model-provider/--model-id[/--model-variant]: the claiming
@@ -124,12 +133,12 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     }
     // #8176 (2026-11-12 fix): no explicit stamp — derive it from
     // the claiming session's own record when the claim names the
-    // session (--session-id, the dispatch surfaces' form). Claims
-    // that name no session keep the unstamped shape exactly as
+    // session (explicitly or through the launcher environment).
+    // Claims with no session keep the unstamped shape exactly as
     // before; derivation failure never fails the claim.
     if body.get("model_provider").is_none() {
-        if let Some(sid) = args.get("session-id") {
-            if let Some((provider, model, variant)) = derive_claim_model_stamp(&sid) {
+        if let Some(sid) = session_id {
+            if let Some((provider, model, variant)) = derive_claim_model_stamp(sid) {
                 body["model_provider"] = json!(provider);
                 body["model_id"] = json!(model);
                 if let Some(v) = variant {
@@ -279,7 +288,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
         args.has("bind"),
         count,
         args.get("from-session").is_some(),
-        args.get("session-id").as_deref(),
+        session_id,
     ) {
         Ok(bind) => bind,
         Err(e) => die(2, &e),
@@ -330,7 +339,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     // appends below (explicit flags or session-derived — by now
     // both live on the request body).
     let tl_stamp = body_stamp(&body);
-    let tl_session = args.get("session-id");
+    let tl_session = session_id.map(str::to_string);
     let tl_trigger = if args.get("from-session").is_some() {
         "transfer"
     } else {
