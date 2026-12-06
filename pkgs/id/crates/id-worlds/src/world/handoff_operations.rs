@@ -467,7 +467,8 @@ mod tests {
             .insert("arena".to_owned(), crate::host::WorldRecord::default());
         host.bind_jurisdiction("arena", "us").unwrap();
         let mut c = Coordinator::new_for_world(&host.worlds["arena"], "us", 3).unwrap();
-        c.register_owner("entity-1", "region-a", 7).unwrap();
+        c.register_owner_in_jurisdiction("entity-1", "region-a", 7, Some("us"))
+            .unwrap();
         let mut ops = HandoffOperations::new(c);
         let before = ops.coordinator().clone();
         for label in [None, Some("eu"), Some("us")] {

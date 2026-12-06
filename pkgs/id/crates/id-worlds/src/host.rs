@@ -4377,6 +4377,41 @@ mod tests {
     }
 
     #[test]
+    fn owner_jurisdiction_host_catalog_assignment() {
+        // Oracle: shard assignment uses stored catalog labels, never region
+        // names; mismatched authority leaves the complete coordinator untouched.
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        for (name, label) in [("arena", "us"), ("shard", "us"), ("foreign", "eu")] {
+            file.worlds.insert(
+                name.to_owned(),
+                WorldRecord {
+                    jurisdiction: Some(label.to_owned()),
+                    ..WorldRecord::default()
+                },
+            );
+        }
+        let mut ops = file.handoff_operations("arena", 7).unwrap();
+        let before = ops.coordinator().clone();
+        assert!(
+            ops.coordinator_mut()
+                .register_owner_in_jurisdiction(
+                    "e1",
+                    "us",
+                    3,
+                    file.worlds["foreign"].jurisdiction()
+                )
+                .is_err()
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.coordinator_mut()
+            .register_owner_in_jurisdiction("e1", "shard", 3, file.worlds["shard"].jurisdiction())
+            .unwrap();
+        assert_eq!(ops.coordinator().owner_of("e1").unwrap().region, "shard");
+        assert!(!ops.handoffs_enabled());
+    }
+
+    #[test]
     fn host_catalog_refuses_handoff_operations_for_an_unassigned_world() {
         let root = TempDir::new().unwrap();
         let mut file = HostFile::empty(root.path());
