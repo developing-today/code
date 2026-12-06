@@ -1,6 +1,6 @@
 /** Freeze, copy, verify and activate one tenant's state in its WFP UserDO.
- * The central dispatch record is published last, so failures leave the old
- * UserDO authoritative. */
+ * Publish central dispatch only after activation proof; an uncertain
+ * activation leaves the source fenced until recovery proves readiness. */
 import { FailClosed } from "./routing.ts";
 import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
 import type { TenantWorkerActivation } from "./tenancy-registry.ts";
@@ -70,16 +70,21 @@ export async function transferTenantWorkerState(
     throw new FailClosed(400, "invalid_worker_activation", "tenant Worker migration id is malformed");
   }
 
-  const source = record(await ports.sourceState(), "source state");
-  if (
-    source.binding_id !== input.tenantId ||
-    source.jurisdiction !== input.jurisdiction ||
-    typeof source.client_side_encryption !== "boolean"
-  ) {
-    throw new FailClosed(409, "tenant_worker_source_mismatch", "source UserDO does not match this tenant");
-  }
-  const sourceStatus = record(await ports.sourceFence(), "source fence");
+  const sourceStatus = requireOk(record(await ports.sourceFence(), "source fence"), "source fence");
   const fence = sourceStatus.fence === null ? null : record(sourceStatus.fence, "source fence record");
+  // On a retry use migration control and the bound snapshot identity.
+  // Serving reads remain available while fenced, but are unnecessary
+  // recovery dependencies and must not alter frozen continuity state.
+  if (fence === null) {
+    const source = record(await ports.sourceState(), "source state");
+    if (
+      source.binding_id !== input.tenantId ||
+      source.jurisdiction !== input.jurisdiction ||
+      typeof source.client_side_encryption !== "boolean"
+    ) {
+      throw new FailClosed(409, "tenant_worker_source_mismatch", "source UserDO does not match this tenant");
+    }
+  }
   const epochFloor = sourceStatus.epoch_floor;
   if (typeof epochFloor !== "number" || !Number.isSafeInteger(epochFloor) || epochFloor < 0) {
     throw new FailClosed(503, "tenant_worker_transfer_failed", "source fence epoch is malformed");
@@ -103,7 +108,9 @@ export async function transferTenantWorkerState(
     throw new FailClosed(409, "tenant_worker_source_fenced", "source fence epoch cannot advance safely");
   }
   const freeze = { migration_id: migrationId, routing_epoch: freezeEpoch };
-  let targetActivated = false;
+  // Unknown status is not evidence of inactivity. Existing fences may
+  // belong to a previous attempt whose activation response was lost.
+  let targetMayBeActive = true;
   try {
     if (fence === null) requireOk(await ports.sourceControl("/v1/migration/freeze", freeze), "source freeze");
     const snapshot = record(
@@ -114,16 +121,21 @@ export async function transferTenantWorkerState(
       snapshot.migration_id !== migrationId ||
       snapshot.routing_epoch !== freezeEpoch ||
       snapshot.binding_id !== input.tenantId ||
+      typeof snapshot.client_side_encryption !== "boolean" ||
       snapshot.digest === undefined || !digestPattern.test(snapshot.digest)
     ) {
       throw new FailClosed(409, "tenant_worker_snapshot_mismatch", "source snapshot does not match the transfer intent");
     }
 
     const before = requireOk(await ports.targetControl("/v1/migration/target"), "target status");
+    if (before.activated === undefined) {
+      throw new FailClosed(503, "tenant_worker_transfer_failed", "target status omitted activation proof");
+    }
     let activated = activatedRecord(before.activated);
     if (activated !== null) {
       const activationEpochIsValid = typeof activated.routing_epoch === "number" &&
-        (fence?.state === "sealed" ? activated.routing_epoch >= freezeEpoch : activated.routing_epoch > freezeEpoch);
+        Number.isSafeInteger(activated.routing_epoch) &&
+        (fence?.state === "sealed" ? activated.routing_epoch === freezeEpoch : activated.routing_epoch === freezeEpoch + 1);
       if (
         activated.migration_id !== migrationId ||
         activated.digest !== snapshot.digest ||
@@ -132,8 +144,11 @@ export async function transferTenantWorkerState(
       ) {
         throw new FailClosed(409, "tenant_worker_activation_mismatch", "target activation proof does not match source state and D1 binding");
       }
-      targetActivated = true;
     } else {
+      // Only this invocation's fresh freeze may be undone. A null status
+      // on a retry cannot rule out a previously dispatched activation
+      // request that is still in flight.
+      targetMayBeActive = fence !== null;
       const staged = before.staged === null || before.staged === undefined ? null : record(before.staged, "target staged snapshot");
       if (staged !== null && staged.migration_id !== migrationId) {
         throw new FailClosed(409, "tenant_worker_target_mismatch", "target is staged for another migration");
@@ -152,8 +167,12 @@ export async function transferTenantWorkerState(
         "target import",
       );
       const stagedResponse = requireOk(await ports.targetControl("/v1/migration/target"), "target verification");
-      const staged = record(stagedResponse.staged, "target staged snapshot");
-      if (staged.migration_id !== migrationId || staged.digest !== snapshot.digest) {
+      if (stagedResponse.activated !== null) {
+        targetMayBeActive = true;
+        throw new FailClosed(409, "tenant_worker_activation_mismatch", "target activation changed during staging");
+      }
+      const verifiedStage = record(stagedResponse.staged, "target staged snapshot");
+      if (verifiedStage.migration_id !== migrationId || verifiedStage.digest !== snapshot.digest) {
         throw new FailClosed(409, "tenant_worker_target_mismatch", "target did not retain the source snapshot digest");
       }
       // A successful import acknowledgement is not readiness. The staged
@@ -165,6 +184,9 @@ export async function transferTenantWorkerState(
       if (!Number.isSafeInteger(activationEpoch)) {
         throw new FailClosed(409, "tenant_worker_source_fenced", "target activation epoch cannot advance safely");
       }
+      // Sending activation crosses the rollback boundary: a transport
+      // error (or error response) does not prove the target did not commit.
+      targetMayBeActive = true;
       const result = requireOk(
         await ports.targetControl("/v1/migration/activate", {
           migration_id: migrationId,
@@ -173,10 +195,6 @@ export async function transferTenantWorkerState(
         }),
         "target activation",
       );
-      // The target returned a successful activation response. Keep the
-      // source frozen even if its proof is malformed; do not risk two
-      // writable copies while resolving a bad readback.
-      targetActivated = true;
       activated = record(result.activated, "target activation result");
       if (
         activated.migration_id !== migrationId ||
@@ -210,10 +228,9 @@ export async function transferTenantWorkerState(
     );
     return proof;
   } catch (error) {
-    // Restore the source only if the target has not become serviceable.
-    // Once activated, keeping the source frozen avoids two writable copies
-    // if publication or its response was lost.
-    if (!targetActivated && fence?.state !== "sealed") {
+    // Restore only a fresh source proven safe before any activation attempt.
+    // Uncertainty and all resumed transfers retain the source fence.
+    if (!targetMayBeActive && fence === null) {
       await ports.sourceControl("/v1/migration/unfreeze", {
         migration_id: migrationId,
         routing_epoch: freezeEpoch + 1,

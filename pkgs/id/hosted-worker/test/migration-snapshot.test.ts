@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { UserDO, HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED } from "../src/user-do.ts";
 import { HDR_MIGRATION } from "../src/migration-fence.ts";
-import { MIGRATED_TABLES, parseSnapshot, type MigrationSnapshot } from "../src/migration-snapshot.ts";
+import { MIGRATED_TABLES, parseSnapshot, readMigrationContinuity, type MigrationSnapshot } from "../src/migration-snapshot.ts";
 import { FailClosed } from "../src/routing.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -48,7 +48,7 @@ function fakeBucket() {
   };
 }
 
-function makeDO(jurisdiction: string, tenantDatabaseId?: string) {
+function makeDO(jurisdiction: string, tenantDatabaseId?: string, overrides: Record<string, string> = {}) {
   const bucket = fakeBucket();
   const sql = fakeSql();
   const state = {
@@ -65,6 +65,7 @@ function makeDO(jurisdiction: string, tenantDatabaseId?: string) {
         ? { BLOBS_EU: bucket }
         : { BLOBS_FEDRAMP: bucket };
   if (tenantDatabaseId !== undefined) Object.assign(env, { TENANT_DB_ID: tenantDatabaseId });
+  Object.assign(env, overrides);
   return { d: new UserDO(state as never, env as never), bucket, jurisdiction, sql };
 }
 
@@ -188,6 +189,41 @@ test("state transfer preserves metering, request-window, and event-log residency
   const again = await step(src, "snapshot");
   assert.equal(again.body.digest, snap.digest, "the frozen source's continuity state is part of the stable digest");
 });
+
+for (const fence of ["frozen", "sealed"] as const) {
+  test(`${fence} continuity is immutable under reads and rejected writes (oracle: snapshot digest and continuity equality)`, async () => {
+    const src = makeDO("us", undefined, { USER_REQUEST_CEILING: "1000" });
+    assert.equal((await call(src, routed(src, "/v1/kv/note", { method: "PUT", body: "hello" }))).status, 200);
+    // A stale ladder step would normally be refreshed by a usage/storage read.
+    src.sql.exec(
+      "INSERT INTO meta (key, value) VALUES ('budget_step', 'warning') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    );
+    const snap = await snapshotOf(src);
+    if (fence === "sealed") assert.equal((await step(src, "seal")).status, 200);
+    for (const path of ["/v1/state", "/v1/kv/note", "/v1/usage", "/v1/storage", "/v1/export"]) {
+      assert.equal((await call(src, routed(src, path))).status, 200, path);
+      const again = await step(src, "snapshot");
+      assert.equal(again.status, 200);
+      assert.equal(again.body.digest, snap.digest, `${path} must not change the frozen digest`);
+      assert.deepEqual(again.body.continuity, snap.continuity);
+    }
+    const rejected = await call(src, routed(src, "/v1/kv/note", { method: "PUT", body: "changed" }));
+    assert.equal(rejected.status, 503);
+    assert.equal(rejected.body.error, fence === "sealed" ? "source_sealed" : "source_frozen");
+    const again = await step(src, "snapshot");
+    assert.equal(again.body.digest, snap.digest, "a rejected mutation must not change continuity either");
+    assert.deepEqual(again.body.continuity, snap.continuity);
+    assert.deepEqual(readMigrationContinuity(src.sql), snap.continuity);
+
+    if (fence === "frozen") {
+      assert.equal((await step(src, "unfreeze", "m-1", 2)).status, 200);
+      assert.equal((await call(src, routed(src, "/v1/state"))).status, 200);
+      const resumed = readMigrationContinuity(src.sql);
+      assert.equal(Number(resumed.requests), Number(snap.continuity?.requests) + 1, "unfreeze resumes metering");
+      assert.equal(Number(resumed.request_window_count), Number(snap.continuity?.request_window_count) + 1);
+    }
+  });
+}
 
 test("a client cannot ask for a snapshot without the migration principal", async () => {
   const src = await seedSource();
@@ -313,16 +349,35 @@ test("the target refuses a tampered, foreign or non-fresh import and leaves itse
   assert.equal((await call(foreign, control(foreign, "/v1/migration/import", wrong))).body.error, "identity_mismatch");
 });
 
-test("discarding a staged import empties the target so the migration can be retried", async () => {
+test("discard empties imported continuity and permits reimport (oracle: empty continuity then snapshot equality)", async () => {
   const src = await seedSource();
+  for (const [key, value] of Object.entries({
+    requests: "17",
+    request_window_start_ms: "1770000000000",
+    request_window_count: "7",
+    budget_step: "warning",
+    d1_budget_step: "normal",
+    event_log_residency: "d1",
+    store_seq: "12",
+    store_seq_at: "2026-12-05T23:59:00.000Z",
+  })) {
+    src.sql.exec(
+      "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
+    );
+  }
   const snap = await snapshotOf(src);
   const dst = makeDO("eu");
-  await call(dst, control(dst, "/v1/migration/import", snap));
+  assert.equal((await call(dst, control(dst, "/v1/migration/import", snap))).status, 200);
   assert.equal((await step(dst, "discard", "m-9")).body.error, "not_staged");
+  assert.deepEqual(readMigrationContinuity(dst.sql), snap.continuity, "an unauthorized discard preserves continuity");
   assert.equal((await step(dst, "discard")).status, 200);
   const status = await call(dst, control(dst, "/v1/migration/target"));
   assert.equal(status.body.staged, null);
+  assert.deepEqual(readMigrationContinuity(dst.sql), {}, "discard removes every imported continuity field");
   assert.equal((await call(dst, control(dst, "/v1/migration/import", snap))).status, 200, "a fresh import works again");
+  assert.deepEqual(readMigrationContinuity(dst.sql), snap.continuity, "reimport restores exactly the snapshot continuity");
 });
 
 test("bridge chain rows move with the snapshot", async () => {
