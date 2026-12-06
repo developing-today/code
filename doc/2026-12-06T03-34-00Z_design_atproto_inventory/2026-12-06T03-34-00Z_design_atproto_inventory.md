@@ -1,5 +1,7 @@
 # File-backed atproto current inventory (#20355)
 
+Evidence: [failing-first baseline](baseline-evidence.md), [verification and review](verification.md).
+
 The snapshot → follow → show workflow must list the signed snapshot transformed by accepted normalized live operations, including after reopening the store.
 
 Keep `manifest.json` as the last verified CAR provenance, unchanged by live operations. Persist a separate DID-bound `inventory.json` containing current record coordinates and CIDs; this is a mutable CID-checked mirror, not commit-signature/MST verification. Legacy stores seed the inventory from their manifest on first mutation. Listings use inventory when present and retain missing-file/CID mismatch errors. Validate bytes against supplied CIDs before storing.
