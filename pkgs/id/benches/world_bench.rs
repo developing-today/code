@@ -228,6 +228,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode, parse_journal_ack_mode};
+use id::bench_only_filter::{UNKNOWN_ONLY_EXIT_CODE, only_rejection};
 use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
@@ -2113,35 +2114,9 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 21] = [
-        "journal_append_fsync",
-        "namespace_resolution",
-        "blob_gc_partition",
-        "checkpoint_compaction",
-        "guest_replay",
-        "journal_replay_long",
-        "session_fanout",
-        "hot_world_sustained",
-        "capacity_profile",
-        "capacity_transport_iroh",
-        "session_roundtrip",
-        "session_roundtrip_wan_host",
-        "session_roundtrip_wan_client",
-        "many_worlds",
-        "fuel_spin_isolation",
-        "fuel_spin_persistent",
-        "stress_gen",
-        "stress_selfcheck",
-        "stress_mem",
-        "stress_join",
-        "frame_cost",
-    ];
-    if let Some(name) = only
-        && !BENCHMARKS.contains(&name)
-    {
-        eprintln!("error: unknown benchmark '{name}' in --only");
-        eprintln!("valid benchmark names: {}", BENCHMARKS.join(", "));
-        std::process::exit(2);
+    if let Some(message) = only_rejection(only) {
+        eprintln!("{message}");
+        std::process::exit(UNKNOWN_ONLY_EXIT_CODE);
     }
 
     let run = |name: &str| only.is_none() || only == Some(name);
