@@ -34,6 +34,13 @@ fn record(text: &str) -> Value {
 // Same signed layer-zero MST fixture pattern as apply.rs, kept independent of
 // the production inventory/diff implementation that the model checks.
 fn snapshot(rev: &str) -> (ResolvedIdentity, Vec<u8>, BTreeMap<String, Cid>) {
+    snapshot_with_count(rev, 2)
+}
+
+fn snapshot_with_count(
+    rev: &str,
+    count: usize,
+) -> (ResolvedIdentity, Vec<u8>, BTreeMap<String, Cid>) {
     let sk = p256::ecdsa::SigningKey::from_slice(&[11u8; 32]).unwrap();
     let mut key_bytes = [0; 33];
     key_bytes.copy_from_slice(sk.verifying_key().to_sec1_point(true).as_bytes());
@@ -51,11 +58,11 @@ fn snapshot(rev: &str) -> (ResolvedIdentity, Vec<u8>, BTreeMap<String, Cid>) {
     let keys: Vec<_> = (0..100)
         .map(|i| format!("{COLLECTION}/rec{i}"))
         .filter(|key| key_depth(key) == 0)
-        .take(2)
+        .take(count)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    assert_eq!(keys.len(), 2);
+    assert_eq!(keys.len(), count);
     let mut blocks = Vec::new();
     let mut records = BTreeMap::new();
     let mut entries = Vec::new();
@@ -154,6 +161,32 @@ fn full_car_repairs_failed_inventory_publication() {
         assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), initial);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// Oracle: damage repair never changes the deletion mark's last-known CID.
+#[test]
+fn full_car_deletion_reports_original_cid_for_missing_file() {
+    let dir = std::env::temp_dir().join(format!("atproto-delete-report-{}", std::process::id()));
+    let (identity, car, initial) = snapshot(REV1);
+    let mut store = FileRecordStore::open(&dir).unwrap();
+    store.apply_car(&identity, &car).unwrap();
+    let key = initial.keys().next().unwrap();
+    let path = dir
+        .join("did_plc_inventorysubject")
+        .join(format!("{key}.cbor"));
+    std::fs::remove_file(path).unwrap();
+    let (_, empty, _) = snapshot_with_count(REV3, 0);
+    let outcome = store.apply_car(&identity, &empty).unwrap();
+    for change in &outcome.report.changes {
+        assert!(change.deleted);
+        assert_eq!(
+            change.cid,
+            initial[&format!("{}/{}", change.collection, change.rkey)]
+        );
+    }
+    assert_eq!(outcome.report.deleted, initial.len());
+    assert!(current(&FileRecordStore::open(&dir).unwrap()).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 proptest! {

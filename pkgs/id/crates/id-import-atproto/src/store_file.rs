@@ -211,11 +211,12 @@ impl FileRecordStore {
         car_bytes: &[u8],
     ) -> Result<ApplyOutcome> {
         let previous = self.load_manifest(&identity.did)?;
-        let mut inventory = self.load_inventory(&identity.did)?;
+        let inventory = self.load_inventory(&identity.did)?;
+        let mut repair = Vec::new();
         // A failed earlier mutation may have changed a file without publishing
         // inventory. Never skip a CAR put merely because metadata says its CID
         // is unchanged: force restoration when bytes are missing or mismatched.
-        for record in &mut inventory.records {
+        for record in &inventory.records {
             let path = self.record_path(&identity.did, &record.collection, &record.rkey);
             let actual = match fs::read(&path) {
                 Ok(bytes) => Some(Cid::for_bytes(&bytes)),
@@ -223,9 +224,7 @@ impl FileRecordStore {
                 Err(e) => return Err(Error::Store(format!("cannot read {}: {e}", path.display()))),
             };
             if actual != Some(record.cid) {
-                // Empty bytes cannot be a valid DAG-CBOR record. This internal
-                // diff marker is never persisted or advertised as provenance.
-                record.cid = Cid::for_bytes(b"");
+                repair.push((record.collection.clone(), record.rkey.clone()));
             }
         }
         let outcome = apply_ingest_with_inventory(
@@ -234,6 +233,7 @@ impl FileRecordStore {
             car_bytes,
             previous.as_ref(),
             Some(&inventory.records),
+            &repair,
         )?;
         self.save_manifest(&outcome.manifest)?;
         Ok(outcome)
