@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Function intent crash recovery (#5964)](2026-12-06T01-30-00Z_design_function_intent_recovery/2026-12-06T01-30-00Z_design_function_intent_recovery.md) — private write-ahead intent and conservative journal reconciliation; lane oc-code-04.
+
 - [Partition-bound coordinator creation (#3898)](2026-12-06T00-44-00Z_feature_coordinator_partition_creation/2026-12-06T00-44-00Z_feature_coordinator_partition_creation.md) — checked prerequisite API, not live hosted enforcement; lane oc-code-06.
 - [Partition-local non-hosted serving storage (#3898)](2026-12-05T23-55-00Z_feature_partition_serving_storage/2026-12-05T23-55-00Z_feature_partition_serving_storage.md) — lane oc-code-03.
 - [OpenChamber mobile feature gaps (#10395)](2026-12-06T00-05-41Z_report_openchamber-mobile-gap-10395/README.md) — touch transcript anchoring and iOS keyboard-follow deltas; fork-only mobile features classified separately.
