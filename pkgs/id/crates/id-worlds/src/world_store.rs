@@ -5646,6 +5646,21 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
 
+        // The live actor owns the exclusive journal writer lock. Read its
+        // committed private checkpoint after a command barrier instead of
+        // opening a second journal writer merely to observe the function host.
+        fn observed_driver(dir: &Path) -> FunctionTickDriver {
+            let saved: FunctionTickRuntimeSidecar =
+                serde_json::from_slice(&function_publication_checkpoint(dir).unwrap()).unwrap();
+            FunctionTickDriver::from_checkpoint(SandboxLimits::default(), saved.driver, |hash| {
+                std::fs::read(
+                    function_tick_module_path(&dir.join(FUNCTION_TICK_MODULE_DIR), hash).ok()?,
+                )
+                .ok()
+            })
+            .unwrap()
+        }
+
         struct Ticker(tokio::sync::mpsc::UnboundedSender<()>);
         impl WorldProgram for Ticker {
             fn wants(&mut self) -> Result<Option<String>> {
@@ -5761,25 +5776,15 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
             .await
             .unwrap();
         // No participant presence yet: publication cannot activate before a tick.
-        let (mut journal, _) =
-            FileJournal::open(&dir.path().join("journal.jsonl"), "source-live").unwrap();
-        let mut pending_runtime =
-            load_function_tick_runtime(dir.path(), SandboxLimits::default(), &mut journal)
-                .unwrap()
-                .unwrap();
+        let mut pending_driver = observed_driver(dir.path());
         assert!(
-            pending_runtime
-                .driver
+            pending_driver
                 .host()
                 .registry()
                 .pending("alice", "counter")
                 .is_some()
         );
-        let mut old_call = || match pending_runtime
-            .driver
-            .host_mut()
-            .call("alice", "counter", b"tick")
-        {
+        let mut old_call = || match pending_driver.host_mut().call("alice", "counter", b"tick") {
             CallOutcome::Returned { output, .. } => u32::from_le_bytes(output.try_into().unwrap()),
             other => panic!("before tick: {other:?}"),
         };
@@ -5789,8 +5794,7 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
             1,
             "pending code must not be callable before the tick"
         );
-        drop(pending_runtime);
-        drop(journal);
+        drop(pending_driver);
         // Refusals cannot supersede the already pending healthy candidate.
         let mut widened = spec("two");
         widened.granted.push("http.fetch".to_owned());
@@ -5828,6 +5832,9 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
                     .await;
                 assert_eq!(result.is_err(), marker == "compile-fails");
             }
+            // Presence is currently off and the previous command barrier
+            // completed: discard older tick notifications before this window.
+            while ticks.try_recv().is_ok() {}
             svc.world().presence(1, true).await;
             tokio::time::timeout(Duration::from_secs(5), ticks.recv())
                 .await
@@ -5836,13 +5843,16 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
             svc.world().presence(1, false).await;
             // A command round trip is a barrier after tick persistence.
             assert_eq!(svc.world().active_install().await.unwrap(), before_install);
-            let (mut journal, _) =
-                FileJournal::open(&dir.path().join("journal.jsonl"), "source-live").unwrap();
-            let mut runtime =
-                load_function_tick_runtime(dir.path(), SandboxLimits::default(), &mut journal)
-                    .unwrap()
-                    .unwrap();
-            let mut call = || match runtime.driver.host_mut().call("alice", "counter", b"tick") {
+            let mut observed = observed_driver(dir.path());
+            assert!(
+                observed
+                    .host()
+                    .registry()
+                    .pending("alice", "counter")
+                    .is_none(),
+                "{marker}: candidate must have crossed the activation boundary"
+            );
+            let mut call = || match observed.host_mut().call("alice", "counter", b"tick") {
                 CallOutcome::Returned { output, .. } => {
                     u32::from_le_bytes(output.try_into().unwrap())
                 }
