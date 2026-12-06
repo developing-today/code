@@ -1,10 +1,10 @@
 # AUDIT-7 Lane 4: OpenCode batch 3, slice 306
 
-**Date:** 2026-12-06 UTC  
-**Lane:** `agent-next-19-local`  
-**Queue task:** [27720](https://github.com/developing-today/code/issues/13879)  
-**Tracker:** [code#13879](https://github.com/developing-today/code/issues/13879)  
-**Umbrella:** [code#13871](https://github.com/developing-today/code/issues/13871)  
+**Date:** 2026-12-06 UTC
+**Lane:** `agent-next-19-local`
+**Queue task:** [27720](https://github.com/developing-today/code/issues/13879)
+**Tracker:** [code#13879](https://github.com/developing-today/code/issues/13879)
+**Umbrella:** [code#13871](https://github.com/developing-today/code/issues/13871)
 **Repository audited:** `developing-today-forks/opencode`
 
 ## Brief and acceptance (verbatim)
