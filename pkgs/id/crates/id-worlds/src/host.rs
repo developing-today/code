@@ -297,7 +297,12 @@ impl HostFile {
         name: &str,
         region_map_epoch: u64,
     ) -> Result<HandoffOperations> {
-        bail!("host catalog handoff construction is not implemented")
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::new_for_world(world, region_map_epoch)
+            .with_context(|| format!("cannot create handoff operations for world {name:?}"))
     }
 
     /// Recover a world-bound operations surface from its coordinator
@@ -312,7 +317,12 @@ impl HostFile {
         region_map_epoch: u64,
         owners: impl IntoIterator<Item = (String, EntityOwner)>,
     ) -> Result<HandoffOperations> {
-        bail!("host catalog handoff recovery is not implemented")
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::recover_for_world(world, journal, region_map_epoch, owners)
+            .with_context(|| format!("cannot recover handoff operations for world {name:?}"))
     }
 
     /// Explicitly bind an existing catalog record to a trusted jurisdiction.
@@ -4317,11 +4327,7 @@ mod tests {
             .insert("arena".to_owned(), WorldRecord::default());
 
         let error = file.handoff_operations("arena", 7).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("world jurisdiction is not assigned")
-        );
+        assert!(format!("{error:#}").contains("world jurisdiction is not assigned"));
     }
 
     #[test]
