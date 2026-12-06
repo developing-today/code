@@ -18,6 +18,7 @@ import type { QueueSnapshot, QueueTask } from "../src/queue.ts";
 process.env.PM_AGG_SOURCE ??= "fixtures";
 process.env.PM_AGG_DEV ??= "1";
 process.env.PM_AGG_PORT ??= "49777";
+process.env.PM_AGG_FRESHNESS_PORT ??= "49778";
 const { buildProjectWorkViews, projectQueuePanelData } = await import("../src/server.ts");
 
 const FETCHED = Date.parse("2026-12-06T04:00:00.000Z");
