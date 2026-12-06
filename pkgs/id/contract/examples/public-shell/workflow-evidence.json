@@ -1,0 +1,32 @@
+{
+  "schema": "id-shell-workflow-evidence",
+  "version": 1,
+  "oracle": "Behavioral claims are established by the named runtime tests, independently of the public transcript checker. The example does not claim these tests ran as part of an external shell release.",
+  "cases": [
+    {
+      "id": "join-read-act",
+      "expected": ["join produces a snapshot", "records returns a page", "chat commits an event"],
+      "evidence": ["pkgs/id/crates/id-worlds/src/shell_contract/tests.rs::the_shipped_suite_passes_on_its_recorded_sessions"]
+    },
+    {
+      "id": "disconnect-offline",
+      "expected": ["explicit leave closes a held HTTP session", "idle timeout ends a session", "this fixture makes no offline-support claim"],
+      "evidence": ["pkgs/id/crates/id-web/src/world_ws.rs::https_session_delete_handler", "pkgs/id/crates/id-worlds/src/world_session/tests.rs::idle_joined_session_releases_its_permit_and_presence"]
+    },
+    {
+      "id": "history-identity-reconnect-or-resnapshot",
+      "expected": ["a retained token catches up from its prior view", "an unknown token falls back to a full view"],
+      "evidence": ["pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::retained_resume_token_is_a_catch_up_patch_with_full_view_parity", "pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::unknown_resume_tokens_fall_back_to_a_full_view"]
+    },
+    {
+      "id": "stale-state",
+      "expected": ["stale input is rejected", "the current view is returned", "the world sequence does not advance"],
+      "evidence": ["pkgs/id/crates/id-worlds/src/world_session/contract_tests.rs::agent_profile_session_gets_scoped_diffs_and_stale_inputs_are_rejected"]
+    },
+    {
+      "id": "unsupported-feature-handoff",
+      "expected": ["unsupported input receives a typed refusal", "the shell surfaces the refusal nonfatally and remains connected for the next view"],
+      "evidence": ["pkgs/id/crates/id-android-remote/tests/live_session.rs::translated_drag_and_tap_reach_the_live_host", "pkgs/id/crates/id-android-remote/src/lib.rs::host_input_refusal_is_a_nonfatal_update_before_the_next_view", "pkgs/id/crates/id-android-remote/src/android_jni.rs::RemoteSessionUpdate::InputRefused"]
+    }
+  ]
+}

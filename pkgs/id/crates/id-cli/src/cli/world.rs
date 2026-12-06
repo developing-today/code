@@ -1038,6 +1038,9 @@ pub enum WorldCommand {
         /// one pass. Fails if any shell fails.
         #[arg(long, value_name = "FILE", conflicts_with = "check")]
         check_suite: Option<PathBuf>,
+        /// Emit a machine-readable, evidence-bound suite report.
+        #[arg(long, requires = "check_suite")]
+        json: bool,
     },
     /// Measure a compiled `.wasm` world program's fuel use, offline.
     ///
