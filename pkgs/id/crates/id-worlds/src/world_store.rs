@@ -5376,6 +5376,195 @@ mod tests {
 
     #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
+    async fn function_runtime_installed_guest_recovers_intent_exactly_once() {
+        // Oracle: the write-ahead recovery state table, observed through an
+        // installed guest rather than only journal contents. Its ASCII counter
+        // increments only on world.intent.tick. Every crash cut must produce
+        // exactly one guest effect, including after a second production reopen.
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_compile::FunctionBinding;
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+
+        // Real Wasm ABI guest: scan system-event bytes for the intent tag.
+        // No subscriptions/timers: crash positions are deterministic, not sleeps.
+        let wasm = wat::parse_str(
+            r#"
+            (module
+              (memory (export "memory") 1)
+              (data (i32.const 64) "world.intent.tick")
+              (global $heap (mut i32) (i32.const 4096))
+              (func (export "plaza_alloc") (param $n i32) (result i32)
+                (local $p i32)
+                (local.set $p (global.get $heap))
+                (global.set $heap (i32.add (global.get $heap) (local.get $n)))
+                (local.get $p))
+              (func (export "plaza_free") (param i32 i32))
+              (func (export "plaza_init") (param i64) (result i32)
+                (i32.store8 (i32.const 16) (i32.const 48)) (i32.const 16))
+              (func (export "plaza_update")
+                (param $m i32) (param $who i32) (param $p i32) (param $n i32)
+                (result i32) (local $i i32) (local $j i32)
+                (block $done (loop $scan
+                  (br_if $done (i32.gt_u (i32.add (local.get $i) (i32.const 17)) (local.get $n)))
+                  (local.set $j (i32.const 0))
+                  (block $mismatch (loop $compare
+                    (br_if $mismatch (i32.ne
+                      (i32.load8_u (i32.add (i32.add (local.get $p) (local.get $i)) (local.get $j)))
+                      (i32.load8_u (i32.add (i32.const 64) (local.get $j)))))
+                    (local.set $j (i32.add (local.get $j) (i32.const 1)))
+                    (br_if $compare (i32.lt_u (local.get $j) (i32.const 17)))
+                    (i32.store8 (local.get $m) (i32.add (i32.load8_u (local.get $m)) (i32.const 1)))
+                    (br $done)))
+                  (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                  (br $scan)))
+                (local.get $m))
+              (func (export "plaza_view") (param $m i32) (result i32) (local.get $m))
+              (func (export "plaza_out_len") (result i32) (i32.const 1))
+              (func (export "plaza_snapshot") (param $m i32) (result i32) (local.get $m))
+              (func (export "plaza_restore") (param $p i32) (param $n i32) (result i32)
+                (if (i32.ne (local.get $n) (i32.const 1)) (then unreachable))
+                (i32.store8 (i32.const 16) (i32.load8_u (local.get $p))) (i32.const 16)))
+        "#,
+        )
+        .unwrap();
+        let hash = module_hash(&wasm);
+        let make = || {
+            let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+            move |handle| WorldService::new(handle, Some("admin".to_owned())).with_blob_store(blobs)
+        };
+
+        for stage in ["prepared", "orphan_stamp", "delivered", "clean"] {
+            let dir = TempDir::new().unwrap();
+            let id = "installed-function-recovery";
+            let open = || {
+                open_world(
+                    dir.path(),
+                    id,
+                    WorldLimits::default(),
+                    RuntimeLimits::default(),
+                    make(),
+                )
+            };
+            let (svc, _) = open().await.unwrap();
+            svc.install_wasm(Some("admin"), wasm.clone(), 0, &hash)
+                .await
+                .unwrap();
+            let (_, viewer) = svc
+                .world()
+                .issue("viewer", WorldScopes::GUEST)
+                .await
+                .unwrap();
+            assert_eq!(view(&svc, &viewer).await, "0");
+            svc.world().shutdown().await.unwrap();
+            drop(svc);
+
+            let path = dir.path().join("journal.jsonl");
+            let (mut journal, entries) =
+                FileJournal::open_with_ack_mode(&path, id, JournalAckMode::Async).unwrap();
+            let mut core = WorldCore::restore(id, WorldLimits::default(), entries)
+                .unwrap()
+                .core;
+            let stamp = core.append_stamp();
+            journal.append_batch(&[stamp.clone(), JournalEntry::System { event: WorldEvent {
+                sequence: 0, participant_id: 0, kind: WorldEventKind::System {
+                    event: serde_json::json!({"cap": "time.tick", "now": 123, "interval": 20}).to_string()
+                }
+            }}]).unwrap();
+            core.note_append_stamp(&stamp);
+
+            // Include a real persisted function artifact and mapped binding;
+            // open_world must restore it, not just an empty resolver sidecar.
+            let interface = named_interface("counter", "counter-u32");
+            let mut driver = FunctionTickDriver::new(FunctionHost::new(
+                crate::sandbox::SandboxLimits::default(),
+            ));
+            driver
+                .host_mut()
+                .set_expectation("alice", FunctionBinding::expecting(&interface));
+            driver
+                .host_mut()
+                .publish(
+                    "alice",
+                    "counter",
+                    &artifact(interface, counter(1, Fault::Healthy)),
+                    0,
+                )
+                .unwrap();
+            driver.host_mut().tick_boundary("alice", "counter");
+            driver.bind("alice", "counter");
+            let mut resolver = IntentResolver::new(7);
+            let text = serde_json::json!({"cap": "world.intent.tick", "tick": 7,
+                "intent_tick": resolver.close(), "function_submissions": []})
+            .to_string();
+            let position = journal.function_tick_position().unwrap();
+            save_function_tick_runtime(
+                dir.path(),
+                &driver,
+                &resolver,
+                position,
+                Some(text.clone()),
+            )
+            .unwrap();
+            if stage != "prepared" {
+                journal.append(&core.append_stamp()).unwrap();
+            }
+            if stage == "delivered" || stage == "clean" {
+                journal
+                    .append(&JournalEntry::System {
+                        event: WorldEvent {
+                            sequence: 0,
+                            participant_id: 0,
+                            kind: WorldEventKind::System {
+                                event: text.clone(),
+                            },
+                        },
+                    })
+                    .unwrap();
+            }
+            if stage == "clean" {
+                let position = journal.function_tick_position().unwrap();
+                save_function_tick_runtime(dir.path(), &driver, &resolver, position, None).unwrap();
+            }
+            drop(journal);
+            for reopen in 0..2 {
+                let (svc, report) = open().await.unwrap();
+                assert_eq!(report.program_error, None, "{stage}/{reopen}");
+                assert_eq!(report.module_hash.as_deref(), Some(hash.as_str()));
+                assert_eq!(
+                    view(&svc, &viewer).await,
+                    "1",
+                    "{stage}/{reopen}: guest must consume the intent exactly once"
+                );
+                svc.world().shutdown().await.unwrap();
+                drop(svc);
+                let (mut journal, entries) = FileJournal::open(&path, id).unwrap();
+                assert_eq!(
+                    entries
+                        .iter()
+                        .filter(|entry| matches!(entry, JournalEntry::System { event }
+                    if event.kind == (WorldEventKind::System { event: text.clone() })))
+                        .count(),
+                    1
+                );
+                let runtime = load_function_tick_runtime(
+                    dir.path(),
+                    crate::sandbox::SandboxLimits::default(),
+                    &mut journal,
+                )
+                .unwrap()
+                .unwrap();
+                assert!(runtime.pending_intent.is_none());
+                assert_eq!(runtime.resolver.open_tick(), 8);
+                assert_eq!(runtime.driver.checkpoint_modules().len(), 1);
+            }
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
     async fn function_runtime_production_open_refuses_unprepared_or_conflicting_tick() {
         // Oracle: the protocol refuses an unmatched source tick or any effect
         // replacing a prepared intent; it never guesses by rerunning functions.
