@@ -756,6 +756,35 @@ mod tests {
     }
 
     #[test]
+    fn test_equal_timestamp_replay_does_not_refresh_peer_liveness() {
+        let discovery = PeerDiscovery::new();
+        let node_id = make_node_id(1);
+        let timestamp = now_secs();
+        discovery.update(make_announcement_at(1, Some("first"), 1, timestamp));
+
+        // Put the peer past its local liveness threshold without changing the
+        // signed wall-clock timestamp, so this test is deterministic and does
+        // not wait for the production 120-second threshold.
+        {
+            let mut peers = discovery.peers.write().unwrap();
+            peers.get_mut(&node_id).unwrap().last_seen =
+                Instant::now() - STALE_THRESHOLD - Duration::from_secs(1);
+        }
+
+        // Equal timestamps still use the content tie rule, but a captured
+        // replay cannot make the already-stale peer live again.
+        discovery.update(make_announcement_at(1, Some("tie"), 2, timestamp));
+        assert_eq!(discovery.all_peers()[0].announcement.name, Some("tie".to_owned()));
+        assert!(discovery.peers().is_empty());
+        assert_eq!(discovery.stale_peers().len(), 1);
+
+        // A strictly newer signed observation is allowed to refresh liveness.
+        discovery.update(make_announcement_at(1, Some("newer"), 3, timestamp + 1));
+        assert_eq!(discovery.peers().len(), 1);
+        assert!(discovery.stale_peers().is_empty());
+    }
+
+    #[test]
     fn test_far_future_announcement_is_refused_and_cannot_poison_ordering() {
         let discovery = PeerDiscovery::new();
         // A forged stamp at the end of time never enters the table.
