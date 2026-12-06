@@ -50,7 +50,10 @@ def main():
                     exit_code, stdout, stderr = 127, "", ""
                     failure_kind = f"launch_errno_{error.errno}"
                 elapsed = (time.perf_counter_ns() - start) / 1_000_000
-                exact_marker = stdout == marker + "\n"
+                # T1's MCP line framing may append an extra terminal newline
+                # (commander.rs parse_read_chunk). Reject any other payload;
+                # normalize only trailing CR/LF, never arbitrary whitespace.
+                exact_marker = stdout.endswith("\n") and stdout.rstrip("\r\n") == marker
                 announced = f"fleet: form T{tier[1]} {form}" in stderr
                 ok = exit_code == 0 and exact_marker and announced
                 if not ok and failure_kind is None:
