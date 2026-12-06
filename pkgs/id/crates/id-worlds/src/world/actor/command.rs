@@ -68,6 +68,8 @@ impl WorldCommand {
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
             #[cfg(feature = "sandbox-exec")]
             Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
+            #[cfg(feature = "sandbox-exec")]
+            Self::PublishFunction { .. } => "PublishFunction",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
             Self::PortalSendPrecheck { .. } => "PortalSendPrecheck",
@@ -76,6 +78,11 @@ impl WorldCommand {
             Self::DeliverPortal { .. } => "DeliverPortal",
             Self::CapsInfo { .. } => "CapsInfo",
             Self::SetIsolation { .. } => "SetIsolation",
+            Self::TrustedBootstrapGovernance { .. } => "TrustedBootstrapGovernance",
+            Self::DelegateGovernance { .. } => "DelegateGovernance",
+            Self::AuthorizeGovernance { .. } => "AuthorizeGovernance",
+            Self::Expel { .. } => "Expel",
+            Self::Admit { .. } => "Admit",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
             Self::IsolationInfo { .. } => "IsolationInfo",
             Self::SetCrossWorldWrite { .. } => "SetCrossWorldWrite",
@@ -451,6 +458,14 @@ pub(crate) enum WorldCommand {
         resolver: IntentResolver,
         reply: oneshot::Sender<Result<()>>,
     },
+    /// Place a server-compiled candidate into an existing mapped binding.
+    #[cfg(feature = "sandbox-exec")]
+    PublishFunction {
+        user: String,
+        artifact: crate::world_compile::FunctionArtifact,
+        seed: u64,
+        reply: oneshot::Sender<Result<crate::world_functions::PublishAccepted>>,
+    },
     /// Admin: set this world's F12.14 portal grant for one peer
     /// (code#1068 wiring slice): `granted: true` grants the portal,
     /// `granted: false` revokes a live grant. Replies with the full
@@ -514,6 +529,35 @@ pub(crate) enum WorldCommand {
         authority: Authority,
         act: &'static str,
         reply: oneshot::Sender<Result<()>>,
+    },
+    TrustedBootstrapGovernance {
+        authority: Authority,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    DelegateGovernance {
+        token: JoinCapability,
+        target: JoinCapability,
+        scopes: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    AuthorizeGovernance {
+        token: JoinCapability,
+        required: id_caps::governance::GovernanceScopes,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    /// A holder of the governance action expel: expel an account (#18842).
+    Expel {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the governance action admit: lift an expulsion (#18842).
+    Admit {
+        authority: Authority,
+        subject: String,
+        reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin or moderator: change the world's isolation.
     SetIsolation {

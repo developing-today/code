@@ -175,6 +175,16 @@ Non-production verification, in an isolated environment (a wrangler
    touched. Production deployment remains a separate hands action
    after this verification is on record.
 
+The repeatable manual check is `.github/workflows/fleet-hosted-kv-nonprod.yml`.
+It creates a run-specific Worker from the isolated
+`wrangler.kv-preview-*.toml` configs, with no production service, D1, KV
+namespace, route or data binding. The configured pass uses reserved `.invalid`
+URLs and randomly generated short-lived tokens; the workflow checks readiness
+and `/health`, then deletes the preview Worker in its exit cleanup. It never
+connects to a database or sends a KV write.
+
+**Recorded verification (2026-12-05):** [preview run #47473845291](https://github.com/developing-today/code/actions/runs/47473845291) observed `kv_primary_not_configured` with primary false and zero groups, then passed preflight with primary true and one configured/authenticated group; `/health` reported the same count, and cleanup deleted the temporary Worker. The focused [Fleet test run #47470828239](https://github.com/dezren39/fleet/actions/runs/47470828239) passed 31 KV route and preflight tests with zero failures. This establishes fail-closed configuration and readiness reporting; it does not claim that a Turso primary or group database was reachable. Production remains unchanged.
+
 ## What the door refuses
 
 The door forwards only the statements in

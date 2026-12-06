@@ -283,10 +283,12 @@ test.describe("World surface", () => {
       element.style.boxSizing = "content-box";
       element.style.inlineSize = `${24.5 * 0.6 * fontSize}px`;
     });
-    await expect.poll(() => {
-      const width = widths.at(-1) ?? 0;
-      return width >= 20 && width < 30;
-    }).toBe(true);
+    await expect
+      .poll(() => {
+        const width = widths.at(-1) ?? 0;
+        return width >= 20 && width < 30;
+      })
+      .toBe(true);
     await expect(screen).toHaveAttribute("aria-label", "World screen, 20 columns by 3 rows", {
       timeout: 15_000,
     });
