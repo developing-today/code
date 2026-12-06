@@ -303,6 +303,14 @@ describe("POST /notify (Durable Object wiring)", () => {
   test("flushing another due event does not mask the posted event's delivery result", async () => {
     const { env, values } = fixture();
     await worker.fetch(notifyRequest(evt({ eventId: "older-A" }), TEST_SECRET), env);
+    await worker.fetch(
+      new Request("https://pm-notify.example.workers.dev/mirror/subscriptions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${TEST_SECRET}` },
+        body: JSON.stringify({ snapshotSeq: 1, subscriptions: [sub()] }),
+      }),
+      env,
+    );
 
     const state = values.get("relay-state") as {
       pendingNotify: { eventId: string; lastAttemptAt: number | null }[];
@@ -318,7 +326,7 @@ describe("POST /notify (Durable Object wiring)", () => {
     expect(response.status).toBe(200);
     expect(result).toMatchObject({ ok: true, outcome: "held", eventId: "current-B" });
     expect(result.delivery).toMatchObject({ eventId: "current-B", outcome: "held", holdReason: "no-targets" });
-    expect(persisted.notifyDeliveries.map((record) => record.eventId)).toEqual(["older-A", "current-B", "older-A"]);
+    expect(persisted.notifyDeliveries.map((record) => record.eventId)).toEqual(["older-A", "older-A", "current-B", "older-A"]);
   });
 
   test("a later subscription snapshot flushes the held event (send attempted, VAPID absence recorded)", async () => {
