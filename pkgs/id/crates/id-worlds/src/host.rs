@@ -40,7 +40,8 @@ use crate::host_snapshots::{
     remove_sets, replaces_previous, set_file_name, usage, world_snapshot_dir,
 };
 use crate::world::{
-    Authority, CoordinatorJournalEntry, EntityOwner, HandoffOperations, WorldHandle, WorldLimits,
+    Authority, CoordinatorJournalEntry, HandoffOperations, OwnerAssignment, WorldHandle,
+    WorldLimits,
 };
 use crate::world_doctor::{JournalFacts, journal_facts};
 use crate::world_export::{
@@ -307,15 +308,16 @@ impl HostFile {
 
     /// Recover a world-bound operations surface from its coordinator
     /// journal and initial owner map, using this catalog's stored
-    /// jurisdiction as the authority. The caller must supply the
-    /// journal and owner map belonging to `name`; those facts are not
-    /// authenticated by the jurisdiction label alone.
+    /// jurisdiction as the authority. The caller must supply the journal
+    /// and owner map belonging to `name` plus a catalog-derived jurisdiction
+    /// for every owner region. This checks labels but does not authenticate
+    /// the catalog or owner-map source.
     pub fn recover_handoff_operations(
         &self,
         name: &str,
         journal: Vec<CoordinatorJournalEntry>,
         region_map_epoch: u64,
-        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+        owners: impl IntoIterator<Item = OwnerAssignment>,
     ) -> Result<HandoffOperations> {
         let world = self
             .worlds
@@ -4334,13 +4336,14 @@ mod tests {
                 },
             );
         }
-        let owners = [(
-            "entity-1".to_owned(),
-            crate::world::EntityOwner {
+        let owners = [crate::world::OwnerAssignment {
+            entity_ref: "entity-1".to_owned(),
+            owner: crate::world::EntityOwner {
                 region: "region-a".to_owned(),
                 owner_epoch: 4,
             },
-        )];
+            jurisdiction: Some("us".to_owned()),
+        }];
         let mut ops = file
             .recover_handoff_operations("arena", Vec::new(), 8, owners.clone())
             .unwrap();
@@ -4374,6 +4377,13 @@ mod tests {
             .unwrap();
         assert_eq!(recovered.coordinator(), ops.coordinator());
         assert!(!recovered.handoffs_enabled());
+
+        let mut foreign_owner = owners[0].clone();
+        foreign_owner.jurisdiction = Some("eu".to_owned());
+        let error = file
+            .recover_handoff_operations("arena", Vec::new(), 8, [foreign_owner])
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("partition jurisdiction does not match"));
     }
 
     #[test]
@@ -4433,13 +4443,14 @@ mod tests {
                 ..WorldRecord::default()
             },
         );
-        let owners = [(
-            "entity-1".to_owned(),
-            crate::world::EntityOwner {
+        let owners = [crate::world::OwnerAssignment {
+            entity_ref: "entity-1".to_owned(),
+            owner: crate::world::EntityOwner {
                 region: "region-1".to_owned(),
                 owner_epoch: 4,
             },
-        )];
+            jurisdiction: Some("eu".to_owned()),
+        }];
 
         let operations = file
             .recover_handoff_operations("arena", Vec::new(), 8, owners)

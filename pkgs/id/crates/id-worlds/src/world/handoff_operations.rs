@@ -45,7 +45,7 @@
 
 use super::{
     ActiveHandoff, Coordinator, CoordinatorError, CoordinatorJournalEntry, EntityInTransit,
-    EntityOwner, HandoffStage, STUCK_THRESHOLD_MS,
+    EntityOwner, HandoffStage, OwnerAssignment, STUCK_THRESHOLD_MS,
 };
 use crate::host::WorldRecord;
 
@@ -210,14 +210,15 @@ impl HandoffOperations {
     }
 
     /// Recover the handoff surface using the jurisdiction in the
-    /// world's catalog record. The journal and initial owners must be
-    /// loaded for this same world; the label alone does not prove their
-    /// identity. The feature gate remains disabled after recovery.
+    /// world's catalog record. Each initial owner assignment must carry
+    /// the matching catalog-derived jurisdiction. The labels do not
+    /// prove the journal or owner-map identity. The feature gate remains
+    /// disabled after recovery.
     pub fn recover_for_world(
         world: &WorldRecord,
         journal: Vec<CoordinatorJournalEntry>,
         region_map_epoch: u64,
-        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+        owners: impl IntoIterator<Item = OwnerAssignment>,
     ) -> Result<Self, CoordinatorError> {
         let jurisdiction = world
             .jurisdiction()
