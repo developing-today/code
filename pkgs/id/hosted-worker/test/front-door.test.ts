@@ -253,7 +253,7 @@ test("D1 tenants dispatch to only the Worker bound to their registry database id
         async fetch(req: Request) {
           calls.push({
             script,
-            binding: req.headers.get("x-binding-id"),
+            binding: req.headers.get(HDR_BINDING),
             database: req.headers.get("x-tenant-database-id"),
             authorization: req.headers.get("authorization"),
           });
@@ -375,7 +375,14 @@ test("the front door consults the central registry and refuses a missing binding
 
 test("the front door resolves account and binding state from the central tenancy schema", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../tenancy/migrations/0001_tenancy_baseline.sql", import.meta.url), "utf8"));
+  for (const name of [
+    "0001_tenancy_baseline.sql",
+    "0002_identity_link.sql",
+    "0003_d1_database_id.sql",
+    "0004_event_log_residency.sql",
+  ]) {
+    db.exec(readFileSync(new URL(`../tenancy/migrations/${name}`, import.meta.url), "utf8"));
+  }
   db.prepare(
     "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct-1', 'subject-1', NULL, '2026-11-26T00:00:00Z', 'active', 'standard')",
   ).run();
