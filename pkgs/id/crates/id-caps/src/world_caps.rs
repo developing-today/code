@@ -356,7 +356,10 @@ pub use client::{
     CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME, MAX_CLIENT_FILE_READ_BYTES,
     MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
 };
-pub use purity::{ImpurityKind, PurityClass};
+pub use purity::{
+    ImpurityKind, PurityClass, PurityLevel, derive_purity_level,
+    min_purity_level_for_known_provider,
+};
 
 impl ProviderManifest {
     /// The F13.7 side contract, enforced by the registry conformance
