@@ -1,6 +1,6 @@
 //! `id login` subcommand definitions: talk to an authorizer's login routes (#13710).
 
-use clap::{ArgGroup, Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 
 /// Subcommands for `id login`.
 #[derive(Subcommand, Debug)]
@@ -62,6 +62,21 @@ pub enum LoginCommand {
     /// id login unlock --server https://login.example --opaque alice --client --json
     /// ```
     Unlock(LoginUnlockArgs),
+    /// Bind this node's ID key to an OPAQUE account, after a password login.
+    ///
+    /// Prompts for the password once and runs an OPAQUE login. The wrapped key the account's
+    /// password opens must be this node's ID key; any other refuses the enrolment. Then signs
+    /// the first `id/login-binding/v1` statement with that key and enrols it with the login's
+    /// single-use session (`POST /login/session/bindings`). An account that is already bound is
+    /// refused by the server: a login never replaces a binding.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id login enrol --server https://login.example --opaque alice \
+    ///     --recovery-commitment 5f1c…e2 --custody b-user-held
+    /// ```
+    Enrol(LoginEnrolArgs),
     /// Run a login authorizer: serve the login routes for one audience over HTTP.
     ///
     /// Keeps its binding and OPAQUE account database and its OPAQUE server secrets under
@@ -163,4 +178,41 @@ pub struct LoginServeArgs {
     /// Seconds a challenge, a pending login and a login session stay valid.
     #[arg(long, value_name = "SECONDS", default_value_t = 300)]
     pub ttl: u64,
+}
+
+/// The authorizer, OPAQUE account and statement fields for `id login enrol`.
+#[derive(Args, Debug)]
+pub struct LoginEnrolArgs {
+    /// The authorizer's base URL: https, or http on a loopback host.
+    #[arg(long, value_name = "URL")]
+    pub server: String,
+    /// The OPAQUE (password) account identifier.
+    #[arg(long, value_name = "ACCOUNT_ID")]
+    pub opaque: String,
+    /// SHA-256 of the identity's current recovery set, as 64 hex digits.
+    #[arg(long, value_name = "HEX")]
+    pub recovery_commitment: String,
+    /// The custody profile the identity was set up under.
+    #[arg(long, value_enum, default_value_t = LoginCustody::UserHeld)]
+    pub custody: LoginCustody,
+    /// Enrol the client key instead of the server key.
+    #[arg(long)]
+    pub client: bool,
+}
+
+/// A custody profile, by its statement token.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginCustody {
+    /// (a) Service-held key.
+    #[value(name = "a-service-held")]
+    ServiceHeld,
+    /// (b) User-held key.
+    #[value(name = "b-user-held")]
+    UserHeld,
+    /// (c) Security-code recovery.
+    #[value(name = "c-security-code")]
+    SecurityCode,
+    /// (d) Pseudo-login with scoped delegation.
+    #[value(name = "d-pseudo-login")]
+    PseudoLogin,
 }
