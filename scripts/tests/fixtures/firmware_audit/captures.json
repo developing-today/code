@@ -4,8 +4,8 @@
     {
       "hostname": "SYNTHETIC-core-01",
       "system": {
-        "bios": {"version": "fixture-bios-1"},
-        "bmc": {"firmware_version": "fixture-bmc-1"}
+        "bios": { "version": "fixture-bios-1" },
+        "bmc": { "firmware_version": "fixture-bmc-1" }
       },
       "settings": {
         "virtualization": false,

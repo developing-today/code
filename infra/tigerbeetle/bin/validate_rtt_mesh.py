@@ -8,6 +8,7 @@ Full CLI contract (strict argparse, no option abbreviations):
   and --key value work. All arguments and policy bounds are validated before
   opening input. Exit 0: pass; 1: policy gate failed; 2: usage/input error.
 """
+
 import argparse
 import json
 import math
@@ -51,32 +52,52 @@ def validate_mesh(data, *, max_p95_ms, max_loss_fraction, min_successful_samples
     validate_policy(max_p95_ms, max_loss_fraction, min_successful_samples)
     exact_keys(data, ("sites", "paths"), "mesh")
     sites = data["sites"]
-    if (not isinstance(sites, list) or len(sites) != 3
-            or any(not isinstance(site, str) or not site.strip() or site != site.strip()
-                   for site in sites)
-            or len(set(sites)) != 3):
-        raise ValueError("sites must contain exactly three unique nonblank, trimmed strings")
+    if (
+        not isinstance(sites, list)
+        or len(sites) != 3
+        or any(
+            not isinstance(site, str) or not site.strip() or site != site.strip()
+            for site in sites
+        )
+        or len(set(sites)) != 3
+    ):
+        raise ValueError(
+            "sites must contain exactly three unique nonblank, trimmed strings"
+        )
     if not isinstance(data["paths"], list):
         raise ValueError("paths must be an array")
     expected = {(a, b) for a in sites for b in sites if a != b}
     records = {}
     for path in data["paths"]:
-        exact_keys(path, ("source", "destination", "duration_seconds", "samples_ms"), "path")
+        exact_keys(
+            path, ("source", "destination", "duration_seconds", "samples_ms"), "path"
+        )
         source, destination = path["source"], path["destination"]
-        if (not isinstance(source, str) or not isinstance(destination, str)
-                or source not in sites or destination not in sites or source == destination):
+        if (
+            not isinstance(source, str)
+            or not isinstance(destination, str)
+            or source not in sites
+            or destination not in sites
+            or source == destination
+        ):
             raise ValueError("path endpoints must be distinct inventory sites")
         key = (source, destination)
         if key in records:
             raise ValueError(f"duplicate directed path: {source} -> {destination}")
         duration = path["duration_seconds"]
         if not finite_nonnegative(duration) or duration < MIN_DURATION_SECONDS:
-            raise ValueError(f"{source} -> {destination}: duration_seconds must be finite and >= 86400")
+            raise ValueError(
+                f"{source} -> {destination}: duration_seconds must be finite and >= 86400"
+            )
         samples = path["samples_ms"]
         if not isinstance(samples, list):
             raise ValueError(f"{source} -> {destination}: samples_ms must be an array")
-        if any(value is not None and not finite_nonnegative(value) for value in samples):
-            raise ValueError(f"{source} -> {destination}: samples must be null or finite nonnegative numbers")
+        if any(
+            value is not None and not finite_nonnegative(value) for value in samples
+        ):
+            raise ValueError(
+                f"{source} -> {destination}: samples must be null or finite nonnegative numbers"
+            )
         records[key] = path
     missing = expected - records.keys()
     if missing:
@@ -93,7 +114,9 @@ def validate_mesh(data, *, max_p95_ms, max_loss_fraction, min_successful_samples
         # No attempts is not zero loss and must not accidentally pass the gate.
         loss = lost / total if total else None
         percentiles = {
-            f"p{percent}_ms": successes[(percent * count + 99) // 100 - 1] if count else None
+            f"p{percent}_ms": successes[(percent * count + 99) // 100 - 1]
+            if count
+            else None
             for percent in (50, 95, 99)
         }
         failures = []
@@ -103,19 +126,29 @@ def validate_mesh(data, *, max_p95_ms, max_loss_fraction, min_successful_samples
             failures.append("loss exceeds policy or no attempts recorded")
         if percentiles["p95_ms"] is None or percentiles["p95_ms"] > max_p95_ms:
             failures.append("p95 exceeds policy or no successful samples")
-        results.append({
-            "source": source, "destination": destination,
-            "duration_seconds": record["duration_seconds"],
-            "attempted_samples": total, "successful_samples": count, "lost_samples": lost,
-            "loss_fraction": loss, **percentiles,
-            "passed": not failures, "failures": failures,
-        })
+        results.append(
+            {
+                "source": source,
+                "destination": destination,
+                "duration_seconds": record["duration_seconds"],
+                "attempted_samples": total,
+                "successful_samples": count,
+                "lost_samples": lost,
+                "loss_fraction": loss,
+                **percentiles,
+                "passed": not failures,
+                "failures": failures,
+            }
+        )
     return {
         "passed": all(path["passed"] for path in results),
         "sites": sorted(sites),
-        "policy": {"max_p95_ms": max_p95_ms, "max_loss_fraction": max_loss_fraction,
-                   "min_successful_samples": min_successful_samples,
-                   "min_duration_seconds": MIN_DURATION_SECONDS},
+        "policy": {
+            "max_p95_ms": max_p95_ms,
+            "max_loss_fraction": max_loss_fraction,
+            "min_successful_samples": min_successful_samples,
+            "min_duration_seconds": MIN_DURATION_SECONDS,
+        },
         "paths": results,
     }
 
@@ -141,14 +174,20 @@ def main(argv=None):
     parser.add_argument("--min-successful-samples", required=True, type=int)
     args = parser.parse_args(argv)
     try:
-        validate_policy(args.max_p95_ms, args.max_loss_fraction, args.min_successful_samples)
+        validate_policy(
+            args.max_p95_ms, args.max_loss_fraction, args.min_successful_samples
+        )
     except ValueError as error:
         parser.error(str(error))
     try:
         with args.input.open(encoding="utf-8") as stream:
-            data = json.load(stream, parse_constant=reject_constant, object_pairs_hook=unique_object)
+            data = json.load(
+                stream, parse_constant=reject_constant, object_pairs_hook=unique_object
+            )
         report = validate_mesh(
-            data, max_p95_ms=args.max_p95_ms, max_loss_fraction=args.max_loss_fraction,
+            data,
+            max_p95_ms=args.max_p95_ms,
+            max_loss_fraction=args.max_loss_fraction,
             min_successful_samples=args.min_successful_samples,
         )
     except (OSError, UnicodeError, ValueError, RecursionError) as error:

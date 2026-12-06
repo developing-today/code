@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Partition-bound coordinator creation (#3898)](2026-12-06T00-44-00Z_feature_coordinator_partition_creation/2026-12-06T00-44-00Z_feature_coordinator_partition_creation.md) — checked prerequisite API, not live hosted enforcement; lane oc-code-06.
+- [Partition-local non-hosted serving storage (#3898)](2026-12-05T23-55-00Z_feature_partition_serving_storage/2026-12-05T23-55-00Z_feature_partition_serving_storage.md) — lane oc-code-03.
 - [OpenChamber mobile feature gaps (#10395)](2026-12-06T00-05-41Z_report_openchamber-mobile-gap-10395/README.md) — touch transcript anchoring and iOS keyboard-follow deltas; fork-only mobile features classified separately.
 - [More shells v4: third-party shell outline (#6299)](2026-12-05T23-45-00Z_design_more_shells_v4/2026-12-05T23-45-00Z_design_more_shells_v4.md) — public kit, provider author guide, registry listing profile; lane oc-code-08.
 - [Explicit participant governance grants (#18842)](2026-12-05T19-25-00Z_design_governance_grants/2026-12-05T19-25-00Z_design_governance_grants.md) — lane oc-code-02.
@@ -226,6 +228,7 @@ This list is the workflow's request catalog (`request_catalog` in [`.agents/rese
 
 ## Dated records
 
+- [#6581 retention evidence audit](2026-12-06_6581_retention-evidence-audit/2026-12-06_6581_retention-evidence-audit.md) — checked-in mirror export, CI hot-prune, cold-store test-run, and restore-verifier evidence; none supplies a dated production export or isolated restore receipt, so retention acceptance remains open. Author: `agent-next-23-local`.
 - [Auto-format replication to muse-esp32-screen — target archived](2026-12-05T11-07-25Z_report_10417-auto-format-replication-archived-target/README.md) — #10417: the replication target moved to developing-today-vendored/muse-esp32-screen and is archived (read-only; contents PUT refused 403), so the workflow cannot land; the adapted workflow (PoC invariants kept, repo-native formatters) is preserved in the record's supplements with a machine-checkable unarchive wake. Author: Archer lane 0422-P.
 - [Scale & performance hardening — v2 growth policy](2026-12-04T21-02-40Z_design_scale_perf_growth_policy_v2/2026-12-04T21-02-40Z_design_scale_perf_growth_policy_v2.md) — #6305 design for byte/event-aware checkpoints, sustained host and world budgets, a visible presence/history/guest-work degradation ladder, and three bounded implementation slices.
 - [Scale & performance hardening — v3 multi-node chaos](2026-12-04T21-37-32Z_design_scale_perf_multinode_chaos_v3/2026-12-04T21-37-32Z_design_scale_perf_multinode_chaos_v3.md) — #6306 outline for partition/heal, process-death recovery, and bounded replica lag, grounded in the journal as the single-writer arbiter.

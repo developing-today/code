@@ -21,8 +21,12 @@ class SuccessorCrosswalkTests(unittest.TestCase):
         text = DOC.read_text()
         rows = [line for line in text.splitlines() if line.startswith("| ")]
         ids = {line.split("|", 2)[1].strip() for line in rows}
-        self.assertTrue(EVENT_IDS <= ids, f"event inventory rows missing: {EVENT_IDS - ids}")
-        self.assertTrue(QUOTA_IDS <= ids, f"quota inventory rows missing: {QUOTA_IDS - ids}")
+        self.assertTrue(
+            EVENT_IDS <= ids, f"event inventory rows missing: {EVENT_IDS - ids}"
+        )
+        self.assertTrue(
+            QUOTA_IDS <= ids, f"quota inventory rows missing: {QUOTA_IDS - ids}"
+        )
         for row in rows:
             if row.split("|", 2)[1].strip() in EVENT_IDS | QUOTA_IDS:
                 self.assertRegex(row, r"(?:doc/|pkgs/|pm-stack/)[^ |]+")
@@ -31,9 +35,15 @@ class SuccessorCrosswalkTests(unittest.TestCase):
     def test_current_routing_controls_are_distinguished_from_history(self):
         # Oracle: reviewer-verified source contracts, not historical comments.
         text = DOC.read_text()
-        for token in ("D1 gateway", "FLEET_PLATFORM_URL", "TURSO_QUOTA_SINK=0",
-                      "EVENTS_BROKER_URL", "compatibility/logging remnant",
-                      "only supported queue backend", "observe_only=true"):
+        for token in (
+            "D1 gateway",
+            "FLEET_PLATFORM_URL",
+            "TURSO_QUOTA_SINK=0",
+            "EVENTS_BROKER_URL",
+            "compatibility/logging remnant",
+            "only supported queue backend",
+            "observe_only=true",
+        ):
             self.assertIn(token, text)
         self.assertNotIn("Intended read is the Turso quota ledger", text)
 

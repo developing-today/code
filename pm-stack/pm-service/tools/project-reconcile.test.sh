@@ -179,8 +179,8 @@ for spec in 'Today 2026-12-03' 'Week 2026-12-10' 'Month 2027-01-02' 'Quarter 202
   fi
 done
 if [[ $(project4_date_proposal Todo Today 2026-12-01 '' 2026-12-03) == $'SKIP\tprotected_dates' &&
-      $(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
-      $(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
+$(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
+$(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
   pass 'real helper: either explicit date protects the pair; Done is skipped'
 else
   fail 'real helper: date protection'
@@ -377,7 +377,7 @@ for failure in kind lost; do
   else
     fail "two-pass $failure: dry-run wrote or omitted Kind proposal"
   fi
-  jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" > "$FIX/items.tmp"
+  jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" >"$FIX/items.tmp"
   mv "$FIX/items.tmp" "$FIX/items.json"
   RECONCILE_TEST_ADD=1 run_reconcile "explicit-$failure"
   if ! grep -q 'PVTI_NEW' "$TMP/explicit-$failure.calls"; then

@@ -78,6 +78,65 @@ pub fn world_dir(name: &str) -> PathBuf {
     PathBuf::from(WORLDS_DIR).join(name)
 }
 
+/// Validate a partition before using it as a single directory component.
+/// Keep the journal binding and CLI label grammar: 1–63 ASCII `[a-z0-9-]` bytes.
+pub(super) fn validate_partition(partition: &str) -> Result<()> {
+    anyhow::ensure!(
+        !partition.is_empty()
+            && partition.len() <= 63
+            && partition
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        "invalid --world-partition: expected 1–63 lowercase ASCII letters, digits or hyphens"
+    );
+    Ok(())
+}
+
+/// Validate effective serve settings, including programmatic/config callers.
+pub(super) fn validate_partition_options(
+    world: bool,
+    ephemeral: bool,
+    host: bool,
+    partition: Option<&str>,
+) -> Result<()> {
+    if let Some(partition) = partition {
+        validate_partition(partition)?;
+        anyhow::ensure!(world, "--world-partition requires --world");
+        anyhow::ensure!(
+            !ephemeral,
+            "--world-partition requires durable worlds, not --ephemeral"
+        );
+        anyhow::ensure!(
+            !host,
+            "--world-host cannot be combined with --world-partition: hosted control still uses flat storage; remove --world-host for partition-local serving (host-root migration is not yet supported)"
+        );
+    }
+    Ok(())
+}
+
+/// Select exactly one durable root; never fall back to flat legacy worlds.
+#[cfg(feature = "world-state")]
+fn serving_root(root: &Path, partition: Option<&str>) -> Result<PathBuf> {
+    match partition {
+        Some(partition) => {
+            validate_partition(partition)?;
+            Ok(root.join("partitions").join(partition).join("worlds"))
+        }
+        None => Ok(root.to_owned()),
+    }
+}
+
+/// The common path for existence, listing, creation, accounting and opening.
+#[cfg(feature = "world-state")]
+pub(super) fn serving_world_dir(
+    root: &Path,
+    name: &str,
+    partition: Option<&str>,
+) -> Result<PathBuf> {
+    id_worlds::world_hub::validate_world_name(name)?;
+    Ok(serving_root(root, partition)?.join(name))
+}
+
 /// Resolve the compile settings: an explicit flag, the environment, or the
 /// conventional repository layout. Absence is fine (compilation stays off).
 ///
@@ -232,9 +291,8 @@ impl id_worlds::world_hub::WorldOpener for ServeWorlds {
             if !create && !self.exists(name) {
                 return Ok(None);
             }
-            // A partition-scoped server never creates over a name that is
-            // already present on disk but not bound to its partition: it
-            // answers exactly as for a name it may not create (#3898).
+            // Refuse conflicting bindings inside the selected partition root;
+            // same-name worlds in other roots never participate (#3898).
             if create
                 && partition_create_refused(Path::new(WORLDS_DIR), name, self.partition.as_deref())
             {
@@ -272,14 +330,21 @@ impl id_worlds::world_hub::WorldOpener for ServeWorlds {
         if self.ephemeral {
             return None;
         }
-        std::fs::metadata(
-            Path::new(WORLDS_DIR)
-                .join(name)
-                .join(id_worlds::world_storage::JOURNAL_FILE),
-        )
+        stored_world_bytes(Path::new(WORLDS_DIR), name, self.partition.as_deref())
+    }
+}
+
+/// Cheap accounting at the exact path used to open the world; hidden or
+/// malformed bindings must not expose another world's stored size.
+#[cfg(feature = "world-state")]
+pub(super) fn stored_world_bytes(root: &Path, name: &str, partition: Option<&str>) -> Option<u64> {
+    if !world_visible(root, name, partition) {
+        return None;
+    }
+    let dir = serving_world_dir(root, name, partition).ok()?;
+    std::fs::metadata(dir.join(id_worlds::world_storage::JOURNAL_FILE))
         .ok()
         .map(|meta| meta.len())
-    }
 }
 
 /// Whether `name` is a durable world under `root` that this server may
@@ -288,7 +353,9 @@ impl id_worlds::world_hub::WorldOpener for ServeWorlds {
 /// unassigned legacy worlds and malformed bindings all read as absent.
 #[cfg(feature = "world-state")]
 pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) -> bool {
-    let dir = root.join(name);
+    let Ok(dir) = serving_world_dir(root, name, partition) else {
+        return false;
+    };
     match partition {
         None => dir.join("journal.jsonl").is_file(),
         Some(partition) => id_worlds::world_store::world_bound_to_partition(&dir, name, partition),
@@ -298,7 +365,10 @@ pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) ->
 /// The world names under `root` that [`world_visible`] admits, sorted.
 #[cfg(feature = "world-state")]
 pub(super) fn visible_worlds(root: &Path, partition: Option<&str>) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(root)
+    let Ok(selected_root) = serving_root(root, partition) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = std::fs::read_dir(selected_root)
         .into_iter()
         .flatten()
         .flatten()
@@ -316,10 +386,12 @@ pub(super) fn visible_worlds(root: &Path, partition: Option<&str>) -> Vec<String
 /// left only a record is for the operator to clear.
 #[cfg(feature = "world-state")]
 pub(super) fn partition_create_refused(root: &Path, name: &str, partition: Option<&str>) -> bool {
+    let Ok(dir) = serving_world_dir(root, name, partition) else {
+        return true;
+    };
     let Some(partition) = partition else {
         return false;
     };
-    let dir = root.join(name);
     let present = ["journal.jsonl", "journal.jsonl.partition.json"]
         .iter()
         .any(|file| std::fs::symlink_metadata(dir.join(file)).is_ok());
@@ -374,7 +446,7 @@ impl ServeWorlds {
                 }
             }
         };
-        let dir = world_dir(name);
+        let dir = serving_world_dir(Path::new(WORLDS_DIR), name, self.partition.as_deref())?;
         let namespace_file = (!self.ephemeral).then(|| dir.join("records.namespace"));
         let records =
             id_worlds::world_records::RecordsStore::open(&self.docs, namespace_file.as_deref())

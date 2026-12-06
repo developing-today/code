@@ -116,7 +116,11 @@ function normalizedValue(value: unknown): string | undefined {
   if (serialized === undefined) return undefined;
   return JSON.stringify(JSON.parse(serialized), (_key, item) =>
     item !== null && typeof item === "object" && !Array.isArray(item)
-      ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]))
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
       : item,
   );
 }

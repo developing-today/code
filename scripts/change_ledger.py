@@ -227,7 +227,9 @@ def _markdown_events(lines):
             reference_text = (
                 raw_change if ref_pattern.search(raw_change) else current["summary"]
             )
-            references = [match.group(0) for match in ref_pattern.finditer(reference_text)]
+            references = [
+                match.group(0) for match in ref_pattern.finditer(reference_text)
+            ]
             change = "; ".join(references) if references else "none"
             match_requires_ref = bool(references)
         rationale = fields.get("Rationale", fields.get("Balance judgment", "")).strip()
