@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Atomic recommendation mutations and receipts (#20317)](2026-12-06T02-31-00Z_design_recommendation_atomic_receipts/2026-12-06T02-31-00Z_design_recommendation_atomic_receipts.md) — hold/comparison/delete transaction boundaries; lane any-n.
+
 - [Function intent crash recovery (#5964)](2026-12-06T01-30-00Z_design_function_intent_recovery/2026-12-06T01-30-00Z_design_function_intent_recovery.md) — private write-ahead intent and conservative journal reconciliation; lane oc-code-04.
 
 - [Partition-bound coordinator creation (#3898)](2026-12-06T00-44-00Z_feature_coordinator_partition_creation/2026-12-06T00-44-00Z_feature_coordinator_partition_creation.md) — checked prerequisite API, not live hosted enforcement; lane oc-code-06.

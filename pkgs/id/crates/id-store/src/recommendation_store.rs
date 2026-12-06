@@ -51,6 +51,10 @@
 //! mutation takes an [`IdempotencyKey`]: repeating a request under the
 //! same key returns the first result without applying it again, and a
 //! different request under a used key is [`StoreError::Conflict`].
+//! These mutations and their receipts commit in one isolated backend
+//! transaction, including all pages of an explicit deletion. A failed
+//! pre-commit write leaves neither a partial mutation nor a success receipt.
+//! A lost commit acknowledgement is resolved by retrying after reconnect.
 //! A legal hold also carries the generation it was read at, and a
 //! write against a moved generation is [`StoreError::Stale`].
 //!
@@ -152,6 +156,23 @@ pub struct Versioned {
 /// A keyed record store with conditional writes. Each engine adapter
 /// implements this; the store above it owns every format decision.
 pub trait RecordBackend {
+    /// Runs an isolated atomic operation, committing all writes (including
+    /// generation allocation) only on success. Errors before commit roll back
+    /// every write. An ambiguous commit error may mean committed; callers must
+    /// resolve it by reading their receipt, never by assuming rollback.
+    ///
+    /// # Errors
+    ///
+    /// The operation's error or a backend error. Implementations must not use
+    /// a sequential non-atomic fallback. Nested calls must preserve atomicity
+    /// or fail before running the nested operation.
+    fn transaction<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError>
+    where
+        Self: Sized;
+
     /// The record at `key`, if any.
     ///
     /// # Errors
@@ -185,6 +206,36 @@ pub trait RecordBackend {
     ///
     /// [`StoreError::Unavailable`] or [`StoreError::Retryable`].
     fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError>;
+}
+
+/// A store-local view of an already active backend transaction.
+struct TransactionBackend<'a, B>(&'a mut B);
+
+impl<B: RecordBackend> RecordBackend for TransactionBackend<'_, B> {
+    fn transaction<R>(
+        &mut self,
+        _operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        // Inner mutation bodies never open another transaction. Reject accidental
+        // nesting rather than offering a false independent commit boundary.
+        Err(StoreError::Retryable)
+    }
+
+    fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError> {
+        self.0.get(key)
+    }
+
+    fn put(&mut self, key: &str, expected: Option<u64>, bytes: Vec<u8>) -> Result<u64, StoreError> {
+        self.0.put(key, expected, bytes)
+    }
+
+    fn delete(&mut self, key: &str, expected: u64) -> Result<(), StoreError> {
+        self.0.delete(key, expected)
+    }
+
+    fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
+        self.0.scan(prefix)
+    }
 }
 
 /// The in-memory [`RecordBackend`]. Cloning it is how a test models a
@@ -259,6 +310,17 @@ impl MemoryBackend {
 }
 
 impl RecordBackend for MemoryBackend {
+    fn transaction<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        self.reachable()?;
+        let mut candidate = self.clone();
+        let result = operation(&mut candidate)?;
+        *self = candidate;
+        Ok(result)
+    }
+
     fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError> {
         self.reachable()?;
         Ok(self.records.get(key).cloned())
@@ -566,6 +628,23 @@ impl<B: RecordBackend> RecommendationStore<B> {
         self.backend
     }
 
+    fn atomic<R>(
+        &mut self,
+        operation: impl FnOnce(
+            &mut RecommendationStore<TransactionBackend<'_, B>>,
+        ) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        let policy = self.policy;
+        let dispatch = self.dispatch.clone();
+        self.backend.transaction(|backend| {
+            operation(&mut RecommendationStore {
+                backend: TransactionBackend(backend),
+                dispatch,
+                policy,
+            })
+        })
+    }
+
     /// Writes an immutable record: absent is written, the same bytes
     /// again are a no-op, other bytes are a conflict.
     fn put_immutable(&mut self, key: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
@@ -853,6 +932,18 @@ impl<B: RecordBackend> RecommendationStore<B> {
         expected: Option<u64>,
     ) -> Result<u64, StoreError> {
         principal.check_admin()?;
+        self.atomic(|store| store.set_legal_hold_inner(principal, key, id, held, expected))
+    }
+
+    fn set_legal_hold_inner(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        id: &SnapshotId,
+        held: bool,
+        expected: Option<u64>,
+    ) -> Result<u64, StoreError> {
+        principal.check_admin()?;
         let tenant = principal.tenant.as_str();
         let digest = digest_of(id);
         let request = Self::request(
@@ -893,6 +984,17 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// [`StoreError::NotFound`], [`StoreError::Conflict`] for a reused
     /// key, or a backend error.
     pub fn compare(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        before: &SnapshotId,
+        after: &SnapshotId,
+    ) -> Result<Comparison, StoreError> {
+        principal.check_admin()?;
+        self.atomic(|store| store.compare_inner(principal, key, before, after))
+    }
+
+    fn compare_inner(
         &mut self,
         principal: &Principal,
         key: &IdempotencyKey,
@@ -944,6 +1046,16 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// [`StoreError::Unauthorized`] for a non-admin,
     /// [`StoreError::Conflict`] for a reused key, or a backend error.
     pub fn release_comparison(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        comparison: &Comparison,
+    ) -> Result<bool, StoreError> {
+        principal.check_admin()?;
+        self.atomic(|store| store.release_comparison_inner(principal, key, comparison))
+    }
+
+    fn release_comparison_inner(
         &mut self,
         principal: &Principal,
         key: &IdempotencyKey,
@@ -1102,6 +1214,16 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// `LegalHold` or `Referenced`, [`StoreError::Conflict`] for a
     /// reused key, or a backend error.
     pub fn delete(
+        &mut self,
+        principal: &Principal,
+        key: &IdempotencyKey,
+        id: &SnapshotId,
+    ) -> Result<usize, StoreError> {
+        principal.check_admin()?;
+        self.atomic(|store| store.delete_inner(principal, key, id))
+    }
+
+    fn delete_inner(
         &mut self,
         principal: &Principal,
         key: &IdempotencyKey,
