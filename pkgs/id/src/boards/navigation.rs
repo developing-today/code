@@ -207,7 +207,7 @@ mod tests {
     }
 
     fn signed(key: &SigningKey, object: BoardObject) -> SignedBoardObject {
-        SignedBoardObject::sign(key, 0, "", object).unwrap()
+        SignedBoardObject::sign(key, 1, "", object).unwrap()
     }
 
     fn public_key_hex(key: &SigningKey) -> String {
