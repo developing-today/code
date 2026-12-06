@@ -6,6 +6,8 @@ This page says where each kind of document lives in this repository and how it c
 
 - [AUDIT-7 OpenCode final11 receipt recovery (#13879)](2026-12-06T04-02-00Z_report_audit7-opencode-final11/2026-12-06T04-02-00Z_report_audit7-opencode-final11.md) — 11 source-backed receipts; frozen snapshot reconciled to 192/250 rows with 58 earlier receipt gaps routed; lane any-n.
 
+- [AUDIT-7 OpenCode slice 307: twenty source-backed PR receipts](2026-12-06T03-59-00Z_merged-pr-audit_opencode-slice307/2026-12-06T03-59-00Z_merged-pr-audit_opencode-slice307.md) — #13879; ownership remainder #3050 and final11 task 27727; lane any-o.
+
 - [Atomic recommendation mutations and receipts (#20317)](2026-12-06T02-31-00Z_design_recommendation_atomic_receipts/2026-12-06T02-31-00Z_design_recommendation_atomic_receipts.md) — hold/comparison/delete transaction boundaries; lane any-n.
 
 - [Function intent crash recovery (#5964)](2026-12-06T01-30-00Z_design_function_intent_recovery/2026-12-06T01-30-00Z_design_function_intent_recovery.md) — private write-ahead intent and conservative journal reconciliation; lane oc-code-04.
