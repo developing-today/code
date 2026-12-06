@@ -311,6 +311,31 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
                 self.assertNotIn(db, failed["snapshots"])
                 self.assertEqual(json.loads(record.read_text()), failed)
 
+    def test_duplicate_manifest_tables_replace_prior_success_receipt(self):
+        # Oracle: table identity is unique; a dict-based comparison must not
+        # erase duplicate or contradictory evidence from the source manifest.
+        for db in VERIFY.CLASS_A_DATABASES:
+            with self.subTest(database=db), tempfile.TemporaryDirectory() as tmp:
+                fake = FakeRestic(tmp)
+                code, successful = self.run_verify(tmp, fake)
+                self.assertEqual(code, 0)
+                record = Path(tmp) / "records" / "class-a.r2.json"
+                self.assertEqual(json.loads(record.read_text()), successful)
+
+                _dump, manifest_path = fake.fixtures[db]
+                manifest = json.loads(manifest_path.read_text())
+                table = manifest["tables"][0]
+                manifest["tables"].append(dict(table))
+                manifest_path.write_text(json.dumps(manifest))
+
+                code, failed = self.run_verify(tmp, fake)
+                self.assertEqual(code, 1)
+                self.assertEqual(failed["result"], "failed")
+                self.assertIn(f"database {db}:", failed["detail"])
+                self.assertIn("duplicate table entry sample", failed["detail"])
+                self.assertNotIn(db, failed["snapshots"])
+                self.assertEqual(json.loads(record.read_text()), failed)
+
     def test_manifest_mismatch_writes_failed_receipt_naming_database(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = FakeRestic(tmp, corrupt_db="fleet-platform")
