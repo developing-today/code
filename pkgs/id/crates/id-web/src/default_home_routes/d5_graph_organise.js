@@ -3,7 +3,8 @@
 //
 // The Rummager half on the live page: put the selected object into a
 // collection, start a collection holding it, hang a typed link off it, and
-// see what links here and what changed. Every control calls the core-graph
+// see what links here and what changed, and read the selected object
+// composed live, with its embeds drawn in. Every control calls the core-graph
 // API as the page's viewer; the server decides what the viewer may read and
 // change, so the panel only shows what the API answers.
 //
@@ -36,6 +37,27 @@
 
   function changeLine(change) {
     return `#${change.seq} ${change.id}: ${change.what}`;
+  }
+
+  // The composed view as plain lines, in reading order. An embed the viewer
+  // may not read is one line that names nothing about it.
+  function composedLines(body) {
+    if (!body || !body.ok) return ["You can't read this here."];
+    if (body.kind === "collection") {
+      const members = body.members.map((m) => `${m.title || m.id}: ${m.body}`);
+      return [`Collection ${body.id}`].concat(
+        members.length ? members : ["Nothing in it that you can read."],
+      );
+    }
+    const lines = [body.title || body.id, body.body];
+    for (const embed of body.embeds) {
+      lines.push(
+        embed.status === "shown"
+          ? `[${embed.kind}] ${embed.title || embed.id}: ${embed.body}`
+          : "[embed not available to you]",
+      );
+    }
+    return lines;
   }
 
   // A link id is taken once and never replaced, so each new link gets a
@@ -104,6 +126,24 @@
       });
     }
 
+    function showComposed() {
+      const id = subject();
+      return query("/api/core-graph/compose", { id, viewer }).then((body) => {
+        const box = $("composed");
+        while (box.firstChild) box.removeChild(box.firstChild);
+        for (const line of composedLines(body)) {
+          const para = doc.createElement("p");
+          para.textContent = line;
+          box.appendChild(para);
+        }
+      });
+    }
+
+    // What follows the subject: what links here and the composed view.
+    function showSubject() {
+      return Promise.all([showBacklinks(), showComposed()]);
+    }
+
     function moreChanges() {
       return query("/api/core-graph/changes", { viewer, since: String(since) }).then((body) => {
         if (!body || !body.ok) return;
@@ -138,7 +178,7 @@
         } finally {
           redrawing = false;
         }
-        return Promise.all([showBacklinks(), moreChanges()]);
+        return Promise.all([showSubject(), moreChanges()]);
       });
     }
 
@@ -200,15 +240,19 @@
       );
     });
 
-    $("changes-more").addEventListener("click", () => moreChanges());
+    // A change elsewhere can alter what the composed view draws in, so
+    // checking for changes reads it again too.
+    $("changes-more").addEventListener("click", () =>
+      Promise.all([moreChanges(), showComposed()]),
+    );
 
-    data.onSelect = () => (redrawing ? undefined : showBacklinks());
-    showBacklinks();
+    data.onSelect = () => (redrawing ? undefined : showSubject());
+    showSubject();
     moreChanges();
-    return { refresh, showBacklinks, moreChanges };
+    return { refresh, showBacklinks, showComposed, moreChanges };
   }
 
-  const api = { errorText, backlinkLine, changeLine, newLinkId, mount };
+  const api = { errorText, backlinkLine, changeLine, composedLines, newLinkId, mount };
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   } else {

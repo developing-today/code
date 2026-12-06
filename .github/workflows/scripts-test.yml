@@ -54,6 +54,8 @@ jobs:
           python3 -m unittest discover -s scripts/fleet/op-bws-reconcile -p 'test_op_bws_reconcile.py' -v
       - name: Run worker preflight contract tests (#4862)
         run: python3 -m unittest discover -s scripts/tests -p 'test_worker_preflight.py' -v
+      - name: Run scheduled issue epic-lineage contract tests (#20345)
+        run: bash .github/scripts/test-attach-scheduled-issues-to-epic.sh
       - name: Run Dependabot npm target regression tests (#14164)
         run: python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v
       - name: Run orchestration-pass retirement record contract tests (#2136)
@@ -102,6 +104,10 @@ jobs:
         run: |
           test -f nixos/home/turso_mesh_verify_snapshots_test.py
           python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v
+      - name: Run turso mesh R2 to Drive replication tests (#13457 slice 3)
+        run: |
+          test -f nixos/home/turso_mesh_replicate_drive_test.py
+          python3 -m unittest discover -s nixos/home -p 'turso_mesh_replicate_drive_test.py' -v
       - name: Run fleet-paperwork pacing regression tests (#5942)
         run: python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v
       - name: Run 15340 gap-evidence anchor tests (#17905)

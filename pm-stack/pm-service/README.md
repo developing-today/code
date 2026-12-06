@@ -270,13 +270,18 @@ the synchronous path's behaviour:
 - `src/worker.ts` + `wrangler.toml` — the Worker entry. `/health`
   reports `{ ok, service, version, deployedAt, ageSeconds }` with
   the VERSION and DEPLOYED_AT vars the
-  deploy workflow stamps per deploy; until the
-  tenant D1 binding is configured (or the transitional
-  `PM_TENANT_DB_URL` / `PM_TENANT_DB_TOKEN` secrets are set), the API
-  routes answer a structured 503 (an unconfigured store is an honest
-  state, never invented data). A bound D1 database is the preferred
-  read source; the legacy Turso adapter remains for the data-copy
-  transition.
+  deploy workflow stamps per deploy. Authenticated API reads require a
+  live `TENANCY_DB` mapping from `binding_id` to an active `tenant_db`
+  row; only the matching `PM_TENANT_US_D1`, `PM_TENANT_EU_D1`, or
+  `PM_TENANT_FEDRAMP_D1` binding is selected. Missing mappings and
+  stores fail closed; a configured single-store fallback is never used.
+- Production Code+PKCE composition is built from `PM_AUTH_DB`,
+  `TENANCY_DB`, and the configured OAuth provider vars/secrets. The
+  D1 store holds pending PKCE state, opaque browser sessions, and an
+  append-only session audit; provider token values are not persisted.
+  Deployment still needs its real D1 bindings and provider settings;
+  this source tree intentionally contains no account-specific database
+  IDs or provider secret.
 - `.github/workflows/pm-service-deploy.yml` — the design §4
   versions standard: test, `wrangler versions upload` stamped
   with the full commit SHA and timestamp, health gate after

@@ -18,9 +18,47 @@ mod tests {
     use crate::world_session::*;
     use std::collections::BTreeSet;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     const SESSION_FRAME_TIMEOUT: Duration = Duration::from_secs(60);
+
+    #[derive(Debug)]
+    struct DenyEnvelopeBoundary(Arc<AtomicUsize>);
+
+    impl id_sync::envelope_net::EnvelopeBoundaryGate for DenyEnvelopeBoundary {
+        fn check_envelope(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                placement: Vec::new(),
+                assurance: Vec::new(),
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct AllowIngressThenDenyCommit(Arc<AtomicUsize>);
+
+    impl id_sync::envelope_net::EnvelopeBoundaryGate for AllowIngressThenDenyCommit {
+        fn check_envelope(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                id_core::boundary_surfaces::FrameworkOutcome::Allow
+            } else {
+                id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                }
+            }
+        }
+    }
 
     /// In-memory transport: tests push frames in and read frames out.
     struct ChannelIo {
@@ -164,7 +202,7 @@ mod tests {
 
     impl crate::world::WorldProgram for NoProgram {}
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn authenticated_session_account_reaches_input_update_without_becoming_durable() {
         let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm");
@@ -267,7 +305,7 @@ mod tests {
         peer.close().await;
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn authenticated_session_account_reaches_view_charge() {
         let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm");
@@ -491,7 +529,7 @@ mod tests {
         peer.close().await;
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn authenticated_session_account_reaches_form_result_without_becoming_durable() {
         // Oracle: the real sandbox's burn-budget deltas for an accepted joined
@@ -1036,12 +1074,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metrics_frame_reports_each_host_metric_after_a_scripted_session() {
+    async fn capacity_metrics_frame_reports_host_metrics_and_overload_state() {
         // F11.7 slice 1: after a scripted session (invite, join, input),
         // the `metrics` frame reads back every host metric `id world
         // stats` surfaces.
         let svc = service(Some("admin"));
-        let mut host = Peer::connect(svc.clone(), SessionConfig::default());
+        let hub = WorldHub::single(svc.clone());
+        let mut host = Peer::connect_hub(hub.clone(), SessionConfig::default());
         host.say(serde_json::json!({
             "type": "invite",
             "admin_token": "admin",
@@ -1055,13 +1094,13 @@ mod tests {
             .to_owned();
 
         // A capability that does not join is refused, like `info`.
-        let mut stranger = Peer::connect(svc.clone(), SessionConfig::default());
+        let mut stranger = Peer::connect_hub(hub.clone(), SessionConfig::default());
         stranger
             .say(serde_json::json!({"type":"metrics","capability":"bogus"}))
             .await;
         assert_eq!(stranger.next().await.unwrap()["type"], "error");
 
-        let mut player = Peer::connect(svc.clone(), SessionConfig::default());
+        let mut player = Peer::connect_hub(hub.clone(), SessionConfig::default());
         player
             .say(serde_json::json!({"type":"join","capability":capability}))
             .await;
@@ -1071,7 +1110,7 @@ mod tests {
             .await;
         let _ = player.next().await;
 
-        let mut reader = Peer::connect(svc.clone(), SessionConfig::default());
+        let mut reader = Peer::connect_hub(hub.clone(), SessionConfig::default());
         reader
             .say(serde_json::json!({"type":"metrics","capability":capability}))
             .await;
@@ -1102,6 +1141,59 @@ mod tests {
         );
         assert!(metrics["actor_queue_depth"].is_u64(), "{metrics}");
         assert!(metrics["actor_queue_depth_max"].is_u64(), "{metrics}");
+        assert!(
+            metrics["host_capacity"].is_object(),
+            "world stats must include the hub's host-wide snapshot: {metrics}"
+        );
+        assert_eq!(metrics["overload"]["policy_version"], 1, "{metrics}");
+        assert!(
+            matches!(
+                metrics["overload"]["level"].as_str(),
+                Some("healthy" | "warning" | "critical")
+            ),
+            "a hot world with no queued host work does not refuse guest work: {metrics}"
+        );
+        assert_eq!(
+            metrics["overload"]["actions"]["refuse_new_guest_work"], false,
+            "a healthy host does not refuse guest work: {metrics}"
+        );
+        assert_eq!(metrics["host_capacity"]["active_worlds"], 1, "{metrics}");
+        // The invite-only host phase and the rejected stranger are not
+        // active world leases at this snapshot. The joined player and the
+        // authorized metrics reader are the two live leases.
+        assert_eq!(metrics["host_capacity"]["sessions"], 2, "{metrics}");
+        assert!(
+            metrics["host_capacity"]["outbound"]["delivered_frames"]
+                .as_u64()
+                .is_some_and(|frames| frames > 0),
+            "hub aggregate includes delivered frame totals: {metrics}"
+        );
+        assert!(
+            metrics["host_capacity"]["durable_append_latency"]["count"].is_u64(),
+            "host durable-write histogram is present: {metrics}"
+        );
+        let session_metrics = metrics["outbound_sessions"]
+            .as_array()
+            .expect("world stats includes bounded per-session outbound metrics");
+        assert!(
+            !session_metrics.is_empty(),
+            "the live stats reader contributes a session snapshot: {metrics}"
+        );
+        assert!(
+            session_metrics.iter().all(|session| {
+                session["queued_bytes"].is_u64()
+                    && session["oldest_queued_age_ms"].is_u64()
+                    && session["delivered_frames"].is_u64()
+                    && session.get("participant_id").is_none()
+                    && session.get("session_id").is_none()
+            }),
+            "per-session metrics are bounded numeric snapshots without identities: {metrics}"
+        );
+        assert_eq!(
+            metrics["host_capacity"]["outbound_sessions_count"],
+            session_metrics.len(),
+            "the host aggregate counts the per-session snapshots: {metrics}"
+        );
     }
 
     /// Read frames until a non-snapshot/non-view reply arrives.
@@ -1368,7 +1460,7 @@ mod tests {
     /// upload, the bundle record for a sideloaded bundle — and an adopted
     /// (restored) module reports the record its world journaled, or none
     /// when the world records no install for those bytes.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn active_install_query_reports_the_recorded_provenance() {
         use crate::program_bundle::{ProgramSpec, export};
@@ -1522,7 +1614,7 @@ mod tests {
         assert_eq!(response["schedules"], serde_json::json!({}));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn source_compile_sees_the_effective_list_not_the_raw_grants() {
         let root = tempfile::tempdir().unwrap();
@@ -1699,6 +1791,119 @@ mod tests {
             "{refused:#}"
         );
         assert_eq!(friends_of_ann(&svc, &ann).await, Some(vec![bo]));
+    }
+
+    #[tokio::test]
+    async fn bridge_federation_denial_leaves_world_and_durable_outbox_untouched() {
+        // Oracle: a denied outbound envelope is rejected before the pending
+        // directory entry is applied and before an outbox journal is created.
+        let (base, ann, bo) = friends_without_outbox(true).await;
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("outbox.jsonl");
+        let outbox = crate::envelope_outbox::Outbox::open(&journal).unwrap();
+        let checks = Arc::new(AtomicUsize::new(0));
+        let service = WorldService::new(base.world.clone(), None)
+            .with_envelope_boundary_gate(Arc::new(DenyEnvelopeBoundary(Arc::clone(&checks))))
+            .with_outbox(outbox);
+
+        let result = service
+            .directory(
+                ann.clone(),
+                crate::directory_view::DirectoryAction::RemoveFriend { other: bo.clone() },
+            )
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        assert_eq!(friends_of_ann(&service, &ann).await, Some(vec![bo]));
+        assert!(!journal.exists());
+    }
+
+    #[tokio::test]
+    async fn signed_envelope_policy_change_between_ingress_and_actor_commit_is_refused() {
+        // Oracle: the real Iroh protocol accepts the first boundary check,
+        // then the serialized world actor observes a newly denied policy at
+        // commit. The request is refused and no incoming friend is retained.
+        use id_sync::envelope_net::{ENVELOPE_ALPN, EnvelopeProtocol, deliver};
+        use id_sync::envelope_outbox::Outcome;
+        use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
+
+        async fn endpoint() -> Endpoint {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .bind()
+                .await
+                .unwrap()
+        }
+
+        fn loopback_addr(endpoint: &Endpoint) -> EndpointAddr {
+            EndpointAddr::from_parts(
+                endpoint.id(),
+                endpoint.bound_sockets().iter().map(|addr| {
+                    let ip = if addr.ip().is_unspecified() {
+                        std::net::Ipv4Addr::LOCALHOST.into()
+                    } else {
+                        addr.ip()
+                    };
+                    TransportAddr::Ip(std::net::SocketAddr::new(ip, addr.port()))
+                }),
+            )
+        }
+
+        let mut recipient_core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let (bo_secret, _) = recipient_core.directory_mut().sign_up("Bo").unwrap();
+        let bo_id = recipient_core.directory().account_for(&bo_secret).unwrap();
+        let bo = crate::directory_auth::Caller::from_secret(&bo_secret);
+        let checks = Arc::new(AtomicUsize::new(0));
+        let gate: Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate> =
+            Arc::new(AllowIngressThenDenyCommit(Arc::clone(&checks)));
+        let service = WorldService::new(WorldHandle::spawn(recipient_core), None)
+            .with_envelope_boundary_gate(Arc::clone(&gate));
+        let hub = WorldHub::single(service);
+
+        let server = endpoint().await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(
+                ENVELOPE_ALPN,
+                EnvelopeProtocol::new(hub.clone()).with_boundary_gate(Arc::clone(&gate)),
+            )
+            .spawn();
+        let client = endpoint().await;
+
+        let mut sender = crate::directory::Directory::new();
+        let (sender_secret, _) = sender.sign_up("Sender").unwrap();
+        let sender_id = sender.account_for(&sender_secret).unwrap();
+        let envelope = sender
+            .prepare_request_friend(&sender_secret, &bo_id, "lobby", unix_ms())
+            .unwrap()
+            .0;
+
+        let outcome = deliver(&client, loopback_addr(&server), &envelope).await;
+        assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
+        assert_eq!(
+            checks.load(Ordering::SeqCst),
+            2,
+            "ingress allow, actor deny"
+        );
+
+        let lease = hub.lease(None, None).await.unwrap();
+        let view = lease
+            .service()
+            .directory(bo, crate::directory_view::DirectoryAction::View)
+            .await
+            .unwrap()
+            .view;
+        let bo_view = view
+            .accounts
+            .iter()
+            .find(|account| account.id == bo_id)
+            .unwrap();
+        assert_eq!(bo_view.incoming.as_deref(), Some(&[][..]));
+        assert!(!view.accounts.iter().any(|account| account.id == sender_id));
+
+        router.shutdown().await.unwrap();
+        client.close().await;
+        server.close().await;
     }
 
     #[tokio::test]
@@ -3403,7 +3608,7 @@ mod tests {
         assert_eq!(peer.next().await.unwrap()["message"], "join denied");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_upload_pins_validates_and_activates_a_roc_program() {
         use iroh_blobs::store::mem::MemStore;
@@ -3482,7 +3687,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_upload_rejects_duplicate_json_keys_in_chunk_and_install_end() {
         // Regression test for issue #6523: install_module_session parsed
@@ -3560,7 +3765,7 @@ mod tests {
         peer.task.await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_fuel_limit_applies_to_installed_programs() {
         use iroh_blobs::store::mem::MemStore;
@@ -3610,7 +3815,7 @@ mod tests {
             .expect("default limits install");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn source_only_policy_rejects_raw_modules_but_preserves_normal_mode() {
         use iroh_blobs::store::mem::MemStore;
@@ -3648,7 +3853,7 @@ mod tests {
             .expect("raw modules stay supported by default");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn module_trust_list_allows_empty_refuses_unsigned_and_accepts_trusted_signer() {
         use iroh_blobs::store::mem::MemStore;
@@ -3693,7 +3898,7 @@ mod tests {
             .expect("a trust-listed signer may install the module");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn source_only_policy_rejects_streaming_upload_before_accepting_chunks() {
         let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
@@ -3712,7 +3917,7 @@ mod tests {
         assert!(error["message"].as_str().unwrap().contains("source-only"));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn bad_module_replacement_preserves_the_active_program() {
         use iroh_blobs::store::mem::MemStore;
@@ -3799,10 +4004,13 @@ mod tests {
         assert_eq!(a.next().await.unwrap()["type"], "snapshot");
         assert_eq!(w.next().await.unwrap()["type"], "snapshot");
 
-        // A join-only participant cannot speak; only they hear about it.
+        // Oracle: a join-only participant cannot speak; the scope preflight
+        // rejects before dispatch, and only they hear about it.
         w.say(serde_json::json!({"type":"chat","text":"psst"}))
             .await;
-        assert_eq!(w.next().await.unwrap()["message"], "world event rejected");
+        let refusal = w.next().await.unwrap();
+        assert_eq!(refusal["type"], "error", "{refusal}");
+        assert_eq!(refusal["message"], "join denied", "{refusal}");
 
         // Chat reaches the guest; the join-only watcher hears the next
         // non-chat event instead, past a gap in sequence numbers.
@@ -4029,14 +4237,15 @@ mod tests {
         assert_eq!(frame["event"]["sequence"], 2, "{frame}");
         assert!(!frame.to_string().contains("secret"));
 
-        // A reader may not speak.
+        // Oracle: HISTORY permits reading, not speaking. The CHAT scope
+        // preflight refuses this frame before dispatch.
         reading
             .say(serde_json::json!({"type":"chat","text":"hi"}))
             .await;
-        assert_eq!(
-            reading.next().await.unwrap()["message"],
-            "world event rejected"
-        );
+        let refusal = reading.next().await.unwrap();
+        assert_eq!(refusal["type"], "error", "{refusal}");
+        assert_eq!(refusal["message"], "join denied", "{refusal}");
+        assert_eq!(world.snapshot(guest).await.unwrap().current_sequence, 2);
     }
 
     // ---- Design #835 phase 3 (#8036): joined builder/moderator frames ----
@@ -4194,7 +4403,7 @@ mod tests {
         peer.say(serde_json::json!({"type": "install_end"})).await;
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_installs_and_journals_builder_installed() {
         let (world, service, journal) = durable_service();
@@ -4262,7 +4471,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_install_journal_failure_does_not_ack_or_activate() {
         let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
@@ -4310,7 +4519,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_install_with_trusted_signer_journals_signature_decision() {
         use iroh_blobs::store::mem::MemStore;
@@ -4382,7 +4591,7 @@ mod tests {
     /// #8281 acceptance: a bundle published to a self-hosted registry is
     /// listed and fetched by a second host over iroh and installs through
     /// the same verification path as a sideloaded file.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_bundle_fetched_from_a_registry_over_iroh_installs_like_a_sideload() {
         use crate::program_bundle::{ProgramSpec, export};
@@ -4464,7 +4673,7 @@ mod tests {
         assert_eq!(hash, bundle.identity().content_hash);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn sideloaded_bundle_installs_with_its_identity_lineage_and_signature() {
         use crate::program_bundle::{BundleInstallError, ProgramSpec, export, fork};
@@ -4588,7 +4797,7 @@ mod tests {
     /// #8546: a counter release line for the update tests. Version 2's
     /// payload is the same counter with a custom section appended, so it
     /// is a distinct module that takes version 1's state.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn counter_release(
         author: &SigningKey,
         name: &'static str,
@@ -4613,7 +4822,7 @@ mod tests {
 
     /// #8546: a world running version 1 of the counter line from a
     /// trusted author, counted up twice, with the guest that counted.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn counted_bundle_world(
         author: &SigningKey,
         policy: crate::world::InstallPolicy,
@@ -4643,7 +4852,7 @@ mod tests {
         (service, world, guest, v1_hash)
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn shows_count(world: &WorldHandle, guest: &JoinCapability, count: u64) -> bool {
         world
             .view(guest.clone())
@@ -4653,7 +4862,7 @@ mod tests {
             .is_some_and(|view| view.contains(&format!("count={count}")))
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn counter_v2_payload() -> Vec<u8> {
         let mut wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
         // An empty custom section named "test": a new module hash, the
@@ -4662,10 +4871,133 @@ mod tests {
         wasm
     }
 
+    /// Oracle: verified same-line/newer identities are the only candidates;
+    /// unauthorized replies are identical regardless of world/install existence,
+    /// and discovery preserves the module, provenance, sequence and history.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn session_admin_program_update_discovery_is_read_only_and_admin_gated() {
+        use crate::world::InstallPolicy;
+
+        let author = SigningKey::from_bytes(&[61; 32]);
+        let other_author = SigningKey::from_bytes(&[62; 32]);
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        let mut tampered = counter_release(&author, "counter", 3, counter_v2_payload()).record();
+        tampered.manifest = tampered.manifest.replace("counter", "countex");
+        let offered = vec![
+            v2.record(),
+            counter_release(&author, "counter", 1, counter_v2_payload()).record(),
+            counter_release(&author, "other", 3, counter_v2_payload()).record(),
+            counter_release(&other_author, "counter", 3, counter_v2_payload()).record(),
+            tampered,
+            v2.record(),
+            counter_release(&author, "counter", 0, counter_v2_payload()).record(),
+        ];
+        for policy in [InstallPolicy::Pinned, InstallPolicy::Tracking] {
+            let (service, world, guest, _) = counted_bundle_world(&author, policy).await;
+            let hash_before = service.active_module_hash().await;
+            let provenance_before = service.active_module_provenance().await;
+            let sequence_before = world
+                .snapshot(guest.clone())
+                .await
+                .unwrap()
+                .current_sequence;
+            let history_before = admin_history(service.clone()).await;
+
+            // Omission, null, invalid/guest and oversized credentials must all
+            // fail before looking up even a nonexistent named world.
+            for token in [
+                None,
+                Some(serde_json::Value::Null),
+                Some(serde_json::json!("")),
+                Some(serde_json::json!("wrong")),
+                Some(serde_json::json!(guest.expose())),
+                Some(serde_json::json!("x".repeat(MAX_ADMIN_TOKEN_BYTES + 1))),
+            ] {
+                for name in ["lobby", "does-not-exist"] {
+                    let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+                    let mut frame = serde_json::json!({
+                        "type": "discover_updates", "world": name, "offered": offered,
+                    });
+                    if let Some(token) = token.clone() {
+                        frame["admin_token"] = token;
+                    }
+                    peer.say(frame).await;
+                    assert_eq!(
+                        peer.next().await.unwrap(),
+                        serde_json::json!({
+                            "type": "error", "message": "admin denied",
+                        })
+                    );
+                    assert!(peer.next().await.is_none());
+                    peer.close().await;
+                }
+            }
+            let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "discover_updates", "admin_token": "admin", "offered": offered,
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "updates_discovered");
+            assert_eq!(reply["candidates"], serde_json::json!([v2.identity()]));
+            let unverified = reply["unverified"].as_array().unwrap();
+            assert_eq!(unverified.len(), 1);
+            assert_eq!(unverified[0][0], 4);
+            assert!(
+                unverified[0][1]
+                    .as_str()
+                    .unwrap()
+                    .contains("bundle_signature")
+            );
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+            assert_eq!(service.active_module_hash().await, hash_before);
+            assert_eq!(service.active_module_provenance().await, provenance_before);
+            assert_eq!(
+                world
+                    .snapshot(guest.clone())
+                    .await
+                    .unwrap()
+                    .current_sequence,
+                sequence_before
+            );
+            assert_eq!(admin_history(service.clone()).await, history_before);
+            assert!(shows_count(&world, &guest, 2).await);
+        }
+
+        // Even an existing world with no bundle must not disclose that fact
+        // until the admin authenticates.
+        let raw_world =
+            WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let raw_service = WorldService::new(raw_world, Some("admin".to_owned()));
+        for token in [None, Some("wrong"), Some("admin")] {
+            let mut peer = Peer::connect(raw_service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "discover_updates", "admin_token": token, "offered": [],
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "error");
+            if token == Some("admin") {
+                assert!(
+                    reply["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("not a bundle install")
+                );
+            } else {
+                assert_eq!(reply["message"], "admin denied");
+            }
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+        }
+    }
+
     /// #8546 acceptance: a pinned install is only reported on until the
     /// owner approves; the approved update carries the running state, and
     /// the install record names the new identity with the policy kept.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn pinned_bundle_update_waits_for_approval_then_carries_the_running_state() {
         use crate::program_update::BundleUpdate;
@@ -4723,7 +5055,7 @@ mod tests {
 
     /// #8546 acceptance: a tracking install applies an in-envelope update
     /// without an approval act and stays tracking.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn tracking_bundle_update_applies_without_approval() {
         use crate::program_update::BundleUpdate;
@@ -4748,7 +5080,7 @@ mod tests {
     /// registry and applies it; the same release offered as a local file
     /// to an identical world produces the identical outcome; and a pinned
     /// install's discovery only reports availability.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_registry_update_and_a_file_update_end_the_same_way() {
         use crate::program_registry::{AdmitAll, ListQuery, Registry};
@@ -4827,7 +5159,7 @@ mod tests {
     /// #8546: the owner changes an installed bundle's policy; the change is
     /// journaled, so a tracked update then applies without approval, in this
     /// service and in one that adopts the module after a restart.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_owner_changes_an_installed_bundle_policy() {
         use crate::program_update::BundleUpdate;
@@ -4898,7 +5230,7 @@ mod tests {
     /// #8546: the owner's policy chosen at install is journaled with the
     /// install, so a service that adopts the module after a restart still
     /// applies a tracked update without approval.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn the_install_policy_survives_a_restart() {
         use crate::program_update::BundleUpdate;
@@ -4932,7 +5264,7 @@ mod tests {
 
     /// #8546 acceptance: every refused or failed update leaves the prior
     /// install, its state and its record untouched.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_refused_or_failed_bundle_update_leaves_the_prior_install_untouched() {
         use crate::program_update::{BundleUpdateError, UpdateRefusal};
@@ -5013,7 +5345,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_guest_install_is_actor_denied_and_journals_nothing() {
         let (world, service, journal) = durable_service();
@@ -5053,7 +5385,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_install_begin_with_admin_token_is_mixed_credentials() {
         let (world, service, journal) = durable_service();
@@ -5093,7 +5425,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_revoked_mid_upload_cannot_activate() {
         let (world, service, journal) = durable_service();
@@ -5132,7 +5464,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_builder_native_upload_is_refused() {
         let (world, service, journal) = durable_service();

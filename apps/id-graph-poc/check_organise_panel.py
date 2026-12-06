@@ -6,7 +6,10 @@ and the panel (d5_graph_renderer.js and d5_graph_organise.js in id-web) are
 mounted on a small fake DOM over a scripted core-graph API, and the checks
 read what the panel asked the API and what it showed:
 
-- the panel follows the renderer's selection for "what links here";
+- the panel follows the renderer's selection for "what links here" and
+  the composed view;
+- the composed view draws a readable embed in and says nothing about one
+  the viewer may not read;
 - each control posts as the page's viewer, about the selected object;
 - "start collection" never replaces an existing collection;
 - a refusal is said in words and changes nothing on the page;
@@ -50,7 +53,7 @@ class El {
   lines() { return this.children.map((c) => c.textContent); }
 }
 const ids = ["graph", "floor", "status", "selected", "backlinks", "collection-id", "collect",
-  "new-collection", "link-verb", "link-target", "link", "organise-status", "changes-more", "changes"];
+  "new-collection", "link-verb", "link-target", "link", "organise-status", "changes-more", "changes", "composed"];
 const els = Object.fromEntries(ids.map((id) => [id, new El(id)]));
 els["link-verb"].value = "reply";
 const doc = {
@@ -85,6 +88,15 @@ globalThis.fetch = (url, init) => {
     answer = q.get("id") === "n-reply"
       ? { ok: true, links: [{ id: "x", verb: "quote", source: process.argv[4] }] }
       : { ok: true, links: [{ id: "l1", verb: "reply", source: "n-reply" }] };
+  } else if (url.startsWith("/api/core-graph/compose?")) {
+    const id = new URLSearchParams(url.split("?")[1]).get("id");
+    answer = id === "n-reply"
+      ? { ok: true, kind: "object", id, title: "A reply", body: "Reply words.", version: "v1", embeds: [
+          { link_id: "e1", status: "shown", kind: "live", id: "n-quoted", title: "Quoted", body: process.argv[4] },
+          { link_id: "e2", status: "unavailable" }] }
+      : id === "n-focus"
+        ? { ok: true, kind: "object", id, title: "Focus", body: "Focus words.", version: "v1", embeds: [] }
+        : { ok: false, status: "unavailable" };
   } else if (url.startsWith("/api/core-graph/changes?")) {
     const since = Number(new URLSearchParams(url.split("?")[1]).get("since"));
     answer = since === 0
@@ -117,6 +129,7 @@ const load = (id) => fetch("/api/d5/frame", { method: "POST", body: JSON.stringi
     selected: els.selected.textContent,
     backlinks: els.backlinks.lines(),
     changes: els.changes.lines(),
+    composed: els.composed.lines(),
     status: els["organise-status"].textContent,
     nodes: handle.state.frame.nodes.map((n) => n.id),
     selection: handle.state.selected,
@@ -184,13 +197,24 @@ def main():
     expect("mount: subject is the focus", mount["selected"], "n-focus")
     expect("mount: what links here", mount["backlinks"], ["reply from n-reply"])
     expect("mount: first changes", mount["changes"], ["#1 n-focus: created"])
+    expect("mount: composed view", mount["composed"], ["Focus", "Focus words."])
 
     picked = log["select n-reply"]
     expect("selection: subject follows", picked["selected"], "n-reply")
     expect(
         "selection: asks about the selection",
         urls(picked),
-        ["/api/core-graph/backlinks"],
+        ["/api/core-graph/backlinks", "/api/core-graph/compose"],
+    )
+    expect(
+        "selection: composed with embeds, the unreadable one bare",
+        picked["composed"],
+        [
+            "A reply",
+            "Reply words.",
+            f"[live] Quoted: {HOSTILE}",
+            "[embed not available to you]",
+        ],
     )
     expect(
         "selection: hostile source stays text",
@@ -240,6 +264,7 @@ def main():
             "/api/core-graph/collection/add",
             "/api/d5/frame",
             "/api/core-graph/backlinks",
+            "/api/core-graph/compose",
             "/api/core-graph/changes",
         ],
     )
@@ -265,7 +290,11 @@ def main():
     expect("link: said", linked["status"], "Linked n-reply as quote to n-elsewhere.")
 
     more = log["more changes"]
-    expect("more changes: from the cursor", urls(more), ["/api/core-graph/changes"])
+    expect(
+        "more changes: from the cursor, and the composed view again",
+        urls(more),
+        ["/api/core-graph/changes", "/api/core-graph/compose"],
+    )
     expect(
         "more changes: since the last page", "since=1" in more["calls"][0]["url"], True
     )

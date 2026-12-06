@@ -81,6 +81,7 @@ pub mod signed_envelope;
 pub mod social_object;
 pub mod stream_record;
 pub mod swarm;
+pub mod swarm_fetch;
 pub mod sync_method;
 pub mod text;
 pub mod time;
@@ -98,11 +99,11 @@ pub mod world_key_status;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_forgeries;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod petname;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod screen_codec;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod world_presentation;
 
 #[cfg(feature = "web")]

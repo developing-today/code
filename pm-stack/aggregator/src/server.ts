@@ -16,6 +16,7 @@
 // dispatch order, and the bootstrap.
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { quotaResearchResponse } from "./quota-research.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -58,14 +59,16 @@ import { requireHome } from "./home.ts";
 import { createPromptWsSession, type PromptWsSession } from "./prompt-ws.ts";
 import { readHostHealthSnapshot } from "./host-health.ts";
 import { startPmCoreSchedulers } from "./pm-core-wiring.ts";
+import { startPmCoreProjectorListener } from "./pm-core-projector-listener.ts";
 import { startNotifyRelay } from "./notify-relay.ts";
+import { defaultReportSchedulerLocation, startDailyReportScheduler } from "./report-scheduler.ts";
 import { applyEdgeAnswer } from "./needs-drew-answer.ts";
 import { alertsIntakeAuthorized } from "./server-alert-routes.ts";
 import { computeEditionDrift, type EditionDrift } from "./edition-drift.ts";
 import { manifestRouteFor } from "./pages.ts";
 import { allRefs, filterAttentionViewByRefs, projectPace, type RoadmapGrain } from "./derive.ts";
 import { roadmapDriftReport } from "./roadmap-reconcile.ts";
-import type { DashComment, ProjectPoolItem } from "./model.ts";
+import type { DashComment, GhItem, ProjectPoolItem, RefKey } from "./model.ts";
 import { buildEpicRollups } from "./epics.ts";
 import { buildProgramData } from "./program.ts";
 import { buildReleaseSnapshots } from "./releases.ts";
@@ -130,6 +133,8 @@ import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderInc
 import { recordSwProbe, swProbeSummary } from "./push.ts";
 import { renderDigest, esc } from "./render.ts";
 import type { QueueSnapshot } from "./queue.ts";
+import { adaptQueueSnapshotForLifecycle, type BrokerLifecycleBase } from "./work-lifecycle-broker.ts";
+import { projectWorkView, type WorkView } from "./work-projection.ts";
 import { deriveSoleDoorPoolIds, type NotificationSnapshot } from "./notifications.ts";
 import { readJsonBody } from "./request-body.ts";
 import { parseRegistryQuery, queryRegistry } from "./registry-view.ts";
@@ -404,6 +409,77 @@ async function readPushCensusForHealth(): Promise<unknown> {
   return readPushCensus(store.registryClient(), store.itemStages());
 }
 
+/** The #9921 queue-panel data: the broker snapshot plus the MOB-02
+ * lifecycle views projected at this boundary (#20424, design note
+ * doc/2026-12-06T06-10-33Z_design_mob-02-runtime-integration-boundary).
+ * Additive and optional: absent snapshot or zero joined tasks leaves
+ * the snapshot untouched, and the panel renders exactly as before. */
+export interface ProjectQueuePanelData extends QueueSnapshot {
+  workViews?: WorkView[];
+}
+
+/** #20424: wire the MOB-02 lifecycle projection at the #9921
+ * project-page boundary. For each broker task whose GitHub join is
+ * "dedupe" or "payload", build one projection input via the merged
+ * adapter — the base assembled only from sources this context already
+ * reads (the page's items map and Project pool) — and project it with
+ * projectWorkView. Fail-closed: an unavailable snapshot emits no
+ * views; an unjoined task emits no view; session and completion
+ * facets stay absent (no readback / receipt source exists at this
+ * boundary), so a claimed task never verifies its session binding and
+ * a closed issue alone never projects Done. Read-only: no new
+ * fetches beyond the source.queue() read the context already makes. */
+export function buildProjectWorkViews(
+  snapshot: QueueSnapshot | null,
+  items: Map<RefKey, GhItem>,
+  pool: ProjectPoolItem[],
+  generatedAt: string,
+): WorkView[] {
+  if (!snapshot || !snapshot.available) return [];
+  const poolByRef = new Map(pool.map((entry) => [entry.ref, entry]));
+  const views: WorkView[] = [];
+  for (const task of snapshot.tasks) {
+    if (task.join !== "dedupe" && task.join !== "payload") continue;
+    if (!task.repo || task.issue === null) continue;
+    const ref = `${task.repo}#${task.issue}` as RefKey;
+    const item = items.get(ref);
+    const poolItem = poolByRef.get(ref);
+    const base: BrokerLifecycleBase = {
+      work: { authority_id: task.repo, work_id: ref },
+      generated_at: generatedAt,
+      source_refs: [{ kind: "github_issue", repository_id: task.repo, resource_id: String(task.issue) }],
+    };
+    if (item) {
+      base.github_state = { value: item.state, source: "github", observed_at: item.updatedAt };
+      base.github_updated_at = { value: item.updatedAt, source: "github", observed_at: item.updatedAt };
+      base.github_labels = { value: item.labels, source: "github", observed_at: item.updatedAt };
+      base.github_author = { value: item.author, source: "github", observed_at: item.updatedAt };
+    }
+    if (poolItem) {
+      if (poolItem.status !== null) {
+        base.project_status = { value: poolItem.status, source: "github_project", observed_at: poolItem.updatedAt };
+      }
+      base.project_area = { value: poolItem.area, source: "github_project", observed_at: poolItem.updatedAt };
+      base.project_horizon = { value: poolItem.horizon, source: "github_project", observed_at: poolItem.updatedAt };
+    }
+    views.push(projectWorkView(adaptQueueSnapshotForLifecycle(snapshot, task.id, base)));
+  }
+  return views;
+}
+
+/** Attach the projected views to the queue-panel data, additively:
+ * the field is present only when at least one joined task projected. */
+export function projectQueuePanelData(
+  snapshot: QueueSnapshot | null,
+  items: Map<RefKey, GhItem>,
+  pool: ProjectPoolItem[],
+  generatedAt: string,
+): ProjectQueuePanelData | null {
+  if (!snapshot) return null;
+  const workViews = buildProjectWorkViews(snapshot, items, pool, generatedAt);
+  return workViews.length ? { ...snapshot, workViews } : snapshot;
+}
+
 async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
@@ -469,12 +545,19 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     return handleReportsRead(req, path);
   }
 
-  // C7 leaf 4 (#12351): the four project-space landings and the
-  // quarter-first reports timeline over the stored C7 records.
+  // C7 leaf 4 (#12351): the four project-space landings over the cached
+  // Project pool and the quarter-first timeline over stored C7 records.
   if (
     req.method === "GET" &&
     (path === "/spaces" || path === "/api/spaces.json" || path === "/timeline" || path === "/api/timeline.json")
   ) {
+    if (path === "/spaces" || path === "/api/spaces.json") {
+      const projectPool = await source.projects().catch(() => [] as ProjectPoolItem[]);
+      const projectPoolAvailable = source.projectsAvailable
+        ? await source.projectsAvailable().catch(() => false)
+        : projectPool.length > 0;
+      return handleSpacesTimelineRead(req, path, projectPool, projectPoolAvailable);
+    }
     return handleSpacesTimelineRead(req, path);
   }
 
@@ -1011,6 +1094,10 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     }
   }
 
+  // Uses the same listener/read boundary as /quota; no independent exposure.
+  const researchResponse = await quotaResearchResponse(req, path, cfg);
+  if (researchResponse) return researchResponse;
+
   if (path === "/quota") {
     const [quota, usage] = await Promise.all([
       source.quota().catch(() => emptyQuotaView()),
@@ -1404,6 +1491,11 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     if (config.id === "id" && source.queue) {
       queueSnap = await source.queue().catch(() => null);
     }
+    // #20424: MOB-02 lifecycle views projected at this boundary and
+    // attached to the queue-panel data as the additive workViews
+    // field; absent when the snapshot is unavailable or no broker
+    // task carries a verified GitHub join.
+    const queuePanelSnap = projectQueuePanelData(queueSnap, items, pool, new Date().toISOString());
     // #9926: the id page's Phase 12 readiness panel — #534's body
     // (design checklist) and the F-item issues' timeline PR
     // cross-references, when the source carries them; the F-item
@@ -1455,7 +1547,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
         phase12,
         buildHealth,
         f12,
-        queueSnap,
+        queuePanelSnap,
         phaseMapping,
         {
           orchestration,
@@ -2121,6 +2213,14 @@ interface PromptWsData {
   session?: PromptWsSession;
 }
 
+// #8570: optionally host the Projector listener in pm-aggregator. It has a
+// distinct loopback port and shares the configured projector store; the
+// standalone service remains the deployment default until the next slice.
+const pmCoreProjectorServer = await startPmCoreProjectorListener(process.env, [cfg.port, cfg.freshnessPort]);
+if (pmCoreProjectorServer) {
+  console.log(`pm-core projector listening on http://${pmCoreProjectorServer.hostname}:${pmCoreProjectorServer.port}`);
+}
+
 /**
  * #10033 S3: upgrade a /ws/prompt/:id request. An unknown prompt id is
  * a plain 404 JSON response (no upgrade attempted); a refused upgrade
@@ -2375,6 +2475,15 @@ if (cfg.source === "live") {
   void runWatchdog();
   const timer = setInterval(() => void runWatchdog(), WATCHDOG_RUN_INTERVAL_MS);
   timer.unref?.();
+}
+
+// C7 slice 3 (#9575): the daily report publisher (Surface 6) — on
+// startup and a 5-minute tick it ensures the current Chicago-day
+// report exists, refreshing from new stored source evidence before
+// the 08:00 CT soft close and never rewriting after it. Fail-soft
+// inside the scheduler: a failed pass logs and retries next tick.
+if (cfg.source === "live") {
+  startDailyReportScheduler(defaultReportSchedulerLocation());
 }
 
 // The alert throat's engine (#3676): the ~60s delivery/escalation

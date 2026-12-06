@@ -50,6 +50,7 @@ members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -75,6 +76,7 @@ default-members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
   "crates/id-cli",
   "crates/id-import-notion",
   "crates/id-import-atproto",
@@ -88,23 +90,34 @@ default-members = [
 # =============================================================================
 
 [features]
-default = ["sandbox", "world"]
-sandbox = [
-  "world",
-  "id-core/sandbox",
-  "id-caps/sandbox",
-  "id-worlds/sandbox",
-  "id-cli/sandbox",
+default = ["world-state", "sandbox-exec"]
+world-state = [
+  "id-core/world-state",
+  "id-worlds/world-state",
+  "id-cli/world-state",
+  "dep:num-bigint",
 ]
-world = ["id-core/world", "id-cli/world", "dep:num-bigint"]
-ssh = ["world", "id-worlds/ssh", "id-cli/ssh"]
-web = ["world", "dep:id-web", "id-core/web", "id-cli/web"]
+sandbox-exec = [
+  "world-state",
+  "id-core/sandbox-exec",
+  "id-caps/sandbox",
+  "id-worlds/sandbox-exec",
+  "id-cli/sandbox-exec",
+]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
+ssh = ["world-state", "id-worlds/ssh", "id-cli/ssh"]
+web = ["world-state", "dep:id-web", "id-core/web", "id-cli/web"]
 # Mainline DHT address lookup (P7.3, decision 15). Off in the default build; the implementation is in id-sync and the command wiring is in id-cli.
 dht = ["id-sync/dht", "id-cli/dht"]
 # Live-cluster binding for the currency PoC (#2289): the official TigerBeetle
 # Rust client, pinned to the harness server version (harness.rs). Off by
 # default so normal builds do not link the client native tb_client library.
 currency-poc-tb = ["dep:tigerbeetle"]
+# Explicitly opt in to the durable currency-registry Postgres adapter.
+# Ordinary `id` builds keep Postgres out of their dependency graph.
+currency-registry-postgres = ["id-currency-registry/postgres"]
 
 [dependencies]
 num-bigint = { version = "0.5.1", optional = true }
@@ -193,7 +206,7 @@ rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tigerbeetle = { version = "=0.17.9", optional = true }
+tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }
 # TOML parser for the server config (P2.9).
 toml = "1"
@@ -213,8 +226,8 @@ base64 = "0.23"
 blake3 = "1"
 # Turso/libsql HTTP adapter v1 (#7577, decision record #5806): raw HTTP
 # pipeline client in src/foreign_libsql.rs. rustls, tokio-rustls and
-# webpki-roots are already in Cargo.lock via iroh/quinn; no SQLite-family
-# dependency is added (the store_traits guard test stays green).
+# webpki-roots are already in Cargo.lock via iroh/quinn; the HTTP adapter
+# does not use SQLite (the store_traits guard test stays green).
 rustls = { version = "0.23", default-features = false, features = [
   "ring",
   "std",
@@ -234,6 +247,8 @@ webpki-roots = "1"
 # SHA-256 for the hosted binding ceremony's service attestation (slice 1,
 # #3808): required in every build variant, not only `world`/`web`.
 sha2 = "0.11"
+# Durable board receipt adapter in src/boards/receipts.rs.
+rusqlite = { version = "0.43", features = ["bundled"] }
 # HMAC-SHA512 for the Seitan V2 invite ID and Ed25519 seed (P6.1, src/seitan/derive.rs). Already in the lock.
 # scrypt for the Seitan V2 stretch (P6.1). Already in the lock as a transitive dependency.
 # wasmtime moved to id-worlds in step 5b of the crate split (#4408):
@@ -257,6 +272,9 @@ id-core = { path = "crates/id-core", default-features = false, features = [
 id-caps = { path = "crates/id-caps", default-features = false, features = [
   "test-provider",
 ] }
+# The NATS JetStream-shaped ordered-stream adapter (slice 9110-08, #10215);
+# its contract tests live in tests/nats_stream_contract.rs. Dev only.
+id-transport-nats = { path = "crates/id-transport-nats" }
 # The versioned config contract (slice 9111-01, #10178); its invariant
 # tests live in tests/config_invariants.rs.
 id-config = { path = "crates/id-config" }
@@ -264,8 +282,6 @@ id-config = { path = "crates/id-config" }
 id-sync = { path = "crates/id-sync", default-features = false, features = [
   "test-utils",
 ] }
-# SQLite for the bridge PoC's DO-shaped hosted store (#2276). Bundled, so no system SQLite is needed.
-rusqlite = { version = "0.43", features = ["bundled"] }
 wat = "=1.263.0"
 # Self-signed broker certificates for the serve-proxy leg TLS tests
 # (#14918 slice 1). Dev only; already in the lock via quinn/iroh.
@@ -320,6 +336,12 @@ udp-addr-index = "0.2"
 [[test]]
 name = "dht_testnet"
 required-features = ["dht"]
+
+# The bridge PoC integration fixture uses the root package's optional SQLite
+# edge; keep it out of no-world-state builds.
+[[test]]
+name = "bridge_poc"
+required-features = ["world-state"]
 
 # The world-discovery registry test (#18519) needs the `dht` feature.
 [[test]]

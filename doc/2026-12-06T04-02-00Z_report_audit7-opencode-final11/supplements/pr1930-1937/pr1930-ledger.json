@@ -1,0 +1,22 @@
+{
+  "pr": 1930,
+  "url": "https://github.com/developing-today-forks/opencode/pull/1930",
+  "verdict": "audit:complete",
+  "spawning_issue": 1900,
+  "issue_url": "https://github.com/developing-today-forks/opencode/issues/1900",
+  "merge_sha": "8ba66b0545def36fbe8e55159e016603a84dee01",
+  "reason": "All four acceptance criteria met. Vibe-only transport stores prepare inputs in a WeakMap, catches only Authentication/http 401, calls VibeAuth.invalidate(), re-prepares authentication and retries the underlying SSE transport once; the retry does not recurse so another 401 is terminal. configuredRoute installs this transport without changing plain Mistral. Auth test pins process cache A->A until invalidation then B, plus explicit-source A->B bypass. Transport tests pin rotated-key authorization and exactly two calls, and terminal second 401. Chosen recovery shape and production invalidation caller are documented. TTL was an alternative criterion, not an additional missing requirement.",
+  "files_read": 4,
+  "patches_complete": true,
+  "issue_comments_expected": 12,
+  "issue_comments_read": 12,
+  "pr_comments_read": 0,
+  "inline_comments_read": 0,
+  "reviews_read": 0,
+  "evidence": [
+    "https://github.com/developing-today-forks/opencode/pull/1930/files",
+    "https://github.com/developing-today-forks/opencode/issues/1900#issuecomment-6704707098"
+  ],
+  "remainder": [],
+  "later_work_search": "Not needed: no candidate omission/bug found."
+}

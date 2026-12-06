@@ -1733,11 +1733,17 @@ export class Edge {
     // From the stateless part of this Worker only: it never passes a
     // request from outside to a path under /internal/.
     if (path.startsWith("/internal/")) {
+      if (path === "/internal/routes" && method === "GET") {
+        return json({ ok: true, routes: await this.configStore.routes() });
+      }
       if (method !== "POST") return json({ error: "not found" }, 404);
       if (path === "/internal/key") return this.machines.enroll(req);
       if (path === "/internal/hold") return this.heldStore.hold(req);
       if (path === "/internal/relayed") return this.heldStore.relayed(req);
       if (path === "/internal/route") return this.configStore.routeFlip(req);
+      if (path === "/internal/deploy-route-flip") return this.configStore.deployRouteFlip(req);
+      if (path === "/internal/route-read-failure") return this.configStore.routeReadFailure(req);
+      if (path === "/internal/route-hosted-success") return this.configStore.routeHostedSuccess(req);
       if (path === "/internal/worker-checks") return this.machines.workerChecksStore(req);
       if (path === "/internal/queue-transport-probe") return this.machines.queueTransportProbe();
       return json({ error: "not found" }, 404);

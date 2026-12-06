@@ -38,7 +38,7 @@ pub async fn build_access_policy(
 }
 
 /// Root directory for durable worlds, relative to the data directory.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub const WORLDS_DIR: &str = ".id-worlds";
 
 /// Idle window when `--world-idle-secs` is not given.
@@ -68,14 +68,73 @@ pub fn resolve_world_idle_secs(given: Option<u64>, world_host: bool) -> Result<u
     }
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) const OUTBOX_FLUSH_SECS: u64 = 30;
 
 /// Directory of one durable world, relative to the data directory.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 #[must_use]
 pub fn world_dir(name: &str) -> PathBuf {
     PathBuf::from(WORLDS_DIR).join(name)
+}
+
+/// Validate a partition before using it as a single directory component.
+/// Keep the journal binding and CLI label grammar: 1–63 ASCII `[a-z0-9-]` bytes.
+pub(super) fn validate_partition(partition: &str) -> Result<()> {
+    anyhow::ensure!(
+        !partition.is_empty()
+            && partition.len() <= 63
+            && partition
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        "invalid --world-partition: expected 1–63 lowercase ASCII letters, digits or hyphens"
+    );
+    Ok(())
+}
+
+/// Validate effective serve settings, including programmatic/config callers.
+pub(super) fn validate_partition_options(
+    world: bool,
+    ephemeral: bool,
+    host: bool,
+    partition: Option<&str>,
+) -> Result<()> {
+    if let Some(partition) = partition {
+        validate_partition(partition)?;
+        anyhow::ensure!(world, "--world-partition requires --world");
+        anyhow::ensure!(
+            !ephemeral,
+            "--world-partition requires durable worlds, not --ephemeral"
+        );
+        anyhow::ensure!(
+            !host,
+            "--world-host cannot be combined with --world-partition: hosted control still uses flat storage; remove --world-host for partition-local serving (host-root migration is not yet supported)"
+        );
+    }
+    Ok(())
+}
+
+/// Select exactly one durable root; never fall back to flat legacy worlds.
+#[cfg(feature = "world-state")]
+fn serving_root(root: &Path, partition: Option<&str>) -> Result<PathBuf> {
+    match partition {
+        Some(partition) => {
+            validate_partition(partition)?;
+            Ok(root.join("partitions").join(partition).join("worlds"))
+        }
+        None => Ok(root.to_owned()),
+    }
+}
+
+/// The common path for existence, listing, creation, accounting and opening.
+#[cfg(feature = "world-state")]
+pub(super) fn serving_world_dir(
+    root: &Path,
+    name: &str,
+    partition: Option<&str>,
+) -> Result<PathBuf> {
+    id_worlds::world_hub::validate_world_name(name)?;
+    Ok(serving_root(root, partition)?.join(name))
 }
 
 /// Resolve the compile settings: an explicit flag, the environment, or the
@@ -85,7 +144,7 @@ pub fn world_dir(name: &str) -> PathBuf {
 /// error. A conventional checkout that is not built (no
 /// `targets/wasm32/host.wasm`, as in a source tree or the nix test sandbox)
 /// only leaves compilation off: the operator never asked for it.
-#[cfg(feature = "world")]
+#[cfg(all(feature = "world-state", feature = "sandbox-exec"))]
 pub(super) fn resolve_compiler(
     roc_bin: Option<String>,
     roc_platform: Option<PathBuf>,
@@ -126,11 +185,22 @@ pub(super) fn resolve_compiler(
     Ok(Some(compiler.with_cache(std::sync::Arc::new(cache))))
 }
 
+/// State-only builds keep the world server available but do not probe or
+/// launch a compiler; execution requests receive the feature-unavailable
+/// response at the command boundary.
+#[cfg(all(feature = "world-state", not(feature = "sandbox-exec")))]
+pub(super) fn resolve_compiler(
+    _roc_bin: Option<String>,
+    _roc_platform: Option<PathBuf>,
+) -> Result<Option<id_worlds::world_compile::Compiler>> {
+    Ok(None)
+}
+
 /// The conventional platform checkout (`examples/roc-world`, or
 /// `../examples/roc-world` from a subdirectory such as `e2e/`) under
 /// `base`, when one is present and built. An unbuilt checkout is skipped
 /// with a warning rather than failing the server.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn discover_platform_dir(base: &Path) -> Option<PathBuf> {
     let found = ["examples/roc-world", "../examples/roc-world"]
         .into_iter()
@@ -152,7 +222,7 @@ pub(super) fn discover_platform_dir(base: &Path) -> Option<PathBuf> {
 /// as an admin upload, so it is pinned, downloadable and restored after a
 /// restart; it is only installed when it differs from the module the world
 /// already runs. It applies to the default world only.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn mail_sink(
     outbox: Option<PathBuf>,
     command: Option<PathBuf>,
@@ -178,7 +248,7 @@ pub(super) fn mail_sink(
 /// given — providers whose manifest default is `Excluded` do not join a
 /// server by registration alone (#838). Like a world ceiling, it names
 /// capabilities; `*` is refused.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn allowed_caps(names: Option<&[String]>) -> Result<std::collections::BTreeSet<String>> {
     match names {
         None => Ok(id_caps::world_caps::default_ceiling_names()),
@@ -189,12 +259,13 @@ pub(super) fn allowed_caps(names: Option<&[String]>) -> Result<std::collections:
     }
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) struct ServeWorlds {
     pub(super) ephemeral: bool,
     pub(super) admin_token: Option<String>,
     pub(super) boundary_config: Option<crate::server_config::Boundaries>,
     pub(super) boundary_server: String,
+    pub(super) envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
     pub(super) blobs: iroh_blobs::api::Store,
     pub(super) docs: Docs,
     pub(super) checkpoint_every: u64,
@@ -213,16 +284,15 @@ pub(super) struct ServeWorlds {
     pub(super) partition: Option<String>,
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 impl id_worlds::world_hub::WorldOpener for ServeWorlds {
     fn open<'a>(&'a self, name: &'a str, create: bool) -> id_worlds::world_hub::OpenFuture<'a> {
         Box::pin(async move {
             if !create && !self.exists(name) {
                 return Ok(None);
             }
-            // A partition-scoped server never creates over a name that is
-            // already present on disk but not bound to its partition: it
-            // answers exactly as for a name it may not create (#3898).
+            // Refuse conflicting bindings inside the selected partition root;
+            // same-name worlds in other roots never participate (#3898).
             if create
                 && partition_create_refused(Path::new(WORLDS_DIR), name, self.partition.as_deref())
             {
@@ -247,6 +317,10 @@ impl id_worlds::world_hub::WorldOpener for ServeWorlds {
         !self.ephemeral
     }
 
+    fn partition(&self) -> Option<&str> {
+        self.partition.as_deref()
+    }
+
     fn stored_bytes(&self, name: &str) -> Option<u64> {
         // The journal is the world's durable bytes (#1067, F12.10):
         // a stat, never an open, so it stays cheap under the hub's
@@ -256,23 +330,32 @@ impl id_worlds::world_hub::WorldOpener for ServeWorlds {
         if self.ephemeral {
             return None;
         }
-        std::fs::metadata(
-            Path::new(WORLDS_DIR)
-                .join(name)
-                .join(id_worlds::world_storage::JOURNAL_FILE),
-        )
+        stored_world_bytes(Path::new(WORLDS_DIR), name, self.partition.as_deref())
+    }
+}
+
+/// Cheap accounting at the exact path used to open the world; hidden or
+/// malformed bindings must not expose another world's stored size.
+#[cfg(feature = "world-state")]
+pub(super) fn stored_world_bytes(root: &Path, name: &str, partition: Option<&str>) -> Option<u64> {
+    if !world_visible(root, name, partition) {
+        return None;
+    }
+    let dir = serving_world_dir(root, name, partition).ok()?;
+    std::fs::metadata(dir.join(id_worlds::world_storage::JOURNAL_FILE))
         .ok()
         .map(|meta| meta.len())
-    }
 }
 
 /// Whether `name` is a durable world under `root` that this server may
 /// see. Unscoped, any journal counts; scoped to a partition (#3898), only
 /// a journal bound to that partition does, so worlds bound elsewhere,
 /// unassigned legacy worlds and malformed bindings all read as absent.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) -> bool {
-    let dir = root.join(name);
+    let Ok(dir) = serving_world_dir(root, name, partition) else {
+        return false;
+    };
     match partition {
         None => dir.join("journal.jsonl").is_file(),
         Some(partition) => id_worlds::world_store::world_bound_to_partition(&dir, name, partition),
@@ -280,9 +363,12 @@ pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) ->
 }
 
 /// The world names under `root` that [`world_visible`] admits, sorted.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn visible_worlds(root: &Path, partition: Option<&str>) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(root)
+    let Ok(selected_root) = serving_root(root, partition) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = std::fs::read_dir(selected_root)
         .into_iter()
         .flatten()
         .flatten()
@@ -298,19 +384,21 @@ pub(super) fn visible_worlds(root: &Path, partition: Option<&str>) -> Vec<String
 /// journal or partition record is already there but the world is not
 /// bound to this partition. Fail closed; an interrupted creation that
 /// left only a record is for the operator to clear.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(super) fn partition_create_refused(root: &Path, name: &str, partition: Option<&str>) -> bool {
+    let Ok(dir) = serving_world_dir(root, name, partition) else {
+        return true;
+    };
     let Some(partition) = partition else {
         return false;
     };
-    let dir = root.join(name);
     let present = ["journal.jsonl", "journal.jsonl.partition.json"]
         .iter()
         .any(|file| std::fs::symlink_metadata(dir.join(file)).is_ok());
     present && !id_worlds::world_store::world_bound_to_partition(&dir, name, partition)
 }
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 impl ServeWorlds {
     async fn open_world(&self, name: &str) -> Result<id_worlds::world_session::WorldService> {
         use id_worlds::world::{WorldCore, WorldHandle, WorldLimits};
@@ -341,19 +429,24 @@ impl ServeWorlds {
             let mail = self.mail.clone();
             let source_only = self.source_only;
             let trusted_module_keys = self.trusted_module_keys.clone();
+            let envelope_boundary_gate = self.envelope_boundary_gate.clone();
             move |handle| {
                 let service = WorldService::new(handle, admin_token)
                     .with_blob_store(blobs)
                     .with_runtime_limits(runtime)
                     .with_source_only(source_only)
                     .with_module_trust_keys(trusted_module_keys);
+                let service = match &envelope_boundary_gate {
+                    Some(gate) => service.with_envelope_boundary_gate(Arc::clone(gate)),
+                    None => service,
+                };
                 match &mail {
                     Some(sink) => service.with_mail(Arc::clone(sink)),
                     None => service,
                 }
             }
         };
-        let dir = world_dir(name);
+        let dir = serving_world_dir(Path::new(WORLDS_DIR), name, self.partition.as_deref())?;
         let namespace_file = (!self.ephemeral).then(|| dir.join("records.namespace"));
         let records =
             id_worlds::world_records::RecordsStore::open(&self.docs, namespace_file.as_deref())
@@ -443,7 +536,7 @@ impl ServeWorlds {
         Ok(service)
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     async fn install_default_module(
         &self,
         service: &id_worlds::world_session::WorldService,
@@ -470,14 +563,14 @@ impl ServeWorlds {
         Ok(())
     }
 
-    #[cfg(not(feature = "sandbox"))]
+    #[cfg(not(feature = "sandbox-exec"))]
     #[allow(clippy::unused_async)]
     async fn install_default_module(
         &self,
         _service: &id_worlds::world_session::WorldService,
         _path: &std::path::Path,
     ) -> Result<()> {
-        anyhow::bail!("--world-module requires a build with the `sandbox` feature");
+        anyhow::bail!("--world-module requires a build with the `sandbox-exec` feature");
     }
 }
 

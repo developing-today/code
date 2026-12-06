@@ -49,6 +49,7 @@ use id_events::event_store::sync::RangeStore;
 use id_store::event_types::Ingest;
 use id_store::range::{Id, Key};
 
+use crate::admission::BridgeBatchAdmission;
 use crate::hex::{hex_encode, hex_to_array};
 
 /// Message tag: the server's challenge nonce (UTF-8 payload).
@@ -253,6 +254,50 @@ pub fn body_hash_hex(body: &[u8]) -> String {
     hex_encode(Hash::digest(body).as_bytes())
 }
 
+/// Unforgeable (outside this crate) evidence that a Bridge peer and
+/// transport leg authenticated the exact wire batch before receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedBridgeBatchReceipt {
+    binding_id: String,
+    peer_id: String,
+    topic: String,
+    digest: String,
+    byte_length: usize,
+}
+
+impl VerifiedBridgeBatchReceipt {
+    pub(crate) fn after_authenticated_transport(
+        binding_id: &str,
+        peer_id: &str,
+        topic: &str,
+        wire_batch: &[u8],
+    ) -> Self {
+        Self {
+            binding_id: binding_id.to_owned(),
+            peer_id: peer_id.to_owned(),
+            topic: topic.to_owned(),
+            digest: body_hash_hex(wire_batch),
+            byte_length: wire_batch.len(),
+        }
+    }
+
+    fn verifies(&self, binding_id: &str, topic: &str, wire_batch: &[u8]) -> bool {
+        !self.peer_id.is_empty()
+            && self.binding_id == binding_id
+            && self.topic == topic
+            && self.byte_length == wire_batch.len()
+            && self.digest == body_hash_hex(wire_batch)
+    }
+
+    pub(crate) fn verify_for(&self, binding_id: &str, topic: &str, wire_batch: &[u8]) -> bool {
+        self.verifies(binding_id, topic, wire_batch)
+    }
+
+    pub(crate) fn peer_id(&self) -> &str {
+        &self.peer_id
+    }
+}
+
 /// A protocol failure the session itself named.
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
@@ -287,6 +332,12 @@ pub trait BridgeTransport {
     /// Receives the next whole message, or `None` when the channel
     /// has closed.
     fn recv(&mut self) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
+    /// Authenticated remote identity for a secure transport. An
+    /// unauthenticated or test transport must return `None` unless its
+    /// fixture explicitly supplies a trusted peer identity.
+    fn authenticated_peer_id(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl<S> BridgeTransport for WebSocketStream<S>
@@ -318,13 +369,37 @@ where
 /// Dials the hosted bridge endpoint and returns the WebSocket the
 /// session runs over. The URL is the front door's `wss://…` (or
 /// `ws://…` on a local route) address of `/v1/bridge/ws`.
-pub async fn connect(
-    url: &str,
-) -> Result<WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>> {
+pub async fn connect(url: &str) -> Result<ConnectedBridgeWebSocket> {
+    let (scheme, remainder) = url
+        .split_once("://")
+        .context("bridge WebSocket URL has no scheme")?;
+    let authority = remainder.split('/').next().unwrap_or_default();
+    let peer_id = (scheme == "wss" && !authority.is_empty()).then(|| authority.to_owned());
     let (stream, _response) = tokio_tungstenite::connect_async(url)
         .await
         .context("bridge websocket connect")?;
-    Ok(stream)
+    Ok(ConnectedBridgeWebSocket { stream, peer_id })
+}
+
+/// A WebSocket opened by [`connect`], carrying the TLS-authenticated
+/// endpoint identity alongside its ordered message channel.
+pub struct ConnectedBridgeWebSocket {
+    stream: WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    peer_id: Option<String>,
+}
+
+impl BridgeTransport for ConnectedBridgeWebSocket {
+    async fn send(&mut self, data: Vec<u8>) -> Result<()> {
+        BridgeTransport::send(&mut self.stream, data).await
+    }
+
+    async fn recv(&mut self) -> Result<Option<Vec<u8>>> {
+        BridgeTransport::recv(&mut self.stream).await
+    }
+
+    fn authenticated_peer_id(&self) -> Option<&str> {
+        self.peer_id.as_deref()
+    }
 }
 
 /// The store access one bridge session needs, one step at a time —
@@ -341,6 +416,27 @@ pub trait BridgeStore {
     fn bridge_event_bytes(&self, id: &Id) -> Result<Option<Vec<u8>>>;
     /// Decides one received batch, in order, in one transaction.
     fn bridge_ingest(&mut self, batch: &[Vec<u8>], now_ms: u64) -> Result<Vec<Ingest>>;
+    /// Receipt-gated ingress for authenticated V2 transport paths.
+    fn bridge_ingest_verified(
+        &mut self,
+        batch: &[Vec<u8>],
+        receipt: &VerifiedBridgeBatchReceipt,
+        binding_id: &str,
+        topic: &str,
+        wire_batch: &[u8],
+        now_ms: u64,
+    ) -> Result<Vec<Ingest>> {
+        ensure!(
+            receipt.verifies(binding_id, topic, wire_batch),
+            "Bridge batch receipt is invalid or bound to different bytes"
+        );
+        let decoded = decode_batch(wire_batch, &BridgeLimits::default())?;
+        ensure!(
+            decoded == batch,
+            "Bridge events do not match the receipted batch bytes"
+        );
+        self.bridge_ingest(batch, now_ms)
+    }
     /// The applied frontier of one author: the sequence number its
     /// next applied event takes, zero when it has none.
     fn bridge_chain_next_seq(&self, author: &[u8; 32]) -> Result<u64>;
@@ -405,6 +501,7 @@ pub struct SessionResult {
 pub struct BridgeDialer {
     binding_id: String,
     key: SigningKey,
+    admission: Option<std::sync::Arc<BridgeBatchAdmission>>,
     params: Params,
     limits: BridgeLimits,
     resume_token: Option<String>,
@@ -431,10 +528,19 @@ impl BridgeDialer {
         Self {
             binding_id: binding_id.into(),
             key,
+            admission: None,
             params: Params::default(),
             limits: BridgeLimits::default(),
             resume_token: None,
         }
+    }
+
+    /// Attaches the fixed admission pipeline required for inbound V2
+    /// batches. A dialer without it fails closed before retaining data.
+    #[must_use]
+    pub fn with_admission(mut self, admission: std::sync::Arc<BridgeBatchAdmission>) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     /// Sets the range-reconciliation parameters (local policy; K
@@ -535,6 +641,14 @@ impl BridgeDialer {
         transport: &mut T,
         now_ms: u64,
     ) -> Result<SessionResult> {
+        let admission = self
+            .admission
+            .as_ref()
+            .context("native Bridge receive requires a configured admission pipeline")?;
+        let peer_id = match transport.authenticated_peer_id() {
+            Some(peer_id) if !peer_id.is_empty() => peer_id.to_owned(),
+            _ => bail!("Bridge WebSocket peer identity is not authenticated"),
+        };
         // AUTH: answer the server's challenge with the ID-key proof.
         // The WebSocket leg authorizes an empty body.
         let challenge = next_tag(transport, TAG_CHALLENGE).await?;
@@ -642,7 +756,15 @@ impl BridgeDialer {
                             ));
                         }
                     }
-                    let outcomes = store.bridge_ingest(&raw_events, now_ms)?;
+                    let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                        &self.binding_id,
+                        &peer_id,
+                        "ws",
+                        &payload,
+                    );
+                    let outcomes = admission
+                        .admit(store, &receipt, &self.binding_id, "ws", &payload, now_ms)?
+                        .ingest;
                     acks.push(summarize_outcomes(&outcomes));
                 }
                 TAG_WANT_END => break,
@@ -911,7 +1033,16 @@ mod tests {
     use p2panda_core::SigningKey as PandaSigningKey;
     use tokio::sync::mpsc;
 
+    use crate::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission};
+    use crate::federation::slices::b02_key_revocation::RevocationRegistry;
+    use id_core::admission_gate::{
+        AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+        ScopeBindingAuthorizer, StaticSignerDirectory,
+    };
     use id_core::waiting::WaitingLimits;
+    use id_store::admission::{
+        AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, Reauthorizer,
+    };
     use id_store::chain::{ChainExt, sign};
 
     const BINDING: &str = "binding-1";
@@ -972,6 +1103,94 @@ mod tests {
         (dir, store)
     }
 
+    struct AllowReauthorizer;
+
+    impl Reauthorizer for AllowReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            0
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> std::result::Result<(), AdmissionRejection> {
+            Ok(())
+        }
+    }
+
+    fn test_bridge_admission(binding: &str) -> std::sync::Arc<BridgeBatchAdmission> {
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([BRIDGE_ADMISSION_DOMAIN.to_owned()]),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            std::sync::Arc::new(AllowReauthorizer),
+            std::sync::Arc::new(MemoryOperationLedger::new()),
+            std::sync::Arc::new(MemoryOutboxJournal::new()),
+        );
+        std::sync::Arc::new(BridgeBatchAdmission::new(
+            pipeline,
+            binding.to_owned(),
+            std::sync::Arc::new(std::sync::Mutex::new(RevocationRegistry::new())),
+        ))
+    }
+
+    #[test]
+    fn bridge_receive_refuses_raw_batch_without_a_verified_peer_receipt() {
+        let (_dir, mut store) = open_store();
+        let events = make_events(8, 1);
+        let event_id = *id_store::chain::decode(&events[0]).unwrap().id.as_bytes();
+
+        let wire_batch = encode_batch(&events);
+        let forged = VerifiedBridgeBatchReceipt {
+            binding_id: BINDING.to_owned(),
+            peer_id: "peer-a".to_owned(),
+            topic: "ws".to_owned(),
+            digest: "00".repeat(32),
+            byte_length: wire_batch.len(),
+        };
+        let result =
+            store.bridge_ingest_verified(&events, &forged, BINDING, "ws", &wire_batch, NOW_MS);
+
+        assert!(
+            result.is_err(),
+            "raw Bridge batch receive must not bypass peer-authenticated admission"
+        );
+        assert_eq!(
+            store.bridge_event_bytes(&event_id).unwrap(),
+            None,
+            "a batch without a verified peer receipt must leave the event store unchanged"
+        );
+
+        let valid_receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            BINDING,
+            "verified-peer",
+            "ws",
+            &wire_batch,
+        );
+        let substituted = make_events(9, 1);
+        let result = store.bridge_ingest_verified(
+            &substituted,
+            &valid_receipt,
+            BINDING,
+            "ws",
+            &wire_batch,
+            NOW_MS,
+        );
+        assert!(
+            result.is_err(),
+            "a receipt cannot authorize a different event batch"
+        );
+        assert_eq!(
+            store.bridge_event_bytes(&event_id).unwrap(),
+            None,
+            "a mismatched batch leaves the event store unchanged"
+        );
+    }
+
     // ----- the in-memory transport pair ------------------------------
 
     struct PairTransport {
@@ -988,6 +1207,10 @@ mod tests {
 
         async fn recv(&mut self) -> Result<Option<Vec<u8>>> {
             Ok(self.rx.recv().await)
+        }
+
+        fn authenticated_peer_id(&self) -> Option<&str> {
+            Some("test-bridge-peer")
         }
     }
 
@@ -1160,7 +1383,21 @@ mod tests {
                     }
                     TAG_BATCH => {
                         let events = decode_batch(&payload, &BridgeLimits::default())?;
-                        let outcomes = self.store.bridge_ingest(&events, NOW_MS)?;
+                        let wire_batch = encode_batch(&events);
+                        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                            BINDING,
+                            BINDING,
+                            "ws",
+                            &wire_batch,
+                        );
+                        let outcomes = self.store.bridge_ingest_verified(
+                            &events,
+                            &receipt,
+                            BINDING,
+                            "ws",
+                            &wire_batch,
+                            NOW_MS,
+                        )?;
                         send_json(&mut transport, TAG_ACK, &summarize_outcomes(&outcomes)).await?;
                     }
                     TAG_WANT_END => {}
@@ -1370,7 +1607,8 @@ mod tests {
 
         let (mut client_transport, server_transport) = pair();
         let handle = tokio::spawn(server.run(server_transport));
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(9));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(9)).with_admission(test_bridge_admission(BINDING));
         let result = dialer
             .sync(&mut client_store, &mut client_transport, NOW_MS)
             .await
@@ -1426,7 +1664,8 @@ mod tests {
 
         let (mut client_transport, server_transport) = pair();
         let handle = tokio::spawn(server.run(server_transport));
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(9));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(9)).with_admission(test_bridge_admission(BINDING));
         let result = dialer
             .sync(&mut client_store, &mut client_transport, NOW_MS)
             .await
@@ -1448,7 +1687,8 @@ mod tests {
         let server = TestServer::new(server_store, dalek_key(9).verifying_key(), false);
         let (mut client_transport, server_transport) = pair();
         let handle = tokio::spawn(server.run(server_transport));
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(7));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(7)).with_admission(test_bridge_admission(BINDING));
         let err = dialer
             .sync(&mut client_store, &mut client_transport, NOW_MS)
             .await
@@ -1474,7 +1714,8 @@ mod tests {
             tokio::spawn(server.run(server_transport));
             std::future::ready(Ok(client_transport))
         };
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(9));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(9)).with_admission(test_bridge_admission(BINDING));
         dialer.set_resume_token(Some("stale-token".to_owned()));
         let result = dialer
             .sync_with_retry(&mut client_store, &mut make_transport, 2, 1, NOW_MS)

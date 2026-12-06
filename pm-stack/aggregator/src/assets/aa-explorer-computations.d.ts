@@ -115,9 +115,23 @@ export function costScoreTail<T extends { cost?: number | null; score?: number |
   points: T[],
   binCount?: number,
 ): Array<{ cost: number; score: number }>;
+export interface ProjectTaskSettings extends Record<string, number | string> {
+  turns?: number;
+  inputTokens?: number;
+  answerTokens?: number;
+  thinkingTokens?: number;
+  cacheReadPct?: number;
+  writesPct?: number;
+  overheadSec?: number;
+  window?: string;
+  /** Multiplies measured tokens per second; 1 preserves the measured rate. */
+  throughputFactor?: number;
+  /** Multiplies measured time to first token; 1 preserves measured latency. */
+  latencyFactor?: number;
+}
 export function projectTask(
   model: any,
-  settings: Record<string, number | string>,
+  settings: ProjectTaskSettings,
   aaPoints: any[],
   caiPoints: any[],
 ): { cost: number | null; time: number | null; band: any };
@@ -146,6 +160,7 @@ export function applyChartLimit<T>(
   spec: { mode?: unknown; value?: unknown } | null | undefined,
 ): T[];
 export function capPointsPerBand<T>(rows: T[], maxPer: unknown, bandOf: (row: T) => string | number): T[];
+export function toggleCompareSelection(selected: string[], modelId: string, limit?: number): string[];
 export type ChartMagnify = "fit" | "150" | "200";
 export function resolveMagnify(mag: unknown): ChartMagnify;
 export function magnifyWidth(mag: unknown): string;

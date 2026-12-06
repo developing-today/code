@@ -30,7 +30,12 @@ function shadow(over: {
     subject: { pool: "_claude", serviceId: "anthropic:claude-pro", window: over.window ?? "7d" },
     issued_at: iso(over.issuedMs),
     basis: { name: "since_last_reset", detail: "test" },
-    inputs: { series: "anthropic:claude-pro", samples: 3, span: { from: null, to: iso(over.issuedMs) }, adjustments: [] },
+    inputs: {
+      series: "anthropic:claude-pro",
+      samples: 3,
+      span: { from: null, to: iso(over.issuedMs) },
+      adjustments: [],
+    },
     methodology_version: "c4-meth:5",
     state: over.state ?? "shadow",
     state_reason: null,
@@ -78,7 +83,14 @@ describe("scoreShadowRecords", () => {
     const points = series(reset, wall);
     const realizedWall = points.find((p) => p.pct >= 100)?.ts as number;
     const report = scoreShadowRecords({
-      records: [shadow({ id: "a", issuedMs: T0 + 24 * HOUR, unadjustedWall: realizedWall + 60 * 60_000, dayTypeWall: realizedWall - 30 * 60_000 })],
+      records: [
+        shadow({
+          id: "a",
+          issuedMs: T0 + 24 * HOUR,
+          unadjustedWall: realizedWall + 60 * 60_000,
+          dayTypeWall: realizedWall - 30 * 60_000,
+        }),
+      ],
       seriesFor: () => points,
       asOfMs: reset + HOUR,
     });
@@ -109,7 +121,9 @@ describe("scoreShadowRecords", () => {
     const walledPoints = series(reset, wall);
     const openPoints = series(reset, null);
     const walledReport = scoreShadowRecords({
-      records: [shadow({ id: "late", issuedMs: T0 + 72 * HOUR, unadjustedWall: reset - HOUR, dayTypeWall: reset - HOUR })],
+      records: [
+        shadow({ id: "late", issuedMs: T0 + 72 * HOUR, unadjustedWall: reset - HOUR, dayTypeWall: reset - HOUR }),
+      ],
       seriesFor: () => walledPoints,
       asOfMs: reset + HOUR,
     });
@@ -117,7 +131,12 @@ describe("scoreShadowRecords", () => {
     const openReport = scoreShadowRecords({
       records: [
         shadow({ id: "open", issuedMs: T0 + 24 * HOUR, unadjustedWall: reset - HOUR, dayTypeWall: reset - HOUR }),
-        shadow({ id: "unavail", issuedMs: T0 + 24 * HOUR, unadjustedWall: reset - HOUR, state: "adjustment_unavailable" }),
+        shadow({
+          id: "unavail",
+          issuedMs: T0 + 24 * HOUR,
+          unadjustedWall: reset - HOUR,
+          state: "adjustment_unavailable",
+        }),
         shadow({ id: "future", issuedMs: T0 + 100 * HOUR, unadjustedWall: reset - HOUR, dayTypeWall: reset - HOUR }),
       ],
       seriesFor: () => openPoints,
@@ -133,7 +152,15 @@ describe("scoreShadowRecords", () => {
     const reset = T0 + 168 * HOUR;
     const seen: string[] = [];
     scoreShadowRecords({
-      records: [shadow({ id: "a", issuedMs: T0 + 24 * HOUR, unadjustedWall: reset - HOUR, dayTypeWall: reset - HOUR, window: "7d" })],
+      records: [
+        shadow({
+          id: "a",
+          issuedMs: T0 + 24 * HOUR,
+          unadjustedWall: reset - HOUR,
+          dayTypeWall: reset - HOUR,
+          window: "7d",
+        }),
+      ],
       seriesFor: (_id, window) => {
         seen.push(window);
         return series(reset, null);

@@ -6,7 +6,7 @@
 import { validateNewAction } from "./actions.ts";
 import { outageQueuedProposalNotice, proposalActionBody, validateAskProposal } from "./ask-proposals.ts";
 import type { AskSourceRow } from "./ask.ts";
-import type { DashAuthor } from "./model.ts";
+import type { DashAuthor, ProjectPoolItem } from "./model.ts";
 import { checkActionAgainstItem, findTierItem, questionIdForOption } from "./tier-items.ts";
 import { authorizeCommentAuthor, validateAuthor, validateNewComment } from "./comments.ts";
 import { PROMPT_STATUSES, syncBlockHttpResult, validateNewPrompt, type PromptStatus } from "./prompts.ts";
@@ -105,12 +105,22 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
  * C7 leaf 4 read surface (#12351): the four project-space landings and
  * the quarter-first reports timeline, wired from the pure module in
  * src/project-spaces-timeline.ts via src/project-spaces-serving.ts.
- * The spaces are structural and never touch the record store; the
- * timeline reads the same retained records as /reports.
+ * Spaces use the caller's cached Project pool and never touch the
+ * report-record store; the timeline reads the same retained records
+ * as /reports.
  */
-export async function handleSpacesTimelineRead(req: Request, path: string): Promise<Response> {
-  if (path === "/api/spaces.json") return json({ spaces: buildProjectSpaces() });
-  if (path === "/spaces") return html(renderProjectSpaces(buildProjectSpaces()));
+export async function handleSpacesTimelineRead(
+  req: Request,
+  path: string,
+  projectPool: readonly ProjectPoolItem[] = [],
+  projectPoolAvailable: boolean = projectPool.length > 0,
+): Promise<Response> {
+  if (path === "/api/spaces.json") {
+    return json({ spaces: buildProjectSpaces(projectPool, projectPoolAvailable) });
+  }
+  if (path === "/spaces") {
+    return html(renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)));
+  }
   try {
     const records = await readReportRecords(reportRecordsLocation);
     const current = selectCurrentReportRecords(records);

@@ -127,6 +127,14 @@ These two constructions â€” the mail child's environment and the run spawner's â
 
 ## The `id-config` v1 document
 
+The in-memory `id_config::rollout::Rollout` API stages only revision numbers
+strictly above every revision it has committed. Rollback restores the exact
+retained record without lowering that high-water mark; failed validation and
+aborted staging do not consume revision numbers. This prevents external effects
+from being attributed to a different configuration reusing an old number.
+This is a library contract, not a deployed CLI rollout executor. See the
+[revision identity design record](../../../../doc/2026-12-06T02-30-00Z_design_rollout_revision_identity/2026-12-06T02-30-00Z_design_rollout_revision_identity.md).
+
 The `id-config` crate defines the canonical versioned configuration contract: a `ConfigDocument` in JSON. **The crate has no file location and no loader.** `ConfigDocument::parse(&str)` parses a JSON string in memory, `validate()` checks the hard invariants, and `resolve()` produces a deterministic `ResolvedConfig`, serialised with `canonical_json()`. A deployment that uses this document supplies the string itself; there is no path the crate opens.
 
 The JSON Schema twin lives at `pkgs/id/config/id-config-v1.schema.json` and is kept in lockstep with the Rust types by `pkgs/id/tests/config_invariants.rs`. Companion modules cover layered resolution (`LayerOverride`, `ResolutionInput`, `ResolvedLayers`) and protocol negotiation, whose transcript domain is `id-config/negotiation-transcript/v1`.
@@ -251,7 +259,7 @@ Each `fanout.remotes[]` entry names a peer that fan-out may ask:
 
 ## On-disk configuration: the server-config TOML
 
-`id serve --server-config <FILE>` loads an operator server-config file (`ServerConfig::load`, in `crates/id-cli/src/server_config/`). Every table is optional; an empty file is valid. A malformed file fails startup, naming the parse error. Loading the file needs a build with the `world` feature; see [serve and publications](cli-serve.md).
+`id serve --server-config <FILE>` loads an operator server-config file (`ServerConfig::load`, in `crates/id-cli/src/server_config/`). Every table is optional; an empty file is valid. A malformed file fails startup, naming the parse error. Loading the file needs `world-state` (legacy Cargo alias `world`); see [serve and publications](cli-serve.md).
 
 The file has **23 named keys**, including 5 `[budgets]` keys.
 

@@ -106,8 +106,17 @@ export function mergeTasks(store, task) {
   if (!store || !Array.isArray(store.scheduledTasks)) {
     throw new Error("store has no scheduledTasks array — refusing to write");
   }
+  const existing = store.scheduledTasks.find((t) => t.id === task.id);
   const rest = store.scheduledTasks.filter((t) => t.id !== task.id);
-  return { ...store, scheduledTasks: [...rest, task] };
+  // Refresh managed fields without resetting scheduler cursors or changing
+  // the existing trust/permission policy (#20225). These are runtime state,
+  // not permission to auto-accept newly installed tasks.
+  const refreshed = existing ? {
+    ...existing,
+    ...task,
+    execution: { ...existing.execution, ...task.execution },
+  } : task;
+  return { ...store, scheduledTasks: [...rest, refreshed] };
 }
 
 async function main(argv) {

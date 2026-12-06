@@ -144,6 +144,14 @@ than replacing a collection or an object. A refusal is said in words and
 leaves the page as it was; a change redraws from a fresh frame and keeps
 the selection when the frame still holds it.
 
+Under "Composed view" the panel reads the selection composed live
+(`/api/core-graph/compose`): an object's own words with each inner embed
+drawn in one level deep, a live embed at its target's current body and a
+snapshot embed at its pin, or a collection's members. An embed the viewer
+may not read is one bare line that names nothing about it, and an
+unreadable object answers exactly as a missing one. "Check for changes"
+reads the composed view again, so an edit elsewhere shows up there.
+
 `check_organise_panel.py` mounts the renderer and the panel under Node on a
 fake DOM over a scripted API, and checks what each control posts, the
 refusals, the redraw and that API text reaches the page only as text.

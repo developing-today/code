@@ -1,0 +1,69 @@
+diff --git a/packages/ai/src/quota/providers/groq.ts b/packages/ai/src/quota/providers/groq.ts
+index 23a58817770b7..dac8d2d144966 100644
+--- a/packages/ai/src/quota/providers/groq.ts
++++ b/packages/ai/src/quota/providers/groq.ts
+@@ -124,11 +124,16 @@ export const provider: QuotaProvider = {
+       const remainingRequests = headerNumber(response.headers, "x-ratelimit-remaining-requests")
+       if (limitRequests !== null && limitRequests > 0 && remainingRequests !== null) {
+         const resetSeconds = parseGroqResetSeconds(response.headers.get("x-ratelimit-reset-requests"))
++        // #1897 disposition (window-contract rule 5, #1821 clamp shape): a
++        // remaining count above its limit is an impossible pair — clamp the
++        // remaining to the limit so usedPercent, remainingPercent, and the
++        // label all derive from the same published figure, never split.
++        const publishedRemainingRequests = Math.min(remainingRequests, limitRequests)
+         windows.requests_daily = toUsageWindow({
+-          usedPercent: Math.min(100, Math.max(0, ((limitRequests - remainingRequests) / limitRequests) * 100)),
++          usedPercent: Math.min(100, Math.max(0, ((limitRequests - publishedRemainingRequests) / limitRequests) * 100)),
+           windowSeconds: 86400,
+           resetAt: resetSeconds !== null ? now + resetSeconds * 1000 : null,
+-          valueLabel: `${remainingRequests} / ${limitRequests} requests remaining`,
++          valueLabel: `${publishedRemainingRequests} / ${limitRequests} requests remaining`,
+         })
+       }
+ 
+@@ -136,11 +141,13 @@ export const provider: QuotaProvider = {
+       const remainingTokens = headerNumber(response.headers, "x-ratelimit-remaining-tokens")
+       if (limitTokens !== null && limitTokens > 0 && remainingTokens !== null) {
+         const resetSeconds = parseGroqResetSeconds(response.headers.get("x-ratelimit-reset-tokens"))
++        // #1897: same whole-window clamp as the requests window above.
++        const publishedRemainingTokens = Math.min(remainingTokens, limitTokens)
+         windows.tokens_minute = toUsageWindow({
+-          usedPercent: Math.min(100, Math.max(0, ((limitTokens - remainingTokens) / limitTokens) * 100)),
++          usedPercent: Math.min(100, Math.max(0, ((limitTokens - publishedRemainingTokens) / limitTokens) * 100)),
+           windowSeconds: 60,
+           resetAt: resetSeconds !== null ? now + resetSeconds * 1000 : null,
+-          valueLabel: `${remainingTokens} / ${limitTokens} tokens remaining`,
++          valueLabel: `${publishedRemainingTokens} / ${limitTokens} tokens remaining`,
+         })
+       }
+ 
+diff --git a/packages/ai/test/quota.test.ts b/packages/ai/test/quota.test.ts
+index 365259aee3841..39f60139dc02f 100644
+--- a/packages/ai/test/quota.test.ts
++++ b/packages/ai/test/quota.test.ts
+@@ -458,6 +458,25 @@ describe("groq quota header parsing (#1793)", () => {
+     expect(result.usage?.windows.requests_daily?.resetAt).toBeNull()
+   })
+ 
++  test("remaining above the limit is clamped whole-window (#1897)", async () => {
++    const requests = await fetchWith({
++      "x-ratelimit-limit-requests": "100",
++      "x-ratelimit-remaining-requests": "150",
++    })
++    expect(requests.ok).toBe(true)
++    expect(requests.usage?.windows.requests_daily?.usedPercent).toBe(0)
++    expect(requests.usage?.windows.requests_daily?.remainingPercent).toBe(100)
++    expect(requests.usage?.windows.requests_daily?.valueLabel).toBe("100 / 100 requests remaining")
++    const tokens = await fetchWith({
++      "x-ratelimit-limit-tokens": "10000",
++      "x-ratelimit-remaining-tokens": "12000",
++    })
++    expect(tokens.ok).toBe(true)
++    expect(tokens.usage?.windows.tokens_minute?.usedPercent).toBe(0)
++    expect(tokens.usage?.windows.tokens_minute?.remainingPercent).toBe(100)
++    expect(tokens.usage?.windows.tokens_minute?.valueLabel).toBe("10000 / 10000 tokens remaining")
++  })
++
+   test("plain counts and a well-formed reset still publish a window", async () => {
+     const result = await fetchWith({
+       "x-ratelimit-limit-requests": "100",
