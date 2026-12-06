@@ -28,6 +28,15 @@ class SuccessorCrosswalkTests(unittest.TestCase):
                 self.assertRegex(row, r"(?:doc/|pkgs/|pm-stack/)[^ |]+")
                 self.assertIn("not established", row.lower())
 
+    def test_current_routing_controls_are_distinguished_from_history(self):
+        # Oracle: reviewer-verified source contracts, not historical comments.
+        text = DOC.read_text()
+        for token in ("D1 gateway", "FLEET_PLATFORM_URL", "TURSO_QUOTA_SINK=0",
+                      "EVENTS_BROKER_URL", "compatibility/logging remnant",
+                      "only supported queue backend", "observe_only=true"):
+            self.assertIn(token, text)
+        self.assertNotIn("Intended read is the Turso quota ledger", text)
+
     def test_document_preserves_the_evidence_boundary(self):
         text = DOC.read_text().lower()
         self.assertIn("deployment state is not established", text)
