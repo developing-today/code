@@ -321,6 +321,29 @@ test("a D1 tenant stays on the existing UserDO until central activation proof ex
   assert.equal(calls.stub, 1, "the previous shared UserDO remains authoritative until activation is recorded");
 });
 
+test("a D1 activation proof for another database fails closed before either namespace", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: "11111111-2222-3333-4444-555555555555",
+    tenant_worker_activation: JSON.stringify({
+      databaseId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      scriptName: "tenant-d1-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-06T00:00:00.000Z",
+    }),
+  })));
+  const response = await worker.fetch(front("/v1/state"), env as never);
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "invalid_tenancy_registry_record");
+  assert.equal(calls.stub, 0);
+});
+
 test("a D1 tenant fails closed when its per-tenant Worker namespace is missing", async () => {
   const { env, calls } = makeEnv({}, registryDb(() => ({
     binding_id: A,
