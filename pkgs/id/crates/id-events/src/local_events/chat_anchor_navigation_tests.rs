@@ -316,8 +316,8 @@ fn canonical_relations_and_disputed_candidates_match_the_amendment_oracle() {
         })
         .collect();
     assert_eq!(disputed_parts.len(), 2);
-    assert!(disputed_parts.contains(&format!("pa1:{}:text:body:1-2", note.id.to_hex())));
-    assert!(disputed_parts.contains(&format!("pa1:{}:text:body:3-4", note.id.to_hex())));
+    assert!(disputed_parts.contains(&format!("pa1~r~{}~body~1~2", note.id.to_hex())));
+    assert!(disputed_parts.contains(&format!("pa1~r~{}~body~3~4", note.id.to_hex())));
 
     let first = hash(30);
     let second = hash(31);
