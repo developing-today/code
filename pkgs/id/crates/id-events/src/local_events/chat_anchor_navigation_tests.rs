@@ -2,6 +2,8 @@
 //! Canonical relations, disputed maximal mutations, and the visible candidate set
 //! below are the reference result; no expected value is derived from the projection.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_core::graph::navigation::{
@@ -26,7 +28,7 @@ fn hash(byte: u8) -> Hash {
 }
 
 fn note(id: Hash, author: [u8; 32]) -> NoteRecord {
-    fold_notes([AppliedNote {
+    fold_notes(&[AppliedNote {
         id,
         author,
         op: NoteOp::Create {
@@ -173,7 +175,7 @@ fn chat_navigation_rechecks_the_current_group_roster() {
     let group = group_event.id;
     let note_author = *alice_key.verifying_key().as_bytes();
 
-    let alice =
+    let mut alice =
         super::super::LocalEvents::open(&directory.path().join("alice"), alice_key).unwrap();
     alice
         .store
@@ -279,10 +281,10 @@ fn canonical_relations_and_disputed_candidates_match_the_amendment_oracle() {
         .iter()
         .find(|step| step.edge.kind == EdgeKind::AnchoredTo)
         .unwrap();
-    let part = anchored.edge.part_anchor.as_ref().unwrap();
-    assert_eq!(part.revision, note.id.to_hex());
+    let anchored_part = anchored.edge.part_anchor.as_ref().unwrap();
+    assert_eq!(anchored_part.revision, note.id.to_hex());
     assert_eq!(
-        part.selector,
+        anchored_part.selector,
         format!("pa1~r~{}~body~0~4", note.id.to_hex())
     );
 
