@@ -180,6 +180,38 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Bind a world to a jurisdiction (#3898), such as `eu`. The binding
+    /// is permanent: repeating it changes nothing, and another label is
+    /// refused. Reaches the host file as `pin` does.
+    Jurisdiction {
+        /// The data root.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The jurisdiction label: lowercase ASCII letters, digits or
+        /// hyphens.
+        jurisdiction: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bind a region of a coordinator world to a shard world (#3898). The
+    /// shard must be another world with the same jurisdiction. The binding
+    /// is permanent: repeating it changes nothing, and another shard for
+    /// the same region is refused. Reaches the host file as `pin` does.
+    Region {
+        /// The data root.
+        root: PathBuf,
+        /// The coordinator world.
+        world: String,
+        /// The region name.
+        region: String,
+        /// The shard world.
+        shard: String,
+        /// Print the world's settings as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the host's export signing key (64 hex digits), creating
     /// `host.key` in the data root, readable by its owner alone, when it
     /// is missing. Give this to whoever restores this host's exports.

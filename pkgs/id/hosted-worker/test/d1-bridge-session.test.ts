@@ -11,6 +11,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { BridgeRevocationRegistry } from "../src/bridge-admission.ts";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
@@ -44,7 +45,15 @@ function fakeSql() {
 function makeStore(): BridgeStore {
   const sql = fakeSql();
   for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
-  return new BridgeStore(sql as never);
+  const store = new BridgeStore(sql as never);
+  // Admission fails closed without a B02 snapshot; install an empty one.
+  new BridgeRevocationRegistry(store).synchronize([], {
+    bindingId: BINDING,
+    sequence: 1,
+    issuedAtMs: NOW - 1_000,
+    expiresAtMs: NOW + 3_600_000,
+  });
+  return store;
 }
 
 function fakeD1Binding(): D1Binding {

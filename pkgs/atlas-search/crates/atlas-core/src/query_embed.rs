@@ -50,7 +50,7 @@ pub const QUERY_EMBED_SCHEMA: &str = "atlas-query-embed/v1";
 /// ceiling. Operationally: the disclosure context's ceiling,
 /// raised to the `personal` floor.
 pub fn query_embed_classification(context: DisclosureContext) -> Sensitivity {
-    context.ceiling().max(Sensitivity::Personal)
+    context.ceiling().max(Sensitivity::Internal)
 }
 
 /// The `embed_id` for one `(query_text_hash, model)` key: a
@@ -349,19 +349,19 @@ mod tests {
         // (`secret-bearing`).
         assert_eq!(
             query_embed_classification(DisclosureContext::PublicSurface),
-            Sensitivity::Personal
+            Sensitivity::Internal
         );
         assert_eq!(
             query_embed_classification(DisclosureContext::HostedPerUser),
-            Sensitivity::Personal
+            Sensitivity::Internal
         );
         assert_eq!(
             query_embed_classification(DisclosureContext::FleetInternal),
-            Sensitivity::LocalOnly
+            Sensitivity::Private
         );
         assert_eq!(
             query_embed_classification(DisclosureContext::LocalOwner),
-            Sensitivity::SecretBearing
+            Sensitivity::Sensitive
         );
     }
 

@@ -99,7 +99,7 @@
 use std::collections::BTreeMap;
 
 use id_currency_registry::{
-    AccountKind, CurrencyRecord, CurrencyStatus, InMemoryStore, Registry, account_spec,
+    AccountKind, CurrencyRecord, CurrencyStatus, InMemoryStore, Registry, Store, account_spec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -349,13 +349,13 @@ impl GatewayIntent {
 /// The production [`ConversionControl`] binding: the seam read
 /// over the gateway's registry records, its currency-key index
 /// and its ledger (module docs).
-pub struct GatewayConversionControl<'a, B: LedgerBackend> {
-    registry: &'a Registry<InMemoryStore>,
+pub struct GatewayConversionControl<'a, B: LedgerBackend, R: Store = InMemoryStore> {
+    registry: &'a Registry<R>,
     currency_ids: &'a BTreeMap<[u8; 32], String>,
     backend: &'a B,
 }
 
-impl<B: LedgerBackend> std::fmt::Debug for GatewayConversionControl<'_, B> {
+impl<B: LedgerBackend, R: Store> std::fmt::Debug for GatewayConversionControl<'_, B, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GatewayConversionControl")
             .field("currencies", &self.currency_ids.len())
@@ -363,7 +363,7 @@ impl<B: LedgerBackend> std::fmt::Debug for GatewayConversionControl<'_, B> {
     }
 }
 
-impl<'a, B: LedgerBackend> GatewayConversionControl<'a, B> {
+impl<'a, B: LedgerBackend, R: Store> GatewayConversionControl<'a, B, R> {
     fn record(&self, ledger: &str) -> Option<&'a CurrencyRecord> {
         let key = decode_key(ledger)?;
         let currency_id = self.currency_ids.get(&key)?;
@@ -376,7 +376,7 @@ impl<'a, B: LedgerBackend> GatewayConversionControl<'a, B> {
     }
 }
 
-impl<B: LedgerBackend> ConversionControl for GatewayConversionControl<'_, B> {
+impl<B: LedgerBackend, R: Store> ConversionControl for GatewayConversionControl<'_, B, R> {
     fn lp_tier(&self, issuer: &IssuerId, source_ledger: &str, dest_ledger: &str) -> Option<LpTier> {
         let source = self.record(source_ledger)?;
         let dest = self.record(dest_ledger)?;
@@ -438,11 +438,11 @@ fn leg_ids(idempotency: u128, count: usize) -> Vec<u128> {
         .collect()
 }
 
-impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
+impl<B: LedgerBackend, I: IntentStore, R: Store> GatewayService<B, I, R> {
     /// The production conversion control binding over this
     /// service's registry and ledger.
     #[must_use]
-    pub fn conversion_control(&self) -> GatewayConversionControl<'_, B> {
+    pub fn conversion_control(&self) -> GatewayConversionControl<'_, B, R> {
         GatewayConversionControl {
             registry: &self.registry,
             currency_ids: &self.currency_ids,

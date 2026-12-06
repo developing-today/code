@@ -1264,13 +1264,13 @@ Read-only: sends `GET /login/bindings` to the authorizer and prints the ID key b
 id login binding --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) [--json]
 ```
 
-| Flag             | Argument   | Default  | Meaning                                                                 |
-| ---------------- | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                |
-| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.               |
-| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.               |
-| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| Flag             | Argument   | Default  | Meaning                                                       |
+| ---------------- | ---------- | -------- | ------------------------------------------------------------- |
+| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host. |
+| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                      |
+| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.     |
+| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.     |
+| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).          |
 
 One account form is required: `--opaque`, or the `--oidc-issuer` / `--oidc-subject` pair together.
 
@@ -1292,15 +1292,15 @@ Proves to an authorizer that this node's ID key is the one bound to a login acco
 id login prove --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) --audience <AUDIENCE> [--client] [--json]
 ```
 
-| Flag             | Argument   | Default  | Meaning                                                                 |
-| ---------------- | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                |
-| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.               |
-| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.               |
+| Flag             | Argument   | Default  | Meaning                                                                   |
+| ---------------- | ---------- | -------- | ------------------------------------------------------------------------- |
+| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.             |
+| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                  |
+| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.                 |
+| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.                 |
 | `--audience`     | string     | required | The relying party the challenge must name; any other is refused unsigned. |
-| `--client`       | switch     | off      | Sign with the client key instead of the server key.                     |
-| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| `--client`       | switch     | off      | Sign with the client key instead of the server key.                       |
+| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                      |
 
 Example:
 
@@ -1318,13 +1318,13 @@ Sets up (or changes) the password login for an OPAQUE account. Prompts for the p
 id login register --server <URL> --opaque <ACCOUNT_ID> [--audience <AUDIENCE>] [--client] [--json]
 ```
 
-| Flag         | Argument   | Default  | Meaning                                                                 |
-| ------------ | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server`   | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque`   | account ID | required | The OPAQUE (password) account identifier.                               |
+| Flag         | Argument   | Default  | Meaning                                                                                         |
+| ------------ | ---------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `--server`   | URL        | required | The authorizer's base URL: https, or http on a loopback host.                                   |
+| `--opaque`   | account ID | required | The OPAQUE (password) account identifier.                                                       |
 | `--audience` | string     | none     | The relying party a password-replacement challenge must name; needed once the account is bound. |
-| `--client`   | switch     | off      | Wrap the client key instead of the server key.                          |
-| `--json`     | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| `--client`   | switch     | off      | Wrap the client key instead of the server key.                                                  |
+| `--json`     | switch     | off      | Print JSON instead of lines (the family-level flag).                                            |
 
 Examples:
 
@@ -1343,12 +1343,12 @@ Logs in with a password and saves the ID key the authorizer holds for the accoun
 id login unlock --server <URL> --opaque <ACCOUNT_ID> [--client] [--json]
 ```
 
-| Flag       | Argument   | Default  | Meaning                                                                 |
-| ---------- | ---------- | -------- | ----------------------------------------------------------------------- |
-| `--server` | URL        | required | The authorizer's base URL: https, or http on a loopback host.           |
-| `--opaque` | account ID | required | The OPAQUE (password) account identifier.                               |
-| `--client` | switch     | off      | Save to the client key file instead of the server key file.             |
-| `--json`   | switch     | off      | Print JSON instead of lines (the family-level flag).                    |
+| Flag       | Argument   | Default  | Meaning                                                       |
+| ---------- | ---------- | -------- | ------------------------------------------------------------- |
+| `--server` | URL        | required | The authorizer's base URL: https, or http on a loopback host. |
+| `--opaque` | account ID | required | The OPAQUE (password) account identifier.                     |
+| `--client` | switch     | off      | Save to the client key file instead of the server key file.   |
+| `--json`   | switch     | off      | Print JSON instead of lines (the family-level flag).          |
 
 Examples:
 
@@ -1367,13 +1367,13 @@ Runs a login authorizer: serves the login routes for one audience over HTTP. Bui
 id login serve --audience <AUDIENCE> [--bind <ADDR>] [--dir <DIR>] [--ttl <SECONDS>] [--json]
 ```
 
-| Flag         | Argument | Default          | Meaning                                                                 |
-| ------------ | -------- | ---------------- | ----------------------------------------------------------------------- |
-| `--bind`     | address  | `127.0.0.1:8787` | The address to listen on.                                               |
+| Flag         | Argument | Default          | Meaning                                                                         |
+| ------------ | -------- | ---------------- | ------------------------------------------------------------------------------- |
+| `--bind`     | address  | `127.0.0.1:8787` | The address to listen on.                                                       |
 | `--audience` | string   | required         | The relying-party name every challenge names; clients refuse to sign any other. |
-| `--dir`      | path     | `.id-login`      | The directory holding the login database and the OPAQUE server secrets. |
-| `--ttl`      | seconds  | `300`            | Seconds a challenge, a pending login and a login session stay valid.    |
-| `--json`     | switch   | off              | Print JSON instead of lines (the family-level flag).                    |
+| `--dir`      | path     | `.id-login`      | The directory holding the login database and the OPAQUE server secrets.         |
+| `--ttl`      | seconds  | `300`            | Seconds a challenge, a pending login and a login session stay valid.            |
+| `--json`     | switch   | off              | Print JSON instead of lines (the family-level flag).                            |
 
 Examples:
 
@@ -1383,6 +1383,7 @@ $ id login serve --audience id-login --bind 127.0.0.1:8787 --dir /var/lib/id-log
 ```
 
 Failures: none specific to this subcommand beyond the common exit behaviour.
+
 ## `peers`
 
 Discovers and lists known peers. It discovers other `id` servers via gossip-based networking, RPC queries to a running serve instance, or both, and supports depth-based recursive crawling to find peers-of-peers.

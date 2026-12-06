@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.os.Looper
 import android.text.InputType
 import android.util.Log
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -57,6 +58,18 @@ class MainActivity : Activity() {
         // so the translator refuses it by name instead of the shell
         // dropping it.
         var downAtMs = 0L
+        var hadMultipleContacts = false
+        var flingVelocity: Pair<Float, Float>? = null
+        val flingDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent): Boolean = true
+
+            override fun onFling(first: MotionEvent?, last: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (!hadMultipleContacts) flingVelocity = Pair(vx, vy)
+                return true
+            }
+        })
+        // Long-press classification remains exclusively in AndroidGestures.
+        flingDetector.setIsLongpressEnabled(false)
         surface.setOnTouchListener { view, event ->
             val sessionId = activeSession
             val native = bridge
@@ -78,10 +91,15 @@ class MainActivity : Activity() {
                     // Keep the enclosing ScrollView from taking the
                     // gesture over, so a drag reaches the app.
                     view.parent?.requestDisallowInterceptTouchEvent(true)
+                    hadMultipleContacts = false
+                    flingVelocity = null
                     downAtMs = SystemClock.uptimeMillis()
                     send(NativeBridge.TOUCH_DOWN, 0)
                 }
-                MotionEvent.ACTION_POINTER_DOWN -> send(NativeBridge.TOUCH_DOWN, event.actionIndex)
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    hadMultipleContacts = true
+                    send(NativeBridge.TOUCH_DOWN, event.actionIndex)
+                }
                 MotionEvent.ACTION_MOVE -> {
                     for (index in 0 until event.pointerCount) {
                         send(NativeBridge.TOUCH_MOVE, index)
@@ -103,6 +121,19 @@ class MainActivity : Activity() {
                 }
                 else -> return@setOnTouchListener false
             }
+            // Feed the detector AFTER raw Up: no scroll duplicates a down
+            // contact's drag. Android velocity is pixels/sec; convert to
+            // signed cell deltas (scroll direction opposes finger travel).
+            flingDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP && !hadMultipleContacts) {
+                flingVelocity?.let { (vx, vy) ->
+                    val (col, line) = cellOf(0)
+                    val cellWidth = surface.paint.measureText("M").coerceAtLeast(1f)
+                    val cellHeight = surface.lineHeight.coerceAtLeast(1)
+                    native.nativeFling(sessionId, col, line, -vx.toDouble() / cellWidth, -vy.toDouble() / cellHeight)
+                }
+            }
+            flingVelocity = null
             true
         }
         val address = EditText(this).apply {

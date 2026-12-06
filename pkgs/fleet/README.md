@@ -143,7 +143,11 @@ smoke.sh                    per-variant smoke suite (post-build)
 `fleet session bind [--session-id ID] [--force]` is the explicit, validated boundary for
 binding an identity. It resolves the explicit value, then `FLEET_SESSION_ID`,
 then `OPENCODE_SESSION_ID`, then the worktree's plain-text `.fleet-session-id`.
-The OpenCode session plugin exports its session ID as `FLEET_SESSION_ID` to
+Cockpit shell launches set `FLEET_SESSION_EPHEMERAL=1` alongside the caller's
+session IDs. Fleet still validates and resolves those environment values as
+usual, but does not persist them to a shared-root marker. `fleet session bind`
+always persists explicitly, and unbound callers still fail closed on stale or
+unverifiable markers. The OpenCode session plugin exports its session ID as `FLEET_SESSION_ID` to
 shell commands. `fleet init` and supported Fleet domain invocations bind that
 identity before starting work, persist it at the current worktree root, and
 pass it to Fleet child processes through the inherited environment.

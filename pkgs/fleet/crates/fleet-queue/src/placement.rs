@@ -17,7 +17,7 @@
 //!
 //! Sessions are server-side records keyed by an unguessable handle
 //! (`fp_` + 128-bit random), so any client can reconnect:
-//! `repo-queue session status|result|list`. Records live in the
+//! `repo-queue session inspect|status|result|list`. Records live in the
 //! local JSON store at `~/.local/state/fleet-place/sessions.json`
 //! — the same path and record shape the reference implementation
 //! used — and mirror best-effort to the queue backend's
@@ -35,7 +35,7 @@
 //!       [--dispatch] [--json] [--registry PATH]
 //!     Dry-run unless --dispatch. Prints the decision and, when a
 //!     session is written, its handle.
-//!   repo-queue session status HANDLE | result HANDLE |
+//!   repo-queue session inspect HANDLE [--json] | status HANDLE | result HANDLE |
 //!              list [--mine] [--json]
 //!   repo-queue surfaces [--registry PATH]
 //!
@@ -584,6 +584,7 @@ pub(crate) use store::{
 mod adapters;
 mod coordinator;
 pub(crate) use coordinator::{coordinator, placement_load_report};
+mod inspect;
 mod remote;
 use adapters::adapter_for;
 #[cfg(test)]
@@ -2150,20 +2151,30 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     Ok(0)
 }
 
-const SESSION_USAGE: &str = "usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] \
+const SESSION_USAGE: &str = "usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] \
 [--mine] [--json] [--registry PATH]";
 
 /// True when a session subcommand's tail asks for help. A help flag
 /// is never a session handle: `session status --help` used to look
 /// up a session literally named `--help` and error (#13175).
 fn session_help_requested(sub: &str, rest: &[String]) -> bool {
-    matches!(sub, "status" | "result" | "list")
+    matches!(sub, "inspect" | "status" | "result" | "list")
         && rest
             .get(1..)
             .is_some_and(|tail| tail.iter().any(|a| matches!(a.as_str(), "--help" | "-h")))
 }
 
 fn run_session(args: &[String]) -> R<i32> {
+    // Inspection has its own strict parser and never enters the refreshing session path.
+    if args.first().is_some_and(|arg| arg == "inspect") {
+        if session_help_requested("inspect", args) {
+            println!(
+                "usage: repo-queue session inspect HANDLE [--json] (read-only; no refresh or dispatch)"
+            );
+            return Ok(0);
+        }
+        return inspect::run(&args[1..]);
+    }
     let (cli, rest) = extract_common(args)?;
     let sub = rest.first().map(|s| s.as_str()).unwrap_or("");
     if session_help_requested(sub, &rest) {
