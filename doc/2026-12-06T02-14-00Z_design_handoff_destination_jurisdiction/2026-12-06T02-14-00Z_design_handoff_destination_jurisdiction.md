@@ -24,7 +24,12 @@ The caller must obtain the destination label from its authoritative catalog.
 Label equality is not authentication of a target region, journal, owner map,
 world identity, or receipt producer. This slice does not wire a shard actor or
 production handoff transport; those must supply the explicit catalog authority.
-Guests remain disabled. Full #3898 is not completed.
+Guests remain disabled. Full #3898 is not completed. A downgrade to an older
+coordinator implementation is not jurisdiction-assurance preserving: keep the
+handoff gate disabled rather than silently dropping new destination metadata.
+Individual start/receipt refusals are mutation-free; the existing multi-step
+reconciliation operation can record a valid export before refusing an invalid
+import and is not transactional.
 
 ## Verified when
 
@@ -36,3 +41,28 @@ checks cover the disabled gate and legacy serde/recovery. The oracle is exact
 optional-label equality plus complete pre/post coordinator-state equality on
 refusal. Run tests remotely, first with behavior still unchanged to capture the
 regression, then with implementation. Record actual terminal outcomes separately.
+
+---
+
+## 2026-12-06T02-27-00Z Update: source review and executed baseline
+
+Independent workhorse review approved the full diff and the subsequent merge of
+#20363/catalog-roundtrip delta; parent full PR-diff review also found no must-fix.
+Refusal/property tests name exact equality and full state equality as their oracle;
+final checked replay is additionally compared directly against completed live state.
+
+Remote baseline [47597384827](https://github.com/dezren39/fleet/actions/runs/47597384827)
+checked out `e6c5cc6b83c0014da6eb19c7d4c00d3d934b2f8e`, then failed as expected:
+
+```text
+destination_jurisdiction_missing_cannot_start_bound_handoff ... FAILED
+assertion `left == right` failed
+  left: Ok(())
+ right: Err(WorldJurisdictionUnassigned)
+test result: FAILED. 0 passed; 1 failed
+```
+
+The initial short-SHA dispatch 47597039346 failed checkout, not the regression;
+47597384827 supersedes it. No laptop/sandbox build or test was run. rustfmt and
+`git diff --check` pass. Runtime implementation evidence follows in the PR/run
+records; a submitted or still-running workflow is not a terminal test pass.

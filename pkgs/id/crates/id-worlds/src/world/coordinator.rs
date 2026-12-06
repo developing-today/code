@@ -328,7 +328,8 @@ impl Coordinator {
     /// The requested shard/coordinator partition must match the immutable
     /// catalog binding before coordinator state is initialized.
     ///
-    /// This opt-in creation seam is not yet called by the hosted lifecycle.
+    /// The catalog-backed `HostFile` handoff entry point uses this seam; it
+    /// does not itself drive shard actors or authenticate owner-map inputs.
     /// It records a jurisdiction label, not world identity or catalog provenance,
     /// and does not authenticate owner registration or destination/receipt
     /// provenance. Handoff destination labels are fenced by exact equality.
@@ -416,8 +417,9 @@ impl Coordinator {
     /// entry. Every historical start must have the same explicit destination
     /// jurisdiction; legacy unlabeled journals fail closed on this checked API.
     ///
-    /// This opt-in seam is not wired into the hosted lifecycle. The caller must
-    /// obtain `world` from its authoritative catalog. Label equality does not
+    /// The catalog-backed `HostFile` recovery entry point uses this seam.
+    /// Direct callers must obtain `world` from their authoritative catalog.
+    /// Label equality does not
     /// authenticate world identity, catalog provenance, owners, epoch or journal;
     /// journal labels cannot establish this binding. See also the
     /// [destination-jurisdiction contract](../../../../../../doc/2026-12-06T02-14-00Z_design_handoff_destination_jurisdiction/2026-12-06T02-14-00Z_design_handoff_destination_jurisdiction.md).
