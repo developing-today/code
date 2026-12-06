@@ -50,9 +50,10 @@ function fakeBucket() {
 
 function makeDO(jurisdiction: string, tenantDatabaseId?: string) {
   const bucket = fakeBucket();
+  const sql = fakeSql();
   const state = {
     id: { name: A },
-    storage: { sql: fakeSql() },
+    storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
     acceptWebSocket: () => {},
     getWebSockets: () => [],
@@ -64,7 +65,7 @@ function makeDO(jurisdiction: string, tenantDatabaseId?: string) {
         ? { BLOBS_EU: bucket }
         : { BLOBS_FEDRAMP: bucket };
   if (tenantDatabaseId !== undefined) Object.assign(env, { TENANT_DB_ID: tenantDatabaseId });
-  return { d: new UserDO(state as never, env as never), bucket, jurisdiction };
+  return { d: new UserDO(state as never, env as never), bucket, jurisdiction, sql };
 }
 
 type Obj = ReturnType<typeof makeDO>;
@@ -132,6 +133,42 @@ test("the source refuses a snapshot until the freeze is acknowledged for that mi
   assert.match(snap.digest, /^[0-9a-f]{64}$/);
   const again = (await step(src, "snapshot")).body as unknown as MigrationSnapshot;
   assert.equal(again.digest, snap.digest, "a frozen source yields the same snapshot every time");
+});
+
+test("state transfer preserves metering, request-window, and event-log residency metadata", async () => {
+  const src = await seedSource();
+  for (const [key, value] of Object.entries({
+    requests: "17",
+    request_window_start_ms: "1770000000000",
+    request_window_count: "7",
+    budget_step: "warning",
+    d1_budget_step: "normal",
+    event_log_residency: "d1",
+    store_seq: "12",
+    store_seq_at: "2026-12-05T23:59:00.000Z",
+  })) {
+    src.sql.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
+  }
+
+  const snap = await snapshotOf(src);
+  assert.deepEqual(snap.continuity, {
+    budget_step: "warning",
+    d1_budget_step: "normal",
+    event_log_residency: "d1",
+    request_window_count: "7",
+    request_window_start_ms: "1770000000000",
+    requests: "17",
+    store_seq: "12",
+    store_seq_at: "2026-12-05T23:59:00.000Z",
+  });
+
+  const dst = makeDO("eu");
+  const imported = await call(dst, control(dst, "/v1/migration/import", snap));
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  const restored = dst.sql.exec("SELECT key, value FROM meta WHERE key IN ('requests', 'request_window_start_ms', 'request_window_count', 'budget_step', 'd1_budget_step', 'event_log_residency', 'store_seq', 'store_seq_at') ORDER BY key").toArray();
+  assert.deepEqual(restored, Object.entries(snap.continuity).map(([key, value]) => ({ key, value })));
+  const again = await step(src, "snapshot");
+  assert.equal(again.body.digest, snap.digest, "the frozen source's continuity state is part of the stable digest");
 });
 
 test("a client cannot ask for a snapshot without the migration principal", async () => {
