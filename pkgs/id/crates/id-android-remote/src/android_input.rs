@@ -334,6 +334,34 @@ mod tests {
             Some(TouchInput::Cancel { pointer_id: 0 })
         ));
         assert!(!queue.push_fling(0, 0, 1000.0, 0.0));
+        let mut gestures = AndroidGestures::new();
+        let outputs: Vec<_> = samples
+            .into_iter()
+            .flat_map(|sample| gestures.handle(sample))
+            .collect();
+        assert!(
+            matches!(outputs.last(), Some(AndroidGestureOutput::Frame(frame)) if frame["event"] == "cancel")
+        );
+        assert!(
+            gestures.disconnect().is_empty(),
+            "overflow leaves no pressed contact"
+        );
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 2,
+            x: 0,
+            y: 0,
+            at_ms: 300
+        }));
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 2,
+            x: 0,
+            y: 0,
+            at_ms: 350
+        }));
+        assert!(
+            queue.push_fling(0, 0, 1000.0, 0.0),
+            "clean release recovers after overflow"
+        );
     }
 
     #[test]
