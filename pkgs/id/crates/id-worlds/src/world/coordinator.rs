@@ -287,6 +287,9 @@ pub enum CoordinatorError {
     /// The world has no authoritative stored jurisdiction.
     #[error("world jurisdiction is not assigned")]
     WorldJurisdictionUnassigned,
+    /// An initial owner-map entry has no catalog-derived jurisdiction.
+    #[error("owner jurisdiction is not assigned")]
+    OwnerJurisdictionUnassigned,
     /// A supplied partition label differs from the world's stored jurisdiction.
     #[error("partition jurisdiction does not match the world's jurisdiction")]
     PartitionMismatch,
@@ -480,7 +483,7 @@ impl Coordinator {
         owner_jurisdiction: Option<&str>,
     ) -> Result<(), CoordinatorError> {
         let owner_jurisdiction =
-            owner_jurisdiction.ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+            owner_jurisdiction.ok_or(CoordinatorError::OwnerJurisdictionUnassigned)?;
         if owner_jurisdiction == world_jurisdiction {
             Ok(())
         } else {
@@ -1238,7 +1241,7 @@ mod tests {
             let mismatch = if other == stored { format!("{other}-foreign") } else { other };
             proptest::prop_assert_eq!(
                 Coordinator::validate_owner_jurisdiction(&stored, None),
-                Err(CoordinatorError::WorldJurisdictionUnassigned),
+                Err(CoordinatorError::OwnerJurisdictionUnassigned),
             );
             proptest::prop_assert_eq!(
                 Coordinator::validate_owner_jurisdiction(&stored, Some(&mismatch)),
@@ -1251,7 +1254,7 @@ mod tests {
 
             let world = world_with_jurisdiction(&stored);
             for (label, expected) in [
-                (None, Err(CoordinatorError::WorldJurisdictionUnassigned)),
+                (None, Err(CoordinatorError::OwnerJurisdictionUnassigned)),
                 (Some(mismatch.as_str()), Err(CoordinatorError::PartitionMismatch)),
                 (Some(stored.as_str()), Ok(())),
             ] {
