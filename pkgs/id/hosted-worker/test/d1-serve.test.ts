@@ -265,11 +265,15 @@ test("after the switch an append is admitted against the D1 plane's ceiling", as
   assert.match(body.message, /tenant D1 storage ceiling exceeded/);
   assert.equal((await new D1BridgeStore(db).syncEntries()).length, 2, "nothing was written");
 
-  const roomy = open(db, { TENANT_D1_CEILING_BYTES: String(held * 10) });
-  assert.deepEqual(await push(roomy, peer, [events[2]]), ["accepted"]);
-
+  // A malformed ceiling fails closed. Checked while events[2] is still
+  // new: a resent event that is already held writes nothing, so it
+  // never reaches the ceiling check.
   const broken = open(db, { TENANT_D1_CEILING_BYTES: "lots" });
   const refused = await bridge(broken, peer, "push", encodeBatch([events[2].bytes]));
   assert.equal(refused.status, 500);
   assert.equal(((await refused.json()) as { error: string }).error, "ceiling_misconfigured");
+  assert.equal((await new D1BridgeStore(db).syncEntries()).length, 2, "nothing was written");
+
+  const roomy = open(db, { TENANT_D1_CEILING_BYTES: String(held * 10) });
+  assert.deepEqual(await push(roomy, peer, [events[2]]), ["accepted"]);
 });
