@@ -1487,6 +1487,31 @@ async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
 }
 
 #[tokio::test]
+async fn home_apps_bar_launches_the_core_graph_beside_its_sibling_apps() {
+    let (router, _dir) = make_router().await;
+
+    for home in ["/", "/?mode=zero-js"] {
+        let (s, _, body) = get_req(&router, home).await;
+        assert_eq!(s, StatusCode::OK, "{home}");
+        let html = String::from_utf8(body).unwrap();
+        let start = html.find(r#"<nav id="apps-launcher""#).expect(home);
+        let nav = &html[start..start + html[start..].find("</nav>").unwrap()];
+        let hrefs: Vec<&str> = nav
+            .split(r#"href=""#)
+            .skip(1)
+            .map(|rest| &rest[..rest.find('"').unwrap()])
+            .collect();
+        assert_eq!(hrefs.first(), Some(&"/apps/graph"), "{nav}");
+        assert!(hrefs.len() >= 4, "{nav}");
+        // Every app the bar offers opens.
+        for href in hrefs {
+            let (s, _, _) = get_req(&router, href).await;
+            assert_eq!(s, StatusCode::OK, "{href}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn graph_app_page_carries_the_organising_panel_without_a_form() {
     let (router, _dir) = make_router().await;
     let (s, _, body) = get_req(&router, "/apps/graph?viewer=ana").await;
