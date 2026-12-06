@@ -303,7 +303,9 @@ impl Coordinator {
     /// A coordinator with an empty journal and owner map at the given
     /// region-map epoch. Seed owners with
     /// [`Coordinator::register_owner`], or rebuild from a journal with
-    /// [`Coordinator::recover`].
+    /// [`Coordinator::recover`]. This legacy constructor is unbound and
+    /// provides no jurisdiction assurance; hosted callers must use a checked
+    /// constructor rather than infer authority from a region name.
     #[must_use]
     pub fn new(region_map_epoch: u64) -> Self {
         Self {
@@ -319,6 +321,11 @@ impl Coordinator {
     /// Create a coordinator bound to a world's stored jurisdiction.
     /// The requested shard/coordinator partition must match the immutable
     /// catalog binding before coordinator state is initialized.
+    ///
+    /// This opt-in creation seam is not yet called by the hosted lifecycle.
+    /// It records a jurisdiction label, not world identity or catalog provenance,
+    /// and does not fence owner registration, handoff destinations or receipts.
+    /// The caller must obtain `world` from its authoritative catalog.
     pub fn new_for_world(
         world: &WorldRecord,
         coordinator_jurisdiction: &str,
@@ -327,7 +334,9 @@ impl Coordinator {
         let world_jurisdiction = world
             .jurisdiction()
             .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
-        let _requested_partition = coordinator_jurisdiction;
+        if world_jurisdiction != coordinator_jurisdiction {
+            return Err(CoordinatorError::PartitionMismatch);
+        }
         let mut coordinator = Self::new(region_map_epoch);
         coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
         Ok(coordinator)
@@ -347,6 +356,11 @@ impl Coordinator {
     /// advance both. Any entry sequence this state machine could not
     /// have produced is an [`CoordinatorError::Integrity`] error and
     /// recovery stops.
+    ///
+    /// Journal entries do not carry jurisdiction. This legacy recovery API
+    /// always returns an unbound coordinator, even after a bound live instance
+    /// wrote the journal. Hosted recovery must independently revalidate the
+    /// catalog and requested partition; this API does not preserve authority.
     pub fn recover(
         journal: Vec<CoordinatorJournalEntry>,
         region_map_epoch: u64,
@@ -987,6 +1001,8 @@ mod tests {
 
     #[test]
     fn partition_bound_coordinator_uses_stored_world_jurisdiction() {
+        // Oracle: a stored jurisdiction must equal the requested partition;
+        // caller input cannot reassign a world's catalog binding.
         let world = world_with_jurisdiction("us");
         let coordinator = Coordinator::new_for_world(&world, "us", 7).unwrap();
         assert_eq!(coordinator.world_jurisdiction(), Some("us"));
@@ -999,11 +1015,35 @@ mod tests {
 
     #[test]
     fn partition_bound_coordinator_refuses_unassigned_world() {
+        // Oracle: missing authority fails closed; there is no default partition.
         let world = WorldRecord::default();
         assert_eq!(
             Coordinator::new_for_world(&world, "us", 7).unwrap_err(),
             CoordinatorError::WorldJurisdictionUnassigned
         );
+    }
+
+    proptest::proptest! {
+        // Oracle: equality of the trusted stored and requested labels is the
+        // entire construction predicate, independent of epoch and label value.
+        #[test]
+        fn partition_bound_coordinator_matches_equality_model(
+            stored in "[a-z][a-z0-9-]{0,15}",
+            requested in "[a-z][a-z0-9-]{0,15}",
+            epoch in proptest::num::u64::ANY,
+        ) {
+            let world = world_with_jurisdiction(&stored);
+            let result = Coordinator::new_for_world(&world, &requested, epoch);
+            proptest::prop_assert_eq!(result.is_ok(), stored == requested);
+            if let Ok(coordinator) = result {
+                proptest::prop_assert_eq!(coordinator.world_jurisdiction(), Some(stored.as_str()));
+                proptest::prop_assert_eq!(coordinator.region_map_epoch(), epoch);
+                proptest::prop_assert!(coordinator.journal().is_empty());
+            }
+            // Include the successful case even when generated labels differ.
+            let same = Coordinator::new_for_world(&world, &stored, epoch).unwrap();
+            proptest::prop_assert_eq!(same.world_jurisdiction(), Some(stored.as_str()));
+        }
     }
 
     fn coordinator() -> Coordinator {
