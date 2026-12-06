@@ -46,16 +46,16 @@ This is a library function, not yet a command or wired serve-admission step: a c
 
 `WorldSurface` is the shared presentation vocabulary in `id-core`; its `kind` tags are the source contract. A platform declaration's `components` list is the platform's offer, not another copy of the wire schema. The web shell currently renders screen grids and trusted forms directly. It presents the deterministic text projection for other surface kinds, so that fallback does not mean the shell has a native presenter for them. The component names below are this example's platform labels; V1 pre-flight compares names and does not enforce a global kind-to-component registry.
 
-| `WorldSurface` kind | Web-shell behavior | Native component in the tiny offer |
-| ------------------- | ------------------ | ---------------------------------- |
-| `screen` | `world-surface.ts` renders the bounded cell grid. | Offered as `screen`. |
-| `text` | `world.ts` shows the line-oriented `frame.data` text projection. | Offered as `text`. |
-| `form` | `world-form.ts` builds trusted controls from validated form data. | Offered as `form`. |
-| `scene` | Uses the deterministic text projection; the web shell has no native scene presenter. | Not offered. |
-| `audio` | Uses the deterministic text projection; the web shell has no native audio presenter. | Not offered. |
-| `widget` | Uses the deterministic text projection; the web shell has no native widget presenter. | Not offered. |
-| `media` | Uses the deterministic text projection; the web shell has no native media presenter. | Not offered. |
-| `semantic` | Uses the deterministic text projection; the web shell has no native semantic presenter. | Not offered. |
+| `WorldSurface` kind | Web-shell behavior                                                                      | Native component in the tiny offer |
+| ------------------- | --------------------------------------------------------------------------------------- | ---------------------------------- |
+| `screen`            | `world-surface.ts` renders the bounded cell grid.                                       | Offered as `screen`.               |
+| `text`              | `world.ts` shows the line-oriented `frame.data` text projection.                        | Offered as `text`.                 |
+| `form`              | `world-form.ts` builds trusted controls from validated form data.                       | Offered as `form`.                 |
+| `scene`             | Uses the deterministic text projection; the web shell has no native scene presenter.    | Not offered.                       |
+| `audio`             | Uses the deterministic text projection; the web shell has no native audio presenter.    | Not offered.                       |
+| `widget`            | Uses the deterministic text projection; the web shell has no native widget presenter.   | Not offered.                       |
+| `media`             | Uses the deterministic text projection; the web shell has no native media presenter.    | Not offered.                       |
+| `semantic`          | Uses the deterministic text projection; the web shell has no native semantic presenter. | Not offered.                       |
 
 The tiny web platform below offers `screen`, `text`, and `form`. An app can still receive a text projection of a scene, but an app that requires a native `scene` component does not pass pre-flight on this platform. The distinction lets the declaration say exactly what the platform can present while keeping the shared surface format forward-compatible.
 

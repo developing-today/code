@@ -21,9 +21,7 @@ export default defineConfig({
   timeout: 45_000,
   projects: [
     // Match the default Nix E2E policy: Chromium crashes in the build sandbox.
-    ...(!process.env.NIX_BUILD_TOP
-      ? [{ name: "chromium", use: { ...devices["Desktop Chrome"], baseURL } }]
-      : []),
+    ...(!process.env.NIX_BUILD_TOP ? [{ name: "chromium", use: { ...devices["Desktop Chrome"], baseURL } }] : []),
     { name: "firefox", use: { ...devices["Desktop Firefox"], baseURL } },
   ],
   webServer: {

@@ -457,7 +457,7 @@ Only (1) and (2) are required. Everything else degrades.
 - **Why.** One `mcpx stats` then covers the harness and mcpx on one timeline.
 - **How.** `POST /v1/log` over the socket, 0.09 ms. No spawn fallback.
 - **When it degrades.** No daemon: the record is dropped
-  (`plugin/opencode/mcpx-session.ts:783`). Dropping is correct — a timing is
+  ([retired V1 session adapter:783](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L783)). Dropping is correct — a timing is
   not worth 23 ms on every tool call, and certainly not worth failing one.
 
 ### The socket client

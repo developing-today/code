@@ -821,7 +821,10 @@ let
       pmDocs = pkgs.callPackage ../pm-stack/docs.nix { };
       codeDocs = pkgs.callPackage ../pkgs/code-book/docs.nix { };
       labDocs = pkgs.callPackage ../pkgs/lab/docs.nix { };
-      mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix { };
+      serverEverything = pkgs.callPackage ../pkgs/server-everything { };
+      mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix {
+        mcp-server-everything = serverEverything;
+      };
       idMailDeploy = pkgs.callPackage ../nixos/services/id-mail/worker/deploy.nix { };
       pkarrDeploy = pkgs.callPackage ../pkgs/pkarr-worker/deploy.nix {
         cf = pkgs.callPackage ../pkgs/cf { };
@@ -890,6 +893,7 @@ let
         code-docs = codeDocs;
         lab-docs = labDocs;
         mcpx-real-servers = mcpxRealServers;
+        mcp-server-everything = serverEverything;
         mcpx-container = mcpxContainer;
         identity-image = identityImage;
         identity-provider-image = identityProviderImage;

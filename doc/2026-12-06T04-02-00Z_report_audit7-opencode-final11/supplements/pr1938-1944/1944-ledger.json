@@ -1,0 +1,165 @@
+{
+  "pr": 1944,
+  "spawning_issue": 1823,
+  "verdict": "audit:complete",
+  "reason": "Against the final owner ruling rather than the superseded dt- proposal, all five custom source provider ids receive the exact leading-underscore names; upstream meta and SDK-only doors are correctly unchanged. Antigravity protocol metadata and Muse metadata follow the renamed ids, three quota canonical ids change with old spellings preserved as aliases, disabledBy pins retain the stated quota-filter contract, provider/quota tests follow the new names, and the human quota CLI header strips only the leading underscore. This is explicitly the fork half of a coordinated two-repo pass: #1823 execution and later verification comments document code PR6889 and post-deploy runtime checking. No missing fork implementation was identified. Later runtime verification is verification of already-landed implementation, not a later merged repair, so audit:completed-later is not used.",
+  "acceptance": [
+    {
+      "criterion": "single naming convention and complete map before execution",
+      "evidence": "#1823 comment6707752725 records owner ruling and complete source/config/quota map at 13:48Z, before PR merge14:10Z"
+    },
+    {
+      "criterion": "fork applies full mechanical ownership rename",
+      "evidence": "all 17 complete patches inspected: five provider ids, two protocol/metadata sites, three quota definitions/aliases/filter contract, tests, human CLI display"
+    },
+    {
+      "criterion": "coordinated fleet config pass and history compatibility note",
+      "evidence": "#1823 comment6707980937 links code PR6889, config/pm-stack changes, unchanged historical rows, and alias/join-map continuity; comment6715984054 reports both merge times seven seconds apart"
+    },
+    {
+      "criterion": "post-deploy follow-up",
+      "evidence": "#1823 comment6934704348 records fresh opencode models/config verification and explains disabled _antigravity; no later implementation PR needed"
+    }
+  ],
+  "links": [
+    "https://github.com/developing-today-forks/opencode/pull/1944",
+    "https://github.com/developing-today-forks/opencode/pull/1944/files",
+    "https://github.com/developing-today-forks/opencode/issues/1823",
+    "https://github.com/developing-today-forks/opencode/issues/1823#issuecomment-6707752725",
+    "https://github.com/developing-today-forks/opencode/issues/1823#issuecomment-6707980937",
+    "https://github.com/developing-today-forks/opencode/issues/1823#issuecomment-6715984054",
+    "https://github.com/developing-today-forks/opencode/issues/1823#issuecomment-6934704348",
+    "https://github.com/developing-today/code/pull/6889"
+  ],
+  "remainders": [],
+  "uncertainty": [
+    "Companion code PR6889 is corroborated by spawning-issue comments only, not independently audited (exact PR-set scope).",
+    "The post-deploy note explicitly did not call authenticated GET /api/provider and did not record a fresh opencode quota alias command; it used opencode models/config observations. These limit operational verification strength but do not identify an omitted fork code change.",
+    "Targeted 223/0 and baseline-equivalent broader suite/typecheck results are recorded author evidence, not independently rerun."
+  ],
+  "repository": "developing-today-forks/opencode",
+  "audited_at": "2026-12-06T03:56:20.913369+00:00",
+  "merge_commit_sha": "fe9f61be507c74c94628fd07a5fdf8c724c7ef00",
+  "merged_at": "2026-11-07T14:10:15Z",
+  "scope": "Read-only exact-set audit: 1938,1940,1944. No mutations. No census or other PR audits.",
+  "evidence_completeness": {
+    "pr_body_read": true,
+    "files_expected": 17,
+    "files_read": 17,
+    "patch_checks": [
+      {
+        "path": "packages/ai/src/protocols/antigravity.ts",
+        "patch_complete": true,
+        "additions": 2,
+        "deletions": 2
+      },
+      {
+        "path": "packages/ai/src/providers/antigravity.ts",
+        "patch_complete": true,
+        "additions": 1,
+        "deletions": 1
+      },
+      {
+        "path": "packages/ai/src/providers/claude-code.ts",
+        "patch_complete": true,
+        "additions": 1,
+        "deletions": 1
+      },
+      {
+        "path": "packages/ai/src/providers/commandcode.ts",
+        "patch_complete": true,
+        "additions": 1,
+        "deletions": 1
+      },
+      {
+        "path": "packages/ai/src/providers/muse-direct.ts",
+        "patch_complete": true,
+        "additions": 2,
+        "deletions": 2
+      },
+      {
+        "path": "packages/ai/src/providers/vibe.ts",
+        "patch_complete": true,
+        "additions": 1,
+        "deletions": 1
+      },
+      {
+        "path": "packages/ai/src/quota/index.ts",
+        "patch_complete": true,
+        "additions": 8,
+        "deletions": 6
+      },
+      {
+        "path": "packages/ai/src/quota/providers/antigravity.ts",
+        "patch_complete": true,
+        "additions": 6,
+        "deletions": 2
+      },
+      {
+        "path": "packages/ai/src/quota/providers/claude.ts",
+        "patch_complete": true,
+        "additions": 5,
+        "deletions": 1
+      },
+      {
+        "path": "packages/ai/src/quota/providers/command-code.ts",
+        "patch_complete": true,
+        "additions": 6,
+        "deletions": 2
+      },
+      {
+        "path": "packages/ai/test/provider/antigravity.test.ts",
+        "patch_complete": true,
+        "additions": 3,
+        "deletions": 3
+      },
+      {
+        "path": "packages/ai/test/provider/claude-code.test.ts",
+        "patch_complete": true,
+        "additions": 3,
+        "deletions": 3
+      },
+      {
+        "path": "packages/ai/test/provider/commandcode.test.ts",
+        "patch_complete": true,
+        "additions": 3,
+        "deletions": 3
+      },
+      {
+        "path": "packages/ai/test/provider/muse-direct.test.ts",
+        "patch_complete": true,
+        "additions": 2,
+        "deletions": 2
+      },
+      {
+        "path": "packages/ai/test/provider/vibe.test.ts",
+        "patch_complete": true,
+        "additions": 3,
+        "deletions": 3
+      },
+      {
+        "path": "packages/ai/test/quota.test.ts",
+        "patch_complete": true,
+        "additions": 6,
+        "deletions": 6
+      },
+      {
+        "path": "packages/cli/src/commands/handlers/quota.ts",
+        "patch_complete": true,
+        "additions": 3,
+        "deletions": 1
+      }
+    ],
+    "raw_diff_fallback_required": false,
+    "issue_comments_expected": 9,
+    "issue_comments_read": 9,
+    "pr_comments_expected": 0,
+    "pr_comments_read": 0,
+    "review_comments_expected": 0,
+    "review_comments_read": 0,
+    "reviews_read": 0,
+    "pagination": "Each collection has fewer than100 items; file/comment counts matched metadata. No missing/truncated patches; no subsequent pages/raw fallback required."
+  },
+  "duplicate_gap_check": "No gap or bug suggested, so no later-work search or duplicate filing necessary.",
+  "mutations": []
+}

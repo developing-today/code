@@ -1,0 +1,25 @@
+import subprocess,json,pathlib,concurrent.futures
+ROOT=pathlib.Path(__file__).parent
+REPO='developing-today-forks/opencode'
+def fetch(endpoint,name):
+ p=subprocess.run(['fleet','gh','api',endpoint],capture_output=True,text=True)
+ (ROOT/(name+'.json')).write_text(p.stdout)
+ if p.returncode: raise RuntimeError(p.stderr)
+ return json.loads(p.stdout)
+def pag(endpoint,name):
+ out=[];page=1
+ while True:
+  x=fetch(endpoint+('&' if '?' in endpoint else '?')+f'per_page=100&page={page}',f'{name}-page{page}')
+  out+=x
+  if len(x)<100:break
+  page+=1
+ return out
+def pr(n):
+ p=fetch(f'repos/{REPO}/pulls/{n}',f'pr{n}')
+ files=pag(f'repos/{REPO}/pulls/{n}/files',f'pr{n}-files')
+ comments=pag(f'repos/{REPO}/issues/{n}/comments',f'pr{n}-comments')
+ reviews=pag(f'repos/{REPO}/pulls/{n}/comments',f'pr{n}-review-comments')
+ (ROOT/f'pr{n}-reading.txt').write_text(json.dumps({'number':n,'body':p['body'],'changed_files':p['changed_files'],'files':files,'comments':comments,'reviews':reviews},indent=2))
+ return {'number':n,'body':p['body'],'files':len(files),'comments':len(comments),'reviews':len(reviews),'missing_patch':[f['filename'] for f in files if 'patch' not in f]}
+with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+ for x in ex.map(pr,[1930,1935,1936,1937]):print(json.dumps(x))
