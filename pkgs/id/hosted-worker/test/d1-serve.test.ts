@@ -18,6 +18,7 @@ import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-
 import { decodeBatch, encodeBatch } from "../src/bridge-session.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -113,7 +114,9 @@ function storage() {
     };
     const env: Record<string, unknown> = { BLOBS_US: bucket, ...extra };
     if (tenantDb) env.TENANT_DB = tenantDb;
-    return new UserDO(state as never, env as never);
+    const doA = new UserDO(state as never, env as never);
+    installEmptyB02Snapshot(sql, A);
+    return doA;
   };
   return { sql, open };
 }

@@ -16,6 +16,7 @@ import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const BINDING = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BEARER = "Bearer <redacted>";
@@ -73,7 +74,9 @@ function makeDO() {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return { doA: new UserDO(state as never, { BLOBS_US: bucket } as never), bucket, sql };
+  const doA = new UserDO(state as never, { BLOBS_US: bucket } as never);
+  installEmptyB02Snapshot(sql, BINDING);
+  return { doA, bucket, sql };
 }
 
 function routed(path: string, irohHex: string | null, init: RequestInit = {}): Request {
