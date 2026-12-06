@@ -3881,6 +3881,20 @@
       "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "fleet.jobs-live-parity",
+      "paths": ["pkgs/fleet/tests/test_live_jobs_parity.py"],
+      "invocation": "python3 -I pkgs/fleet/tests/test_live_jobs_parity.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-python-tests.yml",
+        "job_step": "test / pkgs/fleet Python suites (#17753)",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [16088],
+      "notes": "Hermetic tests of the opt-in jobs parity evidence harness; the main-push venue enumerates test_*.py. Does not run the live harness or authorize cutover."
+    },
+    {
       "id": "fleet.python-client",
       "paths": [
         "pkgs/fleet/tests/test_heartbeat_lease.py",
