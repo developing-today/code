@@ -302,6 +302,7 @@ fn staging_requires_advancing_revision_of_the_same_config() {
         error,
         RolloutError::RevisionNotAdvanced {
             active: 2,
+            highest_committed: 2,
             candidate: 2
         }
     ));
@@ -312,6 +313,7 @@ fn staging_requires_advancing_revision_of_the_same_config() {
         error,
         RolloutError::RevisionNotAdvanced {
             active: 2,
+            highest_committed: 2,
             candidate: 1
         }
     ));
@@ -401,10 +403,17 @@ fn committed_revision_cannot_be_reused_after_rollback() {
 
         let mut candidate = document(2);
         candidate.behavior.max_hops = Some(max_hops);
-        assert!(matches!(
-            rollout.stage(&candidate, &capable_set()),
-            Err(RolloutError::RevisionNotAdvanced { candidate: 2, .. })
-        ), "neither identical nor changed contents may reuse committed r2");
+        assert!(
+            matches!(
+                rollout.stage(&candidate, &capable_set()),
+                Err(RolloutError::RevisionNotAdvanced {
+                    active: 1,
+                    highest_committed: 2,
+                    candidate: 2
+                })
+            ),
+            "neither identical nor changed contents may reuse committed r2"
+        );
         assert_eq!(rollout.active(), Some(&rev1));
         assert_eq!(rollout.previous(), Some(&rev2));
         assert_eq!(rollout.staged(), None);
@@ -466,6 +475,61 @@ fn committed_revision_high_water_survives_slot_eviction() {
     rollout.abort_staged().unwrap();
     activate(&mut rollout, 12);
     assert_eq!(rollout.active().unwrap().revision(), 12);
+}
+
+/// Oracle: no arithmetic wraparound may reopen the committed identity space.
+#[test]
+fn test_maximum_committed_revision_cannot_be_reused() {
+    let mut rollout = Rollout::new();
+    activate(&mut rollout, 0);
+    activate(&mut rollout, u64::MAX);
+    rollout.rollback().unwrap();
+    for revision in [0, 1, u64::MAX] {
+        assert!(matches!(
+            rollout.stage(&document(revision), &capable_set()),
+            Err(RolloutError::RevisionNotAdvanced {
+                highest_committed: u64::MAX,
+                ..
+            })
+        ));
+    }
+    assert_eq!(rollout.rollback().unwrap().restored.revision(), u64::MAX);
+}
+
+proptest::proptest! {
+    /// Oracle: a reference high-water counter advances only on commit,
+    /// independently of active/previous slot swaps and aborted stages.
+    #[test]
+    fn test_revision_high_water_model(
+        operations in proptest::collection::vec((0_u8..4, proptest::num::u64::ANY), 1..80)
+    ) {
+        let mut rollout = Rollout::new();
+        let mut highest = None;
+        for (operation, revision) in operations {
+            if operation == 0 {
+                let _ = rollout.rollback();
+                continue;
+            }
+            let before = (
+                rollout.active().cloned(),
+                rollout.previous().cloned(),
+                rollout.staged().cloned(),
+            );
+            let result = rollout.stage(&document(revision), &capable_set());
+            if highest.is_some_and(|committed| revision <= committed) {
+                proptest::prop_assert!(matches!(result, Err(RolloutError::RevisionNotAdvanced { .. })), "historical revision must be rejected");
+                proptest::prop_assert_eq!((rollout.active().cloned(), rollout.previous().cloned(), rollout.staged().cloned()), before);
+            } else {
+                proptest::prop_assert!(result.is_ok());
+                if operation == 1 {
+                    rollout.abort_staged();
+                } else {
+                    rollout.commit().unwrap();
+                    highest = Some(revision);
+                }
+            }
+        }
+    }
 }
 
 #[test]
