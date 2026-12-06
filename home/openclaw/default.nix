@@ -3,6 +3,7 @@
   inputs,
   pkgs,
   system,
+  hostName ? null,
   ...
 }:
 # OpenClaw (https://github.com/openclaw/openclaw) on this laptop, packaged
@@ -25,7 +26,10 @@ let
   homeDir = "/home/user";
   acpxPlugin = inputs.nix-openclaw.packages.${system}.openclaw-runtime-plugin-acpx;
   mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ../common/mcpx-atlas-surfaces.json);
-  atlasSurfaceIsolationEnabled = mcpxAtlasSurfaceBindings.enabled;
+  atlasSurfaceIsolationEnabled = import ../common/atlas-surface-isolation-enabled.nix {
+    enabled = mcpxAtlasSurfaceBindings.enabled;
+    inherit hostName;
+  };
   mcpx = pkgs.callPackage ../../pkgs/mcpx/package.nix { doCheck = false; };
   mcpxAtlasOpenClawConfig = pkgs.writeText "mcpx-atlas-openclaw-config.json" (
     builtins.toJSON (

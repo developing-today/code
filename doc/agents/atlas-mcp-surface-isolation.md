@@ -4,7 +4,14 @@ home/common/mcpx-atlas-surfaces.json is the shared switch and endpoint map for
 OpenCode, OpenChamber, OpenClaw, and the T3 Muse provider. Keep enabled false
 until issue #17146 has provisioned all four Worker credentials and policies.
 The credentials stay in Fleet Secrets; the generated configs contain only
-secret references.
+secret references. The `amd` hostname gate restricts this rollout to the
+trusted laptop; the same shared Home Manager profile is used by the `nixos`
+host, which must remain on the general mcpx daemon unless it gets its own
+reviewed rollout.
+
+The Muse worker identity is `muse-lane` and its Fleet secret name is
+`atlas.mcp.muse-lane-token`; keep that name aligned with the manifest's
+`ATLAS_SEARCH_MUSE_LANE_TOKEN` environment reference.
 
 ## Activation
 
