@@ -7,7 +7,7 @@ bun run scripts/verify-opendesign-server-quota.ts --expected-active-credential c
 ```
 
 Record the existing active OpenDesign inference-key credential ID **before** binding.
-Deploy a server containing fork opencode#3038, then separately bind the existing
+Deploy a server containing fork opencode#3038 and #3044, then separately bind the existing
 session cookie/workspace as `integrationID: opendesign`, `activate: false`,
 `value.type: session-cookie`, `value.quotaOnly: true`. This command does none of
 those operations. Never activate the quota cookie over the inference key.
@@ -26,13 +26,17 @@ Exit 0: `PASS adoption-ready`. Exit 1: sanitized failed prerequisite. Exit 2:
 invalid arguments (before file/network IO). `--help` must appear alone.
 
 The response must expose `credentialId` equal to the marked cookie ID. Fork#3038
-adds selection but its current provider-quota implementation does not stamp that
-ID on the raw result. Until the server supplies attribution, this strict verifier
-will fail `answered-credential` even if upstream quota succeeds. This is a missing
-proof surface, not a reason to bind again or replace the inference key.
+adds quota-only credential selection; fork#3044 adds the selected credential ID
+to the provider-quota result (merge `8243c533be0532b0507b59b0600b0c908e5cb7e1`).
+A server without that attribution will fail `answered-credential` even if upstream
+quota succeeds. Check the deployed server revision rather than binding again or
+replacing the inference key. Updating the root flake pin prepares deployment;
+it does not prove that the running server has adopted the new revision.
 
 This proves server readiness and compatibility with the gatherer's decoder and
 keeper-skip policy, **not an actual scheduled gatherer tick**. Separately verify
-that tick logs both `managed-store keeper skipped — OpenCode server answered`
-and `quota answered by OpenCode provider API` before retiring any legacy path.
-Do not retire the fallback solely because this preflight passes.
+a scheduled in-process quota refresh in the `pm-aggregator` service logs emits
+both `managed-store keeper skipped — OpenCode server answered` and
+`quota answered by OpenCode provider API` before retiring any legacy fallback.
+The standalone `quota-gatherer.timer` was retired; do not reinstall it to obtain
+this evidence. Do not retire the fallback solely because this preflight passes.
