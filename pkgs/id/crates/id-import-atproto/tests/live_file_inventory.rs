@@ -364,3 +364,80 @@ fn snapshot_live_operations_reopen_show_and_reconcile() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+fn timed_event(action: &str, rkey: &str, text: &str, rev: &str, time_us: i64) -> Vec<u8> {
+    let mut frame: serde_json::Value = serde_json::from_slice(&event(action, rkey, text)).unwrap();
+    frame["commit"]["rev"] = rev.into();
+    frame["time_us"] = time_us.into();
+    serde_json::to_vec(&frame).unwrap()
+}
+
+/// Oracle (#20379): captured Jetstream follow applies every operation of a
+/// commit that shares one rev, skips a redelivered event, and carries on
+/// to the next commit; the store equals the snapshot plus every accepted
+/// operation.
+#[test]
+fn cli_follow_applies_every_operation_of_a_jetstream_commit() {
+    let dir = std::env::temp_dir().join(format!("atproto-same-rev-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (identity, car, initial) = snapshot(REV1);
+    FileRecordStore::open(&dir)
+        .unwrap()
+        .apply_car(&identity, &car)
+        .unwrap();
+    let keys: Vec<String> = initial.keys().cloned().collect();
+    let rkey = |key: &String| key.split_once('/').unwrap().1.to_string();
+    let frames = [
+        timed_event("delete", &rkey(&keys[0]), "gone", REV2, 1_000),
+        timed_event("delete", &rkey(&keys[1]), "gone", REV2, 1_001),
+        timed_event("create", "live-only", "same commit", REV2, 1_002),
+        // A reconnect redelivers the second delete.
+        timed_event("delete", &rkey(&keys[1]), "gone", REV2, 1_001),
+        timed_event("create", "later", "next commit", REV3, 1_003),
+    ];
+    let mut lines = Vec::new();
+    for frame in &frames {
+        lines.extend_from_slice(frame);
+        lines.push(b'\n');
+    }
+    let frame_path = dir.join("frames.jsonl");
+    std::fs::write(&frame_path, &lines).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_id-import-atproto"))
+        .args([
+            "follow",
+            "--store",
+            dir.to_str().unwrap(),
+            "--did",
+            DID,
+            "--format",
+            "jetstream",
+            "--frames",
+            frame_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["events"], 5);
+    assert_eq!(report["duplicates"], 1);
+    assert_eq!(report["put"], 2);
+    assert_eq!(report["deleted"], 2);
+    assert_eq!(report["lastRev"], REV3);
+    assert_eq!(report["resumeCursor"], 1_003);
+
+    let expected: BTreeMap<String, Cid> = [("live-only", "same commit"), ("later", "next commit")]
+        .into_iter()
+        .map(|(rkey, text)| {
+            (
+                format!("{COLLECTION}/{rkey}"),
+                Cid::for_bytes(&record(text).encode_canonical().unwrap()),
+            )
+        })
+        .collect();
+    assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), expected);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
