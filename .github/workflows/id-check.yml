@@ -326,9 +326,18 @@ jobs:
             # half as many rustc processes resident.
             max-jobs = 2
             cores = 2
+      # #20442: drop preinstalled toolchains this job never uses (the
+      # same reclaim as id-e2e-nightly.yml, ~20-30 GB) so the swap file
+      # below and the full check's store do not run the disk short; this
+      # job had no reclaim and only 50 GB free five minutes in.
+      - name: Reclaim disk space (unused preinstalled toolchains)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
       # #20442: extra swap so a memory peak during the full check slows
-      # the build instead of taking the runner down. Disk is not the
-      # limit (85-108 GB free at the last df before past shutdowns).
+      # the build instead of taking the runner down.
       - name: Add swap
         run: |
           sudo fallocate -l 16G /swapfile-id
