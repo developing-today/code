@@ -319,6 +319,31 @@ pub enum GraphError {
     },
 }
 
+impl std::fmt::Display for GraphError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DuplicateNode(id) => write!(f, "node `{}` is already in the graph", id.as_str()),
+            Self::DuplicateEdge(id) => write!(f, "edge `{id}` is already in the graph"),
+            Self::MissingEndpoint(id) => {
+                write!(
+                    f,
+                    "edge names node `{}`, which the graph does not hold",
+                    id.as_str()
+                )
+            }
+            Self::UntypedRelationship { kind, from, to } => write!(
+                f,
+                "a `{}` edge cannot relate a `{}` node to a `{}` node",
+                kind.name(),
+                from.name(),
+                to.name()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for GraphError {}
+
 /// A snapshot of the typed graph (record Decision 4: one operation call
 /// reads one snapshot).
 #[derive(Debug, Clone, Default)]
