@@ -6,6 +6,7 @@ import { expect, test } from "bun:test";
 import { away, El, page } from "./dom.ts";
 import { readFileSync } from "node:fs";
 import {
+  api,
   plainWords,
   ASK_KINDS,
   NEEDS_SET_SOURCE,
@@ -241,6 +242,30 @@ test("an authorized TWA renews against the shared registry without asking permis
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
     }
+  }
+});
+
+// Every screen that asks the platform for something (Queue, Pull
+// requests, Ranked issues, Agents and the rest) reads through api(). The
+// oracle is a stand-in network: a read that the network answers with
+// JSON is that JSON, and the network was asked. (It once threw before
+// asking, from a name inside api() that hid the read it calls, and every
+// one of those screens said there was no connection.)
+test("a read through api() asks the network and is its answer", async () => {
+  const previousFetch = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(String(input));
+    return Response.json({ tasks: [], counts: { queued: 3 } });
+  }) as typeof fetch;
+  try {
+    expect(await api("queue?status=queued&q=")).toEqual({ tasks: [], counts: { queued: 3 } });
+    expect(asked.map((url) => url.replace(/^.*\/api\//, "api/"))).toEqual(["api/queue?status=queued&q="]);
+    // An answer that is not JSON is no answer, said once.
+    globalThis.fetch = (async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch;
+    await expect(api("queue")).rejects.toThrow("the answer could not be read");
+  } finally {
+    globalThis.fetch = previousFetch;
   }
 });
 
