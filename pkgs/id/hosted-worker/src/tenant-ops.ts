@@ -415,6 +415,7 @@ export class TenantOpsDO {
       participantKind: row.participant_kind,
       jurisdiction: row.jurisdiction,
       backend: row.backend,
+      databaseId: row.backend === "d1" ? row.database_id : null,
       state,
       schemaVersion: row.schema_version,
       createdAt: row.created_at,
