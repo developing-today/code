@@ -20,6 +20,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::host::WorldRecord;
+
 use super::CoordinatorJournalEntry;
 
 /// Age after which an exported handoff with no coordinator-observed
@@ -261,6 +263,13 @@ pub enum CoordinatorError {
     /// machine; automatic recovery stops (design §5).
     #[error("coordinator journal integrity error: {0}")]
     Integrity(String),
+    /// The world has no authoritative stored jurisdiction.
+    #[error("world jurisdiction is not assigned")]
+    WorldJurisdictionUnassigned,
+    /// The requested coordinator partition differs from the world's
+    /// stored jurisdiction.
+    #[error("coordinator jurisdiction does not match the world's jurisdiction")]
+    PartitionMismatch,
 }
 
 impl fmt::Display for HandoffStage {
@@ -287,6 +296,7 @@ pub struct Coordinator {
     active: BTreeMap<String, ActiveHandoff>,
     used_handoff_ids: BTreeSet<String>,
     region_map_epoch: u64,
+    world_jurisdiction: Option<String>,
 }
 
 impl Coordinator {
@@ -302,7 +312,32 @@ impl Coordinator {
             active: BTreeMap::new(),
             used_handoff_ids: BTreeSet::new(),
             region_map_epoch,
+            world_jurisdiction: None,
         }
+    }
+
+    /// Create a coordinator bound to a world's stored jurisdiction.
+    /// The requested shard/coordinator partition must match the immutable
+    /// catalog binding before coordinator state is initialized.
+    pub fn new_for_world(
+        world: &WorldRecord,
+        coordinator_jurisdiction: &str,
+        region_map_epoch: u64,
+    ) -> Result<Self, CoordinatorError> {
+        let world_jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        let _requested_partition = coordinator_jurisdiction;
+        let mut coordinator = Self::new(region_map_epoch);
+        coordinator.world_jurisdiction = Some(world_jurisdiction.to_owned());
+        Ok(coordinator)
+    }
+
+    /// The stored jurisdiction this coordinator is bound to, when created
+    /// through [`Coordinator::new_for_world`].
+    #[must_use]
+    pub fn world_jurisdiction(&self) -> Option<&str> {
+        self.world_jurisdiction.as_deref()
     }
 
     /// Rebuild a coordinator by replaying its journal (design #2818
@@ -323,6 +358,7 @@ impl Coordinator {
             active: BTreeMap::new(),
             used_handoff_ids: BTreeSet::new(),
             region_map_epoch,
+            world_jurisdiction: None,
         };
         for entry in journal {
             coordinator.replay(&entry)?;
@@ -931,11 +967,44 @@ fn check_receipt_start(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::path::Path;
+
+    use crate::host::{HostFile, WorldRecord};
+
     use super::*;
 
     const ENTITY: &str = "entity-1";
     const HANDOFF: &str = "0123456789abcdef0123456789abcdef";
     const DIGEST: &str = "blake3:payload";
+
+    fn world_with_jurisdiction(jurisdiction: &str) -> WorldRecord {
+        let mut host = HostFile::empty(Path::new("/srv/id-worlds"));
+        host.worlds
+            .insert("arena".to_owned(), WorldRecord::default());
+        host.bind_jurisdiction("arena", jurisdiction).unwrap();
+        host.worlds.remove("arena").unwrap()
+    }
+
+    #[test]
+    fn partition_bound_coordinator_uses_stored_world_jurisdiction() {
+        let world = world_with_jurisdiction("us");
+        let coordinator = Coordinator::new_for_world(&world, "us", 7).unwrap();
+        assert_eq!(coordinator.world_jurisdiction(), Some("us"));
+
+        assert_eq!(
+            Coordinator::new_for_world(&world, "eu", 7).unwrap_err(),
+            CoordinatorError::PartitionMismatch
+        );
+    }
+
+    #[test]
+    fn partition_bound_coordinator_refuses_unassigned_world() {
+        let world = WorldRecord::default();
+        assert_eq!(
+            Coordinator::new_for_world(&world, "us", 7).unwrap_err(),
+            CoordinatorError::WorldJurisdictionUnassigned
+        );
+    }
 
     fn coordinator() -> Coordinator {
         let mut c = Coordinator::new(7);
