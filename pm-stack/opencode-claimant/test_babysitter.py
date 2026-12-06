@@ -476,8 +476,22 @@ class TestPoolStateFreshness(unittest.TestCase):
                         "generatedAt": stamp,
                         "pools": {"opencode-route": {"walled": True, "percent": 100}},
                     }))
-                    pools, status = babysitter.read_pool_state(state_dir, now_ms=NOW)
-                    self.assertEqual((pools, status), ({}, "unread"))
+                    rec = babysitter.babysitter_step(
+                        "shadow", sessions=[], active_ids=set(), bindings={},
+                        state_dir=state_dir, now_ms=NOW,
+                    )
+                    self.assertEqual((rec["pools"], rec["pool_state"]), ({}, "unread"))
+
+    def test_writer_z_timestamp_and_missing_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            data = {"generatedAt": "2023-11-14T22:13:20.000Z", "pools": {}}
+            (state_dir / "pool-state.json").write_text(json.dumps(data))
+            with patch.object(babysitter.time, "time", return_value=NOW / 1000):
+                self.assertEqual(babysitter.read_pool_state(state_dir), ({}, "read"))
+                del data["generatedAt"]
+                (state_dir / "pool-state.json").write_text(json.dumps(data))
+                self.assertEqual(babysitter.read_pool_state(state_dir), ({}, "unread"))
 
 
 class TestFireWiring(unittest.TestCase):
