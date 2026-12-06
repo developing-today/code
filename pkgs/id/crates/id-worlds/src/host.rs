@@ -4373,7 +4373,7 @@ mod tests {
         )
         .unwrap();
         let recovered = file
-            .recover_handoff_operations("arena", ops.coordinator().journal().to_vec(), 8, owners)
+            .recover_handoff_operations("arena", ops.coordinator().journal().to_vec(), 8, owners.clone())
             .unwrap();
         assert_eq!(recovered.coordinator(), ops.coordinator());
         assert!(!recovered.handoffs_enabled());

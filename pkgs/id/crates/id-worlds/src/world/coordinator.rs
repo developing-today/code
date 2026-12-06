@@ -1539,13 +1539,14 @@ mod tests {
                     struct Owners<'a> {
                         converted: &'a std::cell::Cell<bool>,
                         consumed: &'a std::cell::Cell<bool>,
+                        jurisdiction: String,
                     }
                     impl<'a> IntoIterator for Owners<'a> {
                         type Item = OwnerAssignment;
                         type IntoIter = Box<dyn Iterator<Item = Self::Item> + 'a>;
                         fn into_iter(self) -> Self::IntoIter {
                             self.converted.set(true);
-                            let jurisdiction = stored.clone();
+                            let jurisdiction = self.jurisdiction;
                             Box::new(std::iter::once_with(move || {
                                 self.consumed.set(true);
                                 OwnerAssignment {
@@ -1576,7 +1577,11 @@ mod tests {
                     };
                     let result = Coordinator::recover_for_world(
                         &world, requested, journal, epoch,
-                        Owners { converted: &converted, consumed: &consumed },
+                        Owners {
+                            converted: &converted,
+                            consumed: &consumed,
+                            jurisdiction: stored.clone(),
+                        },
                     );
                     if let Some(error) = expected_error {
                         proptest::prop_assert_eq!(result, Err(error));
