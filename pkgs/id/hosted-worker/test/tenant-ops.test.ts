@@ -35,7 +35,9 @@ import { TenancyRegistry } from "../src/tenancy-registry.ts";
 import { MIGRATED_TABLES } from "../src/migration-snapshot.ts";
 import { transferTenantWorkerState } from "../src/tenant-worker-transfer.ts";
 import { FailClosed } from "../src/routing.ts";
-import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION } from "../src/user-do.ts";
+import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
+import hostedWorker from "../src/worker.ts";
+import { tenantWorkerScriptName } from "../src/tenant-worker-binding.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, "..", "tenancy", "migrations");
@@ -317,6 +319,140 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
   assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get() !== undefined, true);
   assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 200, "retry uses the same deterministic upload");
   assert.deepEqual(uploads[1], uploads[0]);
+});
+
+test("two tenant Workers retain real UserDO state across upload and never cross-serve it", async () => {
+  const databaseIds = [
+    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  ];
+  const tenantIds = [BINDING, OTHER_BINDING];
+  const tokens = ["caller-a", "caller-b"];
+  const db = freshTenancyDb();
+  seedBinding(db, "active", tenantIds[0]);
+  db.prepare(
+    "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct-2', 'provider-subject-2', NULL, ?, 'active', 'standard')",
+  ).run(T0);
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at, superseded_by) VALUES (?, 'acct-2', 'iroh-public-key-2', 'active', ?, NULL)",
+  ).run(tenantIds[1], T0);
+  const bucketObjects = new Map<string, Uint8Array>();
+  const bucket = {
+    async head(key: string) {
+      const bytes = bucketObjects.get(key);
+      return bytes ? { size: bytes.byteLength } : null;
+    },
+    async get(key: string) {
+      const bytes = bucketObjects.get(key);
+      return bytes ? { size: bytes.byteLength, body: new Blob([bytes]).stream() } : null;
+    },
+    async put(key: string, value: Uint8Array) { bucketObjects.set(key, value); },
+    async delete(key: string) { bucketObjects.delete(key); },
+  };
+  const makeUser = (binding: string, databaseId?: string) => {
+    const userDb = new DatabaseSync(":memory:");
+    const user = new UserDO({
+      id: { name: binding, jurisdiction: "us" },
+      storage: { sql: fakeSql(userDb) },
+      blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    } as never, {
+      BLOBS_US: bucket,
+      USER_REQUEST_CEILING: "100",
+      ...(databaseId === undefined ? {} : { TENANT_DB_ID: databaseId }),
+    } as never);
+    return user;
+  };
+  const sources = new Map(tenantIds.map((tenantId) => [tenantId, makeUser(tenantId)]));
+  const targets = new Map<string, UserDO>();
+  const users = {
+    jurisdiction(_jurisdiction: string) {
+      return {
+        idFromName(name: string) { return name; },
+        get(name: string) { return { fetch: (req: Request) => sources.get(name)!.fetch(req) }; },
+      };
+    },
+  };
+  const workers = {
+    get(scriptName: string) {
+      const databaseId = scriptName.slice("tenant-d1-".length);
+      let target = targets.get(scriptName);
+      if (!target) {
+        const tenantId = tenantIds[databaseIds.indexOf(databaseId)];
+        target = makeUser(tenantId, databaseId);
+        targets.set(scriptName, target);
+      }
+      return { fetch: (req: Request) => target!.fetch(req) };
+    },
+  };
+  const provider = new FakeProvider();
+  provider.d1 = true;
+  provider.onCreate = async () => ({ dbId: databaseIds[provider.createCalls - 1] });
+  const opsEnv = {
+    TENANT_DB_PROVIDER: provider,
+    USERS: users,
+    TENANT_WORKERS: workers,
+    TENANT_WORKER_UPLOADER: {
+      async upload(intent: { tenantId: string; databaseId: string; jurisdiction: string }) {
+        return {
+          ...intent,
+          scriptName: tenantWorkerScriptName(intent.databaseId),
+          moduleDigest: "a".repeat(64),
+        };
+      },
+    },
+  };
+  const requestUser = (user: UserDO, binding: string, path: string, method = "GET", body?: string) =>
+    user.fetch(new Request(`https://user.example${path}`, {
+      method,
+      headers: { [HDR_BINDING]: binding, [HDR_JURISDICTION]: "us", [HDR_ROUTED]: "restricted" },
+      ...(body === undefined ? {} : { body }),
+    }));
+  const blobBytes = [new TextEncoder().encode("tenant-a-blob"), new TextEncoder().encode("tenant-b-blob")];
+  const blobHashes: string[] = [];
+  for (let index = 0; index < tenantIds.length; index++) {
+    const tenantId = tenantIds[index];
+    const source = sources.get(tenantId)!;
+    assert.equal((await requestUser(source, tenantId, "/v1/kv/shared-key", "PUT", `value-${index}`)).status, 200);
+    const uploadedBlob = await requestUser(source, tenantId, "/v1/blobs", "PUT", new TextDecoder().decode(blobBytes[index]));
+    assert.equal(uploadedBlob.status, 200);
+    blobHashes.push(String(((await uploadedBlob.json()) as { hash: string }).hash));
+  }
+
+  for (let index = 0; index < tenantIds.length; index++) {
+    const tenantId = tenantIds[index];
+    const ops = makeOps(db, opsEnv, tenantId);
+    await post(ops, "/v1/tenant/request", { role: "owner", id: tenantId }, { jurisdiction: "us", at: T0 });
+    await post(ops, "/v1/tenant/provision", PLATFORM);
+    const uploaded = await post(ops, "/v1/tenant/worker/upload", PLATFORM, { at: T0 });
+    assert.equal(uploaded.status, 200, `tenant ${index} must complete the real source-to-UserDO transfer`);
+  }
+
+  const frontDoor = {
+    TENANCY_DB: fakeTenancyDb(db),
+    FRONT_DOOR_CALLERS: JSON.stringify(tenantIds.map((bindingId, index) => ({ token: tokens[index], bindingId, jurisdiction: "us" }))),
+    TENANT_WORKERS: workers,
+  };
+  const routed = (index: number, path: string) => hostedWorker.fetch(new Request(`https://front.example${path}`, {
+    headers: {
+      [HDR_BINDING]: tenantIds[index],
+      [HDR_JURISDICTION]: "us",
+      authorization: `Bearer ${tokens[index]}`,
+    },
+  }), frontDoor as never);
+
+  for (let index = 0; index < tenantIds.length; index++) {
+    const value = await routed(index, "/v1/kv/shared-key");
+    assert.equal(value.status, 200);
+    assert.equal(((await value.json()) as { value: string }).value, `value-${index}`);
+    const blob = await routed(index, `/v1/blobs/${blobHashes[index]}`);
+    assert.equal(await blob.text(), new TextDecoder().decode(blobBytes[index]));
+    const usage = await routed(index, "/v1/usage");
+    const report = (await usage.json()) as { storage_bytes: number; window_requests: number };
+    assert.equal(report.storage_bytes, `value-${index}`.length + blobBytes[index].byteLength);
+    assert.equal(report.window_requests, 5, "two source writes and the transfer state read survive alongside two routed reads");
+  }
+  assert.equal((await routed(0, `/v1/blobs/${blobHashes[1]}`)).status, 404, "tenant A cannot read tenant B's blob reference");
+  assert.equal((await routed(1, `/v1/blobs/${blobHashes[0]}`)).status, 404, "tenant B cannot read tenant A's blob reference");
 });
 
 test("tenant Worker upload refuses absent uploader and mismatched receipts without activation", async () => {
