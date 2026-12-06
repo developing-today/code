@@ -32,6 +32,8 @@ import {
   type TenantDatabaseProvider,
 } from "../src/tenant-ops.ts";
 import { TenancyRegistry } from "../src/tenancy-registry.ts";
+import { MIGRATED_TABLES } from "../src/migration-snapshot.ts";
+import { transferTenantWorkerState } from "../src/tenant-worker-transfer.ts";
 import { FailClosed } from "../src/routing.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -207,17 +209,88 @@ async function provisionedToActive(db: DatabaseSync, ops: TenantOpsDO) {
   assert.equal(res.body.state, "active");
 }
 
-// Oracle: #20353's platform-only control path derives upload identity from
-// the persisted tenant row and cannot treat an upload as activation.
-test("tenant Worker upload is platform-only, row-bound and never activates routing", async () => {
+// Oracle: #20353's platform path must freeze the old UserDO, verify the
+// imported digest and activation, then publish central dispatch readiness.
+test("tenant Worker upload transfers state and publishes readiness only after activation", async () => {
   const db = freshTenancyDb();
   seedBinding(db);
   const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const provider = new FakeProvider();
   provider.onCreate = async () => ({ dbId: databaseId });
   const uploads: Array<Record<string, unknown>> = [];
+  const calls: string[] = [];
+  const migrationId = `tenant-worker-${databaseId}`;
+  const tables = Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []]));
+  let sourceFence: Record<string, unknown> | null = null;
+  let epochFloor = 0;
+  let staged: Record<string, unknown> | null = null;
+  let activated: Record<string, unknown> | null = null;
+  const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  const sourceFetch = async (req: Request) => {
+    const path = new URL(req.url).pathname;
+    calls.push(`source:${path}`);
+    if (path === "/v1/state") {
+      return reply({ binding_id: BINDING, jurisdiction: "eu", client_side_encryption: false, schema_version: 5 });
+    }
+    const body = req.method === "POST" ? (await req.json()) as Record<string, unknown> : {};
+    if (path === "/v1/migration/fence") return reply({ fence: sourceFence, epoch_floor: epochFloor });
+    if (path === "/v1/migration/freeze") {
+      sourceFence = { migration_id: body.migration_id, routing_epoch: body.routing_epoch, state: "frozen" };
+      return reply({ acknowledged: true });
+    }
+    if (path === "/v1/migration/snapshot") {
+      return reply({
+        v: 1,
+        migration_id: body.migration_id,
+        routing_epoch: body.routing_epoch,
+        binding_id: BINDING,
+        client_side_encryption: false,
+        schema_version: 5,
+        watermark: 0,
+        tables,
+        digest: "c".repeat(64),
+      });
+    }
+    if (path === "/v1/migration/unfreeze") {
+      sourceFence = null;
+      epochFloor = Number(body.routing_epoch);
+      return reply({ fence: null });
+    }
+    if (path === "/v1/migration/seal") {
+      sourceFence = { migration_id: body.migration_id, routing_epoch: body.routing_epoch, state: "sealed" };
+      epochFloor = Number(body.routing_epoch);
+      return reply({ fence: sourceFence });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const targetFetch = async (req: Request) => {
+    const path = new URL(req.url).pathname;
+    calls.push(`target:${path}`);
+    if (path === "/v1/migration/target") return reply({ staged, activated });
+    const body = (await req.json()) as Record<string, unknown>;
+    if (path === "/v1/migration/import") {
+      staged = { migration_id: body.migration_id, routing_epoch: body.routing_epoch, digest: body.digest, watermark: body.watermark };
+      return reply({ staged, idempotent: false });
+    }
+    if (path === "/v1/migration/activate") {
+      activated = {
+        migration_id: body.migration_id,
+        routing_epoch: body.routing_epoch,
+        digest: staged?.digest,
+        tenant_database_id: body.tenant_database_id,
+      };
+      return reply({ activated, idempotent: false });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const users = {
+    jurisdiction: () => ({ idFromName: (name: string) => name, get: () => ({ fetch: sourceFetch }) }),
+  };
+  const workers = { get: () => ({ fetch: targetFetch }) };
   const ops = makeOps(db, {
     TENANT_DB_PROVIDER: provider,
+    USERS: users,
+    TENANT_WORKERS: workers,
     TENANT_WORKER_UPLOADER: {
       async upload(intent: Record<string, unknown>) {
         uploads.push(intent);
@@ -234,7 +307,11 @@ test("tenant Worker upload is platform-only, row-bound and never activates routi
   });
   assert.equal(response.status, 200);
   assert.deepEqual(uploads, [{ tenantId: BINDING, databaseId, jurisdiction: "eu" }]);
-  assert.equal(response.body.activated, false);
+  assert.equal(response.body.activated, true);
+  assert.ok(calls.indexOf("target:/v1/migration/activate") < calls.indexOf("source:/v1/migration/seal"));
+  const activation = (await new TenancyRegistry(fakeTenancyDb(db)).binding(BINDING))?.tenantWorkerActivation;
+  assert.equal(activation?.databaseId, databaseId);
+  assert.equal(activation?.stateDigest, "c".repeat(64));
   assert.equal(tenantRow(db)?.state, "db_ready");
   assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get() !== undefined, true);
   assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 200, "retry uses the same deterministic upload");
@@ -257,6 +334,79 @@ test("tenant Worker upload refuses absent uploader and mismatched receipts witho
   assert.equal((await post(wrong, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
   assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get(), undefined);
   assert.equal(tenantRow(db)?.state, "db_ready");
+});
+
+test("tenant transfer keeps the old source authoritative when target proof is incomplete or mismatched", async () => {
+  const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const migrationId = `tenant-worker-${databaseId}`;
+  const snapshot = {
+    v: 1,
+    migration_id: migrationId,
+    routing_epoch: 1,
+    binding_id: BINDING,
+    client_side_encryption: false,
+    schema_version: 5,
+    watermark: 0,
+    tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])),
+    digest: "c".repeat(64),
+  };
+
+  for (const failure of ["incomplete-import", "wrong-database"] as const) {
+    let sourceFrozen = false;
+    let staged: Record<string, unknown> | null = null;
+    let published = 0;
+    let activated = false;
+    const ports = {
+      async sourceState() {
+        return { binding_id: BINDING, jurisdiction: "us", client_side_encryption: false };
+      },
+      async sourceFence() {
+        return { fence: null, epoch_floor: 0 };
+      },
+      async sourceControl(path: string) {
+        if (path.endsWith("/freeze")) sourceFrozen = true;
+        if (path.endsWith("/unfreeze")) sourceFrozen = false;
+        if (path.endsWith("/snapshot")) return snapshot;
+        return {};
+      },
+      async targetControl(path: string, body?: Record<string, unknown>) {
+        if (path.endsWith("/target")) return { staged, activated: null };
+        if (path.endsWith("/import")) {
+          staged = {
+            migration_id: body?.migration_id,
+            routing_epoch: body?.routing_epoch,
+            digest: failure === "incomplete-import" ? "d".repeat(64) : body?.digest,
+          };
+          return { staged, idempotent: false };
+        }
+        if (path.endsWith("/activate")) {
+          activated = true;
+          return {
+            activated: {
+              migration_id: body?.migration_id,
+              routing_epoch: body?.routing_epoch,
+              digest: snapshot.digest,
+              tenant_database_id: failure === "wrong-database" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : databaseId,
+            },
+          };
+        }
+        return {};
+      },
+      async publish() {
+        published++;
+      },
+    };
+    await assert.rejects(
+      transferTenantWorkerState(
+        { tenantId: BINDING, databaseId, jurisdiction: "us", moduleDigest: "a".repeat(64), activatedAt: T0 },
+        ports,
+      ),
+      /target did not retain|target activation proof does not match/,
+    );
+    assert.equal(published, 0, `${failure} never publishes central routing readiness`);
+    assert.equal(sourceFrozen, failure === "wrong-database", `${failure} never makes an unverified route authoritative`);
+    assert.equal(activated, failure === "wrong-database");
+  }
 });
 
 test("the §4 lifecycle, end to end, with two-phase deletion", async () => {

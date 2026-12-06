@@ -43,6 +43,7 @@ import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
 import { workerMigrationPorts } from "./migration-coordinator.ts";
+import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 import {
   HDR_BINDING,
   HDR_CSE,
@@ -100,7 +101,7 @@ interface Env extends BlobsEnv {
   USER_CEILING_BYTES?: string;
 }
 
-export const HDR_TENANT_DATABASE_ID = "x-tenant-database-id";
+export { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 
 /** Tenant WFP scripts are reachable only through the authenticated
  * platform front door. The front door consumes caller auth and sets
