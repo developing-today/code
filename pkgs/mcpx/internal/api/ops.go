@@ -241,7 +241,7 @@ func Ops() []Op {
 				"holders, key, calls, uptime and idle seconds. An empty inventory " +
 				"is an empty list. Reading only -- ending one is POST " +
 				"/v1/session/kill, detaching one is POST /v1/session/release, " +
-				"resuming one is a later operation (#1931).",
+				"rejoining still-warm session-scoped instances is session_resume.",
 		},
 		{
 			// The plugin-session operations carry a CLI name because

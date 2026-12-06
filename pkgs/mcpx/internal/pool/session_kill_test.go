@@ -3,6 +3,7 @@ package pool_test
 import (
 	"context"
 	"testing"
+	"testing/quick"
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
@@ -29,6 +30,22 @@ func TestResumeKeyOnlyRenewsAnExistingSessionInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := p.Status()
+	// Property oracle: only membership of the current live-key set affects
+	// the result; arbitrary identities never change that set or its holders.
+	if err := quick.Check(func(key string, useLive bool) bool {
+		if useLive {
+			key = "session:s1"
+		}
+		want := 0
+		if key == "session:s1" {
+			want = 1
+		}
+		n := p.ResumeKey(key)
+		st := p.Status()
+		return n == want && st.Live == 1 && st.Instances[0].ID == lease.InstanceID() && st.Instances[0].Holders == 1
+	}, &quick.Config{MaxCount: 100}); err != nil {
+		t.Fatal(err)
+	}
 	if p.ResumeKey("session:s1") != 1 {
 		t.Fatal("live session key did not resume")
 	}
