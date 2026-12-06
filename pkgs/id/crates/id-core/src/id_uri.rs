@@ -403,6 +403,21 @@ fn parse_reg_name(host: &str) -> Result<String, IdUriError> {
     if ascii.is_empty() {
         return Err(IdUriError::EmptyHost);
     }
+    // The loop above validates the *encoded* spelling, but percent
+    // decoding and IDNA mapping can both turn accepted input into an
+    // ASCII delimiter or control (`%2F` becomes `/`, and UTS #46 maps
+    // some characters into forbidden ASCII). Validate the mapped
+    // reg-name itself: it is written verbatim between the scheme and the
+    // namespace, so anything that can terminate the authority there
+    // would change the host on the next parse.
+    for ch in ascii.chars() {
+        if !(is_unreserved(ch) || is_sub_delim(ch)) {
+            return Err(IdUriError::InvalidCharacter {
+                component: Component::Host,
+                ch,
+            });
+        }
+    }
     Ok(ascii.to_ascii_lowercase())
 }
 
@@ -553,6 +568,60 @@ mod tests {
             canonical("id://b%C3%BCcher.example/docs/x"),
             "id://xn--bcher-kva.example/docs/x"
         );
+    }
+
+    // Oracle: the documented round trip. A host that cannot be written
+    // back between `id://` and `/namespace` without changing meaning is
+    // rejected, so an accepted URI always reparses to an equal value.
+    #[test]
+    fn rejects_host_delimiters_after_decoding() {
+        let cases: [(&str, char); 10] = [
+            ("id://good%2Fevil/ns", '/'),
+            ("id://h%3Fx/ns", '?'),
+            ("id://h%23x/ns", '#'),
+            ("id://h%40x/ns", '@'),
+            ("id://h%3Ax/ns", ':'),
+            ("id://h%5Bx/ns", '['),
+            ("id://h%5Dx/ns", ']'),
+            ("id://h%5Cx/ns", '\\'),
+            ("id://h%25x/ns", '%'),
+            ("id://h%7Cx/ns", '|'),
+        ];
+        for (input, ch) in cases {
+            assert_eq!(
+                IdUri::parse(input),
+                Err(IdUriError::InvalidCharacter {
+                    component: Component::Host,
+                    ch,
+                }),
+                "{input}"
+            );
+        }
+        assert_eq!(
+            IdUri::parse("id://h%00x/ns"),
+            Err(IdUriError::InvalidCharacter {
+                component: Component::Host,
+                ch: '\0',
+            })
+        );
+        assert_eq!(
+            IdUri::parse("id://h%20x/ns"),
+            Err(IdUriError::InvalidCharacter {
+                component: Component::Host,
+                ch: ' ',
+            })
+        );
+    }
+
+    #[test]
+    fn valid_encoded_and_unicode_hosts_still_parse() {
+        assert_eq!(canonical("id://%65xample.com/ns"), "id://example.com/ns");
+        assert_eq!(
+            canonical("id://caf%C3%A9.example/ns"),
+            "id://xn--caf-dma.example/ns"
+        );
+        assert_eq!(canonical("id://[::1]/ns"), "id://[::1]/ns");
+        assert_eq!(canonical("id://127.0.0.1/ns"), "id://127.0.0.1/ns");
     }
 
     #[test]
@@ -743,6 +812,49 @@ mod tests {
                     })
                     .collect()
             })
+        }
+
+        // Adversarial host spellings: raw and percent-encoded authority
+        // delimiters, controls, Unicode and IDNA input, mixed with the
+        // characters a reg-name may contain.
+        fn host_spelling() -> impl Strategy<Value = String> {
+            proptest::collection::vec(
+                proptest::sample::select(vec![
+                    "a", "Z", "0", "-", ".", "_", "~", "!", "$", "&", "'", "(", ")", "*", "+",
+                    ",", ";", "=", "%2F", "%3F", "%23", "%40", "%3A", "%5B", "%5D", "%25", "%00",
+                    "%20", "%C3%BC", "bücher", "/", "?", "#", "@", ":", "[", "]", "\\", " ",
+                ]),
+                0..6,
+            )
+            .prop_map(|parts| parts.concat())
+        }
+
+        proptest! {
+            // Oracle: every accepted URI reparses from `to_string()` to
+            // an equal `IdUri` with identical host, port, namespace,
+            // segments, query and fragment — however adversarial the
+            // host spelling was.
+            #[test]
+            fn adversarial_host_spellings_round_trip_or_are_rejected(
+                host in host_spelling(),
+            ) {
+                let input = format!("id://{host}/ns/a?q=1#frag");
+                let parsed = match IdUri::parse(&input) {
+                    Ok(parsed) => parsed,
+                    Err(_) => return Ok(()),
+                };
+                let text = parsed.to_string();
+                let again = IdUri::parse(&text)
+                    .unwrap_or_else(|err| panic!("{input} -> {text}: {err}"));
+                prop_assert_eq!(&again, &parsed);
+                prop_assert_eq!(again.to_string(), text);
+                prop_assert_eq!(again.host(), parsed.host());
+                prop_assert_eq!(again.port(), parsed.port());
+                prop_assert_eq!(again.namespace(), parsed.namespace());
+                prop_assert_eq!(again.segments(), parsed.segments());
+                prop_assert_eq!(again.query(), parsed.query());
+                prop_assert_eq!(again.fragment(), parsed.fragment());
+            }
         }
 
         proptest! {
