@@ -1040,6 +1040,14 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     #[cfg(feature = "world-state")]
     if let Some(started) = &started_server_config {
         if world && !ephemeral {
+            ensure!(
+                !partition_create_refused(
+                    Path::new(WORLDS_DIR),
+                    &world_name,
+                    world_partition.as_deref(),
+                ),
+                "cannot seed world {world_name}: its selected storage has a conflicting or malformed partition binding"
+            );
             let dir = worlds::serving_world_dir(
                 Path::new(WORLDS_DIR),
                 &world_name,
