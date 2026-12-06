@@ -19,3 +19,16 @@ cover missing/foreign/matching labels and prohibit reassignment while a handoff
 is active. The oracle is exact optional-label equality plus the existing active
 handoff invariant. Remote targeted coordinator/operations tests cover the changed
 bound fixtures; source/diff review accompanies execution evidence.
+
+---
+
+## 2026-12-06T02-43-00Z Update: failing-first boundary recorded
+
+Remote baseline [47599337497](https://github.com/dezren39/fleet/actions/runs/47599337497)
+was dispatched on parent head `1fe5907579ae56560c897bd4e6243793b1d0db4f` before
+implementation. It exercises `owner_jurisdiction_legacy_registration_refuses_bound_coordinator`;
+its terminal result is still being collected, so no exact red assertion is claimed.
+Implementation head `dc26cba9fcb29ebd801ed6a03f0cdd9516aab066` was pushed, then
+main merged by merge commit `fe513da4417...` and the focused coordinator/operations/
+property suite dispatched as run 47599588039 against the pre-merge implementation
+commit. No green test claim until terminal logs are inspected.
