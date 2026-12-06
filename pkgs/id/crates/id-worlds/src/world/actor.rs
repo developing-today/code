@@ -1,6 +1,8 @@
 use super::*;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(feature = "sandbox-exec")]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
@@ -143,6 +145,9 @@ pub(crate) struct WorldActor {
     /// mapper is currently collecting.
     #[cfg(feature = "sandbox-exec")]
     pub(crate) intent_resolver: Option<IntentResolver>,
+    /// World-private sidecar directory for the function mapper checkpoint.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) function_tick_runtime_dir: Option<PathBuf>,
     /// Cross-world schedule delivery sink (#1355 part 2), installed by
     /// the composition layer. `None` leaves cross-world schedules
     /// pending: no sink, no delivery.
@@ -281,6 +286,29 @@ pub(crate) struct PendingForm {
 }
 
 impl WorldActor {
+    /// Durably checkpoint the installed function mapper and resolver without
+    /// adding private state to the participant-visible world journal.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) fn persist_function_tick_runtime(&mut self) -> Result<()> {
+        self.prepare_function_tick_runtime(None)
+    }
+
+    /// The exact public event accompanies advanced private state until the
+    /// journal has durably accepted it. A failed delivery must leave it intact.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) fn prepare_function_tick_runtime(&mut self, pending: Option<String>) -> Result<()> {
+        let (Some(dir), Some(driver), Some(resolver), Some(journal)) = (
+            self.function_tick_runtime_dir.as_deref(),
+            self.function_tick_driver.as_ref(),
+            self.intent_resolver.as_ref(),
+            self.journal.as_mut(),
+        ) else {
+            return Ok(());
+        };
+        let position = journal.function_tick_position()?;
+        crate::world_store::save_function_tick_runtime(dir, driver, resolver, position, pending)
+    }
+
     fn audit_record(
         &self,
         actor: impl Into<String>,
@@ -454,6 +482,13 @@ impl WorldActor {
         };
         match compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut()) {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
             }
@@ -1979,11 +2014,21 @@ impl WorldActor {
                 resolver,
                 reply,
             } => {
-                let result = self.check_writable();
-                if result.is_ok() {
+                let result = self.check_writable().and_then(|()| {
+                    if let Some(dir) = &self.function_tick_runtime_dir {
+                        let journal = self
+                            .journal
+                            .as_mut()
+                            .context("function runtime has no journal")?;
+                        let position = journal.function_tick_position()?;
+                        crate::world_store::save_function_tick_runtime(
+                            dir, &driver, &resolver, position, None,
+                        )?;
+                    }
                     self.function_tick_driver = Some(driver);
                     self.intent_resolver = Some(resolver);
-                }
+                    Ok(())
+                });
                 let _ = reply.send(result);
             }
             WorldCommand::AdminSetPortalGrant {
@@ -2345,6 +2390,13 @@ impl WorldActor {
         };
         match compacted {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
             }
@@ -2396,8 +2448,19 @@ impl WorldActor {
         let compacted = compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut());
         match compacted {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
+                ensure!(
+                    !self.storage_failed,
+                    "function runtime cursor refresh failed after compaction"
+                );
                 Ok(())
             }
             Ok(false) => {
@@ -4679,7 +4742,7 @@ impl WorldActor {
     pub(crate) fn for_test(
         core: WorldCore,
         mut program: Box<dyn WorldProgram>,
-        journal: Option<Box<dyn WorldJournal>>,
+        #[allow(unused_mut)] mut journal: Option<Box<dyn WorldJournal>>,
     ) -> Self {
         let (events, _) = broadcast::channel(256);
         let (revocations, _) = broadcast::channel(256);
@@ -4694,6 +4757,33 @@ impl WorldActor {
             }
         };
         let (records_sender, _) = watch::channel((core.sequence, Arc::new(initial)));
+        #[cfg(feature = "sandbox-exec")]
+        let function_tick_runtime_dir = journal
+            .as_ref()
+            .and_then(|journal| journal.host_private_state_dir())
+            .map(PathBuf::from);
+        #[cfg(feature = "sandbox-exec")]
+        let (function_tick_driver, intent_resolver, storage_failed) =
+            match (function_tick_runtime_dir.as_deref(), journal.as_mut()) {
+                (Some(dir), Some(journal)) => match crate::world_store::load_function_tick_runtime(
+                    dir,
+                    crate::sandbox::SandboxLimits::default(),
+                    journal.as_mut(),
+                ) {
+                    Ok(Some(runtime)) if runtime.pending_intent.is_none() => {
+                        (Some(runtime.driver), Some(runtime.resolver), false)
+                    }
+                    Ok(Some(_)) => (None, None, true),
+                    Ok(None) => (None, None, false),
+                    Err(error) => {
+                        tracing::error!("world function tick checkpoint restore failed: {error:#}");
+                        (None, None, true)
+                    }
+                },
+                _ => (None, None, false),
+            };
+        #[cfg(not(feature = "sandbox-exec"))]
+        let storage_failed = false;
         // Schedules already due when the world opened fire late, judged by the
         // injected clock so a manual clock controls this too.
         let overdue_at_open: BTreeSet<String> = core
@@ -4708,11 +4798,13 @@ impl WorldActor {
             program,
             journal,
             #[cfg(feature = "sandbox-exec")]
-            function_tick_driver: None,
+            function_tick_driver,
             #[cfg(feature = "sandbox-exec")]
-            intent_resolver: None,
+            intent_resolver,
+            #[cfg(feature = "sandbox-exec")]
+            function_tick_runtime_dir,
             provider_broker,
-            storage_failed: false,
+            storage_failed,
             read_only: false,
             admission_gate: None,
             program_healthy,
