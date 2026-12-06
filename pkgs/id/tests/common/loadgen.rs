@@ -17,10 +17,10 @@
 //!   workload + profile + scale + surface) or it is a debugging
 //!   session, not a measurement.
 //! - **Surfaces behind one trait.** [`Target`] is the surface
-//!   contract of record §2 (`InProcess` / `LocalSocket` / `Iroh`).
+//!   contract of record §2 (`InProcess` / `WebSocket` / `Iroh`).
 //!   Step 1 ships the scheduler and the `InProcess` surface (the
 //!   `world_bench` pattern: direct calls on the core types, provided
-//!   by the bench). `LocalSocket` and `Iroh` are steps 3 and 5.
+//!   by the bench). `WebSocket` and `Iroh` are steps 3 and 5.
 //! - **The generator asserts nothing.** It reports counts, errors
 //!   and latencies; verdicts belong to the consumers (#5894
 //!   baselines, #5892 scenarios). The measurement header/summary
@@ -350,7 +350,7 @@ impl Profile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     InProcess,
-    LocalSocket,
+    WebSocket,
     Iroh,
 }
 
@@ -358,7 +358,7 @@ impl Surface {
     pub fn name(self) -> &'static str {
         match self {
             Surface::InProcess => "in_process",
-            Surface::LocalSocket => "local_socket",
+            Surface::WebSocket => "websocket",
             Surface::Iroh => "iroh",
         }
     }
@@ -1344,10 +1344,11 @@ mod tests {
     #[test]
     fn honest_spec_takes_its_actors_from_the_scale() {
         let workload = spec(1).workload;
-        let honest = RunSpec::honest(11, workload, Scale::S1, Surface::LocalSocket);
+        let honest = RunSpec::honest(11, workload, Scale::S1, Surface::WebSocket);
         assert_eq!(honest.actors, 32);
         assert_eq!(honest.scale, "S1");
         assert_eq!(honest.profile, Profile::honest("honest-s1"));
+        assert_eq!(Surface::WebSocket.name(), "websocket");
         let header = honest.header_line();
         for field in [
             "scale=S1",
