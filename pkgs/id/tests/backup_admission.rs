@@ -216,13 +216,10 @@ fn upload_gate_refusals_never_reach_hooks_or_store() {
     let mallory_pub = signing_key(33).verifying_key().to_bytes();
     let mallory_sig = sign_upload(&signing_key(33), &blob, 1).unwrap();
 
-    let wrong_tenant =
-        carrier_envelope(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_B, blob.clone());
+    let wrong_tenant = carrier_envelope(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_B, blob.clone());
     let wrong_domain = carrier_envelope("id/other", "alice", 11, TENANT_A, blob.clone());
-    let holder_mismatch =
-        carrier_envelope(BACKUP_UPLOAD_DOMAIN, "bob", 22, TENANT_A, blob.clone());
-    let malformed_blob =
-        carrier_envelope(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, vec![0; 16]);
+    let holder_mismatch = carrier_envelope(BACKUP_UPLOAD_DOMAIN, "bob", 22, TENANT_A, blob.clone());
+    let malformed_blob = carrier_envelope(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, vec![0; 16]);
     let good_outer = carrier_envelope(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob.clone());
     let mut forged_inner = good_sig;
     forged_inner[0] ^= 0xff;
@@ -365,7 +362,10 @@ fn upload_happy_path_replay_and_rebind() {
         *rig.trace.lock().unwrap(),
         ["prepare:a", "reauthorize", "outbox:deliver"]
     );
-    assert_eq!(rig.store.record(&alice_pub).unwrap().envelope(), blob1.as_slice());
+    assert_eq!(
+        rig.store.record(&alice_pub).unwrap().envelope(),
+        blob1.as_slice()
+    );
 
     // Exact replay resolves as AlreadyCommitted without re-running hooks.
     let replayed = rig
@@ -381,7 +381,10 @@ fn upload_happy_path_replay_and_rebind() {
             2000,
         )
         .unwrap();
-    assert!(matches!(replayed, BackupAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        replayed,
+        BackupAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     assert_eq!(rig.trace.lock().unwrap().len(), 3);
 
     // Rebinding the same OperationId to a different envelope is rejected.
@@ -558,15 +561,24 @@ fn delete_gate_refusals_and_stale_epoch_commit_isolation() {
         TENANT_A,
         delete_message(&key_hash(&alice_pub), 99),
     );
-    let wrong_tenant =
-        carrier_envelope(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_B, del_payload.clone());
-    let good_del_env =
-        carrier_envelope(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_A, del_payload);
+    let wrong_tenant = carrier_envelope(
+        BACKUP_DELETE_DOMAIN,
+        "alice",
+        11,
+        TENANT_B,
+        del_payload.clone(),
+    );
+    let good_del_env = carrier_envelope(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_A, del_payload);
 
     for (name, env, sig, expected_class) in [
         ("wrong domain", wrong_domain, del_sig, "malformed"),
         ("wrong delete payload", wrong_payload, del_sig, "malformed"),
-        ("forged inner delete sig", good_del_env, bad_del_sig, "bad_signature"),
+        (
+            "forged inner delete sig",
+            good_del_env,
+            bad_del_sig,
+            "bad_signature",
+        ),
         ("wrong tenant", wrong_tenant, del_sig, "unauthorized"),
     ] {
         let err = rig
@@ -584,6 +596,9 @@ fn delete_gate_refusals_and_stale_epoch_commit_isolation() {
         assert_eq!(err.stage(), "gate", "{name}");
         assert_eq!(err.class(), expected_class, "{name}");
         assert!(rig.trace.lock().unwrap().is_empty(), "{name}: no hook ran");
-        assert!(rig.store.record(&alice_pub).is_some(), "{name}: live backup preserved");
+        assert!(
+            rig.store.record(&alice_pub).is_some(),
+            "{name}: live backup preserved"
+        );
     }
 }

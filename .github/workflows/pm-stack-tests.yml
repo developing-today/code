@@ -356,7 +356,7 @@ jobs:
         working-directory: pm-stack/opencode-claimant
         run: |
           set -euo pipefail
-          for t in run_hermetic_tests.py test_claimant_args.py test_harness_safety.py test_poll_transport.py; do
+          for t in run_hermetic_tests.py test_claimant_args.py test_harness_safety.py test_poll_transport.py test_scheduled_bootstrap.py; do
             if [ ! -f "$t" ]; then
               echo "::error::Missing suite file pm-stack/opencode-claimant/$t — the claimant suites were not run in full."
               exit 1
@@ -366,7 +366,8 @@ jobs:
           python3 -m unittest test_claimant_args.py
           python3 -m unittest test_harness_safety.py
           python3 -m unittest test_poll_transport.py
-          echo "claimant hermetic runner + claimant_args + harness_safety + poll_transport suites passed."
+          python3 test_scheduled_bootstrap.py
+          echo "claimant hermetic runner + claimant_args + harness_safety + poll_transport + scheduled_bootstrap suites passed."
 
       # Remaining pm-stack suites for #17779: nine suites under
       # health-hooks, provider-usage, scheduled-history, scripts,
@@ -735,6 +736,17 @@ jobs:
             fi
           done
           bun test
+
+      # Hermetic Project reconcile fixtures: lease fencing, hosted sync,
+      # partial-add convergence, and epic discovery Kind (#10972).
+      - name: Test Project reconcile shell suite
+        run: |
+          t=pm-stack/pm-service/tools/project-reconcile.test.sh
+          if [ ! -f "$t" ]; then
+            echo "::error::Missing suite file $t — the Project reconcile suite was not run."
+            exit 1
+          fi
+          bash "$t"
 
       # Bun suites for #12825 + #12826 + #12828: pm-stack/pm-service/test/
       # (tenant-store.test.ts, the component A PM tenant store

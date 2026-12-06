@@ -165,11 +165,11 @@ async fn serve_stream(
     };
 
     loop {
-        match updates.recv().await {
-            Ok(ReplicationUpdate::Append {
+        match next_replication_update(&mut updates).await? {
+            ReplicationUpdate::Append {
                 header_version: update_version,
                 entry,
-            }) => {
+            } => {
                 if update_version != header_version {
                     bail!("journal header changed without a reset snapshot");
                 }
@@ -188,7 +188,7 @@ async fn serve_stream(
                 cursor = after;
                 prev_frame_digest = digest;
             }
-            Ok(ReplicationUpdate::Reset(reset)) => {
+            ReplicationUpdate::Reset(reset) => {
                 let sidecars = gather_sidecars(lease.service(), &reset.bytes).await?;
                 let (after, version, digest) = send_snapshot(
                     &mut send,
@@ -205,17 +205,26 @@ async fn serve_stream(
                 header_version = version;
                 prev_frame_digest = digest;
             }
-            Ok(ReplicationUpdate::ResetFailed) => {
+            ReplicationUpdate::ResetFailed => {
                 bail!("writer could not capture a required journal reset snapshot");
             }
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                bail!(
-                    "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
-                );
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                bail!("world replication feed closed");
-            }
+        }
+    }
+}
+
+/// Receive one update using the production feed's explicit lag disposition.
+/// Returning an error ends `serve_stream`, which drops the peer stream so the
+/// replica must reconnect through a fresh snapshot.
+async fn next_replication_update(
+    updates: &mut tokio::sync::broadcast::Receiver<ReplicationUpdate>,
+) -> Result<ReplicationUpdate> {
+    match updates.recv().await {
+        Ok(update) => Ok(update),
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => bail!(
+            "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
+        ),
+        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+            bail!("world replication feed closed")
         }
     }
 }
@@ -727,7 +736,7 @@ mod tests {
 
     use iroh::{
         Endpoint, EndpointAddr, TransportAddr,
-        endpoint::{RelayMode, presets},
+        endpoint::{QuicTransportConfig, RelayMode, presets},
         protocol::Router,
     };
     use tempfile::TempDir;
@@ -741,6 +750,24 @@ mod tests {
     async fn endpoint() -> Endpoint {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    async fn outage_client_endpoint() -> Endpoint {
+        // Only the outage test needs a failed handshake to finish promptly. Iroh
+        // 1.5.0's socket unreachable-peer test uses a 200 ms max idle timeout;
+        // allow 1 s here for loaded CI loopback without the default 30 s wait.
+        // Let QUIC give up itself rather than canceling an in-flight handshake.
+        let loopback_test_budget = Duration::from_secs(1);
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .transport_config(
+                QuicTransportConfig::builder()
+                    .max_idle_timeout(Some(loopback_test_budget.try_into().unwrap()))
+                    .build(),
+            )
             .bind()
             .await
             .unwrap()
@@ -782,6 +809,23 @@ mod tests {
     fn request_requires_nonzero_session_nonce() {
         assert!(ensure_nonce(&[0; 16]).is_err());
         assert!(ensure_nonce(&[1; 16]).is_ok());
+    }
+
+    /// Oracle: the production stream receiver turns Tokio's bounded-feed lag
+    /// into an explicit reconnect error instead of silently skipping updates.
+    #[tokio::test]
+    async fn production_lag_handler_requires_snapshot_reconnect() {
+        let (sender, mut updates) = tokio::sync::broadcast::channel(1);
+        sender.send(ReplicationUpdate::ResetFailed).unwrap();
+        sender.send(ReplicationUpdate::ResetFailed).unwrap();
+
+        let error = next_replication_update(&mut updates)
+            .await
+            .expect_err("production lag handler ends the stream with an error");
+        assert_eq!(
+            error.to_string(),
+            "replication subscriber fell behind by 1 durable updates; reconnect for a fresh snapshot"
+        );
     }
 
     #[tokio::test]
@@ -955,10 +999,10 @@ mod tests {
     }
 
     // Oracle: #806 phase 5 acceptance item 4 — a writer outage on the
-    // durable path loses nothing: a sync against the dead writer does
-    // not succeed and leaves the committed cursor and journal bytes
-    // untouched, and the restarted writer (same directory, same
-    // pinned source) resyncs the replica in place to the identical
+    // durable path loses nothing: a sync against the dead writer returns
+    // a transport error (not outer timeout cancellation), leaving the
+    // committed cursor and journal bytes untouched. The restarted writer
+    // (same directory, same pinned source) resyncs in place to the identical
     // verified cursor with no journal drift.
     #[tokio::test]
     async fn writer_outage_and_restart_resync_without_journal_drift() {
@@ -971,7 +1015,7 @@ mod tests {
         let writer = start_writer(writer_dir.path()).await;
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let source = *signing_key.verifying_key().as_bytes();
-        let client_endpoint = endpoint().await;
+        let client_endpoint = outage_client_endpoint().await;
         let replica_dir = TempDir::new().unwrap();
         let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
 
@@ -1002,8 +1046,8 @@ mod tests {
         )
         .await;
         assert!(
-            !matches!(outage, Ok(Ok(_))),
-            "a sync against a dead writer must not succeed"
+            matches!(outage, Ok(Err(_))),
+            "a dead writer must cause a transport error before the outer safety timeout"
         );
         assert_eq!(receiver.committed_cursor(), Some(cursor));
         assert_eq!(

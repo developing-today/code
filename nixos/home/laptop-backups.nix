@@ -323,6 +323,42 @@ in
         default = false;
         description = "Also report the backup mesh's restore-verification rotation records (code#13463): every leg x store pair under ~/backups/mesh/restore-verification must have a successful record no older than a quarter. Off until the rotation runners exist; enabling it before then fails naming every unverified pair, which is the intended reading.";
       };
+      meshLegs = lib.mkOption {
+        type = lib.types.addCheck (lib.types.listOf (
+          lib.types.enum [
+            "class-a"
+            "class-b"
+            "replicate"
+            "class-d"
+            "class-e"
+            "embeds"
+          ]
+        )) (values: values != [ ]);
+        default = [
+          "class-a"
+          "class-b"
+          "replicate"
+          "class-d"
+          "class-e"
+          "embeds"
+        ];
+        description = "Nonempty list of mesh legs whose restore-verification records the watchdog requires. Defaults to the complete topology; an explicit pilot scope does not enable mesh checking by itself.";
+      };
+      meshStores = lib.mkOption {
+        type = lib.types.addCheck (lib.types.listOf (
+          lib.types.enum [
+            "r2"
+            "laptop"
+            "drive"
+          ]
+        )) (values: values != [ ]);
+        default = [
+          "r2"
+          "laptop"
+          "drive"
+        ];
+        description = "Nonempty list of mesh stores whose restore-verification records the watchdog requires for every selected leg. Defaults to all stores; meshEnable remains the activation switch.";
+      };
       meshMaxAgeHours = lib.mkOption {
         type = lib.types.ints.positive;
         default = 2200;
@@ -454,6 +490,8 @@ in
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
               "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
+              "LAPTOP_BACKUPS_MESH_LEGS=${lib.concatStringsSep "," cfg.watchdog.meshLegs}"
+              "LAPTOP_BACKUPS_MESH_STORES=${lib.concatStringsSep "," cfg.watchdog.meshStores}"
             ];
           };
         };

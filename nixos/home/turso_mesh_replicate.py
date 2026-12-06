@@ -62,25 +62,25 @@ def repositories_from_environment(environ):
     return source, target, child_environment
 
 
-def snapshot_id_reader():
-    """Load the verifier's existing Restic snapshot-listing helper."""
+def snapshot_lineage_reader():
+    """Load the verifier's Restic source-lineage listing helper."""
     path = Path(__file__).with_name("turso_mesh_verify_snapshots.py")
     spec = importlib.util.spec_from_file_location("turso_mesh_verify_snapshots", path)
     if spec is None or spec.loader is None:
         raise ReplicationError("existing mesh snapshot verifier is unavailable")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module._snapshot_ids, module.VerificationError
+    return module._snapshot_lineage_ids, module.VerificationError
 
 
 def replicate(restic, source, target, runner, child_environment, out):
-    snapshot_ids, verification_error = snapshot_id_reader()
+    snapshot_lineage_ids, verification_error = snapshot_lineage_reader()
 
     def run_restic(argv, **kwargs):
         return runner(argv, env=child_environment, **kwargs)
 
     try:
-        source_before = snapshot_ids(restic, "r2", source, run_restic)
+        source_before = snapshot_lineage_ids(restic, "r2", source, run_restic)
     except verification_error as exc:
         raise ReplicationError(
             f"r2: could not read source snapshot set ({exc})"
@@ -99,8 +99,8 @@ def replicate(restic, source, target, runner, child_environment, out):
         )
 
     try:
-        source_after = snapshot_ids(restic, "r2", source, run_restic)
-        laptop_after = snapshot_ids(restic, "laptop", target, run_restic)
+        source_after = snapshot_lineage_ids(restic, "r2", source, run_restic)
+        laptop_after = snapshot_lineage_ids(restic, "laptop", target, run_restic)
     except verification_error as exc:
         raise ReplicationError(
             f"laptop: could not verify copied snapshot set ({exc})"
@@ -114,9 +114,9 @@ def replicate(restic, source, target, runner, child_environment, out):
     if missing or extra:
         details = []
         if missing:
-            details.append(f"missing snapshot IDs {missing}")
+            details.append(f"missing snapshot lineage IDs {missing}")
         if extra:
-            details.append(f"extra snapshot IDs {extra}")
+            details.append(f"extra snapshot lineage IDs {extra}")
         raise ReplicationError(f"laptop: snapshot set diverged ({'; '.join(details)})")
 
     print(

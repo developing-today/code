@@ -227,9 +227,11 @@ def _markdown_events(lines):
             reference_text = (
                 raw_change if ref_pattern.search(raw_change) else current["summary"]
             )
-            reference = ref_pattern.search(reference_text)
-            change = reference.group(0) if reference else "none"
-            match_requires_ref = reference is not None
+            references = [
+                match.group(0) for match in ref_pattern.finditer(reference_text)
+            ]
+            change = "; ".join(references) if references else "none"
+            match_requires_ref = bool(references)
         rationale = fields.get("Rationale", fields.get("Balance judgment", "")).strip()
         expected = fields.get("Expected effect", "").strip()
         review_by = fields.get("Review-by", "").strip()
@@ -411,6 +413,7 @@ def check(ledger_path, changes_path):
         "ledger": {"path": ledger_path, "missing": False, "events": 0},
         "total_changes": len(changes),
         "matched": 0,
+        "matches": [],
         "unmatched": [],
         "defects": [],
         "outside_window_events": [],
@@ -460,6 +463,7 @@ def check(ledger_path, changes_path):
             ledger_events.append((line_no, event))
 
     matched_keys = set()
+    matches_by_change = {}
     for line_no, event in ledger_events:
         report["ledger"]["events"] += 1
         defects = _event_defects(line_no, event)
@@ -468,21 +472,32 @@ def check(ledger_path, changes_path):
             # An incomplete event is not a ledger event for its change.
             continue
         prs, shas = extract_refs(event["change"])
-        hit = False
+        matched_indices = set()
         for pr in prs:
             if pr in by_pr:
-                matched_keys.add(by_pr[pr])
-                hit = True
+                matched_indices.add(by_pr[pr])
         for sha in shas:
             if sha in by_sha:
-                matched_keys.add(by_sha[sha])
-                hit = True
-        if not hit and (prs or shas):
+                matched_indices.add(by_sha[sha])
+        if matched_indices:
+            evidence = {
+                "line": line_no,
+                "change": event["change"],
+                "before_snapshot": event["before_snapshot"],
+            }
+            for index in matched_indices:
+                matched_keys.add(index)
+                matches_by_change.setdefault(index, []).append(evidence)
+        elif prs or shas:
             report["outside_window_events"].append(
                 {"line": line_no, "change": event["change"]}
             )
 
     report["matched"] = len(matched_keys)
+    report["matches"] = [
+        {"change": changes[index], "ledger_events": matches_by_change[index]}
+        for index in sorted(matches_by_change)
+    ]
     report["unmatched"] = [c for i, c in enumerate(changes) if i not in matched_keys]
     report["exit_code"] = (
         0 if (not report["unmatched"] and not report["defects"]) else 1

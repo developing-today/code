@@ -232,9 +232,43 @@ pub(super) fn cmd_staleness(rest: &[String]) -> i32 {
     if let Some(v) = args.get_i64("limit") {
         req["limit"] = json!(v);
     }
-    let resp = unwrap_ok(call("/staleness", &req));
-    print_json(&resp);
-    0
+    // Report the route this read actually used, including when the transport
+    // cannot return an envelope. Staleness has no replica or marker fallback;
+    // legs_store_down() would incorrectly name the latter as a served route.
+    let failure = match call_result("/staleness", &req) {
+        Ok(mut resp) if resp.get("ok").and_then(Value::as_bool) == Some(true) => {
+            attach_mode_line(&mut resp, "staleness", legs_served(true, true));
+            print_json(&resp);
+            return 0;
+        }
+        Ok(resp) => {
+            let code = resp
+                .get("exit")
+                .and_then(Value::as_i64)
+                .filter(|code| (1..=255).contains(code))
+                .unwrap_or(4) as i32;
+            let msg = resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("queue-broker /staleness returned no successful envelope")
+                .to_string();
+            (code, msg)
+        }
+        Err(failure) => failure,
+    };
+    let (code, msg) = failure;
+    let line = crate::work::degraded::ModeLine {
+        verb: "staleness",
+        mode: crate::work::degraded::Mode::DbDegraded,
+        route: "unavailable",
+    };
+    print_json(&json!({
+        "ok": false,
+        "exit": code,
+        "error": msg,
+        "mode_line": line.json_value(),
+    }));
+    code
 }
 
 /// Stewardship needs-user read (#14170 Q8): blocked/parked tasks with an
