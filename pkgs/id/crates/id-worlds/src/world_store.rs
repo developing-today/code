@@ -5753,6 +5753,37 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
         svc.compile_and_publish_function(Some("admin"), "alice", &spec("two"))
             .await
             .unwrap();
+        // No participant presence yet: publication cannot activate before a tick.
+        let (mut journal, _) =
+            FileJournal::open(&dir.path().join("journal.jsonl"), "source-live").unwrap();
+        let mut pending_runtime =
+            load_function_tick_runtime(dir.path(), SandboxLimits::default(), &mut journal)
+                .unwrap()
+                .unwrap();
+        assert!(
+            pending_runtime
+                .driver
+                .host()
+                .registry()
+                .pending("alice", "counter")
+                .is_some()
+        );
+        let mut old_call = || match pending_runtime
+            .driver
+            .host_mut()
+            .call("alice", "counter", b"tick")
+        {
+            CallOutcome::Returned { output, .. } => u32::from_le_bytes(output.try_into().unwrap()),
+            other => panic!("before tick: {other:?}"),
+        };
+        let first = old_call();
+        assert_eq!(
+            old_call() - first,
+            1,
+            "pending code must not be callable before the tick"
+        );
+        drop(pending_runtime);
+        drop(journal);
         // Refusals cannot supersede the already pending healthy candidate.
         let mut widened = spec("two");
         widened.granted.push("http.fetch".to_owned());
