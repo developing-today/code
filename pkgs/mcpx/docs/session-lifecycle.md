@@ -3,9 +3,8 @@
 Contract for [#1931](https://github.com/developing-today/code/issues/1931):
 what a stable session identity denotes, which lifecycle transitions
 `release` performs, and the safe semantics and API shape for terminating
-a managed session. Slice 1 (`sessions_read`) and slice 2 (`session_kill`)
-are implemented; `resume` is a later slice. This page changes no runtime
-behavior.
+a managed session. `sessions_read`, `session_kill`, and warm-only
+`session_resume` are implemented. Resume does not resurrect terminated state.
 
 ## Three sessions that share one name
 
@@ -13,7 +12,7 @@ behavior.
 
 | Kind                            | Who mints it                                                                                      | What it identifies                                                                     | Where it lives                                             |
 | ------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Leasing session (caller handle) | The caller's host (`MCPX_SESSION_ID`, `--session`, or `_meta` key in `transport.sessionMetaKeys`) | The caller on whose behalf pool keys were created                                      | `Registry.leases[CallID]`, `config.CallContext.SessionID`  |
+| Leasing session (caller handle) | The invocation's `CallID` (some CLI entry points reuse the host's `SessionID`) | The caller on whose behalf owned pool keys were created | `Registry.leases[CallID]` |
 | Plugin session                  | The daemon (`POST /v1/plugin-sessions`)                                                           | Everything one plugin connection declares or owns (capabilities, hooks, registrations) | `routes_pluginsessions.go`; dropped atomically on close    |
 | Upstream MCP session            | The upstream server / protocol era probe                                                          | One protocol conversation with one upstream process                                    | `internal/pool/upstream_sessions.go`, `internal/mcpclient` |
 
@@ -32,9 +31,12 @@ handshake for another caller sharing that instance.
 
 ## What stable session identity denotes
 
-A stable session identity is the caller handle the daemon records in
-`Registry.leases`: the `CallID` in `config.CallContext`, resolved from
-`SessionID` (host-assigned) or a caller-minted ephemeral value.
+The host's stable `SessionID` selects a scope key such as `session:<id>`.
+The lease handle recorded in `Registry.leases` is `CallID`, describing a
+caller invocation. Some CLI entry points set them to the same string, but
+they are distinct fields: a script invocation can have a fresh `CallID`
+while retaining the host's `SessionID`. Resume addresses `SessionID`;
+release and kill address the recorded lease handle.
 
 Concretely (`internal/daemon/registry.go:resolvedFor`,
 `internal/config/scope.go`):
