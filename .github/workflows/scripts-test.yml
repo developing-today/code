@@ -54,6 +54,8 @@ jobs:
           python3 -m unittest discover -s scripts/fleet/op-bws-reconcile -p 'test_op_bws_reconcile.py' -v
       - name: Run worker preflight contract tests (#4862)
         run: python3 -m unittest discover -s scripts/tests -p 'test_worker_preflight.py' -v
+      - name: Run scheduled issue epic-lineage contract tests (#20345)
+        run: bash .github/scripts/test-attach-scheduled-issues-to-epic.sh
       - name: Run Dependabot npm target regression tests (#14164)
         run: python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v
       - name: Run orchestration-pass retirement record contract tests (#2136)

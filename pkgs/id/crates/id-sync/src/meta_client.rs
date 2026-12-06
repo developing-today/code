@@ -350,6 +350,29 @@ pub async fn push_and_name(
     name: &str,
     hash: Hash,
 ) -> Result<()> {
+    push_and_register(store, endpoint, target, name, hash, false).await
+}
+
+/// Upload complete bytes, then install the explicit hash with archival replacement.
+/// Older servers reject this request; never fall back to mutable staging names.
+pub async fn push_and_replace(
+    store: &Store,
+    endpoint: &Endpoint,
+    target: EndpointAddr,
+    name: &str,
+    hash: Hash,
+) -> Result<()> {
+    push_and_register(store, endpoint, target, name, hash, true).await
+}
+
+async fn push_and_register(
+    store: &Store,
+    endpoint: &Endpoint,
+    target: EndpointAddr,
+    name: &str,
+    hash: Hash,
+    replace: bool,
+) -> Result<()> {
     let blobs_conn = id_core::connectivity::connect(endpoint, target.clone(), BLOBS_ALPN).await?;
     let push_request = PushRequest::new(hash, ChunkRangesSeq::from_ranges([ChunkRanges::all()]));
     store
@@ -363,9 +386,16 @@ pub async fn push_and_name(
         )?;
 
     let meta_conn = id_core::connectivity::connect(endpoint, target, META_ALPN).await?;
-    let req = MetaRequest::Put {
-        filename: name.to_owned(),
-        hash,
+    let req = if replace {
+        MetaRequest::PutReplacing {
+            filename: name.to_owned(),
+            hash,
+        }
+    } else {
+        MetaRequest::Put {
+            filename: name.to_owned(),
+            hash,
+        }
     };
     let outcome = id_core::connectivity::within(
         PUT_FINALIZATION_TIMEOUT,
