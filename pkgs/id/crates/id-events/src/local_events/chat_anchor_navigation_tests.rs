@@ -2,6 +2,8 @@
 //! Canonical relations, disputed maximal mutations, and the visible candidate set
 //! below are the reference result; no expected value is derived from the projection.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_core::graph::navigation::{
