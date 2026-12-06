@@ -158,9 +158,15 @@ def _restore_one(
             raise ValueError(
                 "manifest identifies another database or has no export time"
             )
+        table_names = set()
+        for table in tables:
+            name = table["name"]
+            if name in table_names:
+                raise ValueError(f"duplicate table entry {name}")
+            table_names.add(name)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         raise VerificationError(
-            f"database {db}: restored manifest is unreadable"
+            f"database {db}: restored manifest is unreadable ({exc})"
         ) from exc
 
     dump = scratch / f"{db}.sql"
