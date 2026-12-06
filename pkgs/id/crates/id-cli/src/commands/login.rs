@@ -350,11 +350,12 @@ pub async fn enrol(
     .context("login request task failed")?
 }
 
-/// Bind `key` as the first binding of the account an OIDC login
-/// authenticates: start the login, hand the provider's authorization
-/// URL to `redirect` (which answers with the URL the browser was sent
-/// back to), finish the login with its code, then sign and enrol the
-/// statement with the login's single-use session.
+/// Bind `key` as the first binding of the account an OIDC login authenticates.
+///
+/// Starts the login, hands the provider's authorization URL to `redirect`
+/// (which answers with the URL the browser was sent back to), finishes the
+/// login with its code, then signs and enrols the statement with the
+/// login's single-use session.
 ///
 /// # Errors
 ///
@@ -1289,7 +1290,7 @@ mod tests {
     struct Shared(std::sync::Arc<FakeProvider>);
 
     impl id_store::oidc_relying_party::OidcProvider for Shared {
-        fn exchange_code(&self, body: &str) -> anyhow::Result<String> {
+        fn exchange_code(&self, body: &str) -> Result<String> {
             use base64::Engine as _;
             use base64::engine::general_purpose::URL_SAFE_NO_PAD;
             let code = body
@@ -1319,7 +1320,7 @@ mod tests {
             )
         }
 
-        fn jwks(&self) -> anyhow::Result<String> {
+        fn jwks(&self) -> Result<String> {
             use base64::Engine as _;
             use base64::engine::general_purpose::URL_SAFE_NO_PAD;
             use ring::signature::KeyPair as _;
