@@ -56,11 +56,15 @@
     }
     const lines = [body.title || body.id, body.body];
     for (const embed of body.embeds) {
-      lines.push(
-        embed.status === "shown"
-          ? `[${embed.kind}] ${embed.title || embed.id}: ${embed.body}`
-          : "[embed not available to you]",
-      );
+      if (embed.status !== "shown") {
+        lines.push("[embed not available to you]");
+      } else if (embed.collection) {
+        lines.push(`[${embed.kind}] collection ${embed.id}`);
+        for (const m of embed.members) lines.push(`  ${m.title || m.id}: ${m.body}`);
+        if (!embed.members.length) lines.push("  Nothing in it that you can read.");
+      } else {
+        lines.push(`[${embed.kind}] ${embed.title || embed.id}: ${embed.body}`);
+      }
     }
     return lines;
   }
