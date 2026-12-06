@@ -34,7 +34,7 @@
 
 use std::collections::BTreeMap;
 
-use id_currency_registry::{AccountKind, account_spec};
+use id_currency_registry::{AccountKind, Store, account_spec};
 
 use p2panda_core::{Hash, SeqNum, SigningKey};
 
@@ -134,7 +134,7 @@ pub trait GatewayTransport {
     ) -> Result<TokenSnapshot, AnchoredRefusal>;
 }
 
-impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I> {
+impl<B: LedgerBackend, I: IntentStore, R: Store> GatewayTransport for GatewayService<B, I, R> {
     fn send(
         &mut self,
         signed: &Signed,
