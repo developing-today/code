@@ -111,6 +111,48 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
             now="2026-12-05T01:00:00Z",
         )
 
+    def test_missing_password_replaces_prior_success_without_subprocesses(self):
+        # Oracle: a failed scheduled attempt replaces old success evidence for
+        # its store, even when credentials fail before any restore can start.
+        for store, password_env in itertools.product(
+            VERIFY.STORES, ("RESTIC_PASSWORD", "MESH_TEST_PASSWORD")
+        ):
+            with self.subTest(store=store, password_env=password_env), tempfile.TemporaryDirectory() as tmp:
+                fake = FakeRestic(tmp)
+                records = Path(tmp) / "records"
+                options = dict(
+                    store=store,
+                    repo="fixture-repo",
+                    record_dir=records,
+                    scratch_parent=Path(tmp) / "scratch",
+                    password_env=password_env,
+                    runner=fake,
+                )
+                code, successful = VERIFY.run_verify(
+                    **options,
+                    env={password_env: "fixture-password"},
+                    now="2026-12-05T01:00:00Z",
+                )
+                self.assertEqual(code, 0)
+                record = records / f"class-a.{store}.json"
+                self.assertEqual(json.loads(record.read_text()), successful)
+                fake.commands.clear()
+                code, receipt = VERIFY.run_verify(
+                    **options, env={}, now="2026-12-05T02:00:00Z"
+                )
+                self.assertEqual(code, 1)
+                self.assertEqual(receipt["result"], "failed")
+                self.assertEqual(receipt["store"], store)
+                self.assertEqual(receipt["verified_at"], "2026-12-05T02:00:00Z")
+                self.assertEqual(receipt["snapshots"], {})
+                self.assertEqual(
+                    receipt["detail"],
+                    f"required password environment variable {password_env} is missing",
+                )
+                self.assertEqual(fake.commands, [])
+                self.assertEqual(json.loads(record.read_text()), receipt)
+                self.assertNotEqual(receipt, successful)
+
     def test_snapshot_selection_picks_global_latest_across_host_path_groups(self):
         # Oracle: Restic --latest 1 retains one record per host/path group;
         # select the greatest timezone-aware timestamp independent of order.
