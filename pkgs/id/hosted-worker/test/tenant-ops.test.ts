@@ -321,7 +321,10 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
   assert.deepEqual(uploads[1], uploads[0]);
 });
 
-test("two tenant Workers retain real UserDO state across upload and never cross-serve it", async () => {
+// Oracle: #20353's retained-state/isolation acceptance: each activated
+// tenant keeps its own KV, blob references and request meter; the other
+// tenant's blob remains inaccessible despite sharing the same R2 bucket.
+test("two tenant Workers retain real UserDO state across upload and never cross-serve it", async (t) => {
   const databaseIds = [
     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -329,6 +332,7 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
   const tenantIds = [BINDING, OTHER_BINDING];
   const tokens = ["caller-a", "caller-b"];
   const db = freshTenancyDb();
+  t.after(() => db.close());
   seedBinding(db, "active", tenantIds[0]);
   db.prepare(
     "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct-2', 'provider-subject-2', NULL, ?, 'active', 'standard')",
@@ -351,6 +355,7 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
   };
   const makeUser = (binding: string, databaseId?: string) => {
     const userDb = new DatabaseSync(":memory:");
+    t.after(() => userDb.close());
     const user = new UserDO({
       id: { name: binding, jurisdiction: "us" },
       storage: { sql: fakeSql(userDb) },
@@ -381,7 +386,24 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
         target = makeUser(tenantId, databaseId);
         targets.set(scriptName, target);
       }
-      return { fetch: (req: Request) => target!.fetch(req) };
+      const namespace = {
+        jurisdiction(jurisdiction: string) {
+          assert.equal(jurisdiction, "us");
+          return namespace;
+        },
+        idFromName(bindingId: string) { return bindingId; },
+        get(bindingId: string) {
+          assert.equal(bindingId, tenantIds[databaseIds.indexOf(databaseId)]);
+          return { fetch: (req: Request) => target!.fetch(req) };
+        },
+      };
+      return {
+        fetch: (req: Request) => hostedWorker.fetch(req, {
+          TENANT_DB_ID: databaseId,
+          TENANT_DB: {}, // Data-plane D1 operations are outside this retained UserDO read regression.
+          USERS: namespace,
+        } as never),
+      };
     },
   };
   const provider = new FakeProvider();
