@@ -11,12 +11,22 @@ import (
 	"time"
 )
 
+// reexecChildEnv marks a process started by reexecTestBinary. Without
+// the TestMain guard the child would run the whole suite, these tests
+// included, and each would start a grandchild in a process group of
+// its own that the parent's deadline cannot reach; the tests skip in a
+// child, so the chain stops at one level.
+const reexecChildEnv = "MCPX_CLI_TEST_REEXEC_CHILD"
+
 // reexecTestBinary runs this test binary with args, bounded: auto-start
 // is off in the child, so even without the TestMain guard it cannot
-// start daemons of its own, and its whole process group is killed
-// when the deadline passes.
+// start daemons of its own, these tests skip there, and its whole
+// process group is killed when the deadline passes.
 func reexecTestBinary(t *testing.T, args ...string) (int, string) {
 	t.Helper()
+	if os.Getenv(reexecChildEnv) != "" {
+		t.Skip("already a re-execed child")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +34,7 @@ func reexecTestBinary(t *testing.T, args ...string) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.Env = append(os.Environ(), "MCPX_DAEMON_AUTOSTART=false")
+	cmd.Env = append(os.Environ(), "MCPX_DAEMON_AUTOSTART=false", reexecChildEnv+"=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	out, err := cmd.CombinedOutput()
