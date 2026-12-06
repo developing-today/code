@@ -39,7 +39,9 @@ use crate::host_snapshots::{
     SNAPSHOT_DIR_NAME, SnapshotPolicy, SnapshotRun, SnapshotSet, is_due, list_sets, prune_plan,
     remove_sets, replaces_previous, set_file_name, usage, world_snapshot_dir,
 };
-use crate::world::{Authority, WorldHandle, WorldLimits};
+use crate::world::{
+    Authority, CoordinatorJournalEntry, EntityOwner, HandoffOperations, WorldHandle, WorldLimits,
+};
 use crate::world_doctor::{JournalFacts, journal_facts};
 use crate::world_export::{
     ExportManifest, export_world_to_file, import_world_from_file, read_export_manifest,
@@ -285,6 +287,44 @@ pub struct HostFile {
 }
 
 impl HostFile {
+    /// Create the region-seam operations surface for a world from this
+    /// host catalog's stored jurisdiction. The caller supplies no
+    /// jurisdiction value, so request metadata cannot choose the
+    /// coordinator's partition. The returned surface keeps handoffs
+    /// disabled until an operator enables them.
+    pub fn handoff_operations(
+        &self,
+        name: &str,
+        region_map_epoch: u64,
+    ) -> Result<HandoffOperations> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::new_for_world(world, region_map_epoch)
+            .with_context(|| format!("cannot create handoff operations for world {name:?}"))
+    }
+
+    /// Recover a world-bound operations surface from its coordinator
+    /// journal and initial owner map, using this catalog's stored
+    /// jurisdiction as the authority. The caller must supply the
+    /// journal and owner map belonging to `name`; those facts are not
+    /// authenticated by the jurisdiction label alone.
+    pub fn recover_handoff_operations(
+        &self,
+        name: &str,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = (String, EntityOwner)>,
+    ) -> Result<HandoffOperations> {
+        let world = self
+            .worlds
+            .get(name)
+            .with_context(|| format!("no world {name:?} in this host catalog"))?;
+        HandoffOperations::recover_for_world(world, journal, region_map_epoch, owners)
+            .with_context(|| format!("cannot recover handoff operations for world {name:?}"))
+    }
+
     /// Explicitly bind an existing catalog record to a trusted jurisdiction.
     /// Repeating the same binding is idempotent; reassignment is refused.
     /// Call [`Self::save`] to persist. This does not bind a journal or change
@@ -4259,5 +4299,69 @@ mod tests {
     #[test]
     fn the_snapshot_directory_name_is_not_a_world_name() {
         assert!(validate_name(SNAPSHOT_DIR_NAME).is_err());
+    }
+
+    #[test]
+    fn host_catalog_constructs_handoff_operations_from_its_world_partition() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds.insert(
+            "arena".to_owned(),
+            WorldRecord {
+                jurisdiction: Some("us".to_owned()),
+                ..WorldRecord::default()
+            },
+        );
+
+        let operations = file.handoff_operations("arena", 7).unwrap();
+        assert_eq!(operations.coordinator().world_jurisdiction(), Some("us"));
+        assert_eq!(operations.coordinator().region_map_epoch(), 7);
+        assert!(!operations.handoffs_enabled());
+    }
+
+    #[test]
+    fn host_catalog_refuses_handoff_operations_for_an_unassigned_world() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds
+            .insert("arena".to_owned(), WorldRecord::default());
+
+        let error = file.handoff_operations("arena", 7).unwrap_err();
+        assert!(format!("{error:#}").contains("world jurisdiction is not assigned"));
+    }
+
+    #[test]
+    fn host_catalog_recovers_handoff_operations_with_its_world_partition() {
+        let root = TempDir::new().unwrap();
+        let mut file = HostFile::empty(root.path());
+        file.worlds.insert(
+            "arena".to_owned(),
+            WorldRecord {
+                jurisdiction: Some("eu".to_owned()),
+                ..WorldRecord::default()
+            },
+        );
+        let owners = [(
+            "entity-1".to_owned(),
+            crate::world::EntityOwner {
+                region: "region-1".to_owned(),
+                owner_epoch: 4,
+            },
+        )];
+
+        let operations = file
+            .recover_handoff_operations("arena", Vec::new(), 8, owners)
+            .unwrap();
+        assert_eq!(operations.coordinator().world_jurisdiction(), Some("eu"));
+        assert_eq!(operations.coordinator().region_map_epoch(), 8);
+        assert_eq!(
+            operations
+                .coordinator()
+                .owner_of("entity-1")
+                .unwrap()
+                .owner_epoch,
+            4
+        );
+        assert!(!operations.handoffs_enabled());
     }
 }
