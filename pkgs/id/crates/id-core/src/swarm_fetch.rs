@@ -226,9 +226,9 @@ mod tests {
 
     #[tokio::test]
     async fn verified_range_is_applied_before_same_holder_stalls() {
-        // Oracle: a completed verified range is recorded before polling the
-        // next request from that holder, even if that request never resolves.
-        // Cancellation leaves the scheduler's verified progress resumable.
+        // Oracle: a completed verified range is recorded even if the next
+        // request from that holder never resolves. Cancellation must not
+        // discard that range's already verified scheduler progress.
         let group = crate::swarm::CHUNK_GROUP_BYTES;
         let blob_size = 3 * group;
         let mut sched = Scheduler::new(
