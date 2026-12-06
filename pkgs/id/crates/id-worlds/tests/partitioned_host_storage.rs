@@ -220,3 +220,155 @@ proptest! {
         prop_assert_eq!(back, bound);
     }
 }
+
+fn catalog_with(root: &std::path::Path, worlds: &[(&str, Option<&str>)]) -> HostFile {
+    let mut file = HostFile::empty(root);
+    for (name, label) in worlds {
+        file.worlds
+            .insert((*name).to_owned(), WorldRecord::default());
+        if let Some(label) = label {
+            file.bind_jurisdiction(name, label).unwrap();
+        }
+    }
+    file
+}
+
+fn owner(region: &str) -> (String, id_worlds::world::EntityOwner) {
+    (
+        "entity-1".to_owned(),
+        id_worlds::world::EntityOwner {
+            region: region.to_owned(),
+            owner_epoch: 4,
+        },
+    )
+}
+
+/// Oracle (#3898): a region binding survives save and reload, and an owner's
+/// jurisdiction comes from the bound shard's stored record; a binding that
+/// was discarded without saving is gone after reload, so the owner is refused.
+#[test]
+fn region_bindings_survive_save_and_reload_and_resolve_owner_jurisdiction() {
+    let root = tempdir().unwrap();
+    let mut file = catalog_with(
+        root.path(),
+        &[("arena", Some("eu")), ("shard-a", Some("eu"))],
+    );
+    file.bind_region("arena", "region-a", "shard-a").unwrap();
+    file.bind_region("arena", "region-a", "shard-a").unwrap();
+    file.save(root.path()).unwrap();
+
+    let reloaded = HostFile::load(root.path()).unwrap();
+    assert_eq!(reloaded, file);
+    assert_eq!(
+        reloaded.worlds["arena"].region_shard("region-a"),
+        Some("shard-a")
+    );
+    assert_eq!(
+        reloaded.owner_jurisdiction("arena", "region-a").unwrap(),
+        "eu"
+    );
+    let operations = reloaded
+        .recover_handoff_operations_from_catalog("arena", Vec::new(), 8, [owner("region-a")])
+        .unwrap();
+    assert_eq!(operations.coordinator().world_jurisdiction(), Some("eu"));
+    assert_eq!(
+        operations
+            .coordinator()
+            .owner_of("entity-1")
+            .unwrap()
+            .region,
+        "region-a"
+    );
+    assert!(!operations.handoffs_enabled());
+
+    let mut discarded = reloaded.clone();
+    discarded
+        .bind_region("arena", "region-b", "shard-a")
+        .unwrap();
+    drop(discarded);
+    let reloaded = HostFile::load(root.path()).unwrap();
+    assert_eq!(reloaded.worlds["arena"].region_shard("region-b"), None);
+    assert!(
+        reloaded
+            .recover_handoff_operations_from_catalog("arena", Vec::new(), 8, [owner("region-b")])
+            .is_err()
+    );
+}
+
+/// Oracle (#3898): bind_region refuses every unknown, unassigned, foreign,
+/// self or conflicting binding and leaves the catalog exactly as it was.
+#[test]
+fn region_binding_refusals_leave_the_catalog_unchanged() {
+    let root = tempdir().unwrap();
+    let mut file = catalog_with(
+        root.path(),
+        &[
+            ("arena", Some("eu")),
+            ("shard-a", Some("eu")),
+            ("shard-b", Some("eu")),
+            ("foreign", Some("us")),
+            ("loose", None),
+            ("unassigned-world", None),
+        ],
+    );
+    file.bind_region("arena", "region-a", "shard-a").unwrap();
+    let before = file.clone();
+    for (world, region, shard, why) in [
+        ("missing", "region-x", "shard-a", "no world"),
+        ("unassigned-world", "region-x", "shard-a", "not assigned"),
+        ("arena", "region-x", "missing", "no shard world"),
+        ("arena", "region-x", "loose", "not assigned"),
+        ("arena", "region-x", "foreign", "another jurisdiction"),
+        ("arena", "region-x", "arena", "its own shard"),
+        ("arena", "region-a", "shard-b", "already bound"),
+        ("arena", "", "shard-a", "region name"),
+    ] {
+        let error = file.bind_region(world, region, shard).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(why),
+            "{world}/{region}->{shard}: {error:#}"
+        );
+        assert_eq!(
+            file, before,
+            "{world}/{region}->{shard} mutated the catalog"
+        );
+    }
+}
+
+/// Oracle (#3898): recovery resolves owners only through the catalog, so an
+/// unbound region, a shard removed from the catalog, and a shard whose stored
+/// jurisdiction is no longer the world's all fail closed, with no caller
+/// label able to stand in.
+#[test]
+fn catalog_owner_recovery_fails_closed_without_a_valid_shard_binding() {
+    let root = tempdir().unwrap();
+    let mut file = catalog_with(
+        root.path(),
+        &[("arena", Some("eu")), ("shard-a", Some("eu"))],
+    );
+    file.bind_region("arena", "region-a", "shard-a").unwrap();
+
+    let unbound = file
+        .recover_handoff_operations_from_catalog("arena", Vec::new(), 8, [owner("region-z")])
+        .unwrap_err();
+    assert!(format!("{unbound:#}").contains("not bound to a shard"));
+
+    let mut removed = file.clone();
+    removed.worlds.remove("shard-a");
+    let error = removed
+        .recover_handoff_operations_from_catalog("arena", Vec::new(), 8, [owner("region-a")])
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("no shard world"));
+
+    // A hand-edited host file that moves the shard to another partition.
+    file.save(root.path()).unwrap();
+    let path = HostFile::path_for(root.path());
+    let mut encoded: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    encoded["worlds"]["shard-a"]["jurisdiction"] = serde_json::json!("us");
+    fs::write(&path, serde_json::to_vec_pretty(&encoded).unwrap()).unwrap();
+    let edited = HostFile::load(root.path()).unwrap();
+    let error = edited
+        .recover_handoff_operations_from_catalog("arena", Vec::new(), 8, [owner("region-a")])
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("another jurisdiction"));
+}
