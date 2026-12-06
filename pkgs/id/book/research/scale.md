@@ -96,6 +96,30 @@ both terms without changing the resolution rule. Opinion chains,
 upstreams that disagree on content, and network fetch of the lists are
 not measured yet.
 
+## Blob GC safety under partition (cliff 4, measured 2026-12-06)
+
+The `blob_gc_partition` workload (#18847) runs the real
+reference-generation collector on two hosts and the backstop over a
+synthetic 10 GiB blob set, with one host offline for half the run and
+collector passes throughout. Full record:
+[results file](../../benches/results/2026-12-06T11-40Z-blob-gc-partition-cliff4.md).
+
+Blobs whose last visible reference moved to the offline host were
+all lost at a grace of half the partition or less, about half at 75%,
+and none at 90% or more. That is the observed threshold for this
+schedule, where fences fell 350 to 450 ticks before reconnect: the
+grace has to outlast the time from a fence to the late reference's
+arrival. Even at those settings, the hosts that had fenced a blob
+refused every late reference, and blobs survived only because the
+reconnect repair resurrected them from a surviving copy. Since a
+fence can fall anywhere in a partition, the conservative sizing (not
+tested at its boundary here) is a grace at least as long as the
+longest expected partition (media's is 30 days). Wiring the collector
+to real storage needs that grace and a
+resurrect-on-refused-reference path in replication. Planning costs
+about 1.4 µs per candidate blob. Transfer time is modelled, not
+measured.
+
 ## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
 
 The `many_worlds` workload (#18847) was swept by active world
