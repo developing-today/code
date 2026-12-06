@@ -195,6 +195,14 @@ fn public_suite_profile_requires_an_exact_contract_pin_and_closed_manifest_shape
     unknown_statement_claim["shells"][0]["statement"]["renders"] = json!(["snapshot"]);
     assert!(PublicShellSuite::parse(&unknown_statement_claim.to_string(), contract()).is_err());
 
+    let mut unknown_provider = good.clone();
+    unknown_provider["shells"][0]["statement"]["providers"] = json!(["external.unknown"]);
+    assert!(
+        PublicShellSuite::parse(&unknown_provider.to_string(), contract())
+            .unwrap_err()
+            .contains("unknown provider")
+    );
+
     let mut bad_digest = good;
     bad_digest["shells"][0]["artifact"]["digest"] = json!("blake3:ABC");
     assert!(

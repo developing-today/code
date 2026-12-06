@@ -901,6 +901,16 @@ impl PublicShellSuite {
                     ));
                 }
             }
+            if let Some(statement) = &shell.statement {
+                for provider in &statement.providers {
+                    if crate::world_caps::PROVIDER_REGISTRY.get(provider).is_none() {
+                        return Err(format!(
+                            "shell `{}` declares unknown provider `{provider}`",
+                            shell.name
+                        ));
+                    }
+                }
+            }
         }
         Ok(suite)
     }
