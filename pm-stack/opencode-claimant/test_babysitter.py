@@ -463,6 +463,10 @@ class TestPoolStateFreshness(unittest.TestCase):
                     )
                     self.assertEqual(rec["pool_state"], "read" if fresh else "stale")
                     self.assertEqual(rec["verdicts"]["ses_a"]["pool_walled"], fresh)
+                    self.assertEqual(
+                        rec["verdicts"]["ses_a"]["verdict"],
+                        "walled" if fresh else "stalled",
+                    )
                     self.assertEqual(rec["pools"]["opencode-route"]["percent"], 100 if fresh else None)
             self.assertFalse((state_dir / "babysitter-state.json").exists())
             self.assertFalse((state_dir / "babysitter-rounds.jsonl").exists())
