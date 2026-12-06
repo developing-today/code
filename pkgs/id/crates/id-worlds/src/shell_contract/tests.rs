@@ -191,6 +191,20 @@ fn public_suite_profile_requires_an_exact_contract_pin_and_closed_manifest_shape
     unknown_top_level["claimed_compatible_revisions"] = json!([1]);
     assert!(PublicShellSuite::parse(&unknown_top_level.to_string(), contract()).is_err());
 
+    let mut missing_recording = good.clone();
+    missing_recording["shells"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("session");
+    assert!(PublicShellSuite::parse(&missing_recording.to_string(), contract()).is_err());
+
+    let mut missing_statement = good.clone();
+    missing_statement["shells"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("statement");
+    assert!(PublicShellSuite::parse(&missing_statement.to_string(), contract()).is_err());
+
     let mut unknown_statement_claim = good.clone();
     unknown_statement_claim["shells"][0]["statement"]["renders"] = json!(["snapshot"]);
     assert!(PublicShellSuite::parse(&unknown_statement_claim.to_string(), contract()).is_err());

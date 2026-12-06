@@ -817,11 +817,12 @@ pub struct PublicSuiteShell {
     /// Target triple the artifact claims to support.
     pub target: String,
     /// Capability statement assessed against the pinned contract.
-    pub statement: Option<PublicCapabilityStatement>,
+    pub statement: PublicCapabilityStatement,
     /// Explicitly unclaimed areas of the shell.
     #[serde(default)]
     pub exclusions: Vec<String>,
     /// Transcript path relative to the manifest, when recorded.
+    #[serde(deserialize_with = "deserialize_required_option")]
     pub session: Option<String>,
 }
 
@@ -850,6 +851,14 @@ pub struct PublicCapabilityStatement {
     pub providers: Vec<String>,
     /// Client frames its submitted workflow must exercise.
     pub workflow: Vec<String>,
+}
+
+fn deserialize_required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
 }
 
 impl PublicShellSuite {
@@ -901,14 +910,12 @@ impl PublicShellSuite {
                     ));
                 }
             }
-            if let Some(statement) = &shell.statement {
-                for provider in &statement.providers {
-                    if crate::world_caps::PROVIDER_REGISTRY.get(provider).is_none() {
-                        return Err(format!(
-                            "shell `{}` declares unknown provider `{provider}`",
-                            shell.name
-                        ));
-                    }
+            for provider in &shell.statement.providers {
+                if crate::world_caps::PROVIDER_REGISTRY.get(provider).is_none() {
+                    return Err(format!(
+                        "shell `{}` declares unknown provider `{provider}`",
+                        shell.name
+                    ));
                 }
             }
         }
@@ -925,15 +932,12 @@ impl PublicShellSuite {
                 .iter()
                 .map(|shell| SuiteShell {
                     name: shell.name.clone(),
-                    statement: shell
-                        .statement
-                        .as_ref()
-                        .map(|statement| CapabilityStatement {
-                            sends: statement.sends.clone(),
-                            presents: statement.presents.clone(),
-                            providers: statement.providers.clone(),
-                            workflow: statement.workflow.clone(),
-                        }),
+                    statement: Some(CapabilityStatement {
+                        sends: shell.statement.sends.clone(),
+                        presents: shell.statement.presents.clone(),
+                        providers: shell.statement.providers.clone(),
+                        workflow: shell.statement.workflow.clone(),
+                    }),
                     session: shell.session.clone(),
                 })
                 .collect(),

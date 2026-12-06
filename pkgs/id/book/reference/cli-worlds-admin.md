@@ -232,7 +232,8 @@ Example — emit the evidence-bound report:
 $ id world contract --check-suite ./suite.json --json > report.json
 ```
 
-External authors should use `suite: "id-shell-conformance-suite"`, version `1`.
+External authors should use `suite: "id-shell-conformance-suite"`, version `1`,
+as described by [`shell-conformance-suite.v1.schema.json`](../../contract/shell-conformance-suite.v1.schema.json).
 The manifest pins the runner's embedded contract with its exact `version`,
 `revision` and `digest` (`blake3:<64 lowercase hex digits>`). Each shell entry
 requires an artifact name, version and BLAKE3 digest plus a target triple;
