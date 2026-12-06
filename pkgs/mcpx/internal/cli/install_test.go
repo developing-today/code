@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
+	"github.com/tailscale/hujson"
 )
 
 // The config itself is the oracle: after install, OpenCode must see one local
@@ -118,6 +119,73 @@ func TestInstallOpenCodeConfigPreservesOtherMCPServers(t *testing.T) {
 	if _, ok := servers["mcpx"]; !ok {
 		t.Fatalf("install did not add mcpx: %#v", servers)
 	}
+}
+
+// FuzzInstallOpenCodeConfigIsIdempotent treats the parsed config and the
+// second-run byte equality as its oracle: any valid, non-conflicting object
+// gains one mcpx server, then a repeat is an exact no-op.
+func FuzzInstallOpenCodeConfigIsIdempotent(f *testing.F) {
+	f.Add(`{"model":"example/model"}`)
+	f.Add("{\n  // existing comment\n  \"mcp\": {\"servers\": {\"docs\": {\"type\": \"remote\", \"url\": \"https://docs.example/mcp\"},},},\n}")
+	f.Add(`{"mcp":{}}`)
+	f.Fuzz(func(t *testing.T, input string) {
+		if len(input) > 1<<20 {
+			t.Skip()
+		}
+		standard, err := hujson.Standardize([]byte(input))
+		if err != nil {
+			t.Skip()
+		}
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(standard, &top); err != nil || top == nil {
+			t.Skip()
+		}
+		if mcpRaw, ok := top["mcp"]; ok {
+			mcp, err := decodeConfigObject(mcpRaw)
+			if err != nil {
+				t.Skip()
+			}
+			if serversRaw, ok := mcp["servers"]; ok {
+				servers, err := decodeConfigObject(serversRaw)
+				if err != nil {
+					t.Skip()
+				}
+				if _, exists := servers[openCodeServerName]; exists {
+					t.Skip()
+				}
+			}
+		}
+
+		path := filepath.Join(t.TempDir(), "opencode.jsonc")
+		if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		changed, err := installOpenCodeConfig(path)
+		if err != nil {
+			t.Fatalf("install valid config: %v", err)
+		}
+		if !changed {
+			t.Fatal("first install did not add mcpx")
+		}
+		first, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err = installOpenCodeConfig(path)
+		if err != nil {
+			t.Fatalf("repeat install: %v", err)
+		}
+		if changed {
+			t.Fatal("repeat install reported a change")
+		}
+		second, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(second, first) {
+			t.Fatalf("repeat install changed bytes\nfirst: %s\nsecond: %s", first, second)
+		}
+	})
 }
 
 func TestInstallOpenCodeConfigReportsMalformedInput(t *testing.T) {
