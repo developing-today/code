@@ -23,6 +23,7 @@ import {
   normalizeNotifyClass,
   notifyFlushDue,
   notifyTargets,
+  NOTIFY_RETRY_MIN_MS,
   settleNotifyDelivery,
   validateNotifyEvent,
   type MirroredSubscription,
@@ -297,6 +298,27 @@ describe("POST /notify (Durable Object wiring)", () => {
     const status = await (await worker.fetch(new Request("https://pm-notify.example.workers.dev/status"), env)).json();
     expect(status).toMatchObject({ pendingNotify: 1 });
     expect(status.lastNotifyDelivery).toMatchObject({ eventId: "proof-1", outcome: "held", holdReason: "no-targets" });
+  });
+
+  test("flushing another due event does not mask the posted event's delivery result", async () => {
+    const { env, values } = fixture();
+    await worker.fetch(notifyRequest(evt({ eventId: "older-A" }), TEST_SECRET), env);
+
+    const state = values.get("relay-state") as {
+      pendingNotify: { eventId: string; lastAttemptAt: number | null }[];
+      notifyDeliveries: { eventId: string; outcome: string }[];
+    };
+    state.pendingNotify[0].lastAttemptAt = Date.now() - NOTIFY_RETRY_MIN_MS - 1;
+    values.set("relay-state", state);
+
+    const response = await worker.fetch(notifyRequest(evt({ eventId: "current-B" }), TEST_SECRET), env);
+    const result = await response.json();
+    const persisted = values.get("relay-state") as { notifyDeliveries: { eventId: string; outcome: string }[] };
+
+    expect(response.status).toBe(200);
+    expect(result).toMatchObject({ ok: true, outcome: "held", eventId: "current-B" });
+    expect(result.delivery).toMatchObject({ eventId: "current-B", outcome: "held", holdReason: "no-targets" });
+    expect(persisted.notifyDeliveries.map((record) => record.eventId)).toEqual(["older-A", "current-B", "older-A"]);
   });
 
   test("a later subscription snapshot flushes the held event (send attempted, VAPID absence recorded)", async () => {
