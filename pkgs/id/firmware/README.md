@@ -49,8 +49,9 @@ requirements, not existing Rust symbols):
 
 1. Construct and verify the signed `SetupStatement` with the specified
    `id-setup-v1` domains, genesis marker, identity and generation-1 RecoverySet
-   hash. Use the shared canonical representation and published test vectors,
-   not a firmware-local envelope.
+   hash. Use the shared canonical representation, cross-implementation hash
+   agreement and #5888's published derivation vector, not a firmware-local
+   envelope.
 2. Construct, canonically encode, sign and verify the ten-slot `RecoverySet`,
    including its identity/generation linkage and the #5888 derivation vector.
    Recovery-code generation and transcription proof belong to that shared
@@ -70,7 +71,8 @@ firmware-only ownership; closing those design tickets did not implement it.
 
 Once that shared seam exists, begin with a failing host oracle named after
 [platform design §2](../../../doc/2026-11-09_design_id5783.md), #5884's
-publish-before-created ordering, and #5888's canonical RecoverySet rules.
+publish-before-created ordering, #5888's RecoverySet shape and derivation
+rules, and the shared canonical encoding required by #5884.
 Inject storage/entropy/publication failures without substituting a fake
 verifier for the shared protocol. Test malformed/substituted/tampered inputs,
 interrupted publication and same-key resume. Model reset/interruption
