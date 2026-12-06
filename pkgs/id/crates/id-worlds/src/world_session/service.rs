@@ -426,8 +426,54 @@ impl WorldService {
         user: &str,
         spec: &crate::world_compile::FunctionSpec,
     ) -> Result<crate::world_functions::PublishAccepted, String> {
-        let _ = (supplied_admin, user, spec);
-        Err("function source publication is not enabled".to_owned())
+        self.authorize_admin(supplied_admin)
+            .map_err(|_| "compile denied".to_owned())?;
+        let compiler = self
+            .compiler
+            .as_ref()
+            .ok_or("compilation is not enabled on this server")?;
+        // Bound compiler concurrency before spawning, shared with uploads.
+        let _permit = self
+            .try_reserve_module_upload()
+            .map_err(|error| format!("compile admission refused: {error:?}"))?;
+        let effective = self
+            .world
+            .caps_report()
+            .await
+            .map_err(|error| format!("compile failed: {error:#}"))?
+            .effective;
+        if spec.granted.iter().any(|grant| !effective.contains(grant)) {
+            return Err("function grants exceed the world's effective capabilities".to_owned());
+        }
+        let platform = crate::world_compile::FunctionPlatform::new(compiler.platform_dir.clone())
+            .map_err(|error| format!("function platform unavailable: {error:#}"))?;
+        // No artifact, platform path or executable comes from the submission.
+        // Compile outside the actor: its normal ticks continue throughout.
+        let artifact = if let Some(cache) = compiler.cache() {
+            crate::world_compile::compile_function_cached(
+                spec,
+                &platform,
+                &compiler.roc_bin,
+                COMPILE_TIMEOUT,
+                cache,
+                user,
+                crate::world_cache::CacheScope::Author,
+            )
+            .await
+        } else {
+            crate::world_compile::compile_function(
+                spec,
+                &platform,
+                &compiler.roc_bin,
+                COMPILE_TIMEOUT,
+            )
+            .await
+        }
+        .map_err(|error| format!("compile failed: {error:#}"))?;
+        self.world
+            .publish_compiled_function(user, artifact, spec.seed)
+            .await
+            .map_err(|error| format!("publish failed: {error:#}"))
     }
 
     /// Attach the world's records document and start mirroring program
