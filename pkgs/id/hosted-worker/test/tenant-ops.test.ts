@@ -207,6 +207,58 @@ async function provisionedToActive(db: DatabaseSync, ops: TenantOpsDO) {
   assert.equal(res.body.state, "active");
 }
 
+// Oracle: #20353's platform-only control path derives upload identity from
+// the persisted tenant row and cannot treat an upload as activation.
+test("tenant Worker upload is platform-only, row-bound and never activates routing", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const provider = new FakeProvider();
+  provider.onCreate = async () => ({ dbId: databaseId });
+  const uploads: Array<Record<string, unknown>> = [];
+  const ops = makeOps(db, {
+    TENANT_DB_PROVIDER: provider,
+    TENANT_WORKER_UPLOADER: {
+      async upload(intent: Record<string, unknown>) {
+        uploads.push(intent);
+        return { ...intent, scriptName: `tenant-d1-${databaseId}`, moduleDigest: "a".repeat(64) };
+      },
+    },
+  });
+  await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "eu" });
+  await post(ops, "/v1/tenant/provision", PLATFORM);
+  assert.equal((await post(ops, "/v1/tenant/worker/upload", OWNER)).status, 403);
+  assert.equal(uploads.length, 0);
+  const response = await post(ops, "/v1/tenant/worker/upload", PLATFORM, {
+    tenantId: OTHER_BINDING, databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", jurisdiction: "us",
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(uploads, [{ tenantId: BINDING, databaseId, jurisdiction: "eu" }]);
+  assert.equal(response.body.activated, false);
+  assert.equal(tenantRow(db)?.state, "db_ready");
+  assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get() !== undefined, true);
+  assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 200, "retry uses the same deterministic upload");
+  assert.deepEqual(uploads[1], uploads[0]);
+});
+
+test("tenant Worker upload refuses absent uploader and mismatched receipts without activation", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const provider = new FakeProvider();
+  provider.onCreate = async () => ({ dbId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" });
+  const ops = makeOps(db, { TENANT_DB_PROVIDER: provider });
+  await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
+  await post(ops, "/v1/tenant/provision", PLATFORM);
+  assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
+  const wrong = makeOps(db, { TENANT_WORKER_UPLOADER: { async upload() {
+    return { tenantId: OTHER_BINDING, databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      scriptName: "tenant-d1-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", moduleDigest: "b".repeat(64) };
+  } } });
+  assert.equal((await post(wrong, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
+  assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get(), undefined);
+  assert.equal(tenantRow(db)?.state, "db_ready");
+});
+
 test("the §4 lifecycle, end to end, with two-phase deletion", async () => {
   const db = freshTenancyDb();
   seedBinding(db);
