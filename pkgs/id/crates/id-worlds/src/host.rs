@@ -2045,13 +2045,22 @@ pub fn settings_body(file: &HostFile, world: &str) -> Result<serde_json::Value> 
         .worlds
         .get(world)
         .with_context(|| format!("no world {world:?} in this data root"))?;
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "world": world,
         "state": record.state,
         "pinned": record.pinned,
         "wake": record.wake,
         "disk_limit_bytes": record.disk_limit_bytes,
-    }))
+    });
+    // Partition facts (#3898) appear only once bound, so an unbound world's
+    // settings read as before.
+    if let Some(jurisdiction) = record.jurisdiction() {
+        body["jurisdiction"] = serde_json::json!(jurisdiction);
+    }
+    if !record.regions.is_empty() {
+        body["regions"] = serde_json::json!(record.regions);
+    }
+    Ok(body)
 }
 
 /// Take a due snapshot set of a live world, then prune its sets (#13739).
@@ -2638,6 +2647,38 @@ impl Supervisor {
         next.set_pinned(name, pinned)?;
         next.save(&self.root)?;
         self.file = next;
+        Ok(())
+    }
+
+    /// Bind `name` to `jurisdiction` and save (#3898). Repeating the
+    /// same binding writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails.
+    pub fn bind_jurisdiction(&mut self, name: &str, jurisdiction: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.bind_jurisdiction(name, jurisdiction)?;
+        if next != self.file {
+            next.save(&self.root)?;
+            self.file = next;
+        }
+        Ok(())
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard`
+    /// and save (#3898). Repeating the same binding writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_region`], and when the save fails.
+    pub fn bind_region(&mut self, name: &str, region: &str, shard: &str) -> Result<()> {
+        let mut next = self.file.clone();
+        next.bind_region(name, region, shard)?;
+        if next != self.file {
+            next.save(&self.root)?;
+            self.file = next;
+        }
         Ok(())
     }
 
