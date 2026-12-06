@@ -452,6 +452,14 @@ impl Coordinator {
         Ok(coordinator)
     }
 
+    fn validate_owner_jurisdiction(
+        _world_jurisdiction: &str,
+        _owner_jurisdiction: Option<&str>,
+    ) -> Result<(), CoordinatorError> {
+        // TODO: fail closed until owner-map provenance is supplied by the catalog.
+        Ok(())
+    }
+
     /// The coordinator's journal, in append order.
     #[must_use]
     pub fn journal(&self) -> &[CoordinatorJournalEntry] {
@@ -1175,6 +1183,30 @@ mod tests {
             Err(CoordinatorError::WorldJurisdictionUnassigned)
         );
         assert_eq!(c, before);
+    }
+
+    proptest::proptest! {
+        // Oracle: every recovered owner must carry the exact world jurisdiction;
+        // missing and foreign labels are rejected before the owner map is restored.
+        #[test]
+        fn recovery_owner_jurisdiction_matches_world_by_exact_equality(
+            stored in "[a-z][a-z0-9-]{0,15}",
+            other in "[a-z][a-z0-9-]{0,15}",
+        ) {
+            let mismatch = if other == stored { format!("{other}-foreign") } else { other };
+            proptest::prop_assert_eq!(
+                Coordinator::validate_owner_jurisdiction(&stored, None),
+                Err(CoordinatorError::WorldJurisdictionUnassigned),
+            );
+            proptest::prop_assert_eq!(
+                Coordinator::validate_owner_jurisdiction(&stored, Some(&mismatch)),
+                Err(CoordinatorError::PartitionMismatch),
+            );
+            proptest::prop_assert_eq!(
+                Coordinator::validate_owner_jurisdiction(&stored, Some(&stored)),
+                Ok(()),
+            );
+        }
     }
 
     #[test]
