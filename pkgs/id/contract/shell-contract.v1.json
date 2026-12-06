@@ -1,7 +1,7 @@
 {
   "contract": "id-shell",
   "version": 1,
-  "revision": 21,
+  "revision": 22,
   "description": "The client-server frame protocol every id shell (terminal, web, native) speaks to a world host. Version 1 is the protocol behind the /id-world/1 ALPN. A shell sends only frames and fields named here; it ignores server frame types and fields it does not know. Additive changes bump `revision`; removing or changing a frame or field needs version 2 and a new ALPN. Event-producing frames must name their stable world-event contract here.",
   "max_frame_bytes": 1048576,
   "routing_fields": ["world"],
@@ -115,6 +115,13 @@
       "phases": ["opening"],
       "opens": "closed",
       "fields": { "admin_token": "string", "module_hash": "string" }
+    },
+    "discover_updates": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Admin-only read-only discovery over offered signed bundle records. Auth precedes world lookup; never creates a world or applies an update. Reports only newer verified releases of the active author/name line and indexed verification errors.",
+      "fields": { "admin_token": "string?", "offered": "array" }
     },
     "event_history_admin": {
       "class": "admin",
@@ -470,6 +477,11 @@
     "records": {
       "class": "reply",
       "fields": { "sequence": "u64", "records": "object", "next_after": "string?" }
+    },
+    "updates_discovered": {
+      "class": "reply",
+      "description": "Discovery result: verified candidate identities and [offered index, verification error] pairs. Does not modify the install, running state or journal.",
+      "fields": { "candidates": "array", "unverified": "array" }
     },
     "event_history_begin": {
       "class": "reply",

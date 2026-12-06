@@ -688,6 +688,77 @@ async fn account_surface_rate_limit_trips() {
 }
 
 #[tokio::test]
+async fn session_lists_own_doors_including_retained_unlinked_history() {
+    let h = harness().await;
+    let cookie = local_session(&h).await;
+
+    // The seeded config account holds the local and google doors as
+    // active links; unlink google so one door is retained as history.
+    assert!(
+        h.identities
+            .unlink("google", GOOGLE_SUB, "operator-cli")
+            .unwrap()
+    );
+    // A pending claim for the same account appears in the link read
+    // too, distinct from its current doors.
+    register_claim(&h, "google", PENDING_SUB, "drew");
+    // A separately enrolled account must not leak its identity rows.
+    h.identities
+        .enroll("github", "other-account-sub", "test")
+        .unwrap();
+
+    let mut req = h.client.get(format!("{}/account/links", h.issuer));
+    req = req.header(header::COOKIE, &cookie);
+    let resp = req.send().await.expect("links list");
+    assert_eq!(resp.status(), 200, "links list succeeds");
+    let body: serde_json::Value = resp.json().await.expect("links json");
+    assert_eq!(body["account_id"], "drew");
+
+    let links = body["links"].as_array().expect("links array");
+    assert!(
+        links.iter().all(|l| l["subject"] != "other-account-sub"),
+        "identity rows belonging to another account are not disclosed"
+    );
+    // Local door is active and still a live sign-in path.
+    assert!(links.iter().any(|l| l["provider"] == "devtoday-local"
+        && l["status"] == "active"
+        && l["unlinked_at"].is_null()));
+    // The unlinked Google door is retained with its unlink time —
+    // history continuity the acceptance requires, not a vanished row.
+    assert!(links.iter().any(|l| l["provider"] == "google"
+        && l["subject"] == GOOGLE_SUB
+        && l["status"] == "unlinked"
+        && !l["unlinked_at"].is_null()));
+    // A pending claim is present but distinguishable from a door.
+    assert!(
+        links
+            .iter()
+            .any(|l| l["subject"] == PENDING_SUB && l["status"] == "pending")
+    );
+
+    assert!(audit_has(
+        &h,
+        "account",
+        "allowed",
+        "links_listed",
+        "devtoday-local:drew"
+    ));
+}
+
+#[tokio::test]
+async fn session_links_listing_without_session_is_denied() {
+    let h = harness().await;
+    let resp = h
+        .client
+        .get(format!("{}/account/links", h.issuer))
+        .send()
+        .await
+        .expect("links list without session");
+    assert_eq!(resp.status(), 401, "no session is denied");
+    assert!(audit_has(&h, "account", "denied", "no_session", ""));
+}
+
+#[tokio::test]
 async fn session_establishment_rate_limit_stops_issuing_cookies() {
     let h = harness().await;
     // Ten logins establish sessions; the eleventh still signs in

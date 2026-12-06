@@ -643,7 +643,7 @@ fn physical_ceiling_never_connects_to_tiers_above() {
     assert!(res.scanned.iter().all(|n| !n.contains("secret")));
     assert!(res.hits.iter().all(|h| h.chunk_id != sid));
 
-    // Shareable caller sees only the public tier.
+    // Public caller sees only the public tier.
     let f = filters("shareable");
     let res = fanout_scan(
         &set,

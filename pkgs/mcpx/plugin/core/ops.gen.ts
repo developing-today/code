@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "fadd706e9714c00044e41239f8a75c9865f5a4c838d466815c837e7dd9e3f1b1"
+export const OPERATION_FINGERPRINT = "3a6009d1ac71393e12ce50215d51341b7986d18bffbdaa71a53317c73755af4f"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -786,6 +786,14 @@ export const OPS: Record<string, OpSpec> = {
   session_release: {
     method: "POST",
     path: "/v1/session/release",
+    params: {
+      session: { in: "body", required: true },
+    },
+    response: "json",
+  },
+  session_resume: {
+    method: "POST",
+    path: "/v1/session/resume",
     params: {
       session: { in: "body", required: true },
     },
@@ -1626,6 +1634,14 @@ export class DaemonOps {
    */
   sessionRelease(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("session_release", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Rejoin a session's still-warm instances. `POST /v1/session/resume`.
+   * Privileged: it changes the daemon rather than reading it.
+   */
+  sessionResume(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("session_resume", args, opts) as Promise<unknown>
   }
 
   /**

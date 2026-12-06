@@ -142,6 +142,21 @@ impl NodeControl {
                 self.host.set_disk_limit(&world, bytes)?;
                 settings_body(&self.host.snapshot(), &world)
             }
+            ControlRequest::BindJurisdiction {
+                world,
+                jurisdiction,
+            } => {
+                self.host.bind_jurisdiction(&world, &jurisdiction)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
+            ControlRequest::BindRegion {
+                world,
+                region,
+                shard,
+            } => {
+                self.host.bind_region(&world, &region, &shard)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
             ControlRequest::Export { world, path } => {
                 let service = self.hub.open_service(&world).with_context(|| {
                     format!("world {world:?} is not live: start it before exporting")

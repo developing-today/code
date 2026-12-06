@@ -89,6 +89,20 @@ Rollback per store: writer points back at the file; files are retained
 until the move's stability window closes. Reversibility is per store,
 so Move 1 itself ships as a sequence of small PRs.
 
+For saved views (`views.json` → `agg_views`, issue #1744 slice 2),
+`PM_AGG_STORE_BACKEND=file` remains the default and rollback target. Before
+flipping a deployment to `turso`, pause the aggregator, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` as a dry-run, then
+apply only after reviewing the validated source; require its fresh readback
+to verify every imported row. The runtime then reads and mutates only
+`agg_views`, with no file dual-write or outage fallback. Before rollback,
+export the current remote rows and restore `views.json` while the aggregator
+is paused with `bun run scripts/export-views-from-turso.ts --output PATH`
+for the default dry-run, then
+`bun run scripts/export-views-from-turso.ts --output PATH --apply --replace`
+to write and verify the current rows, then switch to `file`. The pre-cutover
+file is stale after remote mutations and is not a rollback copy.
+
 For the actions slice, `actions.json` and `events.json` remain the read
 fallback and source of truth until a separate Move 1 execution slice
 verifies DB reads. If the DB path is unavailable or parity fails, keep
@@ -142,7 +156,17 @@ DB filename/schema/restore path not evidenced in checked-in code).
 
 - **Backup-leg slice** (P0): `pmp_links` export on all three archive
   legs, verified.
-- **Move-1 execution slices**: one per store group above.
+- **Move-1 execution slices**: one per store group above. The roadmap-
+  annotations runtime adapter now follows `PM_AGG_STORE_BACKEND` and
+  uses `agg_roadmap_annotations` plus `agg_roadmap_annotation_aliases`
+  in Turso mode. The explicit dry-run-first importer remains the copy
+  step; this code path does not claim a live copy, deployment, or stable
+  Move-1 window.
+- **Rollback for a Turso-backed store**: `file` remains an explicit
+  backend, not an automatic fallback. After remote writes, restore a
+  verified remote snapshot into the configured file before selecting
+  `file`; otherwise the retained pre-cutover JSON can be stale. Never
+  dual-write just to keep a rollback file current.
 - **Move-2 execution slice**: gated on P0 + Move-1 stability.
 - **Moves-3+ slices**: one per native service, #3142-gated.
 - **Criterion-3 slice**: after all moves, verify no private
