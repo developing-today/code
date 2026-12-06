@@ -84,6 +84,7 @@ pub fn project_board_navigation(
                 id: object_id(hash),
                 kind,
                 created_at: *at,
+                disputed: false,
             })
             .with_context(|| format!("insert visible board navigation node {hash}"))?;
         let actor = actor_id(&record.artifact.author);
@@ -93,6 +94,7 @@ pub fn project_board_navigation(
                     id: actor.clone(),
                     kind: NodeKind::Actor,
                     created_at: *at,
+                    disputed: false,
                 })
                 .context("insert board author navigation node")?;
         }
@@ -102,6 +104,8 @@ pub fn project_board_navigation(
                 from: object_id(hash),
                 to: actor,
                 created_at: *at,
+                part_anchor: None,
+                disputed: false,
             })
             .with_context(|| format!("insert board author edge for {hash}"))?;
     }
@@ -122,6 +126,8 @@ pub fn project_board_navigation(
                 from: object_id(&container),
                 to: object_id(&member),
                 created_at: *at,
+                part_anchor: None,
+                disputed: false,
             })
             .with_context(|| format!("insert visible containment for {member}"))?;
     }
@@ -145,6 +151,8 @@ pub fn project_board_navigation(
                         from: note_id,
                         to: post_id.clone(),
                         created_at: *at,
+                        part_anchor: None,
+                        disputed: false,
                     })
                     .context("insert authorized shared-note edge")?;
             }
@@ -166,6 +174,8 @@ pub fn project_board_navigation(
                                 from: post_id,
                                 to: version_id,
                                 created_at: *at,
+                                part_anchor: None,
+                                disputed: false,
                             })
                             .context("insert authorized exact-version anchor")?;
                     }
@@ -409,6 +419,7 @@ mod tests {
                 id: id(&note),
                 kind: NodeKind::Note,
                 created_at: 1,
+                disputed: false,
             })
             .unwrap();
         let result =
