@@ -1410,7 +1410,11 @@ export class UserDO {
       },
       beforeBatchCommit: () => this.commitPoint(),
       afterBatchCommit: (outcomes) => {
-        if (outcomes.some((outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork")) {
+        if (
+          outcomes.some(
+            (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+          )
+        ) {
           this.commit();
         }
       },

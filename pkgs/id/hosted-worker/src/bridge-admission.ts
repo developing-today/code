@@ -195,7 +195,11 @@ export function parseB02SnapshotWire(body: Uint8Array): B02Snapshot {
     throw new FailClosed(400, "invalid_bridge_revocation_snapshot", "B02 snapshot body is not UTF-8 JSON");
   }
   if (typeof value !== "object" || value === null || value.version !== 1 || !Array.isArray(value.records)) {
-    throw new FailClosed(400, "invalid_bridge_revocation_snapshot", "B02 snapshot must be a version 1 object with records");
+    throw new FailClosed(
+      400,
+      "invalid_bridge_revocation_snapshot",
+      "B02 snapshot must be a version 1 object with records",
+    );
   }
   const records = (value.records as Record<string, unknown>[]).map((item): B02BridgeRevocation => {
     if (typeof item !== "object" || item === null) {
@@ -296,7 +300,11 @@ export class BridgeRevocationRegistry {
       }
       if (next.sequence === prior.sequence) {
         if (encodeStored(next) === encodeStored(prior)) return { installed: false, sequence: prior.sequence };
-        throw new FailClosed(409, "bridge_revocation_conflict", "B02 snapshot sequence is already bound to other content");
+        throw new FailClosed(
+          409,
+          "bridge_revocation_conflict",
+          "B02 snapshot sequence is already bound to other content",
+        );
       }
       const byId = new Map(next.records.map((record) => [record.recordId, JSON.stringify(record)]));
       for (const record of prior.records) {
@@ -358,8 +366,7 @@ export class BridgeRevocationRegistry {
     }
     const records = snapshot.records;
     const active = (record: B02BridgeRevocation): boolean =>
-      atMs >= record.effectiveFromMs &&
-      (record.effectiveUntilMs === null || atMs < record.effectiveUntilMs);
+      atMs >= record.effectiveFromMs && (record.effectiveUntilMs === null || atMs < record.effectiveUntilMs);
     if (
       records.some(
         (record) =>
@@ -368,12 +375,15 @@ export class BridgeRevocationRegistry {
           active(record),
       )
     ) {
-      throw new FailClosed(403, "bridge_peer_revoked", "the Bridge peer is disabled or its key is revoked at admission time");
+      throw new FailClosed(
+        403,
+        "bridge_peer_revoked",
+        "the Bridge peer is disabled or its key is revoked at admission time",
+      );
     }
     if (
       records.some(
-        (record) =>
-          record.subject.kind === "key" && authorKeys.includes(record.subject.value) && active(record),
+        (record) => record.subject.kind === "key" && authorKeys.includes(record.subject.value) && active(record),
       )
     ) {
       throw new FailClosed(403, "bridge_author_revoked", "an event-author key is revoked at admission time");
@@ -510,7 +520,9 @@ function duplicateOutcomes(eventIds: readonly string[]): IngestOutcome[] {
 }
 
 function commitHasMutation(outcomes: readonly IngestOutcome[]): boolean {
-  return outcomes.some((outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork");
+  return outcomes.some(
+    (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+  );
 }
 
 async function deliverOutbox(
@@ -526,7 +538,10 @@ async function deliverOutbox(
     if (journal.metaGet(key) === "delivered") continue;
     // Persist before delivery. A crash after the callback runs is
     // retried by stable ID and therefore remains at-least-once.
-    journal.metaSet(key, JSON.stringify({ status: "pending", hookId: hook.id, eventId, operationId: input.operationId }));
+    journal.metaSet(
+      key,
+      JSON.stringify({ status: "pending", hookId: hook.id, eventId, operationId: input.operationId }),
+    );
     try {
       await hook.deliver(eventId, input, outcomes);
       journal.metaSet(key, "delivered");
@@ -543,7 +558,11 @@ export async function admitHostedBridgeBatch(args: AdmitHostedBridgeBatchArgs): 
   try {
     assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
   } catch (error) {
-    throw new FailClosed(403, "bridge_receipt_invalid", error instanceof Error ? error.message : "invalid Bridge receipt");
+    throw new FailClosed(
+      403,
+      "bridge_receipt_invalid",
+      error instanceof Error ? error.message : "invalid Bridge receipt",
+    );
   }
   if (!sameBytes(encodeBatch(rawEvents), wireBatch)) {
     throw new FailClosed(400, "bridge_batch_mismatch", "Bridge events do not match the receipted batch");
@@ -632,7 +651,11 @@ export async function admitHostedBridgeBatch(args: AdmitHostedBridgeBatchArgs): 
   try {
     assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
   } catch (error) {
-    throw new FailClosed(403, "bridge_receipt_changed", error instanceof Error ? error.message : "Bridge receipt changed");
+    throw new FailClosed(
+      403,
+      "bridge_receipt_changed",
+      error instanceof Error ? error.message : "Bridge receipt changed",
+    );
   }
   revocations.check(receipt.peerId, authorKeys, args.currentTimeMs?.() ?? Date.now(), bindingId);
   await args.beforeCommit?.(input);

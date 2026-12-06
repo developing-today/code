@@ -8,11 +8,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
-import {
-  BridgeRevocationRegistry,
-  type BridgeOutboxHook,
-  type BridgePrepareHook,
-} from "../src/bridge-admission.ts";
+import { BridgeRevocationRegistry, type BridgeOutboxHook, type BridgePrepareHook } from "../src/bridge-admission.ts";
 import { BridgeStore, BRIDGE_SCHEMA } from "../src/bridge-store.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -361,7 +357,10 @@ test("hosted admission orders prepare, commit and outbox and deduplicates exact 
   );
   assert.equal(first.status, 200);
   const firstOutcomes = (await first.json()) as { outcomes: { kind: string }[] };
-  assert.deepEqual(firstOutcomes.outcomes.map((outcome) => outcome.kind), ["accepted", "accepted"]);
+  assert.deepEqual(
+    firstOutcomes.outcomes.map((outcome) => outcome.kind),
+    ["accepted", "accepted"],
+  );
   assert.deepEqual(trace.slice(0, 2), ["prepare-a", "prepare-z"]);
   assert.match(trace[2] ?? "", /^outbox:/);
 
@@ -373,7 +372,10 @@ test("hosted admission orders prepare, commit and outbox and deduplicates exact 
   );
   assert.equal(second.status, 200);
   const replayOutcomes = (await second.json()) as { outcomes: { kind: string }[] };
-  assert.deepEqual(replayOutcomes.outcomes.map((outcome) => outcome.kind), ["duplicate", "duplicate"]);
+  assert.deepEqual(
+    replayOutcomes.outcomes.map((outcome) => outcome.kind),
+    ["duplicate", "duplicate"],
+  );
   assert.deepEqual(new BridgeStore(sql as never).canonical(), beforeReplay);
   assert.equal(trace.length, 3, "exact replay skips prepare and delivered outbox hooks");
 });
@@ -1037,7 +1039,7 @@ test("admission refuses once the installed B02 snapshot is stale or lost, leavin
   assert.equal((await pushOne(doA, root, event)).status, 200);
 
   // Partially written or corrupted state is refused, not read as empty.
-  new BridgeStore(sql as never).metaSet("bridge:b02:revocations:v1", "{\"version\":2,\"synchronized\":true");
+  new BridgeStore(sql as never).metaSet("bridge:b02:revocations:v1", '{"version":2,"synchronized":true');
   const second = (await chainOf(author, 2))[1];
   assert.equal((await pushOne(doA, root, second)).status, 503);
   assert.equal(new BridgeStore(sql as never).heldEvent(second.id), null);
