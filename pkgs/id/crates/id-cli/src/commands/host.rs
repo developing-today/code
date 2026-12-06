@@ -125,6 +125,19 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             )
             .await
         }
+        HostCommand::Jurisdiction {
+            root,
+            world,
+            jurisdiction,
+            json,
+        } => settings_act(&root, Setting::Jurisdiction(jurisdiction), world, json).await,
+        HostCommand::Region {
+            root,
+            world,
+            region,
+            shard,
+            json,
+        } => settings_act(&root, Setting::Region { region, shard }, world, json).await,
         HostCommand::Key { root } => {
             let key = host_key(&root).await?;
             println!("{}", hex_of(key.verifying_key().as_bytes()));
@@ -657,11 +670,18 @@ fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -
 }
 
 /// A per-world setting an operator changes (#10694).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Setting {
     Pinned(bool),
     Wake(WakeMode),
     DiskLimit(Option<u64>),
+    /// A permanent jurisdiction binding (#3898).
+    Jurisdiction(String),
+    /// A permanent region-to-shard binding (#3898).
+    Region {
+        region: String,
+        shard: String,
+    },
 }
 
 /// The CPU and memory bounds the world runs under, marked as its own
@@ -748,18 +768,27 @@ async fn settings_act(
     #[cfg(unix)]
     let answered: Option<std::result::Result<serde_json::Value, String>> = {
         use id_worlds::host_control::{ControlRequest, try_request};
-        let message = match setting {
+        let message = match &setting {
             Setting::Pinned(pinned) => ControlRequest::SetPinned {
                 world: world.clone(),
-                pinned,
+                pinned: *pinned,
             },
             Setting::Wake(wake) => ControlRequest::SetWake {
                 world: world.clone(),
-                wake,
+                wake: *wake,
             },
             Setting::DiskLimit(bytes) => ControlRequest::SetDiskLimit {
                 world: world.clone(),
-                bytes,
+                bytes: *bytes,
+            },
+            Setting::Jurisdiction(jurisdiction) => ControlRequest::BindJurisdiction {
+                world: world.clone(),
+                jurisdiction: jurisdiction.clone(),
+            },
+            Setting::Region { region, shard } => ControlRequest::BindRegion {
+                world: world.clone(),
+                region: region.clone(),
+                shard: shard.clone(),
             },
         };
         try_request(root, &message).await?.map(|answer| {
@@ -780,10 +809,14 @@ async fn settings_act(
         None => {
             let mut file = HostFile::read_or_rebuild(root)
                 .with_context(|| format!("reading data root {}", root.display()))?;
-            match setting {
-                Setting::Pinned(pinned) => file.set_pinned(&world, pinned)?,
-                Setting::Wake(wake) => file.set_wake(&world, wake)?,
-                Setting::DiskLimit(limit) => file.set_disk_limit(&world, limit)?,
+            match &setting {
+                Setting::Pinned(pinned) => file.set_pinned(&world, *pinned)?,
+                Setting::Wake(wake) => file.set_wake(&world, *wake)?,
+                Setting::DiskLimit(limit) => file.set_disk_limit(&world, *limit)?,
+                Setting::Jurisdiction(jurisdiction) => {
+                    file.bind_jurisdiction(&world, jurisdiction)?;
+                }
+                Setting::Region { region, shard } => file.bind_region(&world, region, shard)?,
             }
             file.save(root)?;
             settings_body(&file, &world)?
@@ -932,6 +965,14 @@ fn settings_line(body: &serde_json::Value) -> String {
     );
     if let Some(limit) = body["disk_limit_bytes"].as_u64() {
         let _ = write!(line, " disk-limit={limit}");
+    }
+    if let Some(jurisdiction) = body["jurisdiction"].as_str() {
+        let _ = write!(line, " jurisdiction={jurisdiction}");
+    }
+    if let Some(regions) = body["regions"].as_object() {
+        for (region, shard) in regions {
+            let _ = write!(line, " region={region}:{}", shard.as_str().unwrap_or("?"));
+        }
     }
     line.push('\n');
     line
@@ -1346,6 +1387,72 @@ mod tests {
             None
         );
         assert!(parse_disk_limit("lots").is_err());
+    }
+
+    #[tokio::test]
+    async fn jurisdiction_and_region_bind_in_the_host_file_when_no_host_answers() {
+        let root = tempfile::TempDir::new().unwrap();
+        for name in ["arena", "shard-eu", "shard-us"] {
+            let dir = root.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("journal.jsonl"), "").unwrap();
+        }
+        let bind = |world: &str, label: &str| {
+            settings_act(
+                root.path(),
+                Setting::Jurisdiction(label.to_owned()),
+                world.to_owned(),
+                false,
+            )
+        };
+        let region = |region: &str, shard: &str| {
+            settings_act(
+                root.path(),
+                Setting::Region {
+                    region: region.to_owned(),
+                    shard: shard.to_owned(),
+                },
+                "arena".to_owned(),
+                false,
+            )
+        };
+        bind("arena", "eu").await.unwrap();
+        bind("arena", "eu").await.unwrap();
+        bind("shard-eu", "eu").await.unwrap();
+        bind("shard-us", "us").await.unwrap();
+        region("north", "shard-eu").await.unwrap();
+        region("north", "shard-eu").await.unwrap();
+
+        // Refusals leave the saved host file byte for byte as it was.
+        let before = std::fs::read(HostFile::path_for(root.path())).unwrap();
+        assert!(bind("arena", "us").await.is_err());
+        assert!(bind("nobody", "eu").await.is_err());
+        assert!(bind("shard-eu", "EU").await.is_err());
+        assert!(region("north", "shard-us").await.is_err());
+        assert!(region("south", "shard-us").await.is_err());
+        assert!(region("south", "nobody").await.is_err());
+        assert!(region("south", "arena").await.is_err());
+        assert_eq!(
+            std::fs::read(HostFile::path_for(root.path())).unwrap(),
+            before
+        );
+
+        let file = HostFile::load(root.path()).unwrap();
+        assert_eq!(file.owner_jurisdiction("arena", "north").unwrap(), "eu");
+        let body = settings_body(&file, "arena").unwrap();
+        assert_eq!(body["jurisdiction"], "eu");
+        assert_eq!(body["regions"]["north"], "shard-eu");
+        assert_eq!(
+            settings_line(&body),
+            "arena asleep pinned=false wake=connect jurisdiction=eu region=north:shard-eu\n"
+        );
+        // An unbound world's settings read as they did before #3898.
+        let unbound = settings_body(&file, "shard-us").unwrap();
+        assert!(unbound.get("regions").is_none());
+        assert_eq!(
+            settings_line(&unbound),
+            "shard-us asleep pinned=false wake=connect jurisdiction=us\n"
+        );
     }
 
     #[tokio::test]

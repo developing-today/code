@@ -394,6 +394,23 @@ fn required(
     Ok(array.value(index).to_owned())
 }
 
+/// Reads a non-nullable `i64` column's value as `u64`. `value()` does
+/// not consult the null bitmap, so a NULL slot would otherwise come
+/// back as whatever the values buffer holds (#20420).
+fn required_u64(
+    array: &Int64Array,
+    index: usize,
+    name: &'static str,
+) -> Result<u64, SnapshotError> {
+    if array.is_null(index) {
+        return Err(SnapshotError::Column {
+            column: name,
+            problem: "is NULL in a non-nullable column".to_owned(),
+        });
+    }
+    to_u64(name, array.value(index))
+}
+
 fn optional(array: &StringArray, index: usize) -> Option<String> {
     if array.is_null(index) {
         None
@@ -465,7 +482,7 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
                     host: required(host, index, "host")?,
                     produced_by: optional(produced_by, index),
                     archive_member: optional(archive_member, index),
-                    observed_at: to_u64("observed_at", observed_at.value(index))?,
+                    observed_at: required_u64(observed_at, index, "observed_at")?,
                     access_class: AccessClass::from_token(&access_token).map_err(|_| {
                         SnapshotError::Column {
                             column: "access_class",
@@ -483,9 +500,10 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
                     signer: required(signer, index, "signer")?,
                     metadata_artifact_id: optional(metadata_artifact_id, index),
                     sidecar_ref: required(sidecar_ref, index, "sidecar_ref")?,
-                    asserted_generation: to_u64(
+                    asserted_generation: required_u64(
+                        asserted_generation,
+                        index,
                         "asserted_generation",
-                        asserted_generation.value(index),
                     )?,
                     tombstone_ref: optional(tombstone_ref, index),
                 },

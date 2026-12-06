@@ -142,43 +142,88 @@ async fn translated_drag_and_tap_reach_the_live_host() {
     .expect("Android bridge joins before the deadline")
     .expect("the capability-authorized Iroh session succeeds");
 
+    // Oracle: the host's documented Android secondary-button refusal
+    // (`no_secondary_button`) is a nonfatal update, and the joined stream
+    // still supplies its next view afterwards.
+    session
+        .send_pointer_frame(&serde_json::json!({
+            "type": "pointer", "event": "secondary_press",
+            "environment": "android", "pointer_id": 99, "x": 0, "y": 0,
+        }))
+        .await
+        .expect("the refusal-triggering pointer frame conforms");
+    let refusal = tokio::time::timeout(TIMEOUT, session.next_update())
+        .await
+        .expect("host refusal arrives before the deadline")
+        .expect("refusal does not disconnect the session");
+    assert_eq!(
+        refusal,
+        id_android_remote::RemoteSessionUpdate::InputRefused(
+            id_android_remote::RemoteInputRefusal {
+                event: "secondary_press".to_owned(),
+                reason: "no_secondary_button".to_owned(),
+            }
+        )
+    );
     let mut gestures = AndroidGestures::new();
     let mut outputs = Vec::new();
+    let mut input_queue = id_android_remote::android_input::AndroidInputQueue::default();
     // A drag from cell 0 to cell 1, then a quick tap on the centre cell.
-    outputs.extend(gestures.handle(TouchInput::Down {
+    assert!(input_queue.push_touch(TouchInput::Down {
         pointer_id: 0,
         x: 0,
         y: 0,
         at_ms: 0,
     }));
-    outputs.extend(gestures.handle(TouchInput::Move {
+    assert!(input_queue.push_touch(TouchInput::Move {
         pointer_id: 0,
         x: 1,
         y: 0,
     }));
-    outputs.extend(gestures.handle(TouchInput::Up {
+    assert!(input_queue.push_touch(TouchInput::Up {
         pointer_id: 0,
         x: 1,
         y: 0,
         at_ms: 400,
     }));
-    outputs.extend(gestures.handle(TouchInput::Down {
+    assert!(input_queue.push_fling(1, 0, 1000.0, -500.0));
+    assert!(input_queue.push_touch(TouchInput::Down {
         pointer_id: 0,
         x: 4,
         y: 0,
         at_ms: 1_000,
     }));
-    outputs.extend(gestures.handle(TouchInput::Up {
+    assert!(input_queue.push_touch(TouchInput::Up {
         pointer_id: 0,
         x: 4,
         y: 0,
         at_ms: 1_060,
     }));
-    assert_eq!(
-        outputs.len(),
-        5,
-        "press, drag_move, release, press, release"
+    outputs.extend(
+        input_queue
+            .drain()
+            .flat_map(|sample| gestures.handle(sample)),
     );
+    // Oracle: the same bounded queue drained by JNI produces contract-valid
+    // scroll after release, never alongside the active-contact drag.
+    let events: Vec<_> = outputs
+        .iter()
+        .filter_map(|output| match output {
+            id_worlds::world_session::AndroidGestureOutput::Frame(frame) => frame["event"].as_str(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(&events[..3], &["press", "drag_move", "release"]);
+    assert!(
+        events[3..events.len() - 2]
+            .iter()
+            .all(|event| *event == "scroll")
+    );
+    assert!(
+        events.len() > 5,
+        "fling reaches the real transport as scroll"
+    );
+    assert_eq!(&events[events.len() - 2..], &["press", "release"]);
     let refusals = session
         .send_gesture_outputs(outputs)
         .await

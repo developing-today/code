@@ -1076,6 +1076,12 @@ impl WorldCore {
             EnforcementPoint::WorldMembership,
             subject.as_deref().unwrap_or("guest"),
         )?;
+        if let Some(subject) = subject.as_deref() {
+            ensure!(
+                !self.expelled.contains_key(subject),
+                "this account is expelled from the world"
+            );
+        }
         let active = self
             .capabilities
             .values()
@@ -1142,6 +1148,68 @@ impl WorldCore {
             .and_then(|record| record.subject.as_deref())
             .unwrap_or("guest");
         self.check_world_boundary(EnforcementPoint::BlobStorage, subject)
+    }
+
+    /// Whether `subject` is expelled from the world (#18842).
+    #[must_use]
+    pub fn is_expelled(&self, subject: &str) -> bool {
+        self.expelled.contains_key(subject)
+    }
+
+    /// The live capabilities acting for `subject`, lowest participant id
+    /// first: what an expulsion revokes.
+    pub(crate) fn live_capabilities_for(&self, subject: &str) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .capabilities
+            .iter()
+            .filter(|(_, record)| !record.revoked && record.subject.as_deref() == Some(subject))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Replay an [`JournalEntry::Expelled`] entry. The writer journals the
+    /// revocations of the account's live capabilities before the
+    /// expulsion, so a journal that expels an account still holding one,
+    /// or expels it twice, is inconsistent and refused.
+    pub(crate) fn restore_expulsion(
+        &mut self,
+        subject: String,
+        expulsion: Expulsion,
+    ) -> Result<()> {
+        ensure!(!subject.is_empty(), "journal expels an empty account");
+        ensure!(
+            self.live_capabilities_for(&subject).is_empty(),
+            "journal expels an account that still holds a live capability"
+        );
+        ensure!(
+            self.expelled.insert(subject, expulsion).is_none(),
+            "journal expels an account that is already expelled"
+        );
+        Ok(())
+    }
+
+    /// Replay an [`JournalEntry::Admitted`] entry: it must lift a standing
+    /// expulsion.
+    pub(crate) fn restore_admission(&mut self, subject: &str) -> Result<()> {
+        ensure!(
+            self.expelled.remove(subject).is_some(),
+            "journal admits an account that is not expelled"
+        );
+        Ok(())
+    }
+
+    /// The expulsions a checkpoint re-emits, so compaction keeps them.
+    pub(crate) fn expulsion_entries(&self) -> Vec<JournalEntry> {
+        self.expelled
+            .iter()
+            .map(|(subject, expulsion)| JournalEntry::Expelled {
+                subject: subject.clone(),
+                by: expulsion.by.clone(),
+                at_ms: expulsion.at_ms,
+            })
+            .collect()
     }
 
     /// Revoke a capability and every capability delegated from it. Returns

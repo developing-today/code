@@ -416,7 +416,12 @@ mod tests {
             [
                 ("embed.slot", false, NotOffered, Some(Side::Declared)),
                 ("embed.slot", false, DeclaredNotScanned, None),
-                ("layout.inspect.page", false, NotOffered, Some(Side::Scanned)),
+                (
+                    "layout.inspect.page",
+                    false,
+                    NotOffered,
+                    Some(Side::Scanned)
+                ),
                 ("text", true, ComponentNotOffered, None),
                 ("time.tick", false, ScannedExceedsDeclared, None),
                 ("time.tick", false, NotOffered, Some(Side::Scanned)),

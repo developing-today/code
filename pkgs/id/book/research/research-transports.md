@@ -8,6 +8,10 @@ The snapshot below describes the original audit, not today's HTTP carrier. [#186
 
 The earlier carrier test exercises chat, stream resume and leave. [#19592](https://github.com/developing-today/code/pull/19592) adds the shipped plain-text guest witness: separate join and input requests produce `count=0` and `count=1` on the same SSE stream without another snapshot, and DELETE returns 204. The [exact-head Fleet test](https://github.com/developing-today/fleet/actions/runs/47333424064) passed. This is in-process router evidence, not a live TLS test, a new latency measurement, or a new claim about GraphQL. For current participant-facing framing details see [the web UI and HTTP API](../reference/web-ui.md).
 
+## Current status: a NATS stream adapter in code (2026-12-06)
+
+The long-tail table below, written against the snapshot, lists NATS among the transports "not in code". That changed on 2026-12-05: #19457 landed `crates/id-transport-nats` (slice 9110-08, #10215), a NATS JetStream-shaped ordered-stream adapter behind the stable message-stream port. It is a contract proof only — it models JetStream behaviour in memory, links no NATS client and opens no socket — so NATS is still not a carrier an outside agent can reach, and the snapshot's finding stands for reach; only the "not in code" wording is superseded.
+
 ## The answer first (original audit snapshot)
 
 ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. Loopback S1 measurements now exist for the shipped streaming carriers on a CI runner, plus one two-machine iroh run between two CI runners over the internet (about 31 ms per chat round trip). There is still no fleet-laptop reference baseline, so app authors should treat these numbers as one observed point, not as cross-network budgets.
@@ -140,12 +144,12 @@ Two facts about the carriers matter as well. iroh starts every connection throug
 
 **Observed S1 loopback results (2026-12-03, `ci-runner`, release build, 4 CPU threads):**
 
-| Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
-| --- | ---: | ---: | ---: |
-| iroh / direct (`standard-default`) | 1,654 µs | 1,137 µs | 639 µs |
-| iroh / local relay (`standard-relay-local`) | 1,839 µs | 1,312 µs | 785 µs |
-| WebSocket / loopback (`standard-default`) | 362 µs | 1,008 µs | 521 µs |
-| SSH exec / loopback (`standard-default`) | 723 µs | 1,056 µs | 642 µs |
+| Carrier/configuration                       | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
+| ------------------------------------------- | -------------------: | -----------------------------------: | -----------------: |
+| iroh / direct (`standard-default`)          |             1,654 µs |                             1,137 µs |             639 µs |
+| iroh / local relay (`standard-relay-local`) |             1,839 µs |                             1,312 µs |             785 µs |
+| WebSocket / loopback (`standard-default`)   |               362 µs |                             1,008 µs |             521 µs |
+| SSH exec / loopback (`standard-default`)    |               723 µs |                             1,056 µs |             642 µs |
 
 These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`](../../benches/results/2026-12-03T19-31Z-world-transport-s1-ci/).
 
@@ -153,9 +157,9 @@ Proposed guidance for app authors, once measured: a world that needs direct mani
 
 **Observed two-machine run (2026-12-04, `ci-runner`, release build, two GitHub-hosted runners, 4 CPUs each):**
 
-| Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | p95 round trip | Minimum round trip |
-| --- | ---: | ---: | ---: | ---: |
-| iroh / internet, n0 relays and discovery | 76,367 µs | 30,723 µs | 30,999 µs | 24,045 µs |
+| Carrier/configuration                    | Join median (5 reps) | Chat round-trip median (500 samples) | p95 round trip | Minimum round trip |
+| ---------------------------------------- | -------------------: | -----------------------------------: | -------------: | -----------------: |
+| iroh / internet, n0 relays and discovery |            76,367 µs |                            30,723 µs |      30,999 µs |          24,045 µs |
 
 The host and client ran as separate jobs on separate runners and met through iroh's default n0 relays and address discovery, so the path is whatever the network allowed; the run does not record whether it ended direct or relayed. A round trip over the internet costs about 27 times the loopback iroh figure above, and the narrow gap between median and p95 says the path was steady. This is one observed point between two cloud VMs, not a budget. Rerun it with a manual `id bench` dispatch with `transport_session_roundtrip_wan` set ([#18619](https://github.com/developing-today/code/issues/18619)); the run record is in [`benches/results/2026-12-04T00-26Z-world-transport-wan-ci/`](../../benches/results/2026-12-04T00-26Z-world-transport-wan-ci/).
 

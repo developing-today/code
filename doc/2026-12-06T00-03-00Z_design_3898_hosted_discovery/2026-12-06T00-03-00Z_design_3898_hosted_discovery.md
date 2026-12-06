@@ -1,0 +1,9 @@
+# #3898: hosted catalog discovery follows configured partition
+
+Lane oc-code-03. This bounded slice implements the partition-local discovery rule in [the world partition design](../2026-11-01_design_id3397.md#partition-identity-world-identity-and-names). Guest admission remains disabled; no residency claim is made.
+
+A configured storage partition must not discover an existing catalog record with a foreign or unassigned jurisdiction. `HostedOpener` filters existence, listing, byte counts and pin metadata, and returns `Ok(None)` before lifecycle admission or storage open for those records, including admin creation requests. The underlying partition is forwarded. An absent catalog record is not a foreign record: legitimate new creation remains admitted by the existing lifecycle rules. Unscoped storage retains its legacy behavior. Journal validation and genuine storage failures remain errors, not unknown-world responses.
+
+The catalog check is read-only. Admission still checks partition equality under its own lock before lifecycle writes; this preliminary visibility check does not replace that guard. A race that changes catalog membership between the checks can still return an unavailable error, but cannot bypass lifecycle partition checks. Catalog migration/concurrent relabelling and fully indistinguishable admin discovery are not claimed: the catalog is name-keyed, and an admin can create a genuinely absent name but cannot recreate a foreign name in-place.
+
+Verified when: the existing `hosted_partition_admission` suite's finite equality model shows hidden catalog/storage mismatches return unknown-world to the hub, leave catalog bytes/history and journal bytes unchanged, and perform zero storage opens. Matching replay and fresh creation still succeed; unscoped admission and journal mismatch errors retain their previous behavior. Red/green remote dispatch handles are recorded in the PR; submission alone is not passing evidence.
