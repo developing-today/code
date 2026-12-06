@@ -17,9 +17,13 @@ use std::time::{Duration, Instant};
 
 use bao_tree::ChunkNum;
 use id_core::holders::HeldRanges;
-use id_core::swarm::{ByteRange, Scheduler, CHUNK_GROUP_BYTES};
+use id_core::swarm::{ByteRange, CHUNK_GROUP_BYTES, Scheduler};
 use id_core::swarm_fetch::{FetchOutcome, byte_range_to_chunks, drive_with_accounting};
-use iroh::{Endpoint, EndpointAddr, endpoint::{RelayMode, presets}, protocol::Router};
+use iroh::{
+    Endpoint, EndpointAddr,
+    endpoint::{RelayMode, presets},
+    protocol::Router,
+};
 use iroh_base::SecretKey;
 use iroh_blobs::{
     ALPN as BLOBS_ALPN, BlobFormat, BlobsProtocol, Hash,
@@ -166,7 +170,10 @@ async fn two_holders_split_ranges_live() {
     .await;
     let wall = started.elapsed();
 
-    assert!(stats.complete, "fetch must complete, provenance={provenance:?}");
+    assert!(
+        stats.complete,
+        "fetch must complete, provenance={provenance:?}"
+    );
     assert_eq!(read_all(&fetcher.store, hash).await, bytes);
     let holders = holder_names(&provenance);
     assert!(
@@ -193,14 +200,8 @@ async fn downloaded_partial_holder_can_re_serve_its_ranges_live() {
     // The middle node has no preloaded copy: it downloads only the first
     // half from the source and must then serve those verified ranges.
     let partial = ByteRange::new(0, 4 * CHUNK_GROUP_BYTES);
-    let (outcome, fetched_bytes) = live_fetch(
-        &middle.endpoint,
-        &middle.store,
-        &source.addr,
-        hash,
-        partial,
-    )
-    .await;
+    let (outcome, fetched_bytes) =
+        live_fetch(&middle.endpoint, &middle.store, &source.addr, hash, partial).await;
     assert_eq!(outcome, FetchOutcome::Verified);
     assert_eq!(fetched_bytes, partial.end - partial.start);
 
@@ -316,7 +317,10 @@ async fn holder_leaving_mid_fetch_live() {
     .await;
     let wall = started.elapsed();
 
-    assert!(stats.complete, "fetch must survive the leaver, provenance={provenance:?}");
+    assert!(
+        stats.complete,
+        "fetch must survive the leaver, provenance={provenance:?}"
+    );
     assert_eq!(read_all(&fetcher.store, hash).await, bytes);
     let holders = holder_names(&provenance);
     assert!(
