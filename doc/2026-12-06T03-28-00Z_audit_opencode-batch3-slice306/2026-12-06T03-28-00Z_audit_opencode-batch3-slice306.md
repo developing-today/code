@@ -61,7 +61,7 @@ The `audit:complete` label on #1835 was replaced with `audit:completed-later`; t
 
 ## Follow-up, pointer, and next range
 
-- Filed [OpenCode issue #3048](https://github.com/developing-today-forks/opencode/issues/3048) for the missing live sign-in checks, then enqueued task **27722** in `repo-health-opencode-pilot` in the same pass. The issue has `status/triaged` and `queue/queued`; task readback showed it claimed by `agent-next-22-local` after enqueue.
+- Filed [OpenCode issue #3048](https://github.com/developing-today-forks/opencode/issues/3048) for the missing live sign-in checks, then enqueued task **27722** in `repo-health-opencode-pilot` in the same pass. The issue has `status/triaged` and a live queue marker. After an initial claim, `agent-next-22-local` parked 27722 on the exact interactive sign-in action and opened #3049/task 27724 to track that action.
 - Posted the closed-issue pointer for Lane 2 on [code#13871](https://github.com/developing-today/code/issues/13871#issuecomment-7450710637). No issue was reopened.
 - Posted the full 20-row receipt to [code#13879](https://github.com/developing-today/code/issues/13879#issuecomment-7450815339).
 - The next exact 20 numbers after #1863 in task21608's original OpenCode batch-3 snapshot are **1864, 1865, 1869, 1870, 1872, 1873, 1874, 1875, 1878, 1880, 1894, 1896, 1905, 1906, 1908, 1910, 1911, 1914, 1916, 1918**. They are the next packet-order range for the next receipt slice.
@@ -73,3 +73,9 @@ This was a source audit and tracker update; no software tests were run. The trac
 ## Supplements
 
 `supplements/agent-a/`, `agent-b/`, and `agent-c/` contain the per-PR API objects, complete patches, issue objects/comments, and later-PR evidence. `supplements/tracking/` preserves the tracker, umbrella, task, issue, and label readbacks. `supplements/packets/` contains the exact slice packet and related task source. The original API responses are retained as JSON; the report is not the only record.
+
+---
+
+## 2026-12-06T03:40:40Z Update: report PR opened
+
+The dated record and all supplements are in [code PR #20385](https://github.com/developing-today/code/pull/20385), branch `audit/agent-next-19-local-opencode-batch3-s306-20261206`. PR head: `3bd62212e94630dc78821efc290d5796b99016a0`. It contains the report, README index line, and 140 source JSON files. `git diff --check` passes; no software tests were run for this audit record.
