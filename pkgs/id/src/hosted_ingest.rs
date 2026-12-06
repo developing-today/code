@@ -85,6 +85,9 @@ pub struct ImportReport {
     pub objects: Vec<ObjectEntry>,
     /// One line per blob, in export order.
     pub blobs: Vec<BlobEntry>,
+    /// Signed UserDO state target still awaiting KV/meta replay. The event/blob
+    /// importer has no state payload or sink, so even target zero stays pending.
+    pub pending_state_watermark: Option<u64>,
 }
 
 impl ImportReport {
@@ -111,11 +114,11 @@ impl ImportReport {
             .count()
     }
 
-    /// True when nothing was refused: the whole export is in the
-    /// target now (applied by this import or already present).
+    /// True only when nothing was refused and no signed state half awaits
+    /// replay. Successful event/blob ingest does not restore UserDO KV/meta.
     #[must_use]
     pub fn is_complete(&self) -> bool {
-        self.refused() == 0
+        self.refused() == 0 && self.pending_state_watermark.is_none()
     }
 
     fn count_where(&self, wanted: EntryOutcome) -> usize {
@@ -315,6 +318,7 @@ pub async fn ingest_import(
         binding_id: export.manifest.binding_id.clone(),
         objects,
         blobs: blob_entries,
+        pending_state_watermark: verified.watermarks().map(|marks| marks.state),
     })
 }
 
@@ -323,7 +327,7 @@ pub async fn ingest_import(
 mod tests {
     use super::*;
 
-    use ed25519_dalek::SigningKey as DalekKey;
+    use ed25519_dalek::{Signer, SigningKey as DalekKey};
     use iroh_blobs::store::mem::MemStore;
     use p2panda_core::SigningKey;
 
@@ -442,6 +446,51 @@ mod tests {
     /// `document.put` event cites it.
     fn make_export(events: &[Event], blob_bytes: Option<&[u8]>) -> HostedExport {
         make_export_for(SUB, events, blob_bytes, None)
+    }
+
+    #[tokio::test]
+    async fn two_source_ingest_never_claims_unreplayed_state_complete() {
+        // Oracle: successful event/blob replay is not evidence of UserDO
+        // KV/meta restoration. This exercises the actual importer, not a helper.
+        use crate::hosted_export::{EventLogResidency, ExportEventWatermark, ExportWatermarks};
+        let (events, content) = source_chain();
+        for state in [0, 42, u64::MAX] {
+            let mut export = make_export(&events, Some(&content));
+            export.manifest.watermarks = Some(ExportWatermarks {
+                events: ExportEventWatermark {
+                    residency: EventLogResidency::D1,
+                    watermark: events.len() as u64,
+                },
+                state,
+            });
+            export.manifest.signature = hex_encode(
+                &dalek_key(SEED)
+                    .sign(&export.manifest.canonical_bytes())
+                    .to_bytes(),
+            );
+            let verified = verify_import(&export, false).unwrap();
+            let (_dir, mut target) = open_store();
+            let blobs = blob_store();
+            let report = ingest_import(&mut target, &blobs, &export, &verified, 0)
+                .await
+                .unwrap();
+            assert_eq!(report.refused(), 0);
+            assert_eq!(report.applied(), 4);
+            assert_eq!(report.pending_state_watermark, Some(state));
+            assert!(!report.is_complete());
+            let retry = ingest_import(&mut target, &blobs, &export, &verified, 1)
+                .await
+                .unwrap();
+            assert_eq!(retry.already_present(), 4);
+            assert!(!retry.is_complete());
+
+            let mut substituted = export.clone();
+            substituted.manifest.watermarks.as_mut().unwrap().state ^= 1;
+            assert!(matches!(
+                ingest_import(&mut target, &blobs, &substituted, &verified, 2).await,
+                Err(ImportError::VerificationMismatch)
+            ));
+        }
     }
 
     #[tokio::test]
