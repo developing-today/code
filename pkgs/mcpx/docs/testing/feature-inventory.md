@@ -101,6 +101,7 @@ The issue’s stale row is confirmed stale: CLI commands are enumerable — `cli
 | `servers_list`           | `GET /v1/servers`                 | mcpx_servers_list                     |     |
 | `servers_remove`         | `DELETE /v1/servers/{name}`       | mcpx_servers_remove                   |     |
 | `session_release`        | `POST /v1/session/release`        | mcpx_session_release                  |     |
+| `session_resume`         | `POST /v1/session/resume`         | mcpx_session_resume                   |     |
 | `sessions_read`          | `GET /v1/sessions`                | mcpx_sessions_read                    |     |
 | `settings_get`           | `GET /v1/settings/{path}`         | mcpx_settings_get                     |     |
 | `settings_list`          | `GET /v1/settings`                | mcpx_settings_list                    |     |

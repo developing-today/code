@@ -564,6 +564,28 @@ func (p *Pool) ReleaseKey(key string) int {
 	return 1
 }
 
+// ResumeKey renews the idle lifetime of an existing live instance without
+// acquiring a holder or spawning a replacement (#1931). The next ordinary
+// call acquires normally, including the exclusive-sharing wait. Retiring and
+// dead instances cannot be resumed.
+func (p *Pool) ResumeKey(key string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	now := time.Now()
+	// Both modern and legacy lanes can serve the same scope key.
+	for _, in := range p.instances {
+		if in.key == key && !in.retiring && in.Client.Alive() {
+			in.lastUsed = now
+			n++
+		}
+	}
+	return n
+}
+
 // KillKey ends the instance serving a key even when it is in use (#1931).
 // ReleaseKey detaches an idle instance and leaves a busy one alone; KillKey
 // is the force path: the instance is removed, its client is closed (ending

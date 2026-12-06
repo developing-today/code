@@ -524,9 +524,14 @@ criteria are ready.
 ## `http` — tier T2 (http/fleet)
 
 The laptop-agent daemon's HTTP API as its own subcommand. The
-ladder is HTTP legs only (broker socket → Cloudflare tunnel →
-Tailscale CONNECT): this tier never falls through to ssh. The verb
-set mirrors `laptop-agent`'s; the difference is the contract —
+ladder is HTTP legs only (broker socket → direct Tailscale when this
+is the laptop seat → Cloudflare tunnel → Tailscale CONNECT): this tier
+never falls through to ssh. The direct leg uses the same TLS and
+authenticated daemon endpoint, and lets a laptop caller fetch files
+without an egress proxy. The direct leg is enabled by a laptop location
+label or by OS route selection proving that the daemon IP belongs to this
+host; a logical nonlaptop label does not veto physical address ownership.
+Other remote seats keep the broker, Cloudflare and Tailscale proxy legs. The verb set mirrors `laptop-agent`'s; the difference is the contract —
 this domain is the route-form surface, `laptop-agent` is the
 daemon's general client.
 
