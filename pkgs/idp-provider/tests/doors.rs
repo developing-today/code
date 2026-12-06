@@ -269,6 +269,10 @@ async fn harness() -> Harness {
 }
 
 async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
+    harness_options(allowlist, false).await
+}
+
+async fn harness_options(allowlist: Vec<String>, saml: bool) -> Harness {
     let mut rng = OsRng;
     // Mock upstream first (its port feeds the door config).
     let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -319,7 +323,17 @@ async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
         format!("pbkdf2-sha256$1000${}${}", b64url(salt), b64url(&hash))
     };
     let registry = ProviderConfig {
-        saml_sps: vec![],
+        saml_sps: if saml {
+            vec![idp_provider::registry::SamlSp {
+                entity_id: SAML_SP.into(),
+                acs_urls: vec![SAML_ACS.into()],
+                request_signing_certificate: None,
+                released_attributes: vec!["roles".into()],
+                require_signed_requests: false,
+            }]
+        } else {
+            vec![]
+        },
         account: Account {
             account_id: "drew".to_string(),
             display_name: "Drew".to_string(),
@@ -438,7 +452,26 @@ async fn harness_with_allowlist(allowlist: Vec<String>) -> Harness {
         saml_cert_paths: vec![],
         saml_active_kid: None,
     };
-    let app = build_app_with_flow(config, jwks, Some(flow));
+    let app = if saml {
+        use rsa::pkcs1::DecodeRsaPrivateKey;
+        use samael::idp::{IdentityProvider, KeyType, Rsa};
+        let idp = IdentityProvider::generate_new(KeyType::Rsa(Rsa::Rsa2048)).unwrap();
+        let cert = idp
+            .create_certificate(&samael::idp::CertificateParams {
+                common_name: "test-idp",
+                issuer_name: "test-idp",
+                days_until_expiration: 1,
+            })
+            .unwrap();
+        let key = RsaPrivateKey::from_pkcs1_der(&idp.export_private_key_der().unwrap()).unwrap();
+        let signer = Arc::new(
+            idp_provider::saml::MetadataSigner::new(&issuer, &key, cert.der_data().to_vec())
+                .unwrap(),
+        );
+        idp_provider::build_app_with_saml_metadata(config, jwks, Some(flow), Some(signer))
+    } else {
+        build_app_with_flow(config, jwks, Some(flow))
+    };
     tokio::spawn(async move {
         axum::serve(prov_listener, app).await.unwrap();
     });
@@ -566,6 +599,221 @@ fn audit_has(h: &Harness, endpoint: &str, outcome: &str, reason: &str, identity:
             && e.reason == reason
             && e.identity == identity
     })
+}
+
+// ---------------- SAML continuation tests ----------------
+
+const SAML_SP: &str = "https://sp.example/entity";
+const SAML_ACS: &str = "https://sp.example/acs";
+
+fn hidden(html: &str, name: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    html.split_once(&marker)
+        .expect("hidden input")
+        .1
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+async fn saml_challenge(h: &Harness, request_id: &str) -> String {
+    use base64::engine::general_purpose::STANDARD;
+    let xml = format!(
+        r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{request_id}" Version="2.0" IssueInstant="{}" Destination="{}/saml/sso" AssertionConsumerServiceURL="{SAML_ACS}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"><saml:Issuer>{SAML_SP}</saml:Issuer></samlp:AuthnRequest>"#,
+        chrono::Utc::now().to_rfc3339(),
+        h.issuer
+    );
+    let resp = h
+        .client
+        .post(format!("{}/saml/sso", h.issuer))
+        .form(&[
+            ("SAMLRequest", STANDARD.encode(xml)),
+            ("RelayState", "original-relay".into()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    resp.text().await.unwrap()
+}
+
+async fn saml_callback_url(h: &Harness, handle: &str, door: &str) -> String {
+    // Browser extras are not authority for the resumed protocol or identity.
+    let start = h
+        .client
+        .get(format!("{}/saml/door/{door}/start", h.issuer))
+        .query(&[
+            ("handle", handle),
+            ("acs_url", "https://evil.example/acs"),
+            ("account_id", "attacker"),
+            ("request_id", "evil"),
+            ("RelayState", "evil"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start.status(), 302);
+    let upstream = h.client.get(location(&start)).send().await.unwrap();
+    assert_eq!(upstream.status(), 302);
+    location(&upstream)
+}
+
+#[tokio::test]
+async fn saml_upstream_is_signed_bound_single_use_and_audited() {
+    // Oracle: real samael SP signature/audience/recipient/request checks, plus
+    // exact issuance audit and server-side replay denial (not HTTP success alone).
+    for door in ["google", "github"] {
+        let h = harness_options(vec![], true).await; // active links need no allowlist
+        let html = saml_challenge(&h, "_upstream").await;
+        assert!(html.contains("/saml/door/google/start?handle="));
+        assert!(html.contains("/saml/door/github/start?handle="));
+        assert!(!html.contains("/saml/door/microsoft/start"));
+        let handle = hidden(&html, "handle");
+        let callback = saml_callback_url(&h, &handle, door).await;
+        let reuse = h
+            .client
+            .get(format!(
+                "{}/saml/door/{door}/start?handle={handle}",
+                h.issuer
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reuse.status(), 403);
+        let local = h
+            .client
+            .post(format!("{}/saml/sso", h.issuer))
+            .form(&[
+                ("handle", handle.as_str()),
+                ("login_id", "drew"),
+                ("credential", OWNER_CREDENTIAL),
+            ])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(local.status(), 403);
+        let response = h.client.get(&callback).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        let html = response.text().await.unwrap();
+        assert!(html.contains(&format!("action=\"{SAML_ACS}\"")));
+        assert_eq!(hidden(&html, "RelayState"), "original-relay");
+        let metadata = h
+            .client
+            .get(format!("{}/saml/metadata", h.issuer))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let sp = samael::service_provider::ServiceProviderBuilder::default()
+            .entity_id(Some(SAML_SP.into()))
+            .acs_url(Some(SAML_ACS.into()))
+            .idp_metadata(
+                metadata
+                    .parse::<samael::metadata::EntityDescriptor>()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let encoded = hidden(&html, "SAMLResponse");
+        let assertion = sp
+            .parse_base64_response(&encoded, Some(&["_upstream"]))
+            .expect("SP cryptographically accepts original request");
+        assert_eq!(assertion.subject.unwrap().name_id.unwrap().value, "drew");
+        let context = assertion
+            .authn_statements
+            .unwrap()
+            .remove(0)
+            .authn_context
+            .unwrap()
+            .value
+            .unwrap()
+            .value;
+        assert_eq!(
+            context.as_deref(),
+            Some("urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified")
+        );
+        let identity = if door == "google" {
+            format!("google:{GOOGLE_SUB}")
+        } else {
+            format!("github:{GITHUB_ID}")
+        };
+        assert!(audit_has(
+            &h,
+            "saml",
+            "allowed",
+            "assertion_issued",
+            &identity
+        ));
+        assert!(audit_has(
+            &h,
+            &format!("door/{door}"),
+            "allowed",
+            "saml_assertion_issued",
+            &identity
+        ));
+        let replay = h.client.get(&callback).send().await.unwrap();
+        assert_eq!(replay.status(), 400);
+        assert_eq!(
+            h.audit
+                .entries()
+                .unwrap()
+                .iter()
+                .filter(|e| e.endpoint == "saml" && e.reason == "assertion_issued")
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn saml_upstream_error_and_wrong_door_burn_continuation() {
+    // Oracle: state is removed even on an upstream error or door mismatch.
+    let h = harness_options(baseline_allowlist(), true).await;
+    for (id, mismatch) in [("_error", false), ("_mismatch", true)] {
+        let html = saml_challenge(&h, id).await;
+        let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+        let bad = if mismatch {
+            callback.replace("/door/google/", "/door/github/")
+        } else {
+            format!("{callback}&error=access_denied")
+        };
+        assert_eq!(h.client.get(bad).send().await.unwrap().status(), 400);
+        assert_eq!(h.client.get(callback).send().await.unwrap().status(), 400);
+    }
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
+}
+
+#[tokio::test]
+async fn saml_unseen_identity_denied_without_assertion() {
+    // Oracle: verified but unallowlisted subject cannot mint a SAML assertion.
+    let h = harness_options(vec![], true).await;
+    *h.mock.subject.lock().unwrap() = "stranger".into();
+    let html = saml_challenge(&h, "_denied").await;
+    let callback = saml_callback_url(&h, &hidden(&html, "handle"), "google").await;
+    assert_eq!(h.client.get(callback).send().await.unwrap().status(), 403);
+    assert!(audit_has(
+        &h,
+        "door/google",
+        "denied",
+        "not_allowlisted",
+        "google:stranger"
+    ));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
 }
 
 // ---------------- tests ----------------
