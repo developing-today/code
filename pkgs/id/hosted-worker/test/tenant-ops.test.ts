@@ -742,36 +742,49 @@ test("tenant transfer retries a lost publication response without reactivating",
   assert.equal(state.unfreezes, 0);
 });
 
-test("generated transfer failures resume with at most one writable copy (oracle: target proof and source fence)", async () => {
-  // Each case loses one response at a different durable boundary. Some
-  // operations have committed before their response is lost, so the retry
-  // oracle is the durable target activation proof plus the source fence:
-  // once activation may have committed, the source must stay frozen/sealed,
-  // and retries must end with exactly one sealed source and one activation.
+test("generated transfer failure sequences resume with at most one writable copy (oracle: target proof and source fence)", async () => {
+  // Some operations commit before their response is lost. Generate both
+  // single-boundary cases and sequences with consecutive failures; the
+  // oracle is durable target proof plus the source fence. Once activation
+  // may have committed, retries must keep the source fenced and avoid import.
   const boundaries = [
     "freeze", "snapshot", "target-status-1", "import", "target-status-2",
     "activate", "publish", "seal",
   ];
-  for (const boundary of boundaries) {
+  const sequences = [
+    ...boundaries.map((boundary) => [boundary]),
+    ["snapshot", "import"],
+    ["activate", "publish"],
+    ["publish", "seal"],
+  ];
+  for (const sequence of sequences) {
     const { input, state, ports } = transferRecoveryHarness();
-    state.failOnce = boundary;
-    await assert.rejects(transferTenantWorkerState(input, ports), undefined, `${boundary} first attempt fails`);
-    const activationMayHaveCommitted = state.activated !== null || ["activate", "publish", "seal"].includes(boundary);
-    if (activationMayHaveCommitted) {
-      assert.ok(state.fence !== null, `${boundary}: source stays fenced after activation may have committed`);
-      assert.equal(state.unfreezes, 0, `${boundary}: uncertain transfer never unfreezes the source`);
-    } else {
-      const safelyRolledBackBeforeActivation = ["import", "target-status-2"].includes(boundary);
-      assert.equal(state.unfreezes, safelyRolledBackBeforeActivation ? 1 : 0,
-        `${boundary}: only a fresh transfer proven inactive may unfreeze`);
+    for (const boundary of sequence) {
+      state.failOnce = boundary;
+      await assert.rejects(transferTenantWorkerState(input, ports), Error,
+        `${sequence.join(" -> ")}: ${boundary} response is lost`);
+      if (state.activated !== null) {
+        assert.ok(state.fence !== null, `${sequence.join(" -> ")}: source stays fenced after activation may have committed`);
+        assert.equal(state.unfreezes, 0, `${sequence.join(" -> ")}: uncertain transfer never unfreezes the source`);
+      }
     }
     state.failOnce = null;
     const proof = await transferTenantWorkerState(input, ports);
-    assert.equal(proof.stateDigest, state.digest, `${boundary}: retry proves the source snapshot`);
-    assert.equal(state.fence?.state, "sealed", `${boundary}: successful retry seals the source`);
-    assert.equal(state.activations, 1, `${boundary}: a retry never activates a second copy`);
-    assert.equal(state.unfreezes, activationMayHaveCommitted ? 0 : ["import", "target-status-2"].includes(boundary) ? 1 : 0,
-      `${boundary}: no recovery sequence creates two writers`);
+    const label = sequence.join(" -> ");
+    assert.equal(proof.stateDigest, state.digest, `${label}: retry proves the source snapshot`);
+    assert.equal(state.fence?.state, "sealed", `${label}: successful retry seals the source`);
+    assert.deepEqual(state.activated, {
+      migration_id: `tenant-worker-${input.databaseId}`,
+      routing_epoch: state.fence?.routing_epoch,
+      digest: state.digest,
+      tenant_database_id: input.databaseId,
+    }, `${label}: durable target proof matches the tenant, digest and sealed epoch`);
+    assert.equal(state.activations, 1, `${label}: a retry never activates a second copy`);
+    if (sequence.some((boundary) => ["activate", "publish", "seal"].includes(boundary))) {
+      assert.equal(state.imports, 1, `${label}: recovery reuses the active target without reimporting`);
+    }
+    assert.equal(state.unfreezes, sequence.length === 1 && ["import", "target-status-2"].includes(sequence[0]) ? 1 : 0,
+      `${label}: no recovery sequence creates two writers`);
   }
 });
 
