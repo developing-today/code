@@ -201,6 +201,37 @@ impl ExportBlob {
     }
 }
 
+/// Source of the full-snapshot event set (#15538).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventLogResidency {
+    /// Durable Object event log.
+    Do,
+    /// Per-tenant D1 event log.
+    D1,
+}
+
+/// Event target emitted by the hosted full-snapshot producer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportEventWatermark {
+    /// Store the snapshot was read from.
+    pub residency: EventLogResidency,
+    /// Applied-event count across all authors, NOT a sequence or bookmark.
+    /// This contract does not describe delta exports.
+    pub watermark: u64,
+}
+
+/// Authenticated replay targets for a two-source full snapshot (#15538).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportWatermarks {
+    /// Full-snapshot applied-event target.
+    pub events: ExportEventWatermark,
+    /// UserDO committed mutation head for the KV/meta snapshot.
+    pub state: u64,
+}
+
 /// The export manifest (§6.1 item 4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportManifest {
@@ -225,6 +256,10 @@ pub struct ExportManifest {
     /// The §7 client-side-encryption choice in force for the binding:
     /// when true, object payloads and blob contents are ciphertext.
     pub client_side_encryption: bool,
+    /// Optional two-source full-snapshot replay targets. Absent on legacy
+    /// event/blob-only exports; presence is authenticated, not inferred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermarks: Option<ExportWatermarks>,
     /// Signature over [`ExportManifest::canonical_bytes`], hex: the
     /// user's root key, or the service key when `unkeyed_export`.
     pub signature: String,
@@ -260,6 +295,19 @@ impl ExportManifest {
         for field in fields {
             out.extend_from_slice(&(field.len() as u64).to_be_bytes());
             out.extend_from_slice(field.as_bytes());
+        }
+        // No extension when absent: legacy canonical bytes remain exact.
+        if let Some(marks) = &self.watermarks {
+            fingerprint_field(&mut out, "two-source-full-snapshot/v1");
+            fingerprint_field(
+                &mut out,
+                match marks.events.residency {
+                    EventLogResidency::Do => "do",
+                    EventLogResidency::D1 => "d1",
+                },
+            );
+            fingerprint_field(&mut out, &marks.events.watermark.to_string());
+            fingerprint_field(&mut out, &marks.state.to_string());
         }
         out
     }
@@ -456,6 +504,8 @@ pub struct VerifiedImport {
     /// Canonical fingerprint of the exact verified export
     /// ([`export_fingerprint`]).
     export_fingerprint: String,
+    /// Authenticated full-snapshot targets, when present.
+    watermarks: Option<ExportWatermarks>,
 }
 
 impl VerifiedImport {
@@ -500,6 +550,12 @@ impl VerifiedImport {
     #[must_use]
     pub fn client_side_encryption(&self) -> bool {
         self.client_side_encryption
+    }
+
+    /// Authenticated full-snapshot targets; no replay is implied by verification.
+    #[must_use]
+    pub fn watermarks(&self) -> Option<&ExportWatermarks> {
+        self.watermarks.as_ref()
     }
 
     /// Canonical fingerprint of the exact verified export.
@@ -668,6 +724,7 @@ pub fn build_export(
         objects_digest: objects_digest(&objects),
         unkeyed_export: user_key.is_none(),
         client_side_encryption: binding.client_side_encryption,
+        watermarks: None,
         signature: String::new(),
     };
     let signature = match user_key {
@@ -683,6 +740,48 @@ pub fn build_export(
         rebind_records,
         service_public_key: hex_encode(&service.service_public_key()),
     }
+}
+
+/// Assemble a two-source full snapshot, authenticating the producer's
+/// event and UserDO state targets. The wire shape matches the hosted
+/// producer's `watermarks`; callers must pass them explicitly, not drop
+/// them through the legacy event/blob-only builder.
+///
+/// # Errors
+/// Returns [`ExportError::CountMismatch`] if the event target is not the
+/// full snapshot's object count. Delta/bookmark semantics are unsupported.
+#[allow(clippy::too_many_arguments)]
+pub fn build_two_source_export(
+    service: &HostedBindingService,
+    binding: &BindingRecord,
+    rebind_records: Vec<RebindRecord>,
+    objects: Vec<ExportObject>,
+    blobs: Vec<ExportBlob>,
+    user_key: Option<&SigningKey>,
+    export_id: impl Into<String>,
+    created_at: impl Into<String>,
+    watermarks: ExportWatermarks,
+) -> Result<HostedExport, ExportError> {
+    if watermarks.events.watermark != objects.len() as u64 {
+        return Err(ExportError::CountMismatch);
+    }
+    let mut export = build_export(
+        service,
+        binding,
+        rebind_records,
+        objects,
+        blobs,
+        user_key,
+        export_id,
+        created_at,
+    );
+    export.manifest.watermarks = Some(watermarks);
+    let signature = match user_key {
+        Some(key) => key.sign(&export.manifest.canonical_bytes()).to_bytes(),
+        None => service.sign_service_bytes(&export.manifest.canonical_bytes()),
+    };
+    export.manifest.signature = hex_encode(&signature);
+    Ok(export)
 }
 
 /// Verify an export before ingesting anything (§6.2 steps 1–3).
@@ -789,6 +888,10 @@ pub fn verify_import(
     // its own verified envelope, all before ingest.
     if manifest.object_count != export.objects.len() as u64
         || manifest.blob_count != export.blobs.len() as u64
+        || manifest
+            .watermarks
+            .as_ref()
+            .is_some_and(|marks| marks.events.watermark != export.objects.len() as u64)
     {
         return Err(ExportError::CountMismatch);
     }
@@ -893,6 +996,7 @@ pub fn verify_import(
         unkeyed_export: manifest.unkeyed_export,
         client_side_encryption: manifest.client_side_encryption,
         export_fingerprint: export_fingerprint(export),
+        watermarks: manifest.watermarks.clone(),
     })
 }
 
@@ -1186,6 +1290,153 @@ mod tests {
             CREATED,
         );
         (svc, export)
+    }
+
+    #[test]
+    fn unsigned_two_source_watermarks_are_refused() {
+        // Oracle: adding unauthenticated replay targets must invalidate the
+        // manifest, not silently erase them during JSON decoding (#15538).
+        let (_, export) = sample_export(None);
+        let mut wire = serde_json::to_value(&export).unwrap();
+        wire["manifest"]["watermarks"] = serde_json::json!({
+            "events": { "residency": "d1", "watermark": 1 },
+            "state": 42
+        });
+        let altered: HostedExport = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            verify_import(&altered, false),
+            Err(ExportError::ManifestSignatureInvalid)
+        );
+    }
+
+    #[test]
+    fn two_source_targets_round_trip_and_every_mutation_breaks_authentication() {
+        // Oracle: the exact signed full-snapshot targets survive the wire;
+        // changing either target, source, or presence breaks verification.
+        let (svc, legacy) = sample_export(None);
+        let legacy_bytes = legacy.manifest.canonical_bytes();
+        let mut legacy_wire = serde_json::to_value(&legacy).unwrap();
+        legacy_wire["manifest"]
+            .as_object_mut()
+            .unwrap()
+            .remove("watermarks");
+        let decoded: HostedExport = serde_json::from_value(legacy_wire).unwrap();
+        assert_eq!(decoded.manifest.canonical_bytes(), legacy_bytes);
+        assert!(verify_import(&decoded, false).is_ok());
+
+        for residency in [EventLogResidency::Do, EventLogResidency::D1] {
+            for state in [0, 1, u64::MAX] {
+                let marks = ExportWatermarks {
+                    events: ExportEventWatermark {
+                        residency,
+                        watermark: 1,
+                    },
+                    state,
+                };
+                let export = build_two_source_export(
+                    &svc,
+                    &legacy.binding,
+                    vec![],
+                    legacy.objects.clone(),
+                    legacy.blobs.clone(),
+                    Some(&root_key(21)),
+                    "two-source",
+                    CREATED,
+                    marks.clone(),
+                )
+                .unwrap();
+                let wire = serde_json::to_vec(&export).unwrap();
+                let decoded: HostedExport = serde_json::from_slice(&wire).unwrap();
+                assert_eq!(
+                    verify_import(&decoded, false).unwrap().watermarks(),
+                    Some(&marks)
+                );
+                let mut variants = vec![decoded.clone(); 4];
+                variants[0].manifest.watermarks.as_mut().unwrap().state ^= 1;
+                variants[1]
+                    .manifest
+                    .watermarks
+                    .as_mut()
+                    .unwrap()
+                    .events
+                    .watermark += 1;
+                variants[2]
+                    .manifest
+                    .watermarks
+                    .as_mut()
+                    .unwrap()
+                    .events
+                    .residency = match residency {
+                    EventLogResidency::Do => EventLogResidency::D1,
+                    EventLogResidency::D1 => EventLogResidency::Do,
+                };
+                variants[3].manifest.watermarks = None;
+                for altered in variants {
+                    assert_eq!(
+                        verify_import(&altered, false),
+                        Err(ExportError::ManifestSignatureInvalid)
+                    );
+                    assert_ne!(export_fingerprint(&decoded), export_fingerprint(&altered));
+                }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn signed_state_target_cannot_be_substituted(state in proptest::prelude::any::<u64>()) {
+            // Oracle: changing any bit of a signed state target changes the
+            // canonical transcript and invalidates the signature.
+            let (svc, legacy) = sample_export(None);
+            let mut export = build_two_source_export(
+                &svc, &legacy.binding, vec![], legacy.objects, legacy.blobs,
+                Some(&root_key(21)), "generated", CREATED,
+                ExportWatermarks {
+                    events: ExportEventWatermark { residency: EventLogResidency::D1, watermark: 1 },
+                    state,
+                },
+            ).unwrap();
+            proptest::prop_assert!(verify_import(&export, false).is_ok());
+            export.manifest.watermarks.as_mut().unwrap().state = state ^ 1;
+            proptest::prop_assert_eq!(verify_import(&export, false), Err(ExportError::ManifestSignatureInvalid));
+        }
+    }
+
+    #[test]
+    fn signed_full_snapshot_count_must_match_received_events() {
+        // Oracle: this producer contract is an applied-event count, not a
+        // per-chain sequence/bookmark. A signed contradictory count refuses.
+        let (svc, mut export) = sample_export(None);
+        export.manifest.watermarks = Some(ExportWatermarks {
+            events: ExportEventWatermark {
+                residency: EventLogResidency::D1,
+                watermark: 2,
+            },
+            state: 3,
+        });
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::CountMismatch)
+        );
+        assert_eq!(
+            build_two_source_export(
+                &svc,
+                &export.binding,
+                vec![],
+                export.objects.clone(),
+                export.blobs.clone(),
+                Some(&root_key(21)),
+                "invalid",
+                CREATED,
+                export.manifest.watermarks.unwrap(),
+            ),
+            Err(ExportError::CountMismatch)
+        );
     }
 
     #[test]
