@@ -17,8 +17,21 @@
   idPackage,
   e2eTestRunner,
   playwrightBrowsers,
+  signedWorldFixture,
 }:
 let
+  # Additional disposable signed worlds: never replace the existing file/iroh
+  # lobby services. Browser consent/matrix wiring is a separate slice (#19744).
+  signedFixtureService = port: host: {
+    description = "Disposable signed world test fixture";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStart = "${signedWorldFixture}/bin/signed_world_e2e ${toString port} screen --bind 0.0.0.0 --allowed-host ${host}";
+      DynamicUser = true;
+      PrivateTmp = true;
+    };
+  };
+
   # World E2E (#1322): the world-surface spec joins the lobby world, so every
   # server instance hosts it with the roc-screen fixture program and the same
   # guest-invite admin token the spec expects by default
@@ -42,6 +55,12 @@ in
       imports = [ ../id-module.nix ];
 
       environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+      systemd.services.signed-world-primary = signedFixtureService 4183 "chromium_server";
+      systemd.services.signed-world-secondary = signedFixtureService 4185 "chromium_server";
+      networking.firewall.allowedTCPPorts = [
+        4183
+        4185
+      ];
 
       services.id = {
         package = idPackage;
@@ -76,6 +95,12 @@ in
       imports = [ ../id-module.nix ];
 
       environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+      systemd.services.signed-world-primary = signedFixtureService 4184 "firefox_server";
+      systemd.services.signed-world-secondary = signedFixtureService 4186 "firefox_server";
+      networking.firewall.allowedTCPPorts = [
+        4184
+        4186
+      ];
 
       services.id = {
         package = idPackage;
@@ -225,6 +250,34 @@ in
         "http://firefox_server:4176/",
         "id-secondary.service",
     )
+
+    # Signed fixture startup is checked from the separate browser VMs, not
+    # inside the build sandbox. Each process installs its own freshly signed
+    # bundle/trust key before serving. This is HTTP smoke, not consent proof.
+    for client, server, host, ports in [
+        (chromium_client, chromium_server, "chromium_server", [4183, 4185]),
+        (firefox_client, firefox_server, "firefox_server", [4184, 4186]),
+    ]:
+        for suffix, port in zip(["primary", "secondary"], ports):
+            unit = f"signed-world-{suffix}.service"
+            server.wait_for_unit(unit)
+            server.wait_for_open_port(port)
+            wait_for_cross_vm_server(client, server, f"http://{host}:{port}/world", unit)
+            # Verify an actual manifest-referenced JS asset, not just HTML: the
+            # fixture binary must embed the web build for store-only execution.
+            html = client.succeed(f"curl -fsS http://{host}:{port}/world")
+            import re
+            scripts = re.findall("<script[^>]+src=\"([^\"]+\\.js)\"", html)
+            assert scripts, f"{unit} served no manifest-referenced JS asset"
+            asset = scripts[0]
+            assert not asset.startswith("/"), f"unexpected non-relative asset path: {asset}"
+            client.succeed(f"curl -fsS http://{host}:{port}/{asset}")
+            # Oracle: the normal Host middleware rejects an unlisted host.
+            status = client.succeed(
+                f"curl -s -o /dev/null -w '%{{http_code}}' "
+                f"-H 'Host: untrusted.invalid' http://{host}:{port}/world"
+            ).strip()
+            assert status == "421", f"{unit} on {host} accepted unexpected Host: {status}"
 
     # ── Helper: copy test runner to writable dir and run Playwright ────────
     # The e2eTestRunner is a read-only nix store path; Playwright needs to

@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.nix.signed-world-services-contract",
+      "paths": ["pkgs/id/nix/tests/signed-world-services-contract.nix"],
+      "invocation": "nix build ./pkgs/id#checks.x86_64-linux.signed-world-services-contract",
+      "venue": {
+        "workflow": ".github/workflows/id-e2e-nightly.yml",
+        "job_step": "Run nix flake check (watchdog, log capture)",
+        "state": "not yet audited",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pure Nix topology oracle for four additional disposable signed fixture services, exact Host/bind, and preserved lobby instances. Not runtime/browser/VM evidence. The existing nixos-playwright-e2e check separately probes the services over the VM network."
+    },
+    {
       "id": "id.signed-world.fixture-args",
       "paths": ["pkgs/id/crates/id-web/examples/support/signed_world_args.rs"],
       "invocation": "rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o $TMPDIR/signed-world-args-tests && $TMPDIR/signed-world-args-tests (test-e2e flake check)",
