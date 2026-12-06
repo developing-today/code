@@ -2007,11 +2007,22 @@ async fn api_core_graph_direct(
     )
 }
 
+/// The members of `col` that `viewer` may read, as id, title and body.
+fn readable_cg_members(cg: &CoreGraphState, col: &CoreGraphCollection, viewer: &str) -> Vec<Value> {
+    col.members
+        .iter()
+        .filter_map(|mid| cg.objects.get(mid))
+        .filter(|mobj| can_read_cg_object(mobj, viewer))
+        .map(|mobj| json!({ "id": mobj.id, "title": mobj.title, "body": mobj.body }))
+        .collect()
+}
+
 /// One object, composed live for one viewer: its own words, then each of
 /// its inner embeds one level deep. An embed shows only what the viewer may
 /// read with their own rights; anything else is a bare unavailable slot that
 /// says nothing about the target (A1, A8, A10). A snapshot embed shows the
-/// target's pinned snapshot, a live embed its current body.
+/// target's pinned snapshot, a live embed its current body, and an embedded
+/// collection its members the viewer may read.
 fn compose_cg_object(cg: &CoreGraphState, obj: &CoreGraphObject, viewer: &str) -> Value {
     let embeds: Vec<Value> = obj
         .inner_embeds
@@ -2028,7 +2039,20 @@ fn compose_cg_object(cg: &CoreGraphState, obj: &CoreGraphObject, viewer: &str) -
                     "body": if snapshot { &target.pinned_snapshot_body } else { &target.body },
                 })
             }
-            _ => json!({ "link_id": inner.link_id, "status": "unavailable" }),
+            None => match cg.collections.get(&inner.target_id) {
+                // A collection is always visible as a container; its slot
+                // draws in, live, only the members this viewer may read.
+                Some(col) => json!({
+                    "link_id": inner.link_id,
+                    "status": "shown",
+                    "kind": "live",
+                    "id": col.id,
+                    "collection": true,
+                    "members": readable_cg_members(cg, col, viewer),
+                }),
+                None => json!({ "link_id": inner.link_id, "status": "unavailable" }),
+            },
+            Some(_) => json!({ "link_id": inner.link_id, "status": "unavailable" }),
         })
         .collect();
     json!({
@@ -2057,13 +2081,7 @@ async fn api_core_graph_compose(
             return json_nosniff(StatusCode::OK, compose_cg_object(&cg, obj, viewer));
         }
     } else if let Some(col) = cg.collections.get(&query.id) {
-        let members: Vec<Value> = col
-            .members
-            .iter()
-            .filter_map(|mid| cg.objects.get(mid))
-            .filter(|mobj| can_read_cg_object(mobj, viewer))
-            .map(|mobj| json!({ "id": mobj.id, "title": mobj.title, "body": mobj.body }))
-            .collect();
+        let members = readable_cg_members(&cg, col, viewer);
         return json_nosniff(
             StatusCode::OK,
             json!({ "ok": true, "kind": "collection", "id": col.id, "members": members }),
