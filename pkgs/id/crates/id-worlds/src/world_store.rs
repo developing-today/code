@@ -5709,7 +5709,14 @@ for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--outpu
                 state_schema: "counter-u32".to_owned(),
             },
         };
-        let mut core = WorldCore::new("source-live", WorldLimits::default()).unwrap();
+        let mut core = WorldCore::new(
+            "source-live",
+            WorldLimits {
+                min_tick_ms: 20,
+                ..WorldLimits::default()
+            },
+        )
+        .unwrap();
         core.ledger
             .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
         let (journal, _) =
