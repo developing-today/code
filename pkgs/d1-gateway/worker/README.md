@@ -10,7 +10,15 @@ Clients append `/v2/pipeline` as they do for Turso and send their existing
 `turso.<database>` token as the bearer; the Worker accepts a token when its
 SHA-256 is listed for that database in `TOKEN_SHA256` (wrangler.jsonc).
 Workers in the account can instead bind the `Gateway` entrypoint and call
-`env.D1GW.pipeline("<database>", body)`.
+`env.D1GW.pipeline("<database>", body)`. This existing entrypoint remains
+broad and is not restricted to voice-line callers. A separate
+`VoiceLineGateway` entrypoint is available to service bindings intended for the
+voice-line ledger; it accepts only the exact canonical name
+`voice-line-ledger` and delegates to that D1 binding. This is a database-name
+capability boundary, not caller identity or authorization. Using the class in a
+binding requires a separate deployment configuration change; this PR does not
+change bindings, database configuration, or backend selection. Changes to this
+Worker's source are included in its normal push-to-main auto-deployment flow.
 
 Semantics D1 imposes (see src/hrana.js): no batons, so nothing outlives one
 request (no TEMP tables across requests); `BEGIN ... COMMIT` inside one

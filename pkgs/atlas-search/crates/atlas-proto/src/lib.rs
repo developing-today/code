@@ -21,20 +21,24 @@ use std::sync::OnceLock;
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
-    Shareable,
+    #[serde(rename = "shareable")]
+    Public,
     #[default]
-    Personal,
-    LocalOnly,
-    SecretBearing,
+    #[serde(rename = "personal")]
+    Internal,
+    #[serde(rename = "local-only")]
+    Private,
+    #[serde(rename = "secret-bearing")]
+    Sensitive,
 }
 
 impl Sensitivity {
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "shareable" => Some(Sensitivity::Shareable),
-            "personal" => Some(Sensitivity::Personal),
-            "local-only" => Some(Sensitivity::LocalOnly),
-            "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "shareable" => Some(Sensitivity::Public),
+            "personal" => Some(Sensitivity::Internal),
+            "local-only" => Some(Sensitivity::Private),
+            "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
@@ -46,30 +50,30 @@ impl Sensitivity {
     /// and serialize with [`Sensitivity::canonical_name`].
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
-            "public" => Some(Sensitivity::Shareable),
-            "internal" => Some(Sensitivity::Personal),
-            "private" => Some(Sensitivity::LocalOnly),
-            "sensitive" => Some(Sensitivity::SecretBearing),
+            "public" => Some(Sensitivity::Public),
+            "internal" => Some(Sensitivity::Internal),
+            "private" => Some(Sensitivity::Private),
+            "sensitive" => Some(Sensitivity::Sensitive),
             _ => None,
         })
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Sensitivity::Shareable => "shareable",
-            Sensitivity::Personal => "personal",
-            Sensitivity::LocalOnly => "local-only",
-            Sensitivity::SecretBearing => "secret-bearing",
+            Sensitivity::Public => "shareable",
+            Sensitivity::Internal => "personal",
+            Sensitivity::Private => "local-only",
+            Sensitivity::Sensitive => "secret-bearing",
         }
     }
 
     /// The canonical ladder name for this rung (#13506).
     pub fn canonical_name(self) -> &'static str {
         match self {
-            Sensitivity::Shareable => "public",
-            Sensitivity::Personal => "internal",
-            Sensitivity::LocalOnly => "private",
-            Sensitivity::SecretBearing => "sensitive",
+            Sensitivity::Public => "public",
+            Sensitivity::Internal => "internal",
+            Sensitivity::Private => "private",
+            Sensitivity::Sensitive => "sensitive",
         }
     }
 
@@ -1106,17 +1110,24 @@ mod tests {
     #[test]
     fn sensitivity_clamp_uses_ladder() {
         assert_eq!(
-            Sensitivity::SecretBearing.clamped_to(Sensitivity::Personal),
-            Sensitivity::Personal
+            Sensitivity::Sensitive.clamped_to(Sensitivity::Internal),
+            Sensitivity::Internal
         );
         assert_eq!(
-            Sensitivity::Shareable.clamped_to(Sensitivity::SecretBearing),
-            Sensitivity::Shareable
+            Sensitivity::Public.clamped_to(Sensitivity::Sensitive),
+            Sensitivity::Public
         );
-        assert_eq!(
-            serde_json::to_string(&Sensitivity::LocalOnly).unwrap(),
-            "\"local-only\""
-        );
+        for (sensitivity, legacy) in [
+            (Sensitivity::Public, "shareable"),
+            (Sensitivity::Internal, "personal"),
+            (Sensitivity::Private, "local-only"),
+            (Sensitivity::Sensitive, "secret-bearing"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&sensitivity).unwrap(),
+                format!("\"{legacy}\"")
+            );
+        }
     }
 
     #[test]
@@ -1153,10 +1164,10 @@ mod tests {
         // golden corpus for every effective_ceiling response field.
         // Readers keep accepting both forms while emission is canonical.
         for (rung, legacy, canonical) in [
-            (Sensitivity::Shareable, "shareable", "public"),
-            (Sensitivity::Personal, "personal", "internal"),
-            (Sensitivity::LocalOnly, "local-only", "private"),
-            (Sensitivity::SecretBearing, "secret-bearing", "sensitive"),
+            (Sensitivity::Public, "shareable", "public"),
+            (Sensitivity::Internal, "personal", "internal"),
+            (Sensitivity::Private, "local-only", "private"),
+            (Sensitivity::Sensitive, "secret-bearing", "sensitive"),
         ] {
             let created = JobCreated {
                 job_id: "j".into(),
@@ -1242,7 +1253,7 @@ mod tests {
     fn search_request_defaults_are_production_defaults() {
         let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
         assert_eq!(req.mode, SearchMode::Hybrid);
-        assert_eq!(req.ceiling, Sensitivity::Personal);
+        assert_eq!(req.ceiling, Sensitivity::Internal);
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
         assert_eq!(req.vector_backend, VectorBackend::Scan);

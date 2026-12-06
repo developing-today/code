@@ -358,6 +358,24 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
+			if !legacy && alreadyAttachedRefusal(err) {
+				// A supervisor can still have the previous transport attached
+				// briefly after its pool entry was retired. That refusal is
+				// transient: retry before recording a pool-wide start failure
+				// and making the next caller trip over restart cooldown.
+				deadline := time.Now().Add(probeRedialBudget)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) {
+					select {
+					case <-ctx.Done():
+					case <-time.After(probeRedialInterval):
+					}
+					if ctx.Err() != nil {
+						err = ctx.Err()
+						break
+					}
+					in, err = p.startLane(ctx, legacy, rs)
+				}
+			}
 
 			p.mu.Lock()
 			p.starting--
@@ -423,6 +441,11 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			return nil, err
 		}
 	}
+}
+
+func alreadyAttachedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "already attached")
 }
 
 // followLegacy reports whether this acquisition should get a legacy-only
@@ -562,6 +585,28 @@ func (p *Pool) ReleaseKey(key string) int {
 	p.forgetUpstreamSession(in)
 	_ = in.Client.Close()
 	return 1
+}
+
+// ResumeKey renews the idle lifetime of an existing live instance without
+// acquiring a holder or spawning a replacement (#1931). The next ordinary
+// call acquires normally, including the exclusive-sharing wait. Retiring and
+// dead instances cannot be resumed.
+func (p *Pool) ResumeKey(key string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	now := time.Now()
+	// Both modern and legacy lanes can serve the same scope key.
+	for _, in := range p.instances {
+		if in.key == key && !in.retiring && in.Client.Alive() {
+			in.lastUsed = now
+			n++
+		}
+	}
+	return n
 }
 
 // KillKey ends the instance serving a key even when it is in use (#1931).

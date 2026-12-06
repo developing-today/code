@@ -115,7 +115,7 @@ class StubFleet:
             "}\n"
             "with open(log, 'a') as fh:\n"
             "    fh.write(json.dumps({'queue': queue, 'packet': packet, 'path': path, 'env': env}) + '\\n')\n"
-            "print('{\"ok\": true}')\n"
+            'print(\'{"id": 1, "status": "queued"}\')\n'
         )
         self.bin.chmod(self.bin.stat().st_mode | stat.S_IEXEC)
 
@@ -371,6 +371,55 @@ class CoverageReconcileTest(unittest.TestCase):
             if key != "dedupe_override"
         }
         self.assertEqual(retry_payload, calls[0]["payload"])
+
+    def test_enqueue_requires_a_live_task_acknowledgement(self):
+        """Oracle #12280: exit 0 alone does not prove live PR coverage.
+
+        Model: success iff the returned task has a positive integer ID
+        and a known live status, on either the first or retry response.
+        """
+        import unittest.mock
+
+        packet = check_coverage.shepherd_packet(
+            REPO, {"number": 900, "title": "ready PR"}, "2026-12-05T19:00:00Z"
+        )
+        invalid = [
+            "",
+            "enqueued task",
+            "{broken",
+            "[]",
+            '{"ok": true}',
+            json.dumps({"id": 8}),
+            json.dumps({"id": 8, "status": "unknown"}),
+            json.dumps({"id": 8, "status": []}),
+            json.dumps({"dedupe_match": "malformed"}),
+        ]
+        invalid += [
+            json.dumps({"id": task_id, "status": "queued"})
+            for task_id in (None, False, True, 0, -1, "8", 1.5)
+        ]
+        valid = [
+            json.dumps({"id": 8, "status": status})
+            for status in ("queued", "claimed", "parked", "blocked", "handed_off")
+        ]
+        for retry in (False, True):
+            for stdout in invalid + valid:
+                with self.subTest(retry=retry, stdout=stdout):
+                    outputs = [json.dumps({"id": 7, "status": "done"})] if retry else []
+                    outputs.append(stdout)
+                    replies = [
+                        subprocess.CompletedProcess([], 0, stdout=text, stderr="")
+                        for text in outputs
+                    ]
+                    with unittest.mock.patch.object(
+                        check_coverage.subprocess, "run", side_effect=replies
+                    ):
+                        ok, detail = check_coverage.enqueue_packet(
+                            packet, QUEUE, "fleet", "http://broker", "/token"
+                        )
+                    self.assertEqual(ok, stdout in valid, detail)
+                    if not ok:
+                        self.assertIn("live task acknowledgement", detail)
 
     def test_terminal_pr_dedupe_hit_retries_with_dispatch_suffix(self):
         """Ready-PR coverage also suffixes a completed shepherd key."""
