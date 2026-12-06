@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "nixos" / "home" / "laptop-backups.nix"
 WATCHDOG = ROOT / "nixos" / "home" / "laptop-backups-watchdog.sh"
 ENUM_LIST_TYPE = (
-    r"type = lib\.types\.addCheck\s*\(lib\.types\.listOf\s*\(lib\.types\.enum"
+    r"type = lib\.types\.addCheck\s*\(\s*lib\.types\.listOf\s*\(\s*lib\.types\.enum"
 )
 
 
