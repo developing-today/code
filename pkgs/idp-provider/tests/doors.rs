@@ -18,20 +18,20 @@
 //! identity was never allowlisted (#16749).
 
 use axum::{
+    Json, Router,
     extract::{Form, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use idp_provider::audit::AuditLog;
 use idp_provider::flow::FlowState;
 use idp_provider::identities::IdentityStore;
-use idp_provider::registry::{now_unix, Account, Client, Identity, ProviderConfig, UpstreamDoor};
+use idp_provider::registry::{Account, Client, Identity, ProviderConfig, UpstreamDoor, now_unix};
 use idp_provider::signing::TokenSigner;
 use idp_provider::upstream::DoorRuntime;
-use idp_provider::{b64url, build_app_with_flow, Config, Jwk, Jwks};
+use idp_provider::{Config, Jwk, Jwks, b64url, build_app_with_flow};
 use rand_core::OsRng;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier;
@@ -1207,10 +1207,11 @@ async fn approved_email_match_claim_logs_in_without_allowlist() {
 
     // The operator approves the claim. Approval flips the store row
     // only; it never touches the config allowlist.
-    assert!(h
-        .identities
-        .approve_pending("google", CLAIM_SUB, "operator")
-        .unwrap());
+    assert!(
+        h.identities
+            .approve_pending("google", CLAIM_SUB, "operator")
+            .unwrap()
+    );
     assert_eq!(
         h.identities.status("google", CLAIM_SUB).unwrap().as_deref(),
         Some("active")
@@ -1239,10 +1240,11 @@ async fn unallowlisted_pending_identity_is_still_denied_pending() {
     // identity_pending, not not_allowlisted (#16749).
     const PENDING_SUB: &str = "unallowlisted-pending-sub";
     let h = harness().await;
-    assert!(h
-        .identities
-        .register_pending("google", PENDING_SUB, "drew", "email-match")
-        .unwrap());
+    assert!(
+        h.identities
+            .register_pending("google", PENDING_SUB, "drew", "email-match")
+            .unwrap()
+    );
     *h.mock.subject.lock().unwrap() = PENDING_SUB.to_string();
 
     let resp = drive_door(&h, "google").await;
@@ -1267,14 +1269,16 @@ async fn rejected_claim_stays_unlinked_without_allowlist() {
     // later login is identity_unlinked, never an enrollment (#16749).
     const CLAIM_SUB: &str = "rejected-claim-sub";
     let h = harness().await;
-    assert!(h
-        .identities
-        .register_pending("google", CLAIM_SUB, "drew", "email-match")
-        .unwrap());
-    assert!(h
-        .identities
-        .reject_pending("google", CLAIM_SUB, "operator")
-        .unwrap());
+    assert!(
+        h.identities
+            .register_pending("google", CLAIM_SUB, "drew", "email-match")
+            .unwrap()
+    );
+    assert!(
+        h.identities
+            .reject_pending("google", CLAIM_SUB, "operator")
+            .unwrap()
+    );
     *h.mock.subject.lock().unwrap() = CLAIM_SUB.to_string();
 
     let resp = drive_door(&h, "google").await;
@@ -1366,10 +1370,11 @@ async fn pending_identity_is_acknowledged_without_issuing_a_code() {
     let mut allowlist = baseline_allowlist();
     allowlist.push(format!("google:{PENDING_SUB}"));
     let h = harness_with_allowlist(allowlist).await;
-    assert!(h
-        .identities
-        .register_pending("google", PENDING_SUB, "drew", "email-match")
-        .unwrap());
+    assert!(
+        h.identities
+            .register_pending("google", PENDING_SUB, "drew", "email-match")
+            .unwrap()
+    );
     *h.mock.subject.lock().unwrap() = PENDING_SUB.to_string();
 
     let resp = drive_door(&h, "google").await;
@@ -1392,29 +1397,38 @@ async fn pending_identity_is_acknowledged_without_issuing_a_code() {
             .as_deref(),
         Some("pending")
     );
-    assert!(h
-        .identities
-        .events()
-        .unwrap()
-        .iter()
-        .any(|e| e.event == "register"));
+    assert!(
+        h.identities
+            .events()
+            .unwrap()
+            .iter()
+            .any(|e| e.event == "register")
+    );
 }
 
 #[test]
 fn identity_history_records_pending_disposition_and_provisioning_events() {
     let store = IdentityStore::open(None).unwrap();
-    assert!(store
-        .register_pending("google", "approved-sub", "drew", "session-add")
-        .unwrap());
-    assert!(store
-        .approve_pending("google", "approved-sub", "established-session")
-        .unwrap());
-    assert!(store
-        .register_pending("microsoft", "rejected-sub", "drew", "email-match")
-        .unwrap());
-    assert!(store
-        .reject_pending("microsoft", "rejected-sub", "established-session")
-        .unwrap());
+    assert!(
+        store
+            .register_pending("google", "approved-sub", "drew", "session-add")
+            .unwrap()
+    );
+    assert!(
+        store
+            .approve_pending("google", "approved-sub", "established-session")
+            .unwrap()
+    );
+    assert!(
+        store
+            .register_pending("microsoft", "rejected-sub", "drew", "email-match")
+            .unwrap()
+    );
+    assert!(
+        store
+            .reject_pending("microsoft", "rejected-sub", "established-session")
+            .unwrap()
+    );
     store
         .record_provision("github", "new-sub", "new-account", "provisioner")
         .unwrap();
@@ -1460,9 +1474,11 @@ fn enrolled_identity_can_be_relinked_to_another_account_by_an_operator() {
     // The explicit afterwards grant (#15249): an operator unlinks
     // and re-links the identity onto the owner account, and the
     // row itself moves — not just the event.
-    assert!(store
-        .unlink("google", "teammate-sub", "operator-cli")
-        .unwrap());
+    assert!(
+        store
+            .unlink("google", "teammate-sub", "operator-cli")
+            .unwrap()
+    );
     assert_eq!(
         store
             .link("google", "teammate-sub", "drew", "operator-cli")
@@ -1652,16 +1668,22 @@ async fn merged_secondary_signs_in_as_the_primary_and_old_tokens_resolve() {
     // Both histories carry the merge; the secondary's enrollment
     // event still names the secondary.
     let events = h.identities.events().unwrap();
-    assert!(events
-        .iter()
-        .any(|e| e.event == "link" && e.subject == SECOND_SUB && e.account_id == secondary));
-    assert!(events
-        .iter()
-        .any(|e| e.event == "merge" && e.subject == SECOND_SUB && e.account_id == primary));
+    assert!(
+        events
+            .iter()
+            .any(|e| e.event == "link" && e.subject == SECOND_SUB && e.account_id == secondary)
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.event == "merge" && e.subject == SECOND_SUB && e.account_id == primary)
+    );
     let account_events = h.identities.account_events().unwrap();
-    assert!(account_events
-        .iter()
-        .any(|e| e.event == "merge-into" && e.account_id == secondary));
+    assert!(
+        account_events
+            .iter()
+            .any(|e| e.event == "merge-into" && e.account_id == secondary)
+    );
 }
 
 #[tokio::test]
@@ -1689,10 +1711,11 @@ async fn unlinked_identity_denied_but_account_reachable_via_local_door() {
     assert_eq!(resp.status(), 302);
     let _ = exchange_and_verify(&h, &location(&resp)).await;
     // Operator unlinks the Google door.
-    assert!(h
-        .identities
-        .unlink("google", GOOGLE_SUB, "operator-cli")
-        .unwrap());
+    assert!(
+        h.identities
+            .unlink("google", GOOGLE_SUB, "operator-cli")
+            .unwrap()
+    );
     // The door now denies, with the history intact.
     let resp = drive_door(&h, "google").await;
     assert_eq!(resp.status(), 403);
@@ -1711,12 +1734,16 @@ async fn unlinked_identity_denied_but_account_reachable_via_local_door() {
     assert_eq!(row.status, "unlinked");
     assert!(row.unlinked_at.is_some());
     let events = h.identities.events().unwrap();
-    assert!(events
-        .iter()
-        .any(|e| e.event == "seed" && e.provider == "google"));
-    assert!(events
-        .iter()
-        .any(|e| e.event == "unlink" && e.provider == "google"));
+    assert!(
+        events
+            .iter()
+            .any(|e| e.event == "seed" && e.provider == "google")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.event == "unlink" && e.provider == "google")
+    );
 
     // The account is still reachable via the local door.
     let (verifier, challenge) = pkce();
