@@ -255,7 +255,15 @@ async fn spike_run_joins_reads_chats_invokes_once_and_leaves() {
     // Join: admitted through the policy point; the host answers with
     // a snapshot and the first view.
     let outcome = agent
-        .call("world.join", json!({ "capability": agent_cap.expose() }))
+        .call(
+            "world.join",
+            json!({
+                "capability": agent_cap.expose(),
+                // The host admits a join to a world with an active program
+                // only when it names the module the client verified (#19253).
+                "expected_module_hash": module_hash(TIC_TAC_TOE),
+            }),
+        )
         .await;
     assert!(
         matches!(outcome, PolicyOutcome::Executed(ToolAction::SendFrame(_))),
