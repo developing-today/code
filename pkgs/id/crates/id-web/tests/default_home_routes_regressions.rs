@@ -1506,6 +1506,9 @@ async fn graph_app_page_carries_the_organising_panel_without_a_form() {
         "changes-more",
         "changes",
         "composed",
+        "export",
+        "import",
+        "bundle",
     ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
     }

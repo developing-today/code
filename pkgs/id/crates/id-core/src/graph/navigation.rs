@@ -338,6 +338,9 @@ impl std::fmt::Display for GraphError {
                 from.name(),
                 to.name()
             ),
+            Self::InvalidEdgeMetadata { kind, reason } => {
+                write!(f, "a `{}` edge has invalid metadata: {reason}", kind.name())
+            }
         }
     }
 }
