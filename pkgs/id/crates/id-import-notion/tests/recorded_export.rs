@@ -421,6 +421,88 @@ fn export_and_api_convert_the_same_corpus_to_the_same_content() {
     assert_eq!(older.acquisition, Acquisition::default());
 }
 
+/// Oracle: the original fenced payload's exact UTF-8 bytes at acquisition
+/// and conversion, plus the explicit list hierarchy around a nested fence.
+fn assert_fenced_payload(payload: &str, prefix: &str) {
+    let nested = !prefix.is_empty();
+    let body = payload
+        .lines()
+        .map(|line| format!("{prefix}{line}\n"))
+        .collect::<String>();
+    let parent = if nested { "- Parent\n" } else { "" };
+    let markdown =
+        format!("# Alpha\n\n{parent}{prefix}```makefile\n{body}{prefix}```\n- After\n\t- Child\n");
+    let archive = ExportArchive::from_files(BTreeMap::from([(
+        format!("Alpha {ALPHA_HEX}.md"),
+        markdown.into_bytes(),
+    )]))
+    .unwrap();
+    let mut manifest = manifest_for(vec![page(ALPHA, "Alpha", None)], &["export"]);
+    manifest.assign_page_identities(&mut mint).unwrap();
+    record_export_matches(&mut manifest, &archive);
+    let mut api = ExportApi::new(&archive, &manifest).unwrap();
+    let root = api.block_children(ALPHA, None).unwrap();
+    let code = if nested {
+        assert_eq!(root["results"][0]["type"], "bulleted_list_item");
+        let children = api
+            .block_children(root["results"][0]["id"].as_str().unwrap(), None)
+            .unwrap();
+        children["results"][0].clone()
+    } else {
+        root["results"][0].clone()
+    };
+    assert_eq!(code["type"], "code");
+    assert_eq!(
+        code["code"]["rich_text"][0]["plain_text"]
+            .as_str()
+            .unwrap()
+            .as_bytes(),
+        payload.as_bytes()
+    );
+    let converted = convert_page(
+        &mut api,
+        &mut ExportFileFetcher::new(&archive),
+        &mut manifest,
+        ALPHA,
+    )
+    .unwrap();
+    let code = if nested {
+        &converted.content.blocks[0].children[0]
+    } else {
+        &converted.content.blocks[0]
+    };
+    assert_eq!(code.block_type, "code");
+    let text = code
+        .rich_text
+        .iter()
+        .map(|span| span.text.as_str())
+        .collect::<String>();
+    assert_eq!(text.as_bytes(), payload.as_bytes());
+    let after = &converted.content.blocks[1];
+    assert_eq!(after.block_type, "bulleted_list_item");
+    assert_eq!(after.children.len(), 1);
+    assert_eq!(after.children[0].block_type, "bulleted_list_item");
+}
+
+#[test]
+fn fenced_code_preserves_literal_tabs() {
+    for prefix in ["", "    ", "\t", " \t"] {
+        assert_fenced_payload("all:\n\techo hello\n\tprintf 'left\tright'\n\t\t", prefix);
+    }
+}
+
+proptest::proptest! {
+    // Oracle: arbitrary tab positions must not change any payload byte.
+    #[test]
+    fn fenced_code_preserves_generated_tabs(
+        lines in proptest::collection::vec("[a-z \\t]{0,40}", 1..8),
+        nesting in 0usize..4,
+    ) {
+        let payload = format!("\t{}\t", lines.join("\n"));
+        assert_fenced_payload(&payload, ["", "    ", "\t", " \t"][nesting]);
+    }
+}
+
 #[test]
 fn every_uncertain_export_match_is_named_in_the_ledger() {
     const GAMMA: &str = "33333333-3333-3333-3333-333333333333";
