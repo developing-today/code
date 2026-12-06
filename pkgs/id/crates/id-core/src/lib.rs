@@ -79,6 +79,7 @@ pub mod sanctions;
 pub mod sanctions_store;
 pub mod seed_phrase;
 pub mod signed_envelope;
+pub mod setup_ceremony;
 pub mod social_object;
 pub mod stream_record;
 pub mod swarm;

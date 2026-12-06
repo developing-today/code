@@ -719,10 +719,21 @@ mod tests {
         // Oracle: #5884 §§4, 7-8; a genesis is valid only when both signed
         // artefacts bind the same stable identity and recovery-set digest.
         let key = SigningKey::from_bytes(&[7; 32]);
+        let code = RecoveryCode::from_seed_bytes(from_hex::<13>("000102030405060708090a0b0c"))
+            .unwrap();
+        let printed_code = code.to_string();
+        let recovery_seed = code
+            .derive_key_seed(&key.verifying_key().to_bytes(), 0)
+            .unwrap();
+        let recovery_public = SigningKey::from_bytes(&recovery_seed)
+            .verifying_key()
+            .to_bytes();
+        let mut slots = [[9; 32]; RECOVERY_SLOT_COUNT];
+        slots[0] = recovery_key_commitment(&recovery_public);
         let recovery_set = RecoverySet {
             identity: key.verifying_key().to_bytes(),
             set_generation: 1,
-            slots: [[9; 32]; RECOVERY_SLOT_COUNT],
+            slots,
             created_at: 0,
         }
         .sign(&key)
@@ -738,6 +749,9 @@ mod tests {
         .unwrap();
         assert_eq!(statement.verify_recovery_set(&recovery_set), Ok(()));
         let encoded_recovery = recovery_set.canonical_bytes().unwrap();
+        assert!(!encoded_recovery
+            .windows(printed_code.len())
+            .any(|window| window == printed_code.as_bytes()));
         let decoded_recovery = SignedRecoverySet::from_canonical_bytes(&encoded_recovery).unwrap();
         assert_eq!(decoded_recovery, recovery_set);
         let encoded_statement = statement.canonical_bytes().unwrap();
