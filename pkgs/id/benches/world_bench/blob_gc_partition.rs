@@ -108,7 +108,7 @@ struct Message {
 }
 
 /// splitmix64, so the fixture is stable across runs without a hash crate.
-fn gc_mix(mut state: u64) -> u64 {
+const fn gc_mix(mut state: u64) -> u64 {
     state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = state;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -409,7 +409,7 @@ fn gc_run(
         // Deliver what is due and reachable; the rest waits for the
         // partition to heal.
         let mut waiting = Vec::with_capacity(queue.len());
-        for message in queue.drain(..) {
+        for message in std::mem::take(&mut queue) {
             if message.deliver_at <= tick && connected(message.from, message.to, tick, partition) {
                 hosts[message.to].apply(message.op)?;
             } else {
@@ -429,7 +429,7 @@ fn gc_run(
         }
 
         for (index, host) in hosts.iter_mut().enumerate() {
-            if tick > 0 && (tick + index as u64 * 7) % gc_every == 0 {
+            if tick > 0 && (tick + index as u64 * 7).is_multiple_of(gc_every) {
                 let (planned, stepped) =
                     host.gc_pass(&fixture.canonical, &fixture.sizes, grace, tick);
                 plan_times.push(planned);
