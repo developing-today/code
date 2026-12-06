@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { buildProjectWorkViews, projectQueuePanelData } from "../src/server.ts";
 import type { GhItem, ProjectPoolItem } from "../src/model.ts";
 import type { QueueSnapshot, QueueTask } from "../src/queue.ts";
 
@@ -9,6 +8,17 @@ import type { QueueSnapshot, QueueTask } from "../src/queue.ts";
 // named by the design note, exercised against the wiring in server.ts
 // (buildProjectWorkViews / projectQueuePanelData). Before the wiring
 // existed no production caller produced a WorkView at this boundary.
+//
+// server.ts is the aggregator entrypoint: importing it boots the
+// fixture-backed app (the suite's contract environment, #5557 — the
+// pm-aggregator-tests workflow sets the same vars job-level). Pin a
+// high port so the import never collides with a live aggregator or a
+// sibling boot test, and default the fixture env so this file also
+// runs standalone.
+process.env.PM_AGG_SOURCE ??= "fixtures";
+process.env.PM_AGG_DEV ??= "1";
+process.env.PM_AGG_PORT ??= "49777";
+const { buildProjectWorkViews, projectQueuePanelData } = await import("../src/server.ts");
 
 const FETCHED = Date.parse("2026-12-06T04:00:00.000Z");
 const GEN = "2026-12-06T04:00:00.000Z";
