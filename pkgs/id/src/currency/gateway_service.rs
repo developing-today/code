@@ -2303,12 +2303,12 @@ mod tests {
     impl Store for SnapshotlessStore {
         fn insert_allocation(
             &mut self,
-            allocation: id_currency_registry::Allocation,
+            allocation: id_currency_registry::store::Allocation,
         ) -> Result<(), StoreError> {
             self.0.insert_allocation(allocation)
         }
 
-        fn allocation(&self, ledger_id: u32) -> Option<&id_currency_registry::Allocation> {
+        fn allocation(&self, ledger_id: u32) -> Option<&id_currency_registry::store::Allocation> {
             self.0.allocation(ledger_id)
         }
 
@@ -2331,11 +2331,17 @@ mod tests {
             self.0.set_currency_status(ledger_id, status)
         }
 
-        fn currency_by_id(&self, currency_id: &str) -> Option<&id_currency_registry::CurrencyRecord> {
+        fn currency_by_id(
+            &self,
+            currency_id: &str,
+        ) -> Option<&id_currency_registry::CurrencyRecord> {
             self.0.currency_by_id(currency_id)
         }
 
-        fn currency_by_ledger(&self, ledger_id: u32) -> Option<&id_currency_registry::CurrencyRecord> {
+        fn currency_by_ledger(
+            &self,
+            ledger_id: u32,
+        ) -> Option<&id_currency_registry::CurrencyRecord> {
             self.0.currency_by_ledger(ledger_id)
         }
 
@@ -3963,7 +3969,7 @@ mod tests {
             + 1;
         let mut store = SnapshotlessStore(persisted);
         store
-            .insert_allocation(id_currency_registry::Allocation {
+            .insert_allocation(id_currency_registry::store::Allocation {
                 ledger_id,
                 kind: id_currency_registry::LedgerKind::Currency,
                 owner_ref: "unlogged-currency".to_owned(),
