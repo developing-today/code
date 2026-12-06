@@ -195,17 +195,20 @@ test("an authorized TWA renews against the shared registry without asking permis
     configurable: true,
     value: { userAgent: "Android TWA", serviceWorker: { getRegistration: async () => registration } },
   });
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { PushManager: {} } });
-  Object.defineProperty(globalThis, "Notification", {
-    configurable: true,
-    value: {
-      permission: "granted",
-      requestPermission: async () => {
-        permissionRequests++;
-        return "granted";
-      },
+  const notification = {
+    permission: "granted",
+    requestPermission: async () => {
+      permissionRequests++;
+      return "granted";
     },
+  };
+  // In a page, window is the global object, so the app's
+  // `"Notification" in window` check sees the same Notification.
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { PushManager: {}, Notification: notification },
   });
+  Object.defineProperty(globalThis, "Notification", { configurable: true, value: notification });
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: { getItem: (key: string) => (key === "pm-push-device-id" ? "device-1" : null) },
