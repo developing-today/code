@@ -1729,7 +1729,7 @@ export function askChoicesView(box) {
       h("span", { class: "choice-label", id: `ask-${key}` }, label),
       h(
         "div",
-        { class: "seg wrap", role: "group", "aria-labelledby": `ask-${key}` },
+        { class: "seg", role: "group", "aria-labelledby": `ask-${key}` },
         ...list.map((x) =>
           h(
             "button",
@@ -2096,11 +2096,11 @@ function viewLook(sub) {
     draw();
   };
   const tab = (name, label) => h("button", { "aria-pressed": String(which === name), onclick: () => go(`more/look/${name}`) }, label);
-  const out = [h("div", { class: "seg wrap", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
+  const out = [h("div", { class: "seg", role: "group", "aria-label": "What to change" }, tab("colours", "Colours"), tab("type", "Typeface"), tab("layout", "Size and spacing"))];
   const steps = (label, list, name) =>
     h(
       "div",
-      { class: "seg wrap", role: "group", "aria-label": label },
+      { class: "seg", role: "group", "aria-label": label },
       ...list.map(([id, said]) => h("button", { "aria-pressed": String(s[name] === id), onclick: () => set({ [name]: id }) }, said)),
     );
   // Something of everything, to see a choice on: text, small print, the
@@ -2123,7 +2123,7 @@ function viewLook(sub) {
     out.push(
       h(
         "div",
-        { class: "seg wrap", role: "group", "aria-label": "Which theme is shown" },
+        { class: "seg", role: "group", "aria-label": "Which theme is shown" },
         h("button", { "aria-pressed": pressed(s.follow), onclick: () => set({ follow: true }) }, "Follow the system"),
         h("button", { "aria-pressed": pressed(!s.follow), onclick: () => set({ follow: false, theme: Look.themeFor(s, dark) }) }, "One theme"),
       ),
@@ -2143,7 +2143,7 @@ function viewLook(sub) {
           label,
         );
       out.push(
-        h("div", { class: "seg wrap", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
+        h("div", { class: "seg", role: "group", "aria-label": "Which of the two to choose" }, slotButton("day", `When light: ${themeName(s.day)}`), slotButton("night", `When dark: ${themeName(s.night)}`)),
       );
     }
     for (const [group, title, note] of Look.THEME_GROUPS) {
