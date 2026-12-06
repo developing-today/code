@@ -140,6 +140,18 @@ pub fn apply_ingest(
     car_bytes: &[u8],
     previous: Option<&ProvenanceManifest>,
 ) -> Result<ApplyOutcome> {
+    apply_ingest_with_inventory(store, identity, car_bytes, previous, None)
+}
+
+/// File stores keep current CID inventory distinct from verified provenance.
+/// Only `previous` supplies the revision floor; `inventory` supplies the diff.
+pub(crate) fn apply_ingest_with_inventory(
+    store: &mut dyn RecordStore,
+    identity: &ResolvedIdentity,
+    car_bytes: &[u8],
+    previous: Option<&ProvenanceManifest>,
+    inventory: Option<&[ProvenanceRecord]>,
+) -> Result<ApplyOutcome> {
     if let Some(prev) = previous {
         if prev.did != identity.did {
             return Err(Error::Store(format!(
@@ -151,9 +163,16 @@ pub fn apply_ingest(
     let prev_rev = previous.map(|m| m.rev.as_str());
     let verified = repo::ingest_car(car_bytes, &identity.did, &identity.repo_key, prev_rev)?;
     let manifest = ProvenanceManifest::from_ingest(identity, &verified);
-    let changes = match previous {
-        Some(prev) => prev.diff(&manifest),
-        None => manifest.records.clone(),
+    let changes = if let Some(records) = inventory {
+        // This temporary diff baseline is never persisted as provenance.
+        let mut baseline = manifest.clone();
+        baseline.records = records.to_vec();
+        baseline.diff(&manifest)
+    } else {
+        match previous {
+            Some(prev) => prev.diff(&manifest),
+            None => manifest.records.clone(),
+        }
     };
 
     // The CAR was fully verified by ingest_car; re-reading it here only

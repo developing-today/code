@@ -5512,6 +5512,7 @@ dependencies = [
  "ecdsa",
  "k256 0.14.0",
  "p256 0.14.0",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.11.3",

@@ -15,6 +15,7 @@ use id_import_atproto::live::{LiveFollow, parse_jetstream_event};
 use id_import_atproto::mst::key_depth;
 use id_import_atproto::resolve::ResolvedIdentity;
 use id_import_atproto::store_file::FileRecordStore;
+use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 
 const DID: &str = "did:plc:inventorysubject";
@@ -39,7 +40,10 @@ fn snapshot(rev: &str) -> (ResolvedIdentity, Vec<u8>, BTreeMap<String, Cid>) {
     let identity = ResolvedIdentity {
         did: DID.into(),
         document: DidDocument {
-            id: DID.into(), also_known_as: vec![], verification_methods: vec![], services: vec![],
+            id: DID.into(),
+            also_known_as: vec![],
+            verification_methods: vec![],
+            services: vec![],
         },
         repo_key: AtprotoKey::P256(key_bytes),
         pds_endpoint: "https://pds.example.com".into(),
@@ -49,7 +53,8 @@ fn snapshot(rev: &str) -> (ResolvedIdentity, Vec<u8>, BTreeMap<String, Cid>) {
         .filter(|key| key_depth(key) == 0)
         .take(2)
         .collect::<std::collections::BTreeSet<_>>()
-        .into_iter().collect();
+        .into_iter()
+        .collect();
     assert_eq!(keys.len(), 2);
     let mut blocks = Vec::new();
     let mut records = BTreeMap::new();
@@ -62,25 +67,39 @@ fn snapshot(rev: &str) -> (ResolvedIdentity, Vec<u8>, BTreeMap<String, Cid>) {
         entries.push(Value::Map(vec![
             ("p".into(), Value::Int(0)),
             ("k".into(), Value::Bytes(key.as_bytes().to_vec())),
-            ("v".into(), Value::Link(cid)), ("t".into(), Value::Null),
+            ("v".into(), Value::Link(cid)),
+            ("t".into(), Value::Null),
         ]));
     }
-    let node = Value::Map(vec![("l".into(), Value::Null), ("e".into(), Value::Array(entries))]);
+    let node = Value::Map(vec![
+        ("l".into(), Value::Null),
+        ("e".into(), Value::Array(entries)),
+    ]);
     let bytes = node.encode_canonical().unwrap();
     let data = Cid::for_bytes(&bytes);
     blocks.push((data, bytes));
     let mut fields = vec![
-        ("data".into(), Value::Link(data)), ("did".into(), Value::Text(DID.into())),
-        ("prev".into(), Value::Null), ("rev".into(), Value::Text(rev.into())),
+        ("data".into(), Value::Link(data)),
+        ("did".into(), Value::Text(DID.into())),
+        ("prev".into(), Value::Null),
+        ("rev".into(), Value::Text(rev.into())),
         ("version".into(), Value::Int(3)),
     ];
-    let digest: [u8; 32] = Sha256::digest(Value::Map(fields.clone()).encode_canonical().unwrap()).into();
+    let digest: [u8; 32] =
+        Sha256::digest(Value::Map(fields.clone()).encode_canonical().unwrap()).into();
     let signature: p256::ecdsa::Signature = sk.sign_prehash(&digest).unwrap();
-    fields.push(("sig".into(), Value::Bytes(signature.normalize_s().to_bytes().to_vec())));
+    fields.push((
+        "sig".into(),
+        Value::Bytes(signature.normalize_s().to_bytes().to_vec()),
+    ));
     let bytes = Value::Map(fields).encode_canonical().unwrap();
     let commit = Cid::for_bytes(&bytes);
     blocks.push((commit, bytes));
-    (identity, CarArchive::write(&[commit], &blocks).unwrap(), records)
+    (
+        identity,
+        CarArchive::write(&[commit], &blocks).unwrap(),
+        records,
+    )
 }
 
 fn event(action: &str, rkey: &str, text: &str) -> Vec<u8> {
@@ -91,12 +110,87 @@ fn event(action: &str, rkey: &str, text: &str) -> Vec<u8> {
             "rkey": rkey, "cid": cid.to_string(),
             "record": {"$type": COLLECTION, "text": text}
         }
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 fn current(store: &FileRecordStore) -> BTreeMap<String, Cid> {
-    store.list_records(DID).unwrap().into_iter()
-        .map(|r| (format!("{}/{}", r.collection, r.rkey), r.cid)).collect()
+    store
+        .list_records(DID)
+        .unwrap()
+        .into_iter()
+        .map(|r| (format!("{}/{}", r.collection, r.rkey), r.cid))
+        .collect()
+}
+
+/// Oracle: a verified CAR must repair the original signed map even if an
+/// earlier live file mutation failed before publishing its inventory.
+#[test]
+fn full_car_repairs_failed_inventory_publication() {
+    for action in ["update", "delete"] {
+        let dir = std::env::temp_dir().join(format!(
+            "atproto-publication-{}-{action}",
+            std::process::id()
+        ));
+        let (identity, car, initial) = snapshot(REV1);
+        let mut store = FileRecordStore::open(&dir).unwrap();
+        let manifest = store.apply_car(&identity, &car).unwrap().manifest;
+        let key = initial.keys().next().unwrap();
+        let tmp = dir.join("did_plc_inventorysubject/inventory.json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let frame = parse_jetstream_event(&event(
+            action,
+            key.split_once('/').unwrap().1,
+            "failed mutation",
+        ))
+        .unwrap();
+        let mut follow = LiveFollow::new(DID, Some(REV1.into()), None);
+        assert!(follow.apply_event(&mut store, &frame).is_err());
+        assert_eq!(store.load_manifest(DID).unwrap(), Some(manifest));
+        assert!(store.list_records(DID).is_err());
+        std::fs::remove_dir(&tmp).unwrap();
+        let (_, next, _) = snapshot(REV3);
+        store.apply_car(&identity, &next).unwrap();
+        assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), initial);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    /// Oracle: a BTreeMap model applies generated normalized puts/deletes;
+    /// every reopen must equal that map, and provenance must stay immutable.
+    #[test]
+    fn generated_live_sequences_match_model(
+        operations in prop::collection::vec((0usize..3, any::<bool>(), "[a-z]{0,12}"), 1..20)
+    ) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("atproto-model-{}-{serial}", std::process::id()));
+        let (identity, car, mut model) = snapshot(REV1);
+        let mut store = FileRecordStore::open(&dir).unwrap();
+        let manifest = store.apply_car(&identity, &car).unwrap().manifest;
+        let mut keys: Vec<_> = model.keys().cloned().collect();
+        keys.push(format!("{COLLECTION}/live-only"));
+        let mut follow = LiveFollow::new(DID, Some(REV1.into()), None);
+        for (step, (key_index, delete, text)) in operations.into_iter().enumerate() {
+            let key = &keys[key_index];
+            let action = if delete { "delete" } else { "update" };
+            let mut normalized = parse_jetstream_event(&event(action, key.split_once('/').unwrap().1, &text)).unwrap();
+            normalized.rev = Some(format!("3jzfcijpj2z2{}", char::from(b'c' + u8::try_from(step).unwrap())));
+            follow.apply_event(&mut store, &normalized).unwrap();
+            if delete { model.remove(key); } else {
+                model.insert(key.clone(), Cid::for_bytes(&record(&text).encode_canonical().unwrap()));
+            }
+            store = FileRecordStore::open(&dir).unwrap();
+            prop_assert_eq!(current(&store), model.clone());
+            prop_assert_eq!(store.load_manifest(DID).unwrap(), Some(manifest.clone()));
+        }
+        let (_, next_car, expected) = snapshot("3jzfcijpj2z3a");
+        store.apply_car(&identity, &next_car).unwrap();
+        prop_assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), expected);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// Oracle: signed initial map + one accepted operation, checked through both
@@ -104,37 +198,84 @@ fn current(store: &FileRecordStore) -> BTreeMap<String, Cid> {
 #[test]
 fn snapshot_live_operations_reopen_show_and_reconcile() {
     for action in ["create", "update", "delete"] {
-        let dir = std::env::temp_dir().join(format!("atproto-inventory-{}-{action}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("atproto-inventory-{}-{action}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (identity, car, initial) = snapshot(REV1);
         let mut store = FileRecordStore::open(&dir).unwrap();
         let manifest = store.apply_car(&identity, &car).unwrap().manifest;
-        let key = if action == "create" { format!("{COLLECTION}/live-only") } else { initial.keys().next().unwrap().clone() };
+        // A legacy snapshot-only store has no current inventory yet.
+        let inventory_path = dir.join("did_plc_inventorysubject/inventory.json");
+        if inventory_path.exists() {
+            std::fs::remove_file(inventory_path).unwrap();
+        }
+        assert_eq!(current(&store), initial);
+        let key = if action == "create" {
+            format!("{COLLECTION}/live-only")
+        } else {
+            initial.keys().next().unwrap().clone()
+        };
         let rkey = key.split_once('/').unwrap().1;
         let frame = event(action, rkey, "live replacement");
         // Exercise CLI follow for every action as well as normalized application.
         let frame_path = dir.join("frames.jsonl");
         std::fs::write(&frame_path, &frame).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_id-import-atproto"))
-            .args(["follow", "--store", dir.to_str().unwrap(), "--did", DID,
-                "--format", "jetstream", "--frames", frame_path.to_str().unwrap()])
-            .output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            .args([
+                "follow",
+                "--store",
+                dir.to_str().unwrap(),
+                "--did",
+                DID,
+                "--format",
+                "jetstream",
+                "--frames",
+                frame_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let mut model = initial.clone();
-        if action == "delete" { model.remove(&key); } else {
-            model.insert(key.clone(), Cid::for_bytes(&record("live replacement").encode_canonical().unwrap()));
+        if action == "delete" {
+            model.remove(&key);
+        } else {
+            model.insert(
+                key.clone(),
+                Cid::for_bytes(&record("live replacement").encode_canonical().unwrap()),
+            );
         }
         let mut reopened = FileRecordStore::open(&dir).unwrap();
         assert_eq!(current(&reopened), model, "{action}");
         assert_eq!(reopened.load_manifest(DID).unwrap(), Some(manifest.clone()));
         let shown = Command::new(env!("CARGO_BIN_EXE_id-import-atproto"))
-            .args(["show", "--store", dir.to_str().unwrap(), "--did", DID]).output().unwrap();
-        assert!(shown.status.success(), "{}", String::from_utf8_lossy(&shown.stderr));
+            .args(["show", "--store", dir.to_str().unwrap(), "--did", DID])
+            .output()
+            .unwrap();
+        assert!(
+            shown.status.success(),
+            "{}",
+            String::from_utf8_lossy(&shown.stderr)
+        );
         let shown: serde_json::Value = serde_json::from_slice(&shown.stdout).unwrap();
-        let shown_records: BTreeMap<String, Cid> = shown["records"].as_array().unwrap().iter().map(|r| (
-            format!("{}/{}", r["collection"].as_str().unwrap(), r["rkey"].as_str().unwrap()),
-            Cid::parse(r["cid"].as_str().unwrap()).unwrap(),
-        )).collect();
+        let shown_records: BTreeMap<String, Cid> = shown["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    format!(
+                        "{}/{}",
+                        r["collection"].as_str().unwrap(),
+                        r["rkey"].as_str().unwrap()
+                    ),
+                    Cid::parse(r["cid"].as_str().unwrap()).unwrap(),
+                )
+            })
+            .collect();
         assert_eq!(shown_records, model);
         assert_eq!(shown["manifest"], serde_json::to_value(&manifest).unwrap());
 
@@ -143,11 +284,18 @@ fn snapshot_live_operations_reopen_show_and_reconcile() {
         let (_, next_car, _) = snapshot(REV3);
         reopened.apply_car(&identity, &next_car).unwrap();
         assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), initial);
-        assert!(reopened.get_record(DID, COLLECTION, "live-only").unwrap().is_none());
+        assert!(
+            reopened
+                .get_record(DID, COLLECTION, "live-only")
+                .unwrap()
+                .is_none()
+        );
 
         // Independently exercise normalized operations into this same backend.
         let mut follow = LiveFollow::new(DID, Some(REV1.into()), None);
-        follow.apply_event(&mut reopened, &parse_jetstream_event(&frame).unwrap()).unwrap();
+        follow
+            .apply_event(&mut reopened, &parse_jetstream_event(&frame).unwrap())
+            .unwrap();
         assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), model);
         std::fs::remove_dir_all(&dir).unwrap();
     }
