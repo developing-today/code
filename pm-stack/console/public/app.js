@@ -204,7 +204,10 @@ function noteAnswer(res) {
 const NO_ANSWER = "There is no connection, and this device has no copy of this yet.";
 const NO_SIGNIN = "Your sign-in has run out. Reload to sign in again.";
 
-async function api(path, body) {
+/** Ask the platform: a read (GET) when there is no body, an action
+ * (POST) when there is. Exported for the tests, which run it against a
+ * stand-in network. */
+export async function api(path, body) {
   const init =
     body === undefined
       ? {}
@@ -224,18 +227,19 @@ async function api(path, body) {
   }
   if (body === undefined) noteAnswer(res);
   let data = null;
-  let read = true;
+  // (Not named `read`: that is the shared read this function calls.)
+  let parsed = true;
   try {
     data = await res.json();
   } catch {
-    read = false;
+    parsed = false;
     if (res.status === 401 || res.status === 403) signedOut = true;
   }
   if (!res.ok) throw new Error((data && data.error) || `http ${res.status}`);
   // Every read answers with JSON. Something else (an empty answer, a
   // page from something in between) is no answer, and saying so here
   // keeps each screen from tripping over it in its own way.
-  if (body === undefined && (!read || data === null)) throw new Error("the answer could not be read");
+  if (body === undefined && (!parsed || data === null)) throw new Error("the answer could not be read");
   return data;
 }
 
