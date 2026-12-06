@@ -259,6 +259,17 @@ else
   fail "configured state path (rc=$(cat "$TMP/state-override.rc"), override_exists=$(test -s "$STATE_OVERRIDE" && echo yes || echo no), default_exists=$(test -e "$APP/project-reconcile-state.json" && echo yes || echo no))"
 fi
 
+# An explicit state path must be absolute so the schedule runner cannot
+# silently move the cache when its working directory changes.
+RECONCILE_TEST_STATE_PATH="relative-state.json" run_reconcile relative-state-path
+if [[ "$(cat "$TMP/relative-state-path.rc")" == 2 &&
+  ! -s "$TMP/relative-state-path.calls" ]] &&
+  grep -q 'PROJECT_RECONCILE_STATE_FILE must be an absolute path' "$TMP/relative-state-path.err"; then
+  pass 'relative state override is refused before Project reads'
+else
+  fail "relative state override (rc=$(cat "$TMP/relative-state-path.rc"), calls=$(write_calls_of "$TMP/relative-state-path.calls"))"
+fi
+
 # ------------------------------------------- 1. hosted lease -> verifier
 printf '%s' '{"boardId":"devtoday-main","writer":"hosted","epoch":2,"heartbeatAt":"2026-12-03T00:00:00Z"}' \
   >"$TMP/lease-hosted.json"
