@@ -82,6 +82,8 @@ import { TenancyRegistry, type EventLogResidency, type TenancyDatabase } from ".
 import { issueCredential, revokeCredential, type TenantTokenIssuer } from "./credentials.ts";
 import { linkDoor, listIdentityLinks, unlinkDoor, type DoorProof } from "./identity-link.ts";
 import { cloudflareD1ProviderFromEnv } from "./d1-provider.ts";
+import { tenantWorkerUploaderFromEnv, type TenantWorkerUploadEnv } from "./tenant-worker-upload.ts";
+import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
 
 export const TENANT_STATES = [
   "requested",
@@ -197,7 +199,7 @@ interface DOState {
   storage: { sql: SqlStorage };
   blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>;
 }
-interface Env {
+interface Env extends TenantWorkerUploadEnv {
   TENANT_DB_PROVIDER?: TenantDatabaseProvider;
   /** The Cloudflare account the D1 provider creates tenant databases
    * in (a plain var). With the token below it builds the D1 provider
@@ -699,6 +701,39 @@ export class TenantOpsDO {
     return json({ ...rowView(row), provisioning: "in_progress" }, 202);
   }
 
+  /** #20353: upload a row-bound tenant script on the platform control path.
+   * The owner entrypoint never mints this role. An upload receipt records only
+   * code/binding delivery: retained-state transfer must still precede routing.
+   * The per-object gate holds across the API call, serializing retries. */
+  private async uploadWorker(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["platform"], "tenant Worker upload");
+    const at = this.at(await this.body(req));
+    const row = this.requireRow("tenant Worker upload");
+    this.requireState(row, ["db_ready", "active", "suspended", "export_only"], "tenant Worker upload");
+    if (row.backend !== "d1" || row.database_id === null) {
+      throw new FailClosed(409, "tenant_worker_database_missing", "tenant Worker upload requires this tenant's provisioned D1 database");
+    }
+    const scriptName = tenantWorkerScriptName(row.database_id);
+    const uploader = tenantWorkerUploaderFromEnv(this.env);
+    if (!uploader) {
+      throw new FailClosed(503, "tenant_worker_upload_unavailable", "no platform tenant Worker uploader is configured");
+    }
+    const receipt = await uploader.upload({
+      tenantId: row.tenant_id,
+      databaseId: row.database_id,
+      jurisdiction: parseJurisdiction(row.jurisdiction),
+    });
+    if (!receipt || receipt.tenantId !== row.tenant_id || receipt.databaseId !== row.database_id.toLowerCase() ||
+        receipt.jurisdiction !== row.jurisdiction || receipt.scriptName !== scriptName ||
+        typeof receipt.moduleDigest !== "string" || !/^[0-9a-f]{64}$/.test(receipt.moduleDigest)) {
+      throw new FailClosed(503, "tenant_worker_upload_mismatch", "the upload receipt does not match this tenant's database and script");
+    }
+    this.setMeta("tenant_worker_uploaded", JSON.stringify(receipt));
+    this.journal(at, "tenant_worker_uploaded", row.state, row.state, actor, { ...receipt });
+    return json({ uploaded: receipt, activated: false });
+  }
+
   /** Step 5's signal: the TenantDO has bootstrapped the tenant
    * schema (its own idempotent bootstrap, in user-do.ts). The ops
    * object only records the observation — activation (§4 step 7)
@@ -1132,6 +1167,8 @@ export class TenantOpsDO {
             return await this.request(req);
           case "POST /v1/tenant/provision":
             return await this.provision(req);
+          case "POST /v1/tenant/worker/upload":
+            return await this.uploadWorker(req);
           case "POST /v1/tenant/bootstrap-observed":
             return await this.bootstrapObserved(req);
           case "POST /v1/tenant/activate":

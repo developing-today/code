@@ -96,6 +96,26 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   Requests use a binding ID and stable migration ID, and retries resume
   from the durable directory phase. Abort remains refused after switch.
 
+## Tenant Worker upload control (#20353)
+
+`src/tenant-worker-upload.ts` supplies the platform-only WFP uploader.
+`POST /v1/tenant/worker/upload` on TenantOpsDO requires a platform actor and a
+provisioned D1 row; tenant/database/jurisdiction are read from that row, not the
+request body. Owner-scoped front-door requests cannot invoke it. Configure only
+the control plane with `WFP_PROVISIONING_ACCOUNT_ID`, the secret
+`WFP_PROVISIONING_API_TOKEN`, `TENANT_WORKER_DISPATCH_NAMESPACE`, trusted bundled
+ES-module source in `TENANT_WORKER_MODULE`, and JSON jurisdiction-to-bucket names
+in `TENANT_WORKER_BLOB_BUCKETS`. Absent configuration fails closed.
+
+The deterministic PUT sends one D1 binding, its plain-text identity, the local
+SQLite UserDO namespace and only the selected jurisdiction's blob bucket. No
+account credential is included in these bindings. The returned upload receipt is
+persisted in the operations journal but **does not activate or switch routing**.
+The state-transfer coordinator and central readiness record remain required:
+existing snapshots omit retained metering/residency metadata. Keep parent PR
+#20331 draft until those are verified. No production deployment is part of this
+slice. See the [upload design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
+
 ## Storage contract, budget ladder and backend manifest (#15483)
 
 `src/storage-contract.ts` is the one place on the hosted stack that
