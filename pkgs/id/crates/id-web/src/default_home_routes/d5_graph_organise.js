@@ -4,7 +4,8 @@
 // The Rummager half on the live page: put the selected object into a
 // collection, start a collection holding it, hang a typed link off it, and
 // see what links here and what changed, and read the selected object
-// composed live, with its embeds drawn in. Every control calls the core-graph
+// composed live, with its embeds drawn in, and carry it out or in as a
+// signed D4 bundle. Every control calls the core-graph
 // API as the page's viewer; the server decides what the viewer may read and
 // change, so the panel only shows what the API answers.
 //
@@ -23,6 +24,10 @@
     actor_required: "There is no viewer to act as.",
     verb_not_kept: "The core graph doesn't keep that kind of link.",
     source_not_found: "The selected object isn't in the core graph.",
+    focus_unavailable: "You can't read that here.",
+    invalid_base64: "That isn't a bundle.",
+    bad_signature: "The bundle's signature doesn't check out.",
+    entry_malformed: "The bundle holds an entry the core graph can't read.",
   };
 
   function errorText(code) {
@@ -58,6 +63,18 @@
       );
     }
     return lines;
+  }
+
+  // What an import did, in one line.
+  function importLine(body) {
+    const parts = [`Imported ${body.imported.length}`];
+    if (body.kept_existing.length) {
+      parts.push(`left ${body.kept_existing.length} already here as they were`);
+    }
+    if (body.links_not_kept.length) {
+      parts.push(`${body.links_not_kept.length} links not kept`);
+    }
+    return `${parts.join(", ")}.`;
   }
 
   // A link id is taken once and never replaced, so each new link gets a
@@ -242,6 +259,28 @@
 
     // A change elsewhere can alter what the composed view draws in, so
     // checking for changes reads it again too.
+    // Export carries what the viewer sees around the subject; the bundle
+    // lands in the text box to copy. Import takes the box's bundle in as
+    // the viewer's own private copies.
+    $("export").addEventListener("click", () => {
+      const focus = subject();
+      return post("/api/d5/export", { viewer, focus }).then((body) => {
+        if (!body || !body.ok) return say(errorText(body ? body.error : "no_answer"));
+        $("bundle").value = body.bundle_b64;
+        return say(`Bundle of ${body.object_count} entries around ${focus}: ${body.bundle_uri}`);
+      });
+    });
+
+    $("import").addEventListener("click", () => {
+      const bundle = $("bundle").value.trim();
+      if (!bundle) return say("Paste a bundle first.");
+      return post("/api/d5/import", { bundle_b64: bundle, actor: viewer }).then((body) => {
+        if (!body || !body.ok) return say(errorText(body ? body.error : "no_answer"));
+        say(importLine(body));
+        return refresh();
+      });
+    });
+
     $("changes-more").addEventListener("click", () =>
       Promise.all([moreChanges(), showComposed()]),
     );
@@ -252,7 +291,15 @@
     return { refresh, showBacklinks, showComposed, moreChanges };
   }
 
-  const api = { errorText, backlinkLine, changeLine, composedLines, newLinkId, mount };
+  const api = {
+    errorText,
+    backlinkLine,
+    changeLine,
+    composedLines,
+    importLine,
+    newLinkId,
+    mount,
+  };
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   } else {

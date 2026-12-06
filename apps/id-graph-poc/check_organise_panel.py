@@ -13,6 +13,8 @@ read what the panel asked the API and what it showed:
 - each control posts as the page's viewer, about the selected object;
 - "start collection" never replaces an existing collection;
 - a refusal is said in words and changes nothing on the page;
+- export puts the selection's bundle in the box, and import posts the
+  box as the viewer, then redraws;
 - text from the API reaches the page only as text.
 
   python3 -I apps/id-graph-poc/check_organise_panel.py
@@ -53,7 +55,7 @@ class El {
   lines() { return this.children.map((c) => c.textContent); }
 }
 const ids = ["graph", "floor", "status", "selected", "backlinks", "collection-id", "collect",
-  "new-collection", "link-verb", "link-target", "link", "organise-status", "changes-more", "changes", "composed"];
+  "new-collection", "link-verb", "link-target", "link", "organise-status", "changes-more", "changes", "composed", "export", "import", "bundle"];
 const els = Object.fromEntries(ids.map((id) => [id, new El(id)]));
 els["link-verb"].value = "reply";
 const doc = {
@@ -107,6 +109,12 @@ globalThis.fetch = (url, init) => {
     if (answer.ok) server.frameExtra = body.id;
   } else if (url === "/api/core-graph/collection") {
     answer = server.collections[body.id] && body.create_only ? { ok: false, error: "id_taken" } : { ok: true, id: body.id };
+  } else if (url === "/api/d5/export") {
+    answer = { ok: true, bundle_b64: "QlVORExF", bundle_uri: "id://bundle/abc", object_count: 3, object_ids: [] };
+  } else if (url === "/api/d5/import") {
+    answer = body.bundle_b64 === "QlVORExF"
+      ? { ok: true, imported: ["n-a", "n-b"], kept_existing: ["n-focus"], links_kept: [], links_not_kept: [{ id: "l9", verb: "nest" }] }
+      : { ok: false, error: "invalid_base64" };
   } else if (url === "/api/core-graph/link") {
     answer = { ok: true, id: body.id, verb: body.verb };
   } else answer = { ok: false, error: "unexpected" };
@@ -130,6 +138,7 @@ const load = (id) => fetch("/api/d5/frame", { method: "POST", body: JSON.stringi
     backlinks: els.backlinks.lines(),
     changes: els.changes.lines(),
     composed: els.composed.lines(),
+    bundle: els.bundle.value,
     status: els["organise-status"].textContent,
     nodes: handle.state.frame.nodes.map((n) => n.id),
     selection: handle.state.selected,
@@ -148,6 +157,13 @@ const load = (id) => fetch("/api/d5/frame", { method: "POST", body: JSON.stringi
   els["link-verb"].value = "quote";
   await els.link.fire("click"); await settle(); snap("link");
   await els["changes-more"].fire("click"); await settle(); snap("more changes");
+  await els.export.fire("click"); await settle(); snap("export");
+  els.bundle.value = "   ";
+  await els.import.fire("click"); await settle(); snap("import nothing");
+  els.bundle.value = "not a bundle";
+  await els.import.fire("click"); await settle(); snap("import refused");
+  els.bundle.value = " QlVORExF\n";
+  await els.import.fire("click"); await settle(); snap("import");
   process.stdout.write(JSON.stringify(log));
 })().catch((e) => { process.stderr.write(String(e.stack || e)); process.exit(1); });
 """
@@ -297,6 +313,50 @@ def main():
     )
     expect(
         "more changes: since the last page", "since=1" in more["calls"][0]["url"], True
+    )
+
+    exported = log["export"]
+    expect(
+        "export: posts the viewer and the selection",
+        posted(exported, "/api/d5/export"),
+        [{"viewer": "ana", "focus": "n-reply"}],
+    )
+    expect("export: bundle in the box", exported["bundle"], "QlVORExF")
+    expect(
+        "export: said",
+        exported["status"],
+        "Bundle of 3 entries around n-reply: id://bundle/abc",
+    )
+
+    nothing = log["import nothing"]
+    expect("import empty: nothing posted", nothing["calls"], [])
+    expect("import empty: said", nothing["status"], "Paste a bundle first.")
+
+    bad = log["import refused"]
+    expect("import refused: said", bad["status"], "That isn't a bundle.")
+    expect("import refused: not redrawn", urls(bad), ["/api/d5/import"])
+
+    good = log["import"]
+    expect(
+        "import: posts the trimmed box as the viewer",
+        posted(good, "/api/d5/import"),
+        [{"bundle_b64": "QlVORExF", "actor": "ana"}],
+    )
+    expect(
+        "import: said",
+        good["status"],
+        "Imported 2, left 1 already here as they were, 1 links not kept.",
+    )
+    expect(
+        "import: redraws",
+        urls(good),
+        [
+            "/api/d5/import",
+            "/api/d5/frame",
+            "/api/core-graph/backlinks",
+            "/api/core-graph/compose",
+            "/api/core-graph/changes",
+        ],
     )
 
     for failure in FAILURES:

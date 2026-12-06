@@ -1659,6 +1659,11 @@ fn d5_graph_organise_panel() -> String {
          <label>to <input id=\"link-target\" autocomplete=\"off\"></label> \
          <button type=\"button\" id=\"link\">Link</button></p>\
          <p id=\"organise-status\" role=\"status\" aria-live=\"polite\"></p>\
+         <h2>Carry</h2>\
+         <p><button type=\"button\" id=\"export\">Export as bundle</button> \
+         <button type=\"button\" id=\"import\">Import bundle</button></p>\
+         <p><label>Bundle <textarea id=\"bundle\" rows=\"3\" cols=\"60\" \
+         spellcheck=\"false\"></textarea></label></p>\
          <h2>What changed</h2>\
          <p><button type=\"button\" id=\"changes-more\">Check for changes</button></p>\
          <ol id=\"changes\"></ol></section>"
