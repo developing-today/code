@@ -679,7 +679,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             if json {
                 let value: serde_json::Value = serde_json::from_str(&report)?;
                 if value["passed"] != true {
-                    bail!("strict conformance report contains a failed or unrecorded shell");
+                    bail!("JSON conformance run contains a failed or unrecorded shell");
                 }
             }
             Ok(())
