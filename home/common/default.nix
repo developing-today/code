@@ -15,7 +15,7 @@ let
   # switch so every caller and daemon changes generation together. Activation
   # and rollback order: doc/agents/atlas-mcp-surface-isolation.md.
   atlasSurfaceIsolationEnabled = import ./atlas-surface-isolation-enabled.nix {
-    enabled = mcpxAtlasSurfaceBindings.enabled;
+    inherit (mcpxAtlasSurfaceBindings) enabled;
     inherit hostName;
   };
   # Local proxy ports, each defined ONCE. Each value flows to the systemd
@@ -1336,11 +1336,16 @@ in
         set -eu
         umask 077
         mkdir -p "$HOME/.local/state/opencode"
-        printf 'DEEPSEEK_API_KEY=%s\n' "$(cat /run/secrets/agent-auth/deepseek-api-key)" >> "$HOME/.local/state/opencode/mistral-api-key.env"
+        env_file="$HOME/.local/state/opencode/mistral-api-key.env"
+        tmp_file="$(mktemp "$HOME/.local/state/opencode/.mistral-api-key.env.XXXXXX")"
+        trap 'rm -f "$tmp_file"' EXIT
+        printf 'DEEPSEEK_API_KEY=%s\n' "$(cat /run/secrets/agent-auth/deepseek-api-key)" > "$tmp_file"
         agy_client_secret="$("${fleetPkgs.fleet}/bin/fleet" secrets get google.antigravity-oauth-client-secret 2>/dev/null || true)"
         if [ -n "$agy_client_secret" ]; then
-          printf 'ANTIGRAVITY_OAUTH_CLIENT_SECRET=%s\n' "$agy_client_secret" >> "$HOME/.local/state/opencode/mistral-api-key.env"
+          printf 'ANTIGRAVITY_OAUTH_CLIENT_SECRET=%s\n' "$agy_client_secret" >> "$tmp_file"
         fi
+        mv -f "$tmp_file" "$env_file"
+        trap - EXIT
       ''
     );
     # Let ExecStartPre run when the file is absent; systemd reads it again

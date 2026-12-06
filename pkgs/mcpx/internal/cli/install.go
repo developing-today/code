@@ -197,7 +197,9 @@ func atomicWriteConfig(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	tempPath := temp.Name()
-	defer os.Remove(tempPath)
+	// After a successful rename the temp path is gone and Remove fails
+	// with ENOENT, which is the expected outcome, so its error is ignored.
+	defer func() { _ = os.Remove(tempPath) }()
 	if err := temp.Chmod(mode); err != nil {
 		_ = temp.Close()
 		return err
