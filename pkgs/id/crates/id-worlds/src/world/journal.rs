@@ -38,6 +38,10 @@ pub enum CoordinatorJournalEntry {
         source_region: String,
         /// Region the entity enters.
         target_region: String,
+        /// Explicit catalog-derived destination jurisdiction. Absent in legacy
+        /// journals; never inferred from a region name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destination_jurisdiction: Option<String>,
         /// Owner epoch the coordinator expects at the source.
         expected_owner_epoch: u64,
         /// Region-map epoch observed when the transfer was requested.

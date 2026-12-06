@@ -439,6 +439,22 @@ func handCommands() []Command {
 			Examples: []string{"mcpx install opencode"},
 		},
 		{
+			Name: "uninstall", Group: "configuration",
+			Local:   "Edits the current project's OpenCode host configuration.",
+			Usage:   "opencode",
+			Summary: "remove mcpx's recognized OpenCode local MCP server",
+			Detail: "Run this from the OpenCode project root. It selects the first " +
+				"mcpx definition using install's project config precedence: " +
+				".opencode JSONC, .opencode JSON, root JSONC, then root JSON. " +
+				"Only the exact local server definition written by install is removed; " +
+				"customized entries are refused and absent entries are a no-op. " +
+				"JSONC comments, unrelated settings, permissions and empty parent " +
+				"objects are preserved. Only one file is edited: lower-precedence " +
+				"definitions can become effective afterward and are left untouched. " +
+				"No binaries, plugins, sessions or config files are deleted.",
+			Examples: []string{"mcpx uninstall opencode"},
+		},
+		{
 			Name: "schema", Group: "discovery",
 			Local:   "Reshapes what `tools` and `types` return into JSON Schema, OpenAPI or MCP form; the data is those operations', the conversion is local.",
 			Usage:   "[--format json-schema|openapi|typescript|mcp] [--ns ...]",
