@@ -277,10 +277,15 @@ class CompletionModelTest(unittest.TestCase):
         # name the same operation, even when every other receipt is verified.
         source = EXPERIMENT.read_text()
         guard = '            or self.op["id"] != operation\n'
-        self.assertEqual(source.count(guard), 1)
+        start = source.index("    def finalize(")
+        end = source.index("\n    def webhook(", start)
+        finalize = source[start:end]
+        self.assertEqual(finalize.count(guard), 1)
         with tempfile.TemporaryDirectory() as directory:
             mutant = Path(directory) / "experiment.py"
-            mutant.write_text(source.replace(guard, "", 1))
+            mutant.write_text(
+                source[:start] + finalize.replace(guard, "", 1) + source[end:]
+            )
             shutil.copyfile(FIXTURES, mutant.parent / "fixtures.json")
             result = _run_cli(mutant, "--cases", "25", "--draws", "200")
         self.assertEqual(result.returncode, 1, result.stdout.decode())
