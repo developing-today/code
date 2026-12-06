@@ -68,6 +68,8 @@ impl WorldCommand {
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
             #[cfg(feature = "sandbox-exec")]
             Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
+            #[cfg(feature = "sandbox-exec")]
+            Self::PublishFunction { .. } => "PublishFunction",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
             Self::PortalSendPrecheck { .. } => "PortalSendPrecheck",
@@ -455,6 +457,14 @@ pub(crate) enum WorldCommand {
         driver: FunctionTickDriver,
         resolver: IntentResolver,
         reply: oneshot::Sender<Result<()>>,
+    },
+    /// Place a server-compiled candidate into an existing mapped binding.
+    #[cfg(feature = "sandbox-exec")]
+    PublishFunction {
+        user: String,
+        artifact: crate::world_compile::FunctionArtifact,
+        seed: u64,
+        reply: oneshot::Sender<Result<crate::world_functions::PublishAccepted>>,
     },
     /// Admin: set this world's F12.14 portal grant for one peer
     /// (code#1068 wiring slice): `granted: true` grants the portal,

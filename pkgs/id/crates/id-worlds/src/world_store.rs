@@ -1096,6 +1096,23 @@ pub(crate) fn save_function_tick_runtime(
         .context("write function tick runtime checkpoint")
 }
 
+/// Capture the existing publication checkpoint before staging a candidate.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn function_publication_checkpoint(world_dir: &Path) -> Result<Vec<u8>> {
+    std::fs::read(world_dir.join(FUNCTION_TICK_RUNTIME_FILE))
+        .context("read previous function publication checkpoint")
+}
+
+/// Restore the exact prior checkpoint, including after a failed post-rename
+/// directory sync. Orphaned content-addressed module files are harmless.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn restore_function_publication_checkpoint(
+    world_dir: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    write_function_tick_file(&world_dir.join(FUNCTION_TICK_RUNTIME_FILE), bytes)
+}
+
 /// Load and validate a host-private function tick checkpoint before actor
 /// startup. Missing artifacts, malformed state and content-hash mismatches
 /// are errors, so the actor cannot silently invoke a different or absent
@@ -5611,6 +5628,234 @@ mod tests {
             );
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
+    }
+
+    #[cfg(all(feature = "sandbox-exec", unix))]
+    #[tokio::test]
+    async fn function_source_submission_updates_live_binding_and_preserves_prior_on_failure() {
+        // Oracle: #5964 publish-then-swap contract. A real actor's next tick
+        // activates server output; counter deltas identify the callable version.
+        // The compiler fixture tests orchestration, not Roc language correctness.
+        use crate::sandbox::SandboxLimits;
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_compile::{Compiler, FunctionBinding, FunctionShape, FunctionSpec};
+        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_host::{CallOutcome, FunctionHost};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Duration;
+
+        struct Ticker(tokio::sync::mpsc::UnboundedSender<()>);
+        impl WorldProgram for Ticker {
+            fn wants(&mut self) -> Result<Option<String>> {
+                Ok(Some(r#"{"v":1,"subscribe":["time.tick:20"]}"#.to_owned()))
+            }
+            fn function_view(&mut self, _: &str, _: &str) -> Vec<u8> {
+                b"tick".to_vec()
+            }
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                if let WorldEventKind::System { event } = &event.kind {
+                    if event.contains("world.intent.tick") {
+                        let _ = self.0.send(());
+                    }
+                }
+                Ok(())
+            }
+        }
+        let dir = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let platform = tool.path().join("platform");
+        std::fs::create_dir_all(platform.join("targets/wasm32")).unwrap();
+        std::fs::write(platform.join("platform.roc"), "platform fixture").unwrap();
+        std::fs::write(platform.join("targets/wasm32/host.wasm"), b"fixture host").unwrap();
+        std::fs::write(tool.path().join("two.wasm"), counter(2, Fault::Healthy)).unwrap();
+        std::fs::write(
+            tool.path().join("bad.wasm"),
+            counter(9, Fault::RestoreTraps),
+        )
+        .unwrap();
+        let roc = tool.path().join("roc");
+        std::fs::write(
+            &roc,
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = version ]; then echo fixture-compiler; exit 0; fi
+case "$(/bin/cat main.roc)" in
+  *compile-fails*) echo source-refused >&2; exit 1;;
+  *restore-fails*) module='{}/bad.wasm';;
+  *) module='{}/two.wasm';;
+esac
+for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--output=}}";; esac; done
+"#,
+                tool.path().display(),
+                tool.path().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&roc, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let compiler = Compiler::new(platform, roc.to_str().unwrap().to_owned()).unwrap();
+        let spec = |marker: &str| FunctionSpec {
+            function: "counter".to_owned(),
+            files: vec![(
+                "main.roc".to_owned(),
+                format!("app [program] {{ pf: platform \"platform.roc\" }}\n# {marker}\n"),
+            )],
+            seed: 0,
+            granted: vec![],
+            shape: FunctionShape {
+                input: "Str".to_owned(),
+                output: "U32".to_owned(),
+                state_schema: "counter-u32".to_owned(),
+            },
+        };
+        let mut core = WorldCore::new(
+            "source-live",
+            WorldLimits {
+                min_tick_ms: 20,
+                ..WorldLimits::default()
+            },
+        )
+        .unwrap();
+        core.ledger
+            .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
+        let (journal, _) =
+            FileJournal::open(&dir.path().join("journal.jsonl"), "source-live").unwrap();
+        let (tx, mut ticks) = tokio::sync::mpsc::unbounded_channel();
+        let handle =
+            WorldHandle::spawn_durable(core, Box::new(Ticker(tx)), Some(Box::new(journal)));
+        let svc = WorldService::new(handle, Some("admin".to_owned())).with_compiler(compiler);
+        let interface = named_interface("counter", "counter-u32");
+        let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+        driver
+            .host_mut()
+            .set_expectation("alice", FunctionBinding::expecting(&interface));
+        driver
+            .host_mut()
+            .publish(
+                "alice",
+                "counter",
+                &artifact(interface, counter(1, Fault::Healthy)),
+                0,
+            )
+            .unwrap();
+        driver.host_mut().tick_boundary("alice", "counter");
+        driver.bind("alice", "counter");
+        svc.world()
+            .install_function_tick_runtime(driver, IntentResolver::new(1))
+            .await
+            .unwrap();
+        let before_install = svc.world().active_install().await.unwrap();
+        assert!(
+            svc.compile_and_publish_function(Some("wrong"), "alice", &spec("two"))
+                .await
+                .is_err()
+        );
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "bob", &spec("two"))
+                .await
+                .is_err()
+        );
+        // Red before implementation: the old server has no source publication path.
+        svc.compile_and_publish_function(Some("admin"), "alice", &spec("two"))
+            .await
+            .unwrap();
+        // No participant presence yet: publication cannot activate before a tick.
+        let (mut journal, _) =
+            FileJournal::open(&dir.path().join("journal.jsonl"), "source-live").unwrap();
+        let mut pending_runtime =
+            load_function_tick_runtime(dir.path(), SandboxLimits::default(), &mut journal)
+                .unwrap()
+                .unwrap();
+        assert!(
+            pending_runtime
+                .driver
+                .host()
+                .registry()
+                .pending("alice", "counter")
+                .is_some()
+        );
+        let mut old_call = || match pending_runtime
+            .driver
+            .host_mut()
+            .call("alice", "counter", b"tick")
+        {
+            CallOutcome::Returned { output, .. } => u32::from_le_bytes(output.try_into().unwrap()),
+            other => panic!("before tick: {other:?}"),
+        };
+        let first = old_call();
+        assert_eq!(
+            old_call() - first,
+            1,
+            "pending code must not be callable before the tick"
+        );
+        drop(pending_runtime);
+        drop(journal);
+        // Refusals cannot supersede the already pending healthy candidate.
+        let mut widened = spec("two");
+        widened.granted.push("http.fetch".to_owned());
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "alice", &widened)
+                .await
+                .is_err()
+        );
+        let mut mismatch = spec("two");
+        mismatch.shape.state_schema = "another-schema".to_owned();
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "alice", &mismatch)
+                .await
+                .is_err()
+        );
+        let modules = dir.path().join(FUNCTION_TICK_MODULE_DIR);
+        let saved_modules = dir.path().join("saved-function-modules");
+        let sidecar_before = function_publication_checkpoint(dir.path()).unwrap();
+        std::fs::rename(&modules, &saved_modules).unwrap();
+        std::fs::write(&modules, b"placement fault").unwrap();
+        let refused = svc
+            .compile_and_publish_function(Some("admin"), "alice", &spec("restore-fails"))
+            .await;
+        assert!(refused.unwrap_err().contains("place function artifact"));
+        assert_eq!(
+            function_publication_checkpoint(dir.path()).unwrap(),
+            sidecar_before
+        );
+        std::fs::remove_file(&modules).unwrap();
+        std::fs::rename(&saved_modules, &modules).unwrap();
+        for marker in ["healthy", "compile-fails", "restore-fails"] {
+            if marker != "healthy" {
+                let result = svc
+                    .compile_and_publish_function(Some("admin"), "alice", &spec(marker))
+                    .await;
+                assert_eq!(result.is_err(), marker == "compile-fails");
+            }
+            svc.world().presence(1, true).await;
+            tokio::time::timeout(Duration::from_secs(5), ticks.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            svc.world().presence(1, false).await;
+            // A command round trip is a barrier after tick persistence.
+            assert_eq!(svc.world().active_install().await.unwrap(), before_install);
+            let (mut journal, _) =
+                FileJournal::open(&dir.path().join("journal.jsonl"), "source-live").unwrap();
+            let mut runtime =
+                load_function_tick_runtime(dir.path(), SandboxLimits::default(), &mut journal)
+                    .unwrap()
+                    .unwrap();
+            let mut call = || match runtime.driver.host_mut().call("alice", "counter", b"tick") {
+                CallOutcome::Returned { output, .. } => {
+                    u32::from_le_bytes(output.try_into().unwrap())
+                }
+                other => panic!("{marker}: {other:?}"),
+            };
+            let first = call();
+            assert_eq!(
+                call() - first,
+                2,
+                "{marker}: prior callable must survive failure"
+            );
+        }
+        svc.world().shutdown().await.unwrap();
     }
 
     #[cfg(feature = "sandbox-exec")]

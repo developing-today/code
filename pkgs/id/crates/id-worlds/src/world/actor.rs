@@ -2031,6 +2031,84 @@ impl WorldActor {
                 });
                 let _ = reply.send(result);
             }
+            #[cfg(feature = "sandbox-exec")]
+            WorldCommand::PublishFunction {
+                user,
+                artifact,
+                seed,
+                reply,
+            } => {
+                let result = (|| -> Result<crate::world_functions::PublishAccepted> {
+                    // In particular, never overwrite an unresolved write-ahead
+                    // intent after a failed tick with a publication checkpoint.
+                    self.check_writable()?;
+                    anyhow::ensure!(
+                        matches!(artifact.provenance, ModuleProvenance::SourceBuild(_)),
+                        "function publication requires server-compiled source"
+                    );
+                    let effective = self.caps_report()?.effective;
+                    anyhow::ensure!(
+                        artifact
+                            .interface
+                            .granted()
+                            .iter()
+                            .all(|grant| effective.contains(grant)),
+                        "function grants exceed the world's current effective capabilities"
+                    );
+                    let previous_checkpoint = self
+                        .function_tick_runtime_dir
+                        .as_deref()
+                        .map(crate::world_store::function_publication_checkpoint)
+                        .transpose()?;
+                    let driver = self
+                        .function_tick_driver
+                        .as_mut()
+                        .context("function runtime is not installed")?;
+                    let name = &artifact.function;
+                    anyhow::ensure!(
+                        driver.record(&user, name).is_some(),
+                        "function binding is not mapped"
+                    );
+                    // The live expectation is checked here, after compilation:
+                    // a concurrent world-author edit cannot be raced by source.
+                    let (accepted, rollback) = driver
+                        .host_mut()
+                        .stage_publication(&user, name, &artifact, seed)
+                        .map_err(|error| {
+                            anyhow::anyhow!("function publication refused: {error:?}")
+                        })?;
+                    if let Err(error) = self.persist_function_tick_runtime() {
+                        // Actor serialization means no tick can intervene. Keep
+                        // the old active AND pending instances, without a whole
+                        // runtime restore or resetting live fuel accounting.
+                        self.function_tick_driver
+                            .as_mut()
+                            .context("function runtime disappeared")?
+                            .host_mut()
+                            .rollback_publication(&user, name, rollback);
+                        if let (Some(dir), Some(bytes)) = (
+                            self.function_tick_runtime_dir.as_deref(),
+                            previous_checkpoint,
+                        ) {
+                            if let Err(restore) =
+                                crate::world_store::restore_function_publication_checkpoint(
+                                    dir, &bytes,
+                                )
+                            {
+                                // A failed directory sync may follow a successful
+                                // rename. Never run with uncertain durable state.
+                                self.storage_failed = true;
+                                return Err(error.context(format!(
+                                    "publication rollback durability uncertain: {restore:#}"
+                                )));
+                            }
+                        }
+                        return Err(error.context("place function artifact"));
+                    }
+                    Ok(accepted)
+                })();
+                let _ = reply.send(result);
+            }
             WorldCommand::AdminSetPortalGrant {
                 peer,
                 granted,

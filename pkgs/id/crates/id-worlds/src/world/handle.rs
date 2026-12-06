@@ -1051,6 +1051,29 @@ impl WorldHandle {
             .context("world actor dropped function-driver install response")?
     }
 
+    /// Internal server-compiler output only; not a client artifact upload API.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) async fn publish_compiled_function(
+        &self,
+        user: &str,
+        artifact: crate::world_compile::FunctionArtifact,
+        seed: u64,
+    ) -> Result<crate::world_functions::PublishAccepted> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::PublishFunction {
+                user: user.to_owned(),
+                artifact,
+                seed,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped function publication response")?
+    }
+
     /// Admin: set this world's F12.14 portal grant for one peer world
     /// (code#1068 wiring slice): `granted: true` grants the portal to
     /// `peer`, `granted: false` revokes a live grant (a no-op for a
