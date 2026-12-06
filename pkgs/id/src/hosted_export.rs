@@ -1189,6 +1189,23 @@ mod tests {
     }
 
     #[test]
+    fn unsigned_two_source_watermarks_are_refused() {
+        // Oracle: adding unauthenticated replay targets must invalidate the
+        // manifest, not silently erase them during JSON decoding (#15538).
+        let (_, export) = sample_export(None);
+        let mut wire = serde_json::to_value(&export).unwrap();
+        wire["manifest"]["watermarks"] = serde_json::json!({
+            "events": { "residency": "d1", "watermark": 1 },
+            "state": 42
+        });
+        let altered: HostedExport = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            verify_import(&altered, false),
+            Err(ExportError::ManifestSignatureInvalid)
+        );
+    }
+
+    #[test]
     fn export_import_round_trip() {
         let (_svc, export) = sample_export(None);
         let verified = verify_import(&export, false).unwrap();
