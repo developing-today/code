@@ -560,9 +560,9 @@ mod tests {
             .unwrap();
         let request_ids = ["_request-1"];
         let assertion = sp.parse_xml_response(&xml, Some(&request_ids)).unwrap();
-        // Oracle: SAML's unspecified class is the only safe default when the
-        // signer was not given evidence of the authentication method.
-        assert!(xml.contains("urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified"));
+        // Oracle: this fixture represents verified local password login, so
+        // report Password, not a transport or MFA assurance we did not prove.
+        assert!(xml.contains("urn:oasis:names:tc:SAML:2.0:ac:classes:Password</"));
         assert!(!xml.contains("urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport"));
         let name_id = assertion.subject.unwrap().name_id.unwrap();
         assert_eq!(name_id.value, "account-123");
