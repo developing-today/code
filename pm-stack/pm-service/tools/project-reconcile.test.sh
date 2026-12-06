@@ -18,6 +18,8 @@
 # are treated as failures. The real checked-in project4-*.sh helpers
 # run in the fixture bundle; calendar, date protection, and parent Area
 # mapping are checked against the documented #1219/#3860 contracts.
+# Epic discovery oracle (#10972): label membership determines Kind, and
+# discovery's union adds each issue once even when gate labels overlap.
 #
 # Run from anywhere: bash pm-stack/pm-service/tools/project-reconcile.test.sh
 set -uo pipefail
@@ -101,8 +103,15 @@ case "$1" in
   issue)
     case "$2" in
       list)
-        if [[ ${RECONCILE_TEST_ADD:-0} == 1 && "$args" == *"--repo developing-today/code"* && "$args" == *"--label now"* ]]; then
-          printf '424243\n'
+        if [[ "$args" == *"--repo developing-today/code"* ]]; then
+          if [[ ${RECONCILE_TEST_ADD:-0} == 1 && "$args" == *"--label now"* ]]; then
+            printf '424243\n'
+          elif [[ "$args" == *"--label epic"* ]]; then
+            case ${RECONCILE_TEST_EPIC:-none} in
+              only) printf '424244\n' ;;
+              overlap) printf '424243\n' ;;
+            esac
+          fi
         fi
         ;;
       *) echo "stub: unhandled issue call: $args" >&2; exit 1 ;;
@@ -208,6 +217,7 @@ run_reconcile() { # $1 = case name; lease env prepared by the caller
   FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/$name.calls" \
     PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-12-03" \
     RECONCILE_TEST_ADD="${RECONCILE_TEST_ADD:-0}" \
+    RECONCILE_TEST_EPIC="${RECONCILE_TEST_EPIC:-none}" \
     "$BASH_BIN" "$APP/project-reconcile.sh" "$mode" \
     >"$TMP/$name.out" 2>"$TMP/$name.err"
   echo "$?" >"$TMP/$name.rc"
@@ -313,6 +323,31 @@ if [[ "$(cat "$TMP/autoadd.rc")" == 0 && "$(syncs_of "$TMP/autoadd.calls")" == 2
   pass 'auto-add sends membership, initial Status, and Kind in one hosted sync request'
 else
   fail "auto-add (rc=$(cat "$TMP/autoadd.rc"), syncs=$(syncs_of "$TMP/autoadd.calls"), raw=$(raw_project_writes_of "$TMP/autoadd.calls"))"
+fi
+
+# Oracle: label-set membership, not the temporary epic-set filename, sets
+# new-item Kind. Count add requests as well as checking their exact payloads.
+RECONCILE_TEST_EPIC=only run_reconcile epic-only
+if [[ "$(cat "$TMP/epic-only.rc")" == 0 && "$(grep -c -- '--add-issue' "$TMP/epic-only.calls")" == 1 ]] &&
+  grep -q -- '--add-issue developing-today/code#424244 --add-status Todo --set-field developing-today/code#424244=Kind=Epic' "$TMP/epic-only.calls"; then
+  pass 'epic-only discovery adds the new issue with Kind Epic'
+else
+  fail "epic-only discovery (rc=$(cat "$TMP/epic-only.rc"), calls=$(cat "$TMP/epic-only.calls"))"
+fi
+RECONCILE_TEST_ADD=1 RECONCILE_TEST_EPIC=only run_reconcile epic-mixed
+if [[ "$(cat "$TMP/epic-mixed.rc")" == 0 && "$(grep -c -- '--add-issue' "$TMP/epic-mixed.calls")" == 2 ]] &&
+  grep -q -- '--add-issue developing-today/code#424243 --add-status Todo --set-field developing-today/code#424243=Kind=Task' "$TMP/epic-mixed.calls" &&
+  grep -q -- '--add-issue developing-today/code#424244 --add-status Todo --set-field developing-today/code#424244=Kind=Epic' "$TMP/epic-mixed.calls"; then
+  pass 'mixed discovery keeps non-epic Kind Task and sets epic Kind Epic'
+else
+  fail "mixed discovery (rc=$(cat "$TMP/epic-mixed.rc"), calls=$(cat "$TMP/epic-mixed.calls"))"
+fi
+RECONCILE_TEST_ADD=1 RECONCILE_TEST_EPIC=overlap run_reconcile epic-overlap
+if [[ "$(cat "$TMP/epic-overlap.rc")" == 0 && "$(grep -c -- '--add-issue' "$TMP/epic-overlap.calls")" == 1 ]] &&
+  grep -q -- '--add-issue developing-today/code#424243 --add-status Todo --set-field developing-today/code#424243=Kind=Epic' "$TMP/epic-overlap.calls"; then
+  pass 'overlapping now/epic discovery adds once with Kind Epic'
+else
+  fail "overlapping discovery (rc=$(cat "$TMP/epic-overlap.rc"), calls=$(cat "$TMP/epic-overlap.calls"))"
 fi
 
 # Oracle: convergence model — after a partial add, the next board snapshot
