@@ -1057,6 +1057,27 @@ impl FunctionHost {
         }
     }
 
+    /// The content-addressed module bytes held by active and pending
+    /// versions. Durable world storage keeps these beside the checkpoint so
+    /// a restart can resolve hashes without relying on the evictable compile
+    /// cache.
+    pub(crate) fn checkpoint_modules(&self) -> Vec<(String, Vec<u8>)> {
+        let mut modules = BTreeMap::new();
+        for names in self.instances.values() {
+            for held in names.values() {
+                for loaded in [held.active.as_ref(), held.pending.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    modules
+                        .entry(loaded.module_hash.clone())
+                        .or_insert_with(|| loaded.module.clone());
+                }
+            }
+        }
+        modules.into_iter().collect()
+    }
+
     /// Rebuild a host from `checkpoint` under `limits`, resolving each
     /// held version's module through `modules` by its content hash. Every
     /// version is re-instantiated from its artifact and its last good state
