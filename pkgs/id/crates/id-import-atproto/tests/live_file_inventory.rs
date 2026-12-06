@@ -163,6 +163,37 @@ fn full_car_repairs_failed_inventory_publication() {
     }
 }
 
+/// Oracle: inventory publication failure occurs only after all CAR file puts;
+/// retry restores the verified map and provenance without per-record JSON I/O.
+#[test]
+fn full_car_batches_inventory_publication() {
+    let dir = std::env::temp_dir().join(format!("atproto-batch-{}", std::process::id()));
+    let (identity, empty, _) = snapshot_with_count(REV1, 0);
+    let mut store = FileRecordStore::open(&dir).unwrap();
+    let before = store.apply_car(&identity, &empty).unwrap().manifest;
+    let tmp = dir.join("did_plc_inventorysubject/inventory.json.tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    let (_, next, expected) = snapshot(REV3);
+    assert!(store.apply_car(&identity, &next).is_err());
+    for (key, cid) in &expected {
+        let (collection, rkey) = key.split_once('/').unwrap();
+        assert_eq!(
+            store
+                .get_record(DID, collection, rkey)
+                .unwrap()
+                .unwrap()
+                .cid,
+            *cid
+        );
+    }
+    assert!(current(&store).is_empty());
+    assert_eq!(store.load_manifest(DID).unwrap(), Some(before));
+    std::fs::remove_dir(tmp).unwrap();
+    store.apply_car(&identity, &next).unwrap();
+    assert_eq!(current(&FileRecordStore::open(&dir).unwrap()), expected);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Oracle: damage repair never changes the deletion mark's last-known CID.
 #[test]
 fn full_car_deletion_reports_original_cid_for_missing_file() {

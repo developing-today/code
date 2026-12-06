@@ -6,7 +6,7 @@
 //! ```text
 //! <root>/<did>/manifest.json            the last applied ingest's provenance manifest
 //! <root>/<did>/inventory.json           current mirror CIDs, not verified provenance
-//! <root>/<did>/<collection>/<rkey>.cbor the record's exact verified DAG-CBOR block bytes
+//! <root>/<did>/<collection>/<rkey>.cbor the record's exact CID-checked DAG-CBOR bytes
 //! <root>/<did>/blobs/<cid>              a fetched blob's exact bytes, named by its CID
 //! ```
 //!
@@ -196,8 +196,8 @@ impl FileRecordStore {
     }
 
     /// Verify and apply a repo CAR for `identity` into this store,
-    /// diffing against the stored manifest and persisting the new one
-    /// on success. This is the whole slice-2 pipeline in one call:
+    /// diffing against current inventory and persisting the inventory and
+    /// verified manifest on success. This is the slice-2 pipeline in one call:
     /// resolve (done by the caller) → verify → apply → persist.
     ///
     /// # Errors
@@ -227,16 +227,70 @@ impl FileRecordStore {
                 repair.push((record.collection.clone(), record.rkey.clone()));
             }
         }
+        // Full snapshots publish inventory once, not once per record. Live
+        // mutations still publish immediately through RecordStore below.
         let outcome = apply_ingest_with_inventory(
-            self,
+            &mut FileMutationBatch(self),
             identity,
             car_bytes,
             previous.as_ref(),
             Some(&inventory.records),
             &repair,
         )?;
+        self.save_inventory(&CurrentInventory {
+            did: identity.did.clone(),
+            records: outcome.manifest.records.clone(),
+        })?;
         self.save_manifest(&outcome.manifest)?;
         Ok(outcome)
+    }
+
+    fn write_record_file(&self, did: &str, record: &StoredRecord) -> Result<()> {
+        let path = self.record_path(did, &record.collection, &record.rkey);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                Error::Store(format!(
+                    "cannot create record directory {}: {e}",
+                    parent.display()
+                ))
+            })?;
+        }
+        fs::write(&path, &record.bytes)
+            .map_err(|e| Error::Store(format!("cannot write record {}: {e}", path.display())))
+    }
+
+    fn delete_record_file(&self, did: &str, collection: &str, rkey: &str) -> Result<()> {
+        let path = self.record_path(did, collection, rkey);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(Error::Store(format!(
+                "cannot delete record {}: {e}",
+                path.display()
+            ))),
+        }
+    }
+}
+
+/// A verified CAR batch writes files without repeatedly rewriting the whole
+/// inventory. The owner publishes the complete inventory once on success.
+struct FileMutationBatch<'a>(&'a mut FileRecordStore);
+
+impl RecordStore for FileMutationBatch<'_> {
+    fn put_record(&mut self, did: &str, record: &StoredRecord) -> Result<()> {
+        self.0.write_record_file(did, record)
+    }
+
+    fn delete_record(&mut self, did: &str, collection: &str, rkey: &str) -> Result<()> {
+        self.0.delete_record_file(did, collection, rkey)
+    }
+
+    fn get_record(&self, did: &str, collection: &str, rkey: &str) -> Result<Option<StoredRecord>> {
+        self.0.get_record(did, collection, rkey)
+    }
+
+    fn list_records(&self, did: &str) -> Result<Vec<StoredRecord>> {
+        self.0.list_records(did)
     }
 }
 
@@ -260,17 +314,7 @@ impl RecordStore for FileRecordStore {
         inventory
             .records
             .sort_by(|a, b| (&a.collection, &a.rkey).cmp(&(&b.collection, &b.rkey)));
-        let path = self.record_path(did, &record.collection, &record.rkey);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                Error::Store(format!(
-                    "cannot create record directory {}: {e}",
-                    parent.display()
-                ))
-            })?;
-        }
-        fs::write(&path, &record.bytes)
-            .map_err(|e| Error::Store(format!("cannot write record {}: {e}", path.display())))?;
+        self.write_record_file(did, record)?;
         self.save_inventory(&inventory)
     }
 
@@ -279,17 +323,7 @@ impl RecordStore for FileRecordStore {
         inventory
             .records
             .retain(|r| r.collection != collection || r.rkey != rkey);
-        let path = self.record_path(did, collection, rkey);
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(Error::Store(format!(
-                    "cannot delete record {}: {e}",
-                    path.display()
-                )));
-            }
-        }
+        self.delete_record_file(did, collection, rkey)?;
         self.save_inventory(&inventory)
     }
 

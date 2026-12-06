@@ -17,3 +17,9 @@ Inventory JSON publication uses same-directory temporary write/rename, like exis
 Review identified a publication-failure case: bytes can change before inventory publication fails. A later CAR must not call such files unchanged based only on metadata. Before diffing, the file store checks inventory CIDs against actual bytes; missing/mismatched files force a verified CAR put. Fault-injection coverage blocks inventory publication for both update and delete, then requires the next CAR to restore the signed map. This preserves detectable nontransactional failures without advancing provenance over an unrepaired mirror.
 
 Model-based property coverage uses proptest 1 (already locked elsewhere in the workspace), added as an importer dev-dependency. Generated normalized operation sequences compare reopened inventory to an independent map after every step and then reconcile against a signed CAR.
+
+---
+
+## 2026-12-06T03-56-00Z Decision: batch CAR inventory publication
+
+Parent review identified that publishing the entire inventory per CAR record would add quadratic JSON/filesystem overhead to full snapshots. A private file-only adapter now applies the fully verified CAR diff without per-record inventory reads/sorts/serialization, then publishes its complete inventory once, before snapshot provenance. Live mutations still publish per operation. The batch fault-injection test blocks inventory publication and verifies that all snapshot files were written first, the previous provenance/inventory remain unchanged, and a retry succeeds. No full-repo performance benchmark is claimed; inventory JSON I/O per successful CAR is structurally one load and one publication, independent of record count.
