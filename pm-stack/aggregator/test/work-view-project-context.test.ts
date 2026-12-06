@@ -115,12 +115,12 @@ describe("MOB-02 lifecycle projection at the #9921 project-page boundary (#20424
     const snap = snapshot({ tasks: [task({ status: "claimed", worker: "worker-a", lane: "any-o", leaseUntil: "2026-12-06T04:30:00.000Z" })] });
     const first = buildProjectWorkViews(snap, items(), [poolItem()], GEN);
     expect(first).toHaveLength(1);
-    expect(first[0]!.facts.claim.observed_at).toBe(new Date(FETCHED).toISOString());
+    expect(first[0]!.facts.claim).toMatchObject({ observed_at: new Date(FETCHED).toISOString() });
     // Reprojection six minutes later keeps the original observation
     // time; the broker facet is stale and cannot project In Progress.
     const delayed = buildProjectWorkViews(snap, items(), [poolItem()], "2026-12-06T04:06:00.000Z");
     expect(delayed).toHaveLength(1);
-    expect(delayed[0]!.facts.claim.observed_at).toBe(new Date(FETCHED).toISOString());
+    expect(delayed[0]!.facts.claim).toMatchObject({ observed_at: new Date(FETCHED).toISOString() });
     expect(delayed[0]!.facts.claim.freshness).toBe("stale");
     expect(delayed[0]!.projection.column).not.toBe("In Progress");
   });
