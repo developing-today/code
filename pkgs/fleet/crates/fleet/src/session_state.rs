@@ -542,10 +542,15 @@ mod tests {
             Ok(Resolution::Session("ses_explicit".into()))
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "ses_explicit\n");
+        assert_eq!(
+            resolve_marker(&path, None, None, None, |id| id == "ses_explicit", true),
+            Ok(Resolution::Session("ses_explicit".into()))
+        );
+
         std::fs::write(&path, "ses_foreignended20224\n").unwrap();
         assert_eq!(
-            resolve_marker(&path, None, Some("ses_lane_a"), None, |_| false, false),
-            Ok(Resolution::Session("ses_lane_a".into()))
+            resolve_marker(&path, None, Some("ses_lanea"), None, |_| false, false),
+            Ok(Resolution::Session("ses_lanea".into()))
         );
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -562,11 +567,6 @@ mod tests {
             ),
             Ok(Resolution::Session("ses_foreignended20224".into()))
         );
-        assert_eq!(
-            resolve_marker(&path, None, None, None, |id| id == "ses_explicit", true),
-            Ok(Resolution::Session("ses_explicit".into()))
-        );
-
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(root).unwrap();
     }
