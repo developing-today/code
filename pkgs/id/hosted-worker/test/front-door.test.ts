@@ -324,7 +324,7 @@ test("an active D1 registry row without its database id fails closed", async () 
   })));
   const response = await worker.fetch(front("/v1/state"), env as never);
   assert.equal(response.status, 503);
-  assert.equal(((await response.json()) as { error: string }).error, "invalid_tenancy_registry_record");
+  assert.equal(((await response.json()) as { error: string }).error, "tenant_d1_database_missing");
   assert.equal(calls.stub, 0);
 });
 
@@ -638,7 +638,14 @@ test("the front door refuses every data-plane request for a tenant being deleted
 
 test("the front door reads the tenant's lifecycle from the central tenancy schema (#15538)", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../tenancy/migrations/0001_tenancy_baseline.sql", import.meta.url), "utf8"));
+  for (const name of [
+    "0001_tenancy_baseline.sql",
+    "0002_identity_link.sql",
+    "0003_d1_database_id.sql",
+    "0004_event_log_residency.sql",
+  ]) {
+    db.exec(readFileSync(new URL(`../tenancy/migrations/${name}`, import.meta.url), "utf8"));
+  }
   db.prepare(
     "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct-1', 'subject-1', NULL, '2026-11-26T00:00:00Z', 'active', 'standard')",
   ).run();
@@ -654,7 +661,7 @@ test("the front door reads the tenant's lifecycle from the central tenancy schem
     assert.equal(calls.stub, 1);
 
     db.prepare(
-      "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES (?, 'user_hosted', 'us', 'd1', 'suspended', 3, '2026-11-26T00:00:00Z')",
+      "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES (?, 'user_hosted', 'us', 'turso', 'suspended', 3, '2026-11-26T00:00:00Z')",
     ).run(A);
     response = await worker.fetch(front("/v1/bridge/push", { method: "POST", body: "{}" }), env);
     assert.equal(response.status, 403);

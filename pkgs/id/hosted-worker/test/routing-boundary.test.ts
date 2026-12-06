@@ -48,8 +48,8 @@ test("jurisdiction restriction is selected only in the routing module and the te
   assert.deepEqual(filesContaining(/\.jurisdiction\(/), ["routing.ts", "test-harness.ts"]);
 });
 
-test("the raw USERS binding is referenced only by the routing module and the front door", () => {
-  assert.deepEqual(filesContaining(/\bUSERS\b/), ["routing.ts", "worker.ts"]);
+test("the raw USERS binding is referenced only by routing, WFP metadata, and the front door", () => {
+  assert.deepEqual(filesContaining(/\bUSERS\b/), ["routing.ts", "tenant-worker-binding.ts", "worker.ts"]);
 });
 
 test("the front door never derives IDs or stubs itself", () => {

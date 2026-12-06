@@ -383,7 +383,6 @@ export class TenancyRegistry {
       (tenantState !== null && typeof tenantState !== "string") ||
       (tenantDatabaseId !== null && typeof tenantDatabaseId !== "string") ||
       (tenantBackend !== null && typeof tenantBackend !== "string") ||
-      (tenantBackend === "d1" && tenantDatabaseId === null) ||
       (tenantDatabaseId !== null && tenantBackend !== "d1")
     ) {
       throw new FailClosed(
