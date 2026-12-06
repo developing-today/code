@@ -4,18 +4,18 @@
 //! bound to a short-lived, single-use server-side handle before the local-door
 //! credential form is shown, so the browser cannot alter the ACS or request ID.
 
-use super::MetadataSigner;
+use super::{AuthenticationContext, MetadataSigner};
 use crate::{
-    AppState,
-    flow::{FlowState, err_json},
+    flow::{err_json, FlowState},
     registry::{self, LOCAL_DOOR_PROVIDER},
+    AppState,
 };
 use axum::{
     extract::{Form, OriginalUri, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::{Duration, Utc};
 use flate2::read::DeflateDecoder;
 use samael::{
@@ -428,6 +428,7 @@ fn complete_login(
         &request.acs_url,
         &request.request_id,
         &attributes,
+        AuthenticationContext::VerifiedLocalPassword,
     ) {
         Ok(xml) => xml,
         Err(error) => {
@@ -512,7 +513,7 @@ fn response_attributes(
 mod tests {
     use super::*;
     use crate::saml::MetadataSigner;
-    use rsa::{RsaPrivateKey, pkcs1::DecodeRsaPrivateKey};
+    use rsa::{pkcs1::DecodeRsaPrivateKey, RsaPrivateKey};
     use samael::{
         idp::{IdentityProvider, KeyType, Rsa},
         metadata::EntityDescriptor,
@@ -542,59 +543,89 @@ mod tests {
             released_attributes: vec!["roles".into(), "displayName".into()],
             require_signed_requests: false,
         };
-        let xml = signer
-            .signed_response(
-                "account-123",
-                &sp_config.entity_id,
-                &sp_config.acs_urls[0],
-                "_request-1",
-                &response_attributes(&sp_config, &roles, "Example User"),
-            )
-            .unwrap();
-        let metadata: EntityDescriptor = signer.metadata_xml().unwrap().parse().unwrap();
-        let sp = ServiceProviderBuilder::default()
-            .entity_id(Some(sp_config.entity_id.clone()))
-            .acs_url(Some(sp_config.acs_urls[0].clone()))
-            .idp_metadata(metadata)
-            .build()
-            .unwrap();
-        let request_ids = ["_request-1"];
-        let assertion = sp.parse_xml_response(&xml, Some(&request_ids)).unwrap();
-        // Oracle: this fixture represents verified local password login, so
-        // report Password, not a transport or MFA assurance we did not prove.
-        assert!(xml.contains("urn:oasis:names:tc:SAML:2.0:ac:classes:Password</"));
-        assert!(!xml.contains("urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport"));
-        let name_id = assertion.subject.unwrap().name_id.unwrap();
-        assert_eq!(name_id.value, "account-123");
-        assert_eq!(
-            name_id.format.as_deref(),
-            Some("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent")
-        );
-        let conditions = assertion.conditions.unwrap();
-        let audience = conditions.audience_restrictions.unwrap()[0].audience[0].clone();
-        assert_eq!(audience, sp_config.entity_id);
-        let attrs = assertion.attribute_statements.unwrap().remove(0).attributes;
-        let roles_attr = attrs
-            .iter()
-            .find(|attr| attr.name.as_deref() == Some("roles"))
-            .unwrap();
-        assert_eq!(
-            roles_attr
-                .values
+        // Exhaustive finite-model oracle: only locally verified password
+        // evidence justifies Password. Neither upstream nor unknown evidence
+        // justifies a password, protected transport, or MFA class.
+        for (authentication, expected_class) in [
+            (
+                AuthenticationContext::VerifiedLocalPassword,
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:Password",
+            ),
+            (
+                AuthenticationContext::Upstream,
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified",
+            ),
+            (
+                AuthenticationContext::Unknown,
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified",
+            ),
+        ] {
+            let xml = signer
+                .signed_response(
+                    "account-123",
+                    &sp_config.entity_id,
+                    &sp_config.acs_urls[0],
+                    "_request-1",
+                    &response_attributes(&sp_config, &roles, "Example User"),
+                    authentication,
+                )
+                .unwrap();
+            let metadata: EntityDescriptor = signer.metadata_xml().unwrap().parse().unwrap();
+            let sp = ServiceProviderBuilder::default()
+                .entity_id(Some(sp_config.entity_id.clone()))
+                .acs_url(Some(sp_config.acs_urls[0].clone()))
+                .idp_metadata(metadata)
+                .build()
+                .unwrap();
+            let request_ids = ["_request-1"];
+            let assertion = sp.parse_xml_response(&xml, Some(&request_ids)).unwrap();
+            // Inspect the assertion returned by the cryptographic SP verifier, not
+            // unsigned text or a helper that merely repeats the mapping logic.
+            let statements = assertion.authn_statements.as_ref().unwrap();
+            assert_eq!(statements.len(), 1);
+            assert_eq!(
+                statements[0]
+                    .authn_context
+                    .as_ref()
+                    .unwrap()
+                    .value
+                    .as_ref()
+                    .unwrap()
+                    .value
+                    .as_deref(),
+                Some(expected_class),
+            );
+            let name_id = assertion.subject.unwrap().name_id.unwrap();
+            assert_eq!(name_id.value, "account-123");
+            assert_eq!(
+                name_id.format.as_deref(),
+                Some("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent")
+            );
+            let conditions = assertion.conditions.unwrap();
+            let audience = conditions.audience_restrictions.unwrap()[0].audience[0].clone();
+            assert_eq!(audience, sp_config.entity_id);
+            let attrs = assertion.attribute_statements.unwrap().remove(0).attributes;
+            let roles_attr = attrs
                 .iter()
-                .filter_map(|v| v.value.as_deref())
-                .collect::<Vec<_>>(),
-            ["owner", "orchestrator"]
-        );
+                .find(|attr| attr.name.as_deref() == Some("roles"))
+                .unwrap();
+            assert_eq!(
+                roles_attr
+                    .values
+                    .iter()
+                    .filter_map(|v| v.value.as_deref())
+                    .collect::<Vec<_>>(),
+                ["owner", "orchestrator"]
+            );
 
-        let tampered = xml.replace(
+            let tampered = xml.replace(
             "</saml2p:Response>",
             "<saml2:Assertion ID=\"_wrapped\" Version=\"2.0\" IssueInstant=\"2026-01-01T00:00:00Z\"><saml2:Issuer>https://idp.example</saml2:Issuer></saml2:Assertion></saml2p:Response>",
         );
-        assert!(
-            sp.parse_xml_response(&tampered, Some(&request_ids))
-                .is_err()
-        );
+            assert!(sp
+                .parse_xml_response(&tampered, Some(&request_ids))
+                .is_err());
+        }
     }
 
     #[test]
