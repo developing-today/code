@@ -692,8 +692,10 @@ impl HostFile {
     ///
     /// # Errors
     ///
-    /// Fails on any filesystem error; the previous host file is left
-    /// untouched (rename is atomic on the same filesystem).
+    /// Fails on any filesystem error. A failure before the rename leaves
+    /// the previous host file untouched (rename is atomic on the same
+    /// filesystem); a failure to fsync the data root after the rename
+    /// leaves the new file in place, but its durability unconfirmed.
     pub fn save(&self, root: &Path) -> Result<()> {
         let path = Self::path_for(root);
         let tmp = path.with_extension("json.tmp");
@@ -1369,8 +1371,10 @@ impl HostLifecycle {
     ///
     /// # Errors
     ///
-    /// As [`HostFile::bind_jurisdiction`], and when the save fails (nothing
-    /// changes then, on disk or in memory).
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
     pub fn bind_jurisdiction(&self, name: &str, jurisdiction: &str) -> Result<()> {
         let mut file = self.lock();
         let mut next = file.clone();
@@ -1390,8 +1394,10 @@ impl HostLifecycle {
     ///
     /// # Errors
     ///
-    /// As [`HostFile::bind_region`], and when the save fails (nothing
-    /// changes then, on disk or in memory).
+    /// As [`HostFile::bind_region`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
     pub fn bind_region(&self, name: &str, region: &str, shard: &str) -> Result<()> {
         let mut file = self.lock();
         let mut next = file.clone();
