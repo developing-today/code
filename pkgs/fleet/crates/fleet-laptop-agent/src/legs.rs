@@ -306,13 +306,23 @@ fn direct_target_is_local(host: &str, port: u16) -> bool {
         .is_ok_and(|local| local.ip() == target_ip)
 }
 
+// Physical ownership of the daemon address is sufficient even when a logical
+// seat label differs: this only adds a direct leg to the same authenticated
+// endpoint. A seat label is not an authorization boundary.
+fn select_local_tailscale(location_is_laptop: bool, target_is_local: bool) -> bool {
+    location_is_laptop || target_is_local
+}
+
 fn local_tailscale_enabled(config: &fleet_config::Config) -> bool {
     let location_is_laptop = is_laptop_location(
         std::env::var("FLEET_LOCATION").ok().as_deref(),
         config.host.location.as_deref(),
     )
     .unwrap_or(false);
-    location_is_laptop || direct_target_is_local(TARGET_HOST, TARGET_PORT)
+    select_local_tailscale(
+        location_is_laptop,
+        direct_target_is_local(TARGET_HOST, TARGET_PORT),
+    )
 }
 
 /// SSH: the daemon's request surface re-implemented over
@@ -866,9 +876,17 @@ mod tests {
 
     #[test]
     fn direct_tailscale_is_selected_for_laptop_location_or_local_target() {
-        // Oracle: fleet-agent's laptop seat selection uses FLEET_LOCATION
-        // before the configured host location; without a location manifest,
-        // route selection checks whether the target IP is assigned locally.
+        // Oracle: a laptop location OR physical ownership of the daemon IP
+        // enables the additive direct leg. Logical nonlaptop labels do not
+        // veto a connection to this host's own authenticated endpoint.
+        for location_is_laptop in [false, true] {
+            for target_is_local in [false, true] {
+                assert_eq!(
+                    select_local_tailscale(location_is_laptop, target_is_local),
+                    location_is_laptop || target_is_local
+                );
+            }
+        }
         assert_eq!(
             is_laptop_location(Some("laptop"), Some("sandbox")),
             Some(true)
