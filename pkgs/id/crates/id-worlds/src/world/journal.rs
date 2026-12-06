@@ -8,6 +8,7 @@
 //! re-exported from [`crate::world`], so every public path is unchanged.
 
 use std::io::Read;
+use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -1579,6 +1580,13 @@ pub enum JournalAckMode {
 /// as that mode's documented bound, and never ahead of the journal
 /// itself.
 pub trait WorldJournal: Send + 'static {
+    /// The directory for host-private durable sidecars, when this journal is
+    /// file-backed. These files are not journal events and are not included
+    /// in participant-visible replication snapshots.
+    fn host_private_state_dir(&self) -> Option<&Path> {
+        None
+    }
+
     /// The acknowledgement mode this journal runs (see
     /// [`JournalAckMode`]). The default is [`JournalAckMode::Sync`],
     /// the original durability-before-ack contract; a journal that

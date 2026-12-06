@@ -31,6 +31,16 @@ impl WorldActor {
             (resolver.close(), submissions)
         };
 
+        if let Err(error) = self.persist_function_tick_runtime() {
+            // The tick event itself is already journaled, but the private
+            // function state must not advance without a durable checkpoint.
+            // Fail closed before publishing an intent record that could not
+            // be resumed consistently after a crash.
+            self.storage_failed = true;
+            tracing::error!("world function tick checkpoint failed: {error:#}");
+            return;
+        }
+
         let event = serde_json::json!({
             "cap": "world.intent.tick",
             "tick": intent_tick.tick_id,
