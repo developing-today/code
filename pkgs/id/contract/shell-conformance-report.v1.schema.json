@@ -4,10 +4,11 @@
   "title": "ID shell conformance report",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "schema_version", "kit", "contract", "manifest", "checks", "passed"],
+  "required": ["schema", "schema_version", "profile", "kit", "contract", "manifest", "checks", "passed"],
   "properties": {
     "schema": { "const": "id-shell-conformance-report" },
     "schema_version": { "const": 1 },
+    "profile": { "enum": ["legacy", "strict-public/v1"] },
     "kit": {
       "type": "object",
       "additionalProperties": false,

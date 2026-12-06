@@ -775,6 +775,172 @@ pub struct ShellSuite {
     pub shells: Vec<SuiteShell>,
 }
 
+/// Strict external-author manifest for the public conformance profile.
+///
+/// The legacy `shell-suite` document remains intentionally permissive for
+/// first-party fixtures. Public authors opt into this profile explicitly;
+/// every object rejects unknown fields so misspelled or unsupported claims
+/// cannot silently become a pass.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicShellSuite {
+    /// Public profile identifier (`id-shell-conformance-suite`).
+    pub suite: String,
+    /// Profile schema version.
+    pub version: u32,
+    /// Exact embedded contract pin used by this runner.
+    pub contract: PublicContractPin,
+    /// External shells to assess.
+    pub shells: Vec<PublicSuiteShell>,
+}
+
+/// Contract version, revision and content digest asserted by an external kit.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicContractPin {
+    /// Contract wire version.
+    pub version: u32,
+    /// Additive contract revision.
+    pub revision: u32,
+    /// BLAKE3 digest in `blake3:<hex>` form.
+    pub digest: String,
+}
+
+/// One strict public shell entry.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicSuiteShell {
+    /// Stable external shell name.
+    pub name: String,
+    /// Published artifact identity and digest.
+    pub artifact: PublicShellArtifact,
+    /// Target triple the artifact claims to support.
+    pub target: String,
+    /// Capability statement assessed against the pinned contract.
+    pub statement: Option<PublicCapabilityStatement>,
+    /// Explicitly unclaimed areas of the shell.
+    #[serde(default)]
+    pub exclusions: Vec<String>,
+    /// Transcript path relative to the manifest, when recorded.
+    pub session: Option<String>,
+}
+
+/// Identity of an externally published shell artifact.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicShellArtifact {
+    /// Artifact name.
+    pub name: String,
+    /// Publisher-assigned artifact version.
+    pub version: String,
+    /// BLAKE3 digest in `blake3:<hex>` form.
+    pub digest: String,
+}
+
+/// Public profile capability statement with a closed field set.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicCapabilityStatement {
+    /// Client frames the shell may send.
+    pub sends: BTreeSet<String>,
+    /// Server frames the shell presents.
+    pub presents: BTreeSet<String>,
+    /// Providers declared by the shell.
+    #[serde(default)]
+    pub providers: Vec<String>,
+    /// Client frames its submitted workflow must exercise.
+    pub workflow: Vec<String>,
+}
+
+impl PublicShellSuite {
+    /// Parse the strict external profile and bind it to the runner's embedded
+    /// contract. A manifest cannot select or substitute another contract.
+    pub fn parse(text: &str, contract: &ShellContract) -> Result<Self, String> {
+        let suite: Self = id_core::json_unique::from_slice_without_duplicate_keys(text.as_bytes())
+            .map_err(|error| error.to_string())?;
+        if suite.suite != "id-shell-conformance-suite" {
+            return Err(format!(
+                "not a public shell conformance suite: {:?}",
+                suite.suite
+            ));
+        }
+        if suite.version != 1 {
+            return Err(format!(
+                "unsupported public shell suite version {}",
+                suite.version
+            ));
+        }
+        let expected_digest = blake3::hash(SHELL_CONTRACT_JSON.as_bytes())
+            .to_hex()
+            .to_string();
+        if suite.contract.version != contract.version
+            || suite.contract.revision != contract.revision
+            || suite.contract.digest != format!("blake3:{expected_digest}")
+        {
+            return Err(format!(
+                "public suite contract pin does not match embedded contract v{}.{} (blake3:{expected_digest})",
+                contract.version, contract.revision
+            ));
+        }
+        for shell in &suite.shells {
+            if shell.name.trim().is_empty()
+                || shell.artifact.name.trim().is_empty()
+                || shell.artifact.version.trim().is_empty()
+                || shell.target.trim().is_empty()
+            {
+                return Err(
+                    "public shell name, artifact identity, version, and target must be non-empty"
+                        .to_owned(),
+                );
+            }
+            for digest in [&shell.artifact.digest] {
+                if !is_blake3_digest(digest) {
+                    return Err(format!(
+                        "shell `{}` artifact digest must use blake3:<64 lowercase hex digits>",
+                        shell.name
+                    ));
+                }
+            }
+        }
+        Ok(suite)
+    }
+
+    /// Adapt this strict profile to the existing shared transcript checker.
+    pub fn as_shell_suite(&self) -> ShellSuite {
+        ShellSuite {
+            suite: "shell-suite".to_owned(),
+            version: 1,
+            shells: self
+                .shells
+                .iter()
+                .map(|shell| SuiteShell {
+                    name: shell.name.clone(),
+                    statement: shell
+                        .statement
+                        .as_ref()
+                        .map(|statement| CapabilityStatement {
+                            sends: statement.sends.clone(),
+                            presents: statement.presents.clone(),
+                            providers: statement.providers.clone(),
+                            workflow: statement.workflow.clone(),
+                        }),
+                    session: shell.session.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn is_blake3_digest(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix("blake3:") else {
+        return false;
+    };
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
 impl ShellSuite {
     /// Parse a suite manifest document.
     ///

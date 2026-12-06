@@ -1925,17 +1925,27 @@ fn check_contract(text: &str) -> Result<String> {
 /// Fails on an unreadable or invalid manifest, or with the full
 /// report as the error when any shell fails the suite.
 fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String> {
-    use id_worlds::shell_contract::{SessionSource, ShellSuite, SuiteEntry, check_suite};
+    use id_worlds::shell_contract::{
+        PublicShellSuite, SessionSource, ShellSuite, SuiteEntry, check_suite,
+    };
     let manifest_bytes =
         std::fs::read(path).with_context(|| format!("read suite manifest {}", path.display()))?;
     let text = std::str::from_utf8(&manifest_bytes)
         .with_context(|| format!("suite manifest {} is not UTF-8", path.display()))?;
-    let suite = ShellSuite::parse(&text).map_err(anyhow::Error::msg)?;
     let manifest_value: serde_json::Value =
         id_core::json_unique::from_slice_without_duplicate_keys(&manifest_bytes)
             .context("parse suite manifest for report")?;
     let contract =
         id_worlds::shell_contract::ShellContract::embedded().map_err(anyhow::Error::msg)?;
+    let (suite, profile) = if manifest_value["suite"] == "id-shell-conformance-suite" {
+        let public = PublicShellSuite::parse(&text, contract).map_err(anyhow::Error::msg)?;
+        (public.as_shell_suite(), "strict-public/v1")
+    } else {
+        (
+            ShellSuite::parse(&text).map_err(anyhow::Error::msg)?,
+            "legacy",
+        )
+    };
     let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
     let loaded: Vec<Option<Result<Vec<u8>, String>>> = suite
         .shells
@@ -2060,6 +2070,7 @@ fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String>
         let report = serde_json::json!({
             "schema": "id-shell-conformance-report",
             "schema_version": 1,
+            "profile": profile,
             "kit": {
                 "name": "id-world-contract-checker",
                 "version": env!("CARGO_PKG_VERSION"),
@@ -2771,6 +2782,7 @@ mod tests {
         let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
         assert_eq!(report["schema"], "id-shell-conformance-report");
         assert_eq!(report["schema_version"], 1);
+        assert_eq!(report["profile"], "legacy");
         assert_eq!(report["passed"], true);
         assert_eq!(report["contract"]["version"], contract.version);
         assert_eq!(report["contract"]["revision"], contract.revision);
@@ -2826,6 +2838,64 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_strict_public_profile_checks_pins_before_reporting() {
+        let dir = tempfile::tempdir().unwrap();
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        let digest = blake3::hash(id_worlds::shell_contract::SHELL_CONTRACT_JSON.as_bytes())
+            .to_hex()
+            .to_string();
+        let manifest = dir.path().join("external-suite.json");
+        let value = serde_json::json!({
+            "suite": "id-shell-conformance-suite",
+            "version": 1,
+            "contract": {
+                "version": contract.version,
+                "revision": contract.revision,
+                "digest": format!("blake3:{digest}"),
+            },
+            "shells": [{
+                "name": "external",
+                "artifact": {
+                    "name": "external-shell",
+                    "version": "0.1.0",
+                    "digest": format!("blake3:{}", "b".repeat(64)),
+                },
+                "target": "x86_64-unknown-linux-gnu",
+                "statement": {
+                    "sends": ["join"],
+                    "presents": ["snapshot"],
+                    "providers": [],
+                    "workflow": ["join"],
+                },
+                "exclusions": ["rendering"],
+                "session": null,
+            }]
+        });
+        std::fs::write(&manifest, value.to_string()).unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["profile"], "strict-public/v1");
+        assert_eq!(
+            report["checks"][0]["artifact"]["digest"],
+            format!("blake3:{}", "b".repeat(64))
+        );
+        assert_eq!(
+            report["passed"], false,
+            "unrecorded public evidence is not a pass"
+        );
+
+        let mut false_pin = value;
+        false_pin["contract"]["revision"] = serde_json::json!(contract.revision + 1);
+        std::fs::write(&manifest, false_pin.to_string()).unwrap();
+        assert!(
+            check_suite_file(&manifest, true)
+                .unwrap_err()
+                .to_string()
+                .contains("contract pin does not match")
         );
     }
 
