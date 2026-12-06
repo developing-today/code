@@ -13,7 +13,7 @@
 
 ## Batched inventory follow-up
 
-The subsequent batched CAR adapter is independently reviewed and includes `full_car_batches_inventory_publication`. Follow-up run `dezren39/fleet#47605926006` targets code commit `bdb2246a9707b1b878b3a7f58b75a0ccfc7a392e`, with previous run affinity/cache reuse requested. URL: https://github.com/dezren39/fleet/actions/runs/47605926006 . Its terminal result is not claimed in this initial record; see the appended result below when available.
+The batched CAR adapter is independently reviewed and includes `full_car_batches_inventory_publication`. Follow-up run `dezren39/fleet#47605926006` targets code commit `bdb2246a9707b1b878b3a7f58b75a0ccfc7a392e`. URL: https://github.com/dezren39/fleet/actions/runs/47605926006 . Terminal success: 53 unit tests and 5 integration tests passed (0 failed), including publication batching, failure repair, deletion-CID preservation, CLI follow/show/reconcile, and generated model tests. Reused dependency cache restored successfully and saved under the new SHA; prior optional `fleet-output` artifact was absent but unnecessary.
 
 ## Review and static checks
 
