@@ -454,7 +454,11 @@ fn opted_in_adapter(root: &PathBuf) -> ProviderAdapter {
 struct FixtureExecutor;
 
 impl ClientProviderExecutor for FixtureExecutor {
-    fn execute(&mut self, _args: &Value, _max_bytes: u32) -> Result<Vec<u8>, String> {
+    fn execute(
+        &mut self,
+        _args: &Value,
+        _max_bytes: u32,
+    ) -> std::result::Result<Vec<u8>, String> {
         Ok(b"fake local provider result".to_vec())
     }
 }
