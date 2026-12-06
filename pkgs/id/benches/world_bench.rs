@@ -37,6 +37,9 @@
 //!   line records the phases, the counting-guest total, and the replay
 //!   digest oracle (`hash_equal`). Sizes are parameterizable via
 //!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
+//! - `namespace_resolution` — cliff 5 of #18847: search plus layer
+//!   arbitration over a synthetic namespace in three registry layers,
+//!   all up and with the first layer failed; one `profile` line per size.
 //! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
 //!   one hot world with N subscribed members under a sustained chat
 //!   input stream at a stated rate for a stated duration. Inputs rotate
@@ -2071,6 +2074,10 @@ use roundtrip::bench_session_roundtrip_ssh;
 use roundtrip::bench_session_roundtrip_ws;
 use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan};
 
+/// Cliff 5 of #18847: namespace resolution across registry layers.
+#[path = "world_bench/namespace_resolution.rs"]
+mod namespace_resolution;
+
 /// Loadgen-core workloads (split from this file, #19013 S5).
 #[path = "world_bench/load_workloads.rs"]
 mod load_workloads;
@@ -2098,8 +2105,9 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 19] = [
+    const BENCHMARKS: [&str; 20] = [
         "journal_append_fsync",
+        "namespace_resolution",
         "checkpoint_compaction",
         "guest_replay",
         "journal_replay_long",
@@ -2159,6 +2167,9 @@ fn main() -> Result<()> {
     }
     if run("journal_replay_long") {
         bench_journal_replay_long(quick)?;
+    }
+    if run("namespace_resolution") {
+        namespace_resolution::bench_namespace_resolution(quick)?;
     }
     if run("session_fanout") {
         report(
