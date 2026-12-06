@@ -1862,12 +1862,21 @@ async fn zettelkasten_reply_thread_works_end_to_end_in_the_core_app() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
-    assert_eq!(j["embeds"][0]["collection"], true);
-    let carried = member_ids(&j["embeds"][0]);
+    // A bundle carries its entries in id order, so find each embed by its link.
+    let embed = |link: &str| {
+        j["embeds"]
+            .as_array()
+            .and_then(|all| all.iter().find(|e| e["link_id"] == link))
+            .cloned()
+            .unwrap_or_else(|| panic!("{link} not carried: {j}"))
+    };
+    let thread = embed("zk-e-thread");
+    assert_eq!(thread["collection"], true, "{j}");
+    let carried = member_ids(&thread);
     for id in ["zk-note", "zk-chat", "zk-forum"] {
         assert!(carried.contains(&id.to_owned()), "{id} not carried: {j}");
     }
-    assert_eq!(j["embeds"][1]["body"], "Links beat folders.");
+    assert_eq!(embed("zk-e-note")["body"], "Links beat folders.");
     let (s, _) = get(
         &into,
         "/api/core-graph/compose?id=zk-page&viewer=outsider".into(),
