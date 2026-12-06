@@ -493,11 +493,19 @@ pub fn match_export(
             .filter(|(id, _)| object_title(inventory, id).as_deref() == Some(entry.title.as_str()))
             .filter(|(id, _)| {
                 let chain = inventory_ancestor_titles(inventory, id);
-                entry
-                    .ancestors
-                    .iter()
-                    .zip(chain.iter())
-                    .all(|(a, b)| a == b)
+                // Every export ancestor must have a corresponding
+                // inventory ancestor: a shorter inventory chain cannot
+                // satisfy the export path (a root page's empty chain
+                // would otherwise zip-match every ancestry). The
+                // export may still omit outer inventory ancestors
+                // (partial export), so the inventory chain may be
+                // longer than the export's.
+                chain.len() >= entry.ancestors.len()
+                    && entry
+                        .ancestors
+                        .iter()
+                        .zip(chain.iter())
+                        .all(|(a, b)| a == b)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -679,7 +687,36 @@ impl FileFetcher for ExportFileFetcher<'_> {
 /// property block Notion writes under the title.
 fn page_body_lines(text: &str, title: &str, is_row: bool) -> Vec<String> {
     let text = text.trim_start_matches('\u{feff}');
-    let mut lines: Vec<String> = text.lines().map(|l| l.replace('\t', "    ")).collect();
+    // Tabs outside code are Markdown structure. Inside a fence, expand
+    // only the opener's structural prefix; the remaining bytes are code.
+    let mut fence_indent = None;
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if let Some(indent) = fence_indent {
+                if line.trim() == "```" {
+                    fence_indent = None;
+                    return line.replace('\t', "    ");
+                }
+                let mut columns = 0;
+                let mut end = 0;
+                for (offset, ch) in line.char_indices() {
+                    if columns >= indent || !matches!(ch, ' ' | '\t') {
+                        break;
+                    }
+                    columns += if ch == '\t' { 4 } else { 1 };
+                    end = offset + ch.len_utf8();
+                }
+                format!("{}{}", " ".repeat(columns), &line[end..])
+            } else {
+                let expanded = line.replace('\t', "    ");
+                if expanded.trim().starts_with("```") {
+                    fence_indent = Some(indent_of(&expanded));
+                }
+                expanded
+            }
+        })
+        .collect();
     let first = lines.iter().position(|l| !l.trim().is_empty());
     if let Some(first) = first
         && lines[first].trim() == format!("# {title}").trim()
@@ -1115,7 +1152,9 @@ fn take_children(lines: &[String], i: &mut usize, indent: usize) -> Vec<String> 
             if !next_deeper {
                 break;
             }
-            out.push(String::new());
+            // A whitespace-only line may be fenced code (including literal
+            // tabs). Keep it until the child parser knows its block type.
+            out.push(line.clone());
             j += 1;
             continue;
         }

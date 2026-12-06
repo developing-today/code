@@ -20,7 +20,8 @@
 # gate the cutover drivers (kaneo-cutover.sh promote, grist-pad-sync.sh
 # --mode final) enforce via pm-stack/scripts/restore-point-check.py, so a
 # rehearsal never reports success against a missing, failed, incomplete,
-# unverified, or stale generation.
+# unverified, or stale generation. The selected archive's actual SHA-256 must
+# also match that record before scratch cleanup, extraction, or container work.
 # Requires: docker, sqlite3, zstd, curl; images postgres:16-alpine,
 # gristlabs/grist-oss, ghcr.io/perpetualsoftware/pad,
 # ghcr.io/usekaneo/kaneo (present on the laptop).
@@ -146,6 +147,16 @@ http_ready() {
   echo "backup not found: $BK"
   exit 1
 }
+
+# Metadata alone cannot authorize an independently selected archive: bind its
+# bytes to that record before scratch deletion, extraction, or container work.
+# Keep the earlier metadata gate so stale records still refuse before BK lookup.
+if ! ARCHIVE_CHECK_OUT="$(python3 -I "$SCRIPT_DIR/restore-point-check.py" \
+  --record "$BACKUP_RECORD_FILE" --max-age-hours "$MAX_BACKUP_AGE_HOURS" \
+  --archive "$BK" 2>&1)"; then
+  echo "restore-rehearsal: REFUSED — archive identity check failed; nothing extracted, no containers started. $ARCHIVE_CHECK_OUT" >&2
+  exit 3
+fi
 
 trap cleanup EXIT
 trap 'exit 130' INT

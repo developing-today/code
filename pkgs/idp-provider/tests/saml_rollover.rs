@@ -17,10 +17,10 @@
 //! The oracle throughout is samael's XML-DSig verifier plus the
 //! published-certificate contents of the metadata document itself.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use idp_provider::cert_thumbprint_sha256;
 use idp_provider::saml::MetadataSigner;
-use rsa::{RsaPrivateKey, pkcs1::DecodeRsaPrivateKey};
+use rsa::{pkcs1::DecodeRsaPrivateKey, RsaPrivateKey};
 use samael::{
     crypto::{CertificateDer, Crypto, CryptoProvider},
     idp::{IdentityProvider, KeyType, Rsa},
@@ -113,6 +113,7 @@ fn flip_signs_metadata_and_responses_with_the_new_key() {
             "http://127.0.0.1:8914/saml/acs",
             "_request-1",
             &[],
+            idp_provider::saml::AuthenticationContext::Unknown,
         )
         .unwrap();
     Crypto::verify_signed_xml(&response, &new.cert, Some("ID")).unwrap();
