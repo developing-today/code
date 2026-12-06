@@ -84,3 +84,36 @@ sustained 1,445 to 1,537 inputs/s against 1,491 to 1,638 at bound 2.
 - grant rate after and tests:
   [47234213094](https://github.com/developing-today/code/actions/runs/47234213094)
   at `ada17e220`
+
+## 2026-12-06 Update: after merging main's aging and call classes
+
+Main changed the burn budget while this fix waited: calls are now
+classed short or long, a call waiting past 100 ms is promoted oldest
+first, more calls yield at turn boundaries, and the auto-sized bound
+is one eighth of the cores (1 on this 4-vCPU host). Main still ranked
+waiters by scanning every one under the lock. The sorted queue now
+files each account's calls per class and keeps each account's oldest
+call in age order for the aging rule, so a grant is still a walk to
+the first account with room.
+
+Same workload and host class, run side by side on 2026-12-06:
+
+| Active worlds | Offered inputs/s | Main: result                           | This fix: acked inputs/s | This fix: p50 / p99 (ms) |
+| ------------: | ---------------: | -------------------------------------- | -----------------------: | ------------------------ |
+|           400 |           10,000 | 199 inputs acked in 595 s, then killed |                    8,782 | 522 / 1,375              |
+|           700 |           14,000 | killed at 600 s                        |                    8,199 | 3,487 / 7,196            |
+|         1,000 |           20,000 | about 600/s, killed at 600 s           |                    8,343 | 6,773 / 14,100           |
+
+The grant-rate measurement stays flat with the merged rules: 16,542
+grants/s at 8 waiters and 14,718 at 800 with each waiter on its own
+account; 16,572 and 16,004 with one shared account.
+
+- main sweep:
+  [47629160982](https://github.com/developing-today/code/actions/runs/47629160982)
+  at `e5f657aaf`
+- this fix, sweep:
+  [47629158926](https://github.com/developing-today/code/actions/runs/47629158926)
+  at `e6e64c976`
+- this fix, tests and grant rate:
+  [47629141047](https://github.com/developing-today/code/actions/runs/47629141047)
+  at `e6e64c976`
