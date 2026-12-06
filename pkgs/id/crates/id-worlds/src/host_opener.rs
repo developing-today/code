@@ -27,6 +27,12 @@ impl<O: WorldOpener> HostedOpener<O> {
         Self { storage, host }
     }
 
+    /// Unscoped storage keeps legacy admission; configured storage hides
+    /// catalog mismatches without inferring authority from journal metadata.
+    fn visible(&self, name: &str) -> bool {
+        self.host.partition_visible(name, self.storage.partition())
+    }
+
     /// The host file this opener records into.
     #[must_use]
     pub const fn host(&self) -> &Arc<HostLifecycle> {
@@ -49,7 +55,9 @@ impl<O> std::fmt::Debug for HostedOpener<O> {
 impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
         Box::pin(async move {
-            if !create && !self.storage.exists(name) {
+            // A foreign (or unassigned) catalog record is unknown even to
+            // an admin create, before any lifecycle write or storage open.
+            if !self.visible(name) || (!create && !self.storage.exists(name)) {
                 return Ok(None);
             }
             // Record the wake (or the create) before opening, and take it
@@ -69,11 +77,19 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn exists(&self, name: &str) -> bool {
-        self.storage.exists(name)
+        self.visible(name) && self.storage.exists(name)
     }
 
     fn list(&self) -> Vec<String> {
-        self.storage.list()
+        self.storage
+            .list()
+            .into_iter()
+            .filter(|name| self.visible(name))
+            .collect()
+    }
+
+    fn partition(&self) -> Option<&str> {
+        self.storage.partition()
     }
 
     fn durable(&self) -> bool {
@@ -81,7 +97,9 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn stored_bytes(&self, name: &str) -> Option<u64> {
-        self.storage.stored_bytes(name)
+        self.visible(name)
+            .then(|| self.storage.stored_bytes(name))
+            .flatten()
     }
 
     fn closed(&self, name: &str) {
@@ -92,7 +110,7 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn pinned(&self, name: &str) -> bool {
-        self.host.pinned(name) || self.storage.pinned(name)
+        self.visible(name) && (self.host.pinned(name) || self.storage.pinned(name))
     }
 }
 

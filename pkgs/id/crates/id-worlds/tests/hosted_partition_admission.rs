@@ -110,7 +110,7 @@ async fn test_hosted_wake_and_create_follow_three_way_equality_model() {
                     );
                     let result = opener.open("arena", create).await;
                     let allowed = catalog == storage && catalog == journal;
-                    let hidden = storage.is_some() && catalog != storage;
+                    let hidden = catalog != storage;
                     assert_eq!(
                         matches!(&result, Ok(Some(_))),
                         allowed,
