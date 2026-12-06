@@ -1188,7 +1188,10 @@ mod tests {
                     let recovered = Coordinator::recover_for_world(&world, &stored, decoded, 7, before.owners.clone()).unwrap();
                     let mut expected = Coordinator::recover(journal, 7, before.owners.clone()).unwrap();
                     expected.world_jurisdiction = Some(stored.clone());
-                    proptest::prop_assert_eq!(recovered, expected);
+                    proptest::prop_assert_eq!(&recovered, &expected);
+                    if prefix == c.journal().len() {
+                        proptest::prop_assert_eq!(&recovered, &c);
+                    }
                 }
                 proptest::prop_assert_eq!(c.owner_of(ENTITY).unwrap().region, "region-b");
             }
