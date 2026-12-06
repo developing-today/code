@@ -323,7 +323,11 @@ impl HostFile {
     /// and owner map belonging to `name` plus a catalog-derived jurisdiction
     /// for every owner region. This checks labels but does not authenticate
     /// the catalog or owner-map source.
-    pub fn recover_handoff_operations(
+    ///
+    /// Crate-private since #3898: callers outside this crate recover through
+    /// [`Self::recover_handoff_operations_from_catalog`], which derives every
+    /// owner label from the catalog instead of trusting the caller's.
+    pub(crate) fn recover_handoff_operations(
         &self,
         name: &str,
         journal: Vec<CoordinatorJournalEntry>,
@@ -688,8 +692,10 @@ impl HostFile {
     ///
     /// # Errors
     ///
-    /// Fails on any filesystem error; the previous host file is left
-    /// untouched (rename is atomic on the same filesystem).
+    /// Fails on any filesystem error. A failure before the rename leaves
+    /// the previous host file untouched (rename is atomic on the same
+    /// filesystem); a failure to fsync the data root after the rename
+    /// leaves the new file in place, but its durability unconfirmed.
     pub fn save(&self, root: &Path) -> Result<()> {
         let path = Self::path_for(root);
         let tmp = path.with_extension("json.tmp");
@@ -1355,6 +1361,50 @@ impl HostLifecycle {
         let mut file = self.lock();
         let mut next = file.clone();
         next.set_snapshot_policy(world, policy)?;
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Bind `name` to `jurisdiction` and save (#3898), so the partition
+    /// label outlives this process. Repeating the same binding is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_jurisdiction`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
+    pub fn bind_jurisdiction(&self, name: &str, jurisdiction: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_jurisdiction(name, jurisdiction)?;
+        if next == *file {
+            return Ok(());
+        }
+        self.save(&next)?;
+        *file = next;
+        Ok(())
+    }
+
+    /// Bind `region` of coordinator world `name` to shard world `shard` and
+    /// save (#3898). Shard creation calls this once the shard world exists
+    /// and carries its coordinator's jurisdiction; owner registration,
+    /// handoffs and recovery then resolve the region through the saved map.
+    ///
+    /// # Errors
+    ///
+    /// As [`HostFile::bind_region`], and when the save fails. A refusal or a
+    /// failure before the new file is in place changes nothing. A failure
+    /// to fsync the data root after the rename leaves the binding on disk:
+    /// the next read picks it up, and repeating the same binding succeeds.
+    pub fn bind_region(&self, name: &str, region: &str, shard: &str) -> Result<()> {
+        let mut file = self.lock();
+        let mut next = file.clone();
+        next.bind_region(name, region, shard)?;
+        if next == *file {
+            return Ok(());
+        }
         self.save(&next)?;
         *file = next;
         Ok(())
@@ -4536,9 +4586,9 @@ mod tests {
                 },
             );
         }
-        let owners = [crate::world::OwnerAssignment {
+        let owners = [OwnerAssignment {
             entity_ref: "entity-1".to_owned(),
-            owner: crate::world::EntityOwner {
+            owner: EntityOwner {
                 region: "region-a".to_owned(),
                 owner_epoch: 4,
             },
@@ -4648,9 +4698,9 @@ mod tests {
                 ..WorldRecord::default()
             },
         );
-        let owners = [crate::world::OwnerAssignment {
+        let owners = [OwnerAssignment {
             entity_ref: "entity-1".to_owned(),
-            owner: crate::world::EntityOwner {
+            owner: EntityOwner {
                 region: "region-1".to_owned(),
                 owner_epoch: 4,
             },
