@@ -133,6 +133,23 @@ fn bytes_at(backend: &MemoryBackend, key: &str) -> Vec<u8> {
     backend.get(key).unwrap().unwrap().bytes
 }
 
+/// Oracle: a rejected release leaves retention protection and the CAS generation intact.
+#[test]
+fn failed_legal_hold_release_preserves_protection_across_reopen() {
+    let mut store = RecommendationStore::open(MemoryBackend::with_max_records(3), policy());
+    let principal = admin("tenant-a");
+    let parent = sign(spec("tenant-a", 100, RetentionClass::HotIntermediate));
+    store.admit_parent(&principal, parent.envelope.clone()).unwrap();
+    let generation = store.set_legal_hold(&principal, &idem("hold"), &parent.id, true, None).unwrap();
+    let held = store.legal_hold(&principal, &parent.id).unwrap();
+    assert_eq!(store.set_legal_hold(&principal, &idem("release"), &parent.id, false, Some(generation)), Err(StoreError::QuotaExceeded));
+    let mut store = RecommendationStore::open(store.into_backend(), policy());
+    assert_eq!(store.legal_hold(&principal, &parent.id).unwrap(), held);
+    assert_eq!(store.set_legal_hold(&principal, &idem("release"), &parent.id, false, Some(generation)), Err(StoreError::QuotaExceeded));
+    store.sweep(161).unwrap();
+    assert!(store.snapshot(&principal, &parent.id).is_ok());
+}
+
 #[test]
 fn parent_and_pages_persist_as_distinct_immutable_records() {
     let mut store = store();
