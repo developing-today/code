@@ -5351,6 +5351,7 @@ dependencies = [
  "flate2",
  "futures-lite",
  "futures-util",
+ "hkdf 0.13.0",
  "idna",
  "iroh",
  "iroh-base",
