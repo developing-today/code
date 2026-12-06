@@ -585,10 +585,18 @@ function transferRecoveryHarness() {
     statusUnavailable: false,
     omitActivationStatus: false,
     losePublishResponse: false,
+    failOnce: null as string | null,
+    targetStatusCalls: 0,
     published: 0,
     imports: 0,
     activations: 0,
     unfreezes: 0,
+  };
+  const loseOnce = (stage: string) => {
+    if (state.failOnce === stage) {
+      state.failOnce = null;
+      throw new Error(`${stage} response lost`);
+    }
   };
   const ports = {
     async sourceState() {
@@ -597,30 +605,43 @@ function transferRecoveryHarness() {
     },
     async sourceFence() { return { fence: state.fence, epoch_floor: state.fence?.routing_epoch ?? 0 }; },
     async sourceControl(path: string, body: Record<string, unknown>) {
-      if (path.endsWith("/freeze")) state.fence = { ...body, state: "frozen" };
+      if (path.endsWith("/freeze")) {
+        state.fence = { ...body, state: "frozen" };
+        loseOnce("freeze");
+      }
       if (path.endsWith("/unfreeze")) { state.unfreezes++; state.fence = null; }
-      if (path.endsWith("/seal")) state.fence = { ...body, state: "sealed" };
-      if (path.endsWith("/snapshot")) return {
-        v: 1, ...body, binding_id: BINDING, client_side_encryption: false,
-        schema_version: 5, watermark: 0,
-        tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])), digest: state.digest,
-      };
+      if (path.endsWith("/seal")) {
+        state.fence = { ...body, state: "sealed" };
+        loseOnce("seal");
+      }
+      if (path.endsWith("/snapshot")) {
+        loseOnce("snapshot");
+        return {
+          v: 1, ...body, binding_id: BINDING, client_side_encryption: false,
+          schema_version: 5, watermark: 0,
+          tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])), digest: state.digest,
+        };
+      }
       return {};
     },
     async targetControl(path: string, body?: Record<string, unknown>) {
       if (path.endsWith("/target")) {
+        state.targetStatusCalls++;
         if (state.statusUnavailable) throw new Error("target status unavailable");
+        loseOnce(`target-status-${state.targetStatusCalls}`);
         if (state.omitActivationStatus) return { staged: state.staged };
         return { staged: state.staged, activated: state.activated };
       }
       if (path.endsWith("/import")) {
         state.imports++;
         state.staged = { ...body };
+        loseOnce("import");
         return { idempotent: false };
       }
       if (path.endsWith("/activate")) {
         state.activations++;
         if (!state.refuseActivation) state.activated = { ...body, digest: state.digest };
+        loseOnce("activate");
         if (state.loseActivationResponse) throw new Error("activation response lost");
         return { activated: state.activated };
       }
@@ -628,6 +649,7 @@ function transferRecoveryHarness() {
     },
     async publish() {
       state.published++;
+      loseOnce("publish");
       if (state.losePublishResponse) throw new Error("publish response lost");
     },
   };
@@ -718,6 +740,39 @@ test("tenant transfer retries a lost publication response without reactivating",
   assert.equal(state.fence?.state, "sealed");
   assert.equal(state.activations, 1);
   assert.equal(state.unfreezes, 0);
+});
+
+test("generated transfer failures resume with at most one writable copy (oracle: target proof and source fence)", async () => {
+  // Each case loses one response at a different durable boundary. Some
+  // operations have committed before their response is lost, so the retry
+  // oracle is the durable target activation proof plus the source fence:
+  // once activation may have committed, the source must stay frozen/sealed,
+  // and retries must end with exactly one sealed source and one activation.
+  const boundaries = [
+    "freeze", "snapshot", "target-status-1", "import", "target-status-2",
+    "activate", "publish", "seal",
+  ];
+  for (const boundary of boundaries) {
+    const { input, state, ports } = transferRecoveryHarness();
+    state.failOnce = boundary;
+    await assert.rejects(transferTenantWorkerState(input, ports), undefined, `${boundary} first attempt fails`);
+    const activationMayHaveCommitted = state.activated !== null || ["activate", "publish", "seal"].includes(boundary);
+    if (activationMayHaveCommitted) {
+      assert.ok(state.fence !== null, `${boundary}: source stays fenced after activation may have committed`);
+      assert.equal(state.unfreezes, 0, `${boundary}: uncertain transfer never unfreezes the source`);
+    } else {
+      const safelyRolledBackBeforeActivation = ["import", "target-status-2"].includes(boundary);
+      assert.equal(state.unfreezes, safelyRolledBackBeforeActivation ? 1 : 0,
+        `${boundary}: only a fresh transfer proven inactive may unfreeze`);
+    }
+    state.failOnce = null;
+    const proof = await transferTenantWorkerState(input, ports);
+    assert.equal(proof.stateDigest, state.digest, `${boundary}: retry proves the source snapshot`);
+    assert.equal(state.fence?.state, "sealed", `${boundary}: successful retry seals the source`);
+    assert.equal(state.activations, 1, `${boundary}: a retry never activates a second copy`);
+    assert.equal(state.unfreezes, activationMayHaveCommitted ? 0 : ["import", "target-status-2"].includes(boundary) ? 1 : 0,
+      `${boundary}: no recovery sequence creates two writers`);
+  }
 });
 
 test("tenant transfer keeps uncertain retries fenced on absent, unavailable or mismatched target proof", async () => {
