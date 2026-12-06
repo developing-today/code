@@ -29,7 +29,8 @@ def main():
                 argv = ["fleet", form, "exec", "--timeout", "15"]
                 if tier == "t2":
                     argv += ["--grace", "0"]
-                argv += ["--", "/bin/echo", marker]
+                # NixOS has /bin/sh, not /bin/echo; resolve echo via PATH.
+                argv += ["--", "echo", marker]
                 start = time.perf_counter_ns()
                 failure_kind = None
                 outer_timeout = False
