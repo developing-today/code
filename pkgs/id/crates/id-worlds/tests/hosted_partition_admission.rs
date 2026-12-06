@@ -271,7 +271,7 @@ async fn test_hosted_discovery_matches_catalog_partition_without_side_effects() 
                 },
                 host.clone(),
             ));
-            let visible = storage.is_none() || catalog == storage;
+            let visible = catalog == storage;
             assert_eq!(opener.partition(), storage);
             assert_eq!(opener.exists("arena"), visible);
             assert_eq!(opener.list(), if visible { vec!["arena"] } else { vec![] });
