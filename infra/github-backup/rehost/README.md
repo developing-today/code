@@ -37,6 +37,9 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   randomized delay on the laptop (after the 00:00 fetch, 01:30 R2
   bundles and 02:15 mirror sync; before the 04:10 freshness probe).
   Registry row in `doc/fleet-schedule-registry.md`.
+- **Credentials**: the publisher uses a dedicated Object Read & Write
+  R2 token scoped to `fleet-git-rehost` (`cloudflare.r2-rehost-*`). The
+  `supabase-backups` bundle token cannot write this bucket.
 - **Verification**: the freshness probe's `cloudflare_rehost`
   checker compares the HEAD oid in this Worker's live advertisement
   against the local mirror HEAD for each fleet repo — the copy is

@@ -31,12 +31,16 @@ import { dispatch } from "./router.ts";
 import { openD1DecisionsStore } from "./d1-decisions-store.ts";
 import { MemoryActionsExecStore, type ActionsExecStore } from "./actions-exec-store.ts";
 import { openD1ActionsExecStore } from "./d1-actions-exec-store.ts";
+import { openD1KvTenancyStore } from "./d1-kv-tenancy.ts";
+import type { D1DatabaseLike } from "./d1-queue-store.ts";
+import type { KvTenancyAuthority } from "./membership.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./decision-events-publish.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
+import { MembershipBackedTenancyDirectory } from "./tenancy.ts";
 
 // Session registry seam (#12584), behind the SessionRegistry
 // interface in src/sessions.ts. With the QUEUE_D1 binding present,
@@ -104,6 +108,19 @@ const feedStore = new FixtureFeedStore();
 // isolate-lifetime semantics of the other seams.
 const actionsExecStore = new MemoryActionsExecStore();
 
+// One D1 authority object per binding identity: buildDeps runs on every
+// fetch, while the D1 store caches its lazy schema check per instance.
+const kvTenancyStores = new WeakMap<D1DatabaseLike, KvTenancyAuthority>();
+
+function kvTenancyAuthorityFor(db: D1DatabaseLike): KvTenancyAuthority {
+  let store = kvTenancyStores.get(db);
+  if (!store) {
+    store = openD1KvTenancyStore(db);
+    kvTenancyStores.set(db, store);
+  }
+  return store;
+}
+
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
  *  local dev inject node:sqlite here — the Worker bundle itself
@@ -159,7 +176,15 @@ function bindingFetch(binding: {
  * opener carries QUEUE_LIBSQL_FILE to a connection (local dev /
  * tests); without it the fixture store stands in. */
 export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
-  const config = configFromEnv(env);
+  const baseConfig = configFromEnv(env);
+  const kvTenancyAuthority = env.TENANCY_D1 ? kvTenancyAuthorityFor(env.TENANCY_D1) : undefined;
+  const config =
+    baseConfig.tenancy && kvTenancyAuthority
+      ? {
+          ...baseConfig,
+          tenancy: new MembershipBackedTenancyDirectory(baseConfig.tenancy, kvTenancyAuthority),
+        }
+      : baseConfig;
   // Queue backend selection (#14866): a bound D1 database wins over
   // the Turso/libSQL backends \u2014 the binding's presence is the
   // operator's explicit Cloudflare-first choice. wrangler.toml binds
@@ -229,6 +254,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     backfillRunStore: resolvedBackfillRuns,
     ...(bridge ? { bridge } : {}),
     ...(kvPrimary ? { kvPrimary } : {}),
+    ...(kvTenancyAuthority ? { kvTenancyAuthority } : {}),
     ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),

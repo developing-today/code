@@ -14,7 +14,9 @@ leg alerts under repo "-". No network, no gh: the executor is the seam.
 Run: python3 infra/github-backup/tests/test_hosted_alerts.py
 """
 
+import json
 import os
+from unittest import mock
 import sys
 import unittest
 
@@ -142,6 +144,44 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(actions[0]["action"], "resolve")
         self.assertEqual(actions[0]["issue"], 77)
         self.assertIn("run-2", actions[0]["comment"])
+
+
+class FetchTests(unittest.TestCase):
+    def test_alert_beyond_first_page_is_updated_not_recreated(self):
+        # Oracle: every page participates in marker lookup, even when the
+        # matching alert is older than the newest 100 unrelated issues/PRs.
+        first = ha.plan_actions(report(mirror_status="stale"), [])[0]
+        pages = [
+            [{"number": n, "body": "unrelated"} for n in range(100, 200)],
+            [*existing_from(first), {"number": 88, "pull_request": {}, "body": ""}],
+        ]
+        with mock.patch.object(ha, "_run", return_value=json.dumps(pages)) as run:
+            issues = ha.fetch_existing(REPO)
+        self.assertIn("--paginate", run.call_args.args[0])
+        self.assertIn("--slurp", run.call_args.args[0])
+        self.assertEqual(len(issues), 101)
+        actions = ha.plan_actions(report(run_id="run-2", mirror_status="stale"), issues)
+        self.assertEqual([(a["action"], a["issue"]) for a in actions], [("update", 77)])
+        recovered = ha.plan_actions(report(run_id="run-3"), issues)
+        self.assertEqual(
+            [(a["action"], a["issue"]) for a in recovered], [("resolve", 77)]
+        )
+        self.assertEqual(issues[0]["body"], "unrelated")
+
+    def test_fetch_failure_does_not_become_empty_inventory(self):
+        with mock.patch.object(ha, "_run", side_effect=RuntimeError("API failed")):
+            with self.assertRaisesRegex(RuntimeError, "API failed"):
+                ha.fetch_existing(REPO)
+
+    def test_null_body_and_empty_pages(self):
+        with mock.patch.object(
+            ha, "_run", return_value=json.dumps([[], [{"number": 1, "body": None}]])
+        ):
+            self.assertEqual(ha.fetch_existing(REPO)[0]["body"], "")
+
+    def test_empty_paginated_response(self):
+        with mock.patch.object(ha, "_run", return_value="[]"):
+            self.assertEqual(ha.fetch_existing(REPO), [])
 
 
 class ApplyTests(unittest.TestCase):

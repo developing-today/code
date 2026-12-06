@@ -1,0 +1,7 @@
+# Isolated, temporary Worker used by fleet-hosted-kv-nonprod.yml.
+# Deliberately has no production service, D1, KV namespace, route, or secret
+# binding. The workflow overrides the name with its unique Actions run id.
+name = "fleet-hosted-kv-validation"
+main = "src/worker.ts"
+compatibility_date = "2025-06-01"
+workers_dev = true

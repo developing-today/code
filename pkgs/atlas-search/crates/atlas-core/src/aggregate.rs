@@ -31,9 +31,11 @@
 //!    promoted entries are searchable by the existing fan-out with no
 //!    new read path. The shard's tier is the unit's recorded
 //!    sensitivity; each chunk's `sensitivity` is written in the scan
-//!    vocabulary (see [`tier_sensitivity_name`]) — for an item staged
-//!    with classification records (#12628), the chunk's own persisted
-//!    effective sensitivity; otherwise its item's tier.
+//!    vocabulary: for an item staged with classification records
+//!    (#12628), the chunk's persisted effective sensitivity; for a
+//!    chunk with no classification record, `secret-bearing` so the
+//!    item's tier cannot make unclassified content visible to a more
+//!    restricted reader.
 //! 4. Stamp the unit DB's `atlas_manifest` `embedding_model` with the
 //!    mandated model — the provenance record [`Registry::promote`]'s
 //!    M6 gate (#7648) reads. Stamping adds the manifest table to the
@@ -123,19 +125,15 @@ struct StagedChunk {
     item_id: i64,
     item_source: Option<String>,
     observed_at: String,
-    item_sensitivity: String,
     text: String,
     content_hash: String,
     /// Byte offsets in the original staged item, not the embed-time
     /// piece. These are accumulated in staging chunk order below.
     span_start: i64,
-    /// The chunk's persisted effective sensitivity (#12628), for
-    /// items staged with classification records: `Some` whenever the
-    /// item carries records — a chunk whose record is missing from a
-    /// classified item resolves to `secret-bearing` here, never to
-    /// the item's tier — and `None` for legacy items staged without
-    /// records, whose chunks keep the item-tier behaviour.
-    effective_sensitivity: Option<Sensitivity>,
+    /// Persisted effective sensitivity, or `secret-bearing` when this
+    /// chunk has no classification record. Missing classification never
+    /// inherits the containing item's tier.
+    effective_sensitivity: Sensitivity,
 }
 
 /// Read one unit's staged chunks in staging order (item id, then
@@ -168,7 +166,7 @@ fn read_staged_chunks(db_path: &Path, unit_id: &str) -> Result<Vec<StagedChunk>>
     }
     let mut stmt = conn
         .prepare(
-            "SELECT i.id, i.source, i.created_at, i.sensitivity, c.text, c.content_hash, c.idx \
+            "SELECT i.id, i.source, i.created_at, c.text, c.content_hash, c.idx \
              FROM chunks_raw c JOIN items i ON i.id = c.item_id \
              WHERE i.unit_id = ?1 ORDER BY i.id, c.idx",
         )
@@ -180,13 +178,12 @@ fn read_staged_chunks(db_path: &Path, unit_id: &str) -> Result<Vec<StagedChunk>>
                     item_id: r.get(0)?,
                     item_source: r.get(1)?,
                     observed_at: r.get(2)?,
-                    item_sensitivity: r.get(3)?,
-                    text: r.get(4)?,
-                    content_hash: r.get(5)?,
-                    effective_sensitivity: None,
+                    text: r.get(3)?,
+                    content_hash: r.get(4)?,
+                    effective_sensitivity: Sensitivity::Sensitive,
                     span_start: 0,
                 },
-                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(5)?,
             ))
         })
         .map_err(|e| Error::backend(format!("aggregator: reading staged chunks: {e}")))?;
@@ -202,14 +199,13 @@ fn read_staged_chunks(db_path: &Path, unit_id: &str) -> Result<Vec<StagedChunk>>
         chunk.effective_sensitivity = match classifications.get(&chunk.item_id) {
             // Classified item: the chunk's own record governs; a
             // chunk with no record in a classified item fails closed.
-            Some(Some(records)) => Some(
-                records
-                    .get(idx as usize)
-                    .map(|record| record.sensitivity)
-                    .unwrap_or(Sensitivity::SecretBearing),
-            ),
-            // Legacy item (or item not seen above): no records.
-            _ => None,
+            Some(Some(records)) => records
+                .get(idx as usize)
+                .map(|record| record.sensitivity)
+                .unwrap_or(Sensitivity::Sensitive),
+            // Legacy item (or item not seen above): no classification,
+            // so promotion fails closed regardless of the item's tier.
+            _ => Sensitivity::Sensitive,
         };
         out.push(chunk);
     }
@@ -253,12 +249,10 @@ fn next_shard_part(shard_dir: &Path, tier: Tier, topic: &str) -> Result<u32> {
 struct ShardChunk {
     item_source: Option<String>,
     observed_at: String,
-    item_sensitivity: String,
-    /// The staged chunk's persisted effective sensitivity (#12628),
-    /// inherited by every embed-time piece of that chunk: pieces are
-    /// split *within* one staged chunk, so they never cross the
-    /// boundary the chunk was cut on and keep its classification.
-    effective_sensitivity: Option<Sensitivity>,
+    /// The staged chunk's effective sensitivity (#12628), inherited
+    /// by every embed-time piece of that chunk: pieces are split
+    /// *within* one staged chunk, so they keep its classification.
+    effective_sensitivity: Sensitivity,
     chunk_idx: i64,
     span_start: i64,
     span_end: i64,
@@ -337,7 +331,6 @@ fn embed_pieces(
             pieces.push(ShardChunk {
                 item_source: c.item_source.clone(),
                 observed_at: c.observed_at.clone(),
-                item_sensitivity: c.item_sensitivity.clone(),
                 effective_sensitivity: c.effective_sensitivity,
                 chunk_idx,
                 span_start: piece_offset,
@@ -430,19 +423,10 @@ fn write_shard(
             .map_err(|e| Error::backend(format!("aggregator: {label} shard begin: {e}")))?;
         for (i, (c, v)) in pieces.iter().zip(vecs.iter()).enumerate() {
             let id = (i + 1) as i64;
-            // The chunk's sensitivity: for a classified item, its
-            // persisted effective sensitivity, whose name is already
-            // scan vocabulary (the fan-out filters chunk sensitivity
-            // against the Sensitivity ladder). Otherwise its item's
-            // recorded tier, in scan vocabulary; an unparseable
-            // record falls back to the unit's tier rather than
-            // widening access.
-            let sens = match c.effective_sensitivity {
-                Some(sensitivity) => sensitivity.name(),
-                None => Tier::parse(&c.item_sensitivity)
-                    .map(tier_sensitivity_name)
-                    .unwrap_or_else(|| tier_sensitivity_name(tier)),
-            };
+            // Missing records were resolved to secret-bearing during
+            // staging reads, so promotion cannot inherit a less
+            // restrictive unit tier.
+            let sens = c.effective_sensitivity.name();
             let message_id = c
                 .item_source
                 .clone()

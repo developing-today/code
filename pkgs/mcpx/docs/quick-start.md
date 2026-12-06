@@ -44,7 +44,7 @@ real server first, as above.
 ## Make it an agent tool
 
 The quick start above is a person at a shell. The step that makes mcpx
-an *agent* tool is one of:
+an _agent_ tool is one of:
 
 - give your agent [`AGENTS.md`](../AGENTS.md) — the loop, the script
   contract and the secrets rules, in the file agents already read; or

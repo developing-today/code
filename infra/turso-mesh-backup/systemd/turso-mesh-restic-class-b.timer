@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily class-B Turso mesh Restic cohort
+
+[Timer]
+OnCalendar=*-*-* 06:10:00
+Persistent=true
+RandomizedDelaySec=30m
+Unit=turso-mesh-restic-class-b.service
+
+[Install]
+WantedBy=timers.target
