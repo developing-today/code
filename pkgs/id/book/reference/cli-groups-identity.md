@@ -1284,6 +1284,38 @@ $ id login binding --server https://login.example \
 
 Failures: an account with no binding is an answer, not an error — the command reports it as unbound.
 
+### `login enrol`
+
+Binds this node's ID key to a login account after a password or OIDC login, by signing the account's first `id/login-binding/v1` statement and enrolling it with the login's single-use session (`POST /login/session/bindings`). An account that is already bound is refused by the server: a login never replaces a binding.
+
+With `--opaque`, prompts for the password once and runs an OPAQUE login; the wrapped key the password opens must be this node's ID key, or the enrolment is refused. With `--oidc`, asks the authorizer to start a login with its OIDC provider (`POST /login/oidc/start`, authorization code with PKCE), prints the provider's URL, and reads back the URL the browser was sent to after the login. Its `state` must be the one this login started; any other is refused before the code is sent (`POST /login/oidc/finish`). The account is the `(iss, sub)` pointer the provider's ID Token names.
+
+```
+id login enrol --server <URL> (--opaque <ACCOUNT_ID> | --oidc) --recovery-commitment <HEX> [--custody <PROFILE>] [--client] [--json]
+```
+
+| Flag                    | Argument   | Default       | Meaning                                                                                 |
+| ----------------------- | ---------- | ------------- | --------------------------------------------------------------------------------------- |
+| `--server`              | URL        | required      | The authorizer's base URL: https, or http on a loopback host.                           |
+| `--opaque`              | account ID | none          | Log in with this OPAQUE (password) account identifier.                                  |
+| `--oidc`                | switch     | off           | Log in with the authorizer's OIDC provider instead of a password.                       |
+| `--recovery-commitment` | hex        | required      | SHA-256 of the identity's current recovery set, as 64 hex digits.                       |
+| `--custody`             | profile    | `b-user-held` | The custody profile the identity was set up under (`a-service-held`, `b-user-held`, …). |
+| `--client`              | switch     | off           | Enrol the client key instead of the server key.                                         |
+| `--json`                | switch     | off           | Print JSON instead of lines (the family-level flag).                                    |
+
+Exactly one of `--opaque` and `--oidc` is required.
+
+Examples:
+
+```
+$ id login enrol --server https://login.example --opaque alice \
+    --recovery-commitment 5f1c…e2 --custody b-user-held
+$ id login enrol --server https://login.example --oidc --recovery-commitment 5f1c…e2
+```
+
+Failures: a provider URL that is neither https nor loopback http, a returned URL whose `state` is another login's, a returned URL that carries an `error`, or an already-bound account fails the command, exit `1`.
+
 ### `login prove`
 
 Proves to an authorizer that this node's ID key is the one bound to a login account. Asks for a fresh login challenge (`POST /login/challenges`), signs it with the local ID key and sends the answer back (`POST /login/challenges/verify`). The challenge is signed only if it is a login challenge for the named account and the `--audience` you expect, so a server cannot pass on another relying party's challenge. Nothing is enrolled or changed; the key never leaves this machine.
