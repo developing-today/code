@@ -1518,6 +1518,7 @@ mod tests {
                 .unwrap();
         assert_eq!(input_fingerprint, expected_fingerprint);
         let after_input = String::from_utf8(input_bytes).unwrap();
+        // Oracle: the checked-in guest's view and records both derive from its Roc counter model.
         assert!(
             after_input.starts_with("20 text/gemini\r\n"),
             "got {after_input:?}"
