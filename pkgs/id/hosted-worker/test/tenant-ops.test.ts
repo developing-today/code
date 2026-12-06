@@ -35,6 +35,7 @@ import { TenancyRegistry } from "../src/tenancy-registry.ts";
 import { MIGRATED_TABLES } from "../src/migration-snapshot.ts";
 import { transferTenantWorkerState } from "../src/tenant-worker-transfer.ts";
 import { FailClosed } from "../src/routing.ts";
+import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION } from "../src/user-do.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, "..", "tenancy", "migrations");
@@ -406,6 +407,190 @@ test("tenant transfer keeps the old source authoritative when target proof is in
     assert.equal(published, 0, `${failure} never publishes central routing readiness`);
     assert.equal(sourceFrozen, failure === "wrong-database", `${failure} never makes an unverified route authoritative`);
     assert.equal(activated, failure === "wrong-database");
+  }
+});
+
+/** Oracle: single-writer recovery invariant (#20353): an activation request
+ * with no trustworthy response may have committed; no error or retry may
+ * unfreeze that source. A matching durable proof resumes without reimport. */
+function transferRecoveryHarness() {
+  const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const migrationId = `tenant-worker-${databaseId}`;
+  const input = { tenantId: BINDING, databaseId, jurisdiction: "us" as const, moduleDigest: "a".repeat(64), activatedAt: T0 };
+  const state = {
+    fence: null as Record<string, unknown> | null,
+    staged: null as Record<string, unknown> | null,
+    activated: null as Record<string, unknown> | null,
+    digest: "c".repeat(64),
+    loseActivationResponse: false,
+    refuseActivation: false,
+    statusUnavailable: false,
+    omitActivationStatus: false,
+    losePublishResponse: false,
+    published: 0,
+    imports: 0,
+    activations: 0,
+    unfreezes: 0,
+  };
+  const ports = {
+    async sourceState() {
+      assert.equal(state.fence, null, "recovery uses migration control, not an unnecessary serving-state read");
+      return { binding_id: BINDING, jurisdiction: "us", client_side_encryption: false };
+    },
+    async sourceFence() { return { fence: state.fence, epoch_floor: state.fence?.routing_epoch ?? 0 }; },
+    async sourceControl(path: string, body: Record<string, unknown>) {
+      if (path.endsWith("/freeze")) state.fence = { ...body, state: "frozen" };
+      if (path.endsWith("/unfreeze")) { state.unfreezes++; state.fence = null; }
+      if (path.endsWith("/seal")) state.fence = { ...body, state: "sealed" };
+      if (path.endsWith("/snapshot")) return {
+        v: 1, ...body, binding_id: BINDING, client_side_encryption: false,
+        schema_version: 5, watermark: 0,
+        tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])), digest: state.digest,
+      };
+      return {};
+    },
+    async targetControl(path: string, body?: Record<string, unknown>) {
+      if (path.endsWith("/target")) {
+        if (state.statusUnavailable) throw new Error("target status unavailable");
+        if (state.omitActivationStatus) return { staged: state.staged };
+        return { staged: state.staged, activated: state.activated };
+      }
+      if (path.endsWith("/import")) {
+        state.imports++;
+        state.staged = { ...body };
+        return { idempotent: false };
+      }
+      if (path.endsWith("/activate")) {
+        state.activations++;
+        if (!state.refuseActivation) state.activated = { ...body, digest: state.digest };
+        if (state.loseActivationResponse) throw new Error("activation response lost");
+        return { activated: state.activated };
+      }
+      return {};
+    },
+    async publish() {
+      state.published++;
+      if (state.losePublishResponse) throw new Error("publish response lost");
+    },
+  };
+  return { input, state, ports, migrationId };
+}
+
+// Oracle: routed source identity accepts an omitted (unknown) CSE header,
+// never a false claim. Every target control must carry the true CSE flag
+// from source state/snapshot, including frozen and sealed recovery paths.
+test("tenant Worker CSE transfer uses real ops ports for fresh, frozen and sealed attempts", async () => {
+  const { input, state, ports } = transferRecoveryHarness();
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const provider = new FakeProvider();
+  provider.onCreate = async () => ({ dbId: input.databaseId });
+  const fenceHeaders: Array<string | null> = [];
+  const targetHeaders: Array<string | null> = [];
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+  const sourceFetch = async (req: Request) => {
+    assert.equal(req.headers.get(HDR_BINDING), BINDING);
+    assert.equal(req.headers.get(HDR_JURISDICTION), "us");
+    const cse = req.headers.get(HDR_CSE);
+    if (cse !== null && cse !== "1") return reply({ error: "identity_mismatch" }, 409);
+    const path = new URL(req.url).pathname;
+    if (path === "/v1/state") return reply({ binding_id: BINDING, jurisdiction: "us", client_side_encryption: true });
+    if (path.endsWith("/fence")) {
+      fenceHeaders.push(cse);
+      return reply(await ports.sourceFence());
+    }
+    const result = await ports.sourceControl(path, await req.json() as Record<string, unknown>);
+    return reply(path.endsWith("/snapshot") ? { ...result, client_side_encryption: true } : result);
+  };
+  const targetFetch = async (req: Request) => {
+    assert.equal(req.headers.get(HDR_BINDING), BINDING);
+    assert.equal(req.headers.get(HDR_JURISDICTION), "us");
+    targetHeaders.push(req.headers.get(HDR_CSE));
+    assert.equal(req.headers.get(HDR_CSE), "1", "target uses source's bound CSE identity, never a default");
+    return reply(await ports.targetControl(new URL(req.url).pathname,
+      req.method === "POST" ? await req.json() as Record<string, unknown> : undefined));
+  };
+  const ops = makeOps(db, {
+    TENANT_DB_PROVIDER: provider,
+    USERS: { jurisdiction: () => ({ idFromName: (name: string) => name, get: () => ({ fetch: sourceFetch }) }) },
+    TENANT_WORKERS: { get: () => ({ fetch: targetFetch }) },
+    TENANT_WORKER_UPLOADER: { async upload(intent: Record<string, unknown>) {
+      return { ...intent, scriptName: `tenant-d1-${input.databaseId}`, moduleDigest: input.moduleDigest };
+    } },
+  });
+  await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
+  await post(ops, "/v1/tenant/provision", PLATFORM);
+  state.loseActivationResponse = true;
+  assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
+  assert.equal(state.fence?.state, "frozen");
+  state.loseActivationResponse = false;
+  assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 200);
+  assert.equal(state.fence?.state, "sealed");
+  assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 200);
+  assert.deepEqual(fenceHeaders, [null, null, null], "each invocation begins with unknown CSE, not false");
+  assert.ok(targetHeaders.length > 0);
+  assert.equal(state.activations, 1);
+  assert.equal(state.unfreezes, 0);
+});
+
+test("tenant transfer preserves the fence after a lost activation response and resumes from proof", async () => {
+  const { input, state, ports } = transferRecoveryHarness();
+  state.loseActivationResponse = true;
+  await assert.rejects(transferTenantWorkerState(input, ports), /did not complete/);
+  assert.equal(state.fence?.state, "frozen");
+  assert.equal(state.unfreezes, 0);
+  assert.equal(state.published, 0);
+  state.loseActivationResponse = false;
+  const proof = await transferTenantWorkerState(input, ports);
+  assert.equal(proof.stateDigest, state.digest);
+  assert.equal(state.fence?.state, "sealed");
+  await transferTenantWorkerState(input, ports);
+  assert.equal(state.imports, 1, "uncertain and successful retries never overwrite the active target");
+  assert.equal(state.activations, 1);
+  assert.equal(state.unfreezes, 0);
+});
+
+test("tenant transfer retries a lost publication response without reactivating", async () => {
+  const { input, state, ports } = transferRecoveryHarness();
+  state.losePublishResponse = true;
+  await assert.rejects(transferTenantWorkerState(input, ports), /did not complete/);
+  assert.equal(state.fence?.state, "frozen");
+  state.losePublishResponse = false;
+  await transferTenantWorkerState(input, ports);
+  assert.equal(state.fence?.state, "sealed");
+  assert.equal(state.activations, 1);
+  assert.equal(state.unfreezes, 0);
+});
+
+test("tenant transfer keeps uncertain retries fenced on absent, unavailable or mismatched target proof", async () => {
+  for (const failure of ["absent", "unavailable", "digest", "malformed"] as const) {
+    const { input, state, ports } = transferRecoveryHarness();
+    state.loseActivationResponse = true;
+    state.refuseActivation = failure === "absent";
+    await assert.rejects(transferTenantWorkerState(input, ports));
+    if (failure === "unavailable") state.statusUnavailable = true;
+    if (failure === "digest") state.digest = "d".repeat(64);
+    if (failure === "malformed") state.activated = { invalid: true };
+    await assert.rejects(transferTenantWorkerState(input, ports));
+    assert.equal(state.fence?.state, "frozen", `${failure}: source remains fenced`);
+    assert.equal(state.unfreezes, 0, `${failure}: no second writable copy`);
+    assert.equal(state.published, 0, `${failure}: no unverified readiness`);
+  }
+});
+
+test("tenant transfer never rolls back when initial target status cannot rule out activation", async () => {
+  for (const failure of ["mismatch", "unavailable", "omitted", "epoch"] as const) {
+    const { input, state, ports, migrationId } = transferRecoveryHarness();
+    state.statusUnavailable = failure === "unavailable";
+    state.omitActivationStatus = failure === "omitted";
+    state.activated = {
+      migration_id: migrationId, routing_epoch: failure === "epoch" ? 2.5 : 2,
+      digest: failure === "mismatch" ? "d".repeat(64) : state.digest, tenant_database_id: input.databaseId,
+    };
+    await assert.rejects(transferTenantWorkerState(input, ports));
+    assert.equal(state.fence?.state, "frozen", `${failure}: source remains fenced`);
+    assert.equal(state.unfreezes, 0);
+    assert.equal(state.published, 0);
   }
 });
 

@@ -473,8 +473,9 @@ export class UserDO {
 
   /** Admit one request against the cap, or refuse it with a
    * retryable 429 until the window resets. A refused request does
-   * not use up the window. */
-  private admitRequest(cap: { ceiling: number; windowMs: number }) {
+   * not use up the window. Fenced sources still enforce the cap but
+   * leave the snapshot's window unchanged. */
+  private admitRequest(cap: { ceiling: number; windowMs: number }, persist = true) {
     const now = Date.now();
     const current = this.requestWindow(cap.windowMs, now);
     if (current.count >= cap.ceiling) {
@@ -486,8 +487,10 @@ export class UserDO {
         retryAfterSeconds,
       );
     }
-    this.setMeta("request_window_start_ms", String(current.start));
-    this.setMeta("request_window_count", String(current.count + 1));
+    if (persist) {
+      this.setMeta("request_window_start_ms", String(current.start));
+      this.setMeta("request_window_count", String(current.count + 1));
+    }
   }
 
   private setMeta(key: string, value: string) {
@@ -534,7 +537,9 @@ export class UserDO {
   }
 
   private persistStep(step: LadderStep) {
-    if (this.meta("budget_step") !== step) this.setMeta("budget_step", step);
+    // Read-only budget inspection must not rewrite snapshot continuity
+    // after a source freeze (including after the source is sealed).
+    if (this.sourceFence() === null && this.meta("budget_step") !== step) this.setMeta("budget_step", step);
   }
 
   /** The current ladder step over stored bytes, with hysteresis
@@ -1210,6 +1215,7 @@ export class UserDO {
         throw new FailClosed(409, "not_staged", "this object is not staged for this migration");
       }
       clearMigratedTables(this.state.storage.sql);
+      clearMigrationContinuity(this.state.storage.sql);
       this.state.storage.sql.exec("DELETE FROM meta WHERE key = 'migration_target'");
       return json({ discarded: staged.migration_id });
     }
@@ -1596,12 +1602,13 @@ export class UserDO {
       const url = new URL(req.url);
       const isMigration = url.pathname.startsWith("/v1/migration/");
       // Coordinator traffic and requests rejected by a staged or
-      // unactivated target are not tenant requests. In particular,
-      // they must not change metering while an activation digest is
-      // being verified.
+      // unactivated target are not tenant requests. Frozen/sealed
+      // sources also keep continuity immutable: reads and rejected
+      // writes must not invalidate the snapshot's activation digest.
+      const sourceFenced = this.sourceFence() !== null;
       const targetStaged = this.stagedTarget() !== null;
       const targetActivated = this.env.TENANT_DB_ID === undefined || this.meta("migration_activated") !== null;
-      if (!isMigration && !targetStaged && targetActivated) {
+      if (!isMigration && !sourceFenced && !targetStaged && targetActivated) {
         this.state.storage.sql.exec(
           "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
         );
@@ -1627,7 +1634,7 @@ export class UserDO {
       // toward the window either; the export proof checks are
       // unchanged.
       const capExempt = req.method === "GET" && CAP_EXEMPT_PATHS.has(url.pathname);
-      if (requestCap !== null && !capExempt) this.admitRequest(requestCap);
+      if (requestCap !== null && !capExempt) this.admitRequest(requestCap, !sourceFenced);
       // #15483: the placement fact, then the request's own contract
       // preconditions. A caller that presents a placement generation
       // must present the current one (#5867 §2.3); one that names a
