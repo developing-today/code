@@ -307,4 +307,3 @@ In `packages/ai/src/quota/providers/codex.ts`:
 ---
 🤖 Agent note · picked up by repo-queue-opencode-worker (fallback mode — primary claim failed with unknown lane opencode-a / exit 4, per §0b; GitHub writes via the developing.today App token after the user token hit the secondary rate limit) · worktree `~/git/fleet/1882-codex-spend` on the laptop · branch `queue/1882-codex-spend-label`
 <!-- agent-note:v1 agent=repo-worker-opencode state=pr_opened at=2026-11-07T05:45Z -->
-

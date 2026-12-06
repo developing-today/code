@@ -315,7 +315,7 @@ packages/core/src/config/plugin/model-routes.ts @@ -98,7 +98,9 @@ export const P
 +          models: routeModels,
 +        })
      })
- 
+
      // Pools are built by the provider transform above, which runs before any model
 @@ -141,7 +176,7 @@ export const Plugin = define({
          if (!current) continue
@@ -362,7 +362,7 @@ packages/core/src/config/plugin/model-routes.ts @@ -98,7 +98,9 @@ export const P
 @@ -312,6 +350,74 @@ function routeModel(
    })
  }
- 
+
 +/** Direct-addressing models for configured provider routes (`<route>/<model>`, #1720).
 + * Expansion only consumes a provider route when a model route seats it, so a session
 + * addressing the route provider directly finds no catalog entry and dies as
@@ -437,7 +437,7 @@ packages/core/src/config/plugin/model-routes.ts @@ -98,7 +98,9 @@ export const P
 @@ -391,7 +497,7 @@ function settingsConfig(
    }
  }
- 
+
 -function configuredRoutes(entries: readonly Entry[]) {
 +export function configuredRoutes(entries: readonly Entry[]) {
    const routes = new Map<string, ConfigModelRoutes.Route>()
@@ -446,7 +446,7 @@ packages/core/src/config/plugin/model-routes.ts @@ -98,7 +98,9 @@ export const P
 @@ -401,6 +507,21 @@ function configuredRoutes(entries: readonly Entry[]) {
    return routes
  }
- 
+
 +/** The provider-route ids the config declares, before validation: the reference set for
 + * direct-addressing diagnostics (#1720). A declared id that validation drops (concrete
 + * provider collision, configured-route collision, no concrete members) is still a route
@@ -481,7 +481,7 @@ packages/core/src/config/plugin/model-routes.ts @@ -98,7 +98,9 @@ export const P
    const targeted = new Set<Provider.ID>()
    for (const route of routes.values()) {
 packages/core/src/model-resolver.ts @@ -112,10 +112,10 @@ export class UnsupportedCompactionError extends Schema.TaggedError<UnsupportedCo
- 
+
  export class RouteUnavailableError extends Schema.TaggedError<RouteUnavailableError>()(
    "SessionRunnerModel.RouteUnavailableError",
 -  { routeID: ID },
@@ -492,10 +492,10 @@ packages/core/src/model-resolver.ts @@ -112,10 +112,10 @@ export class Unsupport
 +    return `No model is available for route ${this.providerID ?? ModelRoute.PROVIDER_ID}/${this.routeID}`
    }
  }
- 
+
 @@ -1206,11 +1206,11 @@ export const layer = Layer.effect(
        })
- 
+
      const resolveSelected = (selected: Info, variant?: VariantID, sessionID?: string, requestTokens?: number) => {
 -      if (selected.providerID !== ModelRoute.PROVIDER_ID)
 -        return load(selected, variant).pipe(Effect.map((loaded) => loaded.resolved))
@@ -520,7 +520,7 @@ packages/core/src/model-resolver.ts @@ -112,10 +112,10 @@ export class Unsupport
 packages/core/src/model-route.ts @@ -225,8 +225,9 @@ export const policy = (input?: {
    }
  }
- 
+
 +/** The route definition a model carries. Route models under the routes provider carry one, and so
 + * do the direct-addressing models a configured provider route registers under its own id (#1720). */
  export const definition = (model: Model.Info): Definition | undefined => {
@@ -534,10 +534,10 @@ packages/core/src/session/runner/model.ts @@ -8,6 +8,7 @@ import { Context, Effe
  import { ModelResolver } from "../../model-resolver.js"
 +import { ConfigModelRoutesPlugin } from "../../config/plugin/model-routes.js"
  import { SessionSchema } from "../schema.js"
- 
+
  export class ModelNotSelectedError extends Schema.TaggedError<ModelNotSelectedError>()(
 @@ -21,7 +22,7 @@ export class ModelNotSelectedError extends Schema.TaggedError<ModelNotSelectedEr
- 
+
  export class ModelUnavailableError extends Schema.TaggedError<ModelUnavailableError>()(
    "SessionRunnerModel.ModelUnavailableError",
 -  { providerID: Provider.ID, modelID: Model.ID },
@@ -557,7 +557,7 @@ packages/core/src/session/runner/model.ts @@ -8,6 +8,7 @@ import { Context, Effe
 @@ -76,6 +79,24 @@ export const resolved = (
    ...(options.routing === undefined ? {} : { routing: options.routing }),
  })
- 
+
 +/** Why a `<provider>/<model>` request found no catalog entry, when a configured provider route
 + * explains it (#1720): the generic miss otherwise reads the same for a typo, a route that
 + * validation dropped, and a route none of whose members offers the model. */
@@ -606,7 +606,7 @@ packages/core/src/session/runner/model.ts @@ -8,6 +8,7 @@ import { Context, Effe
 packages/core/test/model-resolver.test.ts @@ -1724,6 +1724,44 @@ describe("ModelResolver routes", () => {
      )
    })
- 
+
 +  // #1720: a configured provider route registers direct-addressing models under its own
 +  // provider id; the resolver routes any definition-carrying model, whatever its provider.
 +  it.effect("resolves a direct provider-route model through its members and falls over (#1720)", () => {
@@ -699,7 +699,7 @@ packages/core/test/session-runner-model.test.ts @@ -1,8 +1,9 @@
 @@ -115,6 +116,69 @@ describe("SessionRunnerModel bare aliases", () => {
    )
  })
- 
+
 +// A config that declares a provider route no catalog provider backs, as normalized from the
 +// raw `experimental.provider_routes` shape.
 +const routedInfo = (() => {
@@ -764,7 +764,7 @@ packages/core/test/session-runner-model.test.ts @@ -1,8 +1,9 @@
 +})
 +
  const itResolver = testEffect(resolver)
- 
+
  describe("ModelResolver bare aliases", () => {
 
 PR COMMENTS []
@@ -801,7 +801,7 @@ packages/ai/src/providers/claude-code-auth.ts @@ -44,6 +44,7 @@
 +export const OAUTH_TOKEN_RESPONSE_MAX_BYTES = 1024 * 1024
 +
 +const OAUTH_TOKEN_EXCHANGE_TIMEOUT_MS = 15_000
- 
+
  export const SIGN_IN_INSTRUCTIONS =
    "Open the authorize URL in a browser on any device, complete the claude.ai sign-in, " +
 @@ -98,6 +102,8 @@ export interface CredentialSources {
@@ -853,7 +853,7 @@ packages/ai/test/provider/claude-code-auth.test.ts @@ -7,6 +7,7 @@ import {
 @@ -383,6 +384,54 @@ describe("beginClaudeCodeSignIn — in-provider OAuth initiation (#1852)", () =>
      expect(store.size).toBe(0)
    })
- 
+
 +  test("a stalled token endpoint times out as a named error and persists nothing", async () => {
 +    let signal: AbortSignal | null | undefined
 +    const fetchFn: typeof fetch = async (_input, init) => {
@@ -945,11 +945,11 @@ packages/ai/test/provider/claude-code-auth.test.ts @@ -364,8 +364,9 @@ describe(
 +    await expect(signIn.callback("auth-code-1#wrong-state")).rejects.toThrow("state mismatch")
      expect(calls).toHaveLength(0)
    })
- 
+
 @@ -449,6 +450,39 @@ describe("beginClaudeCodeSignIn — in-provider OAuth initiation (#1852)", () =>
      })
    })
- 
+
 +  test("a retry after a failed paste succeeds on the same sign-in (#1868)", async () => {
 +    const { sources, calls } = harness()
 +    const signIn = await beginClaudeCodeSignIn(sources)
@@ -1019,7 +1019,7 @@ packages/ai/src/providers/vibe-auth.ts @@ -74,11 +74,9 @@ export const parseDotE
 packages/ai/test/provider/vibe-auth.test.ts @@ -47,6 +47,15 @@ describe("parseDotEnv", () => {
      })
    })
- 
+
 +  test("strips trailing comments after quoted values without stripping quoted hashes", () => {
 +    expect(parseDotEnv('MISTRAL_API_KEY="abc123" # rotated').MISTRAL_API_KEY).toBe("abc123")
 +    expect(parseDotEnv("MISTRAL_API_KEY='abc123' # note").MISTRAL_API_KEY).toBe("abc123")
@@ -2023,7 +2023,7 @@ PR COMMENTS []
 PR 1873
 packages/ai/src/providers/vibe-auth.ts @@ -255,17 +255,25 @@ const loadApiKeyEffect = (sources?: CredentialSources) =>
    })
- 
+
  /**
 - * The User-Agent the mistral-vibe binary presents on its API requests:
 - * `Mistral-Vibe/<version>` - NOT the User-Agent of the Mistral SDK it
@@ -2054,17 +2054,17 @@ packages/ai/src/providers/vibe-auth.ts @@ -255,17 +255,25 @@ const loadApiKeyEff
   */
 -export const CLI_USER_AGENT = "Mistral-Vibe/3.1.0"
 +export const CLI_USER_AGENT = "mistral-client-python/Mistral-Vibe/3.1.0"
- 
+
  /**
   * Bearer auth whose credential is the vibe binary's own sign-in credential,
 packages/ai/test/provider/vibe-auth.test.ts @@ -140,7 +140,7 @@ describe("vibeAuth - the Vibe CLI's User-Agent, stamped after the transport merg
      )
- 
+
    test("CLI_USER_AGENT is the audited binary's wire value (mistral-vibe 3.1.0)", () => {
 -    expect(CLI_USER_AGENT).toBe("Mistral-Vibe/3.1.0")
 +    expect(CLI_USER_AGENT).toBe("mistral-client-python/Mistral-Vibe/3.1.0")
    })
- 
+
    test("the static apiKey path stamps the Vibe UA over the session UA", async () => {
 
 PR COMMENTS []
@@ -2076,7 +2076,7 @@ packages/core/src/config/plugin/provider.ts @@ -12,6 +12,7 @@ import { ModelRout
  import { configuredInstances } from "../../plugin/provider/instance.js"
 +import { settingsConflicts } from "../../plugin/provider/configured.js"
  import { ConfigEntryObserver } from "./entry-observer.js"
- 
+
  export const Plugin = define({
 @@ -24,6 +25,19 @@ export const Plugin = define({
        ["providers", "model"],
@@ -2126,7 +2126,7 @@ packages/core/src/config/plugin/provider.ts @@ -12,6 +12,7 @@ import { ModelRout
            })
 @@ -268,7 +283,22 @@ export function applyModelConfig(
  }
- 
+
  function configuredProviders(entries: readonly Entry[]) {
 -  return entries
 -    .filter((entry): entry is Document => entry.type === "document")
@@ -2152,11 +2152,11 @@ packages/core/src/config/plugin/provider.ts @@ -12,6 +12,7 @@ import { ModelRout
  }
 packages/core/src/plugin/hooks.ts @@ -30,7 +30,7 @@ interface Failures extends Record<keyof Domains, unknown> {
  }
- 
+
  type Callback<Event, Error> = (event: Event) => Effect.Effect<void, Error>
 -type Entry = { readonly callback: Function; readonly options?: ModelHookOptions }
 +type Entry = { readonly callback: Function; readonly options?: ModelHookOptions; readonly owner?: string }
- 
+
  const eventProviderID = (event: unknown) => {
    if (typeof event !== "object" || event === null || !("model" in event)) return undefined
 @@ -50,6 +50,7 @@ export interface Interface {
@@ -2169,7 +2169,7 @@ packages/core/src/plugin/hooks.ts @@ -30,7 +30,7 @@ interface Failures extends R
      domain: Domain,
 @@ -67,11 +68,11 @@ const layer = Layer.effect(
      const key = (domain: keyof Domains, name: PropertyKey) => `${domain}.${String(name)}`
- 
+
      const register: Interface["register"] = Effect.fn("PluginHooks.register")(
 -      function* (domain, name, callback, options) {
 +      function* (domain, name, callback, options, owner) {
@@ -2183,7 +2183,7 @@ packages/core/src/plugin/hooks.ts @@ -30,7 +30,7 @@ interface Failures extends R
            if (!active) return
 @@ -86,10 +87,29 @@ const layer = Layer.effect(
      )
- 
+
      const trigger: Interface["trigger"] = Effect.fnUntraced(function* (domain, name, event) {
 +      // Routing ownership (#1858): a session model.request hook that rewrites the
 +      // baseURL for a provider it is not scoped to is the hijack shape — the hook
@@ -2249,7 +2249,7 @@ packages/core/src/plugin/host.ts @@ -492,7 +492,7 @@ export const make = Effect.
 packages/core/src/plugin/provider/configured.ts @@ -3,16 +3,81 @@ import type { Document, Entry } from "@opencode/schema/config"
  import { Config } from "../../config.js"
  import { Provider } from "../../provider.js"
- 
+
 +export interface SettingsConflict {
 +  readonly providerID: string
 +  readonly seatedPackage: string
@@ -2311,7 +2311,7 @@ packages/core/src/plugin/provider/configured.ts @@ -3,16 +3,81 @@ import type { 
 +    )
    return foldSettings(entries, id, current)
  })
- 
+
 -export function foldSettings(entries: readonly Entry[], id: string, initial: Provider.Settings | undefined) {
 +export function foldSettings(
 +  entries: readonly Entry[],
@@ -2505,7 +2505,7 @@ PR 1875
 packages/ai/src/providers/commandcode.ts @@ -85,12 +85,33 @@ export const MODELS: ReadonlyArray<ModelPreset> = [
  export const route = CommandCode.route
  export const routes = [route]
- 
+
 +/**
 + * The models.dev catalog entry for this provider id describes the hosted
 + * Provider API of the vendor (https://api.commandcode.ai/provider/v1, for
@@ -2540,7 +2540,7 @@ packages/ai/src/providers/commandcode.ts @@ -85,12 +85,33 @@ export const MODELS
 packages/ai/test/provider/commandcode.test.ts @@ -45,6 +45,29 @@ it.effect("Command Code route points at the CLI's own gateway endpoint, not the
    }),
  )
- 
+
 +it.effect("a catalog-seeded hosted Provider API baseURL never reaches the wire", () =>
 +  Effect.gen(function* () {
 +    const seeded = Commandcode.model("deepseek/deepseek-v4-flash", {
@@ -2572,7 +2572,7 @@ PR COMMENTS []
 
 PR 1878
 packages/ai/src/quota/utils.ts @@ -174,7 +174,11 @@ export const QUOTA_RESPONSE_MAX_BYTES = 1 * 1024 * 1024
- 
+
  export const readQuotaJson = async (response: Response): Promise<JsonValue> => {
    const text = await response.text()
 -  if (text.length > QUOTA_RESPONSE_MAX_BYTES) {
