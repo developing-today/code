@@ -96,6 +96,34 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   Requests use a binding ID and stable migration ID, and retries resume
   from the durable directory phase. Abort remains refused after switch.
 
+## Tenant Worker upload control (#20353)
+
+`src/tenant-worker-upload.ts` supplies the platform-only WFP uploader.
+`POST /v1/tenant/worker/upload` on TenantOpsDO requires a platform actor and a
+provisioned D1 row; tenant/database/jurisdiction are read from that row, not the
+request body. Owner-scoped front-door requests cannot invoke it. Configure only
+the control plane with `WFP_PROVISIONING_ACCOUNT_ID`, the secret
+`WFP_PROVISIONING_API_TOKEN`, `TENANT_WORKER_DISPATCH_NAMESPACE`, trusted bundled
+ES-module source in `TENANT_WORKER_MODULE`, and JSON jurisdiction-to-bucket names
+in `TENANT_WORKER_BLOB_BUCKETS`. Absent configuration fails closed.
+
+The deterministic PUT sends one D1 binding, its plain-text identity, the local
+SQLite UserDO namespace and only the selected jurisdiction's blob bucket. No
+account credential is included in these bindings. The upload receipt is only
+code/binding acknowledgement. TenantOps then freezes the current shared UserDO,
+imports the snapshot, verifies its staged digest, activates the matching D1
+target, writes a central activation proof and seals the source. The snapshot
+digest covers KV, blob-serving references, bridge state and whitelisted
+continuity metadata for request metering, request windows, budget steps,
+event-log residency and store watermarks. The front door keeps the shared
+UserDO selected until the central proof matches the registry D1 id and
+deterministic WFP script. Before an upload, TenantOps compares the trusted
+module digest with any active proof; it permits the same module on retry and
+refuses a changed module before the deterministic script is overwritten.
+Active code updates need versioned script names and a central route switch.
+No production deployment is part of this code-only change. See the [upload
+design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
+
 ## Storage contract, budget ladder and backend manifest (#15483)
 
 `src/storage-contract.ts` is the one place on the hosted stack that

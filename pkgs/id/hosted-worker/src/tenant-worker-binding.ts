@@ -5,6 +5,7 @@
 
 export const TENANT_D1_BINDING_NAME = "TENANT_DB";
 export const TENANT_D1_ID_BINDING_NAME = "TENANT_DB_ID";
+export const HDR_TENANT_DATABASE_ID = "x-tenant-database-id";
 const BLOBS_BINDING: Record<string, string> = {
   us: "BLOBS_US",
   eu: "BLOBS_EU",
