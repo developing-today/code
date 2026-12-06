@@ -489,10 +489,10 @@ test('final-reserve exemptions cannot mask ordinary measured inversions', () => 
   // exists iff an earlier ordinary leaf has a later reset than a later leaf;
   // the final OpenAI reserve is exempt, never a reason to stop that search.
   const now = Date.parse('2026-12-02T23:31:00Z');
-  const providerIds = ['deepseek', '_muse', '_claude', '_openai.main'];
+  const providerIds = ['opendesign', '_muse', '_claude', '_openai.main'];
   const config = configWith({ tiers: { summit: {
     targets: [
-      'deepseek/deepseek-model',
+      'opendesign/gpt-6.1-sol',
       '_muse/muse-spark-1.3-contributor',
       '_claude/claude-fable-5-2',
       '_openai.main/gpt-6.1-sol',
