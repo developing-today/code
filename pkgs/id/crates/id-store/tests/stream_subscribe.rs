@@ -13,7 +13,7 @@
 //! resolution and error class from those alone. Generated
 //! operations (append, pause/resume, finalize/complete, abort,
 //! expire, poll, resolve, cancel, prune, resume, tampered
-//! resume, authorization flips) run against the model and
+//! resume, authorization flips, snapshot substitution) run against the model and
 //! against the module, and every resulting page, state and
 //! error class is compared after every operation.
 //!
@@ -134,6 +134,30 @@ fn grown(n: u8) -> (StreamLifecycle, Vec<ChunkRecord>) {
     let mut records = Vec::new();
     for i in 0..n {
         let record = chunk(&stream, &[b'a' + i], CREATOR);
+        assert_eq!(
+            stream.append_chunk(&record).unwrap(),
+            AppendOutcome::Appended
+        );
+        records.push(record);
+    }
+    (stream, records)
+}
+
+/// Rebuilds an independently valid snapshot, preserving `prefix`
+/// and signing `n` new chunks. Genesis fields (and stream ID) are
+/// unchanged, even if the snapshot diverges from accepted history.
+fn snapshot(prefix: &[ChunkRecord], n: u64, tag: &str) -> (StreamLifecycle, Vec<ChunkRecord>) {
+    let mut stream = machine();
+    let mut records = prefix.to_vec();
+    for record in prefix {
+        assert_eq!(
+            stream.append_chunk(record).unwrap(),
+            AppendOutcome::Appended
+        );
+    }
+    for i in 0..n {
+        let payload = format!("branch-{tag}-{i}");
+        let record = chunk(&stream, payload.as_bytes(), CREATOR);
         assert_eq!(
             stream.append_chunk(&record).unwrap(),
             AppendOutcome::Appended
@@ -499,6 +523,97 @@ fn scope_and_fold_validation() {
     );
 }
 
+/// Oracle: invariant — rejecting a continuity violation must not
+/// change *any* field (including expiry/cancellation/terminal flags).
+fn assert_rejected_snapshot(
+    sub: &mut StreamSubscription,
+    stream: &StreamLifecycle,
+    records: &[ChunkRecord],
+    floor: u64,
+) {
+    let before = format!("{sub:?}");
+    assert_eq!(
+        class(&sub.refresh(stream, records, floor)),
+        "chain_mismatch"
+    );
+    assert_eq!(format!("{sub:?}"), before);
+}
+
+#[test]
+fn refresh_rejects_rollback_independent_of_consumption_position() {
+    // Oracle: prefix model — every shorter snapshot loses accepted
+    // history, even when its head is still ahead of the cursor.
+    let (stream, records) = grown(3);
+    for position in 0..=3 {
+        for head in 0..3 {
+            let (stale, stale_records) = snapshot(&records[..head], 0, "stale");
+            let mut sub =
+                StreamSubscription::subscribe(&stream, &records, 0, context(), true).unwrap();
+            let mut control =
+                StreamSubscription::subscribe(&stream, &records, 0, context(), true).unwrap();
+            if position > 0 {
+                sub.poll(position, true).unwrap();
+                control.poll(position, true).unwrap();
+            }
+            assert_rejected_snapshot(&mut sub, &stale, &stale_records, 0);
+            assert_eq!(sub.resolve_target(true), control.resolve_target(true));
+            assert_eq!(sub.poll(10, true), control.poll(10, true));
+        }
+    }
+}
+
+#[test]
+fn refresh_rejects_signed_divergence_even_after_cursor_or_pruning() {
+    // Oracle: prefix model — valid signatures and a shared consumed
+    // prefix do not authorize rewriting the unconsumed suffix.
+    let (stream, records) = grown(3);
+    for prefix in 0..3 {
+        for extra in [0, 2] {
+            let (mut fork, fork_records) =
+                snapshot(&records[..prefix], (3 - prefix + extra) as u64, "fork");
+            assert_eq!(fork.descriptor().stream_id, stream.descriptor().stream_id);
+            fork.begin_finalize().unwrap();
+            fork.complete(terminal(&fork, TerminalKind::Completed, CREATOR))
+                .unwrap();
+            for position in [0, 1, 3] {
+                for floor in [0, fork_records.len()] {
+                    let mut sub =
+                        StreamSubscription::subscribe(&stream, &records, 0, context(), true)
+                            .unwrap();
+                    if position > 0 {
+                        sub.poll(position, true).unwrap();
+                    }
+                    // Also protect anchors whose records were already pruned.
+                    if position == 3 {
+                        sub.refresh(&stream, &[], 3).unwrap();
+                    }
+                    assert_rejected_snapshot(&mut sub, &fork, &fork_records[floor..], floor as u64);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn refresh_accepts_append_and_retention_across_old_head() {
+    // Oracle: exact suffix — the old head remains the same at its
+    // sequence, not at the replacement's last sequence. Full pruning
+    // of the old prefix must neither hide nor invalidate the anchor.
+    let (stream, records) = grown(2);
+    let mut sub = StreamSubscription::subscribe(&machine(), &[], 0, context(), true).unwrap();
+    sub.refresh(&stream, &records, 0).unwrap();
+    sub.poll(2, true).unwrap();
+    let (extended, all_records) = snapshot(&records, 2, "append");
+    sub.refresh(&extended, &all_records[2..], 2).unwrap();
+    assert_eq!(sub.poll(10, true).unwrap().next_cursor().sequence(), 4);
+    sub.refresh(&extended, &[], 4).unwrap();
+    // A second append protects the *new* accepted head, too.
+    assert_rejected_snapshot(&mut sub, &stream, &records, 0);
+    let (extended_again, all_records) = snapshot(&all_records, 1, "append-again");
+    sub.refresh(&extended_again, &all_records[4..], 4).unwrap();
+    assert_eq!(sub.poll(10, true).unwrap().next_cursor().sequence(), 5);
+}
+
 #[test]
 fn prune_past_position_expires_the_subscription() {
     let (stream, records) = grown(4);
@@ -548,6 +663,9 @@ fn cursor_canonical_round_trip_and_rejections() {
 /// independently of the module under test.
 struct Model {
     chain_len: u64,
+    // Plain record IDs let the oracle compare the *whole* prefix,
+    // independently of the implementation's single hash anchor.
+    accepted_chain: Vec<stream_record::ChunkRecordId>,
     state: StreamState,
     final_ref: Option<ContentId>,
     authorized: bool,
@@ -620,9 +738,14 @@ impl Model {
         }
     }
 
-    /// The class a refresh must produce after the floor moves to
-    /// `floor` (the fold itself always succeeds in the driver:
-    /// the window it passes is the true retained chain).
+    /// Oracle: compare every previously accepted record ID rather
+    /// than inferring continuity from only the head hash.
+    fn accepts_snapshot(&self, chain: &[stream_record::ChunkRecordId]) -> bool {
+        chain.starts_with(&self.accepted_chain)
+    }
+
+    /// The class a continuity-preserving refresh must produce
+    /// after the floor moves to `floor`.
     fn refresh_class(&mut self, floor: u64) -> &'static str {
         self.retained_from = floor;
         if self.position < floor {
@@ -666,6 +789,7 @@ fn run_generated(seed: u64) {
     let mut sub = StreamSubscription::subscribe(&stream, &records, 0, context(), true).unwrap();
     let mut model = Model {
         chain_len: 2,
+        accepted_chain: stream.chain().to_vec(),
         state: StreamState::Open,
         final_ref: None,
         authorized: true,
@@ -687,6 +811,7 @@ fn run_generated(seed: u64) {
             assert_eq!(got, want, "seed {seed}: refresh class");
             model.state = stream.state();
             model.chain_len = stream.descriptor().current_seq;
+            model.accepted_chain = stream.chain().to_vec();
             model.final_ref = stream.descriptor().final_ref;
         }};
     }
@@ -868,6 +993,48 @@ fn run_generated(seed: u64) {
             90..=94 => {
                 floor += rng.below(model.chain_len - floor + 1);
                 refresh_both!();
+            }
+            // Substitute an independent, correctly signed snapshot:
+            // shorter history, divergent suffix, identical history,
+            // or an append. The oracle compares the whole prefix.
+            95..=98 => {
+                let len = records.len();
+                let (prefix, appended) = match roll {
+                    95 => (usize::try_from(rng.below(len as u64)).unwrap(), 0),
+                    96 => {
+                        let prefix = usize::try_from(rng.below(len as u64)).unwrap();
+                        (prefix, (len - prefix) as u64 + rng.below(3))
+                    }
+                    97 => (len, 0),
+                    _ => (len, 1 + rng.below(3)),
+                };
+                let (candidate, candidate_records) =
+                    snapshot(&records[..prefix], appended, &format!("{seed}-{step}"));
+                let candidate_floor = rng.below(candidate_records.len() as u64 + 1);
+                let candidate_window =
+                    &candidate_records[usize::try_from(candidate_floor).unwrap()..];
+                if model.accepts_snapshot(candidate.chain()) {
+                    let want = model.refresh_class(candidate_floor);
+                    assert_eq!(
+                        class(&sub.refresh(&candidate, candidate_window, candidate_floor)),
+                        want,
+                        "seed {seed} step {step}: accepted substitution"
+                    );
+                    stream = candidate;
+                    records = candidate_records;
+                    floor = candidate_floor;
+                    model.state = stream.state();
+                    model.chain_len = stream.chain().len() as u64;
+                    model.accepted_chain = stream.chain().to_vec();
+                    model.final_ref = stream.descriptor().final_ref;
+                } else {
+                    assert_rejected_snapshot(
+                        &mut sub,
+                        &candidate,
+                        candidate_window,
+                        candidate_floor,
+                    );
+                }
             }
             // A zero page cap is a caller bug, never an empty
             // page (unless authorization fails first — the model

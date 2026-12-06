@@ -1,6 +1,8 @@
 use super::*;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(feature = "sandbox-exec")]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
@@ -8,9 +10,9 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::Instrument;
 
 use crate::world_caps::{CapsReport, Decision, Subscription};
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_function_tick::FunctionTickDriver;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
 mod command;
@@ -137,12 +139,15 @@ pub(crate) struct WorldActor {
     pub(crate) journal: Option<Box<dyn WorldJournal>>,
     /// The per-user function mapper, installed by the world's host
     /// composition when user functions are enabled.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub(crate) function_tick_driver: Option<FunctionTickDriver>,
     /// The configured per-entity resolver for the tick the function
     /// mapper is currently collecting.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub(crate) intent_resolver: Option<IntentResolver>,
+    /// World-private sidecar directory for the function mapper checkpoint.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) function_tick_runtime_dir: Option<PathBuf>,
     /// Cross-world schedule delivery sink (#1355 part 2), installed by
     /// the composition layer. `None` leaves cross-world schedules
     /// pending: no sink, no delivery.
@@ -281,6 +286,29 @@ pub(crate) struct PendingForm {
 }
 
 impl WorldActor {
+    /// Durably checkpoint the installed function mapper and resolver without
+    /// adding private state to the participant-visible world journal.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) fn persist_function_tick_runtime(&mut self) -> Result<()> {
+        self.prepare_function_tick_runtime(None)
+    }
+
+    /// The exact public event accompanies advanced private state until the
+    /// journal has durably accepted it. A failed delivery must leave it intact.
+    #[cfg(feature = "sandbox-exec")]
+    pub(crate) fn prepare_function_tick_runtime(&mut self, pending: Option<String>) -> Result<()> {
+        let (Some(dir), Some(driver), Some(resolver), Some(journal)) = (
+            self.function_tick_runtime_dir.as_deref(),
+            self.function_tick_driver.as_ref(),
+            self.intent_resolver.as_ref(),
+            self.journal.as_mut(),
+        ) else {
+            return Ok(());
+        };
+        let position = journal.function_tick_position()?;
+        crate::world_store::save_function_tick_runtime(dir, driver, resolver, position, pending)
+    }
+
     fn audit_record(
         &self,
         actor: impl Into<String>,
@@ -454,6 +482,13 @@ impl WorldActor {
         };
         match compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut()) {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
             }
@@ -724,6 +759,7 @@ impl WorldActor {
                 caller,
                 action,
                 outbox,
+                envelope_boundary_gate,
                 reply,
             } => {
                 // Directory facts are replica state: refuse local changes,
@@ -744,16 +780,18 @@ impl WorldActor {
                 let world = self.core.world_id().to_owned();
                 let now = unix_ms();
                 let (directory, petnames) = self.core.directory_and_petnames_mut();
-                // Refused before the directory changes, so a refused change leaves nothing half-applied.
-                let result = if !outbox
-                    && action.queues_for_other_servers(directory, &mut self.auth, &caller, now)
-                {
+                // Determine whether the action needs an outbox before the
+                // directory view runs; egress policy itself is checked inside
+                // that action before any local mutation.
+                let queues_remotely =
+                    action.queues_for_other_servers(directory, &mut self.auth, &caller, now);
+                let result = if queues_remotely && !outbox {
                     Err(crate::directory::Refusal::Forbidden(
                         "this server cannot send to other servers".to_owned(),
                     )
                     .into())
                 } else {
-                    crate::directory_view::run(
+                    crate::directory_view::run_with_envelope_boundary_gate(
                         directory,
                         petnames,
                         &mut self.auth,
@@ -761,6 +799,7 @@ impl WorldActor {
                         &world,
                         now,
                         action,
+                        envelope_boundary_gate.as_deref(),
                     )
                 };
                 let _ = reply.send(result);
@@ -969,6 +1008,7 @@ impl WorldActor {
                 } else {
                     self.check_writable().and_then(|()| {
                         self.core.prepare_chat(&token, &text).and_then(|event| {
+                            self.reauthorize_event(&token, WorldScopes::CHAT, &event)?;
                             self.persist(JournalEntry::Committed {
                                 event: event.clone(),
                             })?;
@@ -1039,24 +1079,44 @@ impl WorldActor {
                                 // replayed the input, a retry executed it
                                 // again, and the author's next sequence was
                                 // refused.
-                                let committed = JournalEntry::Committed {
-                                    event: candidate.clone(),
+                                let persisted = match self.reauthorize_input(
+                                    &token,
+                                    &input,
+                                    signed_move.as_deref(),
+                                    &candidate,
+                                ) {
+                                    Err(error) => {
+                                        // Preparation has already touched the
+                                        // program. Refuse further use of that
+                                        // uncommitted state until replay rebuilds it.
+                                        self.program_healthy = false;
+                                        Err(error.context(
+                                            "world input lost admission after program preparation",
+                                        ))
+                                    }
+                                    Ok(()) => {
+                                        let committed = JournalEntry::Committed {
+                                            event: candidate.clone(),
+                                        };
+                                        match &signed {
+                                            Some(signed) => self
+                                                .core
+                                                .signed_move_record(&candidate, signed)
+                                                .and_then(|record| {
+                                                    self.persist_transaction(&[
+                                                        committed,
+                                                        JournalEntry::SignedMoveAccepted {
+                                                            record: JournalSignedMove::from_record(
+                                                                &record,
+                                                            ),
+                                                        },
+                                                    ])
+                                                }),
+                                            None => self.persist(committed),
+                                        }
+                                    }
                                 };
-                                let persisted = match &signed {
-                                    Some(signed) => self
-                                        .core
-                                        .signed_move_record(&candidate, signed)
-                                        .and_then(|record| {
-                                            self.persist_transaction(&[
-                                                committed,
-                                                JournalEntry::SignedMoveAccepted {
-                                                    record: JournalSignedMove::from_record(&record),
-                                                },
-                                            ])
-                                        }),
-                                    None => self.persist(committed),
-                                };
-                                persisted
+                                let committed = persisted
                                     .and_then(|()| self.core.commit_prepared(candidate))
                                     .and_then(|event| {
                                         if let Some(signed) = &signed {
@@ -1067,7 +1127,11 @@ impl WorldActor {
                                     .inspect(|event| {
                                         let records = records.unwrap_or_default();
                                         self.republished(records, event.sequence);
-                                    })
+                                    });
+                                if committed.is_err() {
+                                    self.program_healthy = false;
+                                }
+                                committed
                             }
                             Err(error) => {
                                 if is_fuel_rate_refusal(&error) {
@@ -1118,14 +1182,35 @@ impl WorldActor {
                             .update(&candidate)
                             .and_then(|()| program_records(self.program.as_mut()))
                         {
-                            Ok(records) => self
-                                .persist(JournalEntry::Committed {
-                                    event: candidate.clone(),
-                                })
-                                .and_then(|()| self.core.commit_prepared(candidate))
-                                .inspect(|event| {
-                                    self.republished(records.unwrap_or_default(), event.sequence);
-                                }),
+                            Ok(records) => {
+                                if let Err(error) = self.reauthorize_entity_input(
+                                    &token,
+                                    &entity_ref,
+                                    &input,
+                                    &candidate,
+                                ) {
+                                    self.program_healthy = false;
+                                    Err(error.context(
+                                        "world entity input lost admission after program preparation",
+                                    ))
+                                } else {
+                                    let committed = self
+                                        .persist(JournalEntry::Committed {
+                                            event: candidate.clone(),
+                                        })
+                                        .and_then(|()| self.core.commit_prepared(candidate))
+                                        .inspect(|event| {
+                                            self.republished(
+                                                records.unwrap_or_default(),
+                                                event.sequence,
+                                            );
+                                        });
+                                    if committed.is_err() {
+                                        self.program_healthy = false;
+                                    }
+                                    committed
+                                }
+                            }
                             Err(error) => {
                                 if is_fuel_rate_refusal(&error) {
                                     // Recoverable admission refusal
@@ -1923,17 +2008,105 @@ impl WorldActor {
                 self.schedule_delivery = Some(delivery);
                 let _ = reply.send(());
             }
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             WorldCommand::InstallFunctionTickRuntime {
                 driver,
                 resolver,
                 reply,
             } => {
-                let result = self.check_writable();
-                if result.is_ok() {
+                let result = self.check_writable().and_then(|()| {
+                    if let Some(dir) = &self.function_tick_runtime_dir {
+                        let journal = self
+                            .journal
+                            .as_mut()
+                            .context("function runtime has no journal")?;
+                        let position = journal.function_tick_position()?;
+                        crate::world_store::save_function_tick_runtime(
+                            dir, &driver, &resolver, position, None,
+                        )?;
+                    }
                     self.function_tick_driver = Some(driver);
                     self.intent_resolver = Some(resolver);
-                }
+                    Ok(())
+                });
+                let _ = reply.send(result);
+            }
+            #[cfg(feature = "sandbox-exec")]
+            WorldCommand::PublishFunction {
+                user,
+                artifact,
+                seed,
+                reply,
+            } => {
+                let result = (|| -> Result<crate::world_functions::PublishAccepted> {
+                    // In particular, never overwrite an unresolved write-ahead
+                    // intent after a failed tick with a publication checkpoint.
+                    self.check_writable()?;
+                    anyhow::ensure!(
+                        matches!(artifact.provenance, ModuleProvenance::SourceBuild(_)),
+                        "function publication requires server-compiled source"
+                    );
+                    let effective = self.caps_report()?.effective;
+                    anyhow::ensure!(
+                        artifact
+                            .interface
+                            .granted()
+                            .iter()
+                            .all(|grant| effective.contains(grant)),
+                        "function grants exceed the world's current effective capabilities"
+                    );
+                    let previous_checkpoint = self
+                        .function_tick_runtime_dir
+                        .as_deref()
+                        .map(crate::world_store::function_publication_checkpoint)
+                        .transpose()?;
+                    let driver = self
+                        .function_tick_driver
+                        .as_mut()
+                        .context("function runtime is not installed")?;
+                    let name = &artifact.function;
+                    anyhow::ensure!(
+                        driver.record(&user, name).is_some(),
+                        "function binding is not mapped"
+                    );
+                    // The live expectation is checked here, after compilation:
+                    // a concurrent world-author edit cannot be raced by source.
+                    let (accepted, rollback) = driver
+                        .host_mut()
+                        .stage_publication(&user, name, &artifact, seed)
+                        .map_err(|error| {
+                            anyhow::anyhow!("function publication refused: {error:?}")
+                        })?;
+                    if let Err(error) = self.persist_function_tick_runtime() {
+                        // Actor serialization means no tick can intervene. Keep
+                        // the old active AND pending instances, without a whole
+                        // runtime restore or resetting live fuel accounting.
+                        self.function_tick_driver
+                            .as_mut()
+                            .context("function runtime disappeared")?
+                            .host_mut()
+                            .rollback_publication(&user, name, rollback);
+                        if let (Some(dir), Some(bytes)) = (
+                            self.function_tick_runtime_dir.as_deref(),
+                            previous_checkpoint,
+                        ) {
+                            if let Err(restore) =
+                                crate::world_store::restore_function_publication_checkpoint(
+                                    dir, &bytes,
+                                )
+                            {
+                                // A failed directory sync may follow a successful
+                                // rename. Never run with uncertain durable state.
+                                self.storage_failed = true;
+                                return Err(error.context(format!(
+                                    "publication rollback durability uncertain: {restore:#}"
+                                )));
+                            }
+                        }
+                        return Err(error.context("place function artifact"));
+                    }
+                    Ok(accepted)
+                })();
                 let _ = reply.send(result);
             }
             WorldCommand::AdminSetPortalGrant {
@@ -2010,6 +2183,65 @@ impl WorldActor {
                 reply,
             } => {
                 let result = self.accept_portal_delivery(&source, message).await;
+                let _ = reply.send(result);
+            }
+            WorldCommand::TrustedBootstrapGovernance {
+                authority,
+                target,
+                scopes,
+                reply,
+            } => {
+                let result = self.trusted_bootstrap_governance(&authority, &target, scopes);
+                let _ = reply.send(result);
+            }
+            WorldCommand::DelegateGovernance {
+                token,
+                target,
+                scopes,
+                reply,
+            } => {
+                let result = self.delegate_governance(&token, &target, scopes);
+                let _ = reply.send(result);
+            }
+            WorldCommand::AuthorizeGovernance {
+                token,
+                required,
+                reply,
+            } => {
+                let result = self
+                    .core
+                    .authorize_governance(&token, required)
+                    .and_then(|id| self.check_admission(id).map(|()| id));
+                let _ = reply.send(result);
+            }
+            WorldCommand::Expel {
+                authority,
+                subject,
+                reply,
+            } => {
+                let result = self.expel(&authority, &subject);
+                let changed = matches!(result, Ok(true));
+                self.audit_admin_result(
+                    authority_identity(&authority),
+                    "Expel",
+                    serde_json::json!({"subject": subject, "changed": changed}),
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::Admit {
+                authority,
+                subject,
+                reply,
+            } => {
+                let result = self.admit(&authority, &subject);
+                let changed = matches!(result, Ok(true));
+                self.audit_admin_result(
+                    authority_identity(&authority),
+                    "Admit",
+                    serde_json::json!({"subject": subject, "changed": changed}),
+                    result.is_ok(),
+                );
                 let _ = reply.send(result);
             }
             WorldCommand::SetIsolation {
@@ -2236,6 +2468,13 @@ impl WorldActor {
         };
         match compacted {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
             }
@@ -2287,8 +2526,19 @@ impl WorldActor {
         let compacted = compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut());
         match compacted {
             Ok(true) => {
+                #[cfg(feature = "sandbox-exec")]
+                if let Err(error) = self.persist_function_tick_runtime() {
+                    self.storage_failed = true;
+                    tracing::error!(
+                        "function runtime cursor refresh after compaction failed: {error:#}"
+                    );
+                }
                 self.metrics.record_checkpoint(started.elapsed());
                 self.publish_replication_reset();
+                ensure!(
+                    !self.storage_failed,
+                    "function runtime cursor refresh failed after compaction"
+                );
                 Ok(())
             }
             Ok(false) => {
@@ -2423,6 +2673,159 @@ mod replication_feed_tests {
         }
     }
 
+    struct ExpiringCapabilityProgram(Arc<crate::world::ManualClock>);
+
+    impl WorldProgram for ExpiringCapabilityProgram {
+        fn update(&mut self, _event: &WorldEvent) -> Result<()> {
+            self.0.advance(2);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn world_journal_admission_refuses_policy_expired_during_prepare() {
+        // Model oracle: a capability that expires while program preparation
+        // runs must be refused before the journal snapshot changes.
+        let clock = Arc::new(crate::world::ManualClock::new(1_000));
+        let mut core =
+            WorldCore::new_with_clock("admission-expiry", WorldLimits::default(), clock.clone())
+                .unwrap();
+        let (participant, token) = core
+            .issue_capability(
+                "ann",
+                WorldScopes::GUEST,
+                crate::world::CapabilityBounds {
+                    expires_at: Some(1_001),
+                    uses: None,
+                },
+            )
+            .unwrap();
+        let journal_entries = Arc::new(Mutex::new(vec![JournalEntry::Created {
+            world_id: "admission-expiry".to_owned(),
+            version: crate::world::MAX_JOURNAL_VERSION,
+        }]));
+        journal_entries
+            .lock()
+            .unwrap()
+            .push(core.issued_entry(participant.id).unwrap());
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(ExpiringCapabilityProgram(clock)),
+            Some(Box::new(CapturingJournal {
+                entries: journal_entries.clone(),
+            })),
+        );
+        let before = journal_entries.lock().unwrap().clone();
+
+        let (reply, response) = oneshot::channel();
+        actor
+            .handle(WorldCommand::Input {
+                token,
+                input: b"valid-input".to_vec(),
+                session_id: None,
+                caller_account: None,
+                device_input: None,
+                signed_move: None,
+                reply,
+            })
+            .await;
+        let error = response
+            .await
+            .unwrap()
+            .expect_err("expired policy must refuse commit");
+
+        assert!(format!("{error:#}").contains("expired"), "{error:#}");
+        assert_eq!(
+            journal_entries.lock().unwrap().as_slice(),
+            before.as_slice()
+        );
+        assert_eq!(actor.core.sequence, 0);
+        assert!(actor.core.events.is_empty());
+        assert!(!actor.program_healthy);
+    }
+
+    #[test]
+    fn world_journal_admission_rejects_stale_sequence_before_append() {
+        let entries = Arc::new(Mutex::new(Vec::new()));
+        let mut actor = WorldActor::for_test(
+            WorldCore::new("admission-sequence", WorldLimits::default()).unwrap(),
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: entries.clone(),
+            })),
+        );
+
+        let error = actor
+            .persist(JournalEntry::Committed {
+                event: WorldEvent {
+                    sequence: 2,
+                    participant_id: 1,
+                    kind: WorldEventKind::Input(b"gap".to_vec()),
+                },
+            })
+            .expect_err("the journal must reject a skipped sequence before append");
+
+        assert!(format!("{error:#}").contains("prepared world event is stale"));
+        assert!(entries.lock().unwrap().is_empty());
+        assert_eq!(actor.core.sequence, 0);
+    }
+
+    #[tokio::test]
+    async fn world_journal_admission_commits_valid_input_once_and_reopens() {
+        let world_id = "admission-valid";
+        let entries = Arc::new(Mutex::new(vec![JournalEntry::Created {
+            world_id: world_id.to_owned(),
+            version: crate::world::MAX_JOURNAL_VERSION,
+        }]));
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (participant, token) = core
+            .issue_capability("ann", WorldScopes::GUEST, Default::default())
+            .unwrap();
+        entries
+            .lock()
+            .unwrap()
+            .push(core.issued_entry(participant.id).unwrap());
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: entries.clone(),
+            })),
+        );
+
+        let (reply, response) = oneshot::channel();
+        actor
+            .handle(WorldCommand::Input {
+                token,
+                input: b"accepted".to_vec(),
+                session_id: None,
+                caller_account: None,
+                device_input: None,
+                signed_move: None,
+                reply,
+            })
+            .await;
+        let event = response
+            .await
+            .unwrap()
+            .expect("valid admitted input commits");
+
+        assert_eq!(event.sequence, 1);
+        assert_eq!(actor.core.sequence, 1);
+        let retained = entries.lock().unwrap().clone();
+        assert_eq!(
+            retained
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::Committed { .. }))
+                .count(),
+            1
+        );
+        let restored = WorldCore::restore(world_id, WorldLimits::default(), retained)
+            .expect("the admitted journal prefix reopens");
+        assert_eq!(restored.core.sequence, 1);
+        assert_eq!(restored.replay.len(), 1);
+    }
+
     #[test]
     fn persist_stamps_every_append_with_the_lease_in_force() {
         // #13938 item 1: the funnel journals an append stamp ahead of
@@ -2509,17 +2912,26 @@ mod replication_feed_tests {
                     world_id: "lobby".to_owned(),
                     version: JOURNAL_VERSION_MIRROR_RECEIPT,
                 },
-                JournalEntry::MirrorPositionReceipt {
-                    position: 5,
-                    epoch: 0,
-                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
-                },
+                // This actor appends as the DO: exercise the replay barrier
+                // on a handback, with a valid DO lease, not as a native holder.
                 JournalEntry::LeaseHandedOff {
                     from: DO_WRITE_LEASE_HOLDER.to_owned(),
                     to: "native-1".to_owned(),
                     epoch: 1,
                     expires_at_ms: Some(30_000),
                     position: 1,
+                },
+                JournalEntry::MirrorPositionReceipt {
+                    position: 5,
+                    epoch: 1,
+                    writer: "native-1".to_owned(),
+                },
+                JournalEntry::LeaseHandedOff {
+                    from: "native-1".to_owned(),
+                    to: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    epoch: 2,
+                    expires_at_ms: None,
+                    position: 2,
                 },
             ],
         )
@@ -2532,6 +2944,7 @@ mod replication_feed_tests {
                 entries: captured.clone(),
             })),
         );
+        assert!(actor.check_do_lease().is_ok());
         let error = actor
             .persist(JournalEntry::KvSet {
                 key: "k".to_owned(),
@@ -2541,9 +2954,9 @@ mod replication_feed_tests {
         assert_eq!(
             error.downcast_ref::<ReplayBarrierError>(),
             Some(&ReplayBarrierError::NotCleared {
-                replayed_position: 3,
+                replayed_position: 4,
                 target_position: 5,
-                outgoing_epoch: 0,
+                outgoing_epoch: 1,
             })
         );
         assert!(captured.lock().unwrap().is_empty());
@@ -2561,8 +2974,8 @@ mod replication_feed_tests {
         actor
             .persist(JournalEntry::MirrorPositionReceipt {
                 position: 5,
-                epoch: 1,
-                writer: "native-1".to_owned(),
+                epoch: 2,
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
             })
             .unwrap();
         assert_eq!(captured.lock().unwrap().len(), 2);
@@ -4407,7 +4820,7 @@ impl WorldActor {
     pub(crate) fn for_test(
         core: WorldCore,
         mut program: Box<dyn WorldProgram>,
-        journal: Option<Box<dyn WorldJournal>>,
+        #[allow(unused_mut)] mut journal: Option<Box<dyn WorldJournal>>,
     ) -> Self {
         let (events, _) = broadcast::channel(256);
         let (revocations, _) = broadcast::channel(256);
@@ -4422,6 +4835,33 @@ impl WorldActor {
             }
         };
         let (records_sender, _) = watch::channel((core.sequence, Arc::new(initial)));
+        #[cfg(feature = "sandbox-exec")]
+        let function_tick_runtime_dir = journal
+            .as_ref()
+            .and_then(|journal| journal.host_private_state_dir())
+            .map(PathBuf::from);
+        #[cfg(feature = "sandbox-exec")]
+        let (function_tick_driver, intent_resolver, storage_failed) =
+            match (function_tick_runtime_dir.as_deref(), journal.as_mut()) {
+                (Some(dir), Some(journal)) => match crate::world_store::load_function_tick_runtime(
+                    dir,
+                    crate::sandbox::SandboxLimits::default(),
+                    journal.as_mut(),
+                ) {
+                    Ok(Some(runtime)) if runtime.pending_intent.is_none() => {
+                        (Some(runtime.driver), Some(runtime.resolver), false)
+                    }
+                    Ok(Some(_)) => (None, None, true),
+                    Ok(None) => (None, None, false),
+                    Err(error) => {
+                        tracing::error!("world function tick checkpoint restore failed: {error:#}");
+                        (None, None, true)
+                    }
+                },
+                _ => (None, None, false),
+            };
+        #[cfg(not(feature = "sandbox-exec"))]
+        let storage_failed = false;
         // Schedules already due when the world opened fire late, judged by the
         // injected clock so a manual clock controls this too.
         let overdue_at_open: BTreeSet<String> = core
@@ -4435,12 +4875,14 @@ impl WorldActor {
             core,
             program,
             journal,
-            #[cfg(feature = "sandbox")]
-            function_tick_driver: None,
-            #[cfg(feature = "sandbox")]
-            intent_resolver: None,
+            #[cfg(feature = "sandbox-exec")]
+            function_tick_driver,
+            #[cfg(feature = "sandbox-exec")]
+            intent_resolver,
+            #[cfg(feature = "sandbox-exec")]
+            function_tick_runtime_dir,
             provider_broker,
-            storage_failed: false,
+            storage_failed,
             read_only: false,
             admission_gate: None,
             program_healthy,

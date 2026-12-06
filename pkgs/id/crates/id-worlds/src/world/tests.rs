@@ -1567,6 +1567,7 @@ mod tests {
         );
         // Coordinator records fix their wire shape in this packet too.
         let started = CoordinatorJournalEntry::HandoffStarted {
+            destination_jurisdiction: None,
             handoff_id: "ab".repeat(16),
             entity_ref: "entity-1".to_owned(),
             source_region: "region-a".to_owned(),
@@ -1762,7 +1763,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1864,7 +1865,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2080,7 +2081,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -3801,7 +3802,7 @@ mod tests {
     /// (#1067, Codex review on #12557): exhausting the budget must not
     /// mark the program unhealthy, so the same input succeeds once the
     /// window rolls instead of requiring a program replacement.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_fuel_rate_refusal_keeps_the_actor_healthy() {
         use crate::sandbox::{Sandbox, SandboxLimits};
@@ -5784,7 +5785,7 @@ mod tests {
             .unwrap_or(0)
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn mapped_function_intents_are_journaled_after_the_world_tick() {
         // Oracle: #5968 §1 and the actor-integration remainder of #5964 —
@@ -7161,7 +7162,7 @@ mod tests {
         );
         // Version 25 (#18853, safety reports and operator blocks)
         // has since landed and is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -14996,7 +14997,7 @@ mod schedule_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
     }
 
     #[tokio::test]
@@ -17825,7 +17826,7 @@ mod template_roles_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
     }
 
     #[test]
@@ -17977,7 +17978,7 @@ mod http_fetch_sources_journal_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
     }
 
     #[test]
@@ -18365,7 +18366,7 @@ mod safety_records_journal_tests {
     #[test]
     fn safety_record_entries_require_version_25_and_it_is_the_newest() {
         assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
         let report = report_entry();
         assert_eq!(
             journal_version_required_by(&report),

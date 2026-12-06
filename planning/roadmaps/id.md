@@ -40,7 +40,6 @@ Decided by Drew on 2026-11-05 in the next-horizons discussion #1240: **all seven
 | Hosted worlds & always-on hosting      | #6276 | #6283, #6284, #6285, #6286 |
 | Discovery, registry & federation       | #6277 | #6287, #6288, #6289, #6290 |
 | More shells (mobile, native, hardware) | #6279 | #6296, #6297, #6298, #6299 |
-| Agents in worlds (MCP bridge)          | #6280 | #6300, #6301, #6302, #6303 |
 | Scale & performance hardening          | #6281 | #6304, #6305, #6306, #6307 |
 | Creator tooling & insight              | #6282 | #6308, #6309, #6310, #6311 |
 

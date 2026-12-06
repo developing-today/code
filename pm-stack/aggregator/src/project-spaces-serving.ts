@@ -11,12 +11,9 @@
 // (`timelineIndexEntries`) for the external index and ingestion to
 // consume; it implements neither.
 //
-// Space prose has no source feed yet, so the standing landings carry
-// only their structural facts (key, title, the sibling spaces as
-// related links). Every content section therefore renders visibly
-// unavailable rather than invented, exactly as the pure module and
-// the C7 design require; when a source feed lands, it fills
-// SPACE_LANDINGS inputs and the same pages carry real sections.
+// Project-space prose only uses the cached Project #4 pool where the
+// landing has an established mapping (PM stack's pm-dashboard area).
+// Other content sections remain visibly unavailable rather than invented.
 
 import { esc } from "./render-core.ts";
 import {
@@ -30,17 +27,45 @@ import {
   type TimelineIndex,
   type TimelineIndexEntry,
 } from "./project-spaces-timeline.ts";
+import type { ProjectPoolItem } from "./model.ts";
 import type { ReportRecord } from "./report-records.ts";
 
-/** The four stable landings: structural facts only, no invented prose. */
+const PROJECT_4_URL = "https://github.com/orgs/developing-today/projects/4";
+const PM_STACK_AREA = "pm-dashboard";
+const ACTIVE_PROJECT_STATUSES = new Set(["In Progress", "In Review"]);
+
+/** The four stable landings; source-backed sections are added per request. */
 export const SPACE_LANDINGS: ProjectSpaceInput[] = SPACES.map((key) => ({
   key,
   title: key,
   related: SPACES.filter((other) => other !== key),
 }));
 
-export function buildProjectSpaces(): ProjectSpace[] {
-  return SPACE_LANDINGS.map((input) => buildProjectSpace(input));
+export function buildProjectSpaces(
+  pool: readonly ProjectPoolItem[] = [],
+  poolAvailable: boolean = pool.length > 0,
+): ProjectSpace[] {
+  return SPACE_LANDINGS.map((input) => {
+    if (input.key !== "PM stack" || !poolAvailable) return buildProjectSpace(input);
+
+    const activeItems = pool
+      .filter(
+        (item) =>
+          item.projectUrl === PROJECT_4_URL &&
+          item.area === PM_STACK_AREA &&
+          item.status !== null &&
+          ACTIVE_PROJECT_STATUSES.has(item.status),
+      )
+      .sort((a, b) => a.ref.localeCompare(b.ref));
+    const inProgress =
+      activeItems.length === 0
+        ? "GitHub Project #4 · pm-dashboard\nNo items are currently In Progress or In Review."
+        : `GitHub Project #4 · pm-dashboard\n${activeItems
+            .map((item) => `- ${item.ref} — ${item.title} (${item.status})`)
+            .join("\n")}`;
+
+    return buildProjectSpace({ ...input, "in-progress": inProgress });
+  });
 }
 
 export interface TimelineView {

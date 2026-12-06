@@ -63,6 +63,17 @@
 //!   `FileJournal` in the bench directory, in the ack mode named by
 //!   `ID_BENCH_HWS_JOURNAL_ACK_MODE` (`batched` default, `sync`,
 //!   `async`), and the mode is printed as `journal_ack_mode=`.
+//! - `capacity_profile` — repeats the sustained in-process fan-out at 32,
+//!   256 and 320 recipients. Each profile line includes the host class,
+//!   p50/p95/p99 delivery latency, per-session and total backlog high-water
+//!   bytes, queue age, and an explicit observed capacity wall. Set
+//!   `ID_BENCH_MACHINE_CLASS` to name the runner class; each line explicitly
+//!   labels the measurement as `in_process_broadcast` and the backlog model
+//!   as encoded event bytes multiplied by recipient count.
+//! - `capacity_transport_iroh` — repeats the same 32/256/320 fan-out sizes
+//!   over real loopback Iroh client sessions, not the in-process broadcast
+//!   adapter. It reports client-observed and server-send latency, backlog,
+//!   refusals, thread count and host class separately from `capacity_profile`.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -217,8 +228,8 @@ use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
     CapabilityBounds, EmptyWorldProgram, JoinCapability, JournalAckMode, JournalEntry, Participant,
-    RestoredWorld, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits,
-    WorldProgram, WorldScopes,
+    RestoredWorld, SessionQueueMetrics, WorldCore, WorldEvent, WorldEventKind, WorldHandle,
+    WorldJournal, WorldLimits, WorldProgram, WorldScopes,
 };
 use id::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id::world_limits::RuntimeLimits;
@@ -767,8 +778,12 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     }
     let journal_histogram = merge_histograms(&journal_histograms);
     let command_histogram = merge_histograms(&command_histograms);
+    let host_capacity = hub.capacity_metrics();
+    let machine_class =
+        std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     println!(
-        "profile many_worlds journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={}",
+        "profile many_worlds host_class={} journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={} host_active_worlds={} host_sessions={} host_durable_appends={} host_append_p50_us={} host_append_p95_us={} host_append_p99_us={} host_outbound_queued_bytes={} host_outbound_delivered_bytes={} host_outbound_refused_frames={} host_outbound_sessions={} max_session_queued_bytes={} oldest_session_queue_age_ms={}",
+        machine_class,
         journal_histogram.count,
         histogram_mean_us(&journal_histogram),
         histogram_percentile_field(&journal_histogram, 0.50),
@@ -781,6 +796,18 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         histogram_percentile_field(&command_histogram, 0.99),
         queue_depth_max,
         checkpoints_during_load,
+        host_capacity.active_worlds,
+        host_capacity.sessions,
+        host_capacity.durable_appends_total,
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.50),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.95),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.99),
+        host_capacity.outbound.queued_bytes,
+        host_capacity.outbound.delivered_bytes,
+        host_capacity.outbound.refused_frames,
+        host_capacity.outbound_sessions_count,
+        host_capacity.max_session_queued_bytes,
+        host_capacity.oldest_session_queued_age_ms,
     );
     let burn = burn_budget.snapshot();
     let burn_after = burn_totals(&burn);
@@ -1416,8 +1443,41 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
         .map(|(_, charge)| charge.settled_fuel)
         .sum();
+    let spinner_yields: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.yields)
+        .sum();
+    let spinner_waits: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.waits)
+        .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
+    let spinner_max_turn_fuel_spent = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.max_turn_fuel_spent)
+        .max()
+        .unwrap_or(0);
+    let spinner_long_keys = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, charge)| {
+            key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim" && charge.long_call
+        })
+        .count();
+    let victim_charge = burn_snapshot.keys.get("fuel-spin-victim");
     println!(
-        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={}",
+        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} victim_turn_checks={} victim_turn_yields={} victim_max_turn_fuel_spent={} victim_long_call={} victim_settled_fuel={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_max_turn_fuel_spent={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1438,15 +1498,19 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
             .saturating_sub(metrics_start.checkpoints_total),
         burn_snapshot.max_concurrent,
         burn_snapshot.in_flight_max,
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.admitted),
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.admitted),
+        victim_charge.map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.turn_checks),
+        victim_charge.map_or(0, |charge| charge.yields),
+        victim_charge.map_or(0, |charge| charge.max_turn_fuel_spent),
+        victim_charge.is_some_and(|charge| charge.long_call),
+        victim_charge.map_or(0, |charge| charge.settled_fuel),
         spinner_settled_fuel,
+        spinner_yields,
+        spinner_waits,
+        spinner_turn_checks,
+        spinner_max_turn_fuel_spent,
+        spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
     Ok(())
@@ -1555,11 +1619,61 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
     let spinner_settled_fuel: u64 = burn_snapshot
         .keys
         .iter()
-        .filter(|(key, _)| key.starts_with("fuel-spin-persistent-"))
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
         .map(|(_, charge)| charge.settled_fuel)
         .sum();
+    let spinner_yields: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.yields)
+        .sum();
+    let spinner_waits: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.waits)
+        .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
+    let spinner_max_turn_fuel_spent = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.max_turn_fuel_spent)
+        .max()
+        .unwrap_or(0);
+    let spinner_long_keys = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, charge)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+                && charge.long_call
+        })
+        .count();
+    let victim_charge = burn_snapshot.keys.get("fuel-spin-persistent-victim");
     println!(
-        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={}",
+        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} victim_turn_checks={} victim_turn_yields={} victim_max_turn_fuel_spent={} victim_long_call={} victim_settled_fuel={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_max_turn_fuel_spent={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1580,15 +1694,19 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
             .saturating_sub(metrics_start.checkpoints_total),
         burn_snapshot.max_concurrent,
         burn_snapshot.in_flight_max,
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.admitted),
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.admitted),
+        victim_charge.map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.turn_checks),
+        victim_charge.map_or(0, |charge| charge.yields),
+        victim_charge.map_or(0, |charge| charge.max_turn_fuel_spent),
+        victim_charge.is_some_and(|charge| charge.long_call),
+        victim_charge.map_or(0, |charge| charge.settled_fuel),
         spinner_settled_fuel,
+        spinner_yields,
+        spinner_waits,
+        spinner_turn_checks,
+        spinner_max_turn_fuel_spent,
+        spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
     Ok(())
@@ -1860,10 +1978,10 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let run_id = format!("{}-{}", started, std::process::id());
-    // The canonical machine classes are #5894's: `fleet-laptop` (the
-    // reference class of BASELINES.md) and `ci-runner` (relative-only
-    // series). The workflow sets ci-runner explicitly; a bare local
-    // run is on the reference machine by fleet convention.
+    // The standard matrix classes are #5894's `fleet-laptop` (reference)
+    // and `ci-runner` (relative-only). #13088 also records the design-defined
+    // `server-class` for 100x feasibility runs; class labels are never
+    // compared across machines.
     let machine_class =
         std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     let git_sha = std::env::var("ID_BENCH_GIT_SHA")
@@ -1954,7 +2072,7 @@ mod roundtrip;
 use roundtrip::bench_session_roundtrip_ssh;
 #[cfg(feature = "web")]
 use roundtrip::bench_session_roundtrip_ws;
-use roundtrip::{bench_session_roundtrip_iroh, wan};
+use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan};
 
 /// Cliff 5 of #18847: namespace resolution across registry layers.
 #[path = "world_bench/namespace_resolution.rs"]
@@ -1965,8 +2083,8 @@ mod namespace_resolution;
 mod load_workloads;
 
 use load_workloads::{
-    bench_compaction, bench_fanout, bench_guest_replay, bench_hot_world_sustained,
-    bench_journal_append, bench_journal_replay_long,
+    bench_capacity_profile, bench_compaction, bench_fanout, bench_guest_replay,
+    bench_hot_world_sustained, bench_journal_append, bench_journal_replay_long,
 };
 
 fn main() -> Result<()> {
@@ -1987,7 +2105,7 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 18] = [
+    const BENCHMARKS: [&str; 20] = [
         "journal_append_fsync",
         "namespace_resolution",
         "checkpoint_compaction",
@@ -1995,6 +2113,8 @@ fn main() -> Result<()> {
         "journal_replay_long",
         "session_fanout",
         "hot_world_sustained",
+        "capacity_profile",
+        "capacity_transport_iroh",
         "session_roundtrip",
         "session_roundtrip_wan_host",
         "session_roundtrip_wan_client",
@@ -2061,6 +2181,17 @@ fn main() -> Result<()> {
     }
     if run("hot_world_sustained") {
         bench_hot_world_sustained(&dir, quick)?;
+    }
+    if run("capacity_profile") {
+        bench_capacity_profile(&dir, quick)?;
+    }
+    if run("capacity_transport_iroh") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(bench_capacity_transport_iroh(
+            &dir.join("capacity-transport-iroh"),
+        ))?;
     }
     if run("session_roundtrip") {
         let runtime = tokio::runtime::Builder::new_multi_thread()

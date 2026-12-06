@@ -6,12 +6,12 @@
 //! - `roc-telnet` (`id-worlds::world_telnet`) — RFC 854/1073/1091 Telnet with `#13929 Q4` gate.
 
 use std::collections::BTreeMap;
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 use std::fs;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -28,14 +28,14 @@ use id_worlds::world_telnet::{
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tracing::error;
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 use tracing::warn;
 
 use crate::app_manifest::DiscoveredApp;
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use id_worlds::sandbox::{Sandbox, SandboxLimits, WorldInstance};
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use std::sync::OnceLock;
 
 /// Canonical `[platforms].supported` identifier for standalone zero-WASM HTML.
@@ -91,7 +91,7 @@ pub(super) fn filter_apps_for_platform<'a>(
 
 /// Resolve and confine `<app_dir>/program/<app_id>.wasm` inside the app folder,
 /// rejecting symlink escapes and oversized modules.
-#[cfg(any(feature = "sandbox", test))]
+#[cfg(any(feature = "sandbox-exec", test))]
 pub(super) fn resolve_program_wasm(app: &DiscoveredApp) -> Option<PathBuf> {
     let canonical_app_dir = fs::canonicalize(&app.path).ok()?;
     let candidate = app
@@ -127,11 +127,11 @@ struct AppTemplate {
     app_id: String,
     name: String,
     description: String,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     app_dir: PathBuf,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     wasm_path: Option<PathBuf>,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     compiled: Arc<OnceLock<Result<Sandbox, String>>>,
 }
 
@@ -146,11 +146,11 @@ impl AppTemplate {
             app_id: app.manifest.app.id.clone(),
             name: clean_name,
             description: clean_description,
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             app_dir: app.path.clone(),
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             wasm_path: resolve_program_wasm(app),
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             compiled: Arc::new(OnceLock::new()),
         }
     }
@@ -158,7 +158,7 @@ impl AppTemplate {
     fn instantiate_driver(&self) -> ServeAppDriver {
         ServeAppDriver {
             template: self.clone(),
-            #[cfg(feature = "sandbox")]
+            #[cfg(feature = "sandbox-exec")]
             instance: Mutex::new(None),
             last_input: Mutex::new(None),
         }
@@ -170,7 +170,7 @@ impl AppTemplate {
 #[derive(Debug)]
 struct ServeAppDriver {
     template: AppTemplate,
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     instance: Mutex<Option<WorldInstance>>,
     last_input: Mutex<Option<String>>,
 }
@@ -180,7 +180,7 @@ impl ServeAppDriver {
         AppTemplate::from_discovered(app).instantiate_driver()
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     fn compiled_sandbox(&self) -> Option<&Sandbox> {
         let wasm_path = self.template.wasm_path.as_ref()?;
         let result = self.template.compiled.get_or_init(|| {
@@ -237,7 +237,7 @@ impl ServeAppDriver {
     }
 
     fn current_view(&self) -> String {
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         if let Some(sandbox) = self.compiled_sandbox() {
             let mut guard = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.is_none() {
@@ -276,7 +276,7 @@ impl ServeAppDriver {
     fn apply_input(&self, input: &str) -> String {
         let clean = sanitize_control_chars(input);
 
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         if let Some(sandbox) = self.compiled_sandbox() {
             let mut guard = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.is_none() {
@@ -1267,7 +1267,7 @@ mod tests {
         assert!(ttt_get.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(!ttt_get.contains("<script"));
         assert!(!ttt_get.contains("WebAssembly"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(
             ttt_get.contains("---------  plays=0 next=X"),
             "expected live tic-tac-toe WASM init board, got: {ttt_get}"
@@ -1279,12 +1279,12 @@ mod tests {
         )
         .await;
         assert!(ttt_post1.starts_with("HTTP/1.1 200 OK\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(
             ttt_post1.contains("X--------  plays=1 next=O"),
             "expected live tic-tac-toe WASM move 0, got: {ttt_post1}"
         );
-        #[cfg(not(feature = "sandbox"))]
+        #[cfg(not(feature = "sandbox-exec"))]
         assert!(ttt_post1.contains('0'));
 
         let ttt_post2 = http_request(
@@ -1293,7 +1293,7 @@ mod tests {
         )
         .await;
         assert!(ttt_post2.starts_with("HTTP/1.1 200 OK\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(
             ttt_post2.contains("X---O----  plays=2 next=X"),
             "expected live tic-tac-toe WASM move 4, got: {ttt_post2}"
@@ -1336,7 +1336,7 @@ mod tests {
 
         let gopher_ttt = gopher_request(gopher_addr, "/apps/tic-tac-toe\r\n").await;
         assert!(gopher_ttt.ends_with("\r\n.\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(gopher_ttt.contains("---------  plays=0 next=X"));
 
         // 3. Gemini: real TLS TOFU SHA-256 verification, root Gemtext, status routes, apps
@@ -1394,7 +1394,7 @@ mod tests {
         assert_eq!(fp_app, gemini_fp);
         let gem_ttt = String::from_utf8(gem_ttt_bytes).unwrap();
         assert!(gem_ttt.starts_with("20 text/gemini\r\n"));
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         assert!(gem_ttt.contains("---------  plays=0 next=X"));
 
         // 4. Telnet: RFC 1073 NAWS 80x24 + RFC 1091 TTYPE SEND/IS + live tic-tac-toe moves + zero ESC
@@ -1432,12 +1432,12 @@ mod tests {
 
         telnet.write_all(b"0\r\n").await.unwrap();
         read_telnet_until(&mut telnet, &mut tbuf, b"ECHO:0\r\n").await;
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         read_telnet_until(&mut telnet, &mut tbuf, b"X--------  plays=1 next=O\r\n").await;
 
         telnet.write_all(b"4\r\n").await.unwrap();
         read_telnet_until(&mut telnet, &mut tbuf, b"ECHO:4\r\n").await;
-        #[cfg(feature = "sandbox")]
+        #[cfg(feature = "sandbox-exec")]
         read_telnet_until(&mut telnet, &mut tbuf, b"X---O----  plays=2 next=X\r\n").await;
 
         // Switching to a semantic/1 app (`qotd`) must render projected text, never raw JSON.
@@ -1461,6 +1461,83 @@ mod tests {
         assert!(!tbuf.contains(&0x1b), "line_mode must emit zero ESC bytes");
 
         handles.shutdown().await;
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn standalone_gemini_listener_updates_the_shipped_text_counter_and_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let apps_dir = tmp.path().join("apps");
+        let app_dir = apps_dir.join("text-counter");
+        let program_dir = app_dir.join("program");
+        fs::create_dir_all(&program_dir).unwrap();
+        fs::write(
+            app_dir.join("app.toml"),
+            "[app]\nid = \"text-counter\"\nname = \"Text Counter\"\nversion = \"0.1.0\"\n\n[interfaces.web]\nmode = \"adapter\"\nroute = \"/text-counter\"\n\n[program]\nkind = \"roc-world\"\nsource = \"program/\"\n\n[platforms]\nsupported = [\"roc-gemini\"]\n",
+        )
+        .unwrap();
+        let artifact = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/roc-text-counter/text-counter.wasm");
+        fs::copy(artifact, program_dir.join("text-counter.wasm")).unwrap();
+
+        let discovery = discover_apps(&apps_dir);
+        assert!(
+            discovery.errors.is_empty(),
+            "counter fixture should be discovered: {:?}",
+            discovery.errors
+        );
+        let app = discovery
+            .apps
+            .iter()
+            .find(|app| app.manifest.app.id == "text-counter")
+            .expect("counter fixture is discovered");
+        let driver = Arc::new(ServeAppDriver::from_discovered(app));
+        let registry = GeminiRegistry::new();
+        registry.register("text-counter", driver.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let tls_id =
+            generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+        let expected_fingerprint = tls_id.sha256_fingerprint.clone();
+        let acceptor = build_tls_acceptor(&tls_id).unwrap();
+        let server = tokio::spawn(serve_gemini(listener, acceptor, registry));
+
+        let base_url = format!("gemini://{addr}/apps/text-counter");
+        let (initial_fingerprint, initial_bytes) = fetch_gemini_tofu(addr, "localhost", &base_url)
+            .await
+            .unwrap();
+        assert_eq!(initial_fingerprint, expected_fingerprint);
+        let initial = String::from_utf8(initial_bytes).unwrap();
+        assert!(initial.starts_with("20 text/gemini\r\n"), "got {initial:?}");
+        assert!(initial.contains("count=0"), "got {initial:?}");
+
+        let (input_fingerprint, input_bytes) =
+            fetch_gemini_tofu(addr, "localhost", &format!("{base_url}/action/inc"))
+                .await
+                .unwrap();
+        assert_eq!(input_fingerprint, expected_fingerprint);
+        let after_input = String::from_utf8(input_bytes).unwrap();
+        // Oracle: the checked-in guest's view and records both derive from its Roc counter model.
+        assert!(
+            after_input.starts_with("20 text/gemini\r\n"),
+            "got {after_input:?}"
+        );
+        assert!(after_input.contains("count=1"), "got {after_input:?}");
+
+        let records = driver
+            .instance
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("Gemini request instantiated the counter")
+            .records()
+            .unwrap()
+            .expect("counter publishes records");
+        assert_eq!(records, br#"{"count":1}"#);
+
+        server.abort();
+        let _ = server.await;
     }
 
     #[test]

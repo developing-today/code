@@ -296,6 +296,36 @@ describe("Cost Explorer browser computations", () => {
     const missingCacheRate = { name: "GPT-6 Luna", rate: { bands: [{ window: "peak", input: 0.75, output: 4.5 }] } };
     expect(projectTask(missingCacheRate, settings, [point], []).cost).toBeNull();
   });
+
+  test("throughput and latency factors scale only their named measured-time terms", () => {
+    const settings = {
+      turns: 3,
+      inputTokens: 20_000,
+      answerTokens: 2_000,
+      thinkingTokens: 4_000,
+      cacheReadPct: 50,
+      writesPct: 0,
+      overheadSec: 10,
+      window: "peak",
+      throughputFactor: 1,
+      latencyFactor: 1,
+    };
+    const luna = {
+      name: "GPT-6 Luna",
+      rate: { bands: [{ window: "peak", input: 0.75, cacheRead: 0.075, output: 4.5 }] },
+    };
+    const point = { family: "GPT-6 Luna", tps: 145, ttft: 93.76 };
+    const baseline = projectTask(luna, settings, [point], []);
+    const fasterThroughput = projectTask(luna, { ...settings, throughputFactor: 2 }, [point], []);
+    const higherLatency = projectTask(luna, { ...settings, latencyFactor: 2 }, [point], []);
+
+    // Oracle: time = turns × (TTFT × latency factor + answer / (TPS × throughput factor) + overhead).
+    expect(baseline.time).toBeCloseTo(352.66, 1);
+    expect(fasterThroughput.time).toBeCloseTo(331.97, 1);
+    expect(higherLatency.time).toBeCloseTo(633.94, 1);
+    expect(fasterThroughput.cost).toBe(baseline.cost);
+    expect(higherLatency.cost).toBe(baseline.cost);
+  });
 });
 
 // Oracle: the viewBox arithmetic of PR #4154 as specified on issue

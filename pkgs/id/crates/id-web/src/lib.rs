@@ -44,6 +44,7 @@
 //! id serve --web
 //! ```
 
+pub mod admission;
 mod app_interface;
 mod assets;
 mod collab;

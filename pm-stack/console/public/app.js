@@ -7,8 +7,17 @@
 import { askChoices, askForm, askMoreSet, askWhere, IMPORTANCES, URGENCIES } from "./ask-options.js";
 import { h } from "./ui.js";
 import { PAGES } from "./pages/index.js";
+import { readWithTailnetFallback } from "./tailnet-fallback.js";
 
 const API = "/console/api/";
+const tailnetMeta =
+  typeof document !== "undefined" && typeof document.querySelector === "function"
+    ? document.querySelector('meta[name="pm-tailnet-origin"]')
+    : null;
+const TAILNET_ORIGIN = tailnetMeta?.getAttribute("content") || "";
+const PRIMARY_ORIGIN = typeof location === "undefined" ? "https://pm.security.cab" : location.origin;
+const read = (url, init = {}) =>
+  readWithTailnetFallback(url, init, { primaryOrigin: PRIMARY_ORIGIN, tailnetOrigin: TAILNET_ORIGIN });
 // Without a page (the tests import the small functions) nothing is found.
 const $ = (id) => (typeof document === "undefined" ? null : document.getElementById(id));
 const view = $("view");
@@ -77,10 +86,10 @@ export const capital = (word) => (word ? word[0].toUpperCase() + word.slice(1) :
 export function band(priority) {
   const p = Number(priority);
   if (!priority && priority !== 0) return "Normal";
-  if (p <= 10) return "Top";
-  if (p <= 20) return "High";
-  if (p <= 30) return "Normal";
-  if (p <= 50) return "Low";
+  if (p <= 1) return "Top";
+  if (p <= 2) return "High";
+  if (p <= 3) return "Normal";
+  if (p <= 5) return "Low";
   return "Later";
 }
 
@@ -170,7 +179,7 @@ let kept = [];
  * two are told apart. */
 async function probe() {
   try {
-    const res = await fetch(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
+    const res = await read(`${API}me`, { redirect: "manual", cache: "no-store", headers: { "X-PM-Probe": "1" } });
     signedOut = res.type === "opaqueredirect" || res.status === 401 || res.status === 403;
     return true;
   } catch {
@@ -206,7 +215,7 @@ async function api(path, body) {
         };
   let res;
   try {
-    res = await fetch(API + path, init);
+    res = body === undefined ? await read(API + path, init) : await fetch(API + path, init);
   } catch {
     // No answer and no copy. A sign-in that has run out answers with a
     // redirect to another site, which a fetch may not follow.
@@ -234,7 +243,7 @@ async function api(path, body) {
 async function loadDoc(name) {
   let res;
   try {
-    res = await fetch(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
+    res = await read(`${API}doc/${name}`, { headers: etags[name] ? { "If-None-Match": etags[name] } : {} });
   } catch {
     await probe();
     throw new Error(signedOut ? NO_SIGNIN : NO_ANSWER);
@@ -2832,7 +2841,7 @@ export function servingSaid(health) {
 async function viewReleases() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -2975,7 +2984,7 @@ export function applySaid(apply, now = Date.now()) {
 async function viewAway() {
   let health = null;
   try {
-    const res = await fetch("/console/health", { cache: "no-store" });
+    const res = await read("/console/health", { cache: "no-store" });
     health = res.ok ? await res.json() : null;
   } catch {
     health = null;
@@ -3361,7 +3370,7 @@ async function viewMachines() {
   // may read; without it (no connection) a machine's is said alone.
   const [m, health] = await Promise.all([
     api("machines"),
-    fetch("/console/health", { cache: "no-store" })
+    read("/console/health", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null),
   ]);
@@ -3823,7 +3832,7 @@ async function keepEveryScreen(step = () => {}) {
     if (offline) break;
     await new Promise((resolve) => setTimeout(resolve, path.startsWith("roadmap?") ? 1200 : 150));
   }
-  await fetch("/console/health", { cache: "no-store" }).catch(() => failed++);
+  await read("/console/health", { cache: "no-store" }).catch(() => failed++);
   return failed;
 }
 
@@ -5233,6 +5242,7 @@ const app = {
   act,
   go,
   toast,
+  copyButton,
   empty,
   ago,
   sheet,

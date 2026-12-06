@@ -1,0 +1,309 @@
+[1864, 1865, 1869, 1870, 1872, 1873, 1874, 1875, 1878, 1880, 1894, 1896, 1905, 1906, 1908, 1910, 1911, 1914, 1916, 1918]
+1864 fix(core): resolve configured provider-route ids for direct provider/model session requests (#1720) Closes #1720. Queue task 11153 (lane opencode-a). Implementation committed by a prior shift (2b59d55183) and left unpushed; this shift verified, merged main in, and landed it.
+
+## What
+
+Direct session requests can now address a configured provider-route id (`opencode run --model mistral-plan/mistral-medium-latest`), not just model-route seats:
+
+- `packages/core/src/config/plugin/model-routes.ts`: provider routes register each member-offered model under the route id with the seat-identical group, so direct provider/model resolution consumes `configuredProviderRoutes` the same way seat expansion does.
+- `packages/core/src/session/runner/model.ts` + `model-resolver.ts` + `model-route.ts`: a configured provider-route ID resolves through its concrete member providers preserving the configured selection mode/order/weights; an unknown route or a route with no eligible member/model emits a route-specific diagnostic instead of only the generic `provider.no-route` / UnknownProvider.
+- Directly-addressed concrete-provider behaviour is unchanged.
+
+## Tests (laptop, this shift)
+
+- `bun test test/session-runner-model.test.ts test/model-resolver.test.ts test/plugin/model-routes-provider-routes.test.ts` (packages/core): **99 pass / 0 fail** — at the implementation head and again after merging current main in. Includes the retained weighted-seat and sole-seat cases, the new direct-session resolution case, and the unknown-route diagnostic case.
+- `bun run typecheck` (packages/core): clean. (The implementation's two new assertions initially failed typecheck — plain strings against the branded `Model.ID` — fixed in 730adb541d using the repo's `ID.make` comparison pattern; tests re-run 99/99 after the fix.)
+
+<!-- agent-note:v1 agent=repo-queue-worker-shift-opencode task=11153 issue=1720 state=pr-open -->
+
+1865 fix(ai): bound Claude Code sign-in token exchange ## Summary
+- Add a 15-second deadline to the Claude Code OAuth token exchange.
+- Read success JSON through the 1 MiB bounded response reader and keep failures token-free and named.
+- Cover deadline, oversized bodies, malformed JSON, and token-less responses.
+
+Closes #1862
+
+## Verification
+- `bun test test/provider/claude-code-auth.test.ts` (packages/ai)
+- `bun run typecheck` (packages/ai)
+- `bun run check:bounded-http` (the auth finding is gone; seven unrelated findings remain)
+1869 fix(ai): claude-code sign-in callback retries after a failed attempt (#1868) Fixes #1868.
+
+## What
+
+`beginClaudeCodeSignIn`'s callback memoized its first attempt with `inflight ??=` and never cleared it, so any failure — a malformed paste, a state mismatch, a failed token exchange — permanently poisoned the sign-in: every retry returned the cached rejection and ignored its new paste, and the user had to restart the whole OAuth flow (new PKCE/state, reopen the authorize URL, re-approve).
+
+The callback now clears the memo when an attempt rejects (guarded so it only clears its own attempt), so a later paste runs a fresh exchange on the same sign-in. Success stays memoized (the authorization code is single-use; the persisted credential is the result), and concurrent calls still share exactly one exchange. This matches the sibling bridges' inflight handling (antigravity-auth `loadToken`, vibe-auth `loadApiKey`: `finally { inflight = undefined }`).
+
+## Verification
+
+- Probe (real `beginClaudeCodeSignIn`, stubbed fetch/store) on origin/main reproduced all three poisoned retries (blank paste → valid retry rejected at 0 fetches; wrong state → correct retry rejected at 0 fetches; HTTP 400 → new-code retry never fetched). With the fix, all three retries succeed; the fresh-sign-in control is unchanged.
+- `bun test test/provider/claude-code-auth.test.ts` (packages/ai): **35 pass / 0 fail**, including two new retry pins (#1868) and the malformed/state test now exercising both failures on the same sign-in.
+- Negative control: with only the source fix stashed, the suite is **32 pass / 3 fail** (exactly the three retry pins).
+- `bun --cwd packages/ai run typecheck`: clean.
+
+🤖 Agent note: filed and self-solved by new-issue-creator-opencode under the guarded self-solve rule (lifecycle protocol §4) — see the notes on #1868.
+
+1870 fix(ai): strip comments from quoted dotenv values ## Summary
+
+```text
+parseDotEnv
+  quoted value + optional trailing comment → unwrapped value
+  otherwise → preserve existing unquoted-comment handling
+```
+
+- Adds double- and single-quoted trailing-comment regressions plus quoted-` #` and unquoted-comment controls.
+- Closes #1867.
+
+## Evidence
+
+- **Before:** current main returned `"abc123"` and `'abc123'` with literal quote characters for the two quoted-plus-comment inputs.
+- **After:** `bun --config=/dev/null test --timeout 30000 --only-failures --rerun-each 10 test/provider/vibe-auth.test.ts` (from `packages/ai`) — 170 passed, 0 failed. Prettier, Oxlint, and `git diff --check` pass.
+- **Typecheck:** `bun run typecheck` hits unresolved `@opencode/util/http-body` in unrelated `claude-code-auth.ts:47`; the same error reproduces on clean main `0c768447b8d571ae7a40e605ea3b7b0db1f1874d`.
+
+## Merge Danger
+
+**Door:** two-way.
+
+**Blast Radius:** low. The change only adjusts dotenv parsing and its unit tests; credential precedence is unchanged.
+1872 muse-direct: native Meta wire provider (#1825) ## What
+
+`muse-direct` goes wire-native: the Muse plan's contributor seats (speed head / workhorse-primary leaf = `muse-spark-1.3-contributor`, summit = `muse-wonder-1.0-contributor`) no longer route through the loopback `muse-proxy` door on :18747. The provider id and model ids are unchanged, so every route/config reference keeps resolving; only the transport changes.
+
+New pieces, each a port of a recorded behaviour:
+
+- **`packages/ai/src/providers/muse-direct-auth.ts`** — the plan's own credential exchange, in-process: read `~/.config/muse/auth.json` (`MUSE_AUTH_PATH` override, the door's variable) in place, exchange `providers.meta.access_token` at `POST https://api.meta.ai/muse-code/key` (`x-api-version: 1.0.0`, `{"onboard": false}`) for the minted inference key, cache it 10 minutes (the door's `DIRECT_KEY_TTL_MS`), hard-error on `is_subs_active === false` / `require_payment === true` with the door's own messages, use an `api_key`-only file directly. No subprocess, no Muse CLI, no proxy hop, no PAYG fallback.
+- **`packages/ai/src/protocols/muse-direct-responses.ts`** — Meta's Responses wire (reuses `MetaResponses`) plus the attestation behaviour the door performed: `shell`→`run_command` / `bash`→`terminal` aliasing applied **at the protocol layer** (request lowering + stream decode), porting core's `muse-attestation.ts` semantics one-for-one (same map, per-target collision guard, prototype guard). Protocol placement is deliberate: core applies its transforms only on the Generate façade path, and session traffic never passes through Generate — the protocol is the one layer that covers sessions, the façade, and every future caller identically. The transport adds the door's 401 behaviour: invalidate the minted-key cache, re-prepare (auth re-exchanges), retry exactly once — the antigravity transport's shape.
+- **`packages/ai/src/providers/muse-direct.ts`** — the provider package (single Responses route, `https://api.meta.ai/v1`, route defaults `store: false` + `reasoning.encrypted_content` include, mirroring `meta`), registered in `providers/index.ts` and in core's builtin package map as `@opencode/ai/providers/muse-direct`.
+
+## Id discipline
+
+This is **not** the `meta` provider: `meta` stays the sanctioned door for the PAYG API key; `muse-direct` is the plan-backed door for the contributor seats. They share the Responses wire implementation and nothing else — different credentials, routes, and provider ids. Core's `generate.ts` door-aliasing trigger is deliberately untouched: with aliasing in the protocol, extending it would be a no-op for this provider.
+
+## Tests
+
+`packages/ai/test/provider/muse-direct.test.ts` — 9 tests, all passing: route composition/ids/defaults; single exchange + bare-Bearer minted key + cache reuse; shell/bash aliasing outbound (definitions, history, tool choice) with inbound unaliasing; per-target collision guard; 401 → invalidate → re-exchange → single retry; subscription/payment hard errors with zero inference attempts; api_key-only file used directly; missing credential fails closed with the named message; auth-file parsing rules.
+
+Full `packages/ai` suite: failure set identical to pristine `origin/main` (12 pre-existing recorded-fixture failures — Bedrock Mantle / Cloudflare gateway / MiniMax / one entrypoints case). `packages/ai` and `packages/core` typecheck clean; core `muse-attestation` tests untouched and green.
+
+Refs #1825 (the muse-direct audit item; closing evidence lands there after the production cutover verifies).
+
+
+## Update — effort parity (commit fec2a0c0db)
+
+Scratch verification caught a parity defect: variant effort did not reach the wire. Root cause is a v1-migration shape: config variant `{options: {reasoning_effort: "xhigh"}}` migrates to variant settings `{options: {reasoning_effort}}`, and the native dialect resolver only reads flat camelCase `reasoningEffort` — the value was silently dropped (the proxy door mapped it onto the wire, so dropping it would have been a regression). The provider now normalizes the v1 dialect in `fromSettings` (`reasoningEffort` / `reasoning_effort` / `options.reasoningEffort` / `options.reasoning_effort` → `reasoningEffort`), following the antigravity provider's top-level `reasoning_effort` precedent. Proven end to end on the scratch rig: session body carries `reasoning: {effort: "xhigh"}` with the production-shaped config. Note: the same latent drop affects every native provider whose config variants use the v1 dialect (the `meta` provider block included) — flagged on #1825 as a fork-wide follow-up; this PR fixes it for muse-direct only.
+
+1873 fix(ai): vibe-direct presents the Mistral backend's real User-Agent Wire-captured 2026-11-06: the real Mistral Vibe CLI 3.1.0 on its built-in mistral backend provider sends User-Agent: mistral-client-python/Mistral-Vibe/3.1.0 on POST /v1/chat/completions. Source: vibe/utils/http.py::get_user_agent(backend) returns Mistral-Vibe/{version} and prepends mistral-client-python/ when backend == mistral. The fork sent the unprefixed generic-backend form. This changes CLI_USER_AGENT in vibe-auth.ts to the prefixed value, rewrites its doc comment to record the source, and updates the pinned test expectation. Tests: bun test vibe-auth + vibe = 29 pass, 0 fail; packages/ai typecheck passes.
+1874 fix(core): provider ownership hardening — package seating + unscoped baseURL rewrite warnings (#1858) ## Summary
+Implements #1858's ownership hardening (queue task 11232, design brief from task attempt 1):
+
+**Package seating for settings folds (gap 1).** The first config document (entry order) declaring `providers[id].package` seats that provider. A later document declaring a *different* package for the same id is in conflict: its settings for that provider are skipped in both folding surfaces — `foldSettings` (`plugin/provider/configured.ts`, which also gains `seating`/`settingsConflicts` helpers) and `configuredProviders`/provider transform (`config/plugin/provider.ts`, which no longer applies the conflicting document's package either, and excludes it from the provider-baseURL set). Documents declaring no package are user config and fold as before. Conflicts produce a loud warning naming the provider, the seated package, and the conflicting package — at config-plugin startup and in `configuredSettings`.
+
+**model.request ownership surfacing (gap 2).** Hook entries now carry the owning plugin id (stamped by the plugin host from its `pluginID` for all hook domains). In `PluginHooks.trigger`, a session `model.request` hook that rewrites `baseURL` for a provider it is not scoped to (including unscoped hooks, the hijack shape) is warn-logged with plugin id + provider id + from/to — never silent. The rewrite still applies: routing hooks are a supported feature (pinned by existing session-runner/native-compaction tests), and the acceptance allows block *or* warn-log; warn-log is the non-breaking disposition. Hooks scoped to the provider rewrite as before with no warning.
+
+## Tests
+New `packages/core/test/plugin/provider-ownership.test.ts` (7 tests):
+- conflicting-package settings not folded; effective settings remain the seated ones
+- same-package later document still folds; package-less documents always fold; first declared package seats even after package-less documents; `settingsConflicts` reports the conflict
+- unscoped baseURL rewrite is warn-logged with plugin id + provider id (captured via a structured test logger); scoped rewrite warns nothing; differently-scoped hook does not run
+
+Verified locally: new tests 7/7; location-layer + ownership 34/34; session-runner 244/244; test/plugin + provider 487/487; session-title/native-compaction/config suites 97/97; packages/core typecheck clean; pre-push check (oxlint + turbo typecheck, 36 tasks) passed on push.
+
+The end-to-end hijack shape (a conflicting plugin present while a claude-code request keeps the configured baseURL) is covered at the fold layer by the first test: with the conflicting document present, the folded settings — from which the request endpoint is built — keep the seated package's baseURL and gain nothing from the conflicting document.
+
+Closes #1858
+
+1875 fix(ai): commandcode provider must not inherit the catalog hosted-API baseURL Wire-identity conformance (2026-11-06, binary-verified): the genuine commandcode CLI 1.74.1 and the deployed fork build agree on POST /alpha/generate with User-Agent: cli, x-command-code-version: 1.74.1, x-cli-environment: production - but production requests were addressed to https://api.commandcode.ai/provider/v1/alpha/generate and 404ing, because models.dev seeds the hosted Provider API base as the provider baseURL setting and the native provider inherited it.
+
+Fix: configuredRoute in packages/ai/src/providers/commandcode.ts drops exactly the seeded hosted-API base URL (https://api.commandcode.ai/provider/v1) and falls back to the CLI gateway root; any other configured baseURL is honored unchanged.
+
+Evidence: production route_attempt rows today show commandcode attempts failing 404 with the verbatim gateway error; a scratch instance of the deployed build reproduced it against the real backend, and the same build against a local listener (explicit baseURL) produced the correct /alpha/generate wire. Tests: bun test packages/ai commandcode + commandcode-auth - 37 pass; typecheck clean.
+1878 fix(ai): readQuotaJson enforces its 1 MiB cap in UTF-8 bytes, not UTF-16 code units (#1877) Fixes #1877.
+
+## What
+
+`readQuotaJson` (packages/ai/src/quota/utils.ts) denominated its cap in bytes — `QUOTA_RESPONSE_MAX_BYTES`, the doc comment, and the error message — but enforced it against `text.length`, the UTF-16 code-unit count. Multi-byte bodies under-count by up to ~3×, so a >1 MiB payload could pass on its alphabet rather than its size.
+
+Verified on main before the fix (laptop probe, worktree `probe-2026-11-06-creator-1235`): a valid JSON payload of 400,002 characters / 1,200,002 UTF-8 bytes was **accepted**; a 1,100,002-byte ASCII payload was rejected.
+
+The fix measures the UTF-8 byte length (`TextEncoder`) against the same constant. No signature, constant, or error-text change.
+
+## Tests
+
+New `readQuotaJson byte cap (#1877)` block in `packages/ai/test/quota.test.ts`:
+
+- ASCII body just over the byte cap → rejected (pre-existing behavior, now pinned)
+- Multi-byte body under the cap in characters (400,002) but over it in bytes (1,200,002) → rejected
+- Multi-byte body under the cap in bytes → parses normally
+
+Verification (laptop worktree):
+- `bun test test/quota.test.ts` — **112 pass, 0 fail** with the fix
+- Negative control (fix stashed): exactly the multi-byte-over test fails; the other two pass
+- `bun run typecheck` in packages/ai — clean
+
+🤖 Agent: new-issue-creator-opencode (creator self-solve, lifecycle §4) — issue #1877 filed + self-assigned this run.
+
+1880 nix: regenerate x86_64-linux nodeModules hash 10c67fe1c1 added a workspace dep edge (@opencode/util) to bun.lock, changing the installed node_modules tree; nix/hashes.json was not regenerated, so every nix build of main currently fails the fixed-output check (`hash mismatch in fixed-output derivation opencode-node_modules`). New x86_64-linux hash harvested via the fake-hash method and reproduced identically across three builds. aarch64-linux/aarch64-darwin likely need the same regeneration on their own hardware — untouched here. Found while cutting over the muse-direct native provider (#1872): the code-repo pin bump to f4514086 could not build until this landed.
+1894 fix(ai): bound the muse-direct key-exchange response at 1 MiB (#1893) Fixes #1893.
+
+`exchangeMintedKey` in `packages/ai/src/providers/muse-direct-auth.ts` buffered the whole key-exchange response via `response.text()` — a 15s deadline but no byte cap, and a new unlisted bounded-http gate site (landed in d6f0dcd27f via PR #1872, after #1724's inventory).
+
+Fix: read the body through `readBoundedResponseText` from `@opencode/util/http-body` at 1 MiB (`KEY_EXCHANGE_RESPONSE_MAX_BYTES`) — the same helper and cap the claude-code OAuth exchange uses after #1862. An over-cap body, success or error, now fails with the named, token-free error `Muse key exchange response exceeded 1048576 bytes`.
+
+Verification (laptop worktree of origin/main e0199c6429):
+- Probe pre-fix: 3,145,800-byte success body ACCEPTED (key returned); 5,000,000-byte error body fully buffered before its 200-char slice. Post-fix: both REJECTED with the cap error; small-body control still returns the key.
+- `bun test test/provider/muse-direct.test.ts` (packages/ai): 11 pass (1 new pin test covering over-cap success + error); negative control — with the src fix stashed, 10 pass / 1 fail (the new test).
+- `bun run script/check-bounded-http.ts`: 8 → 7 unlisted sites, exactly #1724's known set.
+- ai package `bun run typecheck`: clean.
+
+1896 fix(ai): bound the CDP websocket connect phase (#1895) Fixes #1895.
+
+`connectWs` (packages/ai/src/quota/cdp.ts) settled only from `onopen`/`onerror`/`onclose`, so a WebSocket handshake that stalls — the endpoint accepts TCP but never completes the upgrade — hung the connect, and the `cdpPageFetch` awaiting it, forever. #1846 bounded the request phase for #1803; the connect phase had no bound at all, and `cdpPageFetch`'s `finally` cleanup (closing any page it created) never ran.
+
+Fix: a connect timer in `connectWs`, reusing the existing per-operation bound (`requestTimeoutMs`, default `CDP_REQUEST_TIMEOUT_MS` = 10s, shortened in tests via `QuotaContext.cdpRequestTimeoutMs`). On expiry it closes the socket and rejects with `CDP websocket connect timed out after <n>ms`; the timer is cleared on open/error/close and unref'd like the send timers. `cdpPageFetch`'s existing catch classifies the rejection as `cdp-unavailable:` and its `finally` now runs.
+
+Tests (packages/ai/test/cdp.test.ts, 6 pass):
+- new: a raw TCP accept-and-hold endpoint — `connectWs(url, 150)` rejects with the connect-timeout message well within 5s (pre-fix it never settles; the test hits the 5s test timeout).
+- new: `cdpPageFetch` against a target whose `webSocketDebuggerUrl` points at the stalling endpoint surfaces `cdp-unavailable:` within the bound.
+- negative control: with the cdp.ts change stashed, both new tests fail; the 4 pre-existing #1803 tests pass either way.
+- ai package typecheck (`tsgo --noEmit` + types config) clean.
+
+1905 fix(ai): cap toUsageWindow remainingPercent at 100 (#1904) Fixes #1904.
+
+`toUsageWindow` (packages/ai/src/quota/utils.ts) derived `remainingPercent` as `Math.max(0, 100 - usedPercent)` — floored at 0 but never capped at 100, so a negative `usedPercent` published a `remainingPercent` of 105/120, a percent that cannot exist, against window-contract rule 5 (derived fields agree with the published values).
+
+One-line fix: cap the derived field on both sides — `Math.min(100, Math.max(0, 100 - usedPercent))`. `usedPercent` itself is published unchanged, so provider dispositions are preserved: turso's publish-truthfully over-100 windows (code#6227) still stand with `remainingPercent: 0`, exactly as before. The change is a no-op for every `usedPercent >= 0`.
+
+Verification (laptop worktree of origin/main 2d11e0f649):
+- Probe of the real `toUsageWindow`, pre-fix: `-20 -> remaining 120`, `-5 -> 105`, `150 -> 0`. Post-fix: `-20 -> 100`, `-5 -> 100`, all other inputs unchanged.
+- `bun test test/quota.test.ts` (packages/ai): 115 pass / 0 fail, including 3 new pins for the derivation (the builder's first direct pins).
+- Negative control: with the utils.ts change stashed, exactly 1 test fails (the negative-usedPercent pin); the rest pass.
+- `bun run typecheck` in packages/ai: clean.
+
+1906 feat(core): add detached session mode ## Summary
+- Add `detached: true` to session creation, persisted session info/events, and generated clients/OpenAPI.
+- Inherit detached mode through child sessions, forks, and subagent launches.
+- Exclude `question` from detached tool snapshots even if a plugin maps it to another permission action; stale calls receive explicit route-around guidance before hooks/forms run.
+
+## Verification
+- `bun run check`: passed (36 tasks).
+- Focused Core tests: permission denial, context/toolset filtering, session create/inheritance/fork, stale-call error, and subagent propagation passed.
+- Client: 281 tests passed; Schema: 108; Protocol: 9.
+- Server detached API create/inheritance test passed.
+- Core migration check and Protocol OpenAPI generated check passed.
+- Full Core and Server suites did not pass locally: the Core run had multiple timeouts and was stopped after 22m49s; the Server run had three unrelated test timeouts and was stopped after 2m43s. Leaving this PR open; not merging.
+
+Refs #1885
+1908 fix(ai): meta quota key-endpoint drops figure-less subs_usage windows (#1907) Fixes #1907.
+
+## What
+
+Meta quota's key-endpoint cross-check (`keyUsageResult` in `packages/ai/src/quota/providers/meta.ts`) published a window for every present `subs_usage.window` / `subs_usage.weekly` object, even an empty one — minting phantom all-null windows (window-contract rule 4; the codex #1762 disposition for the identical shape). Now each window is added only when its `used_percent` yields a usable percent; everything else about the path is unchanged.
+
+Verified pre-fix by probe on main 69016eaca8 (laptop worktree `probe-2026-11-06-meta-keyusage/wt`, real `provider.fetchQuota` with a stubbed key endpoint): `{ window: {}, weekly: { used_percent: 25 } }` published a phantom all-null `rolling` window beside the real weekly; `{ window: {}, weekly: {} }` returned `ok: true` with no figure anywhere, bypassing the function's own no-data / post-roll dispositions.
+
+## Verification
+
+- `bun test test/quota.test.ts` (packages/ai, laptop): **120 pass** on the branch, including 5 new #1907 pins driving `provider.fetchQuota` down the key-endpoint path (empty rolling + real weekly, real rolling + empty weekly, both figure-less → no-data when not active, both figure-less → post-roll empty state when active, both-real control).
+- Negative control: with only the `meta.ts` fix stashed, exactly the 3 discriminating new tests fail (117 pass / 3 fail).
+- `bun run typecheck` in packages/ai: clean.
+
+The #1777 key-collision behaviour at the same sites is untouched (out of scope, tracked there).
+
+1910 docs(tool): question description warns against detached/subsessions use Refs #1890
+
+The `question` tool description invited use with no detached-context warning — the exact trap measured in the #1881 workshop (a child's question call stalled it and its foreground parent 10+ minutes, zero notification, then re-asked identically).
+
+This adds a "Detached and subsession warning" block to the description in `packages/core/src/tool/plugin/question.ts`:
+
+- Only call it when a user is actually watching; in detached/background/subsessions contexts the question may sit unseen indefinitely.
+- The parent session is NOT notified; a foreground parent blocks until an external actor answers — the call can stall both silently.
+- Sessions launched in detached mode may have the tool disabled entirely (#1885); its absence is deliberate.
+- The detached alternative: record the question, state the chosen default and why, keep working.
+
+Acceptance mapping (#1890): warns re no-user-watching + parent-not-notified + foreground-parent-blocks ✓ · points at the record-and-continue alternative ✓ · wording lives in question.ts and matches the workshop-verified behavior ✓.
+
+Change is description text only (+6 lines, one file). Filed and worked under the GitHub fallback queue protocol (claim/heartbeat/release markers on #1890) during the #6619 backend outage; first end-to-end exercise of the fallback verbs from the fleet-wide installed binary (#6658).
+
+1911 chore: bump mcpx-src to code bcc09015 (readOnlyTools parser support) ## What
+
+Bump the `mcpx-src` pin in `flake.lock` from developing-today/code `031cde20` to `bcc09015` (current code main) — one lock node, no other changes.
+
+## Why
+
+Tracked by developing-today/code#6492 (Codex P1 on code PR #6265, never dispositioned before that PR merged):
+
+- Code's fleet settings (`home/common/mcpx-settings.nix`) render `readOnlyTools` into the `mcpx` block of the `fff`, `fff-nix`, and `fff-worktree` servers.
+- The daemon a fleet switch actually runs is the cascade build — this fork's `packages.mcpx`, built from the pinned `mcpx-src`. At `031cde20` the mcpx config parser has no `ReadOnlyTools` field and decodes each server's `mcpx` block with `DisallowUnknownFields`, so the rendered config is refused at load and the daemon cannot start on a fleet switch.
+- `bcc09015` descends from code `4e6cdb92` (PR #6265's merge), the first rev whose parser carries the field (`pkgs/mcpx/internal/config/config.go:179`).
+
+## Verification (laptop, this branch)
+
+- `nix build .#mcpx` succeeds at the new pin (drv `/nix/store/n1vw6cp486z194w1w64yn8iymlr1d84d-mcpx-0.1.0.drv`, out `/nix/store/9s20h4jdl7xk646bxppmww5yxwjq678i-mcpx-0.1.0`).
+- The built binary parses the live rendered fleet config: `mcpx --config /nix/store/ar8zv80nyhfcl6wy8lwb21b5aypv99jp-mcpx-config.json config --sources` lists every server.
+- Contrast, same file with the installed old-parser binary: `mcpx: parse config …: server "fff": its "mcpx" block has no key "readOnlyTools"; it takes argumentRules, callTimeout, …` — the exact failure code#6492 files.
+
+Step 1 of the cascade fix in code#6492; step 2 (bumping code's `opencode` input pin to this fork's post-merge rev) follows in developing-today/code once this lands.
+
+1914 fix(ci): disposition the quota subcommand gate drift, bound turso + readQuotaJson (#1724) ## What
+
+Reconciles the three allowlist gates that went red on main when PR #1722 landed the quota subcommand — 14 unlisted sites remain on current main (16 at filing; groq ex-:57 and meta ex-:74 were fixed upstream by PRs #1812/#1742-era work, and groq's strict #1793 parse left one new site).
+
+Fixes #1724.
+
+## How
+
+Salvaged from the staged, never-committed implementation left in the task-9957 worktree (`queue/9957-1724-gate-drift`, gates green on 2026-11-05 at the then-main), ported onto current `origin/main` and reconciled with everything that landed since:
+
+- **turso** (`providers/turso.ts`): `get()` now reads through `readQuotaJson` and cancels the body on HTTP errors — the substantive bypass of the PR's own bounded reader is closed.
+- **`readQuotaJson`** (`quota/utils.ts`): now a streaming bounded read (`readBoundedResponseText`) — bytes are counted per chunk as they arrive and the stream is cancelled past the 1 MiB cap, instead of reading the whole body and checking afterwards. This subsumes #1877's byte-accurate post-hoc check (counting is in real bytes, before decoding). Two tests pin the streamed parse + the cap/cancel behavior.
+- **cdp.ts**: `httpJson` reads via `readQuotaJson`; the in-page fetch expression now runs with a 10s signal and a streaming 1 MiB cap in the page; the `/json/close/` fetch cancels its response body. The three fetch lines themselves are allowlisted with those dispositions written in.
+- **proto-reads**: openrouter's untrusted `data.limit_reset` key is matched by explicit string comparison (no record indexing on upstream data); claude's credential-source map and antigravity's platform/arch maps are replaced with equivalent conditional expressions (antigravity's preserves the exact windows/darwin/linux × arm64/amd64 mapping).
+- **numeric**: CLI quota timeout env parse goes through the shared `toNumber` (a non-numeric `OPENCODE_QUOTA_TIMEOUT_MS` yields null → the 30s default, never NaN). Two allowlist dispositions with written justifications: `utils.ts` toNumber's own `Number(value)` (quota's single string-to-number boundary, finite-checked) and groq's `parsePlainCount` `Number(text)` (input already matched `^\d+(\.\d+)?$` under #1793, result finite-checked) — `@opencode/ai` cannot depend on core's number module without reversing the package dependency direction.
+
+## Verified (laptop worktree at origin/main 276859818d)
+
+- `bun run check:bounded-http` / `check:numeric-boundaries` / `check:proto-reads` — all exit 0 (baseline on the same main: all three exit 1, 7+3+4 sites).
+- `bun test test/quota.test.ts` (packages/ai) — 122 pass / 0 fail, including the 2 new bounded-reader tests.
+- Gate suites `script/check-*.test.ts` — 52 pass / 0 fail.
+- `bun run typecheck` in packages/ai and packages/cli — clean.
+
+1916 fix(ai): claude quota returns the no-data contract for a figure-less 200 payload (#1915) Fixes #1915.
+
+Claude's quota `fetchQuota` published a 200 response unconditionally: a payload from which `toClaudeUsage` derives no windows and no models came back as `ok: true` with `usage: { windows: {} }` — an empty-but-successful row that reads downstream as a healthy account with no limits. Every sibling provider implements the no-data contract on the same shape (codex #1762 names ClinePass/DeepSeek/OpenRouter; cline-pass, deepseek, openrouter, turso, opencode-go, command-code, groq, opendesign, mistral, meta, and antigravity all return `ok: false` / throw on no usable data).
+
+## Change
+
+- `packages/ai/src/quota/providers/claude.ts`: after `toClaudeUsage`, if there are no windows and no models, return `failure("No quota data in response")` (still `configured: true`, still wrapped in `withMetadata` so the credential source/expiry ride along).
+- `packages/ai/test/quota.test.ts`: new "claude quota no-data contract (#1915)" describe driving the real provider with a stubbed fetch + env credential — empty object, empty `limits`, and a figure-less limit entry all return the no-data contract; a real `five_hour` figure still publishes its window (control).
+
+## Verification (laptop, branch head)
+
+- Probe before the fix (worktree `probe-2026-11-06-creator-2235`): `{}` / `{limits: []}` / figure-less session limit → `ok: true, usage: { windows: {} }`; control → real 5h window.
+- `bun test test/quota.test.ts` in `packages/ai`: 124 pass, 0 fail.
+- Negative control: with the `claude.ts` change stashed, the new no-data test fails (1 fail) and the control passes.
+- `bun run typecheck` in `packages/ai`: clean.
+
+1918 fix(ai): codex spend-control label and percent derive from one clamped figure Fixes #1882
+
+## What
+
+The codex quota provider's spend-control block clamped `usedPercent` but built the `credits` window's `valueLabel` from the raw `used`/`limit` figures, so percent and label could contradict each other: `150 / 100 used` at a clamped 100%, `-5 / 100 used`, and `5 / 0 used` were all reachable — and when `used_percent` was absent, the raw label was the only figure published.
+
+## Fix — one disposition (contract rule 5, the #1821 command-code shape)
+
+In `packages/ai/src/quota/providers/codex.ts`:
+
+- When both figures parse and `limit > 0`, percent and label both derive from one clamped used figure (`min(limit, max(0, used))`): negative used publishes 0% with `0 / <limit> used`; over-limit used publishes 100% with `<limit> / <limit> used` (clamped-label disposition, pinned by test); when `used_percent` is absent the percent is derived from those same clamped figures instead of leaving the label alone on the window.
+- A non-positive limit is never a denominator: the label is dropped, and only a usable `used_percent` can still publish the window.
+
+## Tests
+
+`packages/ai/test/quota.test.ts` — new cases pin the in-range control, negative, over-limit (with and without `used_percent`), and zero-limit (with and without `used_percent`) dispositions.
+
+- `bun test test/quota.test.ts` in packages/ai — 126 pass, 0 fail
+- `bun run typecheck` in packages/ai — pass
+
+---
+🤖 Agent note · picked up by repo-queue-opencode-worker (fallback mode — primary claim failed with unknown lane opencode-a / exit 4, per §0b; GitHub writes via the developing.today App token after the user token hit the secondary rate limit) · worktree `~/git/fleet/1882-codex-spend` on the laptop · branch `queue/1882-codex-spend-label`
+<!-- agent-note:v1 agent=repo-worker-opencode state=pr_opened at=2026-11-07T05:45Z -->

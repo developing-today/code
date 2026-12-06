@@ -35,13 +35,35 @@
 // one-off recovery comment when the hold clears.
 //
 // Runs on the laptop (systemd user timer, every ~5 min; also runnable
-// by hand: `node agy-lane-keeper.mjs [--dry-run]`).
+// by hand: `node agy-lane-keeper.mjs [--dry-run]`). Parse strictly
+// before reading state, spawning lanes or writing files (#3352).
 import { spawn, execFileSync } from "node:child_process";
 import {
   readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, openSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+
+const USAGE = "Usage: node agy-lane-keeper.mjs [--dry-run]";
+function parseArgs(argv) {
+  const seen = new Set();
+  const options = { dryRun: false };
+  for (const token of argv) {
+    if (token !== "--dry-run") throw new Error(`unrecognised argument: ${token}`);
+    if (seen.has(token)) throw new Error(`${token} was given more than once`);
+    seen.add(token);
+    options.dryRun = true;
+  }
+  return options;
+}
+
+let OPTIONS;
+try {
+  OPTIONS = parseArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`[agy-lane-keeper] usage error: ${error.message}\n${USAGE}`);
+  process.exit(2);
+}
 
 const HOME = homedir();
 const HERE = dirname(new URL(import.meta.url).pathname);
@@ -59,12 +81,13 @@ const NOTIFY_RETRY_MS = 30 * 60 * 1000; // a failed notice retries after 30m
 const FLEET_BIN = process.env.FLEET_BIN || join(HOME, ".local/bin/fleet");
 const ISSUE_REPO = "developing-today/code";
 const ISSUE_NUM = "16612";
-const DRY = process.argv.includes("--dry-run");
+const DRY = OPTIONS.dryRun;
 
 function log(...a) {
   const line = new Date().toISOString() + " [agy-lane-keeper] " + a.join(" ");
   console.log(line);
   try {
+    if (DRY) return;
     mkdirSync(dirname(LOG_FILE), { recursive: true });
     writeFileSync(LOG_FILE, line + "\n", { flag: "a" });
   } catch {}
@@ -82,6 +105,7 @@ function readState() {
   catch { return { date: "", launchedToday: 0 }; }
 }
 function writeState(s) {
+  if (DRY) return;
   mkdirSync(dirname(KEEPER_STATE), { recursive: true });
   writeFileSync(KEEPER_STATE, JSON.stringify(s, null, 2));
 }
@@ -135,6 +159,7 @@ function readHold() {
   return null;
 }
 function writeHold(h) {
+  if (DRY) return;
   mkdirSync(LANE_DIR, { recursive: true });
   writeFileSync(HOLD_FILE, JSON.stringify(h, null, 2));
 }

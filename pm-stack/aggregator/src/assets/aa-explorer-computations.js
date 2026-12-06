@@ -391,7 +391,11 @@ export function projectTask(e, settings, aaPoints, caiPoints) {
   }
   var timing = pjTiming(e, aaPoints, caiPoints);
   var time = null;
-  if (timing && timing.tps) time = turns * ((timing.ttft || 0) + answer / timing.tps + (Number(settings.overheadSec) || 0));
+  if (timing && timing.tps) {
+    var throughputFactor = Number(settings.throughputFactor) || 1;
+    var latencyFactor = Number(settings.latencyFactor) || 1;
+    time = turns * (((timing.ttft || 0) * latencyFactor) + answer / (timing.tps * throughputFactor) + (Number(settings.overheadSec) || 0));
+  }
   return { cost: cost, time: time, band: band };
 }
 
@@ -794,6 +798,27 @@ export function capPointsPerBand(rows, maxPer, bandOf) {
     seen[b]++;
     return true;
   });
+}
+
+// The Model Explorer's user-pinned comparison tray is a bounded,
+// order-preserving set of catalog keys. Keep this transition pure so the
+// browser and its model-based oracle exercise the same six-item rule.
+export function toggleCompareSelection(selected, modelId, limit) {
+  var rawLimit = Number(limit);
+  var max = limit == null || !isFinite(rawLimit) ? 6 : Math.max(0, Math.floor(rawLimit));
+  var out = [];
+  var seen = Object.create(null);
+  if (Array.isArray(selected)) {
+    selected.forEach(function (id) {
+      if (typeof id !== "string" || !id || seen[id] || out.length >= max) return;
+      seen[id] = true;
+      out.push(id);
+    });
+  }
+  if (typeof modelId !== "string" || !modelId) return out;
+  if (out.indexOf(modelId) >= 0) return out.filter(function (id) { return id !== modelId; });
+  if (out.length >= max) return out;
+  return out.concat([modelId]);
 }
 
 export function resolveMagnify(mag) {
