@@ -51,6 +51,8 @@ cbor-core = { version = "=0.10.1", features = ["serde"] }
 # base64url path segments for b64 namespaces (id_namespace.rs, #10981).
 base64 = "0.23"
 futures-lite = "2"
+# Recovery-code keys use the settled HKDF-SHA-256 construction (#5888).
+hkdf = "0.13"
 # IDNA host normalisation for id:// URLs (id_uri.rs, #10980).
 idna = "1"
 iroh = "1"
