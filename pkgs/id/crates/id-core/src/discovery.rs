@@ -785,7 +785,10 @@ mod tests {
         // Equal timestamps still use the content tie rule, but a captured
         // replay cannot make the already-stale peer live again.
         discovery.update(make_announcement_at(1, Some("tie"), 2, timestamp));
-        assert_eq!(discovery.all_peers()[0].announcement.name, Some("tie".to_owned()));
+        assert_eq!(
+            discovery.all_peers()[0].announcement.name,
+            Some("tie".to_owned())
+        );
         assert!(discovery.peers().is_empty());
         assert_eq!(discovery.stale_peers().len(), 1);
 
