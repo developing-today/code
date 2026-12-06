@@ -32,6 +32,7 @@ final class Fleet {
 
     private static final String PREFS = "fleet";
     private static final String KEY_TOKEN = "token";
+    private static final String KEY_DEVICE_ID = "deviceId";
     private static final String KEY_VERIFIER = "verifier";
     private static final String KEY_VERIFIER_AT = "verifierAt";
     private static final String KEY_SUMMARY = "summary";
@@ -50,6 +51,11 @@ final class Fleet {
 
     static boolean linked(Context context) {
         return prefs(context).getString(KEY_TOKEN, null) != null;
+    }
+
+    /** The non-secret id of this linked phone, or null before linking. */
+    static String deviceId(Context context) {
+        return prefs(context).getString(KEY_DEVICE_ID, null);
     }
 
     /** The verifier of a link that is waiting for approval, or null. */
@@ -98,8 +104,16 @@ final class Fleet {
             Answer answer =
                     request(context, "POST", "/console/device/link", null, new JSONObject().put("verifier", verifier).toString());
             if (answer.code == 200) {
-                String token = new JSONObject(answer.body).getString("token");
-                prefs(context).edit().putString(KEY_TOKEN, token).remove(KEY_VERIFIER).remove(KEY_VERIFIER_AT).apply();
+                JSONObject linked = new JSONObject(answer.body);
+                String token = linked.getString("token");
+                String deviceId = linked.getString("id");
+                prefs(context)
+                        .edit()
+                        .putString(KEY_TOKEN, token)
+                        .putString(KEY_DEVICE_ID, deviceId)
+                        .remove(KEY_VERIFIER)
+                        .remove(KEY_VERIFIER_AT)
+                        .apply();
                 return LINKED;
             }
             return answer.code == 404 ? WAITING : FAILED;
@@ -117,17 +131,27 @@ final class Fleet {
         try {
             Answer answer = request(context, "GET", "/console/device/summary", token, null);
             if (answer.code == 200) {
-                new JSONObject(answer.body); // kept only if it reads as a summary
-                prefs(context)
+                JSONObject summary = new JSONObject(answer.body);
+                SharedPreferences.Editor edit = prefs(context)
                         .edit()
                         .putString(KEY_SUMMARY, answer.body)
-                        .putLong(KEY_FETCHED, System.currentTimeMillis())
-                        .apply();
+                        .putLong(KEY_FETCHED, System.currentTimeMillis());
+                String deviceId = summary.optString("deviceId", "");
+                if (!deviceId.isEmpty()) {
+                    edit.putString(KEY_DEVICE_ID, deviceId);
+                }
+                edit.apply();
                 return true;
             }
             // The owner removed this phone: forget the token and what it read.
             if (answer.code == 401 && new JSONObject(answer.body).optBoolean("unlinked", false)) {
-                prefs(context).edit().remove(KEY_TOKEN).remove(KEY_SUMMARY).remove(KEY_FETCHED).apply();
+                prefs(context)
+                        .edit()
+                        .remove(KEY_TOKEN)
+                        .remove(KEY_DEVICE_ID)
+                        .remove(KEY_SUMMARY)
+                        .remove(KEY_FETCHED)
+                        .apply();
             }
             return false;
         } catch (Exception failed) {

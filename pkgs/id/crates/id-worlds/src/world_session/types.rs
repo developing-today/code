@@ -99,6 +99,12 @@ pub trait SessionIo: Send {
     fn authenticated_caller_account(&self) -> Option<&str> {
         None
     }
+
+    /// Identity-free outbound send counters for this connection, when the
+    /// session runner provides them.
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        None
+    }
 }
 
 /// Tunables for [`run_session_with`].
@@ -336,6 +342,13 @@ pub(crate) enum ClientFrame {
     DownloadModuleAdmin {
         admin_token: String,
         module_hash: String,
+    },
+    /// Admin-only, one-shot, read-only update discovery for the active bundle.
+    /// Offered records are verified and filtered to newer releases of its line;
+    /// no payload fetch, policy change or install is performed.
+    DiscoverUpdates {
+        admin_token: Option<String>,
+        offered: Vec<crate::program_bundle::BundleRecord>,
     },
     /// Admin: export the bounded ordered history, including host events.
     EventHistoryAdmin {
@@ -784,6 +797,11 @@ pub(crate) enum ServerFrame<'a> {
     ModuleEnd {
         module_hash: String,
     },
+    /// Verified availability and indexed verification failures; never an apply.
+    UpdatesDiscovered {
+        candidates: Vec<crate::program_bundle::ProgramIdentity>,
+        unverified: Vec<(usize, String)>,
+    },
     /// Starts an admin-only ordered event-history transfer.
     EventHistoryBegin {
         world_id: String,
@@ -878,6 +896,9 @@ pub(crate) enum ServerFrame<'a> {
         /// error, so their serialized shape is unchanged.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
+        /// Whether the caller may retry this refusal after capacity recovers.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        retryable: Option<bool>,
     },
     /// A pointer event the host refused (#1831 slice S2): the event the
     /// environment cannot produce, or that the target app did not
