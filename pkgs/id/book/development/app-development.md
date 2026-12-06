@@ -142,9 +142,9 @@ bash pkgs/id/examples/tutorials/notes-wall/verify.sh
 
 - **Terminal (roc-stdio):** pipes `add …`, an ESC-laden `add` and `export` into `stdio/notes-wall-stdio`. It checks the numbered notes, the export line and zero `0x1B` bytes.
 - **Web (roc-web-wasm):** instantiates `web/notes-wall-web.wasm` through the shipped browser runtime `examples/roc-web-wasm/web/runtime.mjs`, the same module the browser launcher uses. It checks ABI version 1, that the view is `semantic/1` and contains the note, the `records` JSON, and that a snapshot restored into a fresh instance reproduces the records.
-- **HTTP, Gemini and telnet (`id serve`):** stages `app.toml` and `program/notes-wall.wasm` into a scratch `--apps-dir` and starts a real `id serve --ephemeral --no-relay --no-gossip --no-mdns --bind 127.0.0.1 … --html-port 0 --gemini-port 0 --telnet-port 0 --telnet-line-mode`. It reads the ephemeral ports and the Gemini TLS fingerprint from the `platform …` lines the server prints, then probes with the dependency-free clients in `tests/e2e_multiplatform/lib/probes/`. HTML: `GET /native/notes-wall` shows the empty wall, and `POST action=add hello from http` shows the note. Gemini: `/apps/notes-wall` answers status `20`, TOFU-pinned to the printed fingerprint, with the same heading and text. Telnet line mode: `add hello from telnet` echoes the note with zero `0x1B` bytes. The server is killed and the scratch directory removed when the run ends.
+- **HTTP, Gemini and telnet (`id serve`):** stages `app.toml` and `program/notes-wall.wasm` into a scratch `--apps-dir` and starts a real `id serve --ephemeral --no-relay --no-gossip --no-mdns --bind 127.0.0.1 … --html-port 0 --gemini-port 0 --telnet-port 0 --telnet-line-mode`. It reads the ephemeral ports and the Gemini TLS fingerprint from the `platform …` lines the server prints, then probes with the dependency-free clients in `tests/e2e_multiplatform/lib/probes/`. HTML: `GET /native/notes-wall` shows the empty wall, and `POST action=add hello from http` shows the note. Gemini: `/apps/notes-wall` answers status `20`, TOFU-pinned to the printed fingerprint, with the same heading, text, `Status: READY notes-wall notes=0` and `/apps/notes-wall/action/export` action link. Telnet line mode: `add hello from telnet` updates state (`Status: ADDED notes=1`) and renders the lowered list item (`- hello from telnet`) with zero `0x1B` bytes. The server is killed and the scratch directory removed when the run ends.
 
-Measured on 2026-12-04 at branch `feat/id-integrity-and-fanout` (base `492cdecb3` plus this change), with the pinned Roc `nightly-2026-10-04-130536d` and an existing `pkgs/id/target/debug/id`: `All (85) tests passed` (11 app expects, 74 from the shared package), three builds, `specializations OK: 1 entry, 8 platforms, 46 catalogue capabilities checked`, `notes-wall verify: ALL 19 CHECKS PASSED`, about 22 s wall time. The `id` binary is not rebuilt by the script; set `ID_BIN` to use another one. A missing artifact or binary fails the run; nothing is skipped silently.
+Measured on 2026-12-06 on branch `feat/id-integrity-and-fanout` (Phase 4 contract baseline plus this change), with the pinned Roc `nightly-2026-10-04-130536d` and an existing `pkgs/id/target/debug/id`: `All (85) tests passed` (11 app expects, 74 from the shared package), three builds, `specializations OK: 1 entry, 8 platforms, 46 catalogue capabilities checked`, `notes-wall verify: ALL 20 CHECKS PASSED`, about 22 s wall time. The `id` binary is not rebuilt by the script; set `ID_BIN` to use another one. A missing artifact or binary fails the run; nothing is skipped silently.
 
 Each surface gets its own instance of the app. HTTP, Gemini and telnet sessions in one `id serve` do not share a model, so the verifier asserts each surface independently. A shared multiplayer world is the `id serve --world` path in [Worlds and the Roc guest runtime](../concepts/worlds.md).
 
@@ -173,7 +173,7 @@ requires_capabilities = ["fs.sandbox.write"]
 
 Why a sidecar file: the shipped `AppManifest` parser has `#[serde(deny_unknown_fields)]`, so a `[specializations]` table inside `app.toml` would make `id serve` refuse the app. Track D's own example names `fs.scoped`, which is not in the shipped capability catalogue. The tutorial uses the shipped name `fs.sandbox.write` (class `fs.sandbox` in `cap_class.rs`).
 
-`verify_specializations.py` is today's only enforcement. It parses both files with Python's `tomllib` and fails on:
+`verify_specializations.py` enforces this in the tutorial runner, and [`crates/id-caps/src/specialization.rs`](../../crates/id-caps/src/specialization.rs) now implements the matching Rust contract (`parse_specializations_toml`, `validate_specializations`, `evaluate_specializations`, and `SpecializationPreflight::render_parity_card`), exercised directly against this tutorial's `specializations.toml` across all eight platforms by `cargo test -p id-caps --test platform_conformance_kit`. Runtime host enforcement and `app.toml` promotion remain follow-up work. Both validators parse the declaration and fail on:
 
 - a missing or mistyped key, or an unknown one;
 - a `kind` or `divergence` outside the closed enums;
@@ -197,11 +197,11 @@ What is real today, and what is not:
 
 | Piece | Status |
 | --- | --- |
-| The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 19 assertions against real binaries |
+| The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 20 assertions against real binaries |
 | `export` recording the request in the model on every platform | **Shipped**: a pure `update` branch, covered by expects and the stdio check |
-| Declaration format, validation, and pre-flight card text | **Designed**: validated and rendered by the tutorial script only |
-| A host actually writing files for `export` on `roc-world` | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus IDEA-0447 host enforcement |
-| Hosts refusing undeclared specializations; signed specialization manifest | **Designed** (Track D §2.3, IDEA-0447); upstream `platform_declaration.rs` reserves the `specializations` extension name |
+| Declaration format, validation, and pre-flight card text | **Library contract landed; host serving designed**: validated and rendered by both `verify_specializations.py` and `id-caps::specialization` (`cargo test -p id-caps --test platform_conformance_kit`); pre-flight wire endpoints remain unshipped |
+| A host actually writing files for `export` on `roc-world` | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus runtime host enforcement (`IDEA-0447` / `IDEA-0533`) |
+| Hosts refusing undeclared specializations; signed specialization manifest | **Library contract landed; runtime enforcement designed** (`IDEA-0447` / `IDEA-0533`): `id-caps::specialization` computes canonical digests and evaluates pre-flight parity in Rust, and `platform_declaration.rs` reserves the `specializations` extension name; `app.toml` promotion and host refusal remain follow-up |
 
 ## Choosing a purity level and effects
 
@@ -221,6 +221,12 @@ The same app meets two kinds of transport:
 - **Pull transports** (Gemini, Gopher, plain HTTP pages) answer one request at a time. Design views that make sense as a fresh page: status in text, actions as links or inputs, nothing that depends on animation.
 
 `notes-wall` passes both tests: every view is a complete page, and every action is a single line command. For real shared state across participants, host the program as a world (`id serve --world`); the capability and journal rules in [Capabilities, ceilings and providers](../concepts/capabilities.md) then apply.
+
+Further reading for apps that grow beyond a single self-contained model:
+
+- [Data: store pluralism, graph access patterns, and namespaces](../research/research-data.md) — content-addressed blob objects (`id.blob/v1`), graph-native journals (`id.journal/v1`), and per-namespace store profiles.
+- [Graph access, live query, and OCAP: who may ask the graph what](../research/research-graph-access.md) — live queries, external graph edits, and query capabilities.
+- [Apps: kinds not yet built, a starter library, and fantasy consoles](../research/research-apps.md) — graph-manipulating app kinds, user-supplied assets, and the starter conformance library.
 
 ## What changes as the app matures?
 
