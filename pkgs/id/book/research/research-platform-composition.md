@@ -4,6 +4,8 @@ _Track D of the ID research fan-out ([#18437](https://github.com/developing-toda
 
 _Companion chapter: `research-platforms.md` (also Track D) covers the declaration artefact and the pre-flight template; this chapter covers the component catalogue, the requirement-expression design, composition, the Kitty/companion platform, and the conformance kit._
 
+> **Status update (2026-12-06, Phase 4):** Foundational Rust library contracts for §2–§5 and §8 landed in Phase 4 (`#18437`): `pkgs/id/crates/id-caps/src/cap_expr.rs` (`IDEA-0446` / `IDEA-0534`), `pkgs/id/crates/id-caps/src/preflight.rs` (`preflight_with_expr`), `pkgs/id/crates/id-caps/src/specialization.rs` (`IDEA-0447` / `IDEA-0533`), `pkgs/id/crates/id-caps/src/composition_purity.rs` (`WorldPurityVector`, `evaluate_dual_vector`, `EmbedBreach`), `pkgs/id/crates/id-caps/src/conformance_kit.rs` (`IDEA-0452` / `IDEA-0529` / `IDEA-0539`), and `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs` (see [Platform development: declarations and pre-flight](../development/platform-development.md)). Client/server pre-flight wire negotiation (`SessionCapabilityAgreement` handshake), runtime `id serve` enforcement, `semantic/2` lowerers, `id-companion/1` processes, and ECS projection benchmarks remain follow-up work.
+
 ## The answer first
 
 A platform in ID is not a port. It is a **declared, composable bundle**: a component vocabulary it can render, a capability set it can grant, and a set of specializations it honestly admits are not portable. The research converges on five claims:

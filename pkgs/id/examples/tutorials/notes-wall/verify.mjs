@@ -132,12 +132,19 @@ try {
   const gemBody = gem.body ?? gem.bodyText ?? "";
   check(gem.ok && String(gem.status) === "20", `Gemini /apps/notes-wall answers 20 (status=${gem.status} error=${gem.error ?? ""})`);
   check(gemBody.includes("Notes wall") && gemBody.includes("Pinned notes:"), "Gemini capsule shows the same semantic text");
+  check(
+    gemBody.includes("Status: READY notes-wall notes=0") && gemBody.includes("/apps/notes-wall/action/export"),
+    "Gemini capsule shows READY status and export action link",
+  );
   check(!hasEsc(gemBody), "Gemini body contains zero 0x1B bytes");
 
   // Telnet line mode (roc-telnet terminal)
   const tel = await connectTelnet({ port: urls.telnet, inputs: ["add hello from telnet"], timeoutMs: 10000, settleMs: 800 });
   check(tel.ok !== false, `telnet session connected (error=${tel.error ?? ""})`);
-  check(tel.text.includes("hello from telnet"), "telnet line mode shows the pinned note");
+  check(
+    tel.text.includes("Status: ADDED notes=1") && tel.text.includes("- hello from telnet"),
+    "telnet line mode updates state and renders the lowered pinned note",
+  );
   check(!tel.hasAnsiEscape && !hasEsc(tel.text), "telnet line mode output contains zero 0x1B bytes");
 } finally {
   if (child && child.exitCode === null) child.kill("SIGTERM");

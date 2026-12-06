@@ -1,12 +1,15 @@
 # Sidecar specialization declaration for the notes-wall tutorial app.
 #
-# DESIGNED FORMAT, NOT SHIPPED: keys follow Track D section 2.3
+# FORMAT STATUS: keys follow Track D section 2.3
 # (doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md).
 # The shipped `AppManifest` parser uses `deny_unknown_fields` and would reject a
 # `[specializations]` table inside app.toml, so the declaration lives beside it.
-# No host reads this file today; `verify.mjs` validates it and renders the
-# pre-flight card other-platform clients would see (labelled as simulated).
-# Promotion into app.toml + host enforcement is IDEA-0447.
+# `verify_specializations.py` validates this file and renders the simulated
+# pre-flight cards; `pkgs/id/crates/id-caps/src/specialization.rs` now also
+# parses, validates, and evaluates this exact format in Rust (exercised directly
+# by `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs`). Runtime host
+# enforcement, pre-flight wire endpoints, and `app.toml` promotion remain
+# follow-up work (IDEA-0447 / IDEA-0533).
 
 [specializations]
 schema_version = 1

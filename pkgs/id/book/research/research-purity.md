@@ -2,6 +2,8 @@
 
 _Track G of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-03 against `main` at `feef64b0b8`. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). Code observations name files under `pkgs/id/` and were read at that revision; nothing here was built or run. Where a statement is an inference rather than a reading, it says so._
 
+> **Status update (2026-12-06, Phase 4):** After this snapshot, `app_level.rs` (#18744) landed upstream, and Phase 4 (`#18437`) landed the 6-level `PurityLevel` lattice (`L1Pure..L6GathererPipeline` plus fail-closed `UnscopedImpure`) with an exhaustive 58-provider bijection in `pkgs/id/crates/id-caps/src/world_caps/purity.rs`, plus the dual-vector embed/integrate evaluator (`WorldPurityVector`, `evaluate_dual_vector`, `EmbedBreach`) in `pkgs/id/crates/id-caps/src/composition_purity.rs` (`IDEA-0451` / `IDEA-0615`), verified in `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs`. Wiring purity findings into `ceiling_audit.rs`, pinning Wasmtime determinism options (`IDEA-0616`), building `RuntimeMemoCache` (`IDEA-0617`), `ID-PCAP-v1` phase captures (`IDEA-0620`), and promoting declared levels into `BundleManifest` / runtime hosts remain follow-up work.
+
 ## The answer first
 
 ID already classifies purity, but only per capability, never per app. No world, library or bundle declares a level, so no client or operator can rely on one yet. The six-level sketch in the prompt is the right vocabulary, with three refinements.
