@@ -1567,6 +1567,7 @@ mod tests {
         );
         // Coordinator records fix their wire shape in this packet too.
         let started = CoordinatorJournalEntry::HandoffStarted {
+            destination_jurisdiction: None,
             handoff_id: "ab".repeat(16),
             entity_ref: "entity-1".to_owned(),
             source_region: "region-a".to_owned(),
