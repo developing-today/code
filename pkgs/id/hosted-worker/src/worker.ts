@@ -379,7 +379,13 @@ export default {
       if (tenantDatabaseId !== null && binding.tenantBackend !== "d1") {
         throw new FailClosed(503, "invalid_tenant_database_record", "central registry associates a D1 id with a non-D1 tenant");
       }
-      const useTenantWorker = tenantDatabaseId !== null;
+      // A D1 database id selects the script identity, but does not
+      // prove that its script-local UserDO contains this tenant's
+      // existing state. Keep the old UserDO authoritative until the
+      // platform publishes a verified activation record.
+      const activation = binding.tenantWorkerActivation ?? null;
+      const useTenantWorker =
+        tenantDatabaseId !== null && activation !== null && activation.databaseId === tenantDatabaseId.toLowerCase();
       const stub = useTenantWorker
         ? tenantWorkerStub(env.TENANT_WORKERS, tenantDatabaseId)
         : userStub(env.USERS, bindingId, jurisdiction);

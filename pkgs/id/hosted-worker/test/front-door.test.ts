@@ -411,6 +411,7 @@ test("the front door resolves account and binding state from the central tenancy
     "0002_identity_link.sql",
     "0003_d1_database_id.sql",
     "0004_event_log_residency.sql",
+    "0005_tenant_worker_activation.sql",
   ]) {
     db.exec(readFileSync(new URL(`../tenancy/migrations/${name}`, import.meta.url), "utf8"));
   }
@@ -681,6 +682,7 @@ test("the front door reads the tenant's lifecycle from the central tenancy schem
     "0002_identity_link.sql",
     "0003_d1_database_id.sql",
     "0004_event_log_residency.sql",
+    "0005_tenant_worker_activation.sql",
   ]) {
     db.exec(readFileSync(new URL(`../tenancy/migrations/${name}`, import.meta.url), "utf8"));
   }
