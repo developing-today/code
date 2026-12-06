@@ -10,7 +10,7 @@ The actor places the candidate in the existing function runtime, persists its co
 
 ## Verification
 
-Verified when the production-open source submission test observes successive function outputs from server-compiled source, an unchanged whole-world install, and the previous output after compile/activation/placement refusal. A controlled compiler executable maps source fixtures to real Wasm modules; this proves orchestration and trust-boundary plumbing, not compatibility with a tracked Roc release. Existing compiler-specific tests remain responsible for Roc toolchain correctness.
+Verified when the production actor/service source submission test observes successive function outputs from server-compiled source, an unchanged whole-world install, and the previous output after compile/activation/placement refusal. A controlled compiler executable maps source fixtures to real Wasm modules; this proves orchestration and trust-boundary plumbing, not compatibility with a tracked Roc release. Existing compiler-specific tests remain responsible for Roc toolchain correctness.
 
 ## Limits
 

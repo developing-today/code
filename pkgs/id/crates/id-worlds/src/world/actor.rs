@@ -2046,6 +2046,15 @@ impl WorldActor {
                         matches!(artifact.provenance, ModuleProvenance::SourceBuild(_)),
                         "function publication requires server-compiled source"
                     );
+                    let effective = self.caps_report()?.effective;
+                    anyhow::ensure!(
+                        artifact
+                            .interface
+                            .granted()
+                            .iter()
+                            .all(|grant| effective.contains(grant)),
+                        "function grants exceed the world's current effective capabilities"
+                    );
                     let previous_checkpoint = self
                         .function_tick_runtime_dir
                         .as_deref()
