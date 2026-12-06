@@ -656,7 +656,10 @@ mod tests {
             canonical("id://b%C3%BCcher.example/docs/x"),
             "id://xn--bcher-kva.example/docs/x"
         );
-        assert_eq!(canonical("id://[2001:DB8::1]:7/ns"), "id://[2001:db8::1]:7/ns");
+        assert_eq!(
+            canonical("id://[2001:DB8::1]:7/ns"),
+            "id://[2001:db8::1]:7/ns"
+        );
     }
 
     #[test]
