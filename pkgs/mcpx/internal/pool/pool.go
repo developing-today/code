@@ -358,6 +358,24 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
+			if !legacy && alreadyAttachedRefusal(err) {
+				// A supervisor can still have the previous transport attached
+				// briefly after its pool entry was retired. That refusal is
+				// transient: retry before recording a pool-wide start failure
+				// and making the next caller trip over restart cooldown.
+				deadline := time.Now().Add(probeRedialBudget)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) {
+					select {
+					case <-ctx.Done():
+					case <-time.After(probeRedialInterval):
+					}
+					if ctx.Err() != nil {
+						err = ctx.Err()
+						break
+					}
+					in, err = p.startLane(ctx, legacy, rs)
+				}
+			}
 
 			p.mu.Lock()
 			p.starting--
@@ -423,6 +441,11 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			return nil, err
 		}
 	}
+}
+
+func alreadyAttachedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "already attached")
 }
 
 // followLegacy reports whether this acquisition should get a legacy-only
