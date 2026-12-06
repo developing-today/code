@@ -43,6 +43,18 @@ These tests pin specific behaviors of the starter. A passing test is evidence fo
 
 No entry above establishes Gemini behavior or the complete four-surface exercise. Keep a separate observation for the adapter you use, and identify whether it merely renders a view or accepts guest input. See the [starter catalogue](../research/research-apps.md#first-witnesses-the-repository-already-ships) for the structured screen and bounded-grid recipes.
 
+## Gemini guest contract witness
+
+The standalone [`roc-gemini` demo](../../examples/roc-gemini/demo.roc) is a small interactive guest using the same eight-function program contract as [`roc-world`](../../examples/roc-world/platform.roc): `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore`. Its view contains a semantic page and an `inc` action; the guest's built-in expectations check that `inc` advances the count and that the view is semantic. The source-driven docs test compares both platform contracts and the demo's program record, then checks those two behaviors. The standalone platform serves semantic output as Gemtext and exposes Gemini input prompts, as documented by the [`roc-gemini` example](../../examples/roc-gemini/README.md).
+
+Run the guest's behavior checks with:
+
+```sh
+roc test pkgs/id/examples/roc-gemini/demo.roc
+```
+
+This is a Gemini guest contract witness; it does not establish the unchanged four-surface counter walkthrough, a live TLS request, or complete four-surface conformance. Those checks remain part of the App Development demo.
+
 ## Add a specialization without breaking the baseline
 
 Keep the counter's core flow independent of specialised storage. Treat an optional dedicated per-app folder as a new, separately declared requirement of the extension, never an ambient host path. Run the [platform pre-flight](platform-development.md) against the new offer and keep a refusal or a portable path visible when the provider is absent. This chapter does not implement folder writing or claim that any given adapter offers it.
