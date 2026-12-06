@@ -42,20 +42,57 @@ func (a *App) CmdInstall(_ context.Context, args []string) error {
 }
 
 func openCodeProjectConfigPath() (string, error) {
-	// OpenCode merges project configs from the project root and .opencode,
-	// with .opencode taking precedence. Update the effective file when one
-	// exists; otherwise create the root JSONC config.
+	// Walk highest precedence first. The first declared mcpx server governs,
+	// even when inherited from a lower config; returning its file lets the
+	// installer refuse a conflict or leave an identical entry byte-for-byte
+	// unchanged instead of shadowing it in the selected config.
+	selected := ""
 	for _, path := range []string{
 		filepath.Join(".opencode", "opencode.jsonc"),
 		filepath.Join(".opencode", "opencode.json"),
 		"opencode.jsonc",
 		"opencode.json",
 	} {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("inspect OpenCode config %s: %w", path, err)
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return "", fmt.Errorf("read OpenCode config %s: %w", path, err)
+		}
+		if selected == "" {
+			selected = path
+		}
+		standard, err := hujson.Standardize(raw)
+		if err != nil {
+			return "", fmt.Errorf("parse OpenCode config %s: %w", path, err)
+		}
+		top, err := decodeConfigObject(standard)
+		if err != nil {
+			return "", fmt.Errorf("read OpenCode config %s: %w", path, err)
+		}
+		mcpRaw, ok := top["mcp"]
+		if !ok {
+			continue
+		}
+		mcp, err := decodeConfigObject(mcpRaw)
+		if err != nil {
+			return "", fmt.Errorf("OpenCode config %s: mcp must be an object: %w", path, err)
+		}
+		serversRaw, ok := mcp["servers"]
+		if !ok {
+			continue
+		}
+		servers, err := decodeConfigObject(serversRaw)
+		if err != nil {
+			return "", fmt.Errorf("OpenCode config %s: mcp.servers must be an object: %w", path, err)
+		}
+		if _, ok := servers[openCodeServerName]; ok {
+			return path, nil
+		}
+	}
+	if selected != "" {
+		return selected, nil
 	}
 	return "opencode.jsonc", nil
 }

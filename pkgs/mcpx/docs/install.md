@@ -95,5 +95,9 @@ See [OpenCode's MCP server configuration](https://opencode.ai/docs/mcp-servers/)
 
 The command preserves existing JSONC comments, reports an unchanged entry as
 already installed, and refuses to replace a different `mcp.servers.mcpx`
-definition. It installs the MCP tool surface only; plugin files and session
+definition. The first mcpx definition in the precedence order above governs,
+including entries inherited from a lower project config: an identical entry
+leaves every file unchanged, and a conflicting entry is refused. An entry in a
+higher project config takes precedence over any lower definition.
+It installs the MCP tool surface only; plugin files and session
 identity setup remain separate.

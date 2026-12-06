@@ -267,6 +267,72 @@ func TestCmdInstallOpenCodePrefersEffectiveDotOpencodeConfig(t *testing.T) {
 	}
 }
 
+// Oracle: OpenCode replaces a same-name server at higher precedence rather
+// than merging it. The first definition must decide install's outcome, and
+// either a conflict or an identical effective server leaves all bytes intact.
+func TestCmdInstallOpenCodeHonorsInheritedServer(t *testing.T) {
+	const same = `{"mcp":{"servers":{"mcpx":{"type":"local","command":["mcpx","serve"],"codemode":false}}}}`
+	const different = `{"mcp":{"servers":{"mcpx":{"type":"remote","url":"https://example.invalid/mcp"}}}}`
+	paths := []string{
+		filepath.Join(".opencode", "opencode.jsonc"),
+		filepath.Join(".opencode", "opencode.json"),
+		"opencode.jsonc",
+		"opencode.json",
+	}
+	for _, tc := range []struct {
+		name     string
+		upper    string
+		lower    string
+		conflict bool
+	}{
+		{"inherited conflict", "{\n// unrelated upper config\n\"model\":\"example/model\"\n}\n", different, true},
+		{"inherited identical", "{\n// unrelated upper config\n\"model\":\"example/model\"\n}\n", same, false},
+		{"upper identical overrides lower conflict", same, different, false},
+		{"upper conflict overrides lower identical", different, same, true},
+	} {
+		for upper := 0; upper < len(paths); upper++ {
+			for lower := upper + 1; lower < len(paths); lower++ {
+				t.Run(tc.name+"/"+paths[upper]+"/"+paths[lower], func(t *testing.T) {
+					dir := t.TempDir()
+					for path, content := range map[string]string{paths[upper]: tc.upper, paths[lower]: tc.lower} {
+						full := filepath.Join(dir, path)
+						if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					t.Chdir(dir)
+					out, err := captureStdout(t, func() error {
+						return (&App{}).CmdInstall(t.Context(), []string{"opencode"})
+					})
+					if tc.conflict {
+						if err == nil || !strings.Contains(err.Error(), "already has") {
+							t.Fatalf("install error = %v, want existing-server conflict", err)
+						}
+					} else if err != nil || !strings.Contains(out, "already configured") {
+						t.Fatalf("install = %q, %v; want already configured without error", out, err)
+					}
+					for _, path := range paths {
+						raw, err := os.ReadFile(path)
+						want, exists := map[string]string{paths[upper]: tc.upper, paths[lower]: tc.lower}[path]
+						if !exists {
+							if !errors.Is(err, os.ErrNotExist) {
+								t.Fatalf("unexpected config %s: %v", path, err)
+							}
+							continue
+						}
+						if err != nil || string(raw) != want {
+							t.Fatalf("config %s changed: got %q, err %v; want %q", path, raw, err, want)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestCmdInstallOpenCodeCreatesProjectJSONC(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

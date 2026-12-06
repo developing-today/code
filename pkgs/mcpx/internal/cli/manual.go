@@ -431,7 +431,10 @@ func handCommands() []Command {
 				"It adds `mcp.servers.mcpx` so OpenCode starts `mcpx serve` over stdio. " +
 				"The edit preserves JSONC comments, is a no-op when the same " +
 				"entry is already present, and refuses to replace a different " +
-				"entry. This first path installs the MCP tool surface only; it " +
+				"entry. The first mcpx definition in that precedence order governs, " +
+				"including inherited entries: identical entries leave every file " +
+				"unchanged, while conflicting entries are refused. This first path " +
+				"installs the MCP tool surface only; it " +
 				"does not install plugins or configure session identity.",
 			Examples: []string{"mcpx install opencode"},
 		},
