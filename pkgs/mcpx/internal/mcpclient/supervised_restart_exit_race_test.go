@@ -1,6 +1,7 @@
 package mcpclient
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,6 +104,17 @@ func TestRestartWhoseChildExitsAtOnceStillReportsTheExit(t *testing.T) {
 	}
 	if tr1.exited {
 		t.Fatal("the first child should be live")
+	}
+	// A round trip through cat proves the first child got past writing the
+	// marker; restarting it any earlier would leave the next child serving
+	// instead of refusing to start.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := tr1.Send(ctx, []byte(`{"ping":1}`)); err != nil {
+		t.Fatalf("send to the first child: %v", err)
+	}
+	if got, err := tr1.Recv(); err != nil || string(got) != `{"ping":1}` {
+		t.Fatalf("echo from the first child = %q, %v", got, err)
 	}
 	_ = tr1.Close()
 
