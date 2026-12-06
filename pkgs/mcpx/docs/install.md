@@ -76,3 +76,24 @@ every configured server's command is actually installed, and the
 daemon — and each failed check says what to do about it.
 
 Then: [the quick start](./quick-start.md).
+
+## Connect OpenCode V2
+
+From the root of an OpenCode project, run:
+
+```sh
+mcpx install opencode
+```
+
+This updates the effective project config: an existing
+`.opencode/opencode.jsonc` or `.opencode/opencode.json` first, then a root
+`opencode.jsonc` or `opencode.json`. If neither exists, it creates root
+`opencode.jsonc`. OpenCode then starts `mcpx serve` as a local stdio MCP
+server and exposes mcpx's tools directly. The executable must be available
+on OpenCode's `PATH`.
+See [OpenCode's MCP server configuration](https://opencode.ai/docs/mcp-servers/).
+
+The command preserves existing JSONC comments, reports an unchanged entry as
+already installed, and refuses to replace a different `mcp.servers.mcpx`
+definition. It installs the MCP tool surface only; plugin files and session
+identity setup remain separate.
