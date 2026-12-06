@@ -55,6 +55,39 @@ func TestUninstallOpenCodeConfigRoundtrip(t *testing.T) {
 	}
 }
 
+// Oracle: each sibling's literal source and comments remain present when the
+// removed registration occurs first, in the middle, or last in a JSONC object.
+func TestUninstallOpenCodeConfigPreservesSiblingSource(t *testing.T) {
+	const server = `"mcpx":{"type":"local","command":["mcpx","serve"],"codemode":false}`
+	const first = `"first" : { "type" : "remote", "url" : "https://first.invalid" }`
+	const last = `"last" : { "type" : "remote", "url" : "https://last.invalid" }`
+	for _, members := range []string{
+		server + ",\n// first sibling\n" + first + ",\n// last sibling\n" + last,
+		strings.Replace(server, "mcpx", `\u006dcpx`, 1) + ",\n// first sibling\n" + first + ",\n// last sibling\n" + last,
+		"// first sibling\n" + first + ",\n" + server + ",\n// last sibling\n" + last,
+		"// first sibling\n" + first + ",\n// last sibling\n" + last + ",\n" + server + ",",
+	} {
+		path := filepath.Join(t.TempDir(), "opencode.jsonc")
+		before := "{\n\"mcp\":{\"servers\":{\n" + members + "\n}},\n// user permission\n\"permission\" : { \"edit\" : \"ask\" }\n}"
+		if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := uninstallOpenCodeConfig(path); err != nil || !changed {
+			t.Fatalf("uninstall = %v, %v", changed, err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, preserved := range []string{first, last, "// first sibling", "// last sibling", "// user permission", `"permission" : { "edit" : "ask" }`} {
+			if !strings.Contains(string(after), preserved) {
+				t.Fatalf("lost source %q: %s", preserved, after)
+			}
+		}
+		uninstallConfigModel(t, after)
+	}
+}
+
 func uninstallConfigModel(t *testing.T, raw []byte) map[string]any {
 	t.Helper()
 	standard, err := hujson.Standardize(append([]byte(nil), raw...))
@@ -230,12 +263,14 @@ func FuzzUninstallOpenCodeRoundtrip(f *testing.F) {
 		if _, err := installOpenCodeConfig(path); err != nil {
 			t.Fatal(err)
 		}
-		installed, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+		want := uninstallConfigModel(t, []byte(input))
+		if _, exists := want["mcp"]; !exists {
+			want["mcp"] = map[string]any{}
 		}
-		want := uninstallConfigModel(t, installed)
-		delete(want["mcp"].(map[string]any)["servers"].(map[string]any), "mcpx")
+		mcp := want["mcp"].(map[string]any)
+		if _, exists := mcp["servers"]; !exists {
+			mcp["servers"] = map[string]any{}
+		}
 		if changed, err := uninstallOpenCodeConfig(path); err != nil || !changed {
 			t.Fatalf("uninstall = %v, %v", changed, err)
 		}
