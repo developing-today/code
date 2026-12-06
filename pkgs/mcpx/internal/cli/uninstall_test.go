@@ -81,6 +81,9 @@ func TestUninstallOpenCodeConfigRefusesOrNoops(t *testing.T) {
 		{"extra field", `{"mcp":{"servers":{"mcpx":{"type":"local","command":["mcpx","serve"],"codemode":false,"enabled":false}}}}`, true},
 		{"custom command", `{"mcp":{"servers":{"mcpx":{"type":"local","command":["custom-mcpx","serve"],"codemode":false}}}}`, true},
 		{"null server", `{"mcp":{"servers":{"mcpx":null}}}`, true},
+		{"duplicate server", `{"mcp":{"servers":{"mcpx":{},"mcpx":{"type":"local","command":["mcpx","serve"],"codemode":false}}}}`, true},
+		{"duplicate mcp", `{"mcp":{},"mcp":{"servers":{"mcpx":{"type":"local","command":["mcpx","serve"],"codemode":false}}}}`, true},
+		{"duplicate field", `{"mcp":{"servers":{"mcpx":{"type":"remote","type":"local","command":["mcpx","serve"],"codemode":false}}}}`, true},
 		{"malformed", `{"mcp":`, true}, {"not object", `[]`, true},
 		{"invalid mcp", `{"mcp":null}`, true}, {"invalid servers", `{"mcp":{"servers":[]}}`, true},
 	} {
