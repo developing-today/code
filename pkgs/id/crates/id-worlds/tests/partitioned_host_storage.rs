@@ -460,21 +460,40 @@ fn lifecycle_bindings_are_saved_and_refusals_change_nothing_on_disk() {
     lifecycle.bind_jurisdiction("arena", "eu").unwrap();
     lifecycle.bind_jurisdiction("shard-a", "eu").unwrap();
     lifecycle.bind_jurisdiction("shard-us", "us").unwrap();
-    lifecycle.bind_region("arena", "region-a", "shard-a").unwrap();
-    lifecycle.bind_region("arena", "region-a", "shard-a").unwrap();
+    lifecycle
+        .bind_region("arena", "region-a", "shard-a")
+        .unwrap();
+    lifecycle
+        .bind_region("arena", "region-a", "shard-a")
+        .unwrap();
 
     let before = fs::read(HostFile::path_for(root.path())).unwrap();
     assert!(lifecycle.bind_jurisdiction("arena", "us").is_err());
-    assert!(lifecycle.bind_region("arena", "region-a", "shard-us").is_err());
-    assert!(lifecycle.bind_region("arena", "region-b", "shard-us").is_err());
-    assert!(lifecycle.bind_region("arena", "region-c", "missing").is_err());
+    assert!(
+        lifecycle
+            .bind_region("arena", "region-a", "shard-us")
+            .is_err()
+    );
+    assert!(
+        lifecycle
+            .bind_region("arena", "region-b", "shard-us")
+            .is_err()
+    );
+    assert!(
+        lifecycle
+            .bind_region("arena", "region-c", "missing")
+            .is_err()
+    );
     assert_eq!(fs::read(HostFile::path_for(root.path())).unwrap(), before);
 
     drop(lifecycle);
     let reopened = HostLifecycle::open(root.path()).unwrap();
     let saved = reopened.snapshot();
     assert_eq!(saved.worlds["arena"].jurisdiction(), Some("eu"));
-    assert_eq!(saved.worlds["arena"].region_shard("region-a"), Some("shard-a"));
+    assert_eq!(
+        saved.worlds["arena"].region_shard("region-a"),
+        Some("shard-a")
+    );
     assert_eq!(saved.worlds["arena"].region_shard("region-b"), None);
     assert_eq!(saved.owner_jurisdiction("arena", "region-a").unwrap(), "eu");
     let recovered = saved
