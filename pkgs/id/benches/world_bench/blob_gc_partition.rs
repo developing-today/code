@@ -37,7 +37,9 @@
 //! is anti-entropy after reconnect: each round every host fetches what
 //! its graph view references and it lacks, from any host that still
 //! holds a retrievable copy, up to `ID_BENCH_GC_LINK_MIB` per host per
-//! round. Byte transfer is modelled, so convergence is reported in
+//! round. Transfers are whole blobs and the limit is soft: a round always
+//! moves at least one blob, so a blob larger than the limit still
+//! progresses and that round exceeds it. Byte transfer is modelled, so convergence is reported in
 //! rounds and bytes moved, not wall time; the collector's own CPU cost
 //! (plan and step) is real and timed.
 //!
@@ -354,7 +356,9 @@ fn gc_run(
                 for host in &mut hosts {
                     host.apply(RefOp::Add(*canonical, reference))?;
                 }
-                let at = partition.0 + 10 + position % 90;
+                // 10 to 99 ticks into the partition, wrapped so a short
+                // partition still hides every hand-off reference.
+                let at = partition.0 + (10 + position % 90) % partition_ticks.max(1);
                 let fresh = gc_id(4, position);
                 scheduled.entry(at).or_default().push((
                     HOST_B,
@@ -638,6 +642,10 @@ pub(super) fn bench_blob_gc_partition(quick: bool) -> Result<()> {
         ensure!(
             outcome.views_equal,
             "blob_gc_partition: graph views differ after reconnect at grace {grace_pct}%"
+        );
+        ensure!(
+            outcome.inventory_equal,
+            "blob_gc_partition: surviving blobs are not held by every host after reconnect at grace {grace_pct}% (raise ID_BENCH_GC_LINK_MIB if repair ran out of rounds)"
         );
         ensure!(
             outcome.lost_stable == 0,

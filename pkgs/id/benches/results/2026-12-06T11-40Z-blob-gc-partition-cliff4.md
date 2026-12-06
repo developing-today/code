@@ -64,17 +64,25 @@ hand-offs lost at 50% grace, none at 100%.
 
 ## What it shows
 
-Per-host GC is unsafe whenever a partition outlasts the grace. A
-hand-off blob is fenced on A and S at their first collector pass
-after its last reference there goes, and deleted once the grace runs
-out. If that happens before B's reference arrives, the bytes are gone
-everywhere, because B never fetched them. Here the fences fell 50 to
-150 ticks into the partition, so every hand-off was lost up to 50%
-grace, about half at 75%, and none from 90%. The general rule: the
-grace must exceed the longest time a host can stay offline while
-holding a reference others cannot see. For media the grace is
-`GC_GRACE_MS`, 30 days, so a device offline for more than 30 days can
-come back to references whose only copies were collected.
+Per-host GC loses a blob whenever the grace runs out before the
+partitioned reference arrives. A hand-off blob is fenced on A and S at
+their first collector pass after its last reference there goes, and
+deleted once the grace runs out. If that happens before B's reference
+arrives, the bytes are gone everywhere, because B never fetched them.
+
+Observed threshold for this schedule: the fences fell 50 to 150 ticks
+into the 500-tick partition, so 350 to 450 ticks passed between a fence
+and reconnect. Every hand-off was lost up to 50% grace, about half at
+75%, and none from 90% (450 ticks). The run did not need the grace to
+outlast the partition, only to outlast the time from each fence to
+reconnect.
+
+Sizing recommendation, which this run does not test at its boundary: a
+fence can fall at any point in a partition, so the conservative rule
+is a grace at least as long as the longest time a host can stay
+offline while holding a reference others cannot see. For media the
+grace is `GC_GRACE_MS`, 30 days, so a device offline for more than 30
+days can come back to references whose only copies were collected.
 
 The fence also makes a late reference fail even when the bytes
 survive. Every hand-off reference from B was refused on both A and S
