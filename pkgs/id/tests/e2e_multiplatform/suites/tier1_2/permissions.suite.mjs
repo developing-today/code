@@ -1058,6 +1058,7 @@ fn main() {
         &optional,
         &load_bearing,
         &diff,
+        &[],
         "grant-on-use",
     );
     assert!(notice.should_prompt());
@@ -1177,6 +1178,7 @@ fn main() {
             &optional,
             &BTreeSet::new(),
             &diff,
+            &[],
             "deny",
         );
         assert_eq!(notice.client_side.len(), 1, "{cap} must appear as a client_side local decision control");

@@ -68,20 +68,41 @@ default = []
 
 [dependencies]
 anyhow = "1"
+base64 = "0.23"
+blake3 = "1"
+ed25519-dalek = { version = "3", features = ["rand_core"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 thiserror = "2"
+tracing = "0.1"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 `;
 
 const ID_CORE_FIXTURE_LIB_RS = `//! Lightweight real id-core subset for offline E2E self-test fixtures.
+pub mod abuse;
+pub mod block_list;
+pub mod canonical_cbor;
+pub mod freshness;
+pub mod graph;
+pub mod hash_profile;
+pub mod id_shape;
 pub mod json_unique;
 pub mod layout;
 pub mod presentation_asset;
 pub mod presentation_fallback;
 pub mod presentation_policy;
+pub mod signed_envelope;
 pub mod world_presentation;
+`;
+
+const ID_CORE_FIXTURE_GRAPH_MOD_RS = `//! Lightweight real id-core::graph subset for offline E2E self-test fixtures.
+pub mod cursor;
+pub mod navigation;
+pub mod navigation_wire;
+pub mod query;
+pub mod term;
 `;
 
 const ID_CAPS_PHASE1_COMPAT_SHIM = `
@@ -3059,16 +3080,36 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
   writeTextFile(path.join(idCoreDir, 'Cargo.toml'), ID_CORE_FIXTURE_CARGO_TOML);
   writeTextFile(path.join(idCoreDir, 'src', 'lib.rs'), ID_CORE_FIXTURE_LIB_RS);
   for (const rsFile of [
+    'abuse.rs',
+    'block_list.rs',
+    'canonical_cbor.rs',
+    'freshness.rs',
+    'hash_profile.rs',
+    'id_shape.rs',
     'json_unique.rs',
     'layout.rs',
     'presentation_asset.rs',
     'presentation_fallback.rs',
     'presentation_policy.rs',
+    'signed_envelope.rs',
     'world_presentation.rs',
   ]) {
     copyRegularFile(
       path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-core', 'src', rsFile),
       path.join(idCoreDir, 'src', rsFile),
+    );
+  }
+  writeTextFile(path.join(idCoreDir, 'src', 'graph', 'mod.rs'), ID_CORE_FIXTURE_GRAPH_MOD_RS);
+  for (const graphFile of [
+    'cursor.rs',
+    'navigation.rs',
+    'navigation_wire.rs',
+    'query.rs',
+    'term.rs',
+  ]) {
+    copyRegularFile(
+      path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-core', 'src', 'graph', graphFile),
+      path.join(idCoreDir, 'src', 'graph', graphFile),
     );
   }
   copyDirRegular(
