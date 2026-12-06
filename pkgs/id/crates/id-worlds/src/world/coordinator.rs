@@ -1033,6 +1033,21 @@ mod tests {
     }
 
     #[test]
+    fn destination_jurisdiction_missing_cannot_start_bound_handoff() {
+        // Oracle: no explicit destination authority means refusal and no mutation,
+        // even if the region name happens to resemble the stored jurisdiction.
+        let world = world_with_jurisdiction("us");
+        let mut c = Coordinator::new_for_world(&world, "us", 7).unwrap();
+        c.register_owner(ENTITY, "region-a", 3).unwrap();
+        let before = c.clone();
+        assert_eq!(
+            c.start_handoff(HANDOFF, ENTITY, "us", "module-hash", "schema-v1", 1_000),
+            Err(CoordinatorError::WorldJurisdictionUnassigned),
+        );
+        assert_eq!(c, before);
+    }
+
+    #[test]
     fn partition_bound_coordinator_uses_stored_world_jurisdiction() {
         // Oracle: a stored jurisdiction must equal the requested partition;
         // caller input cannot reassign a world's catalog binding.
