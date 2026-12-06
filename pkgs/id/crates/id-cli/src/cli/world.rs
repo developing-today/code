@@ -1295,6 +1295,24 @@ pub struct WorldAnnounceArgs {
     /// Stay up and republish on the heartbeat until interrupted.
     #[arg(long)]
     pub watch: bool,
+    /// The world's ruleset or facet. Supplying any facts flag enables
+    /// pre-join facts publication and requires all facts fields.
+    #[arg(long)]
+    pub ruleset: Option<String>,
+    /// A capability this world will exercise (repeatable). Each must
+    /// be offered by the selected platform declaration.
+    #[arg(long = "capability")]
+    pub capabilities: Vec<String>,
+    /// Persistence policy: ephemeral, local-durable or replicated-durable.
+    #[arg(long, value_parser = ["ephemeral", "local-durable", "replicated-durable"])]
+    pub persistence_policy: Option<String>,
+    /// Platform declaration to cite: roc-world or gemini.
+    #[arg(long, value_parser = ["roc-world", "gemini"])]
+    pub platform: Option<String>,
+    /// Monotonically increasing facts epoch. Increment it when the
+    /// world's pre-join facts change; defaults to 1 for first publication.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+    pub facts_epoch: Option<u64>,
 }
 
 /// The arguments of `id world lookup` (#10706).
