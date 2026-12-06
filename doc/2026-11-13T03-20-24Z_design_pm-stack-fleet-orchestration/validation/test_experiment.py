@@ -272,6 +272,92 @@ class CycleRaceTest(unittest.TestCase):
 
 
 class CompletionModelTest(unittest.TestCase):
+    def test_experiment_detects_missing_completion_operation_identity_guard(self):
+        # Oracle: component #9209 §5 requires a receipt and finalization to
+        # name the same operation, even when every other receipt is verified.
+        source = EXPERIMENT.read_text()
+        guard = '            or self.op["id"] != operation\n'
+        start = source.index("    def finalize(")
+        end = source.index("\n    def webhook(", start)
+        finalize = source[start:end]
+        self.assertEqual(finalize.count(guard), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            mutant = Path(directory) / "experiment.py"
+            mutant.write_text(
+                source[:start] + finalize.replace(guard, "", 1) + source[end:]
+            )
+            shutil.copyfile(FIXTURES, mutant.parent / "fixtures.json")
+            result = _run_cli(mutant, "--cases", "25", "--draws", "200")
+        self.assertEqual(result.returncode, 1, result.stdout.decode())
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["result"], "fail")
+        self.assertEqual(
+            verdict["error"],
+            "completion_wrong_finalize_operation_prevents_completion: invariant failed at check 1",
+        )
+
+    def test_verified_completion_rejects_wrong_finalize_operation_without_mutation(self):
+        # Oracle: all local criteria and effect receipts hold; only the
+        # operation identity is wrong. The rejected attempt must be inert.
+        model = runner.CompletionModel()
+        self.assertTrue(model.prepare(
+            "worker-A", 1, authorized=True, deps_clear=True, operation="actual-op"
+        ))
+        self.assertTrue(model.send("worker-A", 1))
+        model.apply_remote("actual-op")
+        self.assertTrue(model.readback("actual-op"))
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                if restart:
+                    model = runner.CompletionModel.reload(model.serialize())
+                self.assertTrue(model.op["required"] <= model.op["verified"])
+                before = model.serialize()
+                self.assertFalse(model.finalize("other-op"))
+                self.assertEqual(model.serialize(), before)
+        self.assertTrue(model.finalize("actual-op"))
+        self.assertEqual(model.state, "completed")
+
+    def test_experiment_detects_missing_completion_state_guard(self):
+        # Oracle: finalization is allowed only from completing, despite all
+        # other preconditions and receipts being satisfied.
+        source = EXPERIMENT.read_text()
+        guard = '            or self.state != "completing"\n'
+        self.assertEqual(source.count(guard), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            mutant = Path(directory) / "experiment.py"
+            mutant.write_text(source.replace(guard, "", 1))
+            shutil.copyfile(FIXTURES, mutant.parent / "fixtures.json")
+            result = _run_cli(mutant, "--cases", "25", "--draws", "200")
+        self.assertEqual(result.returncode, 1, result.stdout.decode())
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["result"], "fail")
+        self.assertEqual(
+            verdict["error"],
+            "completion_wrong_state_prevents_finalize: invariant failed at check 1",
+        )
+
+    def test_verified_completion_rejects_wrong_state_without_mutation(self):
+        # Oracle: only the lifecycle state is wrong; all effects are verified.
+        model = runner.CompletionModel()
+        self.assertTrue(model.prepare(
+            "worker-A", 1, authorized=True, deps_clear=True, operation="state-op"
+        ))
+        self.assertTrue(model.send("worker-A", 1))
+        model.apply_remote("state-op")
+        self.assertTrue(model.readback("state-op"))
+        model.state = "claimed"
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                if restart:
+                    model = runner.CompletionModel.reload(model.serialize())
+                self.assertTrue(model.op["required"] <= model.op["verified"])
+                before = model.serialize()
+                self.assertFalse(model.finalize("state-op"))
+                self.assertEqual(model.serialize(), before)
+        model.state = "completing"
+        self.assertTrue(model.finalize("state-op"))
+        self.assertEqual(model.state, "completed")
+
     def test_experiment_detects_missing_completion_newer_work_guard(self):
         # Oracle: component #9209 §5.1/§8 forbids finalization when newer
         # work exists, independently of holds or missing effect receipts.
