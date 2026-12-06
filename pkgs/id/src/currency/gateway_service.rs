@@ -3947,7 +3947,8 @@ mod tests {
 
         assert!(
             matches!(&opened, Err(ServiceError::RegistryMismatch(_))),
-            "conflicting durable state must refuse startup, got {opened:?}"
+            "conflicting durable state must refuse startup, got {:?}",
+            opened.as_ref().err()
         );
         assert_eq!(
             conflict_store.currency_registry_snapshot(),

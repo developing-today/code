@@ -75,7 +75,7 @@ pub fn project_board_navigation(
     for (hash, (record, at)) in &visible {
         let kind = match &record.object {
             BoardObject::Board(_) => NodeKind::Board,
-            BoardObject::Post(ref post) if post.parent_post.is_some() => NodeKind::Reply,
+            BoardObject::Post(post) if post.parent_post.is_some() => NodeKind::Reply,
             BoardObject::Post(_) => NodeKind::Post,
             _ => continue,
         };
@@ -197,7 +197,7 @@ mod tests {
 
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use p2panda_core::SigningKey;
+    use ed25519_dalek::SigningKey;
 
     use super::*;
     use crate::boards::{Board, NoteRef, Post, SignedBoardObject, Supersede, Thread};
