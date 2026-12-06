@@ -117,8 +117,12 @@ digest covers KV, blob-serving references, bridge state and whitelisted
 continuity metadata for request metering, request windows, budget steps,
 event-log residency and store watermarks. The front door keeps the shared
 UserDO selected until the central proof matches the registry D1 id and
-deterministic WFP script. No production deployment is part of this code-only
-change. See the [upload design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
+deterministic WFP script. Before an upload, TenantOps compares the trusted
+module digest with any active proof; it permits the same module on retry and
+refuses a changed module before the deterministic script is overwritten.
+Active code updates need versioned script names and a central route switch.
+No production deployment is part of this code-only change. See the [upload
+design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
 
 ## Storage contract, budget ladder and backend manifest (#15483)
 

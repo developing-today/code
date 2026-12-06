@@ -295,6 +295,7 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
     USERS: users,
     TENANT_WORKERS: workers,
     TENANT_WORKER_UPLOADER: {
+      async moduleDigest() { return "a".repeat(64); },
       async upload(intent: Record<string, unknown>) {
         uploads.push(intent);
         return { ...intent, scriptName: `tenant-d1-${databaseId}`, moduleDigest: "a".repeat(64) };
@@ -414,6 +415,7 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
     USERS: users,
     TENANT_WORKERS: workers,
     TENANT_WORKER_UPLOADER: {
+      async moduleDigest() { return "a".repeat(64); },
       async upload(intent: { tenantId: string; databaseId: string; jurisdiction: string }) {
         return {
           ...intent,
@@ -486,13 +488,59 @@ test("tenant Worker upload refuses absent uploader and mismatched receipts witho
   await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
   await post(ops, "/v1/tenant/provision", PLATFORM);
   assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
-  const wrong = makeOps(db, { TENANT_WORKER_UPLOADER: { async upload() {
+  const wrong = makeOps(db, { TENANT_WORKER_UPLOADER: { async moduleDigest() { return "b".repeat(64); }, async upload() {
     return { tenantId: OTHER_BINDING, databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       scriptName: "tenant-d1-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", moduleDigest: "b".repeat(64) };
   } } });
   assert.equal((await post(wrong, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
   assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get(), undefined);
   assert.equal(tenantRow(db)?.state, "db_ready");
+});
+
+test("an active tenant Worker refuses a changed module before overwriting its deterministic script", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const provider = new FakeProvider();
+  provider.onCreate = async () => ({ dbId: databaseId });
+  let digestReads = 0;
+  let uploadCalls = 0;
+  const ops = makeOps(db, {
+    TENANT_DB_PROVIDER: provider,
+    TENANT_WORKER_UPLOADER: {
+      async moduleDigest() { digestReads++; return "b".repeat(64); },
+      async upload() {
+        uploadCalls++;
+        return {
+          tenantId: BINDING,
+          databaseId,
+          jurisdiction: "us",
+          scriptName: tenantWorkerScriptName(databaseId),
+          moduleDigest: "b".repeat(64),
+        };
+      },
+    },
+  });
+  await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
+  await post(ops, "/v1/tenant/provision", PLATFORM);
+  const registry = new TenancyRegistry(fakeTenancyDb(db));
+  const previous = {
+    databaseId,
+    scriptName: tenantWorkerScriptName(databaseId),
+    moduleDigest: "a".repeat(64),
+    stateDigest: "c".repeat(64),
+    migrationId: `tenant-worker-${databaseId}`,
+    activatedAt: T0,
+  };
+  await registry.publishTenantWorkerActivation(BINDING, previous);
+
+  const response = await post(ops, "/v1/tenant/worker/upload", PLATFORM);
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error, "tenant_worker_module_update_requires_versioned_script");
+  assert.equal(digestReads, 1, "the candidate digest is checked before upload");
+  assert.equal(uploadCalls, 0, "a changed module never overwrites a script still selected by old proof");
+  assert.deepEqual((await registry.binding(BINDING))?.tenantWorkerActivation, previous);
+  assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get(), undefined);
 });
 
 test("tenant transfer keeps the old source authoritative when target proof is incomplete or mismatched", async () => {
@@ -585,10 +633,18 @@ function transferRecoveryHarness() {
     statusUnavailable: false,
     omitActivationStatus: false,
     losePublishResponse: false,
+    failOnce: null as string | null,
+    targetStatusCalls: 0,
     published: 0,
     imports: 0,
     activations: 0,
     unfreezes: 0,
+  };
+  const loseOnce = (stage: string) => {
+    if (state.failOnce === stage) {
+      state.failOnce = null;
+      throw new Error(`${stage} response lost`);
+    }
   };
   const ports = {
     async sourceState() {
@@ -597,30 +653,43 @@ function transferRecoveryHarness() {
     },
     async sourceFence() { return { fence: state.fence, epoch_floor: state.fence?.routing_epoch ?? 0 }; },
     async sourceControl(path: string, body: Record<string, unknown>) {
-      if (path.endsWith("/freeze")) state.fence = { ...body, state: "frozen" };
+      if (path.endsWith("/freeze")) {
+        state.fence = { ...body, state: "frozen" };
+        loseOnce("freeze");
+      }
       if (path.endsWith("/unfreeze")) { state.unfreezes++; state.fence = null; }
-      if (path.endsWith("/seal")) state.fence = { ...body, state: "sealed" };
-      if (path.endsWith("/snapshot")) return {
-        v: 1, ...body, binding_id: BINDING, client_side_encryption: false,
-        schema_version: 5, watermark: 0,
-        tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])), digest: state.digest,
-      };
+      if (path.endsWith("/seal")) {
+        state.fence = { ...body, state: "sealed" };
+        loseOnce("seal");
+      }
+      if (path.endsWith("/snapshot")) {
+        loseOnce("snapshot");
+        return {
+          v: 1, ...body, binding_id: BINDING, client_side_encryption: false,
+          schema_version: 5, watermark: 0,
+          tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])), digest: state.digest,
+        };
+      }
       return {};
     },
     async targetControl(path: string, body?: Record<string, unknown>) {
       if (path.endsWith("/target")) {
+        state.targetStatusCalls++;
         if (state.statusUnavailable) throw new Error("target status unavailable");
+        loseOnce(`target-status-${state.targetStatusCalls}`);
         if (state.omitActivationStatus) return { staged: state.staged };
         return { staged: state.staged, activated: state.activated };
       }
       if (path.endsWith("/import")) {
         state.imports++;
         state.staged = { ...body };
+        loseOnce("import");
         return { idempotent: false };
       }
       if (path.endsWith("/activate")) {
         state.activations++;
         if (!state.refuseActivation) state.activated = { ...body, digest: state.digest };
+        loseOnce("activate");
         if (state.loseActivationResponse) throw new Error("activation response lost");
         return { activated: state.activated };
       }
@@ -628,6 +697,7 @@ function transferRecoveryHarness() {
     },
     async publish() {
       state.published++;
+      loseOnce("publish");
       if (state.losePublishResponse) throw new Error("publish response lost");
     },
   };
@@ -672,7 +742,7 @@ test("tenant Worker CSE transfer uses real ops ports for fresh, frozen and seale
     TENANT_DB_PROVIDER: provider,
     USERS: { jurisdiction: () => ({ idFromName: (name: string) => name, get: () => ({ fetch: sourceFetch }) }) },
     TENANT_WORKERS: { get: () => ({ fetch: targetFetch }) },
-    TENANT_WORKER_UPLOADER: { async upload(intent: Record<string, unknown>) {
+    TENANT_WORKER_UPLOADER: { async moduleDigest() { return input.moduleDigest; }, async upload(intent: Record<string, unknown>) {
       return { ...intent, scriptName: `tenant-d1-${input.databaseId}`, moduleDigest: input.moduleDigest };
     } },
   });
@@ -718,6 +788,52 @@ test("tenant transfer retries a lost publication response without reactivating",
   assert.equal(state.fence?.state, "sealed");
   assert.equal(state.activations, 1);
   assert.equal(state.unfreezes, 0);
+});
+
+test("generated transfer failure sequences resume with at most one writable copy (oracle: target proof and source fence)", async () => {
+  // Some operations commit before their response is lost. Generate both
+  // single-boundary cases and sequences with consecutive failures; the
+  // oracle is durable target proof plus the source fence. Once activation
+  // may have committed, retries must keep the source fenced and avoid import.
+  const boundaries = [
+    "freeze", "snapshot", "target-status-1", "import", "target-status-2",
+    "activate", "publish", "seal",
+  ];
+  const sequences = [
+    ...boundaries.map((boundary) => [boundary]),
+    ["snapshot", "import"],
+    ["activate", "publish"],
+    ["publish", "seal"],
+  ];
+  for (const sequence of sequences) {
+    const { input, state, ports } = transferRecoveryHarness();
+    for (const boundary of sequence) {
+      state.failOnce = boundary;
+      await assert.rejects(transferTenantWorkerState(input, ports), Error,
+        `${sequence.join(" -> ")}: ${boundary} response is lost`);
+      if (state.activated !== null) {
+        assert.ok(state.fence !== null, `${sequence.join(" -> ")}: source stays fenced after activation may have committed`);
+        assert.equal(state.unfreezes, 0, `${sequence.join(" -> ")}: uncertain transfer never unfreezes the source`);
+      }
+    }
+    state.failOnce = null;
+    const proof = await transferTenantWorkerState(input, ports);
+    const label = sequence.join(" -> ");
+    assert.equal(proof.stateDigest, state.digest, `${label}: retry proves the source snapshot`);
+    assert.equal(state.fence?.state, "sealed", `${label}: successful retry seals the source`);
+    assert.deepEqual(state.activated, {
+      migration_id: `tenant-worker-${input.databaseId}`,
+      routing_epoch: state.fence?.routing_epoch,
+      digest: state.digest,
+      tenant_database_id: input.databaseId,
+    }, `${label}: durable target proof matches the tenant, digest and sealed epoch`);
+    assert.equal(state.activations, 1, `${label}: a retry never activates a second copy`);
+    if (sequence.some((boundary) => ["activate", "publish", "seal"].includes(boundary))) {
+      assert.equal(state.imports, 1, `${label}: recovery reuses the active target without reimporting`);
+    }
+    assert.equal(state.unfreezes, sequence.length === 1 && ["import", "target-status-2"].includes(sequence[0]) ? 1 : 0,
+      `${label}: no recovery sequence creates two writers`);
+  }
 });
 
 test("tenant transfer keeps uncertain retries fenced on absent, unavailable or mismatched target proof", async () => {
