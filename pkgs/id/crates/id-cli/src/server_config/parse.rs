@@ -202,6 +202,8 @@ struct RawBudgets {
     app_outbound_bytes_per_hour: Option<u64>,
     per_peer_bytes_per_hour: Option<u64>,
     per_peer_burst_bytes_per_minute: Option<u64>,
+    per_world_bytes_per_hour: Option<u64>,
+    per_world_burst_bytes_per_minute: Option<u64>,
     per_ip_bytes_per_hour: Option<u64>,
     #[serde(default)]
     counterparty: Vec<RawCounterparty>,
@@ -404,6 +406,15 @@ fn budget_policy(
     }
     if let Some(v) = checked("per_peer_bytes_per_hour", raw.per_peer_bytes_per_hour)? {
         policy.per_peer[1] = BudgetLimit::bytes(3_600_000, v);
+    }
+    if let Some(v) = checked(
+        "per_world_burst_bytes_per_minute",
+        raw.per_world_burst_bytes_per_minute,
+    )? {
+        policy.per_world[0] = BudgetLimit::bytes(60_000, v);
+    }
+    if let Some(v) = checked("per_world_bytes_per_hour", raw.per_world_bytes_per_hour)? {
+        policy.per_world[1] = BudgetLimit::bytes(3_600_000, v);
     }
     if let Some(v) = checked("per_ip_bytes_per_hour", raw.per_ip_bytes_per_hour)? {
         policy.per_ip[0] = BudgetLimit::bytes(3_600_000, v);
@@ -1131,7 +1142,29 @@ mod tests {
         let defaults = id_core::abuse::BudgetPolicy::default();
         assert_eq!(budgets.app_inbound, defaults.app_inbound);
         assert_eq!(budgets.per_peer[0], defaults.per_peer[0]);
+        assert_eq!(budgets.per_world, defaults.per_world);
         assert_eq!(budgets.per_ip, defaults.per_ip);
+    }
+
+    #[test]
+    fn test_budgets_table_configures_world_range_windows() {
+        let parsed = config(
+            "[budgets]\nper_world_burst_bytes_per_minute = 1024\nper_world_bytes_per_hour = 4096\n",
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.budgets().per_world,
+            vec![
+                id_core::abuse::BudgetLimit::bytes(60_000, 1024),
+                id_core::abuse::BudgetLimit::bytes(3_600_000, 4096),
+            ]
+        );
+        assert!(matches!(
+            config("[budgets]\nper_world_bytes_per_hour = 0\n"),
+            Err(ConfigError::ZeroBudget {
+                field: "per_world_bytes_per_hour"
+            })
+        ));
     }
 
     #[test]

@@ -27,8 +27,8 @@
 //!   and are not this contract.
 //! - [`BudgetPolicy`] — the #2247 rolling-window budgets:
 //!   app-wide per direction, per endpoint, per directly observed
-//!   IP, and per-counterparty overrides that replace the per-endpoint
-//!   defaults for one peer. Charged through
+//!   IP, per-world range serving, and per-counterparty overrides that
+//!   replace the per-endpoint defaults for one peer. Charged through
 //!   [`AbuseEvaluator::check_budget`] /
 //!   [`AbuseEvaluator::check_frame_and_bytes_budgeted`] only when an
 //!   owner configures them on the evaluator.
@@ -341,14 +341,15 @@ impl BudgetLimit {
     }
 }
 
-/// The #2247 budget policy: rolling-window byte budgets at
-/// app-wide (per direction), per-endpoint, and per-direct-IP scope,
-/// plus per-counterparty override rows that replace the per-endpoint
-/// defaults for one specific endpoint.
+/// The #2247/#2262 budget policy: rolling-window byte budgets at
+/// app-wide (per direction), per-endpoint, per-world range-serving,
+/// and per-direct-IP scope, plus per-counterparty override rows that
+/// replace the per-endpoint defaults for one specific endpoint.
 ///
-/// Defaults are the #2247 values: app-wide inbound 32 MiB/s and
-/// 20 GiB/h, outbound 64 MiB/s and 40 GiB/h; per peer 100 MiB/h with
-/// an 8 MiB/min burst window; per direct IP 250 MiB/h.
+/// The app, peer and direct-IP defaults use the #2247 values: inbound
+/// 32 MiB/s and 20 GiB/h, outbound 64 MiB/s and 40 GiB/h; per peer
+/// 100 MiB/h with an 8 MiB/min burst; per direct IP 250 MiB/h. The
+/// #2262 per-world range-serving defaults match the per-peer windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BudgetPolicy {
     /// App-wide inbound limits; every inbound byte charges these.
@@ -411,7 +412,7 @@ impl Default for BudgetPolicy {
     }
 }
 
-/// A budget scope a usage snapshot can name (#2247 observability).
+/// A budget scope a usage snapshot can name (#2247/#2262 observability).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BudgetScope {
     /// App-wide inbound.
@@ -985,11 +986,58 @@ impl AbuseEvaluator {
     /// checked before any counter is charged, so a refusal is free.
     pub fn check_range_budget(
         &mut self,
-        _endpoint: EndpointId,
-        _worlds: &[String],
-        _bytes: u64,
-        _now_ms: u64,
+        endpoint: EndpointId,
+        worlds: &[String],
+        bytes: u64,
+        now_ms: u64,
     ) -> Result<(), Refusal> {
+        let Some(policy) = &self.budgets else {
+            return Ok(());
+        };
+        let mut scopes = vec![(
+            BudgetKey::Peer(endpoint),
+            policy.limits_for_peer(&endpoint).to_vec(),
+        )];
+        let mut unique_worlds = std::collections::BTreeSet::new();
+        for world in worlds {
+            if unique_worlds.insert(world.as_str()) {
+                scopes.push((BudgetKey::World(world.clone()), policy.per_world.clone()));
+            }
+        }
+
+        let mut retry_ms = 0_u64;
+        let mut refused = false;
+        for (key, limits) in &scopes {
+            let counters = self.budget_state.entry(key.clone()).or_insert_with(|| {
+                limits
+                    .iter()
+                    .map(|limit| WindowCounter::new(limit, now_ms))
+                    .collect()
+            });
+            for (counter, limit) in counters.iter_mut().zip(limits) {
+                counter.roll(now_ms);
+                if !counter.can_admit(limit, bytes, now_ms) {
+                    refused = true;
+                    retry_ms = retry_ms.max(counter.retry_after_ms(now_ms));
+                }
+            }
+        }
+        if refused {
+            return Err(Refusal::new(RefusalReason::BudgetExhausted, retry_ms));
+        }
+
+        for (key, limits) in &scopes {
+            let counters = self.budget_state.entry(key.clone()).or_insert_with(|| {
+                limits
+                    .iter()
+                    .map(|limit| WindowCounter::new(limit, now_ms))
+                    .collect()
+            });
+            for counter in counters.iter_mut() {
+                counter.roll(now_ms);
+                counter.record(bytes);
+            }
+        }
         Ok(())
     }
 
@@ -1972,7 +2020,7 @@ mod budget_tests {
         let usage = eval.budget_usage(0);
         let world_a_usage = usage
             .iter()
-            .find(|(scope, _, _)| scope == &BudgetScope::World(world_a))
+            .find(|(scope, _, _)| scope == &BudgetScope::World(world_a.clone()))
             .expect("world A usage is visible");
         assert_eq!(world_a_usage.2.bytes, 800);
         let second_peer_usage = usage
