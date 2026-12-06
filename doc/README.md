@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Partition-local non-hosted serving storage (#3898)](2026-12-05T23-55-00Z_feature_partition_serving_storage/2026-12-05T23-55-00Z_feature_partition_serving_storage.md) — lane oc-code-03.
+
 - [Explicit participant governance grants (#18842)](2026-12-05T19-25-00Z_design_governance_grants/2026-12-05T19-25-00Z_design_governance_grants.md) — lane oc-code-02.
 
 ## Where things live
