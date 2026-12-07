@@ -98,29 +98,29 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2026-12-07T05:54:14Z'
+      last_seen: '2026-12-07T06:25:21Z'
       status: degraded
       checks:
-        reported_at: '2026-12-07T05:54:14Z'
+        reported_at: '2026-12-07T06:25:21Z'
         reachable:
           state: ok
           ssh: true
           opencode_server_http: 200
         load_headroom:
           state: ok
-          load15: 1.64
+          load15: 1.76
           cpu_cores: 16
-          load15_per_core: 0.102
+          load15_per_core: 0.11
         disk_headroom:
           state: failed
           volume: worktree (home)
           total_gb: 3371
-          free_gb: 263
-          free_pct: 7.8
+          free_gb: 260
+          free_pct: 7.7
         sessions:
           state: ok
           listed: 50
-          active_within_cadence: 0
+          active_within_cadence: 1
           max_sessions: 12
           source: openchamber attach api
         last_queue_job:
