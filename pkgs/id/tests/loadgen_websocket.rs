@@ -2408,6 +2408,9 @@ struct QuotaLedger {
     /// Answers that arrived with no offer outstanding.
     unmatched: u64,
     slowest: Duration,
+    /// `module_info` answers: the `info` probe sent after the flood,
+    /// which shows the session still serves after its last refusal.
+    infos_answered: u64,
     closed: bool,
 }
 
@@ -2430,6 +2433,10 @@ async fn read_quota_answers(mut stream: SplitStream<Socket>, ledger: Arc<Mutex<Q
             continue;
         };
         let kind = frame.get("type").and_then(serde_json::Value::as_str);
+        if kind == Some("module_info") {
+            ledger.lock().unwrap().infos_answered += 1;
+            continue;
+        }
         if !matches!(kind, Some("invite" | "error")) {
             continue;
         }
@@ -2616,6 +2623,21 @@ fn quota_exhaustion_admits_exactly_the_headroom_and_refuses_the_rest_atomically(
             {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            // The delegator's session still serves after its last
+            // refusal: an `info` on it is answered.
+            if flood_sink
+                .send(Message::Text(info_frame(&delegator).into()))
+                .await
+                .is_ok()
+            {
+                let probe_until = Instant::now() + FRAME_DEADLINE;
+                while ledger.lock().unwrap().infos_answered == 0
+                    && !ledger.lock().unwrap().closed
+                    && Instant::now() < probe_until
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
             let ledger = std::mem::take(&mut *ledger.lock().unwrap());
             let canary_ledger = {
                 let mut canary_ledger = canary_ledger.lock().unwrap();
@@ -2684,6 +2706,10 @@ fn quota_exhaustion_admits_exactly_the_headroom_and_refuses_the_rest_atomically(
         ledger.refused_by_message
     );
     assert!(!ledger.closed, "the server closed the delegator's session");
+    assert_eq!(
+        ledger.infos_answered, 1,
+        "the delegator's session did not answer after its last refusal"
+    );
     assert!(
         ledger.slowest < SURGE_DEADLINE,
         "an attenuate took {:?} to answer",
