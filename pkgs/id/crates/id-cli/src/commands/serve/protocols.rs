@@ -1830,17 +1830,60 @@ mod tests {
         assert!(!executor.supports_app("nonexistent-app", PLATFORM_HTML));
         assert!(executor.render_view("nonexistent-app", PLATFORM_HTML).is_none());
 
-        let sheets_after = executor
-            .apply_input("sheets", PLATFORM_HTML, "SET A1 42")
-            .expect("sheets discovered")
-            .expect("sheets wasmtime exec");
-        assert!(sheets_after.raw_view.contains("SET_OK A1=42"));
-        assert!(sheets_after.raw_view.contains("92"));
+        // The apps' program/*.wasm files are untracked Roc build artifacts (each program
+        // directory's .gitignore carries `*.wasm`); they are built by each program's
+        // build.sh under the Roc toolchain, so in a plain cargo-test checkout they are
+        // absent and real Wasmtime execution cannot run (code#20604, same class as
+        // code#20577 in id-web). Sections whose program artifact is missing are skipped
+        // with a note instead of failing, and the executor must fail closed with the
+        // missing-program error; where the artifacts are built, every section runs.
+        let has_wasm = |app_id: &str| {
+            apps_root
+                .join(app_id)
+                .join("program")
+                .join(format!("{app_id}.wasm"))
+                .exists()
+        };
 
-        let docs_next = executor
-            .render_with_transient_input("docs-viewer", PLATFORM_GOPHER, "next")
-            .expect("docs-viewer discovered")
-            .expect("docs-viewer wasmtime exec");
-        assert!(docs_next.raw_view.contains("Portable Document Export"));
+        if has_wasm("sheets") {
+            let sheets_after = executor
+                .apply_input("sheets", PLATFORM_HTML, "SET A1 42")
+                .expect("sheets discovered")
+                .expect("sheets wasmtime exec");
+            assert!(sheets_after.raw_view.contains("SET_OK A1=42"));
+            assert!(sheets_after.raw_view.contains("92"));
+        } else {
+            eprintln!(
+                "skipping sheets: apps/sheets/program/sheets.wasm not built in this checkout"
+            );
+            let sheets_err = executor
+                .apply_input("sheets", PLATFORM_HTML, "SET A1 42")
+                .expect("sheets discovered")
+                .expect_err("sheets without its program artifact must fail closed");
+            assert!(
+                sheets_err.contains("missing program/sheets.wasm"),
+                "got {sheets_err:?}"
+            );
+        }
+
+        if has_wasm("docs-viewer") {
+            let docs_next = executor
+                .render_with_transient_input("docs-viewer", PLATFORM_GOPHER, "next")
+                .expect("docs-viewer discovered")
+                .expect("docs-viewer wasmtime exec");
+            assert!(docs_next.raw_view.contains("Portable Document Export"));
+        } else {
+            eprintln!(
+                "skipping docs-viewer: apps/docs-viewer/program/docs-viewer.wasm not built in this checkout"
+            );
+            let docs_err = executor
+                .render_with_transient_input("docs-viewer", PLATFORM_GOPHER, "next")
+                .expect("docs-viewer discovered")
+                .expect_err("docs-viewer without its program artifact must fail closed");
+            assert!(
+                docs_err.contains("missing program/docs-viewer.wasm"),
+                "got {docs_err:?}"
+            );
+        }
     }
 }
