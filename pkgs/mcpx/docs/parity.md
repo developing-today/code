@@ -218,7 +218,7 @@ that reaches none says why: those are decisions, not gaps.
 | `tools` | `tools` | Generated from the operation table. |
 | `tui` | – | An interactive interface over the reads above; it consumes the API rather than extending it. |
 | `types` | `types` |  |
-| `uninstall` | – | Edits the current project's OpenCode host configuration. |
+| `uninstall` | – | Edits the current project's host configuration. |
 | `upgrade` | – | Replaces the running daemon with another binary, a decision for whoever runs the CLI rather than a tool a model can call. |
 | `want` | – | Local-only: appends to wantlog.jsonl under the state directory, which is never transmitted; there is no /v1 operation for it. |
 | `writes` | `writes_clear` | Generated from the operation table. |
