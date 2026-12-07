@@ -145,10 +145,10 @@ async fn join_fresh(client: &mut WorldClient, capability: &str) -> Session {
         .unwrap();
     let mut session = Session::new();
     let snapshot = next_frame(client).await;
-    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(snapshot["type"], "snapshot", "join refused: {snapshot}");
     assert_eq!(session.apply(&snapshot), Ok(Update::Snapshot));
     let view = next_frame(client).await;
-    assert_eq!(view["type"], "view");
+    assert_eq!(view["type"], "view", "expected the first view: {view}");
     assert_eq!(session.apply(&view), Ok(Update::View));
     // A resume token arrives only when the client negotiates screen
     // patches (world_session/view.rs); the TUI speaks the text
@@ -361,7 +361,7 @@ async fn live_reconnect_resumes_contiguous_and_resnapshots_on_gap() {
         .await
         .unwrap();
     let snapshot = next_frame(&mut client).await;
-    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(snapshot["type"], "snapshot", "join refused: {snapshot}");
     assert_eq!(session.apply(&snapshot), Ok(Update::Snapshot));
     assert!(
         !session.diverged(),
