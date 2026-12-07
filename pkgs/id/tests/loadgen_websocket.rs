@@ -1887,9 +1887,10 @@ async fn run_quiet(
         }
         let answered = await_frame(&mut socket, "quiet answer", |raw, frame| {
             let kind = frame.get("type").and_then(serde_json::Value::as_str);
-            text.as_ref().map_or(kind == Some("module_info"), |text| {
-                kind == Some("event") && raw.contains(text.as_str())
-            })
+            match &text {
+                Some(text) => kind == Some("event") && raw.contains(text.as_str()),
+                None => kind == Some("module_info"),
+            }
         })
         .await;
         if let Err(error) = answered {
