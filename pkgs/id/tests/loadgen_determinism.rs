@@ -10,8 +10,9 @@ mod common;
 use std::time::Duration;
 
 use common::loadgen::{
-    Actor, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable, OfferedInput, OpError, OpKind,
-    OpenLoopSchedule, Profile, RunSpec, Surface, Target, Workload, healthy_within, pad_json_to,
+    Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
+    OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target, Workload,
+    healthy_within, pad_json_to,
 };
 
 #[test]
@@ -199,4 +200,22 @@ fn healthy_within_retries_until_the_probe_succeeds_or_the_window_closes() {
             message: "still down".to_owned(),
         }
     );
+}
+
+#[test]
+fn the_churn_stream_is_seeded_and_offers_every_lifecycle() {
+    let cases: Vec<ChurnCase> = (0..3_840)
+        .map(|i| ChurnStream { seed: 0x5893 }.case_at(i))
+        .collect();
+    let again: Vec<ChurnCase> = (0..3_840)
+        .map(|i| ChurnStream { seed: 0x5893 }.case_at(i))
+        .collect();
+    assert_eq!(cases, again);
+    let other: Vec<ChurnCase> = (0..3_840)
+        .map(|i| ChurnStream { seed: 0x5894 }.case_at(i))
+        .collect();
+    assert_ne!(cases, other);
+    for case in ChurnCase::ALL {
+        assert!(cases.contains(&case), "{} never offered", case.name());
+    }
 }
