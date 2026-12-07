@@ -8,6 +8,7 @@ import { initHome } from "./home";
 import "./world";
 import "./world";
 import { AutoSaveManager, type SaveResult } from "./auto-save";
+import { DraftStore, restoreOfflineDraftState } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -23,7 +24,7 @@ import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
 import { resolveSaveFilename } from "./save-filename";
-import { parseTagsResponse } from "./tags-response";
+import { parseTagsResponse, parseTagWsEvent } from "./tags-response";
 import {
   isCopyFileResponse,
   isNewFileResponse,
@@ -32,7 +33,26 @@ import {
   isSendFileResponse,
 } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
+import { registerShellServiceWorker } from "./sw-policy";
 import { cycleTheme, initTheme, setTheme, type Theme } from "./theme";
+
+/**
+ * The offline-draft store (#16808), opened lazily on first use.
+ * IndexedDB can be unavailable (private mode, blocked open); the
+ * promise then resolves null and drafts degrade to no-ops — a draft
+ * failure must never break editing or saving.
+ */
+let draftStorePromise: Promise<DraftStore | null> | null = null;
+
+function getDraftStore(): Promise<DraftStore | null> {
+  if (draftStorePromise === null) {
+    draftStorePromise = DraftStore.open().catch((err: unknown) => {
+      console.warn("[id] Draft store unavailable:", err);
+      return null;
+    });
+  }
+  return draftStorePromise;
+}
 
 declare global {
   interface Window {
@@ -69,6 +89,9 @@ interface IdApp {
   lastFilename: string | null;
   lastFilePath: string | null;
   autoSave: AutoSaveManager | null;
+  persistDraft: (filename: string, baseHash: string, doc: unknown) => void;
+  dropDraft: (filename: string) => void;
+  syncDraft: (filename: string) => Promise<void>;
   _editorChangeHandler: (() => void) | null;
   triggerSave: () => void;
 }
@@ -405,6 +428,12 @@ function updateBackLink(navHistory: string[], currentPath: string): void {
   }
 }
 
+// The SSR button cannot submit until its inline handler has a live app.
+function enableReadyFileCreate(): void {
+  const submit = document.querySelector<HTMLButtonElement>("#new-file-form button[type='submit']");
+  if (submit && typeof window.idApp?.createFile === "function") submit.disabled = false;
+}
+
 /**
  * Initialize file filter: search input and show-auto checkbox.
  * Filters .file-item elements based on data-name and data-kind attributes.
@@ -464,6 +493,7 @@ const { fetchPartial, navigateTo } = createNavigation({ onPartialSwapped, onMain
 function onMainSwapped(): void {
   const app = (window as unknown as Record<string, IdApp>).idApp;
   if (!app) return;
+  enableReadyFileCreate();
 
   // Refresh identity token if it's been more than 24 hours since last refresh.
   // This keeps the 30-day token alive for users who navigate via SPA (no full
@@ -673,6 +703,14 @@ async function init(): Promise<void> {
   // Initialize theme system
   initTheme();
 
+  // Offline app shell (#13918): the service worker keeps this build's
+  // assets and visited pages readable with no network. Best-effort and
+  // secure-context only; never blocks start-up.
+  void registerShellServiceWorker(
+    "serviceWorker" in navigator ? navigator.serviceWorker : undefined,
+    window.isSecureContext,
+  );
+
   // A program-only surface (#2146 phase 2) has no Explorer identity
   // or tags endpoints on its listener: registering an identity or
   // connecting the tags WebSocket there would only fail and retry
@@ -731,7 +769,13 @@ async function init(): Promise<void> {
 
       ws.onmessage = (event: MessageEvent) => {
         try {
-          const data = JSON.parse(event.data as string);
+          // #7983 item 2: the broadcast frame is validated at the
+          // boundary before any field is read. A wrong-shape frame
+          // (scalar, array, or an object without the TagEvent `type`
+          // tag) is ignored — never refreshed against.
+          if (typeof event.data !== "string") return;
+          const data = parseTagWsEvent(JSON.parse(event.data));
+          if (data === null) return;
           console.log("[id] Tag event:", data);
 
           // On any tag change, refresh the file list if we're on the home page
@@ -1103,6 +1147,20 @@ async function init(): Promise<void> {
         if (filename) {
           this.lastFilename = filename;
           this.lastFilePath = this.currentPath;
+          // Restore matching offline draft UI state early (#17070) so `#save-btn`
+          // is explicitly enabled even before the collab WebSocket finishes init.
+          void getDraftStore().then((store) => {
+            if (!store) return;
+            const initialSaveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+            return restoreOfflineDraftState({
+              store,
+              filename,
+              currentHash: editorContainer.dataset.hash,
+              saveBtn: initialSaveBtn,
+              editorContainer,
+              onDirty: () => this.autoSave?.markDirty(),
+            });
+          });
         }
 
         // Clear container - server doc comes via WebSocket Init message
@@ -1128,9 +1186,12 @@ async function init(): Promise<void> {
             scrollCleanup = initScrollShowHeader();
             // Update back link based on navigation history
             updateBackLink(this.navHistory, this.currentPath);
-            // Enable save button
+            // Enable save button (#17070: clear both property and HTML attribute)
             const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
-            if (saveBtn) saveBtn.disabled = false;
+            if (saveBtn) {
+              saveBtn.disabled = false;
+              saveBtn.removeAttribute("disabled");
+            }
             // Create AutoSaveManager and wire editor:change listener
             this.autoSave = new AutoSaveManager(() => this.saveFile());
             const onEditorChange = () => this.autoSave?.onContentChange();
@@ -1143,6 +1204,11 @@ async function init(): Promise<void> {
             // Load tags for the current file
             if (filename) {
               this.loadFileTags(filename);
+            }
+            // Sync any offline draft for this file through the store
+            // layer (#14774 slice 4, #17070); conflicts stay local by design.
+            if (filename) {
+              void this.syncDraft(filename);
             }
           },
           (hash: string, _name: string) => {
@@ -1250,6 +1316,9 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Save failed:", errorText);
+          // Offline drafts (#14774 slice 4): keep the edited doc in the
+          // local store so a failed save no longer loses it.
+          this.persistDraft(filename, hash, state.doc);
           return { ok: false };
         }
 
@@ -1262,14 +1331,142 @@ async function init(): Promise<void> {
 
         // Update the hash in the container (doc_id stays as filename)
         editorContainer.dataset.hash = result.hash;
+        delete editorContainer.dataset.dirty;
+        delete editorContainer.dataset.draftRestored;
+
+        // The server now holds this content; any offline draft is stale.
+        this.dropDraft(filename);
 
         return { ok: true };
       } catch (err) {
         console.error("[id] Save error:", err);
+        // Network-level failure (offline): persist a local draft.
+        this.persistDraft(filename, hash, state.doc);
         return { ok: false };
       } finally {
-        // Always re-enable save button — fixes the disabled-forever bug
-        if (saveBtn) saveBtn.disabled = false;
+        // Always re-enable save button — fixes the disabled-forever bug (#17070)
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.removeAttribute("disabled");
+        }
+      }
+    },
+
+    /**
+     * Persist an offline draft for `filename` through the store layer
+     * (#14774 slice 4). Best-effort: never throws into the save flow.
+     */
+    persistDraft(filename: string, baseHash: string, doc: unknown): void {
+      void (async () => {
+        const store = await getDraftStore();
+        if (!store) return;
+        try {
+          await store.saveDraft(filename, baseHash, doc);
+        } catch (err) {
+          console.warn(`[id] Could not persist offline draft for ${filename}:`, err);
+        }
+      })();
+    },
+
+    /** Drop the offline draft for `filename`. Best-effort, like persistDraft. */
+    dropDraft(filename: string): void {
+      void (async () => {
+        const store = await getDraftStore();
+        if (!store) return;
+        try {
+          await store.clearDraft(filename);
+        } catch (err) {
+          console.warn(`[id] Could not clear offline draft for ${filename}:`, err);
+        }
+      })();
+    },
+
+    /**
+     * Sync a stored offline draft for `filename` through the normal
+     * save path. Runs at editor open: the draft is pushed only when
+     * the server version it was written against is still current —
+     * otherwise it conflicts and is kept, per the design record
+     * (conflicts surface in the store layer, never as silent
+     * overwrites). When restored (`baseHash === currentHash`), `#save-btn`
+     * is explicitly enabled and dirty state is marked (#17070) so a failed
+     * background sync still lets the user save immediately.
+     */
+    async syncDraft(filename: string): Promise<void> {
+      const store = await getDraftStore();
+      if (!store) return;
+      try {
+        const editorContainer = document.getElementById("editor-container");
+        const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+        const { decision, draft } = await restoreOfflineDraftState({
+          store,
+          filename,
+          currentHash: editorContainer?.dataset.hash,
+          saveBtn,
+          editorContainer,
+          onDirty: () => this.autoSave?.markDirty(),
+        });
+        if (decision === "none" || draft === null) return;
+        if (decision === "conflict") {
+          console.warn(
+            `[id] Offline draft for ${filename} conflicts with the current server version; keeping it unsynced`,
+          );
+          return;
+        }
+        // The save endpoint refuses with 429 while another save of
+        // the same file is in flight (#2466), and at editor open the
+        // editor's own first save races this push — the refusal is
+        // transient, so retry on the server's stated delay (the same
+        // contract the editor's save path follows) instead of
+        // stranding the draft until the next open (#14774).
+        let response = await fetch("/api/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
+        });
+        for (let attempt = 0; response.status === 429 && attempt < 3; attempt += 1) {
+          const errorText = await response.text();
+          // Parse "Save rate limited. Try again in Xs." → seconds,
+          // mirroring the editor save path's handling.
+          const match = errorText.match(/(\d+)s/);
+          const serverDelaySec = match ? Number.parseInt(match[1], 10) : 5;
+          await new Promise((resolve) => setTimeout(resolve, serverDelaySec * 1000 + 500));
+          response = await fetch("/api/save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
+          });
+        }
+        if (!response.ok) {
+          console.warn(`[id] Draft sync for ${filename} failed: HTTP ${response.status}; keeping the draft`);
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.removeAttribute("disabled");
+          }
+          return;
+        }
+        const result: unknown = await response.json();
+        if (!isSaveFileResponse(result)) {
+          console.warn(`[id] Draft sync for ${filename} failed: unexpected response shape; keeping the draft`);
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.removeAttribute("disabled");
+          }
+          return;
+        }
+        if (editorContainer) {
+          editorContainer.dataset.hash = result.hash;
+          delete editorContainer.dataset.dirty;
+          delete editorContainer.dataset.draftRestored;
+        }
+        await store.clearDraft(filename);
+        console.log(`[id] Offline draft for ${filename} synced`);
+      } catch (err) {
+        console.warn(`[id] Draft sync for ${filename} failed:`, err);
+        const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.removeAttribute("disabled");
+        }
       }
     },
 
@@ -1277,6 +1474,9 @@ async function init(): Promise<void> {
       event.preventDefault();
       const input = document.getElementById("new-file-name") as HTMLInputElement | null;
       if (!input) return;
+      const status = document.getElementById("new-file-status");
+      const failure = "Could not create the file. Try again.";
+      if (status) status.textContent = "";
 
       const name = input.value.trim();
       if (!name) return;
@@ -1291,12 +1491,17 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Create file failed:", errorText);
+          if (status) {
+            status.textContent =
+              response.status === 409 ? "A file with that name already exists. Choose a different name." : failure;
+          }
           return;
         }
 
         const result: unknown = await response.json();
         if (!isNewFileResponse(result)) {
           console.error("[id] Create file failed: unexpected /api/new response shape", result);
+          if (status) status.textContent = failure;
           return;
         }
         console.log("[id] File created:", result);
@@ -1309,6 +1514,7 @@ async function init(): Promise<void> {
         await navigateTo(editUrl);
       } catch (err) {
         console.error("[id] Create file error:", err);
+        if (status) status.textContent = failure;
       }
     },
 
@@ -1548,6 +1754,7 @@ async function init(): Promise<void> {
   };
 
   window.idApp = app;
+  enableReadyFileCreate();
 
   // Event delegation for theme buttons (handles both header and settings page buttons)
   document.body.addEventListener("click", (event: MouseEvent) => {

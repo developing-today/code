@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,8 +60,22 @@ var implementedEffectProbes = map[string]string{
 	"script.devshell":                    "TestScriptDevshellIsReachableFromTheEnvironment",
 	"script.captureConsole":              "TestScriptCaptureConsoleOffDropsConsoleOutput",
 	"script.check":                       "TestScriptTypecheckOnRefusesATypeError",
+	"script.compile":                     "TestScriptCompileAlwaysBundlesUnderWorkRoot",
+	"script.checkOnError":                "TestScriptCheckOnErrorDecidesOnACheckError",
+	"script.importsCrossProject":         "TestScriptImportsCrossProjectDecidesAForeignProjectEdge",
+	"script.importsOnMissing":            "TestScriptImportsOnMissingDecidesOnAMissingPackage",
+	"script.importsNetwork":              "TestScriptImportsNetworkDecidesWhetherToPinAnUndeclaredPackage",
 	"logging.file":                       "TestLoggingFileOffWritesNoDurableLog",
 	"plumbing.strictUnknownKeys":         "TestStrictUnknownKeysRefusesATypo",
+	"plugin.annotate":                    "TestPluginAnnotateChangesToolResultsFromTheEnvironment",
+	"plugin.backend":                     "TestPluginBackendChoosesDaemonOrBinaryFromTheEnvironment",
+	"plugin.bin":                         "TestPluginBinInvokesTheConfiguredExecutableFromTheEnvironment",
+	"plugin.binArgs":                     "TestPluginBinArgsPrependsTheConfiguredArgumentsFromTheEnvironment",
+	"plugin.disabledTools":               "TestPluginDisabledToolsHidesToolsFromTheEnvironment",
+	"plugin.discoveryRetry":              "TestPluginDiscoveryRetryDelaysRediscoveryFromTheEnvironment",
+	"plugin.tools":                       "TestPluginToolsRegistersTheToolSetFromTheEnvironment",
+	"plugin.remember":                    "TestPluginRememberScopePersistsTheDaemonChoiceFromTheEnvironment",
+	"plugin.instructions":                "TestPluginInstructionsAppendsTheContextParagraphFromTheEnvironment",
 	"paths.state":                        "TestStateDirectoryIsReachableAsASetting",
 	"paths.configFile":                   "TestPathsConfigFileChangesWhichConfigLoads",
 	"paths.scripts":                      "TestPathsScriptsFindsRecipesThatLiveOnlyThere",
@@ -109,9 +125,11 @@ var implementedEffectProbes = map[string]string{
 	"protoTasks.maxTTL":                  "TestProtoTasksMaxTTLClampsATasksRetentionFromTheEnvironment",
 	"protoTasks.maxPerRequestor":         "TestProtoTasksMaxPerRequestorCapsUnfinishedTasksFromTheEnvironment",
 	"protoTasks.perMinute":               "TestProtoTasksPerMinuteWindowsTaskReadsFromTheEnvironment",
+	"protoTasks.cancelGrace":             "TestProtoTasksCancelGraceExpiresACancelledTaskFromTheEnvironment",
 	"events.history":                     "TestEventsHistoryBoundsTheReplay",
 	"events.reconnect":                   "TestEventsReconnectWaitsForTheConfiguredDelay",
 	"script.checkOnUnsupported":          "TestScriptCheckOnUnsupportedDecidesWhatANonDenoCheckDoes",
+	"script.checkJs":                     "TestScriptCheckJsDecidesWhetherJavaScriptIsChecked",
 	"daemon.takeoverTimeout":             "TestDaemonTakeoverTimeoutBoundsTheHandoverFromTheEnvironment",
 	"daemon.socketProbeTimeout":          "TestDaemonSocketProbeTimeoutDecidesWhetherALiveSocketIsStale",
 	"logging.maxAge":                     "TestLoggingMaxAgeRotatesAnAgedFile",
@@ -129,16 +147,19 @@ var implementedEffectProbes = map[string]string{
 	"embeddings.apiKey":                  "TestEmbeddingsAPIKeyIsSentAsABearerToken",
 	"embeddings.model":                   "TestEmbeddingsModelNamesTheRequestedModel",
 	"embeddings.backend":                 "TestEmbeddingsBackendLocalSkipsTheRemoteEndpoint",
+	"embeddings.wasmPath":                "TestEmbeddingsWasmPathLoadsTheModel",
 	"proto.samplingPerMinute":            "TestSamplingPerMinuteRefusesAServersSecondSampling",
 	"proto.samplingSessionPerMinute":     "TestSamplingSessionPerMinuteRefusesASessionsSecondSampling",
 	"proto.elicitationPerMinute":         "TestElicitationPerMinuteRefusesAServersSecondQuestion",
 	"sampling.answerLocally":             "TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment",
+	"elicitation.answerLocally":          "TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment",
 	"model.provider":                     "TestModelProviderSelectsTheBackendFromTheEnvironment",
 	"model.baseURL":                      "TestModelBaseURLPointsTheProviderAtAnEndpointFromTheEnvironment",
 	"model.default":                      "TestModelDefaultNamesTheModelFromTheEnvironment",
 	"model.apiKeyEnv":                    "TestModelAPIKeyEnvNamesTheKeyVariableFromTheEnvironment",
 	"model.budget":                       "TestModelBudgetCapsAHooksTokensFromTheEnvironment",
 	"prompt.maxTokens":                   "TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment",
+	"prompt.model":                       "TestPromptModelNamesAHooksModelFromTheEnvironment",
 	"model.providers":                    "TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment",
 	"model.profiles":                     "TestModelProfilesResolvesANamedChainFromTheEnvironment",
 	"model.timeout":                      "TestModelTimeoutBoundsAGenerationFromTheEnvironment",
@@ -170,6 +191,7 @@ var implementedEffectProbes = map[string]string{
 	"prompt.autonomy":                    "TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment",
 	"hooks.autonomy":                     "TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment",
 	"repair.autonomy":                    "TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment",
+	"repair.model":                       "TestRepairModelOverridesGeneratedModel",
 	"policy.write":                       "TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment",
 	"elicit.confirmDestructive":          "TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment",
 	"autonomy.max":                       "TestAutonomyMaxClampsARecipeRunFromTheEnvironment",
@@ -179,6 +201,7 @@ var implementedEffectProbes = map[string]string{
 	"autostart.logTail":                  "TestAutostartLogTailBoundsTheFailureExcerptFromTheEnvironment",
 	"daemon.watchConfig":                 "TestDaemonWatchConfigPicksUpAHandEditFromTheEnvironment",
 	"daemon.inlineStartTimeout":          "TestDaemonInlineStartTimeoutBoundsTheInProcessStartFromTheEnvironment",
+	"daemon.inlineStartPoll":             "TestDaemonInlineStartPollPacesTheReadinessProbesFromTheEnvironment",
 	"daemon.probeTimeout":                "TestDaemonProbeTimeoutDecidesWhetherASiblingDaemonIsReportedFromTheEnvironment",
 	"daemon.warmTimeout":                 "TestDaemonWarmTimeoutBoundsTheStartupWarm",
 	"autostart.connectTimeout":           "TestAutostartConnectTimeoutBoundsTheWaitForADaemon",
@@ -205,6 +228,7 @@ var implementedEffectProbes = map[string]string{
 	"logging.trace":                      "TestLoggingTraceLogsEachCall",
 	"exec.where":                         "TestExecWhereRemoteRunsOnTheDaemon",
 	"paths.adapters":                     "TestPathsAdaptersFindsADeclarationFile",
+	"adapters.allowBare":                 "TestAdaptersAllowBareGatesABareDeclaration",
 	"paths.apis":                         "TestPathsAPIsFindsADeclarationFile",
 	"script.runtime":                     "TestScriptRuntimeSelectsTheRuntime",
 	"script.runtimeOrder":                "TestScriptRuntimeOrderRanksTheAutoPick",
@@ -255,7 +279,12 @@ var implementedEffectProbes = map[string]string{
 	"http.shutdownGrace":                 "TestHTTPShutdownGraceBoundsHowLongAStopWaits",
 	"http.requestTimeout":                "TestHTTPRequestTimeoutBoundsAClientCall",
 	"http.streamBufferMax":               "TestHTTPStreamBufferMaxEndsAnOversizedEventLine",
+	"http.idleConns":                     "TestHTTPIdleConnectionPoolSettingsChangeReuse",
+	"http.remoteIdleConns":               "TestHTTPIdleConnectionPoolSettingsChangeReuse",
+	"http.idleConnTimeout":               "TestHTTPIdleConnTimeoutExpiresAnIdleClientConnection",
 	"transport.bearerToken":              "TestTransportBearerTokenGatesTheDaemon",
+	"auth.mode":                          "TestAuthModeRequiredGatesTCPButNotTheSocket",
+	"auth.capabilityCeilings":            "TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling",
 	"transport.allowedOrigins":           "TestTransportAllowedOriginsAreServed",
 	"transport.sessionMetaKeys":          "TestTransportSessionMetaKeysNameTheSession",
 	"transport.sseKeepAlive":             "TestTransportSSEKeepAliveCommentsOnAQuietStream",
@@ -278,6 +307,15 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestPathsCacheChangesTheDoctorDirectory":                                        TestPathsCacheChangesTheDoctorDirectory,
 	"TestPathsPluginsDiscoversAPluginThatLivesOnlyThere":                             TestPathsPluginsDiscoversAPluginThatLivesOnlyThere,
 	"TestProxyUpstreamTimeoutIsReachableFromTheEnvironment":                          TestProxyUpstreamTimeoutIsReachableFromTheEnvironment,
+	"TestPluginAnnotateChangesToolResultsFromTheEnvironment":                         TestPluginAnnotateChangesToolResultsFromTheEnvironment,
+	"TestPluginBackendChoosesDaemonOrBinaryFromTheEnvironment":                       TestPluginBackendChoosesDaemonOrBinaryFromTheEnvironment,
+	"TestPluginDiscoveryRetryDelaysRediscoveryFromTheEnvironment":                    TestPluginDiscoveryRetryDelaysRediscoveryFromTheEnvironment,
+	"TestPluginBinInvokesTheConfiguredExecutableFromTheEnvironment":                  TestPluginBinInvokesTheConfiguredExecutableFromTheEnvironment,
+	"TestPluginBinArgsPrependsTheConfiguredArgumentsFromTheEnvironment":              TestPluginBinArgsPrependsTheConfiguredArgumentsFromTheEnvironment,
+	"TestPluginToolsRegistersTheToolSetFromTheEnvironment":                           TestPluginToolsRegistersTheToolSetFromTheEnvironment,
+	"TestPluginRememberScopePersistsTheDaemonChoiceFromTheEnvironment":               TestPluginRememberScopePersistsTheDaemonChoiceFromTheEnvironment,
+	"TestPluginInstructionsAppendsTheContextParagraphFromTheEnvironment":             TestPluginInstructionsAppendsTheContextParagraphFromTheEnvironment,
+	"TestPluginDisabledToolsHidesToolsFromTheEnvironment":                            TestPluginDisabledToolsHidesToolsFromTheEnvironment,
 	"TestPoolDefaultsAreReachableFromTheEnvironment":                                 TestPoolDefaultsAreReachableFromTheEnvironment,
 	"TestRegistryLimitReachesTheCLI":                                                 TestRegistryLimitReachesTheCLI,
 	"TestRegistryPageSizeChangesWhatTheCLIAsksFor":                                   TestRegistryPageSizeChangesWhatTheCLIAsksFor,
@@ -288,6 +326,12 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestScriptDevshellIsReachableFromTheEnvironment":                                TestScriptDevshellIsReachableFromTheEnvironment,
 	"TestScriptPrefixIsReachableFromTheEnvironment":                                  TestScriptPrefixIsReachableFromTheEnvironment,
 	"TestScriptTypecheckOnRefusesATypeError":                                         TestScriptTypecheckOnRefusesATypeError,
+	"TestScriptCompileAlwaysBundlesUnderWorkRoot":                                    TestScriptCompileAlwaysBundlesUnderWorkRoot,
+	"TestScriptCheckOnErrorDecidesOnACheckError":                                     TestScriptCheckOnErrorDecidesOnACheckError,
+	"TestScriptCheckJsDecidesWhetherJavaScriptIsChecked":                             TestScriptCheckJsDecidesWhetherJavaScriptIsChecked,
+	"TestScriptImportsCrossProjectDecidesAForeignProjectEdge":                        TestScriptImportsCrossProjectDecidesAForeignProjectEdge,
+	"TestScriptImportsOnMissingDecidesOnAMissingPackage":                             TestScriptImportsOnMissingDecidesOnAMissingPackage,
+	"TestScriptImportsNetworkDecidesWhetherToPinAnUndeclaredPackage":                 TestScriptImportsNetworkDecidesWhetherToPinAnUndeclaredPackage,
 	"TestSearchLimitCapsTheResults":                                                  TestSearchLimitCapsTheResults,
 	"TestStateDirectoryIsReachableAsASetting":                                        TestStateDirectoryIsReachableAsASetting,
 	"TestStrictUnknownKeysRefusesATypo":                                              TestStrictUnknownKeysRefusesATypo,
@@ -330,6 +374,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestProtoTasksMaxTTLClampsATasksRetentionFromTheEnvironment":                    TestProtoTasksMaxTTLClampsATasksRetentionFromTheEnvironment,
 	"TestProtoTasksMaxPerRequestorCapsUnfinishedTasksFromTheEnvironment":             TestProtoTasksMaxPerRequestorCapsUnfinishedTasksFromTheEnvironment,
 	"TestProtoTasksPerMinuteWindowsTaskReadsFromTheEnvironment":                      TestProtoTasksPerMinuteWindowsTaskReadsFromTheEnvironment,
+	"TestProtoTasksCancelGraceExpiresACancelledTaskFromTheEnvironment":               TestProtoTasksCancelGraceExpiresACancelledTaskFromTheEnvironment,
 	"TestEventsHistoryBoundsTheReplay":                                               TestEventsHistoryBoundsTheReplay,
 	"TestEventsReconnectWaitsForTheConfiguredDelay":                                  TestEventsReconnectWaitsForTheConfiguredDelay,
 	"TestScriptCheckOnUnsupportedDecidesWhatANonDenoCheckDoes":                       TestScriptCheckOnUnsupportedDecidesWhatANonDenoCheckDoes,
@@ -350,16 +395,19 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestEmbeddingsAPIKeyIsSentAsABearerToken":                                       TestEmbeddingsAPIKeyIsSentAsABearerToken,
 	"TestEmbeddingsModelNamesTheRequestedModel":                                      TestEmbeddingsModelNamesTheRequestedModel,
 	"TestEmbeddingsBackendLocalSkipsTheRemoteEndpoint":                               TestEmbeddingsBackendLocalSkipsTheRemoteEndpoint,
+	"TestEmbeddingsWasmPathLoadsTheModel":                                            TestEmbeddingsWasmPathLoadsTheModel,
 	"TestSamplingPerMinuteRefusesAServersSecondSampling":                             TestSamplingPerMinuteRefusesAServersSecondSampling,
 	"TestSamplingSessionPerMinuteRefusesASessionsSecondSampling":                     TestSamplingSessionPerMinuteRefusesASessionsSecondSampling,
 	"TestElicitationPerMinuteRefusesAServersSecondQuestion":                          TestElicitationPerMinuteRefusesAServersSecondQuestion,
 	"TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment":                   TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment,
+	"TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment":                 TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment,
 	"TestModelProviderSelectsTheBackendFromTheEnvironment":                           TestModelProviderSelectsTheBackendFromTheEnvironment,
 	"TestModelBaseURLPointsTheProviderAtAnEndpointFromTheEnvironment":                TestModelBaseURLPointsTheProviderAtAnEndpointFromTheEnvironment,
 	"TestModelDefaultNamesTheModelFromTheEnvironment":                                TestModelDefaultNamesTheModelFromTheEnvironment,
 	"TestModelAPIKeyEnvNamesTheKeyVariableFromTheEnvironment":                        TestModelAPIKeyEnvNamesTheKeyVariableFromTheEnvironment,
 	"TestModelBudgetCapsAHooksTokensFromTheEnvironment":                              TestModelBudgetCapsAHooksTokensFromTheEnvironment,
 	"TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment":                        TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment,
+	"TestPromptModelNamesAHooksModelFromTheEnvironment":                              TestPromptModelNamesAHooksModelFromTheEnvironment,
 	"TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment":               TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment,
 	"TestModelProfilesResolvesANamedChainFromTheEnvironment":                         TestModelProfilesResolvesANamedChainFromTheEnvironment,
 	"TestModelTimeoutBoundsAGenerationFromTheEnvironment":                            TestModelTimeoutBoundsAGenerationFromTheEnvironment,
@@ -390,6 +438,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment":                       TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment,
 	"TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment":                        TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment,
 	"TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment":                     TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment,
+	"TestRepairModelOverridesGeneratedModel":                                         TestRepairModelOverridesGeneratedModel,
 	"TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment":                       TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment,
 	"TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment":            TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment,
 	"TestAutonomyMaxClampsARecipeRunFromTheEnvironment":                              TestAutonomyMaxClampsARecipeRunFromTheEnvironment,
@@ -399,6 +448,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestAutostartLogTailBoundsTheFailureExcerptFromTheEnvironment":                  TestAutostartLogTailBoundsTheFailureExcerptFromTheEnvironment,
 	"TestDaemonWatchConfigPicksUpAHandEditFromTheEnvironment":                        TestDaemonWatchConfigPicksUpAHandEditFromTheEnvironment,
 	"TestDaemonInlineStartTimeoutBoundsTheInProcessStartFromTheEnvironment":          TestDaemonInlineStartTimeoutBoundsTheInProcessStartFromTheEnvironment,
+	"TestDaemonInlineStartPollPacesTheReadinessProbesFromTheEnvironment":             TestDaemonInlineStartPollPacesTheReadinessProbesFromTheEnvironment,
 	"TestDaemonProbeTimeoutDecidesWhetherASiblingDaemonIsReportedFromTheEnvironment": TestDaemonProbeTimeoutDecidesWhetherASiblingDaemonIsReportedFromTheEnvironment,
 	"TestDaemonWarmTimeoutBoundsTheStartupWarm":                                      TestDaemonWarmTimeoutBoundsTheStartupWarm,
 	"TestAutostartConnectTimeoutBoundsTheWaitForADaemon":                             TestAutostartConnectTimeoutBoundsTheWaitForADaemon,
@@ -425,6 +475,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestLoggingTraceLogsEachCall":                                                   TestLoggingTraceLogsEachCall,
 	"TestExecWhereRemoteRunsOnTheDaemon":                                             TestExecWhereRemoteRunsOnTheDaemon,
 	"TestPathsAdaptersFindsADeclarationFile":                                         TestPathsAdaptersFindsADeclarationFile,
+	"TestAdaptersAllowBareGatesABareDeclaration":                                     TestAdaptersAllowBareGatesABareDeclaration,
 	"TestPathsAPIsFindsADeclarationFile":                                             TestPathsAPIsFindsADeclarationFile,
 	"TestScriptRuntimeSelectsTheRuntime":                                             TestScriptRuntimeSelectsTheRuntime,
 	"TestScriptRuntimeOrderRanksTheAutoPick":                                         TestScriptRuntimeOrderRanksTheAutoPick,
@@ -469,8 +520,12 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestHTTPRequestTimeoutBoundsAClientCall":                                        TestHTTPRequestTimeoutBoundsAClientCall,
 	"TestHTTPShutdownGraceBoundsHowLongAStopWaits":                                   TestHTTPShutdownGraceBoundsHowLongAStopWaits,
 	"TestHTTPStreamBufferMaxEndsAnOversizedEventLine":                                TestHTTPStreamBufferMaxEndsAnOversizedEventLine,
+	"TestHTTPIdleConnectionPoolSettingsChangeReuse":                                  TestHTTPIdleConnectionPoolSettingsChangeReuse,
+	"TestHTTPIdleConnTimeoutExpiresAnIdleClientConnection":                           TestHTTPIdleConnTimeoutExpiresAnIdleClientConnection,
 	"TestTransportAllowedOriginsAreServed":                                           TestTransportAllowedOriginsAreServed,
 	"TestTransportBearerTokenGatesTheDaemon":                                         TestTransportBearerTokenGatesTheDaemon,
+	"TestAuthModeRequiredGatesTCPButNotTheSocket":                                    TestAuthModeRequiredGatesTCPButNotTheSocket,
+	"TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling":                           TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling,
 	"TestTransportSSEKeepAliveCommentsOnAQuietStream":                                TestTransportSSEKeepAliveCommentsOnAQuietStream,
 	"TestTransportSessionMetaKeysNameTheSession":                                     TestTransportSessionMetaKeysNameTheSession,
 	"TestTransportStdioDrainBoundsServeShutdown":                                     TestTransportStdioDrainBoundsServeShutdown,
@@ -587,6 +642,354 @@ func TestScriptTypecheckOnRefusesATypeError(t *testing.T) {
 	out, err := e.try("run", script)
 	if err == nil {
 		t.Fatalf("script.typecheck=on should refuse a type error:\n%s", out)
+	}
+}
+
+// TestScriptCheckOnErrorDecidesOnACheckError is the effect probe for
+// script.checkOnError. A script with a type error is checked under Deno.
+// Oracle: by default (fail) the run stops before running and reports the
+// error; warn reports it and still runs; run stays quiet and runs.
+func TestScriptCheckOnErrorDecidesOnACheckError(t *testing.T) {
+	testsupport.RequireBinary(t, "deno")
+	e := newEnv(t, oneServer)
+	script := filepath.Join(e.dir, "bad.ts")
+	src := "const n: number = \"not a number\";\n" +
+		"export default function () { return n; }\n"
+	if err := os.WriteFile(script, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.setenv("MCPX_SCRIPT_CHECK=types")
+
+	if out, err := e.try("run", script); err == nil || !strings.Contains(out, "does not type check") {
+		t.Fatalf("default (fail) should refuse and report a type error (err=%v):\n%s", err, out)
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK_ON_ERROR=warn")
+	out, err := e.try("run", script)
+	if err != nil {
+		t.Fatalf("warn should run the script: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "does not type check") || !strings.Contains(out, "not a number") {
+		t.Fatalf("warn should report the error and run the script:\n%s", out)
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK_ON_ERROR=run")
+	out, err = e.try("run", script)
+	if err != nil {
+		t.Fatalf("run should run the script: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "does not type check") || !strings.Contains(out, "not a number") {
+		t.Fatalf("run should stay quiet and run the script:\n%s", out)
+	}
+}
+
+// TestScriptCompileAlwaysBundlesUnderWorkRoot is the effect probe for
+// script.compile. The oracle is the emitted MCPX_ENTRY path and the file it
+// names: always must run a bundled .mjs artifact from the existing exec
+// WorkRoot, while leaving the selected Node runtime in place. Fake runtime
+// executables keep the probe deterministic on CI hosts with no Deno or Node.
+func installCompileRuntimeStubs(t *testing.T, e *env) {
+	t.Helper()
+	binDir := filepath.Join(e.dir, "compile-runtimes")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deno := "#!/bin/sh\n" +
+		"while [ $# -gt 0 ]; do\n" +
+		"  if [ \"$1\" = --output ]; then shift; out=\"$1\"; fi\n" +
+		"  shift\n" +
+		"done\n" +
+		"[ -n \"$out\" ] || exit 2\n" +
+		"printf 'export {};\\n' > \"$out\"\n"
+	node := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = -e ]; then\n" +
+		"    for last do :; done\n" +
+		"    grep -q 'enum Flavor' \"$last\" && exit 0\n" +
+		"    exit 1\n" +
+		"  fi\n" +
+		"done\n" +
+		"printf '{\"entry\":\"%s\",\"value\":\"native-ok\"}\\n' \"$MCPX_ENTRY\"\n"
+	for name, body := range map[string]string{"deno": deno, "node": node} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.setenv("PATH=" + binDir + ":" + os.Getenv("PATH"))
+}
+
+func TestScriptCompileAlwaysBundlesUnderWorkRoot(t *testing.T) {
+	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=always")
+	out, err := e.try("exec", `emit({entry: process.env.MCPX_ENTRY})`)
+	if err != nil {
+		t.Fatalf("compiled script should run under Node: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+compiled-[^"]+\.mjs)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the compiled entry path: %s", out)
+	}
+	entry := match[1]
+	if !strings.Contains(filepath.ToSlash(entry), "/exec/") {
+		t.Fatalf("compiled entry should live under the existing exec WorkRoot, got %q", entry)
+	}
+	if _, err := os.Stat(entry); err != nil {
+		t.Fatalf("compiled WorkRoot artifact should exist at %q: %v", entry, err)
+	}
+}
+
+// TestScriptCompileAutoLeavesNativeNodeTypesDirect guards the auto boundary:
+// Node's transform-types parser accepts an enum, so auto must run the source
+// directly rather than create a compiled bundle.
+func TestScriptCompileAutoLeavesNativeNodeTypesDirect(t *testing.T) {
+	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=auto")
+	out, err := e.try("exec", `enum Flavor { Vanilla = "native-ok" }; emit({entry: process.env.MCPX_ENTRY, value: Flavor.Vanilla})`)
+	if err != nil || !strings.Contains(out, "native-ok") {
+		t.Fatalf("Node should run supported non-erasable TypeScript directly: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+\.ts)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the direct TypeScript entry path: %s", out)
+	}
+	if strings.Contains(filepath.Base(match[1]), "compiled-") {
+		t.Fatalf("auto should leave supported Node TypeScript on the direct path, got %q", match[1])
+	}
+}
+
+// TestScriptCheckSyntaxRefusesBeforeAnySideEffect shows script.check=syntax
+// (#1911 slice 3) stopping a program the selected runtime cannot parse
+// before anything the run does has happened. The oracle is Node's own
+// parser, and the side effect is a script.before phase that makes a
+// marker directory: the phase runs inside the launcher before the program is
+// imported, so with the check off it runs and only then does Node refuse
+// the program. With the check on and fatal, the marker never appears; warn
+// reports the error and runs; and a program with valid syntax but a type
+// error runs, because a syntax check checks no types.
+func TestScriptCheckSyntaxRefusesBeforeAnySideEffect(t *testing.T) {
+	testsupport.RequireBinary(t, "node")
+	e := newEnv(t, oneServer)
+	marker := filepath.Join(e.dir, "before-ran")
+	bad := filepath.Join(e.dir, "bad.ts")
+	mustWrite(t, bad, "const n: number = ;\nexport default function () { return n; }\n")
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	// The import-graph stage parses the launcher too, and would refuse the
+	// program before this probe could see the phase run with the check off.
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	// One argument: a list setting splits on commas.
+	e.setenv(fmt.Sprintf(`MCPX_SCRIPT_BEFORE=(await import("node:fs")).mkdirSync(%q);`, marker))
+	markerExists := func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK=off")
+	out, err := e.try("run", bad)
+	if err == nil {
+		t.Fatalf("node should refuse a program it cannot parse:\n%s", out)
+	}
+	if !markerExists() {
+		t.Fatalf("with the check off the before phase should run before node refuses the program, or this probe cannot see a side effect:\n%s", out)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK=syntax")
+	out, err = e.try("run", bad)
+	if err == nil || !strings.Contains(out, "node cannot parse the program") {
+		t.Fatalf("script.check=syntax should refuse the program and name node (err=%v):\n%s", err, out)
+	}
+	if !strings.Contains(out, "types were not checked") || strings.Contains(out, "does not type check") {
+		t.Errorf("the refusal should say it checked syntax only:\n%s", out)
+	}
+	if markerExists() {
+		t.Fatalf("a fatal syntax result should stop the run before the before phase:\n%s", out)
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK_ON_ERROR=warn")
+	out, _ = e.try("run", bad)
+	if !strings.Contains(out, "node cannot parse the program") || !markerExists() {
+		t.Fatalf("warn should report the syntax error and still run:\n%s", out)
+	}
+
+	good := filepath.Join(e.dir, "good.ts")
+	mustWrite(t, good, "enum Color { Red = \"syntax-ok-marker\" }\n"+
+		"const n: number = \"not a number\";\n"+
+		"export default function () { return Color.Red + n; }\n")
+	e.setenv("MCPX_SCRIPT_CHECK_ON_ERROR=fail")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.run("run", good); !strings.Contains(out, "syntax-ok-marker") {
+		t.Fatalf("a program node parses should run under script.check=syntax, type error and all:\n%s", out)
+	}
+}
+
+// TestScriptCheckJsDecidesWhetherJavaScriptIsChecked is the effect probe
+// for script.checkJs. A // @ts-check JavaScript entry whose JSDoc names a
+// type from an adjacent .d.ts is checked under Deno in types mode.
+// Oracle: by default (checkJs on) the run stops on the JS type error;
+// with MCPX_SCRIPT_CHECK_JS=false the same script runs; and a TypeScript
+// type error still stops with checkJs off, so TypeScript checking is
+// unchanged.
+func TestScriptCheckJsDecidesWhetherJavaScriptIsChecked(t *testing.T) {
+	testsupport.RequireBinary(t, "deno")
+	e := newEnv(t, oneServer)
+	if err := os.WriteFile(filepath.Join(e.dir, "types.d.ts"),
+		[]byte("export interface Config { port: number; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	js := filepath.Join(e.dir, "bad.js")
+	jsSrc := "// @ts-check\n" +
+		"/** @type {import(\"./types.d.ts\").Config} */\n" +
+		"const cfg = { port: \"not a number\" };\n" +
+		"export default function () { return cfg.port; }\n"
+	if err := os.WriteFile(js, []byte(jsSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts := filepath.Join(e.dir, "bad.ts")
+	if err := os.WriteFile(ts, []byte("const n: number = \"not a number\";\n"+
+		"export default function () { return n; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.setenv("MCPX_SCRIPT_CHECK=types")
+
+	out, err := e.try("run", js)
+	if err == nil || !strings.Contains(out, "does not type check") {
+		t.Fatalf("default (checkJs on) should refuse the JS type error (err=%v):\n%s", err, out)
+	}
+	if !strings.Contains(out, "not assignable to type 'number'") {
+		t.Errorf("the refusal should report the .d.ts-backed type error:\n%s", out)
+	}
+
+	e.setenv("MCPX_SCRIPT_CHECK_JS=false")
+	if out := e.run("run", js); !strings.Contains(out, "not a number") {
+		t.Fatalf("checkJs=false should run the JavaScript script:\n%s", out)
+	}
+
+	if out, err := e.try("run", ts); err == nil || !strings.Contains(out, "does not type check") {
+		t.Fatalf("checkJs=false must not change TypeScript checking (err=%v):\n%s", err, out)
+	}
+}
+
+// TestScriptImportsCrossProjectDecidesAForeignProjectEdge is the effect
+// probe for script.importsCrossProject. A script in one project imports a
+// module from a second project whose manifest declares a package, so the
+// cross-project policy decides whether that foreign subset is isolated,
+// merged, or ignored.
+func TestScriptImportsCrossProjectDecidesAForeignProjectEdge(t *testing.T) {
+	testsupport.RequireBinary(t, "deno")
+	e := newEnv(t, oneServer)
+	if err := os.MkdirAll(filepath.Join(e.dir, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(e.dir, "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "a", "main.ts"), []byte("import \"../b/helper.ts\";\nconsole.log(\"ran-main\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "b", "helper.ts"), []byte("import \"foreign-dep\";\nconsole.log(\"ran-helper\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "a", "package.json"), []byte(`{"dependencies":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "b", "package.json"), []byte(`{"dependencies":{"foreign-dep":"1.2.3"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(e.dir, "a", "main.ts")
+	e.setenv("MCPX_SCRIPT_CHECK=off")
+	e.setenv("MCPX_SCRIPT_IMPORTS_ON_MISSING=install")
+
+	run := func(mode string) string {
+		t.Helper()
+		e.setenv("MCPX_SCRIPT_IMPORTS_CROSS_PROJECT=" + mode)
+		out, _ := e.try("run", script)
+		return out
+	}
+
+	if out := run("isolate"); !strings.Contains(out, "isolated dependency subset") {
+		t.Fatalf("isolate should report an isolated foreign subset:\n%s", out)
+	}
+	if out := run("merge"); !strings.Contains(out, "resolved dependency set includes") {
+		t.Fatalf("merge should fold the foreign package into the root set:\n%s", out)
+	}
+	if out := run("ignore"); !strings.Contains(out, "ignored import") {
+		t.Fatalf("ignore should report the ignored foreign import:\n%s", out)
+	}
+}
+
+// TestScriptImportsOnMissingDecidesOnAMissingPackage is the effect probe
+// for script.importsOnMissing. A script imports a package declared (but
+// not installed) in its own manifest, so the missing-package policy
+// decides whether the run stops, warns, or records the set.
+func TestScriptImportsOnMissingDecidesOnAMissingPackage(t *testing.T) {
+	testsupport.RequireBinary(t, "deno")
+	e := newEnv(t, oneServer)
+	if err := os.WriteFile(filepath.Join(e.dir, "main.ts"), []byte("import \"foreign-dep\";\nconsole.log(\"ran\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "package.json"), []byte(`{"dependencies":{"foreign-dep":"1.2.3"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(e.dir, "main.ts")
+	e.setenv("MCPX_SCRIPT_CHECK=off")
+	e.setenv("MCPX_SCRIPT_IMPORTS_NETWORK=off")
+
+	run := func(mode string) string {
+		t.Helper()
+		e.setenv("MCPX_SCRIPT_IMPORTS_ON_MISSING=" + mode)
+		out, _ := e.try("run", script)
+		return out
+	}
+
+	if out := run("fail"); !strings.Contains(out, "unresolved import") || !strings.Contains(out, "but is not installed") {
+		t.Fatalf("fail should report an unresolved, not-installed import:\n%s", out)
+	}
+	if out := run("warn"); !strings.Contains(out, "dependency was not installed") {
+		t.Fatalf("warn should report a non-fatal missing dependency:\n%s", out)
+	}
+	if out := run("install"); !strings.Contains(out, "stage 2 records the set but does not install it") {
+		t.Fatalf("install should record the set without installing:\n%s", out)
+	}
+}
+
+// TestScriptImportsNetworkDecidesWhetherToPinAnUndeclaredPackage is the
+// effect probe for script.importsNetwork. A script imports a package
+// with no manifest entry, so the network policy decides whether mcpx
+// tries to pin it from the registry or refuses up front.
+func TestScriptImportsNetworkDecidesWhetherToPinAnUndeclaredPackage(t *testing.T) {
+	testsupport.RequireBinary(t, "deno")
+	e := newEnv(t, oneServer)
+	if err := os.WriteFile(filepath.Join(e.dir, "main.ts"), []byte("import \"undeclared-pkg-xyz\";\nconsole.log(\"ran\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "package.json"), []byte(`{"dependencies":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(e.dir, "main.ts")
+	e.setenv("MCPX_SCRIPT_CHECK=off")
+	e.setenv("MCPX_SCRIPT_IMPORTS_ON_MISSING=fail")
+
+	if out, _ := func() (string, error) {
+		e.setenv("MCPX_SCRIPT_IMPORTS_NETWORK=off")
+		return e.try("run", script)
+	}(); !strings.Contains(out, "script.importsNetwork is off") {
+		t.Fatalf("off should refuse up front naming the disabled network:\n%s", out)
+	}
+	if out, _ := func() (string, error) {
+		e.setenv("MCPX_SCRIPT_IMPORTS_NETWORK=on")
+		return e.try("run", script)
+	}(); !strings.Contains(out, "cannot pin") {
+		t.Fatalf("on should attempt to pin (and report the outcome):\n%s", out)
 	}
 }
 
@@ -1094,17 +1497,27 @@ func TestReadMaxAgeSetsTheReadCacheHintFromTheEnvironment(t *testing.T) {
 
 // protoMessages.taskAfter is how long a tools/call runs in line before a
 // 2026-07-28 client that declared the tasks extension is handed a task.
-// The client runs a script that takes one second.
-// Oracle: at the default (2s) the call is answered directly with
-// resultType complete; with MCPX_PROTO_MESSAGES_TASK_AFTER=200ms it comes
-// back as a task (resultType task with a taskId).
+// Oracle: at the default (2s) a call that finishes well within it is
+// answered directly with resultType complete; with
+// MCPX_PROTO_MESSAGES_TASK_AFTER=200ms a one-second call comes back as a
+// task (resultType task with a taskId).
+// The in-line case sleeps 200ms, not one second: the assertion is which
+// side of the threshold the call lands on, and a one-second sleep sits
+// only 2x under the default, so under build load (runtime startup plus a
+// stretched sleep) it crossed the 2s threshold and came back as a task
+// (#15237, the same load sensitivity b3e622316 widened waits for). 200ms
+// keeps a 10x margin; the task case keeps its one-second sleep, 5x over
+// its 200ms threshold.
 func TestTaskAfterHandsASlowCallATaskFromTheEnvironment(t *testing.T) {
-	call := func(env ...string) map[string]any { t.Helper(); return slowTaskCall(t, env...) }
-
-	if got := call(); got["resultType"] != "complete" || !strings.Contains(dumpJSON(t, got), "slept") {
-		t.Fatalf("at the default protoMessages.taskAfter a one-second call should be answered in line, got %s", dumpJSON(t, got))
+	call := func(sleepMs int, env ...string) map[string]any {
+		t.Helper()
+		return slowTaskCall(t, sleepMs, env...)
 	}
-	if got := call("MCPX_PROTO_MESSAGES_TASK_AFTER=200ms"); got["resultType"] != "task" || got["taskId"] == nil {
+
+	if got := call(200); got["resultType"] != "complete" || !strings.Contains(dumpJSON(t, got), "slept") {
+		t.Fatalf("at the default protoMessages.taskAfter a 200ms call should be answered in line, got %s", dumpJSON(t, got))
+	}
+	if got := call(1000, "MCPX_PROTO_MESSAGES_TASK_AFTER=200ms"); got["resultType"] != "task" || got["taskId"] == nil {
 		t.Fatalf("protoMessages.taskAfter=200ms should hand a one-second call a task, got %s", dumpJSON(t, got))
 	}
 }
@@ -1116,7 +1529,7 @@ func TestTaskAfterHandsASlowCallATaskFromTheEnvironment(t *testing.T) {
 func TestTaskPollIntervalSetsTheTaskPollHintFromTheEnvironment(t *testing.T) {
 	poll := func(env ...string) any {
 		t.Helper()
-		got := slowTaskCall(t, append([]string{"MCPX_PROTO_MESSAGES_TASK_AFTER=200ms"}, env...)...)
+		got := slowTaskCall(t, 1000, append([]string{"MCPX_PROTO_MESSAGES_TASK_AFTER=200ms"}, env...)...)
 		if got["resultType"] != "task" {
 			t.Fatalf("a one-second call past a 200ms threshold should be a task, got %s", dumpJSON(t, got))
 		}
@@ -1132,8 +1545,8 @@ func TestTaskPollIntervalSetsTheTaskPollHintFromTheEnvironment(t *testing.T) {
 }
 
 // slowTaskCall has a 2026-07-28 client that declared the tasks extension
-// run a script that takes one second, and returns the tools/call result.
-func slowTaskCall(t *testing.T, env ...string) map[string]any {
+// run a script that sleeps for sleepMs, and returns the tools/call result.
+func slowTaskCall(t *testing.T, sleepMs int, env ...string) map[string]any {
 	t.Helper()
 	e := newEnv(t, oneServer)
 	e.setenv(env...)
@@ -1141,7 +1554,7 @@ func slowTaskCall(t *testing.T, env ...string) map[string]any {
 	ep := e.endpoint(t)
 	resp := mcpPost(t, ep, "", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
 		"name":      "mcpx_exec",
-		"arguments": map[string]any{"source": "await new Promise((r) => setTimeout(r, 1000)); console.log(\"slept\")"},
+		"arguments": map[string]any{"source": fmt.Sprintf("await new Promise((r) => setTimeout(r, %d)); console.log(\"slept\")", sleepMs)},
 		"_meta": map[string]any{
 			"io.modelcontextprotocol/protocolVersion": "2026-07-28",
 			"io.modelcontextprotocol/clientCapabilities": map[string]any{
@@ -1212,6 +1625,10 @@ func TestExecMaxOutputBytesCapsStdoutFromTheEnvironment(t *testing.T) {
 		t.Helper()
 		e := newEnv(t, oneServer)
 		e.setenv(append([]string{"MCPX_EXEC_OUTPUT=structured"}, env...)...)
+		// Absorb the one-time "reading tool schemas for the first
+		// time..." notice a cold sandbox prints to the merged capture,
+		// as TestExecOutputShapesTheResultFromTheEnvironment does.
+		_ = e.run("exec", `console.log("warmup")`)
 		got := e.run("exec", `console.log("x".repeat(2000))`)
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(strings.TrimSpace(got)), &doc); err != nil {
@@ -1653,6 +2070,47 @@ func TestProtoTasksPerMinuteWindowsTaskReadsFromTheEnvironment(t *testing.T) {
 	}
 }
 
+// protoTasks.cancelGrace is how long work on the modern tasks
+// extension path may still finish after a tasks/cancel before the
+// store records the cancellation anyway (cooperative Store.Cancel).
+// The task is a two-second script; cancelling it starts an unwind
+// that takes measurable time to record the script's own outcome, so
+// the window's edge is observable: a window no work can finish
+// inside loses the record to the cancellation, a wide one keeps it.
+// Oracle: with MCPX_PROTO_TASKS_CANCEL_GRACE=1us the store records
+// the task cancelled; with a 30s grace the work's own outcome
+// stands and the task reads completed.
+func TestProtoTasksCancelGraceExpiresACancelledTaskFromTheEnvironment(t *testing.T) {
+	statusAfterCancel := func(env ...string) string {
+		t.Helper()
+		rpc := tasksClient(t, env...)
+		res, _ := startSlowTask(t, rpc)["result"].(map[string]any)
+		id, _ := res["taskId"].(string)
+		if id == "" {
+			t.Fatalf("no task was started: %v", res)
+		}
+		rpc("tasks/cancel", map[string]any{"taskId": id})
+		// Read until the record turns terminal; either outcome
+		// lands within moments of the cancel.
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			got, _ := rpc("tasks/get", map[string]any{"taskId": id})["result"].(map[string]any)
+			status, _ := got["status"].(string)
+			if status == "cancelled" || status == "completed" || status == "failed" || time.Now().After(deadline) {
+				return status
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+
+	if got := statusAfterCancel("MCPX_PROTO_TASKS_CANCEL_GRACE=1us"); got != "cancelled" {
+		t.Fatalf("protoTasks.cancelGrace=1us should record the task cancelled once the grace expires, got status %q", got)
+	}
+	if got := statusAfterCancel("MCPX_PROTO_TASKS_CANCEL_GRACE=30s"); got != "completed" {
+		t.Fatalf("with a 30s protoTasks.cancelGrace the cancelled task's own outcome should stand, got status %q", got)
+	}
+}
+
 // replayFromStart reads what /v1/events replays from sequence zero. The
 // stream stays open for live events, so it reads until the client's short
 // deadline and keeps whatever arrived.
@@ -1709,6 +2167,8 @@ func TestEventsHistoryBoundsTheReplay(t *testing.T) {
 // restart or a network service.
 func TestEventsReconnectWaitsForTheConfiguredDelay(t *testing.T) {
 	const delay = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	recordSettingProbes(t)
 	t.Setenv("MCPX_EVENTS_RECONNECT", delay.String())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1718,6 +2178,7 @@ func TestEventsReconnectWaitsForTheConfiguredDelay(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 	accepted := make(chan time.Time, 2)
 	serveErr := make(chan error, 1)
+	firstDelivered := make(chan struct{}, 1)
 	go func() {
 		for attempt := 0; attempt < 2; attempt++ {
 			conn, err := ln.Accept()
@@ -1726,12 +2187,27 @@ func TestEventsReconnectWaitsForTheConfiguredDelay(t *testing.T) {
 				return
 			}
 			accepted <- time.Now()
-			body := fmt.Sprintf("id: %d\ndata: {\"seq\":%d,\"kind\":\"call.finished\"}\n\n", attempt+1, attempt+1)
-			_, err = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
-			_ = conn.Close()
+			// Bound reads as well as delivery waits on assertion failures.
+			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+			err = serveReconnectEvent(conn, attempt)
 			if err != nil {
+				_ = conn.Close()
 				serveErr <- err
+				return
 			}
+			if attempt == 0 {
+				// Do not drop the first stream until the client has parsed
+				// its event. Otherwise the transport can observe a close
+				// before the callback runs, making the reconnect test depend
+				// on when the goroutine gets scheduled.
+				select {
+				case <-firstDelivered:
+				case <-ctx.Done():
+					_ = conn.Close()
+					return
+				}
+			}
+			_ = conn.Close()
 		}
 	}()
 
@@ -1750,13 +2226,14 @@ func TestEventsReconnectWaitsForTheConfiguredDelay(t *testing.T) {
 		t.Fatalf("resolved events.reconnect = %s, want environment value %s", got, delay)
 	}
 	c := cli.NewClientAt(paths, configPath, "http://"+ln.Addr().String())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	eventsSeen := make(chan events.Event, 1)
 	streamDone := make(chan error, 1)
 	go func() {
 		streamDone <- c.Stream(ctx, events.Filter{}, func(event events.Event) {
 			eventsSeen <- event
+			if event.Seq == 1 {
+				firstDelivered <- struct{}{}
+			}
 			if event.Seq == 2 {
 				cancel()
 			}
@@ -1784,7 +2261,7 @@ func TestEventsReconnectWaitsForTheConfiguredDelay(t *testing.T) {
 	select {
 	case event := <-eventsSeen:
 		if event.Kind != events.CallFinished || event.Seq != 1 {
-			t.Fatalf("retry delivered unexpected event kind %q", event.Kind)
+			t.Fatalf("first stream delivered unexpected event: %+v", event)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("client did not process the event delivered on the first stream")
@@ -1798,9 +2275,54 @@ func TestEventsReconnectWaitsForTheConfiguredDelay(t *testing.T) {
 		t.Fatal("client did not process the event delivered on reconnect")
 	}
 	select {
-	case <-streamDone:
+	case err := <-streamDone:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("event stream returned unexpected error: %v", err)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("event stream did not stop after cancellation")
+	}
+}
+
+// serveReconnectEvent must consume the request before sending response bytes.
+// Otherwise net/http can reject the response as unsolicited on an idle channel
+// before its roundTrip has registered the request (observed on macOS).
+func serveReconnectEvent(conn io.ReadWriter, attempt int) error {
+	req, err := http.ReadRequest(bufio.NewReader(conn))
+	if err != nil {
+		return err
+	}
+	_ = req.Body.Close()
+	wantSince := ""
+	if attempt > 0 {
+		wantSince = strconv.Itoa(attempt)
+	}
+	if req.Method != http.MethodGet || req.URL.Path != "/v1/events" ||
+		req.Header.Get("Accept") != "text/event-stream" || req.URL.Query().Get("since") != wantSince {
+		return fmt.Errorf("unexpected event request on attempt %d: %s %s Accept=%q", attempt, req.Method, req.URL, req.Header.Get("Accept"))
+	}
+	body := fmt.Sprintf("id: %d\ndata: {\"seq\":%d,\"kind\":\"call.finished\"}\n\n", attempt+1, attempt+1)
+	_, err = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	return err
+}
+
+// Oracle: an incomplete HTTP request must never receive response bytes, even
+// if the reader ends before the request line or headers have been completed.
+func TestReconnectFixtureRequiresCompleteRequest(t *testing.T) {
+	for _, request := range []string{"", "GET /v1/events", "GET /v1/events HTTP/1.1\r\nAccept: text/event-stream\r\n"} {
+		t.Run(fmt.Sprintf("bytes=%d", len(request)), func(t *testing.T) {
+			var response strings.Builder
+			conn := struct {
+				io.Reader
+				io.Writer
+			}{strings.NewReader(request), &response}
+			if err := serveReconnectEvent(conn, 0); err == nil {
+				t.Fatal("incomplete request accepted")
+			}
+			if response.Len() != 0 {
+				t.Fatalf("response written before receiving a complete request: %q", response.String())
+			}
+		})
 	}
 }
 
@@ -2429,7 +2951,12 @@ func TestHooksRunOnTheirEvent(t *testing.T) {
 	e2 := newEnv(t, oneServer)
 	e2.setenv(touchHook(mark))
 	e2.run("call", "demo.echo", `{"message":"x"}`)
-	if !appears(mark, 10*time.Second) {
+	// The hook itself sleeps one second; the wait is for the daemon to
+	// dispatch it, which under build load can lag far past 10s (the
+	// darwin-nix pinned build that filed #15237 ran this suite ~5x slow
+	// and the mark had not appeared in 10s). The assertion is that the
+	// hook runs at all, so the wait is 60s, as in b3e622316's probes.
+	if !appears(mark, 60*time.Second) {
 		t.Error("a declared call.finished hook should run after the call")
 	}
 }
@@ -2699,6 +3226,24 @@ func TestPathsAdaptersFindsADeclarationFile(t *testing.T) {
 	e.setenv("MCPX_PATHS_ADAPTERS=" + file)
 	if out := e.run("adapter", "list"); !strings.Contains(out, "probeadapter") {
 		t.Errorf("paths.adapters should declare probeadapter:\n%s", out)
+	}
+}
+
+// TestAdaptersAllowBareGatesABareDeclaration is the effect probe for
+// adapters.allowBare (#11147): a bare declaration file fails to load
+// while the setting is off (its default), with an error naming the
+// setting, and lists once the environment turns the setting on.
+func TestAdaptersAllowBareGatesABareDeclaration(t *testing.T) {
+	e := newEnv(t, oneServer)
+	file := filepath.Join(t.TempDir(), "adapters.json")
+	mustWrite(t, file, `{"adapters":[{"name":"probebare","command":"echo","description":"echo, passed straight through","bare":true}]}`)
+	e.setenv("MCPX_PATHS_ADAPTERS=" + file)
+	if out, err := e.try("adapter", "list"); err == nil || !strings.Contains(out, "adapters.allowBare") {
+		t.Errorf("with adapters.allowBare off, a bare declaration should fail to load naming the setting: %v\n%s", err, out)
+	}
+	e.setenv("MCPX_ADAPTERS_ALLOW_BARE=true")
+	if out := e.run("adapter", "list"); !strings.Contains(out, "probebare") {
+		t.Errorf("adapters.allowBare on should load the bare declaration:\n%s", out)
 	}
 }
 
@@ -3169,6 +3714,24 @@ func TestDaemonWarmTimeoutBoundsTheStartupWarm(t *testing.T) {
 		e := newEnv(t, oneServer)
 		e.setenv(env...)
 		e.run("ls")
+		// The startup warm runs in the background: stopping the daemon
+		// immediately can win the race and leave no "warm complete"
+		// line in the log. Poll for it before stopping, so the
+		// assertion reads the warm's result instead of its absence.
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			b, _ := os.ReadFile(filepath.Join(e.dir, "state", "daemon.log"))
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, "warm complete") {
+					_, _ = e.try("daemon", "stop")
+					return line
+				}
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 		_, _ = e.try("daemon", "stop")
 		b, _ := os.ReadFile(filepath.Join(e.dir, "state", "daemon.log"))
 		for _, line := range strings.Split(string(b), "\n") {
@@ -3217,15 +3780,18 @@ func TestAutostartConnectTimeoutBoundsTheWaitForADaemon(t *testing.T) {
 
 // TestAutostartPingTimeoutBoundsEachReadinessPing is the effect probe for
 // autostart.pingTimeout: the readiness ping answers at the default bound,
-// and none can at a one-nanosecond bound, so the start is given up on. Both
-// cases wait two seconds for the daemon, not the default, to stay quick;
-// two seconds is ample for it to start, as the first case shows.
+// and none can at a one-nanosecond bound, so the start is given up on. The
+// two cases use different connect waits on purpose. The default-ping case
+// waits generously: its assertion is that the daemon does start, and under
+// CPU contention startup can take far longer than a short wait allows.
+// The one-nanosecond case waits only two seconds: no ping can answer in a
+// nanosecond however fast the daemon starts, so the give-up is certain
+// and a short wait keeps the test quick.
 func TestAutostartPingTimeoutBoundsEachReadinessPing(t *testing.T) {
-	const wait = "MCPX_AUTOSTART_CONNECT_TIMEOUT=2s"
-	if failed, out := autostartFails(t, wait); failed {
+	if failed, out := autostartFails(t, "MCPX_AUTOSTART_CONNECT_TIMEOUT=60s"); failed {
 		t.Errorf("at the default autostart.pingTimeout the daemon should start:\n%s", out)
 	}
-	if failed, out := autostartFails(t, wait, "MCPX_AUTOSTART_PING_TIMEOUT=1ns"); !failed {
+	if failed, out := autostartFails(t, "MCPX_AUTOSTART_CONNECT_TIMEOUT=2s", "MCPX_AUTOSTART_PING_TIMEOUT=1ns"); !failed {
 		t.Errorf("autostart.pingTimeout=1ns should leave every ping unanswered:\n%s", out)
 	}
 }
@@ -3251,6 +3817,63 @@ func TestDaemonInlineStartTimeoutBoundsTheInProcessStartFromTheEnvironment(t *te
 	}
 	if !strings.Contains(out, "the in-process daemon did not answer") {
 		t.Fatalf("the failure should be the inline rung's expired start, got:\n%s", out)
+	}
+}
+
+// readinessProbeCount reads the attempt count out of an inline timeout
+// diagnostic: "the in-process daemon did not answer after N readiness
+// probes".
+func readinessProbeCount(t *testing.T, out string) int {
+	t.Helper()
+	const marker = "did not answer after "
+	i := strings.Index(out, marker)
+	if i < 0 {
+		t.Fatalf("the failure should name its readiness probe count, got:\n%s", out)
+	}
+	rest := out[i+len(marker):]
+	end := strings.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' })
+	if end <= 0 {
+		t.Fatalf("the failure should name its readiness probe count, got:\n%s", out)
+	}
+	n, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestDaemonInlineStartPollPacesTheReadinessProbesFromTheEnvironment is
+// the effect probe for daemon.inlineStartPoll (#13595). With
+// daemon.inline=always and autostart.pingTimeout=1ns no readiness ping
+// can answer, so the inline rung polls until daemon.inlineStartTimeout
+// and reports how many probes ran: many at a 100ms poll, few at 700ms,
+// at the same 800ms budget.
+func TestDaemonInlineStartPollPacesTheReadinessProbesFromTheEnvironment(t *testing.T) {
+	probes := func(poll string) int {
+		t.Helper()
+		e := newEnv(t, oneServer)
+		e.setenv(
+			"MCPX_DAEMON_INLINE=always",
+			"MCPX_AUTOSTART_PING_TIMEOUT=1ns",
+			"MCPX_DAEMON_INLINE_START_TIMEOUT=800ms",
+			"MCPX_DAEMON_INLINE_START_POLL="+poll,
+		)
+		out, err := e.try("ls")
+		if err == nil {
+			t.Fatalf("with autostart.pingTimeout=1ns the inline ls should fail; got:\n%s", out)
+		}
+		return readinessProbeCount(t, out)
+	}
+	short := probes("100ms")
+	if short < 5 {
+		t.Fatalf("with daemon.inlineStartPoll=100ms the 800ms budget should run at least 5 probes, ran %d", short)
+	}
+	long := probes("700ms")
+	if long > 3 {
+		t.Fatalf("with daemon.inlineStartPoll=700ms the 800ms budget should run at most 3 probes, ran %d", long)
+	}
+	if long >= short {
+		t.Fatalf("a 700ms poll ran %d probes, want fewer than a 100ms poll (%d)", long, short)
 	}
 }
 
@@ -3424,7 +4047,7 @@ func TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment(t *test
 		t.Fatalf("oracle: by default the destructive call should run:\n%s", out)
 	}
 	e := newEnv(t, oneServer)
-	e.setenv("MCPX_ELICIT_CONFIRM_DESTRUCTIVE=true")
+	e.setenv("MCPX_ELICIT_CONFIRM_DESTRUCTIVE=true", "MCPX_ELICIT_ASK_TIMEOUT=2s")
 	out, err := e.try("call", "demo.wipe", `{}`)
 	if err == nil {
 		t.Fatalf("with elicit.confirmDestructive=true the headless destructive call should be refused; got:\n%s", out)
@@ -3583,17 +4206,33 @@ func lsDemoRow(t *testing.T, out string) []string {
 
 // TestDaemonWarmReadsTheServersAtStartupFromTheEnvironment is the effect
 // probe for daemon.warm. The first ls auto-starts a daemon. Warming (the
-// default), it has read demo's schemas by the time ls answers: nine tools
-// and a running instance. With daemon.warm=false nothing has read the
-// server yet, so the row is unread, with no tools and nothing live.
+// default), it reads demo's schemas on its own: tools and a running
+// instance appear without any call. With daemon.warm=false nothing reads
+// the server, so the row stays unread, with no tools and nothing live, for
+// at least as long as the warm daemon took.
+//
+// Warming is asynchronous by design (Server.WarmAsync: "without delaying
+// the listener"), so the first ls can answer before it finishes. The test
+// used to assert on that first answer and failed whenever ls won the race,
+// which on macOS was about two runs in three.
 func TestDaemonWarmReadsTheServersAtStartupFromTheEnvironment(t *testing.T) {
-	if row := lsDemoRow(t, newEnv(t, oneServer).run("ls")); row[1] == "0" || row[5] != "running" {
-		t.Fatalf("oracle: a warmed daemon should list demo's tools and a running instance: %v", row)
+	warm := newEnv(t, oneServer)
+	start := time.Now()
+	deadline := start.Add(30 * time.Second)
+	for row := lsDemoRow(t, warm.run("ls")); row[1] == "0" || row[5] != "running"; row = lsDemoRow(t, warm.run("ls")) {
+		if time.Now().After(deadline) {
+			t.Fatalf("oracle: a warmed daemon should come to list demo's tools and a running instance: %v", row)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
+	took := time.Since(start)
+
 	cold := newEnv(t, oneServer)
 	cold.setenv("MCPX_DAEMON_WARM=false")
+	cold.run("ls")
+	time.Sleep(took + 500*time.Millisecond)
 	if row := lsDemoRow(t, cold.run("ls")); row[1] != "0" || row[4] != "0" || row[5] != "unread" {
-		t.Fatalf("with daemon.warm=false demo should be unread, with no tools and nothing live: %v", row)
+		t.Fatalf("with daemon.warm=false demo should stay unread, with no tools and nothing live: %v", row)
 	}
 }
 
@@ -3739,15 +4378,28 @@ func TestAutostartIdleExitStopsAnIdleDaemonFromTheEnvironment(t *testing.T) {
 	}
 }
 
-// readAfterRenewal stores one artifact under a 2s retention swept every
-// 200ms (plus env), reads it at 1.5s, and returns the status of a second
-// read at 3s: 200 if the first read renewed it past its expiry, 404 if
-// it was collected.
+// readAfterRenewal stores one artifact under a 6s retention swept every
+// 200ms (plus env), reads it 4.5s after the store began, and returns the
+// status of a second read: 200 if the first read renewed it past its
+// expiry, 404 if it was collected. Callers set idleTtl=9s (renewal from
+// the first read reaches past the second) and maxAge=6s (the cap is the
+// plain retention again).
+//
+// The schedule used to be 2s/1.5s/3s, timed from after the store and a
+// status call: under a loaded nix build the store plus that call took
+// long enough that the "1.5s" read landed after the 2s expiry, and the
+// first read 404ed. Times are now taken from the start of the store, the
+// unit is three times larger, and the second read waits until the
+// artifact is certainly past its unrenewed expiry, measured from when
+// the store returned.
 func readAfterRenewal(t *testing.T, env ...string) int {
 	t.Helper()
+	const unit = 3 * time.Second
 	e := newEnv(t, oneServer)
-	e.setenv(append([]string{"MCPX_ARTIFACTS_TTL=2s", "MCPX_ARTIFACTS_GC_INTERVAL=200ms"}, env...)...)
+	e.setenv(append([]string{"MCPX_ARTIFACTS_TTL=6s", "MCPX_ARTIFACTS_GC_INTERVAL=200ms"}, env...)...)
+	began := time.Now()
 	e.run("exec", artifactScript)
+	stored := time.Now()
 	c := e.socketClient(t)
 	get := func(path string) (int, []byte) {
 		t.Helper()
@@ -3769,37 +4421,47 @@ func readAfterRenewal(t *testing.T, env ...string) int {
 		t.Fatalf("one artifact should be listed (%v):\n%s", err, b)
 	}
 	id := doc.Artifacts[0].ID
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(time.Until(began.Add(unit * 3 / 2)))
+	firstRead := time.Now()
 	if code, b := get("/v1/artifacts/" + id); code != http.StatusOK {
 		t.Fatalf("the first read, inside the retention, should succeed: %d %s", code, b)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	// Past the unrenewed expiry (stored+2 units, plus a sweep), and well
+	// inside a renewal from the first read (firstRead+3 units).
+	second := firstRead.Add(unit * 3 / 2)
+	if expired := stored.Add(2*unit + time.Second); expired.After(second) {
+		second = expired
+	}
+	if !second.Before(firstRead.Add(3 * unit)) {
+		t.Fatalf("the store took %v, too long to tell a renewal from an expiry", stored.Sub(began))
+	}
+	time.Sleep(time.Until(second))
 	code, _ := get("/v1/artifacts/" + id)
 	return code
 }
 
 // TestArtifactsIdleTTLRenewsAReadArtifactFromTheEnvironment is the effect
-// probe for artifacts.idleTtl. Under a 2s absolute retention an artifact
-// read at 1.5s is gone at 3s by default (no renewal); with idleTtl=3s the
-// read renews it, so the 3s read still finds it.
+// probe for artifacts.idleTtl. Under a 6s absolute retention an artifact
+// read at 4.5s is gone at 9s by default (no renewal); with idleTtl=9s the
+// read renews it, so the 9s read still finds it.
 func TestArtifactsIdleTTLRenewsAReadArtifactFromTheEnvironment(t *testing.T) {
 	if code := readAfterRenewal(t); code != http.StatusNotFound {
 		t.Fatalf("oracle: without renewal the artifact should have expired, got %d", code)
 	}
-	if code := readAfterRenewal(t, "MCPX_ARTIFACTS_IDLE_TTL=3s"); code != http.StatusOK {
+	if code := readAfterRenewal(t, "MCPX_ARTIFACTS_IDLE_TTL=9s"); code != http.StatusOK {
 		t.Fatalf("with artifacts.idleTtl=3s the read should have renewed the artifact, got %d", code)
 	}
 }
 
 // TestArtifactsMaxAgeCapsARenewedArtifactFromTheEnvironment is the
-// effect probe for artifacts.maxAge. With idleTtl=3s a read at 1.5s
-// renews the artifact past 3s under the default ceiling; a 2s maxAge
-// caps the renewal at creation plus 2s, so it is gone at 3s.
+// effect probe for artifacts.maxAge. With idleTtl=9s a read at 4.5s
+// renews the artifact past 9s under the default ceiling; a 6s maxAge
+// caps the renewal at creation plus 6s, so it is gone at 9s.
 func TestArtifactsMaxAgeCapsARenewedArtifactFromTheEnvironment(t *testing.T) {
-	if code := readAfterRenewal(t, "MCPX_ARTIFACTS_IDLE_TTL=3s"); code != http.StatusOK {
+	if code := readAfterRenewal(t, "MCPX_ARTIFACTS_IDLE_TTL=9s"); code != http.StatusOK {
 		t.Fatalf("oracle: under the default ceiling the renewed artifact should survive, got %d", code)
 	}
-	if code := readAfterRenewal(t, "MCPX_ARTIFACTS_IDLE_TTL=3s", "MCPX_ARTIFACTS_MAX_AGE=2s"); code != http.StatusNotFound {
+	if code := readAfterRenewal(t, "MCPX_ARTIFACTS_IDLE_TTL=9s", "MCPX_ARTIFACTS_MAX_AGE=6s"); code != http.StatusNotFound {
 		t.Fatalf("with artifacts.maxAge=2s the renewal should be capped and the artifact collected, got %d", code)
 	}
 }
@@ -4243,6 +4905,49 @@ func newFakeModel(t *testing.T, tag string, delay time.Duration) *fakeModel {
 	return m
 }
 
+func newFakeModelWithAnswer(t *testing.T, answer string) *fakeModel {
+	t.Helper()
+	m := &fakeModel{tag: "structured"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req fakeModelRequest
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &req)
+		req.Auth = r.Header.Get("Authorization")
+		req.Size = len(raw)
+		m.mu.Lock()
+		m.reqs = append(m.reqs, req)
+		m.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "probe", "model": "structured-model",
+			"choices": []any{map[string]any{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": answer},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	m.URL = srv.URL
+	return m
+}
+
+func (m *fakeModel) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.reqs)
+}
+
+func (m *fakeModel) models() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	models := make([]string, len(m.reqs))
+	for i, req := range m.reqs {
+		models[i] = req.Model
+	}
+	return models
+}
+
 // last is the most recent request the endpoint saw; the zero value if none.
 func (m *fakeModel) last() fakeModelRequest {
 	m.mu.Lock()
@@ -4360,6 +5065,20 @@ func TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment(t *testing.T) {
 	}
 }
 
+// TestPromptModelNamesAHooksModelFromTheEnvironment is the effect probe
+// for prompt.model (#1925's per-operation override): a hook that names no
+// model asks for model.default's fake-model, and for prompt-model when
+// prompt.model=openai/prompt-model is set, model.default unchanged.
+func TestPromptModelNamesAHooksModelFromTheEnvironment(t *testing.T) {
+	a := newFakeModel(t, "A", 0)
+	if promptHookFrame(t, modelAt(a)...); a.last().Model != "fake-model" {
+		t.Fatalf("oracle: without prompt.model the request should name model.default's fake-model: %+v", a.last())
+	}
+	if promptHookFrame(t, append(modelAt(a), "MCPX_PROMPT_MODEL=openai/prompt-model")...); a.last().Model != "prompt-model" {
+		t.Fatalf("with prompt.model=openai/prompt-model the request should name prompt-model: %+v", a.last())
+	}
+}
+
 // TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment is the
 // effect probe for model.providers: with model.baseURL at A, a
 // per-provider entry giving openai the base URL of B routes the hook to B.
@@ -4384,6 +5103,30 @@ func TestModelProfilesResolvesANamedChainFromTheEnvironment(t *testing.T) {
 	if promptHookFrame(t, append(modelAt(a), `MCPX_MODEL_PROFILES={"quick":{"models":["openai/other-model"]}}`,
 		"MCPX_MODEL_DEFAULT=quick")...); a.last().Model != "other-model" {
 		t.Fatalf("with model.default naming profile quick the request should name other-model: %+v", a.last())
+	}
+}
+
+// TestRepairModelOverridesGeneratedModel is the effect probe for
+// repair.model. The fake provider returns invalid script text once, causing
+// the daemon to ask for one repair. Without the setting, the repair names the
+// generation model; with repair.model, it names the configured model.
+func TestRepairModelOverridesGeneratedModel(t *testing.T) {
+	modelsFor := func(env ...string) []string {
+		t.Helper()
+		m := newFakeModelWithAnswer(t, "await tools.demo.echo();")
+		e := newEnv(t, oneServer)
+		e.setenv(append(append(modelAt(m), "MCPX_PROMPT_SAMPLE=ask"), env...)...)
+		e.run("ls")
+		_, _ = e.try("--json", "prompt", "write a script that calls the echo tool")
+		return m.models()
+	}
+	defaultModels := modelsFor()
+	if len(defaultModels) < 2 || defaultModels[0] != "fake-model" || defaultModels[1] != "fake-model" {
+		t.Fatalf("oracle: without repair.model the repair should use the generation model, calls=%v", defaultModels)
+	}
+	overridden := modelsFor("MCPX_REPAIR_MODEL=openai/repair-model")
+	if len(overridden) < 2 || overridden[0] != "fake-model" || overridden[1] != "repair-model" {
+		t.Fatalf("with repair.model=openai/repair-model the repair should name repair-model, calls=%v", overridden)
 	}
 }
 
@@ -4421,6 +5164,32 @@ func TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment(t *testing.T) 
 	}
 	if out := call("MCPX_SAMPLING_ANSWER_LOCALLY=true"); !strings.Contains(out, "advice from A") {
 		t.Fatalf("with sampling.answerLocally=true the model's answer should reach the tool:\n%s", out)
+	}
+}
+
+// TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment is the
+// effect probe for elicitation.answerLocally. The ask fixture raises a
+// non-consent form with a required string field. The configured provider
+// returns a matching JSON object, which reaches the upstream tool only when
+// the opt-in setting is enabled.
+func TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment(t *testing.T) {
+	a := newFakeModelWithAnswer(t, `{"repo":"acme"}`)
+	call := func(env ...string) string {
+		t.Helper()
+		e := askWith(t, `{"sharing":"shared","scope":"global","callTimeout":"10s"}`)
+		e.setenv(append(modelAt(a), env...)...)
+		e.run("refresh")
+		out, _ := e.try("call", "ask.need_repo", "{}")
+		return out
+	}
+	if out := call(); strings.Contains(out, "using acme") || a.count() != 0 {
+		t.Fatalf("oracle: the safe form is not answered by the model by default; got %s and %d model calls", out, a.count())
+	}
+	if out := call("MCPX_ELICITATION_ANSWER_LOCALLY=true"); !strings.Contains(out, "using acme") {
+		t.Fatalf("with elicitation.answerLocally=true the schema-valid model answer should reach the tool:\n%s", out)
+	}
+	if a.count() != 1 {
+		t.Fatalf("model calls = %d, want exactly one after enabling the setting", a.count())
 	}
 }
 
@@ -4632,6 +5401,50 @@ func TestEmbeddingsBackendLocalSkipsTheRemoteEndpoint(t *testing.T) {
 	before, _, _ := f.seen()
 	if n, _, _ := embeddingsSearch(t, f, []string{"--semantic", "echo"}, "MCPX_EMBEDDINGS_URL="+f.URL, "MCPX_EMBEDDINGS_BACKEND=local"); n != before {
 		t.Fatalf("with embeddings.backend=local the remote endpoint should not be asked (%d -> %d)", before, n)
+	}
+}
+
+// wasmEmbedding asks the daemon for the embedding of a fixed input with the
+// wasm backend selected and env on top, and returns the sample values the
+// CLI prints.
+func wasmEmbedding(t *testing.T, env ...string) string {
+	t.Helper()
+	e := newEnv(t, oneServer)
+	e.setenv(append([]string{"MCPX_EMBEDDINGS_BACKEND=wasm"}, env...)...)
+	out := e.run("embeddings", "test", "same input")
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "Sample Values:") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "Sample Values:"))
+		}
+	}
+	t.Fatalf("no sample values in `mcpx embeddings test` output:\n%s", out)
+	return ""
+}
+
+// TestEmbeddingsWasmPathLoadsTheModel is the effect probe for
+// embeddings.wasmPath (#13575). The committed fixture models give sparse,
+// distinguishable vectors: model A starts [1, 0.25], model B [0.25, 1].
+// Oracle: with no wasm path the daemon answers with neither; with the path
+// set it answers with the named model's vector, and naming the other model
+// changes the answer.
+func TestEmbeddingsWasmPathLoadsTheModel(t *testing.T) {
+	fixture := func(name string) string {
+		p, err := filepath.Abs(filepath.Join("..", "catalog", "testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const modelA = "[1.0000, 0.2500, 0.0000, 0.0000, 0.0000...]"
+	const modelB = "[0.2500, 1.0000, 0.0000, 0.0000, 0.0000...]"
+	if got := wasmEmbedding(t); got == modelA || got == modelB {
+		t.Fatalf("oracle: with no embeddings.wasmPath no fixture model should answer, got %s", got)
+	}
+	if got := wasmEmbedding(t, "MCPX_EMBEDDINGS_WASM_PATH="+fixture("embed_a.wasm")); got != modelA {
+		t.Fatalf("with embeddings.wasmPath naming model A the vector should be %s, got %s", modelA, got)
+	}
+	if got := wasmEmbedding(t, "MCPX_EMBEDDINGS_WASM_PATH="+fixture("embed_b.wasm")); got != modelB {
+		t.Fatalf("with embeddings.wasmPath naming model B the vector should be %s, got %s", modelB, got)
 	}
 }
 
@@ -5090,8 +5903,26 @@ func TestDaemonAddressIsReachableFromTheEnvironment(t *testing.T) {
 // fails and names "disabled by daemon.autostart" and no socket
 // appears; at the default, `ls` succeeds and leaves a socket.
 func TestDaemonAutostartIsReachableFromTheEnvironment(t *testing.T) {
+	// A socket in the state directory, or the one a daemon's info record
+	// says it bound. A long state path moves the socket to a private
+	// runtime directory (daemon.socketPath), which is every nix sandbox
+	// build: globbing the state directory alone found nothing there and
+	// failed the aarch64-darwin build although the daemon was up.
 	socketsIn := func(e *env) []string {
 		socks, _ := filepath.Glob(filepath.Join(e.dir, "state", "*.sock"))
+		infos, _ := filepath.Glob(filepath.Join(e.dir, "state", "daemon*.json"))
+		for _, info := range infos {
+			var rec struct {
+				Socket string `json:"socket"`
+			}
+			b, err := os.ReadFile(info)
+			if err != nil || json.Unmarshal(b, &rec) != nil || rec.Socket == "" {
+				continue
+			}
+			if fi, err := os.Stat(rec.Socket); err == nil && fi.Mode()&os.ModeSocket != 0 {
+				socks = append(socks, rec.Socket)
+			}
+		}
 		return socks
 	}
 

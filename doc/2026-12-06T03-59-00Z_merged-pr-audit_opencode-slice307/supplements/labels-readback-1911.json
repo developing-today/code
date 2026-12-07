@@ -1,0 +1,13 @@
+[
+  {
+    "id": 13199050635,
+    "node_id": "LA_kwDOVB4e4M8AAAADErmHiw",
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:completed-later",
+    "name": "audit:completed-later",
+    "color": "1d76db",
+    "default": false,
+    "description": "Gap completed by later merged PR",
+    "archived_at": null,
+    "archived_by": null
+  }
+]

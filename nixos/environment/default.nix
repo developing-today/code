@@ -47,7 +47,24 @@ let
   unstablePkgs = import inputs.nixpkgs-unstable {
     inherit system;
     config.allowUnfree = true;
-    overlays = [ ];
+    overlays = [
+      # antigravity-ide: the fleet nixpkgs pin carries 2.5.5 while
+      # upstream's auto-updater feed serves 2.9.0 (build
+      # 4671306730438656; vscodeVersion unchanged at 1.107.0, so only
+      # version + src move). Drew's order (2026-11-29): Antigravity
+      # tracks the newest upstream release, not the pin. TEMPORARY
+      # override -- removal issue #16921 names the condition (the pin
+      # carries >= 2.9.0) and the test that proves removal is safe.
+      (final: prev: {
+        antigravity-ide = prev.antigravity-ide.overrideAttrs (old: {
+          version = "2.9.0";
+          src = prev.fetchurl {
+            url = "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.9.0-4671306730438656/linux-x64/Antigravity%20IDE.tar.gz";
+            sha256 = "f0193df2558e35ff98fafe829a5c318a1ae0957942343597eb9f97098e276b23";
+          };
+        });
+      })
+    ];
   };
   # TEMPORARY (developing-today/code#5447, found via #2715): the
   # nixpkgs-25 segment below takes activitywatch and
@@ -438,8 +455,11 @@ let
   # Provides `grok`, which t3code's `grok` driver shells out to.
   grok-cli = pkgs.callPackage (lib.from-root "pkgs/grok-cli") { };
 
-  # mcpx MCP gateway and Code Mode execution runner.
-  mcpx = pkgs.callPackage (lib.from-root "pkgs/mcpx/package.nix") { };
+  # mcpx MCP gateway and Code Mode execution runner. The standalone package
+  # still runs the Go checks; a system rebuild skips that duplicate test phase.
+  mcpx = pkgs.callPackage (lib.from-root "pkgs/mcpx/package.nix") {
+    doCheck = false;
+  };
 
   # Claude Code 2.1.293 (nixpkgs has 2.1.234 in both channel and unstable).
   claude-code = pkgs.callPackage (lib.from-root "pkgs/claude-code") { };
@@ -451,7 +471,7 @@ let
   latestCli = pkgs.callPackage (lib.from-root "pkgs/latest-cli") { };
 
   # Rust toolchain for the whole system, matching the devshell exactly: the
-  # same pkgs/id/rust-toolchain.toml (channel 1.99.0) resolved through the same
+  # same pkgs/id/rust-toolchain.toml (channel 1.99.1) resolved through the same
   # rust-overlay lock. This is what places clippy, rust-analyzer, rustfmt and
   # llvm-tools on the system, which the plain nixpkgs rustc/cargo cannot.
   #
@@ -484,8 +504,8 @@ in
 {
   nixpkgs.overlays = [
     # antigravity-cli (agy) from the auto-tracking flake (flake.nix
-    # input antigravity-cli-nix): newest upstream (1.5.9 as of
-    # 2026-11-16) in place of the fleet nixpkgs pin's 1.4.8. Drew's
+    # input antigravity-cli-nix): newest upstream (1.5.20 as of
+    # 2026-11-29) in place of the fleet nixpkgs pin's 1.4.8. Drew's
     # order: agy tracks the newest Google release, not the pin.
     inputs.antigravity-cli-nix.overlays.default
     # zulip-term: 4 tests fail on nixpkgs master 2026-08-21 (upstream test breakage)
@@ -603,8 +623,9 @@ in
     ]
     ++ (with inputs; [
       #rose-pine-hyprcursor.packages.${pkgs.system}.default
-      nix-output-monitor.packages.${system}.default
-      ssh-to-age.packages.${system}.default
+      # nix-output-monitor and ssh-to-age now come from the pinned nixpkgs
+      # (the same versions) instead of dedicated flake inputs; see the
+      # notes in flake.nix.
       nix-search.packages.${system}.default
       zenBidi # zen + structural WebDriver BiDi on 127.0.0.1:19226 (code#5924)
       #hyprland-qtutils.packages.${system}.hyprland-qtutils
@@ -649,6 +670,7 @@ in
     # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
     ++ (with pkgs; [
       age
+      ssh-to-age # convert ssh ed25519 keys to age keys
       wpa_supplicant_gui
       # Cloudflare Workers CLI; available as a native nixpkgs package.
       wrangler
@@ -661,7 +683,6 @@ in
       # Embedded development: ESP32/ESP8266, Arduino, RP2040, AVR, ARM and RISC-V
       esptool
       esptool-ck
-      espflash
       espflash # was cargo-espflash, renamed upstream
       cargo-espmonitor
       espup
@@ -922,7 +943,7 @@ in
       antigravity-ide # google agentic IDE (unfree). `antigravity` is an alias.
       # antigravity-cli moved out of this list: the nixpkgs-unstable package
       # here is unoverlaid 1.4.8. Taken from pkgs instead, where
-      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.9 -- see the
+      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.20 -- see the
       # `++ (with pkgs; [ antigravity-cli ])` block just below.
       # gemini-cli: nixpkgs carries a removal notice ("Unpaid tier and Google AI
       # Pro/Ultra users: Gemini CLI was replaced by Antigravity CLI"), which is
@@ -932,7 +953,7 @@ in
       gemini-cli
     ])
     # antigravity-cli (agy): pkgs, not the unstable channel, so the system
-    # profile gets the overlay's auto-tracked release (1.5.9 today) instead of
+    # profile gets the overlay's auto-tracked release (1.5.20 today) instead of
     # nixpkgs-unstable's unoverlaid 1.4.8.
     ++ (with pkgs; [ antigravity-cli ])
     ++ (with unstablePkgs; [
@@ -1048,10 +1069,8 @@ in
       # kubernetes-helm-wrapped
       # helmfile-wrapped
       helmsman
-      helmsman
       helm-docs
       helm-dashboard
-      helm-docs
       kustomize-sops
       kustomize
       kubernetes-code-generator
@@ -1130,7 +1149,7 @@ in
       # libxkbcommon
       # lsix
       # mesa.drivers
-      # cargo / rustc come from `rustToolchain` below (1.99.0 + clippy /
+      # cargo / rustc come from `rustToolchain` below (1.99.1 + clippy /
       # rust-analyzer / llvm-tools), not the nixpkgs build.
       rustup
       # simple-http-server
@@ -1240,7 +1259,6 @@ in
       neovim
       nerd-font-patcher
       nerdfix
-      nerdfix
       #nerdfonts
       nh
       niv
@@ -1332,7 +1350,6 @@ in
       xwayland
       yazi
       yq
-      zathura
       zathura
       magic-wormhole-rs
       wormhole-william
@@ -1431,16 +1448,13 @@ in
       xdotool
       #google-chrome
 
-      # PDF viewer
-      zathura
-
       # Music and entertainment
       spotify
 
       # VR
       #immersed
     ])
-    # Pinned Rust toolchain (1.99.0) shared with the devshell. Replaces the
+    # Pinned Rust toolchain (1.99.1) shared with the devshell. Replaces the
     # nixpkgs cargo/rustc/rustfmt above so PATH stays on one version.
     ++ [ rustToolchain ];
     ######## STUPID PACKAGES BULLSHIT ABOVE THIS LINE

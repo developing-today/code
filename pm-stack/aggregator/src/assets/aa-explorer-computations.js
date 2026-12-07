@@ -90,10 +90,30 @@ export function logEdges(vals, n) {
   return edges;
 }
 
-export function scoreEdges(rows, n) {
+export function normalizeBandFractions(value) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 9) return null;
+  var fractions = value.map(Number);
+  if (fractions[0] !== 0 || fractions[fractions.length - 1] !== 1) return null;
+  for (var i = 0; i < fractions.length; i++) {
+    if (!isFinite(fractions[i]) || fractions[i] < 0 || fractions[i] > 1) return null;
+    if (i > 0 && fractions[i] <= fractions[i - 1]) return null;
+  }
+  return fractions;
+}
+
+export function uniformBandFractions(count) {
+  var n = Math.max(1, Math.min(8, Math.floor(Number(count) || 3)));
+  var fractions = [];
+  for (var i = 0; i <= n; i++) fractions.push(i / n);
+  return fractions;
+}
+
+export function scoreEdges(rows, n, bandFractions) {
   var xs = rows.map(function (p) { return p.score; }).filter(function (v) { return v != null; });
   if (!xs.length) return [];
   var mn = Math.min.apply(null, xs), mx = Math.max.apply(null, xs);
+  var fractions = normalizeBandFractions(bandFractions);
+  if (fractions) return fractions.map(function (fraction) { return mn + ((mx - mn) * fraction); });
   var edges = [];
   for (var i = 0; i <= n; i++) edges.push(mn + ((mx - mn) * i) / n);
   return edges;
@@ -104,6 +124,63 @@ export function bandIndex(v, edges) {
     if (v >= edges[i] && (i === edges.length - 2 ? v <= edges[i + 1] : v < edges[i + 1])) return i;
   }
   return -1;
+}
+
+/**
+ * Split a populated score band at the median gap between distinct visible
+ * scores. The reference partitioner is `bandIndex`: both sides must still
+ * contain at least one visible score after the new boundary is inserted.
+ */
+export function splitScoreBand(rows, bandFractions, index) {
+  var fractions = normalizeBandFractions(bandFractions);
+  if (!fractions) return { ok: false, reason: "Score-band boundaries are invalid." };
+  var count = fractions.length - 1;
+  if (!Number.isInteger(index) || index < 0 || index >= count) {
+    return { ok: false, reason: "Select a score band to split." };
+  }
+  if (count >= 8) return { ok: false, reason: "A maximum of 8 score bands is supported." };
+
+  var scores = rows
+    .filter(function (row) { return row.score != null && isFinite(Number(row.score)); })
+    .map(function (row) { return Number(row.score); });
+  if (scores.length < 2) return { ok: false, reason: "This band needs at least two visible scores to split." };
+  var minimum = Math.min.apply(null, scores), maximum = Math.max.apply(null, scores);
+  if (!(maximum > minimum)) return { ok: false, reason: "This band has no distinct visible scores to split." };
+
+  var edges = scoreEdges(rows, count, fractions);
+  var selected = scores
+    .filter(function (score) { return bandIndex(score, edges) === index; })
+    .sort(function (a, b) { return a - b; });
+  var unique = selected.filter(function (score, position) { return position === 0 || score !== selected[position - 1]; });
+  if (unique.length < 2) return { ok: false, reason: "This band needs two distinct visible scores to split." };
+
+  var gap = Math.floor((unique.length - 1) / 2);
+  var lower = unique[gap], upper = unique[gap + 1];
+  var cut = lower + (upper - lower) / 2;
+  // Adjacent floating-point values may have no representable midpoint;
+  // placing the cut at the upper value is still non-empty under bandIndex's
+  // left-inclusive/right-exclusive partition rule.
+  if (!(cut > lower && cut < upper)) cut = upper;
+  var fraction = (cut - minimum) / (maximum - minimum);
+  if (!(fraction > fractions[index] && fraction < fractions[index + 1])) {
+    return { ok: false, reason: "No interior score boundary keeps both bands non-empty." };
+  }
+  var nextFractions = fractions.slice(0, index + 1).concat([fraction], fractions.slice(index + 1));
+  var nextEdges = scoreEdges(rows, count + 1, nextFractions);
+  var leftCount = scores.filter(function (score) { return bandIndex(score, nextEdges) === index; }).length;
+  var rightCount = scores.filter(function (score) { return bandIndex(score, nextEdges) === index + 1; }).length;
+  if (!leftCount || !rightCount) {
+    return { ok: false, reason: "That boundary would make one of the score bands empty." };
+  }
+  return { ok: true, fractions: nextFractions, cut: cut, leftCount: leftCount, rightCount: rightCount };
+}
+
+/** Remove the shared boundary between adjacent bands, keeping at least two. */
+export function mergeScoreBands(bandFractions, boundaryIndex) {
+  var fractions = normalizeBandFractions(bandFractions);
+  if (!fractions || fractions.length <= 3) return null;
+  if (!Number.isInteger(boundaryIndex) || boundaryIndex <= 0 || boundaryIndex >= fractions.length - 1) return null;
+  return fractions.slice(0, boundaryIndex).concat(fractions.slice(boundaryIndex + 1));
 }
 
 function cmpDesc(a, b) {
@@ -124,18 +201,71 @@ function fmtN(v, d) {
   return v == null ? "—" : String(Math.round(v * Math.pow(10, d)) / Math.pow(10, d));
 }
 
-export function computeRecommendations(rows, R, bandCount, scoreName) {
+// Site 1's "Tune this band" (#1400): the recommendation settings a band
+// may override. An override applies only to its own score tier; an empty
+// value inherits the global setting, and "none" on an absolute limit
+// lifts that limit inside the band. An unknown key or an unreadable
+// number is ignored.
+export var BAND_OVERRIDE_KEYS = ["allow", "speedPriority", "priceAllow", "slowAllow", "altWindow", "diversity", "dominance", "perBand", "maxCost", "maxSec"];
+
+export function bandSettings(R, overrides, tier) {
+  var out = {};
+  Object.keys(R || {}).forEach(function (k) { out[k] = R[k]; });
+  var o = overrides && Object.prototype.hasOwnProperty.call(overrides, String(tier)) ? overrides[String(tier)] : null;
+  var changed = [];
+  if (o && typeof o === "object") {
+    BAND_OVERRIDE_KEYS.forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(o, k)) return;
+      var v = o[k];
+      if (v === "" || v == null) return;
+      if (v === "none") {
+        if (k !== "maxCost" && k !== "maxSec") return;
+        v = "";
+      } else if (k !== "diversity" && k !== "dominance") {
+        // A numeric setting takes only a finite, non-negative number; an
+        // unreadable value is ignored rather than silently disabling a gate.
+        var num = Number(v);
+        if (!isFinite(num) || num < 0) return;
+      }
+      out[k] = v;
+      changed.push(k);
+    });
+  }
+  return { settings: out, overridden: changed };
+}
+
+export function computeRecommendations(rows, R0, bandCount, scoreName, overrides, bandFractions) {
   var scored = rows.filter(function (p) { return p.score != null; });
   if (!scored.length) return { bands: [], empty: "No scored configurations are visible under the current filters." };
   var lo = Math.min.apply(null, scored.map(function (p) { return p.score; }));
   var hi = Math.max.apply(null, scored.map(function (p) { return p.score; }));
-  var n = Math.max(2, Math.min(8, Number(bandCount) || 3));
+  var customFractions = normalizeBandFractions(bandFractions);
+  var n = customFractions ? customFractions.length - 1 : Math.max(2, Math.min(8, Number(bandCount) || 3));
+  var edges = customFractions ? scoreEdges(scored, n, customFractions) : null;
   var w = (hi - lo) / n || 1;
   var bands = [];
   for (var i = 0; i < n; i++) {
-    var bLo = lo + i * w, bHi = i === n - 1 ? hi : lo + (i + 1) * w;
-    var members = scored.filter(function (p) { return p.score >= bLo && (i === n - 1 ? p.score <= bHi : p.score < bHi); });
-    if (!members.length) continue;
+    var bLo = customFractions ? edges[i] : lo + i * w;
+    var bHi = customFractions ? edges[i + 1] : (i === n - 1 ? hi : lo + (i + 1) * w);
+    var members = scored.filter(function (p) {
+      return customFractions
+        ? bandIndex(p.score, edges) === i
+        : p.score >= bLo && (i === n - 1 ? p.score <= bHi : p.score < bHi);
+    });
+    if (!members.length) {
+      if (customFractions) {
+        var emptyTuned = bandSettings(R0, overrides, i);
+        bands.push({
+          label: "Score band " + (i + 1) + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
+          members: [], best: null, ref: null, picks: [], decision: {},
+          priceCeil: null, timeCeil: null, floor: null,
+          tier: i, settings: emptyTuned.settings, overridden: emptyTuned.overridden,
+        });
+      }
+      continue;
+    }
+    var tuned = bandSettings(R0, overrides, i);
+    var R = tuned.settings;
     var best = Math.max.apply(null, members.map(function (p) { return p.score; }));
     var decision = {};
     var candidates = [];
@@ -202,10 +332,12 @@ export function computeRecommendations(rows, R, bandCount, scoreName) {
         else decision[r.p.key] = "Not selected — band cap reached";
       });
     }
+    var displayBandNumber = customFractions ? i + 1 : bands.length + 1;
     bands.push({
-      label: "Score band " + (bands.length + 1) + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
+      label: "Score band " + displayBandNumber + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
       members: members, best: best, ref: ref, picks: picks, decision: decision,
       priceCeil: priceCeil, timeCeil: timeCeil, floor: best - Number(R.allow),
+      tier: i, settings: R, overridden: tuned.overridden,
     });
   }
   return { bands: bands, empty: null };
@@ -259,7 +391,11 @@ export function projectTask(e, settings, aaPoints, caiPoints) {
   }
   var timing = pjTiming(e, aaPoints, caiPoints);
   var time = null;
-  if (timing && timing.tps) time = turns * ((timing.ttft || 0) + answer / timing.tps + (Number(settings.overheadSec) || 0));
+  if (timing && timing.tps) {
+    var throughputFactor = Number(settings.throughputFactor) || 1;
+    var latencyFactor = Number(settings.latencyFactor) || 1;
+    time = turns * (((timing.ttft || 0) * latencyFactor) + answer / (timing.tps * throughputFactor) + (Number(settings.overheadSec) || 0));
+  }
   return { cost: cost, time: time, band: band };
 }
 
@@ -366,6 +502,57 @@ export function applyDominanceFilters(rows, opts) {
   return out;
 }
 
+// --- provider-level selection/filtering (#9853 item 4) ---------------------
+// Provider multi-select for the plan/model tables, as pure computations
+// so the Muse Spaces (AI Benchmarks / AI Plans & Usage) run exactly the
+// code the PM-stack views run (#9852 item 4 shipped provider selection
+// only inside render.ts's inline browser script, which no other surface
+// can import). Semantics mirror that implementation: a row carries a
+// `provider` id and a display `providerName`; an empty selection means
+// "all providers" (the providerAny=false state); once a selection is
+// active, a row survives only when its provider id is selected, so a
+// row with no provider id is hidden while a selection is active.
+
+// providerFacets(rows): the selectable provider list for a row set —
+// one entry per distinct provider id, with its display name (falling
+// back to the id) and row count, sorted by display name then id so
+// every surface renders the same chip order.
+export function providerFacets(rows) {
+  var seen = {};
+  var out = [];
+  (rows || []).forEach(function (p) {
+    if (!p || p.provider == null || p.provider === "") return;
+    var id = String(p.provider);
+    if (!seen[id]) {
+      seen[id] = { provider: id, providerName: p.providerName ? String(p.providerName) : id, count: 0 };
+      out.push(seen[id]);
+    }
+    seen[id].count++;
+  });
+  out.sort(function (a, b) {
+    return a.providerName < b.providerName ? -1 : a.providerName > b.providerName ? 1
+      : a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0;
+  });
+  return out;
+}
+
+// filterByProviders(rows, selected): `selected` is the selected provider
+// ids as an array, a Set, or a { id: truthy } map (the S.providers
+// shape). Null/undefined/empty selection returns every row (a copy);
+// otherwise only rows whose provider id is selected, in input order.
+export function filterByProviders(rows, selected) {
+  var set = {};
+  var n = 0;
+  if (selected) {
+    var ids = typeof selected.forEach === "function" && !Array.isArray(selected)
+      ? Array.from(selected)
+      : Array.isArray(selected) ? selected : Object.keys(selected).filter(function (k) { return selected[k]; });
+    ids.forEach(function (id) { set[String(id)] = true; n++; });
+  }
+  if (!n) return rows.slice();
+  return rows.filter(function (p) { return p && p.provider != null && !!set[String(p.provider)]; });
+}
+
 // --- /aa chart zoom/pan viewBox behavior (#9581) ---------------------------
 // Pure, DOM-free chart-view math shared by the browser enhancer in
 // render.ts (which delegates to these functions — no inline copies)
@@ -439,4 +626,207 @@ export function unpricedScoredPoints(points) {
         || String(a.family || "").localeCompare(String(b.family || ""))
         || String(a.effort || "").localeCompare(String(b.effort || ""));
     });
+}
+
+// Cost x Score comparison-line overlays (#1400 remainder). The scatter
+// draws hand-rolled SVG from the visible rows; these helpers compute the
+// overlay polylines in data coordinates from that same row set, so the
+// overlays cannot drift from the dots. The chart's x axis is
+// log10(cost) and its y axis is linear score, so the OLS trend is fit in
+// that same (log10(cost), score) space, and the envelope reuses
+// paretoSet with cost-low / score-high — the chart's own frontier
+// semantics. Smoothing is a centered window-3 moving average on the
+// score coordinate with the endpoints pinned to the exact computed
+// values, so a smoothed line still starts and ends on real data.
+
+// OLS fit of score on log10(cost). Returns the fit plus the observed
+// cost span, or null when fewer than two usable points exist or every
+// cost is identical (no slope to estimate).
+export function costScoreOls(points) {
+  var xs = [], ys = [], costs = [];
+  (points || []).forEach(function (p) {
+    if (p && p.cost != null && p.cost > 0 && p.score != null) {
+      xs.push(Math.log10(p.cost));
+      ys.push(p.score);
+      costs.push(p.cost);
+    }
+  });
+  var n = xs.length;
+  if (n < 2) return null;
+  var sx = 0, sy = 0;
+  var i;
+  for (i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; }
+  var mx = sx / n, my = sy / n;
+  var sxx = 0, sxy = 0;
+  for (i = 0; i < n; i++) { sxx += (xs[i] - mx) * (xs[i] - mx); sxy += (xs[i] - mx) * (ys[i] - my); }
+  if (sxx === 0) return null;
+  return {
+    slope: sxy / sxx,
+    intercept: my - (sxy / sxx) * mx,
+    n: n,
+    costMin: Math.min.apply(null, costs),
+    costMax: Math.max.apply(null, costs),
+  };
+}
+
+function smoothScores(line) {
+  // Centered window-3 moving average on score, endpoints pinned.
+  if (line.length < 3) return line;
+  return line.map(function (pt, i) {
+    if (i === 0 || i === line.length - 1) return pt;
+    return { cost: pt.cost, score: (line[i - 1].score + pt.score + line[i + 1].score) / 3 };
+  });
+}
+
+// Observed upper envelope: the cost/score Pareto frontier (cost low,
+// score high), cost-ascending, deduplicated to one point per cost, then
+// smoothed. A frontier the chart already draws dashed; this is its
+// smoothed overlay twin.
+export function costScoreEnvelope(points) {
+  var valid = (points || []).filter(function (p) { return p && p.cost != null && p.score != null; });
+  if (valid.length < 2) return [];
+  var front = paretoSet(valid, [
+    { get: function (p) { return p.cost; }, better: "low" },
+    { get: function (p) { return p.score; }, better: "high" },
+  ]);
+  var byCost = {};
+  front.forEach(function (p) {
+    if (byCost[p.cost] == null || p.score > byCost[p.cost]) byCost[p.cost] = p.score;
+  });
+  var line = Object.keys(byCost).map(function (c) { return { cost: Number(c), score: byCost[c] }; })
+    .sort(function (a, b) { return a.cost - b.cost; });
+  return smoothScores(line);
+}
+
+// Smoothed upper-tail expectation: per log-cost bin (logEdges, the same
+// binning the band code uses), the mean of the top half of scores — the
+// tail's expectation, not its max — plotted at the bin's log-center,
+// then smoothed. Bins with fewer than two scored points carry no tail
+// estimate and are skipped.
+export function costScoreTail(points, binCount) {
+  var valid = (points || []).filter(function (p) { return p && p.cost != null && p.cost > 0 && p.score != null; });
+  if (valid.length < 2) return [];
+  var edges = logEdges(valid.map(function (p) { return p.cost; }), binCount || 8);
+  if (edges.length < 2) return [];
+  var line = [];
+  for (var i = 0; i < edges.length - 1; i++) {
+    var lo = edges[i], hi = edges[i + 1];
+    var last = i === edges.length - 2;
+    var scores = valid
+      .filter(function (p) { return p.cost >= lo && (last ? p.cost <= hi : p.cost < hi); })
+      .map(function (p) { return p.score; })
+      .sort(function (a, b) { return b - a; });
+    if (scores.length < 2) continue;
+    var tail = scores.slice(0, Math.max(1, Math.floor(scores.length / 2)));
+    var mean = tail.reduce(function (a, b) { return a + b; }, 0) / tail.length;
+    line.push({ cost: Math.sqrt(lo * hi), score: mean });
+  }
+  return smoothScores(line);
+}
+
+// Per-chart point-label modes (#1400 remainder). The three scatter charts
+// (xpl-c1/c2/c3) label a subset of their dots: "key" labels frontier +
+// selected points (the historical behavior, kept as the default), "all"
+// labels every plotted point, and "none" labels nothing. Mode state lives
+// per chart id on the page (S.labelBy); these helpers normalize the raw
+// stored value and decide one point so Bun tests exercise exactly the
+// code the browser runs.
+export function resolveLabelMode(mode) {
+  if (mode === "all" || mode === "none" || mode === "key") return mode;
+  return "key";
+}
+
+export function shouldLabelPoint(mode, onFrontier, isSelected) {
+  var m = resolveLabelMode(mode);
+  if (m === "all") return true;
+  if (m === "none") return false;
+  return !!(onFrontier || isSelected);
+}
+
+// Per-chart third-metric limits + magnification (#1400 remainder). Each of
+// the three scatter charts (xpl-c1/c2/c3) sizes its dots by a third metric
+// (c1: cost, c2: time, c3: score — the chart's sizeMetric). A per-chart
+// limit gates dots on that metric: "unset" keeps everything (the
+// historical behavior, kept as the default), "atmost"/"atleast" keep only
+// dots at or under/over a numeric threshold. The threshold follows the
+// inequality-filter convention: empty or non-numeric means inactive. A dot
+// whose third metric is unmeasured cannot satisfy an active limit, so it
+// is hidden — same rule as applyInequalityFilters. "Per-band limits" cap
+// the plotted dots per score band (at most N kept, in visible order), so a
+// dense band cannot drown the chart. Limit state lives per chart id on the
+// page (S.limitBy[id] = { mode, value, perBand }); magnification state
+// lives alongside it (S.magBy[id] = "fit" | "150" | "200"). These helpers
+// normalize the raw stored values so Bun tests exercise exactly the code
+// the browser runs.
+export function resolveLimitMode(mode) {
+  if (mode === "atmost" || mode === "atleast") return mode;
+  return "unset";
+}
+
+export function limitThreshold(raw) {
+  if (raw === "" || raw == null) return null;
+  var t = Number(raw);
+  return isFinite(t) ? t : null;
+}
+
+export function passesChartLimit(value, mode, threshold) {
+  var m = resolveLimitMode(mode);
+  var t = limitThreshold(threshold);
+  if (m === "unset" || t == null) return true;
+  if (value == null) return false;
+  var v = Number(value);
+  if (!isFinite(v)) return false;
+  return m === "atmost" ? v <= t : v >= t;
+}
+
+export function applyChartLimit(rows, get, spec) {
+  spec = spec || {};
+  var m = resolveLimitMode(spec.mode);
+  var t = limitThreshold(spec.value);
+  if (m === "unset" || t == null) return rows;
+  return rows.filter(function (p) { return passesChartLimit(get(p), m, t); });
+}
+
+export function capPointsPerBand(rows, maxPer, bandOf) {
+  var n = Math.floor(Number(maxPer));
+  if (!(n >= 1)) return rows;
+  var seen = {};
+  return rows.filter(function (p) {
+    var b = "b" + bandOf(p);
+    seen[b] = seen[b] || 0;
+    if (seen[b] >= n) return false;
+    seen[b]++;
+    return true;
+  });
+}
+
+// The Model Explorer's user-pinned comparison tray is a bounded,
+// order-preserving set of catalog keys. Keep this transition pure so the
+// browser and its model-based oracle exercise the same six-item rule.
+export function toggleCompareSelection(selected, modelId, limit) {
+  var rawLimit = Number(limit);
+  var max = limit == null || !isFinite(rawLimit) ? 6 : Math.max(0, Math.floor(rawLimit));
+  var out = [];
+  var seen = Object.create(null);
+  if (Array.isArray(selected)) {
+    selected.forEach(function (id) {
+      if (typeof id !== "string" || !id || seen[id] || out.length >= max) return;
+      seen[id] = true;
+      out.push(id);
+    });
+  }
+  if (typeof modelId !== "string" || !modelId) return out;
+  if (out.indexOf(modelId) >= 0) return out.filter(function (id) { return id !== modelId; });
+  if (out.length >= max) return out;
+  return out.concat([modelId]);
+}
+
+export function resolveMagnify(mag) {
+  if (mag === "150" || mag === "200") return mag;
+  return "fit";
+}
+
+export function magnifyWidth(mag) {
+  var m = resolveMagnify(mag);
+  return m === "fit" ? "" : m + "%";
 }

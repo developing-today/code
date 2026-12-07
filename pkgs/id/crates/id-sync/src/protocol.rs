@@ -58,7 +58,16 @@
 //! - [`MatchKind::Prefix`]: Name/hash starts with query (good)
 //! - [`MatchKind::Contains`]: Name/hash contains query anywhere (okay)
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{fmt, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope as SignedEnvelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use anyhow::{Context, Result};
 use futures_lite::StreamExt;
@@ -86,13 +95,174 @@ fn is_reserved_archive_reference_key(key: &[u8]) -> bool {
     )
 }
 
+/// Signing domain of the meta-protocol admission carrier (P-ING-03,
+/// issue #10192): the payload is the postcard encoding of a
+/// [`MetaRequest`].
+pub const META_PROTOCOL_DOMAIN: &str = "id/sync/meta";
+
+/// Meta-protocol request ingress routed through the fixed admission
+/// pipeline (P-ING-03, issue #10192).
+///
+/// The carrier gate enforces domain separation, postcard decoding of
+/// [`MetaRequest`], and refusal of reserved archive-reference tag
+/// mutations (`archive.rename`, `archive.replace`, `archive.owner`)
+/// before any prepare hook runs or any ledger entry is written.
+pub struct MetaProtocolAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for MetaProtocolAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MetaProtocolAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MetaProtocolAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`META_PROTOCOL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`MetaRequest`] carrier through the fixed
+    /// pipeline and runs `commit` only after all admission stages pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_request<T>(
+        &self,
+        operation_id: OperationId,
+        carrier: &SignedEnvelope,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&MetaRequest) -> Result<T, String>,
+    ) -> Result<MetaProtocolAdmissionOutcome<T>, LifecycleRejection> {
+        let request = check_meta_carrier(carrier)?;
+        let mut slot: Option<T> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, carrier, context, |_commit| {
+                let committed = commit(&request)?;
+                slot = Some(committed);
+                Ok(())
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => match slot {
+                Some(result) => Ok(MetaProtocolAdmissionOutcome::Committed {
+                    receipt,
+                    annotations,
+                    pending_outbox,
+                    follow_ups,
+                    policy_epoch,
+                    request,
+                    result,
+                }),
+                None => Err(LifecycleRejection::CommitFailed {
+                    problem: "the commit step did not record its meta-protocol outcome".to_owned(),
+                }),
+            },
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(MetaProtocolAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed meta-protocol request admission.
+#[derive(Debug)]
+pub enum MetaProtocolAdmissionOutcome<T> {
+    /// The request committed in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded meta request.
+        request: MetaRequest,
+        /// The caller's commit-step result.
+        result: T,
+    },
+    /// The operation was already committed earlier; no hook or commit ran.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_meta_carrier(carrier: &SignedEnvelope) -> Result<MetaRequest, LifecycleRejection> {
+    if carrier.body.domain != META_PROTOCOL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the meta-protocol carrier domain",
+            },
+        )));
+    }
+    let request: MetaRequest = postcard::from_bytes(&carrier.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable postcard MetaRequest payload",
+        }))
+    })?;
+    match &request {
+        MetaRequest::SetTag { key, .. } | MetaRequest::DelTag { key, .. }
+            if is_reserved_archive_reference_key(key) =>
+        {
+            return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                problem: "reserved archive reference tag key cannot be mutated via meta protocol"
+                    .to_owned(),
+            }));
+        }
+        _ => {}
+    }
+    Ok(request)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod archive_reference_behavior_tests {
     use std::sync::Arc;
 
     use id_core::access::AccessPolicy;
-    use id_store::tags::TagStore;
+    use id_store::tags::{Tag, TagStore};
     use iroh::endpoint::{Endpoint, RelayMode, presets};
     use iroh_base::SecretKey;
     use iroh_blobs::{Hash, api::Store, store::mem::MemStore};
@@ -245,11 +415,11 @@ mod archive_reference_behavior_tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(
+        assert_eq!(
             tags.get_tags(&tags.global, b"my-file.archive.124")
                 .await
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [Tag; 0]
         );
         endpoint.close().await;
     }
@@ -694,6 +864,15 @@ pub enum MetaRequest {
     /// (#2147), with live addresses. OPERATOR-ONLY, like
     /// [`MetaRequest::Publish`]: the live set is operator state.
     ListPublications,
+    /// Register complete content by hash, archiving a different destination.
+    /// No mutable staging filename is consulted or cleaned up (#20214).
+    /// Appended to preserve all existing postcard request discriminants.
+    PutReplacing {
+        /// Destination name.
+        filename: String,
+        /// Exact uploaded content to install.
+        hash: Hash,
+    },
 }
 
 impl MetaRequest {
@@ -702,6 +881,7 @@ impl MetaRequest {
         matches!(
             self,
             Self::Put { .. }
+                | Self::PutReplacing { .. }
                 | Self::Delete { .. }
                 | Self::Rename { .. }
                 | Self::Copy { .. }
@@ -1293,6 +1473,14 @@ impl MetaProtocol {
                     message: e.to_string(),
                 },
             },
+            MetaRequest::PutReplacing { filename, hash } => {
+                match ops.put_replacing(&filename, hash).await {
+                    Ok(()) => MetaResponse::Put { success: true },
+                    Err(e) => MetaResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
             MetaRequest::Get { filename } => {
                 get_file_lookup(self.store.tags().get(&filename).await)
             }
@@ -1545,11 +1733,7 @@ impl MetaProtocol {
     /// Rank blob names and hashes against `query`.
     async fn find(&self, query: &str, prefer_name: bool) -> Result<Vec<FindMatch>> {
         Self::find_in_tag_list(
-            self.store
-                .tags()
-                .list()
-                .await
-                .map_err(anyhow::Error::from),
+            self.store.tags().list().await.map_err(anyhow::Error::from),
             query,
             prefer_name,
         )
@@ -2004,7 +2188,7 @@ mod tests {
         >::new()))
         .await
         .unwrap();
-        assert!(empty.is_empty());
+        assert_eq!(empty, [] as [ListEntry; 0]);
 
         let hash = Hash::from_bytes([2; 32]);
         let info = TagInfo {
@@ -2294,7 +2478,7 @@ mod tests {
         let bytes = postcard::to_allocvec(&resp).unwrap();
         let decoded: MetaResponse = postcard::from_bytes(&bytes).unwrap();
         match decoded {
-            MetaResponse::ListPeers { peers } => assert!(peers.is_empty()),
+            MetaResponse::ListPeers { peers } => assert_eq!(peers, [] as [PeerAnnouncement; 0]),
             _ => panic!("Wrong variant"),
         }
     }
@@ -2400,7 +2584,7 @@ mod tests {
         let decoded: MetaResponse = postcard::from_bytes(&bytes).unwrap();
         match decoded {
             MetaResponse::AbuseCounters { rows, policy } => {
-                assert!(rows.is_empty());
+                assert_eq!(rows, [] as [AbuseCountersRow; 0]);
                 assert!(policy.is_none());
             }
             _ => panic!("Wrong variant"),
@@ -2494,6 +2678,13 @@ mod tests {
                     replace: false,
                 },
                 15,
+            ),
+            (
+                MetaRequest::PutReplacing {
+                    filename: s.clone(),
+                    hash: h,
+                },
+                19,
             ),
         ];
         for (req, idx) in &requests {
@@ -2641,7 +2832,7 @@ mod publication_control_tests {
 
     use super::{
         MetaProtocol, MetaRequest, MetaResponse, PublicationControl, PublicationControlHandle,
-        PublicationOp, PublicationOutcome, WirePlacement, WirePublication,
+        PublicationOp, PublicationOutcome, WirePlacement, WirePublication, WirePublicationStatus,
     };
 
     struct FakeControl;
@@ -2759,7 +2950,9 @@ mod publication_control_tests {
             .handle(&client, MetaRequest::ListPublications)
             .await;
         match resp {
-            MetaResponse::Publications { items } => assert!(items.is_empty()),
+            MetaResponse::Publications { items } => {
+                assert_eq!(items, [] as [WirePublicationStatus; 0])
+            }
             other => panic!("expected Publications for the local operator, got {other:?}"),
         }
         // A different key is not the operator, even with open writes.
@@ -2799,7 +2992,9 @@ mod publication_control_tests {
             .handle(&operator, MetaRequest::ListPublications)
             .await;
         match resp {
-            MetaResponse::Publications { items } => assert!(items.is_empty()),
+            MetaResponse::Publications { items } => {
+                assert_eq!(items, [] as [WirePublicationStatus; 0])
+            }
             other => panic!("expected Publications, got {other:?}"),
         }
     }
@@ -2851,18 +3046,18 @@ mod find_storage_error_tests {
     #[tokio::test]
     async fn find_accepts_empty_and_successful_tag_listings() {
         let empty = futures_lite::stream::empty();
-        let matches = MetaProtocol::find_in_tag_list::<_, anyhow::Error>(Ok(empty), "needle", false)
-            .await
-            .unwrap();
+        let matches =
+            MetaProtocol::find_in_tag_list::<_, anyhow::Error>(Ok(empty), "needle", false)
+                .await
+                .unwrap();
         assert!(matches.is_empty());
 
-        let list = futures_lite::stream::iter([Ok::<_, anyhow::Error>(
-            iroh_blobs::api::tags::TagInfo {
+        let list =
+            futures_lite::stream::iter([Ok::<_, anyhow::Error>(iroh_blobs::api::tags::TagInfo {
                 name: "needle.txt".into(),
                 format: iroh_blobs::BlobFormat::Raw,
                 hash: iroh_blobs::Hash::from_bytes([123; 32]),
-            },
-        )]);
+            })]);
         let matches = MetaProtocol::find_in_tag_list(Ok(list), "needle", false)
             .await
             .unwrap();

@@ -1,0 +1,24 @@
+=== ISSUE 12448 ===
+TITLE: [dezren39/darwin-nix#2047] main-broken: dezren39/darwin-nix flake packages build @f196d33 — nix build (aarch64-darwin) cai-claude-apim-proxy
+STATE: open  ID: 6539193428
+LABELS: priority/normal, source/universe, universe/owned, universe/waiting-on-upstream
+ASSIGNEES: 
+BODY:
+Mirror of https://github.com/dezren39/darwin-nix/issues/2047 — tracked by the repo-universe tracker (#1511; pull-in piece 3, #1652).
+
+Source: dezren39/darwin-nix#2047 — https://github.com/dezren39/darwin-nix/issues/2047
+Source repo class: owned
+
+This is a mirrored tracking issue: it exists so the fleet workflow (labels, triage, the repo-health queue) can work the source issue from developing-today/code. When the source issue closes, the next pull-in cycle comments here with the source link and closes this mirror — unless this mirror has been converted into a locally-owned work issue (remove the marker below and note the conversion in a comment; converted mirrors are left alone).
+
+Upstream-dependency mirrors: at triage, apply exactly one disposition label — `universe/waiting-on-upstream`, `universe/contribute-fix`, or `universe/local-workaround`.
+
+<!-- repo-universe:source=dezren39/darwin-nix#2047 -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T13:46:49Z dezren39: agent-note:v1 lane: code-f (openchamber-scheduled-lane, fleet queue 23084) state: parked verdict: still-open-upstream. Source dezren39/darwin-nix#2047 is OPEN. Fix PR dezren39/darwin-nix#2048 is now CLOSED and not merged
+2026-11-26T22:44:26Z developing-today-fleet[bot]: Triage verdict (oc-code-07, task 23084, 2026-11-26): upstream-owned; waiting on upstream. Fresh check: source issue dezren39/darwin-nix#2047 remains OPEN. The fleet-brokers fix PR #2048 is CLOSED unmerged; current main-t
+2026-11-27T02:58:34Z developing-today-fleet[bot]: Recheck (oc-code-02, 2026-11-27): source dezren39/darwin-nix#2047 remains OPEN. Its proposed fix PR #2048 is CLOSED and unmerged (no merged fix is available). No local workaround or new source resolution is evidenced; th
+2026-11-29T14:29:11Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **State:** OPEN mirror of dezren39/darwin-nix#2047 (main-broken: flake packages build @f196d33, `cai-claude-apim-proxy`), kept 
+--- BLOCKED_BY ---

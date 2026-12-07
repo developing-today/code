@@ -17,23 +17,21 @@ import (
 
 	gossh "golang.org/x/crypto/ssh"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"charm.land/ssh"
+	wish "charm.land/wish/v2"
+	"charm.land/wish/v2/bubbletea"
+	"charm.land/wish/v2/comment"
+	"charm.land/wish/v2/elapsed"
+	"charm.land/wish/v2/logging"
+	"charm.land/wish/v2/scp"
 	"github.com/centrifugal/centrifuge-go"
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/log"
 	"github.com/charmbracelet/melt"
-	"github.com/charmbracelet/promwish"
-	"github.com/charmbracelet/ssh"
-	"github.com/charmbracelet/wish"
-	"github.com/charmbracelet/wish/bubbletea"
-
-	"github.com/charmbracelet/wish/comment"
-	"github.com/charmbracelet/wish/elapsed"
-	"github.com/charmbracelet/wish/logging"
-	"github.com/charmbracelet/wish/scp"
 	"github.com/developing-today/code/src/identity/auth"
 	"github.com/developing-today/code/src/identity/cmd/command"
 	ctx "github.com/developing-today/code/src/identity/cmd/context"
@@ -197,12 +195,11 @@ func StartSsh(streamClient StreamClientService, config *configuration.SshServerC
 					comment.Middleware("Thanks, have a nice day!"),
 					elapsed.Middleware(),
 					authTypeCounterMiddleware(KeyTypeCounter),
-					promwish.MiddlewareRegistry(
+					sshMetricsMiddleware(
 						registry,
 						prometheus.Labels{
 							"app": "ssh",
 						},
-						promwish.DefaultCommandFn,
 					),
 					logging.Middleware(),
 					observability.Middleware(connections),
@@ -228,7 +225,7 @@ func StartSsh(streamClient StreamClientService, config *configuration.SshServerC
 				return
 			}
 
-			metrics := promwish.NewServer(
+			metrics := newMetricsServer(
 				"localhost:9222",
 				promhttp.InstrumentMetricHandler(
 					registry, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}),
@@ -408,7 +405,7 @@ func (m model) updateNormal(msg tea.Msg) (tea.Model, tea.Cmd) {
 	)
 	switch msg := msg.(type) {
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if key.Matches(msg, quitKeys) {
 			m.quitting = true
 			return m, tea.Quit
@@ -439,13 +436,13 @@ func (m model) updateNormal(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.width = msg.Width
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, msg.Height)
+			m.viewport = viewport.New(viewport.WithWidth(msg.Width), viewport.WithHeight(msg.Height))
 			m.viewport.KeyMap.Down.SetKeys("down")
 			m.viewport.KeyMap.Up.SetKeys("up")
 			m.ready = true
 		} else {
-			m.viewport.Width = msg.Width
-			m.viewport.Height = msg.Height
+			m.viewport.SetWidth(msg.Width)
+			m.viewport.SetHeight(msg.Height)
 		}
 	case errMsg:
 		m.err = msg
@@ -518,7 +515,7 @@ func (m model) updateNormal(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) updateLoading(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if key.Matches(msg, quitKeys) {
 			m.quitting = true
 			return m, tea.Quit
@@ -527,13 +524,13 @@ func (m model) updateLoading(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.width = msg.Width
 		if !m.ready {
-			m.viewport = viewport.New(msg.Width, msg.Height)
+			m.viewport = viewport.New(viewport.WithWidth(msg.Width), viewport.WithHeight(msg.Height))
 			m.viewport.KeyMap.Down.SetKeys("down")
 			m.viewport.KeyMap.Up.SetKeys("up")
 			m.ready = true
 		} else {
-			m.viewport.Width = msg.Width
-			m.viewport.Height = msg.Height
+			m.viewport.SetWidth(msg.Width)
+			m.viewport.SetHeight(msg.Height)
 		}
 	case errMsg:
 		m.err = msg
@@ -547,8 +544,10 @@ func (m model) updateLoading(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, m.spinner.Tick
 }
 
-func (m model) View() string {
-	return m.viewport.View()
+func (m model) View() tea.View {
+	v := tea.NewView(m.viewport.View())
+	v.AltScreen = true
+	return v
 }
 
 func TeaHandlerWithStream(streamClient StreamClientService) func(ssh.Session) (tea.Model, []tea.ProgramOption) {
@@ -588,7 +587,7 @@ func TeaHandlerWithStream(streamClient StreamClientService) func(ssh.Session) (t
 		m.layout[middleAddr] = m.choices[1]
 		m.layout[rightAddr] = m.choices[2]
 		log.Info("Starting tea handler", "charmId", m.charmId, "term", m.term, "width", m.width, "height", m.height)
-		return m, []tea.ProgramOption{tea.WithAltScreen()}
+		return m, []tea.ProgramOption{}
 	}
 }
 func GetSelected(m *model) []string {

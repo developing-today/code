@@ -44,6 +44,10 @@ Current model: Snowflake arctic-embed-m-v2.0. Second embedder is owner-undecided
 
 One logical scheduler dispatches bounded jobs. At job start pin parent snapshot inputs, ranking configuration and candidate cutoff, then materialize a deterministic total order: score descending, immutable recommendation ID ascending; later arrivals belong to the next snapshot and cannot reorder current pages. `ParentSnapshotId` hashes its complete signed parent envelope, which describes inputs/ranking/cutoff and excludes page EnvelopeIds (avoiding a hash cycle). Each independently retained/transported page has its own service-signed envelope; its body binds `ParentSnapshotId`, page position and entries, and its `EnvelopeId` hashes the complete signed page envelope including signature. Cursor binds only the pinned parent ID plus position (and schema/expiry), never a page ID. State includes job, snapshot, algorithm, partition cursor, sequence, finite dedup/replay horizon, status/lease and watermark. `next(10,cursor)` yields stable pages; restart/replay at same parent and position returns same page envelope. Wrong-parent and expired cursors reject. Define terminal `done=true` separately from empty nonterminal page. Expired replay is rejected, not applied. DO state is a rebuildable projection; per-tenant/user partitions prevent hot spots/leaks. A separate result manifest, if needed, is a later envelope referencing parent/page IDs and is not included in ParentSnapshotId.
 
+Backpressure is contractual at three boundaries. (1) Dispatch: the scheduler holds at most a configured bound of in-flight fan-out jobs per partition and globally; a job's lease is not renewed while its partition's accumulator lag (highest dispatched sequence minus highest committed sequence) exceeds the configured lag bound, so a slow partition throttles its own dispatch first and never the fleet's. (2) Intake: each accumulator partition keeps a bounded pending set ahead of the pinned cutoff; arrivals inside the finite dedup/replay horizon coalesce by recommendation ID (latest score wins before materialization), and arrivals beyond the pending bound are shed from the lowest-score tail and counted in a shed counter carried into the successor snapshot's provenance — shedding is observable, never silent, and never blocks the producer. Reaching the pending bound may force an early cutoff, closing the current snapshot and starting the next; the materialization order (score DESC, recommendation ID ASC) is unchanged. (3) Serving: `next(10,cursor)` reads only committed pages and never waits on intake; an empty nonterminal page is the consumer's flow-control signal, distinct from terminal `done=true`. Alarm-driven checkpointing inherits the same bounds: a checkpoint that cannot complete inside its wall-time budget resumes from the last committed sequence rather than extending the alarm.
+
+Open questions for this section, with chosen defaults. (Q1) Accumulator substrate: the per-tenant/subject Durable Object (research alternative A) is the default; the durable queue/table form (alternative B) is the named fallback when a partition approaches DO storage or throughput bounds, behind the same snapshot/cursor/page contract. (Q2) Delivery guarantee: at-least-once with dedup inside the finite replay horizon is the default; exactly-once is not claimed. (Q3) Page size: the consumer contract is fixed at 10 entries per `next` call; another size is a new contract version, not a parameter. (Q4) Snapshot trigger: the cutoff is pinned by whichever of the candidate-count, lag, or time bound is reached first; all three bounds are operator-configured per tenant tier. (Q5) Shed visibility: shed candidates are counted, and the count is carried into the successor snapshot's provenance by default; per-candidate shed records are not retained.
+
 ### #9140 recommendation objects/history (S6.8–S6.12, S6.16–S6.17)
 
 Immutable `RecommendationSnapshot` has `SnapshotId` (hash of complete canonical signed service envelope), tenant/subject, input reference, algorithm/model version, created timestamp, result references, provenance and retention class. Envelope Body commits payload identity/length/domain/context; detached signature covers domain prefix + canonical Body; ID is excluded from its own signed preimage. Search-history/input objects remain separate, separately authorized and retention-tagged. Before/after compares explicit signed snapshot IDs and version metadata. Hot intermediates have shorter TTL; comparison snapshots longer class; deletion/legal hold explicit. GC follows #9084 fence.
@@ -51,6 +55,24 @@ Immutable `RecommendationSnapshot` has `SnapshotId` (hash of complete canonical 
 ## V4 — evidence-gated economics and scale extensions
 
 Only after V2 harness has equivalent workload evidence may placement options be compared against latency SLO, bounded freshness, durability/RPO, quota/cost ceiling and operations burden. Until local/cloud evidence exists, conservative default is no placement recommendation and retention of current per-surface authority. Cloud tests require credentials, approved account/location and cost cap; no cloud comparison is claimed here. Atlas search shard decisions stay with #9092. If single SQLite/DO/storage-shard ceilings become limiting, evaluate alternatives behind capability contracts. No migration deadline/provider winner absent measurements.
+
+### Atlas workstream F incorporation (2026-12-04, #9098 / #9091)
+
+Atlas proto §F is explicitly folded into this versioned evidence/placement
+track, not a second storage design. Its V1 measurement inputs are the
+[composition census](../../2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098/2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098.md)
+and [storage-cost bound](../../2026-11-26T23-53-00Z_report_atlas_storage_cost_bound_9098/2026-11-26T23-53-00Z_report_atlas_storage_cost_bound_9098.md).
+Its next evidence stage uses the
+[hydration benchmark contract](../../2026-11-27T04-30-00Z_bench_atlas_hydration_9098/2026-11-27T04-30-00Z_bench_atlas_hydration_9098.md):
+equivalent content hashes on both paths, cold/hot `get-chunk`, `expand` and
+`with-message`, p50/p95 and provider operation/storage costs. The checked-in
+synthetic run proves the report/oracle shape only, not live Turso/R2 latency
+or a provider winner. #13107 owns the existing tenant-hot-cache measurement;
+#9098 owns the Atlas-specific measurement follow-through. V3 consumes those
+cache measurements; V4 may use comparable live evidence for a later placement
+proposal. #9084 retains the general reference-versus-copy and GC decisions.
+The [Atlas ledger](../../living/atlas-v1-design-set-ledger.md) maps the already
+filed work; no implementation or production experiment is authorized here.
 
 ## API invariants, errors and budgets
 

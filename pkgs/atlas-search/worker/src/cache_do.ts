@@ -18,7 +18,22 @@
  * forever.
  */
 import { embedQuery, searchService, type ServiceEnv } from "./service";
-import { EMBED_DIMS, EMBED_MODEL } from "./space";
+import {
+  CEILING,
+  CONTEXT,
+  EMBED_DIMS,
+  EMBED_MODEL,
+  isCeiling,
+  isCorpusId,
+  normalizeCorpora,
+  type Ceiling,
+  type DisclosureContext,
+} from "./space";
+import { MAX_K } from "./search";
+
+function badQueryBody(message: string): Response {
+  return Response.json({ error: { code: "bad_request", message } }, { status: 400 });
+}
 
 interface EntryRow {
   [key: string]: SqlStorageValue;
@@ -79,8 +94,86 @@ export class QueryCache {
     const url = new URL(req.url);
     try {
       if (req.method === "POST" && url.pathname === "/query") {
-        const body = (await req.json()) as { query: string; k: number };
-        return Response.json(await this.query(body.query, body.k));
+        // #7983 item 5: the Worker is the only caller, but this body is
+        // what the entry row is created from, so it is checked before
+        // anything is stored: a malformed one is refused, not persisted.
+        let body: unknown;
+        try {
+          body = await req.json();
+        } catch {
+          return badQueryBody("body must be JSON");
+        }
+        if (typeof body !== "object" || body === null || Array.isArray(body)) {
+          return badQueryBody("body must be a JSON object");
+        }
+        const { query, k, ceiling, context, corpora, no_cache, realtime } = body as {
+          query?: unknown;
+          k?: unknown;
+          ceiling?: unknown;
+          context?: unknown;
+          corpora?: unknown;
+          no_cache?: unknown;
+          realtime?: unknown;
+        };
+        // Cache flags (#9092 A3, issue #18629): absent = false;
+        // present must be a boolean, refused before anything is
+        // stored, in the same fail-closed style as ceiling /
+        // context above. Neither flag is part of the DO key.
+        if (no_cache !== undefined && typeof no_cache !== "boolean") {
+          return badQueryBody("no_cache must be a boolean");
+        }
+        if (realtime !== undefined && typeof realtime !== "boolean") {
+          return badQueryBody("realtime must be a boolean");
+        }
+        if (typeof query !== "string" || query.length === 0) {
+          return badQueryBody("query must be a non-empty string");
+        }
+        if (typeof k !== "number" || !Number.isInteger(k) || k < 1 || k > MAX_K) {
+          return badQueryBody(`k must be an integer from 1 to ${MAX_K}`);
+        }
+        // The ceiling and context ride with the request (#8625
+        // slice: ceilings) so the fan-out below enforces exactly
+        // what the cache key names. Absent means the surface pins
+        // (backward compatibility with older callers in the same
+        // deployment); present-but-unknown fails closed before any
+        // scheduling or storage, never resolved to a default.
+        let resolvedCeiling: Ceiling = CEILING;
+        if (ceiling !== undefined) {
+          if (!isCeiling(ceiling)) return badQueryBody("ceiling must be a known sensitivity tier");
+          resolvedCeiling = ceiling;
+        }
+        let resolvedContext: DisclosureContext = CONTEXT;
+        if (context !== undefined) {
+          if (
+            context !== "fleet-internal" &&
+            context !== "hosted-per-user" &&
+            context !== "public-surface" &&
+            context !== "local-owner"
+          ) {
+            return badQueryBody("context must be a known disclosure context");
+          }
+          resolvedContext = context;
+        }
+        // The corpus scope (#16880) rides the same way: absent =
+        // unscoped; present must be a non-empty array of
+        // well-formed corpus ids, canonicalized here so the
+        // fan-out below enforces exactly what the cache key names.
+        let resolvedCorpora: readonly string[] | undefined;
+        if (corpora !== undefined) {
+          if (!Array.isArray(corpora) || corpora.length === 0 || corpora.length > 64) {
+            return badQueryBody("corpora must be a non-empty array of at most 64 corpus ids");
+          }
+          if (!corpora.every((c) => isCorpusId(c))) {
+            return badQueryBody("corpora entries must be corpus ids ([A-Za-z0-9._-], 1-128 chars)");
+          }
+          resolvedCorpora = normalizeCorpora(corpora as string[]);
+        }
+        return Response.json(
+          await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, {
+            noCache: no_cache === true,
+            realtime: realtime === true,
+          }),
+        );
       }
       if (req.method === "GET" && url.pathname === "/inspect") {
         return Response.json(this.inspect());
@@ -97,9 +190,27 @@ export class QueryCache {
     }
   }
 
-  private async query(query: string, k: number): Promise<QueryOutcome> {
+  private async query(
+    query: string,
+    k: number,
+    ceiling: Ceiling,
+    context: DisclosureContext,
+    corpora?: readonly string[],
+    flags?: { noCache?: boolean; realtime?: boolean },
+  ): Promise<QueryOutcome> {
     let row = this.row();
-    if (row?.result_json) {
+    // Cache flags (design #9092 s5.3): `no_cache` never reads the
+    // stored result — the fan-out runs and its result refreshes
+    // the entry below. `realtime` serves only a fresh entry; an
+    // entry here records no corpus watermark yet (the publisher
+    // is A4, the staleness rule A5), so its freshness cannot be
+    // proven and the flag fails closed exactly as s5.2 rule 4
+    // prescribes for an unknown watermark: the request runs and
+    // refreshes the entry. The stored embedding is reused in
+    // both cases — it is an input to the fan-out, not a cached
+    // answer.
+    const bypassRead = flags?.noCache === true || flags?.realtime === true;
+    if (row?.result_json && !bypassRead) {
       const stored = row.result_json;
       this.state.storage.sql.exec("UPDATE entry SET hit_count = hit_count + 1 WHERE id = 1");
       row = this.row()!;
@@ -129,7 +240,7 @@ export class QueryCache {
       row = this.row()!;
     }
 
-    const { result, ms } = await searchService(this.env, query, k);
+    const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora);
     const searchedAt = new Date().toISOString();
     this.state.storage.sql.exec(
       "UPDATE entry SET result_json = ?, searched_at = ?, search_ms = ? WHERE id = 1",

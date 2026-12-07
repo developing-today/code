@@ -20,22 +20,39 @@
 //! The log is reconstructible: [`NoteCheckpoints::from_events`] rebuilds
 //! it from the applied note events alone (a restart, a sync from a peer),
 //! and the fold is order-independent, so the rebuilt heads are the heads
-//! the live log had. Persistence and transport of the events are the
-//! event store's business, as for every other kind; this core owns the
-//! checkpoint rules and nothing else.
+//! the live log had. Policies travel with the events (#16717): every
+//! policy change is a signed `note.set_access` event in the log, folded
+//! under the authority and restrictive-merge rules of
+//! [`crate::notes`], so a rebuilt log enforces the boundary the live log
+//! had — a policy is never silently reopened by a rebuild. Policies a
+//! host recorded before policy events existed, and has not yet restated
+//! as one, still arrive through the snapshot: the host persists
+//! [`NoteCheckpoints::policies`] alongside the events and re-states it
+//! with [`NoteCheckpoints::seed_policies`], under the precedence rule
+//! that folded policy events win over a disagreeing record. Persistence
+//! and transport of the events are the event store's business, as for
+//! every other kind; this core owns the checkpoint rules and nothing
+//! else.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use p2panda_core::Hash;
+use serde::{Deserialize, Serialize};
 
 use id_core::waiting::AuthorKey;
 
 use crate::documents::DocumentRef;
 use crate::notes::{
     AppliedNote, CREATE_KIND, NoteError, NoteFoldError, NoteOp, NoteRecord, REVISE_KIND,
-    check_note_op, fold_notes,
+    SET_ACCESS_KIND, check_note_op, fold_notes, mint_policy_event_id,
 };
+
+/// The note access vocabulary ([`NoteRole`], [`NotePrincipal`], [`NoteGrant`],
+/// [`NoteAccess`]) is defined with the note operations in [`crate::notes`] — the
+/// `note.set_access` operation carries it in the signed header — and re-exported
+/// here at its historical path.
+pub use crate::notes::{NoteAccess, NoteGrant, NotePrincipal, NoteRole};
 
 /// Why a checkpoint operation was refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -80,56 +97,23 @@ pub enum CheckpointError {
     },
 }
 
-/// What a principal may do with a note, least to most (#2048 Q3's
-/// own ladder for notes: read, write, admin). This is the note
-/// layer's vocabulary, deliberately separate from the group layer's
-/// wider `Role`: a group resolver maps its roles onto these three
-/// (Read -> Read, Write/Manage -> Write, Admin -> Admin) when it
-/// answers for a group grant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum NoteRole {
-    /// May read the note's content.
-    Read,
-    /// May append revisions to the note.
-    Write,
-    /// May append, and may change the note's access policy.
-    Admin,
-}
-
-/// Who a grant names: one account key, or a group (whose members'
-/// roles a [`GroupRoles`] resolver answers for).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotePrincipal {
-    /// A single account, by its key.
-    User(AuthorKey),
-    /// A group, by its ID.
-    Group(Hash),
-}
-
-/// One access grant on a note: a principal and what it may do.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoteGrant {
-    /// Who the grant names.
-    pub principal: NotePrincipal,
-    /// What the named principal may do.
-    pub role: NoteRole,
-}
-
-/// A note's access policy (#2048 Q3, ledger shared-notes-read-3819:
-/// notes are public by default, or read/write/admin to one or more
-/// groups and users).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum NoteAccess {
-    /// Public by default: anyone may read the note, and anyone may
-    /// append a revision — appends are signed, so a public append
-    /// is still an attributed revision, never a silent overwrite
-    /// (#2048 Q2).
-    #[default]
-    Public,
-    /// Scoped: only the listed grants (and the note's owner, who is
-    /// always Admin) hold any access. An author with no grant at or
-    /// above the needed role is refused.
-    Scoped(Vec<NoteGrant>),
+/// One note's recorded access policy: the durable snapshot form of a policy.
+/// Since #16717 the log's `note.set_access` events are a policy's primary
+/// durable form; these records are the restore path for policies a host
+/// recorded before policy events existed (or has not yet restated as one):
+/// the host persists them alongside [`NoteCheckpoints::events`] and
+/// re-states them with [`NoteCheckpoints::seed_policies`] after a rebuild.
+/// Where a note's events fold to a policy, the folded policy wins and a
+/// disagreeing record is refused. The owner is the note's create event's
+/// author; a record naming anyone else is refused by `seed_policies`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotePolicyRecord {
+    /// The note's stable ID: its `note.create` event's ID.
+    pub note: Hash,
+    /// The note's owner: its create event's author, who always holds Admin.
+    pub owner: AuthorKey,
+    /// The note's access policy.
+    pub access: NoteAccess,
 }
 
 /// Resolves group membership roles for access checks: given a group
@@ -179,13 +163,17 @@ impl Default for GroupRoles {
     }
 }
 
-/// One note's recorded access state: who created it (the owner, who
-/// always holds Admin and retains grant/revoke, #2048 Q2) and its
-/// policy. Policies are application state layered over the event
-/// log: the log's events carry no policy, so a log rebuilt with
-/// [`NoteCheckpoints::from_events`] treats every note as
-/// owner-created and [`NoteAccess::Public`] until the host re-states
-/// its policies with [`NoteCheckpoints::set_access`].
+/// One note's *seeded* access state: who created it (the owner, who
+/// always holds Admin and retains grant/revoke, #2048 Q2) and the
+/// policy a host re-stated from its snapshot. This is the base layer
+/// only: a note whose log holds `note.set_access` events takes its
+/// policy from the fold, which wins over this layer (see
+/// [`NoteCheckpoints::seed_policies`]). A note with neither a folded
+/// policy nor a seeded record is owner-created and
+/// [`NoteAccess::Public`] — and for a note whose policy was recorded
+/// only in a snapshot that is never re-stated, that is still a policy
+/// silently reopened to public, which is why hosts restate recorded
+/// policies as policy events (the #16717 migration path).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct NotePolicy {
     owner: AuthorKey,
@@ -199,9 +187,17 @@ struct NotePolicy {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NoteCheckpoints {
     events: Vec<AppliedNote>,
-    /// Per-note access policies, keyed by note ID. A note with no
-    /// entry is owner-created (by its create event's author) and
-    /// [`NoteAccess::Public`]: the Q3 default.
+    /// Per-note *seeded* access policies, keyed by note ID: the base
+    /// layer re-stated by [`Self::seed_policies`] for notes whose
+    /// policies are not (yet) carried as events. Policies set through
+    /// [`Self::create_with_access`] or [`Self::set_access`] live in
+    /// the event log itself and are read from the fold, never from
+    /// this map. A note with no folded policy and no entry here is
+    /// owner-created (by its create event's author) and
+    /// [`NoteAccess::Public`]: the Q3 default — that is what
+    /// [`Self::access`] reports. [`crate::read_authority`] instead
+    /// falls such a note through to the user default, then the server
+    /// default, before public, so "no policy set" stays observable.
     policies: HashMap<Hash, NotePolicy>,
 }
 
@@ -214,13 +210,17 @@ impl NoteCheckpoints {
 
     /// Rebuilds a log from applied note events — the restart/sync path:
     /// the events are the durable state, and the fold they produce is
-    /// the state the live log had.
+    /// the state the live log had. Policies set as `note.set_access`
+    /// events travel with the events and fold back with them (#16717);
+    /// only policies a host recorded before policy events existed need
+    /// re-stating with [`Self::seed_policies`] — use
+    /// [`Self::from_events_with_policies`] when the host has both.
     ///
     /// # Errors
     ///
     /// Returns [`CheckpointError::Fold`] when the events do not fold
     /// (duplicate IDs, a revision naming an unknown note or parent, a
-    /// cycle).
+    /// cycle, a policy event its author held no Admin to sign).
     pub fn from_events(events: Vec<AppliedNote>) -> Result<Self, CheckpointError> {
         fold_notes(&events)?;
         Ok(Self {
@@ -229,12 +229,132 @@ impl NoteCheckpoints {
         })
     }
 
+    /// [`Self::from_events`], with snapshot records for the policies
+    /// the events do not carry: the rebuild restores the boundary
+    /// exactly as the live log had it. Seed order matters — the events
+    /// first (the notes must exist), then the policies.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::from_events`], and of
+    /// [`Self::seed_policies`] for a record naming an unknown note, an
+    /// owner other than the note's create author, or a policy that
+    /// disagrees with the one the note's events fold to.
+    pub fn from_events_with_policies(
+        events: Vec<AppliedNote>,
+        policies: Vec<NotePolicyRecord>,
+    ) -> Result<Self, CheckpointError> {
+        let mut rebuilt = Self::from_events(events)?;
+        rebuilt.seed_policies(policies)?;
+        Ok(rebuilt)
+    }
+
     /// The applied note events, in the order they were recorded. This
     /// is the durable form of the log: persist or sync these and
     /// [`Self::from_events`] rebuilds the rest.
     #[must_use]
     pub fn events(&self) -> &[AppliedNote] {
         &self.events
+    }
+
+    /// The recorded access policy of every note that has one, in
+    /// note ID order: the snapshot form of the policies, to persist
+    /// alongside [`Self::events`] and re-state with
+    /// [`Self::seed_policies`] after a rebuild. A policy folded from
+    /// the note's `note.set_access` events is reported from the fold;
+    /// a seeded policy from the seeded layer. Only recorded
+    /// policies appear — a note with none is absent, not reported
+    /// as [`NoteAccess::Public`]: reporting the effective policy
+    /// here would re-state a Public entry on rebuild and make "no
+    /// policy set" unobservable, closing the #5678 fall-through
+    /// (user default, then server default) after a restart. A note
+    /// with no record still reads as Public through [`Self::access`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckpointError::Fold`] when the recorded events do
+    /// not fold. Events are validated before they are recorded, so a
+    /// log built through this type's methods does not produce this.
+    pub fn policies(&self) -> Result<Vec<NotePolicyRecord>, CheckpointError> {
+        let mut records = Vec::new();
+        for record in self.notes()? {
+            if let Some((owner, access)) = self.recorded_access(record.id) {
+                records.push(NotePolicyRecord {
+                    note: record.id,
+                    owner,
+                    access,
+                });
+            }
+        }
+        Ok(records)
+    }
+
+    /// Re-states policies after a rebuild from events (the
+    /// restart/sync path): each record replaces the note's seeded
+    /// policy. This is a trusted restore of the host's own persisted
+    /// snapshot, not a policy change — it takes no author and runs
+    /// no admin check — so it refuses corrupt input instead: a
+    /// record for a note the log does not have, or naming an owner
+    /// other than the note's create event's author. On any error the
+    /// policies are unchanged.
+    ///
+    /// Precedence (#16717 design §5): folded policy events win. A
+    /// record for a note whose events fold to a policy must agree
+    /// with the folded policy — an agreeing record is accepted and
+    /// adds nothing (the fold already carries the policy), and a
+    /// disagreeing one is refused, naming the conflict: the two
+    /// sources must never disagree silently, and the signed,
+    /// replicated source is the one that can be checked. A record
+    /// for a note with no policy events applies exactly as before
+    /// and forms the authority base for the first policy event
+    /// appended afterward.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckpointError::UnknownNote`] for a record naming
+    /// a note with no create event in the log, and
+    /// [`CheckpointError::Note`] for a record naming the wrong owner
+    /// or a policy that conflicts with the note's folded policy.
+    pub fn seed_policies(
+        &mut self,
+        policies: Vec<NotePolicyRecord>,
+    ) -> Result<(), CheckpointError> {
+        let mut candidate = self.policies.clone();
+        for record in &policies {
+            let (owner, _) = self
+                .access(record.note)
+                .ok_or(CheckpointError::UnknownNote(record.note))?;
+            if record.owner != owner {
+                return Err(CheckpointError::Note(NoteError::Field(format!(
+                    "policy for note {} names owner {:?}, its create event names {:?}",
+                    record.note.to_hex(),
+                    record.owner,
+                    owner,
+                ))));
+            }
+            if let Ok(Some(folded)) = self.record(record.note) {
+                if let Some(effective) = &folded.policy {
+                    if *effective != record.access {
+                        return Err(CheckpointError::Note(NoteError::Field(format!(
+                            "seeded policy for note {} conflicts with the policy folded from its note.set_access events; the folded policy events win",
+                            record.note.to_hex(),
+                        ))));
+                    }
+                    // The record agrees with the fold: the events already
+                    // carry this policy, so there is nothing to seed.
+                    continue;
+                }
+            }
+            candidate.insert(
+                record.note,
+                NotePolicy {
+                    owner,
+                    access: record.access.clone(),
+                },
+            );
+        }
+        self.policies = candidate;
+        Ok(())
     }
 
     /// Every note in the log, folded, in note ID order.
@@ -275,6 +395,14 @@ impl NoteCheckpoints {
     /// Establishes a note in the log: records the `note.create` event
     /// whose ID is the note's stable ID, carrying its first content.
     /// The create is also the note's first revision and its only head.
+    /// It records no access policy: the note reads as
+    /// [`NoteAccess::Public`] (the Q3 default) until a policy is set
+    /// with [`Self::create_with_access`] or [`Self::set_access`] — or
+    /// a default applies through [`crate::read_authority`], which
+    /// falls a note with no recorded policy through to the user
+    /// default, then the server default, before public. Recording
+    /// the default here would make "no policy set" unobservable and
+    /// the #5678 fall-through unreachable.
     ///
     /// # Errors
     ///
@@ -294,13 +422,6 @@ impl NoteCheckpoints {
             author,
             op,
         })?;
-        self.policies.insert(
-            event_id,
-            NotePolicy {
-                owner: author,
-                access: NoteAccess::Public,
-            },
-        );
         // A just-created note always folds; should it not, report the
         // note as unknown rather than panic.
         self.record(event_id)?
@@ -322,13 +443,18 @@ impl NoteCheckpoints {
     /// this note or the event ID is already in the log. On any error
     /// the log is unchanged.
     /// Establishes a note with an access policy (see
-    /// [`Self::create`], which is this with the Q3 default,
-    /// [`NoteAccess::Public`]). The creator is recorded as the
-    /// note's owner.
+    /// [`Self::create`], which records no policy: a note with none
+    /// reads as [`NoteAccess::Public`]). The creator is recorded as the
+    /// note's owner. The policy is recorded as the note's first
+    /// `note.set_access` event (no parents — it builds on the create),
+    /// appended atomically with the create: either both events land or
+    /// neither does, and the policy then replicates and rebuilds with
+    /// the log (#16717).
     ///
     /// # Errors
     ///
-    /// The errors of [`Self::create`].
+    /// The errors of [`Self::create`], and [`CheckpointError::Fold`]
+    /// when the policy event does not fold with the create.
     pub fn create_with_access(
         &mut self,
         event_id: Hash,
@@ -336,29 +462,76 @@ impl NoteCheckpoints {
         content: DocumentRef,
         access: NoteAccess,
     ) -> Result<NoteRecord, CheckpointError> {
-        let record = self.create(event_id, author, content)?;
-        self.policies.insert(
-            event_id,
-            NotePolicy {
-                owner: author,
-                access,
-            },
-        );
-        Ok(record)
+        let create_op = NoteOp::Create { content };
+        check_note_op(CREATE_KIND, &create_op)?;
+        let policy_op = NoteOp::SetAccess {
+            note: event_id,
+            access: access.clone(),
+            parents: Vec::new(),
+        };
+        check_note_op(SET_ACCESS_KIND, &policy_op)?;
+        let policy_id = mint_policy_event_id(event_id, author, &[], &access);
+        let mut candidate = self.events.clone();
+        candidate.push(AppliedNote {
+            id: event_id,
+            author,
+            op: create_op,
+        });
+        candidate.push(AppliedNote {
+            id: policy_id,
+            author,
+            op: policy_op,
+        });
+        fold_notes(&candidate)?;
+        self.events = candidate;
+        self.record(event_id)?
+            .ok_or(CheckpointError::UnknownNote(event_id))
     }
 
     /// A note's access policy, and its owner's key. `None` for a
     /// note the log does not have. A note with no recorded policy is
     /// reported with its create event's author as owner and
-    /// [`NoteAccess::Public`].
+    /// [`NoteAccess::Public`]. A policy folded from the note's
+    /// `note.set_access` events wins over a seeded record for the
+    /// same note (#16717 design §5).
     #[must_use]
     pub fn access(&self, note: Hash) -> Option<(AuthorKey, NoteAccess)> {
+        let record = self.record(note).ok()??;
+        // The owner is the create event's author: the revision whose
+        // ID is the note's ID. Revisions are in ID order, so the
+        // first sorted revision need not be the create — a later
+        // revision's ID may sort before the note's ID.
+        let owner = record.revision(note)?.author;
+        if let Some(policy) = record.policy {
+            return Some((owner, policy));
+        }
         if let Some(policy) = self.policies.get(&note) {
             return Some((policy.owner, policy.access.clone()));
         }
-        let record = self.record(note).ok()??;
-        let owner = record.revisions.first()?.author;
         Some((owner, NoteAccess::Public))
+    }
+
+    /// A note's recorded access policy, if the log holds one for
+    /// it — folded from its policy events, or seeded from the host's
+    /// snapshot for a note that has none. `None` both for a note the
+    /// log does not have and for a known note with no recorded policy
+    /// — unlike [`Self::access`], which reports the latter as
+    /// [`NoteAccess::Public`]. Callers that must tell those apart
+    /// (the #5678 resolution order in [`crate::read_authority` falls
+    /// a known note with no recorded policy through to the user
+    /// default, then the server default) use this; callers that only
+    /// need the effective policy use `access`.
+    #[must_use]
+    pub fn recorded_access(&self, note: Hash) -> Option<(AuthorKey, NoteAccess)> {
+        if let Ok(Some(record)) = self.record(note) {
+            let owner = record.revision(note)?.author;
+            if let Some(policy) = record.policy {
+                return Some((owner, policy));
+            }
+        }
+        self.policies
+            .get(&note)
+            .map(|policy| (policy.owner, policy.access.clone()))
     }
 
     /// The role `author` effectively holds on `note`: the owner is
@@ -367,7 +540,11 @@ impl NoteCheckpoints {
     /// the best matching grant wins — a direct user grant, or a
     /// group grant the `groups` resolver answers for. `None` when
     /// the author holds nothing on a scoped note, or the note is
-    /// unknown.
+    /// unknown. The grant logic lives in
+    /// [`crate::read_authority::role_for`]; this applies it to the
+    /// note's recorded policy (a note with no recorded policy reads
+    /// as [`NoteAccess::Public`] — the full #5678 order, with the
+    /// user and server defaults, is [`crate::read_authority::may_read`]).
     #[must_use]
     pub fn effective_role(
         &self,
@@ -376,28 +553,7 @@ impl NoteCheckpoints {
         groups: &GroupRoles,
     ) -> Option<NoteRole> {
         let (owner, access) = self.access(note)?;
-        if author == owner {
-            return Some(NoteRole::Admin);
-        }
-        match access {
-            NoteAccess::Public => Some(NoteRole::Write),
-            NoteAccess::Scoped(grants) => {
-                let mut best: Option<NoteRole> = None;
-                for grant in &grants {
-                    let role = match grant.principal {
-                        NotePrincipal::User(user) if user == author => Some(grant.role),
-                        NotePrincipal::Group(group) => groups
-                            .role(group, author)
-                            .map(|resolved| resolved.min(grant.role)),
-                        _ => None,
-                    };
-                    if let Some(role) = role {
-                        best = Some(best.map_or(role, |b: NoteRole| b.max(role)));
-                    }
-                }
-                best
-            }
-        }
+        crate::read_authority::role_for(owner, &access, author, groups)
     }
 
     /// Whether `author` may read `note` (any role at all on a
@@ -420,11 +576,30 @@ impl NoteCheckpoints {
     /// grant — may do this: grant/revoke stays with the owner and
     /// their admins (#2048 Q2).
     ///
+    /// The change is appended to the log as a signed `note.set_access`
+    /// event naming the note's current policy heads as its parents
+    /// (none for a note whose policy was only ever seeded — the event
+    /// then builds on the create, restating the policy into the log:
+    /// the #16717 migration path), so the new policy replicates and
+    /// rebuilds with the note. The append re-checks authority at fold
+    /// time against the parent policy state (see
+    /// [`crate::notes::fold_notes`]):
+    /// the fold sees events alone, so its Admin is the owner or a
+    /// direct user Admin grant in that state. Two consequences, both
+    /// fail-closed: an author whose Admin comes only through a group
+    /// grant passes the resolver check above but their event fails
+    /// the fold, and a non-owner admin of a *seeded* policy cannot
+    /// author the note's first policy event (the seeded state is not
+    /// part of the fold's base state) — the owner restates it, as the
+    /// design's migration prescribes. On any error the log is
+    /// unchanged.
+    ///
     /// # Errors
     ///
     /// Returns [`CheckpointError::UnknownNote`] for a note the log
-    /// does not have, and [`CheckpointError::NotAuthorized`] when
-    /// `by` holds less than Admin.
+    /// does not have, [`CheckpointError::NotAuthorized`] when `by`
+    /// holds less than Admin, and [`CheckpointError::Fold`] when the
+    /// policy event fails the fold's authority check.
     pub fn set_access(
         &mut self,
         note: Hash,
@@ -432,14 +607,28 @@ impl NoteCheckpoints {
         access: NoteAccess,
         groups: &GroupRoles,
     ) -> Result<(), CheckpointError> {
-        let (owner, _) = self
-            .access(note)
-            .ok_or(CheckpointError::UnknownNote(note))?;
+        if self.access(note).is_none() {
+            return Err(CheckpointError::UnknownNote(note));
+        }
         if self.effective_role(note, by, groups) != Some(NoteRole::Admin) {
             return Err(CheckpointError::NotAuthorized { note, author: by });
         }
-        self.policies.insert(note, NotePolicy { owner, access });
-        Ok(())
+        let parents = self
+            .record(note)?
+            .ok_or(CheckpointError::UnknownNote(note))?
+            .policy_heads;
+        let op = NoteOp::SetAccess {
+            note,
+            access: access.clone(),
+            parents: parents.clone(),
+        };
+        check_note_op(SET_ACCESS_KIND, &op)?;
+        let event_id = mint_policy_event_id(note, by, &parents, &access);
+        self.append(AppliedNote {
+            id: event_id,
+            author: by,
+            op,
+        })
     }
 
     /// The append half of the access boundary, shared by the
@@ -547,6 +736,7 @@ impl NoteCheckpoints {
             note,
             content,
             parents,
+            proposal: None,
         };
         check_note_op(REVISE_KIND, &op)?;
         self.append(AppliedNote {
@@ -958,5 +1148,407 @@ mod tests {
             .merge_checked(note, hash(13), author(3), content(b"merged"), &groups)
             .unwrap();
         assert_eq!(merged.heads, vec![hash(13)]);
+    }
+
+    #[test]
+    fn test_a_scoped_policy_survives_a_restart_rebuild() {
+        // Oracle: a restart rebuilds the log from its durable form,
+        // and the access boundary must hold exactly as before the
+        // restart — a scoped note must not silently reopen to public.
+        let (log, note) = scoped_log();
+        let groups = GroupRoles::none();
+        assert!(!log.may_append(note, author(8), &groups));
+
+        // Restart/sync: the events alone rebuild the log. Since
+        // #16717 the policy travels as a note.set_access event, so
+        // the boundary already holds before any seeding; the
+        // snapshot then re-states an agreeing record, which the
+        // precedence rule accepts without changing anything.
+        let events = log.events().to_vec();
+        let policies = log.policies().unwrap();
+        let mut rebuilt = NoteCheckpoints::from_events(events).unwrap();
+        assert!(!rebuilt.may_append(note, author(8), &groups));
+        rebuilt.seed_policies(policies).unwrap();
+
+        assert!(!rebuilt.may_append(note, author(8), &groups));
+        assert!(rebuilt.may_append(note, author(3), &groups));
+        assert!(rebuilt.may_read(note, author(2), &groups));
+        rebuilt
+            .checkpoint_on_heads_checked(note, hash(11), author(3), content(b"second"), &groups)
+            .unwrap();
+        assert!(matches!(
+            rebuilt.checkpoint_on_heads_checked(
+                note,
+                hash(12),
+                author(8),
+                content(b"nope"),
+                &groups
+            ),
+            Err(CheckpointError::NotAuthorized { .. })
+        ));
+    }
+
+    #[test]
+    fn test_seed_policies_refuses_unknown_notes_and_wrong_owners() {
+        let (log, note) = scoped_log();
+        let events = log.events().to_vec();
+        let mut rebuilt = NoteCheckpoints::from_events(events).unwrap();
+        // Since #16717 the rebuild holds the note's policy from the
+        // fold alone: the snapshot reports it, recorded_access names
+        // it, and access() enforces it — no seeding involved.
+        let unseeded = rebuilt.policies().unwrap();
+        assert_eq!(unseeded, log.policies().unwrap());
+        assert_eq!(rebuilt.recorded_access(note), log.recorded_access(note));
+        assert_eq!(rebuilt.access(note).unwrap().0, author(1));
+        // A policy for a note the rebuilt log does not have: the
+        // host seeded policies before events, or the wrong log.
+        let unknown = NotePolicyRecord {
+            note: hash(77),
+            owner: author(1),
+            access: NoteAccess::Public,
+        };
+        assert_eq!(
+            rebuilt.seed_policies(vec![unknown]).unwrap_err(),
+            CheckpointError::UnknownNote(hash(77))
+        );
+        // A policy naming anyone but the create author is corrupt
+        // input, not a transfer of ownership.
+        let wrong_owner = NotePolicyRecord {
+            note,
+            owner: author(2),
+            access: NoteAccess::Public,
+        };
+        assert!(matches!(
+            rebuilt.seed_policies(vec![wrong_owner]).unwrap_err(),
+            CheckpointError::Note(_)
+        ));
+        // Either refusal leaves the policies exactly as they were.
+        assert_eq!(rebuilt.policies().unwrap(), unseeded);
+        // And the correct snapshot still re-states the boundary.
+        rebuilt.seed_policies(log.policies().unwrap()).unwrap();
+        assert_eq!(rebuilt.policies().unwrap(), log.policies().unwrap());
+    }
+
+    // ------------------------------------------------ policy events --
+
+    fn applied_set_access(
+        id: u8,
+        note: u8,
+        by: u8,
+        access: NoteAccess,
+        parents: &[u8],
+    ) -> AppliedNote {
+        AppliedNote {
+            id: hash(id),
+            author: author(by),
+            op: NoteOp::SetAccess {
+                note: hash(note),
+                access,
+                parents: parents.iter().map(|parent| hash(*parent)).collect(),
+            },
+        }
+    }
+
+    fn user_grant(who: u8, role: NoteRole) -> NoteGrant {
+        NoteGrant {
+            principal: NotePrincipal::User(author(who)),
+            role,
+        }
+    }
+
+    #[test]
+    fn test_create_with_access_records_the_policy_as_the_first_policy_event() {
+        let (log, note) = scoped_log();
+        // Two events: the create, then the first policy event building
+        // on it (no parents), signed by the creator.
+        assert_eq!(log.events().len(), 2);
+        let policy_event = &log.events()[1];
+        let NoteOp::SetAccess {
+            note: named,
+            parents,
+            ..
+        } = &policy_event.op
+        else {
+            panic!("the second event is the policy event");
+        };
+        assert_eq!(*named, note);
+        assert_eq!(parents, &Vec::<Hash>::new());
+        assert_eq!(policy_event.author, author(1));
+        assert_eq!(
+            policy_event.id,
+            mint_policy_event_id(note, author(1), &[], &log.access(note).unwrap().1)
+        );
+        // A plain create records no policy event and no policy (the Q3
+        // default is untouched): one event, no record.
+        let mut plain = NoteCheckpoints::new();
+        let created = plain
+            .create(hash(10), author(1), content(b"first"))
+            .unwrap();
+        assert_eq!(plain.events().len(), 1);
+        assert_eq!(plain.recorded_access(created.id), None);
+    }
+
+    #[test]
+    fn test_set_access_appends_a_policy_event_and_the_rebuild_enforces_it() {
+        let (mut log, note) = scoped_log();
+        let groups = GroupRoles::none();
+        let heads_before = log.record(note).unwrap().unwrap().policy_heads;
+        assert_eq!(heads_before.len(), 1);
+
+        // The owner opens the note: one policy event is appended,
+        // naming the previous head as its parent, and the live log
+        // enforces the new policy at once.
+        log.set_access(note, author(1), NoteAccess::Public, &groups)
+            .unwrap();
+        assert_eq!(log.events().len(), 3);
+        let appended = log.events().last().unwrap();
+        let NoteOp::SetAccess {
+            access, parents, ..
+        } = &appended.op
+        else {
+            panic!("set_access appends a policy event");
+        };
+        assert_eq!(*access, NoteAccess::Public);
+        assert_eq!(*parents, heads_before);
+        assert!(log.may_append(note, author(8), &groups));
+
+        // A rebuild from the events alone enforces exactly the same
+        // policy — no snapshot, no seeding (#16752 acceptance: a log
+        // rebuilt from events alone enforces a scoped note policy
+        // exactly as the live log did; here the policy is the opened
+        // one, and re-scoping rebuilds the same way).
+        let mut rebuilt = NoteCheckpoints::from_events(log.events().to_vec()).unwrap();
+        assert_eq!(rebuilt.access(note), log.access(note));
+        assert!(rebuilt.may_append(note, author(8), &groups));
+        rebuilt
+            .set_access(
+                note,
+                author(1),
+                NoteAccess::Scoped(vec![user_grant(3, NoteRole::Write)]),
+                &groups,
+            )
+            .unwrap();
+        assert!(!rebuilt.may_append(note, author(8), &groups));
+        let rescoped = NoteCheckpoints::from_events(rebuilt.events().to_vec()).unwrap();
+        assert_eq!(rescoped.access(note), rebuilt.access(note));
+        assert!(!rescoped.may_append(note, author(8), &groups));
+        assert!(rescoped.may_append(note, author(3), &groups));
+    }
+
+    #[test]
+    fn test_a_forged_policy_event_fails_a_rebuild() {
+        // #16752 acceptance: a note.set_access event signed by a
+        // non-Admin under its parent policy state fails the fold —
+        // here, a peer's forged event poisons the rebuild, loudly.
+        let (log, note) = scoped_log();
+        let mut events = log.events().to_vec();
+        let head = log.record(note).unwrap().unwrap().policy_heads[0];
+        events.push(AppliedNote {
+            id: hash(42),
+            author: author(8),
+            op: NoteOp::SetAccess {
+                note,
+                access: NoteAccess::Public,
+                parents: vec![head],
+            },
+        });
+        assert!(matches!(
+            NoteCheckpoints::from_events(events),
+            Err(CheckpointError::Fold(
+                NoteFoldError::UnauthorizedPolicy { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_concurrent_policy_heads_rebuild_to_the_restrictive_merge() {
+        // #16752 acceptance: two concurrent policy heads fold to the
+        // restrictive merge on every peer, and an explicit join
+        // restores a single head with its stated policy.
+        let note = hash(10);
+        let events = vec![
+            AppliedNote {
+                id: note,
+                author: author(1),
+                op: NoteOp::Create {
+                    content: content(b"first"),
+                },
+            },
+            applied_set_access(
+                20,
+                10,
+                1,
+                NoteAccess::Scoped(vec![user_grant(2, NoteRole::Admin)]),
+                &[],
+            ),
+            applied_set_access(
+                21,
+                10,
+                1,
+                NoteAccess::Scoped(vec![user_grant(3, NoteRole::Read)]),
+                &[20],
+            ),
+            applied_set_access(
+                22,
+                10,
+                2,
+                NoteAccess::Scoped(vec![user_grant(4, NoteRole::Read)]),
+                &[20],
+            ),
+        ];
+        let mut log = NoteCheckpoints::from_events(events).unwrap();
+        let groups = GroupRoles::none();
+        // The merge keeps each head's grants: both readers may read,
+        // neither may append, and the owner still may.
+        assert!(log.may_read(note, author(3), &groups));
+        assert!(log.may_read(note, author(4), &groups));
+        assert!(!log.may_append(note, author(3), &groups));
+        assert!(log.may_append(note, author(1), &groups));
+        // Order does not matter: the reversed event set folds the same.
+        let mut reversed = log.events().to_vec();
+        reversed.reverse();
+        let rebuilt = NoteCheckpoints::from_events(reversed).unwrap();
+        assert_eq!(rebuilt.access(note), log.access(note));
+
+        // The join: set_access names both current heads (the fold's
+        // policy_heads) and its stated policy becomes the policy.
+        assert_eq!(
+            log.record(note).unwrap().unwrap().policy_heads,
+            vec![hash(21), hash(22)]
+        );
+        log.set_access(note, author(1), NoteAccess::Public, &groups)
+            .unwrap();
+        assert_eq!(log.record(note).unwrap().unwrap().policy_heads.len(), 1);
+        assert_eq!(log.access(note).unwrap().1, NoteAccess::Public);
+    }
+
+    #[test]
+    fn test_a_disagreeing_seed_is_refused_and_an_unmigrated_seed_still_restores() {
+        // #16752 acceptance (§5 precedence): a seeded record that
+        // disagrees with folded policy events is refused, naming the
+        // conflict; a seeded record for an unmigrated note still
+        // restores as today.
+        let (log, note) = scoped_log();
+        let mut rebuilt = NoteCheckpoints::from_events(log.events().to_vec()).unwrap();
+        let disagreeing = NotePolicyRecord {
+            note,
+            owner: author(1),
+            access: NoteAccess::Public,
+        };
+        assert!(matches!(
+            rebuilt.seed_policies(vec![disagreeing]).unwrap_err(),
+            CheckpointError::Note(_)
+        ));
+        // The refusal changed nothing: the folded policy still holds.
+        assert_eq!(rebuilt.access(note), log.access(note));
+
+        // An unmigrated note: created plain, policy only in the
+        // host's snapshot. Seeding restores it exactly as before.
+        let mut host = NoteCheckpoints::new();
+        let plain = host
+            .create(hash(30), author(1), content(b"plain"))
+            .unwrap()
+            .id;
+        let groups = GroupRoles::none();
+        assert!(host.may_append(plain, author(8), &groups));
+        host.seed_policies(vec![NotePolicyRecord {
+            note: plain,
+            owner: author(1),
+            access: NoteAccess::Scoped(vec![user_grant(3, NoteRole::Write)]),
+        }])
+        .unwrap();
+        assert!(!host.may_append(plain, author(8), &groups));
+        assert!(host.may_append(plain, author(3), &groups));
+
+        // And the migration path: the owner's first set_access on the
+        // seeded note restates the policy as a policy event (no
+        // parents), after which the events alone carry it.
+        host.set_access(plain, author(1), NoteAccess::Public, &groups)
+            .unwrap();
+        let from_events = NoteCheckpoints::from_events(host.events().to_vec()).unwrap();
+        assert_eq!(from_events.access(plain).unwrap().1, NoteAccess::Public);
+        assert_eq!(
+            from_events
+                .record(plain)
+                .unwrap()
+                .unwrap()
+                .policy_heads
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_restored_owner_comes_from_the_create_event_not_the_first_sorted_revision() {
+        // A revision whose ID sorts before the note's create event ID,
+        // by another author: the fold lists it first, but the owner is
+        // still the create event's author.
+        let mut log = NoteCheckpoints::new();
+        let note = log
+            .create(hash(10), author(1), content(b"first"))
+            .unwrap()
+            .id;
+        log.checkpoint(note, hash(9), author(2), content(b"earlier id"), vec![note])
+            .unwrap();
+        assert_eq!(
+            log.notes().unwrap()[0].revisions.first().unwrap().author,
+            author(2),
+            "the fixture really does put another author's revision first"
+        );
+        let groups = GroupRoles::none();
+        // The live log names the creator through access(): a note
+        // with no recorded policy falls back to its create event's
+        // author, and the snapshot carries no record for it.
+        assert_eq!(log.access(note).unwrap().0, author(1));
+        assert_eq!(log.policies().unwrap(), [] as [NotePolicyRecord; 0]);
+
+        // Restart: the events rebuild the log with no policies, and
+        // the snapshot for a plain note is empty — the owner still
+        // comes from the create event, never from the first sorted
+        // revision.
+        let events = log.events().to_vec();
+        let policies = log.policies().unwrap();
+        let rebuilt = NoteCheckpoints::from_events(events.clone()).unwrap();
+        assert_eq!(rebuilt.access(note).unwrap().0, author(1));
+        assert_eq!(rebuilt.policies().unwrap(), [] as [NotePolicyRecord; 0]);
+        let restored = NoteCheckpoints::from_events_with_policies(events, policies).unwrap();
+        assert_eq!(restored.access(note).unwrap().0, author(1));
+        assert!(restored.may_append(note, author(1), &groups));
+        // And the two-step seeding path accepts the same snapshot.
+        let mut reseeded = NoteCheckpoints::from_events(log.events().to_vec()).unwrap();
+        reseeded.seed_policies(log.policies().unwrap()).unwrap();
+        assert_eq!(reseeded.policies().unwrap(), log.policies().unwrap());
+    }
+
+    #[test]
+    fn test_policies_snapshot_serializes_for_the_host_to_persist() {
+        let (log, _) = scoped_log();
+        let policies = log.policies().unwrap();
+        let json = serde_json::to_string(&policies).unwrap();
+        let restored: Vec<NotePolicyRecord> = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, policies);
+    }
+
+    #[test]
+    fn test_policies_snapshots_only_recorded_policies() {
+        // A scoped note and a plain note: the snapshot carries one
+        // record — the scoped note's. The plain note reads as Public
+        // through access() but contributes no record, so a rebuild
+        // re-states nothing for it and its fall-through survives.
+        let (mut log, scoped) = scoped_log();
+        let plain = log
+            .create(hash(20), author(1), content(b"plain"))
+            .unwrap()
+            .id;
+        let policies = log.policies().unwrap();
+        assert_eq!(policies.len(), 1);
+        assert_eq!(policies[0].note, scoped);
+        assert_eq!(log.recorded_access(plain), None);
+
+        let rebuilt =
+            NoteCheckpoints::from_events_with_policies(log.events().to_vec(), policies).unwrap();
+        assert_eq!(rebuilt.recorded_access(scoped), log.recorded_access(scoped));
+        assert_eq!(rebuilt.recorded_access(plain), None);
+        assert_eq!(rebuilt.policies().unwrap(), log.policies().unwrap());
     }
 }

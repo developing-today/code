@@ -3,7 +3,7 @@
 // serves is reachable from the manifest — the bar, the dropdown, the
 // /pages list, or a parent page's sub-route.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   PAGE_GROUPS,
@@ -18,8 +18,29 @@ import { navLinks } from "../src/render.ts";
 import { addConsoleShortcut } from "../src/console-gate.ts";
 
 const SRC = join(import.meta.dir, "..", "src");
-const serverSource = readFileSync(join(SRC, "server.ts"), "utf8");
-const renderSource = readFileSync(join(SRC, "ui.css"), "utf8") + "\n" + readFileSync(join(SRC, "render.ts"), "utf8");
+// The #13052 split moved the route families into the server-*.ts seam
+// modules; reachability is a property of the whole server layer, so the
+// scan covers every module the split produced.
+const serverSource = [
+  "server.ts",
+  "server-alert-routes.ts",
+  "server-contexts.ts",
+  "server-decision-routes.ts",
+  "server-pages.ts",
+  "server-respond.ts",
+  "server-wiring.ts",
+  "server-write-routes.ts",
+]
+  .map((f) => readFileSync(join(SRC, f), "utf8"))
+  .join("\n");
+const renderSource =
+  readFileSync(join(SRC, "ui.css"), "utf8") +
+  "\n" +
+  readdirSync(SRC)
+    .filter((f) => f.startsWith("render") && f.endsWith(".ts"))
+    .sort()
+    .map((f) => readFileSync(join(SRC, f), "utf8"))
+    .join("\n");
 
 /** The CSS rule body for a selector in the stylesheet string. */
 function cssRule(selector: string): string {
@@ -37,10 +58,11 @@ function serverPaths(): { exact: string[]; prefixes: string[] } {
 }
 
 /** Routes that are not pages a person navigates to: JSON twins, POST
- * endpoints, datastar fragments, static assets, the /board alias, and
- * the /freshness/stream SSE endpoint (machine-consumed, never navigated to). */
+ * endpoints, datastar fragments, static assets, the /board alias, the
+ * /freshness/stream SSE endpoint (machine-consumed, never navigated to),
+ * and the /webhooks/* GitHub delivery endpoints (#9076, machine POST only). */
 const NON_PAGE =
-  /^\/api\/|^\/frag\/|^\/assets\/|^\/sw\.js$|^\/board$|^\/manifest\.webmanifest$|^\/quota\/refresh$|^\/freshness\/stream$/;
+  /^\/api\/|^\/frag\/|^\/assets\/|^\/sw\.js$|^\/board$|^\/manifest\.webmanifest$|^\/quota\/refresh$|^\/freshness\/stream$|^\/webhooks\//;
 
 describe("the manifest groups every page (#1135)", () => {
   test("every page names one of PAGE_GROUPS, and groups have no page-less id", () => {
@@ -150,5 +172,16 @@ describe("every server route is reachable from the manifest (#1135)", () => {
       expect(pageByRoute(parent)).toBeDefined();
       expect(bar).toContain(`href="${parent}"`);
     }
+  });
+
+  // #17449 (book gap D8): the decision-set detail page is routed by
+  // regex in server-decision-routes.ts, so the literal scans above
+  // never see it; name its registry membership directly.
+  test("the decision-set detail page counts toward its index in the render registry", () => {
+    expect(manifestRouteFor("/decisions/some-set-id")).toBe("/decisions");
+    expect(manifestRouteFor("/decisions")).toBe("/decisions");
+    const entry = SUBROUTE_PARENTS.find((s) => s.name === "decisions-detail");
+    expect(entry?.prefix).toBe("/decisions/");
+    expect(entry?.parent).toBe("/decisions");
   });
 });

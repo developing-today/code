@@ -59,7 +59,6 @@
  */
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -93,11 +92,12 @@ export function detectNoSubscription(quota, banner) {
 export const NO_SUBSCRIPTION_DETAIL =
   "no active Muse Code subscription on this team: subscription-quota is empty and the billing banner offers a subscription";
 
-/** Parse a subscription-quota payload into export windows. Throws on
- * any shape drift — fail-closed, never partial zeros. The one tolerated
- * absence is a not-yet-started window (used = 0) whose reset the
- * console returns as null or omits: that window is emitted with
- * resetAt: null instead of failing the whole export (#1301). */
+/** Parse a subscription-quota payload into export windows. Every per-window
+ * field is validated inside that window's builder, so one malformed used,
+ * limit, reset, or duration value costs only the window it names and never a
+ * healthy sibling (#2490) — the export fails closed only when no window
+ * survives. A not-yet-started window (used = 0) whose reset is null or
+ * omitted remains valid with resetAt: null (#1301). */
 export function parseSubscriptionQuota(payload) {
   const q = payload?.subscription_quota;
   if (!q || typeof q !== "object") {
@@ -120,12 +120,6 @@ export function parseSubscriptionQuota(payload) {
   const weeklyUsed = num(q.weekly_weighted_used);
   const weeklyLimit = num(q.weekly_weighted_limit);
   const durationSecs = num(q.window_duration_secs);
-  const fields = { windowUsed, windowLimit, weeklyUsed, weeklyLimit };
-  for (const [k, v] of Object.entries(fields)) {
-    if (!Number.isFinite(v) || v < 0) {
-      throw new ExportError("unparseable", 6, `subscription-quota: field ${k} not a finite number`);
-    }
-  }
   const epochSecondsField = (v, label) => {
     if (!Number.isFinite(v) || v < 0) {
       throw new ExportError("unparseable", 6, `subscription-quota: field ${label} not a finite number`);
@@ -161,15 +155,29 @@ export function parseSubscriptionQuota(payload) {
     }
     return epochSecondsField(num(raw), label);
   };
-  const windowReset = resetField(q.window_resets_at, windowUsed, "windowReset");
-  const weeklyReset = resetField(q.weekly_resets_at, weeklyUsed, "weeklyReset");
-  if (windowLimit === 0 || weeklyLimit === 0) {
-    throw new ExportError("unparseable", 6, "subscription-quota: zero limit");
-  }
-  if (!Number.isFinite(durationSecs) || durationSecs <= 0) {
-    throw new ExportError("unparseable", 6, "subscription-quota: field window_duration_secs not a finite positive number");
-  }
-  const shortName = durationSecs === 18_000 ? "5h" : durationSecs === 3_600 ? "1h" : `window-${durationSecs}s`;
+  // Everything a window needs to be a measurement is validated (and
+  // thrown) inside its own builder, so a malformed field costs that
+  // window alone and never a healthy sibling (#2490). Only when no
+  // window survives does the export fail closed.
+  const buildWindow = ({ name, used, limit, rawReset, usedLabel, limitLabel, resetLabel }) => {
+    for (const [value, label] of [
+      [used, usedLabel],
+      [limit, limitLabel],
+    ]) {
+      if (!Number.isFinite(value) || value < 0) {
+        throw new ExportError("unparseable", 6, `subscription-quota: field ${label} not a finite number`);
+      }
+    }
+    if (limit === 0) {
+      throw new ExportError(
+        "unparseable",
+        6,
+        name === "weekly" ? "subscription-quota: zero weekly limit" : "subscription-quota: zero limit",
+      );
+    }
+    const reset = resetField(rawReset, used, resetLabel);
+    return { name, usedPct: round2((used / limit) * 100), resetAt: reset === null ? null : iso(reset) };
+  };
   const iso = (epochSecs) => new Date(epochSecs * 1000).toISOString();
   // as_of is console metadata, not a measurement: an absent or
   // empty value means "the console didn't say when" and stays null,
@@ -180,13 +188,57 @@ export function parseSubscriptionQuota(payload) {
   if (!(asOfRaw === null || asOfRaw === undefined || (typeof asOfRaw === "string" && asOfRaw.trim() === ""))) {
     consoleAsOf = iso(epochSecondsField(num(asOfRaw), "as_of"));
   }
+  const durationValid = Number.isFinite(durationSecs) && durationSecs > 0;
+  const shortName = !durationValid
+    ? null
+    : durationSecs === 18_000
+      ? "5h"
+      : durationSecs === 3_600
+        ? "1h"
+        : `window-${durationSecs}s`;
+  const windows = [];
+  const windowErrors = [];
+  if (!durationValid) {
+    windowErrors.push(
+      new ExportError("unparseable", 6, "subscription-quota: field window_duration_secs not a finite positive number"),
+    );
+  } else {
+    try {
+      windows.push(
+        buildWindow({
+          name: shortName,
+          used: windowUsed,
+          limit: windowLimit,
+          rawReset: q.window_resets_at,
+          usedLabel: "windowUsed",
+          limitLabel: "windowLimit",
+          resetLabel: "windowReset",
+        }),
+      );
+    } catch (error) {
+      windowErrors.push(error);
+    }
+  }
+  try {
+    windows.push(
+      buildWindow({
+        name: "weekly",
+        used: weeklyUsed,
+        limit: weeklyLimit,
+        rawReset: q.weekly_resets_at,
+        usedLabel: "weeklyUsed",
+        limitLabel: "weeklyLimit",
+        resetLabel: "weeklyReset",
+      }),
+    );
+  } catch (error) {
+    windowErrors.push(error);
+  }
+  if (windows.length === 0) throw windowErrors[0];
   return {
     tier: typeof q.tier === "string" ? q.tier : null,
     consoleAsOf,
-    windows: [
-      { name: shortName, usedPct: round2((windowUsed / windowLimit) * 100), resetAt: windowReset === null ? null : iso(windowReset) },
-      { name: "weekly", usedPct: round2((weeklyUsed / weeklyLimit) * 100), resetAt: weeklyReset === null ? null : iso(weeklyReset) },
-    ],
+    windows,
   };
 }
 
@@ -254,6 +306,19 @@ async function httpJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.json();
+}
+
+/** CDP's /json/list answers an array of targets (#7983 item 9). Anything
+ * else is a broken endpoint, not "no tabs": checked here so callers get
+ * a named error (cdp-unavailable) instead of a TypeError from .find. */
+async function listTargets(cdpBase) {
+  const url = `${cdpBase}/json/list`;
+  const body = await httpJson(url);
+  if (!Array.isArray(body)) {
+    const kind = body === null ? "null" : typeof body;
+    throw new Error(`${url} answered ${kind}, expected a JSON array of targets`);
+  }
+  return body;
 }
 
 function connectWs(wsUrl) {
@@ -351,7 +416,7 @@ async function fetchQuotaPayloads(client, teamId) {
  * Absence is reported as null, never invented. */
 async function fetchPaygBalance(cdpBase) {
   try {
-    const targets = await httpJson(`${cdpBase}/json/list`);
+    const targets = await listTargets(cdpBase);
     const frame = targets.find(
       (t) => t.type === "iframe" && typeof t.url === "string" && t.url.includes("billing.dev.meta.ai"),
     );
@@ -547,7 +612,7 @@ export async function run({ cdpPort = 19222, outDir, teamId = DEFAULT_TEAM_ID, p
   const cdpBase = `http://127.0.0.1:${cdpPort}`;
   let targets;
   try {
-    targets = await httpJson(`${cdpBase}/json/list`);
+    targets = await listTargets(cdpBase);
   } catch (e) {
     throw new ExportError("cdp-unavailable", 4, `CDP ${cdpBase}/json/list unreachable: ${e.message}`);
   }
@@ -575,7 +640,7 @@ export async function run({ cdpPort = 19222, outDir, teamId = DEFAULT_TEAM_ID, p
       // PR #6333): its dev.meta.ai entry carries the old debugger URL.
       // Re-fetch before selecting or creating the console page.
       try {
-        targets = await httpJson(`${cdpBase}/json/list`);
+        targets = await listTargets(cdpBase);
       } catch (e) {
         throw new ExportError("cdp-unavailable", 4, `CDP ${cdpBase}/json/list unreachable after restart: ${e.message}`, recovery);
       }
@@ -678,6 +743,20 @@ function parseCdpPort(raw) {
   return port;
 }
 
+/** HOME for the default --out-dir, per the #5762 home-resolution contract
+ * (#8220): an unset or empty HOME is a usage error (nothing is written),
+ * never os.homedir's silent passwd fallback; a set HOME is unchanged. */
+function requireHome() {
+  const home = process.env.HOME;
+  if (home === undefined || home.trim() === "") {
+    usageError(
+      `HOME is ${home === undefined ? "unset" : "empty"}, so the default --out-dir cannot be derived; ` +
+        "set HOME or pass --out-dir (home-resolution contract #5762: no passwd fallback)",
+    );
+  }
+  return home;
+}
+
 export function parseArgs(argv) {
   const values = {};
   for (let i = 0; i < argv.length; i++) {
@@ -692,11 +771,14 @@ export function parseArgs(argv) {
         `${token} requires a value that is not another flag (got ${value === undefined ? "nothing" : JSON.stringify(value)})`,
       );
     }
+    if (Object.hasOwn(values, token)) {
+      usageError(`${token} was passed more than once; pass it once with the value to use`);
+    }
     values[token] = value;
     i++; // consume the value: no token is read twice
   }
   return {
-    outDir: values["--out-dir"] ?? join(homedir(), "atlas", "meta-quota-export"),
+    outDir: values["--out-dir"] ?? join(requireHome(), "atlas", "meta-quota-export"),
     cdpPort: parseCdpPort(values["--cdp-port"] ?? "19222"),
     teamId: values["--team-id"] ?? process.env.META_TEAM_ID ?? DEFAULT_TEAM_ID,
   };

@@ -316,6 +316,8 @@ async fn main() -> Result<()> {
                 web_cookie_secure,
                 gallery_dir,
                 gallery_accept_publish,
+                registry_lists,
+                registry_keys,
                 world,
                 world_admin_token,
                 world_module,
@@ -328,7 +330,11 @@ async fn main() -> Result<()> {
                 world_checkpoint_every,
                 world_max_open,
                 world_max_sessions,
+                world_max_per_account,
+                world_storage_max_per_account,
                 world_idle_secs,
+                world_host,
+                world_partition,
                 world_boot_window_secs,
                 world_caps,
                 world_cap_policy,
@@ -341,7 +347,15 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
-                ..
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             } = args;
             cmd_serve(ServeOptions {
                 ephemeral,
@@ -368,6 +382,8 @@ async fn main() -> Result<()> {
                 web_cookie_secure,
                 gallery_dir,
                 gallery_accept_publish,
+                registry_lists,
+                registry_keys,
                 world,
                 world_admin_token,
                 world_module,
@@ -380,7 +396,11 @@ async fn main() -> Result<()> {
                 world_checkpoint_every,
                 world_max_open,
                 world_max_sessions,
+                world_max_per_account,
+                world_storage_max_per_account,
                 world_idle_secs,
+                world_host,
+                world_partition,
                 world_boot_window_secs,
                 world_caps,
                 world_cap_policy,
@@ -393,6 +413,15 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             })
             .await
         }
@@ -445,9 +474,20 @@ async fn main() -> Result<()> {
         Some(Command::Claim { json, command }) => {
             id::commands::cmd_claim(cli.event_store, json, command).await
         }
+        Some(Command::Nav(args)) => id::commands::cmd_nav(cli.event_store, &args).await,
+        Some(Command::Talk { json, command }) => {
+            id::commands::cmd_talk(cli.event_store, json, command).await
+        }
+        Some(Command::Hosted { json, command }) => {
+            id::commands::cmd_hosted(cli.event_store, json, command).await
+        }
         Some(Command::WriterSets { json, command }) => {
             id::commands::cmd_writer_sets(cli.event_store, json, command).await
         }
+        Some(Command::Compact {
+            json,
+            retain_recent,
+        }) => id::commands::cmd_compact(cli.event_store, json, retain_recent).await,
         Some(Command::Publish {
             world,
             listen,
@@ -467,12 +507,22 @@ async fn main() -> Result<()> {
         }
         Some(Command::Publications) => id::commands::cmd_publications().await,
         Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
-        #[cfg(feature = "sandbox")]
+        Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
+        Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
+        Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
+        #[cfg(feature = "sandbox-exec")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),
-        #[cfg(feature = "world")]
+        #[cfg(not(feature = "sandbox-exec"))]
+        Some(Command::MatchAudit(_)) => {
+            anyhow::bail!("this build has no sandbox-exec support")
+        }
+        Some(Command::Walk(command)) => id::commands::cmd_walk(command).await,
+        Some(Command::Host(command)) => id::commands::cmd_host(command).await,
+        Some(Command::Mcp(command)) => id::commands::cmd_mcp(cli.event_store, command).await,
+        #[cfg(feature = "world-state")]
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
-        #[cfg(not(feature = "world"))]
-        Some(Command::World(_)) => anyhow::bail!("this build has no world support"),
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::World(_)) => anyhow::bail!("this build has no world-state support"),
         Some(Command::MigrateTags) => cmd_migrate_tags().await,
         Some(Command::GetHash { hash, output }) => cmd_gethash(&hash, &output).await,
         Some(Command::Put {

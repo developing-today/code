@@ -1,7 +1,13 @@
 package daemon
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 )
@@ -11,10 +17,48 @@ import (
 // The inventory is a read of what the pools already know: every live
 // instance, as pool.InstanceStatus — the same snapshot `mcpx status`
 // embeds per server, flattened into one list for a caller that wants the
-// sessions without the rest of the status document. Nothing here kills,
-// detaches or resumes; those are later slices of #1931.
+// sessions without the rest of the status document. Nothing here ends or
+// detaches; ending one is POST /v1/session/kill (slice 2) and detaching
+// one is POST /v1/session/release. Resume only rejoins still-warm instances.
 func (s *Server) routesSessions(mux *http.ServeMux) {
 	s.route(mux, "GET /v1/sessions", s.handleSessions)
+	s.route(mux, "POST /v1/session/resume", s.handleResume)
+}
+
+func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Session string `json:"session"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, s.bodyBytes("http.controlBodyLimit", defaults.HTTPControlBodyLimit)))
+	err := dec.Decode(&req)
+	if err != nil && err != io.EOF {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid resume request"))
+		return
+	}
+	// An empty body permits the identity header, but a body must contain
+	// exactly one JSON value; malformed suffixes must not renew any instance.
+	if err == nil {
+		var extra any
+		if dec.Decode(&extra) != io.EOF {
+			writeErr(w, http.StatusBadRequest, errors.New("invalid resume request"))
+			return
+		}
+	}
+	if req.Session == "" {
+		req.Session = r.Header.Get("X-Mcpx-Session")
+	}
+	if req.Session == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("session is required"))
+		return
+	}
+	n := s.reg.ResumeSession(req.Session)
+	if n == 0 {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("no warm instances for session %q", req.Session))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"session": req.Session, "key": "session:" + req.Session, "resumed": n,
+	})
 }
 
 func (s *Server) handleSessions(w http.ResponseWriter, _ *http.Request) {

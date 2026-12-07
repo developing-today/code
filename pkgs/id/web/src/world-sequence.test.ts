@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { clickWorldJoin } from "./world-test-connect";
 
 /**
  * #10401 regression tests: the world page's snapshot/event validators
@@ -98,7 +99,7 @@ describe("world page snapshot/event sequence shapes (#10401)", () => {
     root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
     expect(root.dataset.initialized).toBe("true");
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     socket = FakeSocket.all[0];
     socket.open();
@@ -173,7 +174,7 @@ describe("world page snapshot/event sequence shapes (#10401)", () => {
     expect(participants().textContent).toContain("zero");
   });
 
-  it("reconnect join still sends the pre-malformed-frame cursor as after", async () => {
+  it("reconnect join asks for a fresh snapshot when continuity is unproven", async () => {
     const countBefore = FakeSocket.all.length;
     socket.serverDrop();
     await flushAsync();
@@ -181,6 +182,6 @@ describe("world page snapshot/event sequence shapes (#10401)", () => {
     const reconnected = FakeSocket.all.at(-1) as FakeSocket;
     reconnected.open();
     expect(reconnected.sent("join")).toHaveLength(1);
-    expect(reconnected.sent("join")[0].after).toBe(6);
+    expect(reconnected.sent("join")[0].after).toBeNull();
   });
 });

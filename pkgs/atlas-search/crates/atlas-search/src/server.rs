@@ -19,9 +19,8 @@
 //! and fusion happens once over their completed pools.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,19 +28,36 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use atlas_core::types::BranchPools;
 use atlas_core::{
-    BranchPoolExecutor, BranchQuery, Error as CoreError, Filters, JsonlFeedbackSink,
-    JsonlTraceSink, QueryEmbedder, SearchBackend, SearchMode as CoreSearchMode, SearchOptions,
-    Sensitivity as CoreSensitivity, TraceContext, VectorBackend as CoreVectorBackend, feedback_for,
-    load_feedback_dir, record_feedback, run_get_chunk, run_search_with_executor_traced,
+    BranchPoolExecutor, BranchQuery, DisclosureContext, Error as CoreError, Filters,
+    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedStore, QueryEmbedder, SearchBackend,
+    SearchMode as CoreSearchMode, SearchOptions, Sensitivity as CoreSensitivity, TraceContext,
+    VectorBackend as CoreVectorBackend, builtin_manifest, chunk_classification, feedback_for,
+    load_feedback_dir, record_feedback, run_get_chunk_with_context,
+    run_search_with_executor_traced_with_query_embeds,
 };
 use atlas_proto::{
     BranchState, BranchStates, EmbedRequest, EmbedResponse, ErrorResponse, HealthResponse,
     JobCreated, JobDeleted, JobListResponse, JobStatus, JobStatusResponse, JobSummary,
-    SearchMode as ProtoSearchMode, SearchPage, SearchRequest, Sensitivity as ProtoSensitivity,
-    VectorBackend as ProtoVectorBackend,
+    MAX_POOL_ENTRIES, SearchMode as ProtoSearchMode, SearchPage, SearchRequest,
+    Sensitivity as ProtoSensitivity, VectorBackend as ProtoVectorBackend, normalize_corpora,
 };
-use serde::Deserialize;
 use serde_json::{Value as Json, json};
+
+/// The disclosure context a service request runs under
+/// (#12404, #9096 design section 4): a stated context resolves
+/// fail-closed — an unknown value means `public-surface` — and
+/// an unstated one takes this surface's stated default. The
+/// service's callers are authenticated fleet surfaces (the job
+/// API requires a client credential), so the default is
+/// `fleet-internal`; a caller preparing output for any other
+/// destination states that destination's context, and sinks
+/// beyond this service apply their own.
+fn request_context(req: &SearchRequest) -> DisclosureContext {
+    match req.context.as_deref() {
+        Some(name) => DisclosureContext::for_outbound(Some(name)),
+        None => DisclosureContext::FleetInternal,
+    }
+}
 
 // -------------------------------------------------------------- time ----
 
@@ -102,138 +118,14 @@ fn secure_eq(a: &str, b: &str) -> bool {
 
 // ------------------------------------------------------------ config ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RuntimeLimits {
-    /// TTL for a completed/failed job's stored result: 10 minutes.
-    pub job_ttl: Duration,
-    /// GC bound for the snapshot-bound result cache (#9943): a
-    /// cached ranking may be served for up to this long while its
-    /// snapshot is current. Correctness never comes from this
-    /// clock — a snapshot bump invalidates entries immediately —
-    /// the TTL only bounds how long stale-snapshot / superseded
-    /// entries occupy memory. Default 24h (design #5667 s3.2).
-    pub result_cache_ttl: Duration,
-    /// Hard cap from submit: 60 minutes.
-    pub hard_ttl: Duration,
-    /// Maximum jobs waiting in the global FIFO execution queue.
-    /// Submissions beyond this bound are rejected with 429.
-    pub max_queued_jobs: usize,
-    pub max_concurrent_branch_executions: usize,
-    pub max_concurrent_jobs_per_client: usize,
-    pub max_queued_jobs_per_client: usize,
-    pub retry_after_seconds: u64,
-}
+mod server_config;
 
-impl Default for RuntimeLimits {
-    fn default() -> Self {
-        RuntimeLimits {
-            job_ttl: Duration::from_secs(600),
-            result_cache_ttl: Duration::from_secs(24 * 3600),
-            hard_ttl: Duration::from_secs(3600),
-            max_queued_jobs: 8,
-            max_concurrent_branch_executions: 4,
-            max_concurrent_jobs_per_client: 2,
-            max_queued_jobs_per_client: 8,
-            retry_after_seconds: 5,
-        }
-    }
-}
+pub use server_config::{
+    ClientConfig, DEFAULT_SHARD_REFRESH_SECONDS, RuntimeLimits, ServeOverrides, ServeSettings,
+    init_service_config, load_service_settings,
+};
 
-#[derive(Debug, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct RuntimeLimitsFile {
-    job_ttl_ms: Option<u64>,
-    result_cache_ttl_ms: Option<u64>,
-    hard_ttl_ms: Option<u64>,
-    max_queued_jobs: Option<usize>,
-    max_concurrent_branch_executions: Option<usize>,
-    max_concurrent_jobs_per_client: Option<usize>,
-    max_queued_jobs_per_client: Option<usize>,
-    retry_after_seconds: Option<u64>,
-}
-
-impl RuntimeLimitsFile {
-    fn into_limits(self) -> RuntimeLimits {
-        let d = RuntimeLimits::default();
-        RuntimeLimits {
-            job_ttl: self
-                .job_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.job_ttl),
-            result_cache_ttl: self
-                .result_cache_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.result_cache_ttl),
-            hard_ttl: self
-                .hard_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.hard_ttl),
-            max_queued_jobs: self.max_queued_jobs.unwrap_or(d.max_queued_jobs),
-            max_concurrent_branch_executions: self
-                .max_concurrent_branch_executions
-                .unwrap_or(d.max_concurrent_branch_executions),
-            max_concurrent_jobs_per_client: self
-                .max_concurrent_jobs_per_client
-                .unwrap_or(d.max_concurrent_jobs_per_client),
-            max_queued_jobs_per_client: self
-                .max_queued_jobs_per_client
-                .unwrap_or(d.max_queued_jobs_per_client),
-            retry_after_seconds: self.retry_after_seconds.unwrap_or(d.retry_after_seconds),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClientConfig {
-    pub name: String,
-    /// Secret. Held only in memory and in the 0600 service config;
-    /// never logged, never serialized by this crate's responses.
-    pub token: String,
-    pub ceiling_cap: ProtoSensitivity,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawClientConfig {
-    name: String,
-    token: String,
-    ceiling_cap: String,
-}
-
-#[derive(Debug, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct ServiceConfigFile {
-    listen: Option<String>,
-    vec_table: Option<String>,
-    /// Shard spec for serve-mode fan-out (#6666 slice 1): the
-    /// standalone `--shards` grammar (`dir:<path>` or
-    /// `turso[:<org>]`). Absent = monolith only, as before.
-    shards: Option<String>,
-    /// Seconds between shard re-discoveries in serve mode
-    /// (#6666 slice 1). Default 60; ignored without `shards`.
-    shard_refresh_seconds: Option<u64>,
-    limits: Option<RuntimeLimitsFile>,
-    clients: Vec<RawClientConfig>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ServeSettings {
-    pub listen: SocketAddr,
-    pub clients: Vec<ClientConfig>,
-    pub vec_table: String,
-    pub limits: RuntimeLimits,
-    /// Shard spec for serve-mode fan-out (#6666 slice 1), in the
-    /// standalone `--shards` grammar. `None` = monolith only.
-    pub shards: Option<String>,
-    /// Interval between shard re-discoveries when `shards` is
-    /// set; a changed shard set is swapped in atomically and the
-    /// snapshot-bound result cache invalidates on the new
-    /// snapshot id.
-    pub shard_refresh: Duration,
-}
-
-/// Default shard re-discovery interval for serve mode (#6666).
-pub const DEFAULT_SHARD_REFRESH_SECONDS: u64 = 60;
+use server_config::{require_loopback, validate_limits};
 
 fn home_dir() -> PathBuf {
     // Home-resolution contract (issues #5640 / #5762): a missing or
@@ -253,7 +145,10 @@ pub fn default_service_config_path() -> PathBuf {
 }
 
 pub fn resolve_service_config_path(flag: Option<&Path>) -> PathBuf {
-    if let Some(p) = flag {
+    // An empty flag value counts as absent (same reasoning as
+    // service::base_url: the clap env binding on --config passes a
+    // set-but-empty ATLAS_SEARCH_SERVICE_CONFIG through as a value).
+    if let Some(p) = flag.filter(|p| !p.as_os_str().is_empty()) {
         return p.to_path_buf();
     }
     if let Ok(p) = std::env::var("ATLAS_SEARCH_SERVICE_CONFIG")
@@ -264,278 +159,11 @@ pub fn resolve_service_config_path(flag: Option<&Path>) -> PathBuf {
     default_service_config_path()
 }
 
-/// Optional serve-mode overrides from the command line. Durations
-/// are milliseconds so tests and operators can tune TTL behavior
-/// without editing the service config.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ServeOverrides {
-    pub listen: Option<SocketAddr>,
-    pub job_ttl_ms: Option<u64>,
-    pub hard_ttl_ms: Option<u64>,
-}
-
-pub fn load_service_settings(
-    path: &Path,
-    overrides: ServeOverrides,
-) -> Result<ServeSettings, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        format!(
-            "cannot read service config {}: {e}; run `atlas-search init` first",
-            path.display()
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path)
-            .map_err(|e| format!("cannot stat service config {}: {e}", path.display()))?
-            .permissions()
-            .mode();
-        if mode & 0o077 != 0 {
-            return Err(format!(
-                "service config {} is mode {:04o}; it carries client tokens and must be 0600",
-                path.display(),
-                mode & 0o777
-            ));
-        }
-    }
-    let raw: ServiceConfigFile =
-        serde_json::from_str(&text).map_err(|e| format!("bad service config JSON: {e}"))?;
-    if raw.clients.is_empty() {
-        return Err("service config has no clients; run `atlas-search init`".to_string());
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut clients = Vec::new();
-    for c in raw.clients {
-        if c.name.is_empty() || c.token.is_empty() {
-            return Err("service config client rows need a name and a token".to_string());
-        }
-        if !seen.insert(c.name.clone()) {
-            return Err(format!(
-                "duplicate client name in service config: {}",
-                c.name
-            ));
-        }
-        let cap = ProtoSensitivity::from_name(&c.ceiling_cap).ok_or_else(|| {
-            format!(
-                "client {}: ceiling_cap must be one of shareable, personal, local-only, secret-bearing",
-                c.name
-            )
-        })?;
-        clients.push(ClientConfig {
-            name: c.name,
-            token: c.token,
-            ceiling_cap: cap,
-        });
-    }
-    let listen_s = raw.listen.as_deref().unwrap_or("127.0.0.1:18760");
-    let listen: SocketAddr = listen_s
-        .parse()
-        .map_err(|e| format!("service config listen `{listen_s}` is not a socket address: {e}"))?;
-    let listen = overrides.listen.unwrap_or(listen);
-    require_loopback(listen)?;
-    let mut limits = raw.limits.map(|l| l.into_limits()).unwrap_or_default();
-    if let Some(ms) = overrides.job_ttl_ms {
-        limits.job_ttl = Duration::from_millis(ms);
-    }
-    if let Some(ms) = overrides.hard_ttl_ms {
-        limits.hard_ttl = Duration::from_millis(ms);
-    }
-    validate_limits(&limits)?;
-    let shards = match raw.shards {
-        Some(spec) if !spec.trim().is_empty() => Some(spec),
-        Some(_) => {
-            return Err("service config shards spec must not be empty".to_string());
-        }
-        None => None,
-    };
-    let shard_refresh_seconds = raw
-        .shard_refresh_seconds
-        .unwrap_or(DEFAULT_SHARD_REFRESH_SECONDS);
-    if shard_refresh_seconds == 0 {
-        return Err("service config shard_refresh_seconds must be at least 1".to_string());
-    }
-    Ok(ServeSettings {
-        listen,
-        clients,
-        vec_table: raw
-            .vec_table
-            .unwrap_or_else(|| atlas_core::DEFAULT_VEC_TABLE.to_string()),
-        limits,
-        shards,
-        shard_refresh: Duration::from_secs(shard_refresh_seconds),
-    })
-}
-
-fn require_loopback(addr: SocketAddr) -> Result<(), String> {
-    if addr.ip().is_loopback() {
-        Ok(())
-    } else {
-        Err(format!(
-            "refusing to bind {addr}: serve mode binds loopback only in step 4; tailnet exposure is packaging work (#5355)"
-        ))
-    }
-}
-
-fn validate_limits(limits: &RuntimeLimits) -> Result<(), String> {
-    if limits.max_concurrent_branch_executions == 0 {
-        return Err("max_concurrent_branch_executions must be at least 1".to_string());
-    }
-    if limits.max_concurrent_jobs_per_client == 0 {
-        return Err("max_concurrent_jobs_per_client must be at least 1".to_string());
-    }
-    if limits.max_queued_jobs == 0 {
-        return Err("max_queued_jobs must be at least 1".to_string());
-    }
-    if limits.max_queued_jobs_per_client == 0 {
-        return Err("max_queued_jobs_per_client must be at least 1".to_string());
-    }
-    if limits.job_ttl.is_zero() || limits.hard_ttl.is_zero() {
-        return Err("job TTLs must be positive".to_string());
-    }
-    if limits.result_cache_ttl.is_zero() {
-        return Err("result_cache_ttl must be positive".to_string());
-    }
-    if limits.hard_ttl < limits.job_ttl {
-        return Err("hard_ttl must be at least job_ttl".to_string());
-    }
-    Ok(())
-}
-
-/// The `init` verb: generate the v1 client table (design section
-/// 3) into a new 0600 service config. Token values are written to
-/// the file only — never printed. Returns the client names/caps
-/// for the operator-facing summary.
-pub fn init_service_config(
-    path: &Path,
-    force: bool,
-) -> Result<Vec<(String, ProtoSensitivity)>, String> {
-    if path.exists() && !force {
-        return Err(format!(
-            "service config {} already exists; pass --force to replace it (this rotates every client token)",
-            path.display()
-        ));
-    }
-    let rows: [(&str, ProtoSensitivity); 4] = [
-        ("drew-cli", ProtoSensitivity::SecretBearing),
-        ("openchamber", ProtoSensitivity::Personal),
-        ("fork-server", ProtoSensitivity::Personal),
-        ("sandbox-scripts", ProtoSensitivity::Personal),
-    ];
-    let mut clients = Vec::new();
-    let mut summary = Vec::new();
-    for (name, cap) in rows {
-        clients.push(serde_json::json!({
-            "name": name,
-            "token": new_client_token()?,
-            "ceiling_cap": cap.name(),
-        }));
-        summary.push((name.to_string(), cap));
-    }
-    let doc = serde_json::json!({
-        "listen": "127.0.0.1:18760",
-        "vec_table": atlas_core::DEFAULT_VEC_TABLE,
-        "clients": clients,
-    });
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts
-        .open(path)
-        .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
-    f.write_all(serde_json::to_string_pretty(&doc).unwrap().as_bytes())
-        .and_then(|_| f.write_all(b"\n"))
-        .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("cannot set 0600 on {}: {e}", path.display()))?;
-    }
-    Ok(summary)
-}
-
-impl ServeSettings {
-    pub fn authenticate_client(&self, token: &str) -> Option<ClientConfig> {
-        self.clients
-            .iter()
-            .find(|c| secure_eq(&c.token, token))
-            .cloned()
-    }
-}
-
 // ------------------------------------------------------------- error ----
 
-#[derive(Debug, Clone)]
-pub struct ServerError {
-    pub status: u16,
-    pub body: ErrorResponse,
-}
+mod server_error;
 
-impl ServerError {
-    pub fn new(status: u16, code: &str, message: impl Into<String>) -> ServerError {
-        ServerError {
-            status,
-            body: ErrorResponse::new(code, message.into()),
-        }
-    }
-
-    pub fn bad_request(message: impl Into<String>) -> ServerError {
-        ServerError::new(400, "bad_request", message)
-    }
-
-    pub fn unauthorized(message: impl Into<String>) -> ServerError {
-        ServerError::new(401, "unauthorized", message)
-    }
-
-    pub fn forbidden(message: impl Into<String>) -> ServerError {
-        ServerError::new(403, "forbidden", message)
-    }
-
-    pub fn job_expired() -> ServerError {
-        ServerError::new(
-            404,
-            "job_expired_or_unknown",
-            "job is expired or unknown; resubmit the search",
-        )
-    }
-
-    pub fn job_gone() -> ServerError {
-        ServerError::new(
-            410,
-            "job_expired",
-            "job expired before its results were read; resubmit the search",
-        )
-    }
-
-    pub fn rate_limited(retry_after_seconds: u64, queue_depth: usize) -> ServerError {
-        ServerError {
-            status: 429,
-            body: ErrorResponse::rate_limited(
-                "atlas service is saturated; retry after the indicated delay",
-                retry_after_seconds,
-                queue_depth,
-            ),
-        }
-    }
-
-    pub fn from_core(e: &CoreError) -> ServerError {
-        match e {
-            CoreError::Fatal(m) => ServerError::new(400, "search_rejected", m.clone()),
-            CoreError::Backend(m) | CoreError::Embed(m) => {
-                ServerError::new(500, "search_failed", m.clone())
-            }
-        }
-    }
-}
+use server_error::*;
 
 // ------------------------------------------------------ proto mapping ----
 
@@ -557,15 +185,58 @@ fn core_vector_backend(v: ProtoVectorBackend) -> CoreVectorBackend {
 
 fn core_sensitivity(s: ProtoSensitivity) -> CoreSensitivity {
     match s {
-        ProtoSensitivity::Shareable => CoreSensitivity::Shareable,
-        ProtoSensitivity::Personal => CoreSensitivity::Personal,
-        ProtoSensitivity::LocalOnly => CoreSensitivity::LocalOnly,
-        ProtoSensitivity::SecretBearing => CoreSensitivity::SecretBearing,
+        ProtoSensitivity::Public => CoreSensitivity::Public,
+        ProtoSensitivity::Internal => CoreSensitivity::Internal,
+        ProtoSensitivity::Private => CoreSensitivity::Private,
+        ProtoSensitivity::Sensitive => CoreSensitivity::Sensitive,
     }
 }
 
-fn build_filters(req: &SearchRequest, effective: ProtoSensitivity) -> Result<Filters, ServerError> {
-    Filters::new(
+/// Resolve a request's generic dimensions against the effective
+/// manifest surface (#6228 Phase 3, slice 2). Only a dimension the
+/// manifest declares with the `generic_list` shape is supported:
+/// an unknown name, a named-field dimension carried in the generic
+/// map, or a declared dimension of any other shape is a 400 before
+/// any scheduling or backend work (fail-closed). The returned
+/// filters carry the dimension's declared match semantics.
+fn generic_filters(
+    req: &SearchRequest,
+    surface: &Manifest,
+) -> Result<Vec<atlas_core::filters::GenericFilter>, ServerError> {
+    let mut out = Vec::new();
+    for (name, values) in &req.filters.dimensions {
+        if values.is_empty() {
+            continue;
+        }
+        let Some(dim) = surface.dimension(name) else {
+            return Err(ServerError::bad_request(format!(
+                "generic filter dimension '{name}' is not supported by this search surface: \
+                 unknown dimension (not declared in the effective manifest)"
+            )));
+        };
+        if dim.shape != atlas_core::manifest::Shape::GenericList {
+            return Err(ServerError::bad_request(format!(
+                "generic filter dimension '{name}' is not supported by this search surface: \
+                 declared shape is '{}', not 'generic_list'",
+                dim.shape.name()
+            )));
+        }
+        out.push(atlas_core::filters::GenericFilter {
+            name: name.clone(),
+            semantics: dim.semantics,
+            values: values.clone(),
+        });
+    }
+    Ok(out)
+}
+
+fn build_filters(
+    req: &SearchRequest,
+    effective: ProtoSensitivity,
+    surface: &Manifest,
+) -> Result<Filters, ServerError> {
+    let generic = generic_filters(req, surface)?;
+    let mut filters = Filters::new(
         req.filters.kind.clone(),
         req.filters.topic.clone(),
         req.filters.project.clone(),
@@ -574,14 +245,20 @@ fn build_filters(req: &SearchRequest, effective: ProtoSensitivity) -> Result<Fil
         req.filters.since.clone(),
         req.filters.until.clone(),
     )
-    .map_err(|e| ServerError::from_core(&e))
+    .map_err(|e| ServerError::from_core(&e))?;
+    filters.generic = generic;
+    // Corpus scope (#16880): enforced at shard selection in the
+    // fan-out; branch paths that cannot scope fail closed on it.
+    filters.corpora = normalize_corpora(&req.corpora);
+    Ok(filters)
 }
 
-fn validate_request(req: &SearchRequest) -> Result<(), ServerError> {
-    if req.pool == 0 || req.pool > 400 {
-        return Err(ServerError::bad_request(
-            "pool must be between 1 and 400 (design section 2)",
-        ));
+fn validate_request(req: &SearchRequest, surface: &Manifest) -> Result<(), ServerError> {
+    generic_filters(req, surface)?;
+    if req.pool == 0 || req.pool > MAX_POOL_ENTRIES {
+        return Err(ServerError::bad_request(format!(
+            "pool must be between 1 and {MAX_POOL_ENTRIES} (design section 2)"
+        )));
     }
     if req.k == 0 {
         return Err(ServerError::bad_request("k must be at least 1"));
@@ -593,6 +270,26 @@ fn validate_request(req: &SearchRequest) -> Result<(), ServerError> {
         && limit == 0
     {
         return Err(ServerError::bad_request("page_limit must be at least 1"));
+    }
+    // Corpus scope (#16880): ids are staging-unit ids — the same
+    // shape the stage registry accepts. A malformed scope is a
+    // bad request, never a silently widened or narrowed search.
+    if req.corpora.len() > 64 {
+        return Err(ServerError::bad_request(
+            "corpora must name at most 64 corpora",
+        ));
+    }
+    for corpus in &req.corpora {
+        if corpus.is_empty()
+            || corpus.len() > 128
+            || !corpus
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        {
+            return Err(ServerError::bad_request(format!(
+                "corpora entry {corpus:?} is not a corpus id ([A-Za-z0-9._-], 1-128 chars)"
+            )));
+        }
     }
     Ok(())
 }
@@ -617,6 +314,16 @@ pub trait SearchEngine: Send + Sync {
         NO_SNAPSHOT_ID.to_string()
     }
 
+    /// The effective filter-surface manifest the next search
+    /// would serve under (#6228 Phase 4): the job manager binds
+    /// every cache key to its `(version, content_hash)`, so a
+    /// surface change invalidates coalescing and result reuse
+    /// exactly like a snapshot change. Engines with no manifest
+    /// surface report the built-in manifest.
+    fn surface_manifest(&self) -> Manifest {
+        builtin_manifest()
+    }
+
     fn search(
         &self,
         request: &SearchRequest,
@@ -634,6 +341,21 @@ pub trait SearchEngine: Send + Sync {
         neighbors: usize,
         ceiling: ProtoSensitivity,
     ) -> Result<Json, ServerError>;
+
+    /// Hydrate one content item by its canonical SHA-256 hash, under
+    /// the authenticated client's ceiling.
+    fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        let _ = (canonical_hash, ceiling);
+        Err(ServerError::new(
+            404,
+            "chunk_not_found",
+            "content not found",
+        ))
+    }
 
     /// Embed one query text into the production query-vector
     /// space (#6788): the Cloudflare search Worker's miss path
@@ -697,6 +419,7 @@ where
             trunc: request.trunc,
             vector_backend: core_vector_backend(request.vector_backend),
             parameters: request.parameters.clone(),
+            context: request_context(request),
         };
         let executor = ConcurrentBranchExecutor {
             backend: self.backend.as_ref(),
@@ -706,8 +429,13 @@ where
         // write failure fails the search. The service surface
         // does not retain raw query text (hash only).
         let trace_sink = JsonlTraceSink::new(JsonlTraceSink::default_dir());
+        // Query-embed store (#18608): same directory as the
+        // trace sink. This surface does not retain raw query
+        // text, so the section 3.3 gate withholds the vector
+        // too — the trace records `query_embed.stored = false`.
+        let embed_store = QueryEmbedStore::new(QueryEmbedStore::default_dir());
         let trace_ctx = TraceContext::new("service-api", "agent", "atlas-service");
-        run_search_with_executor_traced(
+        run_search_with_executor_traced_with_query_embeds(
             self.backend.as_ref(),
             self.embedder.as_ref(),
             filters,
@@ -715,6 +443,7 @@ where
             &executor,
             &trace_sink,
             trace_ctx,
+            &embed_store,
         )
         .map_err(|e| ServerError::from_core(&e))
     }
@@ -745,11 +474,65 @@ where
             .and_then(CoreSensitivity::from_name)
             .map(|s| s <= core_sensitivity(ceiling))
             .unwrap_or(false);
-        if !allowed {
+        // Excluded content (#12404): `excluded_personal_life`
+        // is ineligible in every disclosure context. The label
+        // is not a ladder value, so the check above already
+        // refuses it; this states the rule explicitly so it
+        // survives any change to the label mapping.
+        let excluded = chunk_classification(detail.eff_sensitivity.as_deref()).is_excluded();
+        if !allowed || excluded {
             return Err(not_found());
         }
-        run_get_chunk(self.backend.as_ref(), chunk_id, neighbors)
-            .map_err(|e| ServerError::from_core(&e))
+        // The explicit-id gate keeps its documented form (a
+        // by-id lookup with no caller ceiling; the LocalOwner
+        // context applies, exactly like the Python), while the
+        // caller's actual ceiling is threaded through so the
+        // occurrence provenance is bounded by it — never by the
+        // destination context's standalone ceiling (P1: a
+        // personal-capped caller must not receive secret-tier
+        // source locators, and a personal-only service must not
+        // request a secret-tier fan-out).
+        run_get_chunk_with_context(
+            self.backend.as_ref(),
+            chunk_id,
+            neighbors,
+            DisclosureContext::LocalOwner,
+            core_sensitivity(ceiling),
+        )
+        .map_err(|e| ServerError::from_core(&e))
+    }
+
+    fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        let ids = self
+            .backend
+            .chunk_ids_by_hash(canonical_hash)
+            .map_err(|e| ServerError::from_core(&e))?;
+        for chunk_id in ids {
+            match self.chunk(chunk_id, 0, ceiling) {
+                Ok(payload)
+                    if payload
+                        .get("text")
+                        .and_then(Json::as_str)
+                        .is_some_and(|text| {
+                            atlas_core::classify::sha256_hex(text.as_bytes()) == canonical_hash
+                        }) =>
+                {
+                    return Ok(payload);
+                }
+                Ok(_) => continue,
+                Err(error) if error.status == 404 => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(ServerError::new(
+            404,
+            "chunk_not_found",
+            "content not found",
+        ))
     }
 
     fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>, ServerError> {
@@ -762,6 +545,10 @@ where
         self.backend
             .snapshot_id()
             .unwrap_or_else(|| NO_SNAPSHOT_ID.to_string())
+    }
+
+    fn surface_manifest(&self) -> Manifest {
+        self.backend.manifest()
     }
 
     fn embedder_state(&self) -> String {
@@ -889,6 +676,7 @@ where
             };
         }
         let fts_query = BranchQuery {
+            query_text: None,
             match_expr: query.match_expr.clone(),
             query_vector: None,
             pool: query.pool,
@@ -897,6 +685,7 @@ where
             vector_backend: query.vector_backend,
         };
         let vector_query = BranchQuery {
+            query_text: None,
             match_expr: None,
             query_vector: query.query_vector.clone(),
             pool: query.pool,
@@ -951,11 +740,13 @@ where
 //   (query, mode, k, pool, group_by_session, expand, with_message,
 //    model, embedder, trunc, vector_backend,
 //    kind[], topic[], project[], client[], since, until,
-//    effective_ceiling)
+//    effective_ceiling, disclosure_context)
 //
 // Exact-key sharing only: the effective ceiling is IN the key, so
 // a lower-ceiling request can never be served from a
-// higher-ceiling entry; filters are in the key, so a filtered
+// higher-ceiling entry; the disclosure context is in the key for
+// the same reason (#12404) — a payload filtered for one
+// destination surface is never served to another; filters are in the key, so a filtered
 // request is never answered by subsetting an unfiltered ranking
 // (or vice versa). An identical submit while a matching
 // computation is queued/running COALESCES onto it (no second
@@ -996,7 +787,29 @@ struct CacheKey {
     client: Vec<String>,
     since: Option<String>,
     until: Option<String>,
+    /// Generic dimension filters (#6228 Phase 3), in the
+    /// dimension map's sorted (BTreeMap) order: a request filtered
+    /// on a generic dimension never coalesces with one that is
+    /// not, exactly like the named filters above.
+    dimensions: Vec<(String, Vec<String>)>,
+    /// The effective filter surface's identity (#6228 Phase 4,
+    /// design note §7): `(manifest_version, content_hash)` of the
+    /// manifest the serving backend loaded. Entries computed
+    /// under a different surface never coalesce or serve, even on
+    /// the same corpus snapshot.
+    manifest_version: i64,
+    content_hash: String,
     effective_ceiling: ProtoSensitivity,
+    /// The corpus scope (#16880), canonical form: computations
+    /// under different scopes never coalesce, exactly like the
+    /// ceiling — a wider scope's result must never serve a
+    /// narrower scope's request.
+    corpora: Vec<String>,
+    /// The resolved disclosure context (#12404): cached and
+    /// coalesced payloads are context-filtered, so the context
+    /// is part of the effective request exactly like the
+    /// ceiling.
+    context: DisclosureContext,
 }
 
 impl CacheKey {
@@ -1004,6 +817,7 @@ impl CacheKey {
         req: &SearchRequest,
         effective_ceiling: ProtoSensitivity,
         snapshot: &str,
+        surface: &Manifest,
     ) -> CacheKey {
         CacheKey {
             snapshot: snapshot.to_string(),
@@ -1011,6 +825,7 @@ impl CacheKey {
                 &req.query,
                 snapshot,
                 effective_ceiling.name(),
+                &req.corpora,
                 req.expand,
                 req.group_by_session,
                 req.with_message,
@@ -1041,7 +856,17 @@ impl CacheKey {
             client: req.filters.client.clone(),
             since: req.filters.since.clone(),
             until: req.filters.until.clone(),
+            dimensions: req
+                .filters
+                .dimensions
+                .iter()
+                .map(|(name, values)| (name.clone(), values.clone()))
+                .collect(),
+            manifest_version: surface.version,
+            content_hash: surface.content_hash.clone(),
             effective_ceiling,
+            corpora: normalize_corpora(&req.corpora),
+            context: request_context(req),
         }
     }
 }
@@ -1161,6 +986,7 @@ impl JobRecord {
             status,
             branch_states,
             effective_ceiling: comp.effective_ceiling,
+            effective_corpora: normalize_corpora(&comp.request.corpora),
             pool: comp.request.pool,
             queue_depth,
             queue_position,
@@ -1505,14 +1331,20 @@ impl JobManager {
         client: &ClientConfig,
         request: SearchRequest,
     ) -> Result<JobCreated, ServerError> {
-        validate_request(&request)?;
+        let surface = self.engine.surface_manifest();
+        validate_request(&request, &surface)?;
         let effective = request.ceiling.clamped_to(client.ceiling_cap);
         // Bind this submit to the corpus snapshot it would serve
         // from (#9943): the key — dedupe and result cache alike —
         // carries the snapshot, so nothing computed under another
         // snapshot can coalesce onto or answer this request.
         let snapshot = self.engine.snapshot_id();
-        let key = CacheKey::from_request(&request, effective, &snapshot);
+        // Bind this submit to the effective filter surface too
+        // (#6228 Phase 4): the key carries the loaded manifest's
+        // (version, content_hash), so a manifest change — a new
+        // generic dimension, a changed shape — can never be
+        // answered from entries computed under the old surface.
+        let key = CacheKey::from_request(&request, effective, &snapshot, &surface);
         let job_id = new_job_id().map_err(|m| ServerError::new(500, "internal", m))?;
         let job_token = new_job_token().map_err(|m| ServerError::new(500, "internal", m))?;
         let now = Instant::now();
@@ -1584,6 +1416,7 @@ impl JobManager {
             job_token,
             status: handle.status(&self.limits),
             effective_ceiling: effective,
+            effective_corpora: normalize_corpora(&handle.computation.request.corpora),
             queue_depth,
             queue_position,
             submitted_at_ms,
@@ -1629,7 +1462,7 @@ impl JobManager {
                     key: key.clone(),
                     owner_name: client.name.clone(),
                     request: request.clone(),
-                    filters: build_filters(request, effective)?,
+                    filters: build_filters(request, effective, &self.engine.surface_manifest())?,
                     effective_ceiling: effective,
                     demand: request.mode.branch_demand(),
                     submitted: now,
@@ -1673,7 +1506,7 @@ impl JobManager {
                 inner.queue.len(),
             ));
         }
-        let filters = build_filters(request, effective)?;
+        let filters = build_filters(request, effective, &self.engine.surface_manifest())?;
         let comp = Arc::new(Computation {
             id: new_job_id().map_err(|m| ServerError::new(500, "internal", m))?,
             key: key.clone(),
@@ -1918,6 +1751,7 @@ impl JobManager {
             job_id: job.job_id.clone(),
             status: JobStatus::Done,
             effective_ceiling: comp.effective_ceiling,
+            effective_corpora: normalize_corpora(&comp.request.corpora),
             envelope: page_envelope,
             results,
             next_cursor,
@@ -1964,6 +1798,14 @@ impl JobManager {
         }
         self.engine
             .chunk(chunk_id, neighbors, job.computation.effective_ceiling)
+    }
+
+    pub fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        self.engine.content_by_hash(canonical_hash, ceiling)
     }
 
     /// Embed one query through the engine's shared embedder
@@ -2013,210 +1855,9 @@ fn parse_cursor(cursor: &str) -> Result<usize, ServerError> {
 
 // -------------------------------------------------------------- HTTP ----
 
-struct HttpRequest {
-    method: String,
-    path: String,
-    query: HashMap<String, String>,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
-}
+mod server_http;
 
-impl HttpRequest {
-    fn bearer(&self) -> Option<&str> {
-        let h = self.headers.get("authorization")?;
-        h.strip_prefix("Bearer ")
-            .or_else(|| h.strip_prefix("bearer "))
-    }
-
-    fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ServerError> {
-        serde_json::from_slice(&self.body)
-            .map_err(|e| ServerError::bad_request(format!("invalid JSON body: {e}")))
-    }
-}
-
-struct HttpResponse {
-    status: u16,
-    body: Json,
-    retry_after_seconds: Option<u64>,
-}
-
-impl HttpResponse {
-    fn json(status: u16, body: Json) -> HttpResponse {
-        HttpResponse {
-            status,
-            body,
-            retry_after_seconds: None,
-        }
-    }
-
-    fn from_error(e: &ServerError) -> HttpResponse {
-        HttpResponse {
-            status: e.status,
-            body: serde_json::to_value(&e.body).unwrap_or_else(
-                |_| json!({"error": {"code": "internal", "message": "unserializable error"}}),
-            ),
-            retry_after_seconds: e.body.error.retry_after_seconds,
-        }
-    }
-}
-
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        202 => "Accepted",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        410 => "Gone",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        504 => "Gateway Timeout",
-        _ => "Response",
-    }
-}
-
-fn url_decode(s: &str) -> String {
-    let mut out = Vec::new();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
-                match u8::from_str_radix(hex, 16) {
-                    Ok(b) => {
-                        out.push(b);
-                        i += 3;
-                    }
-                    Err(_) => {
-                        out.push(bytes[i]);
-                        i += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn read_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, ServerError> {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(60)))
-        .map_err(|e| ServerError::new(500, "internal", e.to_string()))?;
-    let mut buf: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let header_end = loop {
-        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
-            break pos + 4;
-        }
-        if buf.len() > 64 * 1024 {
-            return Err(ServerError::bad_request("request headers too large"));
-        }
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|e| ServerError::new(400, "bad_request", format!("read failed: {e}")))?;
-        if n == 0 {
-            if buf.is_empty() {
-                return Ok(None);
-            }
-            return Err(ServerError::bad_request("connection closed mid-request"));
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    };
-    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
-    let mut lines = head.lines();
-    let request_line = lines.next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("").to_string();
-    let target = parts.next().unwrap_or("").to_string();
-    if method.is_empty() || target.is_empty() {
-        return Err(ServerError::bad_request("malformed request line"));
-    }
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
-    }
-    if headers
-        .get("expect")
-        .map(|v| v.to_ascii_lowercase().contains("100-continue"))
-        .unwrap_or(false)
-    {
-        let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-    }
-    let content_length: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    if content_length > 4 * 1024 * 1024 {
-        return Err(ServerError::bad_request("request body too large"));
-    }
-    let mut body: Vec<u8> = buf[header_end..].to_vec();
-    while body.len() < content_length {
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|e| ServerError::new(400, "bad_request", format!("read failed: {e}")))?;
-        if n == 0 {
-            return Err(ServerError::bad_request("connection closed mid-body"));
-        }
-        body.extend_from_slice(&chunk[..n]);
-    }
-    body.truncate(content_length);
-    let (path, query) = match target.split_once('?') {
-        Some((p, q)) => {
-            let mut map = HashMap::new();
-            for pair in q.split('&').filter(|s| !s.is_empty()) {
-                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                map.insert(url_decode(k), url_decode(v));
-            }
-            (url_decode(p), map)
-        }
-        None => (url_decode(&target), HashMap::new()),
-    };
-    Ok(Some(HttpRequest {
-        method,
-        path,
-        query,
-        headers,
-        body,
-    }))
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn write_response(stream: &mut TcpStream, resp: &HttpResponse) {
-    let body = serde_json::to_string(&resp.body).unwrap_or_else(|_| "{}".to_string());
-    let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        resp.status,
-        reason(resp.status),
-        body.len()
-    );
-    if resp.status == 401 {
-        head.push_str("WWW-Authenticate: Bearer\r\n");
-    }
-    if let Some(secs) = resp.retry_after_seconds {
-        head.push_str(&format!("Retry-After: {secs}\r\n"));
-    }
-    head.push_str("\r\n");
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-    let _ = stream.flush();
-}
+use server_http::*;
 
 // ---------------------------------------------------------- feedback ----
 
@@ -2417,6 +2058,101 @@ impl ServerInner {
                     }),
                 ))
             }
+            ("GET", ["v1", "content", canonical_hash]) => {
+                let client = self.require_client(req)?;
+                if canonical_hash.len() != 64
+                    || !canonical_hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    return Err(ServerError::bad_request(
+                        "content hash must be 64 lowercase hexadecimal characters",
+                    ));
+                }
+                let payload = self
+                    .manager
+                    .content_by_hash(canonical_hash, client.ceiling_cap)?;
+                Ok(HttpResponse::json(200, payload))
+            }
+            ("GET", ["v1", "staged", "summary"]) => {
+                let client = self.require_client(req)?;
+                let unit_id = req
+                    .query
+                    .get("unit_id")
+                    .filter(|unit| !unit.trim().is_empty())
+                    .ok_or_else(|| {
+                        ServerError::bad_request("unit_id query parameter is required")
+                    })?;
+                let context = match req.query.get("context") {
+                    Some(name) => DisclosureContext::for_outbound(Some(name)),
+                    None => DisclosureContext::FleetInternal,
+                };
+                let grant = core_sensitivity(client.ceiling_cap);
+                let effective_ceiling = context.effective_ceiling(grant);
+                let registry_path = self.settings.stage_registry.as_deref().ok_or_else(|| {
+                    ServerError::new(
+                        503,
+                        "staged_reader_unavailable",
+                        "staged summary reader is not configured",
+                    )
+                })?;
+                let registry = atlas_core::stage::Registry::open(registry_path)
+                    .map_err(|e| ServerError::new(500, "staging_registry", e.to_string()))?;
+                let unit = registry
+                    .lookup(unit_id)
+                    .map_err(|e| ServerError::new(500, "staging_registry", e.to_string()))?
+                    .ok_or_else(|| {
+                        ServerError::new(404, "staged_unit_not_found", "staged unit not found")
+                    })?;
+                // A personal grant is tenant-scoped for every context
+                // that can disclose non-public data. The context query
+                // may narrow that grant to public, but cannot opt out of
+                // the owner's boundary by naming fleet-internal or
+                // local-owner. A stronger authenticated grant may read
+                // across owners unless it explicitly selects
+                // hosted-per-user.
+                let owner_scoped = context == DisclosureContext::HostedPerUser
+                    || (client.ceiling_cap == ProtoSensitivity::Internal
+                        && effective_ceiling > CoreSensitivity::Public);
+                if owner_scoped && unit.owner != client.name {
+                    return Err(ServerError::forbidden(
+                        "staged unit belongs to a different client",
+                    ));
+                }
+                let items = atlas_core::stage::list_staged_items_in_db(
+                    Path::new(&unit.db_uri),
+                    Some(unit_id),
+                )
+                .map_err(|e| ServerError::from_core(&e))?;
+                let visible: Vec<_> = items
+                    .iter()
+                    .filter(|item| {
+                        context.permits_with_grant(
+                            atlas_core::chunk_classification(Some(&item.sensitivity)),
+                            grant,
+                        )
+                    })
+                    .collect();
+                // The derivative's text, count and digest all come from
+                // the same visible cut. Never hash or summarize the broad
+                // staged set before applying this reader profile.
+                let summary = visible
+                    .iter()
+                    .map(|item| item.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let digest = atlas_core::classify::sha256_hex(summary.as_bytes());
+                Ok(HttpResponse::json(
+                    200,
+                    json!({
+                        "context": context.name(),
+                        "effective_ceiling": effective_ceiling.name(),
+                        "item_count": visible.len(),
+                        "summary": summary,
+                        "sha256": digest,
+                    }),
+                ))
+            }
             ("POST", ["v1", "search"]) => {
                 let client = self.require_client(req)?;
                 let request: SearchRequest = req.json()?;
@@ -2500,6 +2236,7 @@ mod tests {
     use super::*;
     use atlas_core::types::{BranchHit, ChunkDetail, MessageRow, NeighborRow};
     use atlas_core::{FixedEmbedder, SearchBackend};
+    use std::net::TcpStream;
     use std::sync::Condvar;
 
     // ----- stub backend -------------------------------------------------
@@ -2564,7 +2301,7 @@ mod tests {
         fn hits(&self, q: &BranchQuery, filters: &Filters) -> Vec<i64> {
             let text = q.match_expr.clone().unwrap_or_default();
             if text.contains("secret") {
-                if filters.max_sensitivity == CoreSensitivity::SecretBearing {
+                if filters.max_sensitivity == CoreSensitivity::Sensitive {
                     return vec![3];
                 }
                 return vec![1];
@@ -2643,6 +2380,21 @@ mod tests {
                 .collect())
         }
 
+        fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>, CoreError> {
+            Ok([1, 2, 3]
+                .into_iter()
+                .filter(|id| {
+                    let text = match id {
+                        1 => "alpha one",
+                        2 => "alpha two",
+                        3 => "secret canary",
+                        _ => unreachable!(),
+                    };
+                    atlas_core::classify::sha256_hex(text.as_bytes()) == canonical_hash
+                })
+                .collect())
+        }
+
         fn neighbors(
             &self,
             _message_id: &str,
@@ -2669,19 +2421,93 @@ mod tests {
                 ClientConfig {
                     name: "personal-cli".to_string(),
                     token: PERSONAL_TOKEN.to_string(),
-                    ceiling_cap: ProtoSensitivity::Personal,
+                    ceiling_cap: ProtoSensitivity::Internal,
                 },
                 ClientConfig {
                     name: "drew-cli".to_string(),
                     token: SECRET_TOKEN.to_string(),
-                    ceiling_cap: ProtoSensitivity::SecretBearing,
+                    ceiling_cap: ProtoSensitivity::Sensitive,
                 },
             ],
             vec_table: atlas_core::DEFAULT_VEC_TABLE.to_string(),
             limits,
             shards: None,
             shard_refresh: Duration::from_secs(DEFAULT_SHARD_REFRESH_SECONDS),
+            source_registry: None,
+            stage_registry: None,
         }
+    }
+
+    #[test]
+    fn content_by_hash_reuses_authorized_chunk_hydration_and_refuses_other_content() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend = Arc::new(StubBackend {
+            calls,
+            gate: None,
+            snapshot: None,
+        });
+        let engine = Arc::new(CoreSearchEngine::new(
+            backend,
+            Arc::new(FixedEmbedder {
+                raw: vec![1.0, 0.0],
+            }),
+            Arc::new(|| "ready".to_string()),
+        ));
+        let expected = engine
+            .chunk(1, 0, ProtoSensitivity::Internal)
+            .expect("authorized existing chunk hydration");
+        let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
+        let hash = "447ddb49ae0e88206741f4e0d10b13711675bb523d438de9c21de83c81a3fff4";
+
+        let response = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{hash}"),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, expected);
+
+        let withheld_hash = "694d870b635b9d2084a4b0c32b2303665545a4b90d4a8fbc7300bd4402aa6ab4";
+        let withheld = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{withheld_hash}"),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(withheld.status, 404);
+        assert_eq!(withheld.body["error"]["code"], "chunk_not_found");
+        assert!(!withheld.body.to_string().contains("secret canary"));
+
+        let missing = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{}", "0".repeat(64)),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.body, withheld.body);
+
+        let malformed = http(
+            handle.addr,
+            "GET",
+            "/v1/content/not-a-sha256",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(malformed.status, 400);
+
+        let unauthenticated = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{hash}"),
+            None,
+            None,
+        );
+        assert_eq!(unauthenticated.status, 401);
     }
 
     #[test]
@@ -2707,6 +2533,105 @@ mod tests {
             })
             .unwrap_err(),
             "max_queued_jobs_per_client must be at least 1"
+        );
+    }
+
+    #[test]
+    fn service_config_source_registry_round_trips() {
+        // #3125 slice 7: `source_registry` in the service config
+        // lands on ServeSettings as a path; it requires `shards`
+        // (attribution rides the fan-out) and must not be empty.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-service-registry-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let client = r#"{"name": "probe", "token": "tok", "ceiling_cap": "personal"}"#;
+        let wired = write(
+            "wired.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "source_registry": "/tmp/catalog.db", "clients": [{client}]}}"#
+            ),
+        );
+        let settings = load_service_settings(&wired, ServeOverrides::default()).unwrap();
+        assert_eq!(
+            settings.source_registry.as_deref(),
+            Some(std::path::Path::new("/tmp/catalog.db"))
+        );
+        let orphan = write(
+            "orphan.json",
+            &format!(r#"{{"source_registry": "/tmp/catalog.db", "clients": [{client}]}}"#),
+        );
+        let err = load_service_settings(&orphan, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("source_registry requires shards"),
+            "got: {err}"
+        );
+        let empty = write(
+            "empty.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "source_registry": "  ", "clients": [{client}]}}"#
+            ),
+        );
+        let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("source_registry path must not be empty"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn service_config_stage_registry_round_trips() {
+        // #18630: `stage_registry` in the service config lands on
+        // ServeSettings as a path; it requires `shards` (the
+        // watermark rides the fan-out) and must not be empty.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-service-stage-registry-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let client = r#"{"name": "probe", "token": "tok", "ceiling_cap": "personal"}"#;
+        let wired = write(
+            "wired.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#
+            ),
+        );
+        let settings = load_service_settings(&wired, ServeOverrides::default()).unwrap();
+        assert_eq!(
+            settings.stage_registry.as_deref(),
+            Some(std::path::Path::new("/tmp/stage-registry.db"))
+        );
+        let orphan = write(
+            "orphan.json",
+            &format!(r#"{{"stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#),
+        );
+        let err = load_service_settings(&orphan, ServeOverrides::default()).unwrap_err();
+        assert!(err.contains("stage_registry requires shards"), "got: {err}");
+        let empty = write(
+            "empty.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "  ", "clients": [{client}]}}"#
+            ),
+        );
+        let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("stage_registry path must not be empty"),
+            "got: {err}"
         );
     }
 
@@ -2821,6 +2746,167 @@ mod tests {
         ));
         let handle = start_server(settings(limits), engine).unwrap();
         (handle, calls)
+    }
+
+    fn start_with_staged_summary_fixture() -> (ServerHandle, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-staged-summary-server-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry_path = dir.join("registry.db");
+        let registry = atlas_core::stage::Registry::open(&registry_path).unwrap();
+        let store_a = registry
+            .provision(
+                &dir.join("store-a.db"),
+                "store-a",
+                "personal-cli",
+                atlas_core::shards::Tier::Internal,
+                "2026-12-05T00:00:00Z",
+            )
+            .unwrap();
+        let store_b = registry
+            .provision(
+                &dir.join("store-b.db"),
+                "store-b",
+                "other-user",
+                atlas_core::shards::Tier::Internal,
+                "2026-12-05T00:00:00Z",
+            )
+            .unwrap();
+        let export_a = atlas_core::memory::parse_memory_export(
+            r#"[
+                {"id":"e1","text":"alpha notes","sensitivity":"public"},
+                {"id":"e2","text":"beta notes","sensitivity":"internal"}
+            ]"#,
+        )
+        .unwrap();
+        let export_b = atlas_core::memory::parse_memory_export(
+            r#"[
+                {"id":"e1","text":"alpha notes","sensitivity":"public"},
+                {"id":"e2","text":"beta notes","sensitivity":"internal"},
+                {"id":"e3","text":"gamma notes","sensitivity":"internal"},
+                {"id":"e4","text":"delta notes","sensitivity":"secret"}
+            ]"#,
+        )
+        .unwrap();
+        atlas_core::memory::stage_memory_export_in_db(
+            Path::new(&store_a.db_uri),
+            &store_a.unit_id,
+            &export_a,
+            "2026-12-05T00:00:00Z",
+        )
+        .unwrap();
+        atlas_core::memory::stage_memory_export_in_db(
+            Path::new(&store_b.db_uri),
+            &store_b.unit_id,
+            &export_b,
+            "2026-12-05T00:00:00Z",
+        )
+        .unwrap();
+        drop(registry);
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend = Arc::new(StubBackend {
+            calls,
+            gate: None,
+            snapshot: None,
+        });
+        let engine = Arc::new(CoreSearchEngine::new(
+            backend,
+            Arc::new(FixedEmbedder {
+                raw: vec![1.0, 0.0],
+            }),
+            Arc::new(|| "ready".to_string()),
+        ));
+        let mut service_settings = settings(RuntimeLimits::default());
+        service_settings.stage_registry = Some(registry_path);
+        let handle = start_server(service_settings, engine).unwrap();
+        (handle, dir)
+    }
+
+    #[test]
+    fn cached_staged_summary_respects_reader_profile() {
+        // Oracle: two stores with the same public rows return byte-for-
+        // byte identical visible summaries even when one has hidden
+        // rows. The configured client grant and destination context
+        // jointly bound text, count, and digest; a query ceiling cannot
+        // widen the authenticated grant.
+        let (handle, dir) = start_with_staged_summary_fixture();
+        let addr = handle.addr;
+        let store_a = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-a&context=public-surface",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        let store_b = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=public-surface&ceiling=secret-bearing",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(store_a.status, 200, "body: {}", store_a.body);
+        assert_eq!(store_b.status, 200, "body: {}", store_b.body);
+        assert_eq!(store_a.body, store_b.body);
+        assert_eq!(store_b.body["effective_ceiling"], "shareable");
+        assert_eq!(store_b.body["item_count"], 1);
+        assert_eq!(store_b.body["summary"], "alpha notes");
+        for hidden in ["beta notes", "gamma notes", "delta notes"] {
+            assert!(!store_b.body.to_string().contains(hidden));
+        }
+
+        let full_trust = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=local-owner",
+            Some(SECRET_TOKEN),
+            None,
+        );
+        assert_eq!(full_trust.status, 200, "body: {}", full_trust.body);
+        assert_eq!(full_trust.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(full_trust.body["item_count"], 4);
+        assert!(
+            full_trust.body["summary"]
+                .as_str()
+                .unwrap()
+                .contains("delta notes")
+        );
+
+        let other_tenant = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=hosted-per-user",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(other_tenant.status, 403);
+
+        // Oracle: a caller cannot disable the hosted tenant boundary by
+        // naming a broader destination context. The personal grant limits
+        // sensitivity, but ownership remains tied to the authenticated
+        // principal for non-public rows.
+        let context_bypass = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=fleet-internal",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(context_bypass.status, 403);
+
+        let unauthenticated = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=local-owner",
+            None,
+            None,
+        );
+        assert_eq!(unauthenticated.status, 401);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Start a server whose backend reports a mutable corpus
@@ -3179,11 +3265,11 @@ mod tests {
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
         assert_eq!(created.status, 202, "{}", created.body);
-        assert_eq!(created.body["effective_ceiling"], "personal");
+        assert_eq!(created.body["effective_ceiling"], "internal");
         let job_id = created.body["job_id"].as_str().unwrap().to_string();
         let job_token = created.body["job_token"].as_str().unwrap().to_string();
         let status = wait_done(addr, &job_id, &job_token);
-        assert_eq!(status["effective_ceiling"], "personal");
+        assert_eq!(status["effective_ceiling"], "internal");
 
         let page = http(
             addr,
@@ -3193,6 +3279,7 @@ mod tests {
             None,
         );
         assert_eq!(page.status, 200);
+        assert_eq!(page.body["effective_ceiling"], "internal");
         assert!(!result_ids(&page.body).contains(&3));
 
         // No token and a wrong token are rejected; another job's
@@ -3251,7 +3338,7 @@ mod tests {
             SECRET_TOKEN,
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
-        assert_eq!(secret_job.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(secret_job.body["effective_ceiling"], "sensitive");
         let secret_id = secret_job.body["job_id"].as_str().unwrap().to_string();
         let secret_token = secret_job.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &secret_id, &secret_token);
@@ -3559,7 +3646,7 @@ mod tests {
         let summary = mine[0];
         assert_eq!(summary["status"], "done");
         assert_eq!(summary["query"], "alpha");
-        assert_eq!(summary["effective_ceiling"], "personal");
+        assert_eq!(summary["effective_ceiling"], "internal");
         assert!(
             summary.get("results").is_none(),
             "list must not carry results"
@@ -3668,10 +3755,16 @@ mod tests {
         let (handle, calls) = start(RuntimeLimits::default(), None);
         let addr = handle.addr;
 
+        // Both jobs state the local-owner disclosure context
+        // (#12404): the canary is secret-bearing, and under the
+        // service's fleet-internal default context it is now
+        // withheld from every caller — only the owner's local
+        // surface may receive it. The variable under test here
+        // stays the effective ceiling.
         let low = submit(
             addr,
             PERSONAL_TOKEN,
-            json!({"query": "secret canary", "ceiling": "secret-bearing"}),
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
         );
         let low_id = low.body["job_id"].as_str().unwrap().to_string();
         let low_tok = low.body["job_token"].as_str().unwrap().to_string();
@@ -3683,9 +3776,9 @@ mod tests {
         let high = submit(
             addr,
             SECRET_TOKEN,
-            json!({"query": "secret canary", "ceiling": "secret-bearing"}),
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
         );
-        assert_eq!(high.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(high.body["effective_ceiling"], "sensitive");
         let high_id = high.body["job_id"].as_str().unwrap().to_string();
         let high_tok = high.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &high_id, &high_tok);
@@ -3715,6 +3808,109 @@ mod tests {
         assert!(
             result_ids(&high_page.body).contains(&3),
             "higher-ceiling job sees its own canary"
+        );
+    }
+
+    #[test]
+    fn dedupe_never_crosses_disclosure_contexts() {
+        // #12404: the caller's ceiling is identical and maximal
+        // for both jobs; only the destination context differs.
+        // The context is part of the cache key, so the public
+        // job executes separately and its stored payload is the
+        // context-filtered one — the owner's unfiltered-by-
+        // context ranking must never be served into it.
+        let (handle, calls) = start(RuntimeLimits::default(), None);
+        let addr = handle.addr;
+
+        let owner = submit(
+            addr,
+            SECRET_TOKEN,
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
+        );
+        let owner_id = owner.body["job_id"].as_str().unwrap().to_string();
+        let owner_tok = owner.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &owner_id, &owner_tok);
+        let calls_after_owner = calls.lock().unwrap().len();
+
+        let public = submit(
+            addr,
+            SECRET_TOKEN,
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "public-surface"}),
+        );
+        let public_id = public.body["job_id"].as_str().unwrap().to_string();
+        let public_tok = public.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &public_id, &public_tok);
+        assert!(
+            calls.lock().unwrap().len() > calls_after_owner,
+            "different disclosure context must execute separately"
+        );
+
+        let public_page = http(
+            addr,
+            "GET",
+            &format!("/v1/search/jobs/{public_id}/results"),
+            Some(&public_tok),
+            None,
+        );
+        assert!(
+            !result_ids(&public_page.body).contains(&3),
+            "canary must not cross to the public context"
+        );
+        let owner_page = http(
+            addr,
+            "GET",
+            &format!("/v1/search/jobs/{owner_id}/results"),
+            Some(&owner_tok),
+            None,
+        );
+        assert!(
+            result_ids(&owner_page.body).contains(&3),
+            "owner-context job sees its own canary"
+        );
+    }
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn client_context_public_surface_returns_shareable_only() {
+        // #18936: the body `fleet search --context public-surface
+        // --realtime` puts on the wire is accepted, and the public
+        // surface caps disclosure at shareable, so the personal
+        // `alpha` rows never come back. The fleet-internal body
+        // still sees them.
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let addr = handle.addr;
+        let ids_for = |context: &str| {
+            let request = crate::proto::SearchRequest {
+                mode: crate::proto::SearchMode::Fts,
+                realtime: true,
+                context: Some(context.to_string()),
+                ..crate::proto::SearchRequest::new("alpha")
+            };
+            let job = submit(
+                addr,
+                PERSONAL_TOKEN,
+                serde_json::to_value(&request).unwrap(),
+            );
+            let id = job.body["job_id"].as_str().unwrap().to_string();
+            let tok = job.body["job_token"].as_str().unwrap().to_string();
+            wait_done(addr, &id, &tok);
+            let page = http(
+                addr,
+                "GET",
+                &format!("/v1/search/jobs/{id}/results"),
+                Some(&tok),
+                None,
+            );
+            result_ids(&page.body)
+        };
+        assert!(
+            ids_for("public-surface").is_empty(),
+            "personal rows must not reach the public surface"
+        );
+        let internal = ids_for("fleet-internal");
+        assert!(
+            internal.contains(&1) && internal.contains(&2),
+            "{internal:?}"
         );
     }
 
@@ -3785,6 +3981,27 @@ mod tests {
     }
 
     #[test]
+    fn search_rejects_generic_dimensions_before_backend_work() {
+        let (handle, calls) = start(RuntimeLimits::default(), None);
+        let response = submit(
+            handle.addr,
+            PERSONAL_TOKEN,
+            json!({
+                "query": "alpha",
+                "filters": { "dimensions": { "source-app": ["mail"] } }
+            }),
+        );
+        assert_eq!(response.status, 400, "{}", response.body);
+        assert!(
+            response.body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("not supported")
+        );
+        assert!(calls.lock().unwrap().is_empty(), "refused search did work");
+    }
+
+    #[test]
     fn search_honors_and_dedupes_by_parameters() {
         // Oracle: the API contract flattens SearchParametersV1 onto the
         // request; effective controls reach branch execution and distinguish
@@ -3842,6 +4059,93 @@ mod tests {
             calls.lock().unwrap().len() > first_calls.len(),
             "different effective parameters must not reuse the first ranking"
         );
+    }
+
+    #[test]
+    fn cache_key_binds_manifest_surface_and_generic_dimensions() {
+        // #6228 Phase 3/4, oracle: key equality. Two submits that
+        // differ only in the effective manifest's (version,
+        // content_hash), or only in a generic dimension filter,
+        // must NOT share a cache key; identical surface + filters
+        // must share one.
+        let mut req = SearchRequest::default();
+        req.query = "alpha".to_string();
+        let builtin = builtin_manifest();
+        let base = CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
+        let same = CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
+        assert_eq!(base, same);
+
+        let mut other_surface = builtin.clone();
+        other_surface.version += 1;
+        other_surface.content_hash = other_surface.compute_hash();
+        let diff_surface =
+            CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &other_surface);
+        assert_ne!(base, diff_surface);
+
+        req.filters
+            .set_dimension("source-app", vec!["mail".to_string()]);
+        let diff_dimension =
+            CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
+        assert_ne!(base, diff_dimension);
+    }
+
+    #[test]
+    fn generic_dimensions_unknown_to_the_surface_are_rejected() {
+        // #6228 Phase 3 slice 2: the built-in surface declares no
+        // generic_list dimension, so any nonempty generic dimension
+        // is unknown there and fails closed with a 400.
+        let mut request = SearchRequest::default();
+        request
+            .filters
+            .set_dimension("source-app", vec!["mail".to_string()]);
+
+        let error =
+            build_filters(&request, ProtoSensitivity::Internal, &builtin_manifest()).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert_eq!(error.body.error.code, "bad_request");
+        assert!(error.body.error.message.contains("not supported"));
+        assert!(error.body.error.message.contains("unknown dimension"));
+    }
+
+    #[test]
+    fn generic_list_dimension_declared_by_the_surface_is_applied() {
+        // #6228 Phase 3 slice 2, oracle: a manifest declaring
+        // `source_app` as generic_list/exact. A request filtering
+        // on it builds core Filters carrying exactly that generic
+        // filter (name, declared semantics, values); a declared
+        // non-generic_list dimension (kind/scalar_in) requested
+        // through the generic map is still a 400.
+        let mut surface = builtin_manifest();
+        surface.dimensions.push(atlas_core::manifest::Dimension {
+            name: "source_app".to_string(),
+            shape: atlas_core::manifest::Shape::GenericList,
+            semantics: atlas_core::manifest::Semantics::Exact,
+            label_column: None,
+        });
+        surface.content_hash = surface.compute_hash();
+
+        let mut request = SearchRequest::default();
+        request
+            .filters
+            .dimensions
+            .insert("source_app".to_string(), vec!["mail".to_string()]);
+        let filters = build_filters(&request, ProtoSensitivity::Internal, &surface)
+            .expect("declared generic_list dimension must build");
+        assert_eq!(filters.generic.len(), 1);
+        assert_eq!(filters.generic[0].name, "source_app");
+        assert_eq!(
+            filters.generic[0].semantics,
+            atlas_core::manifest::Semantics::Exact
+        );
+        assert_eq!(filters.generic[0].values, vec!["mail".to_string()]);
+
+        let mut bad = SearchRequest::default();
+        bad.filters
+            .dimensions
+            .insert("kind".to_string(), vec!["chat".to_string()]);
+        let error = build_filters(&bad, ProtoSensitivity::Internal, &surface).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert!(error.body.error.message.contains("not 'generic_list'"));
     }
 
     // ----- snapshot-bound result cache (#9943, slice 3 of #5668) --------
@@ -3947,6 +4251,49 @@ mod tests {
             calls.lock().unwrap().len(),
             2,
             "the refreshed entry serves the next repeat"
+        );
+    }
+
+    #[test]
+    fn result_cache_realtime_never_serves_a_stale_snapshot_entry() {
+        // Acceptance (#18628): realtime serves only a fresh entry.
+        // Service entries are snapshot-bound, so after a snapshot
+        // change a realtime submit runs rather than serves the
+        // pre-change entry (oracle = StubBackend branch-call
+        // count); on the unchanged snapshot a realtime repeat
+        // serves the fresh entry with no new execution, and the
+        // flag does not fragment the key (a plain repeat after a
+        // realtime fill serves the same entry).
+        let snapshot = Arc::new(Mutex::new("snap-1".to_string()));
+        let (handle, calls) = start_with_snapshot(RuntimeLimits::default(), snapshot.clone());
+        let addr = handle.addr;
+
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            1,
+            "realtime on an unchanged snapshot serves the fresh entry"
+        );
+        *snapshot.lock().unwrap() = "snap-2".to_string();
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "realtime after a snapshot change must run, not serve the stale entry"
+        );
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "the realtime fill serves the next plain repeat (same cache key)"
         );
     }
 
@@ -4120,6 +4467,291 @@ mod tests {
             None,
         );
         assert_eq!(result_ids(&pq.body), vec![2]);
+    }
+    // ----- serve-path occurrence attribution (#3125 slice 8) --------
+
+    /// Fixture text whose canonical hash the shard below records.
+    const ATTRIBUTION_TEXT: &str = "dns shared block\n";
+    /// The occurrence's source locator; registered under the
+    /// `repo` root in the slice-8 catalog.
+    const ATTRIBUTION_SOURCE: &str = "repo@abc:infra/dns/a.yaml";
+    /// Chunk id served by the slice-8 monolith stub.
+    const ATTRIBUTION_CHUNK: i64 = 7;
+
+    /// One internal-tier fixture shard carrying a single
+    /// `chunk_occurrences` row for [`ATTRIBUTION_TEXT`]: the same
+    /// DDL the aggregator writes (mirrors the atlas-core
+    /// occurrences oracle fixture), so discovery and the shard
+    /// fan-out see a production-shaped shard.
+    fn attribution_fixture_shard(dir: &Path, hash: &str) -> PathBuf {
+        use atlas_core::DEFAULT_VEC_TABLE;
+        use atlas_core::shards::parse_shard_name;
+        let name = "atlas-core-internal-work-01";
+        let (tier, topic, part) = parse_shard_name(name).expect("shard name parses");
+        let path = dir.join(format!("{name}.db"));
+        let _ = std::fs::remove_file(&path);
+        let con = rusqlite::Connection::open(&path).expect("create shard");
+        con.execute_batch(&format!(
+            "CREATE TABLE chunks (id INTEGER PRIMARY KEY, message_id TEXT NOT NULL, \
+               chunk_idx INTEGER, text TEXT NOT NULL, content_hash TEXT UNIQUE NOT NULL, \
+               sensitivity TEXT);
+             CREATE TABLE {DEFAULT_VEC_TABLE} (chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
+             CREATE TABLE atlas_manifest (\"key\" TEXT PRIMARY KEY, value TEXT);"
+        ))
+        .expect("schema");
+        con.execute_batch(
+            "CREATE TABLE chunk_occurrences ( \
+               shard_chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE, \
+               canonical_hash TEXT NOT NULL, source TEXT NOT NULL, \
+               span_start INTEGER NOT NULL, span_end INTEGER NOT NULL, observed_at TEXT NOT NULL, \
+               PRIMARY KEY (shard_chunk_id, source, span_start)); \
+             CREATE INDEX chunk_occurrences_hash ON chunk_occurrences (canonical_hash);",
+        )
+        .expect("occurrence schema");
+        con.execute(
+            "INSERT INTO chunks VALUES (?1, 'm7', 0, ?2, 'h7', 'personal')",
+            rusqlite::params![ATTRIBUTION_CHUNK, ATTRIBUTION_TEXT],
+        )
+        .expect("chunk");
+        con.execute(
+            &format!("INSERT INTO {DEFAULT_VEC_TABLE} VALUES (?1, x'00000000')"),
+            rusqlite::params![ATTRIBUTION_CHUNK],
+        )
+        .expect("vec");
+        con.execute(
+            "INSERT INTO chunk_occurrences \
+             (shard_chunk_id, canonical_hash, source, span_start, span_end, observed_at) \
+             VALUES (?1, ?2, ?3, 0, 17, '2026-11-24T00:00:00Z')",
+            rusqlite::params![ATTRIBUTION_CHUNK, hash, ATTRIBUTION_SOURCE],
+        )
+        .expect("occurrence");
+        for (k, v) in [
+            ("shard", name.to_string()),
+            ("tier", tier.name().to_string()),
+            ("topic", topic),
+            ("part", part.to_string()),
+            ("expected_chunks", "1".to_string()),
+            ("metric", "cosine".to_string()),
+            (
+                "embedding_model",
+                atlas_core::shards::EMBEDDING_MODEL_ID.to_string(),
+            ),
+            ("engine", "tursodb".to_string()),
+        ] {
+            con.execute(
+                "INSERT OR REPLACE INTO atlas_manifest VALUES (?, ?)",
+                rusqlite::params![k, v],
+            )
+            .expect("manifest");
+        }
+        path
+    }
+
+    /// Discovery connector for the slice-8 fixture shards: local
+    /// files only, every tier admissible (mirrors the atlas-core
+    /// occurrences oracle connector).
+    struct AttributionConnector;
+    impl atlas_core::shards::ShardConnector for AttributionConnector {
+        fn can_open(&self, _tier: atlas_core::shards::Tier) -> bool {
+            true
+        }
+        fn connect(
+            &self,
+            ep: &atlas_core::shards::ShardEndpoint,
+            _tier: atlas_core::shards::Tier,
+        ) -> Result<std::sync::Arc<dyn atlas_core::shards::ShardTransport>, CoreError> {
+            use atlas_core::shards::ShardLocation;
+            let ShardLocation::File(p) = &ep.location else {
+                panic!("slice-8 fixtures are files");
+            };
+            Ok(std::sync::Arc::new(
+                atlas_core::shards::LocalShardTransport::open(p)?,
+            ))
+        }
+    }
+
+    /// Stands in for the wrapped monolith: serves the one chunk
+    /// detail whose text the fixture shard records, and no
+    /// branches (the slice-8 jobs run FTS-only, so the vector
+    /// branch — and the embedder — stay out of the proof).
+    struct AttributionMonolith;
+    impl SearchBackend for AttributionMonolith {
+        fn name(&self) -> &'static str {
+            "turso"
+        }
+        fn vec_table(&self) -> &str {
+            atlas_core::DEFAULT_VEC_TABLE
+        }
+        fn notes(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn branch_pools(&self, _q: &BranchQuery, _f: &Filters) -> Result<BranchPools, CoreError> {
+            Ok(BranchPools::default())
+        }
+        fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>, CoreError> {
+            Ok(ids
+                .iter()
+                .filter(|id| **id == ATTRIBUTION_CHUNK)
+                .map(|id| ChunkDetail {
+                    chunk_id: *id,
+                    text: ATTRIBUTION_TEXT.to_string(),
+                    chunk_idx: 0,
+                    message_id: "m7".to_string(),
+                    m_role: Some("user".to_string()),
+                    session_id: "s7".to_string(),
+                    s_title: None,
+                    s_client: None,
+                    s_created_at: None,
+                    l_kind: None,
+                    l_topics: None,
+                    l_projects: None,
+                    eff_sensitivity: Some("personal".to_string()),
+                })
+                .collect())
+        }
+        fn neighbors(
+            &self,
+            _message_id: &str,
+            _chunk_idx: i64,
+            _n: i64,
+        ) -> Result<Vec<NeighborRow>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn message(&self, _message_id: &str) -> Result<Option<MessageRow>, CoreError> {
+            Ok(None)
+        }
+    }
+
+    /// Boot a serve over the fixture shards, with the catalog at
+    /// `registry_path` attached exactly the way the serve verb
+    /// attaches `--source-registry` (`open_source_registry` into
+    /// `with_source_registry`), or with no registry when `None`.
+    fn start_attribution_server(shard_dir: &Path, registry_path: Option<&Path>) -> ServerHandle {
+        use atlas_core::shards::scan::ShardedBackend;
+        use atlas_core::shards::{DirLister, DiscoveryOptions, Tier, TierCeiling, discover};
+        let set = std::sync::Arc::new(
+            discover(
+                &DirLister {
+                    dir: shard_dir.to_path_buf(),
+                },
+                &AttributionConnector,
+                &DiscoveryOptions::new(TierCeiling(Tier::Secret)),
+            )
+            .expect("discovery"),
+        );
+        let mut sharded = ShardedBackend::new(AttributionMonolith, set);
+        if let Some(path) = registry_path {
+            let conn =
+                atlas_core::source_registry::open_source_registry(path).expect("open registry");
+            sharded = sharded.with_source_registry(conn);
+        }
+        let engine = std::sync::Arc::new(CoreSearchEngine::new(
+            std::sync::Arc::new(sharded),
+            std::sync::Arc::new(FixedEmbedder { raw: vec![1.0] }),
+            std::sync::Arc::new(|| "ready".to_string()),
+        ));
+        start_server(settings(RuntimeLimits::default()), engine).expect("start server")
+    }
+
+    /// Submit an FTS-only job and wait it done, returning the
+    /// (job_id, job_token) capability for job-scoped routes.
+    fn attribution_job(addr: SocketAddr, token: &str) -> (String, String) {
+        let created = submit(
+            addr,
+            token,
+            json!({"query": "provisioned shared block", "mode": "fts"}),
+        );
+        assert_eq!(created.status, 202, "{}", created.body);
+        let job_id = created.body["job_id"].as_str().unwrap().to_string();
+        let job_token = created.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &job_id, &job_token);
+        (job_id, job_token)
+    }
+
+    #[test]
+    fn serve_path_carries_occurrence_attribution_over_the_wire() {
+        // #3125 slice 8: end-to-end serve-path proof. A booted
+        // serve (real HTTP over loopback, like every test in this
+        // module) whose shard fan-out carries a source registry
+        // returns get-chunk occurrence rows with `root_id` over
+        // the wire; the same serve without the registry returns
+        // the same rows unattributed — no `root_id` key at all.
+        // Oracle: slice 6's backend-layer contract, now observed
+        // through the served JSON instead of a direct call. The
+        // secret-bearing client admits the internal fixture shard.
+        let base =
+            std::env::temp_dir().join(format!("atlas-serve-attribution-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let shard_dir = base.join("shards");
+        std::fs::create_dir_all(&shard_dir).expect("shard dir");
+        let hash = atlas_core::classify::sha256_hex(ATTRIBUTION_TEXT.as_bytes());
+        attribution_fixture_shard(&shard_dir, &hash);
+
+        // The catalog: one root with one registered locator, built
+        // through the same `open_source_registry` entry point the
+        // serve verb uses for its source-registry path.
+        let catalog = base.join("catalog.db");
+        {
+            use atlas_core::source_registry::{register_locator, register_source_root};
+            let conn =
+                atlas_core::source_registry::open_source_registry(&catalog).expect("open catalog");
+            register_source_root(&conn, "repo", "repo@abc:", "2026-11-24T00:00:00Z").expect("root");
+            register_locator(&conn, "repo", ATTRIBUTION_SOURCE, "2026-11-24T00:00:00Z")
+                .expect("locator");
+        }
+
+        // Wired serve: the occurrence row carries `root_id`.
+        let wired = start_attribution_server(&shard_dir, Some(&catalog));
+        let (job_id, job_token) = attribution_job(wired.addr, SECRET_TOKEN);
+        let chunk = http(
+            wired.addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/chunk/{ATTRIBUTION_CHUNK}"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(chunk.status, 200, "{}", chunk.body);
+        let occ = chunk
+            .body
+            .get("occurrences")
+            .and_then(|v| v.as_array())
+            .expect("occurrences present over the wire");
+        assert_eq!(occ.len(), 1, "one fixture row: {occ:?}");
+        assert_eq!(occ[0]["root_id"], json!("repo"), "row attributed: {occ:?}");
+        assert_eq!(occ[0]["source"], json!(ATTRIBUTION_SOURCE));
+        assert_eq!(occ[0]["shard"], json!("atlas-core-internal-work-01"));
+
+        // Unwired serve: the same row, unattributed — no
+        // `root_id` key anywhere in the served body.
+        let plain = start_attribution_server(&shard_dir, None);
+        let (job_id, job_token) = attribution_job(plain.addr, SECRET_TOKEN);
+        let chunk = http(
+            plain.addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/chunk/{ATTRIBUTION_CHUNK}"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(chunk.status, 200, "{}", chunk.body);
+        let occ = chunk
+            .body
+            .get("occurrences")
+            .and_then(|v| v.as_array())
+            .expect("occurrences present without a registry");
+        assert_eq!(occ.len(), 1, "same row, unattributed: {occ:?}");
+        assert_eq!(occ[0]["source"], json!(ATTRIBUTION_SOURCE));
+        assert!(
+            occ[0].get("root_id").is_none(),
+            "no attribution without a registry: {occ:?}"
+        );
+        assert!(
+            !serde_json::to_string(&chunk.body)
+                .unwrap()
+                .contains("root_id"),
+            "wire shape unchanged without a registry"
+        );
+
+        std::fs::remove_dir_all(&base).ok();
     }
     #[test]
     fn parse_cursor_refuses_malformed_input_without_panicking() {

@@ -20,7 +20,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 use crate::time::unix_ms;
 use crate::world::{JoinCapability, SessionId, WorldHandle, WorldMetrics, WorldScopes};
 use crate::world_compile::Compiler;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::world_compile::{COMPILE_TIMEOUT, CompileSpec};
 
 use super::types::{
@@ -31,6 +31,20 @@ use super::{
     MAX_CONCURRENT_MODULE_UPLOADS, enqueue_all, invite_bounds, module_hash, secret_eq,
     verify_module_signature, withdraw_all,
 };
+
+/// How an install takes over from the running program.
+#[cfg(feature = "sandbox-exec")]
+pub(super) enum InstallAct<'a> {
+    /// A fresh install: the program starts from its own initial state.
+    Install,
+    /// A program update (#8546): the running program's state carries into
+    /// the replacement, or the world refuses the act and keeps the running
+    /// program. On refusal, `failure` receives the world's reason.
+    CarryState {
+        /// Where the world's refusal reason is written.
+        failure: &'a mut Option<String>,
+    },
+}
 
 impl WorldService {
     /// Allocate an ephemeral identity for one accepted connection.
@@ -83,10 +97,18 @@ impl WorldService {
             )
             .into());
         }
+        if let (Some(outbox), Some(gate)) = (&self.outbox, &self.envelope_boundary_gate) {
+            outbox.lock().await.set_boundary_gate(Arc::clone(gate));
+        }
         // The actor refuses an outbox-less server only when the change would queue for another server.
         let mut outcome = self
             .world
-            .directory(caller.clone(), action, self.outbox.is_some())
+            .directory_with_boundary_gate(
+                caller.clone(),
+                action,
+                self.outbox.is_some(),
+                self.envelope_boundary_gate.clone(),
+            )
             .await?;
         if let (Some(sink), Some(mail)) = (&self.mail, outcome.mail.take()) {
             let sink = Arc::clone(sink);
@@ -141,7 +163,12 @@ impl WorldService {
     /// Fails when the outbox file cannot be written.
     pub async fn flush_outbox(&self, endpoint: &iroh::Endpoint, now: u64) -> anyhow::Result<usize> {
         match &self.outbox {
-            Some(outbox) => crate::envelope_outbox::flush(outbox, endpoint, now).await,
+            Some(outbox) => {
+                if let Some(gate) = &self.envelope_boundary_gate {
+                    outbox.lock().await.set_boundary_gate(Arc::clone(gate));
+                }
+                crate::envelope_outbox::flush(outbox, endpoint, now).await
+            }
             None => Ok(0),
         }
     }
@@ -156,6 +183,7 @@ impl WorldService {
             blobs: None,
             module_pin: Arc::new(Mutex::new(None)),
             module_hash: Arc::new(RwLock::new(None)),
+            module_provenance: Arc::new(RwLock::new(None)),
             upload_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_MODULE_UPLOADS)),
             module_dir: None,
             records: None,
@@ -166,6 +194,7 @@ impl WorldService {
             runtime: crate::world_limits::RuntimeLimits::default(),
             mail: None,
             outbox: None,
+            envelope_boundary_gate: None,
             profile_operation: Arc::new(Mutex::new(())),
             next_session_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             resume_baselines: Arc::new(Mutex::new(super::resume::BaselineCache::default())),
@@ -270,6 +299,35 @@ impl WorldService {
         self.world.set_execution_profile(profile).await
     }
 
+    /// Replace this world's presentation policy, admin only, journaled
+    /// before the reply (#14731 slice 2b).
+    ///
+    /// # Errors
+    ///
+    /// Fails with `admin denied` for a wrong token, and with the world's
+    /// message for a policy past its bounds or a storage failure.
+    pub async fn set_presentation_policy(
+        &self,
+        supplied_admin: Option<&str>,
+        policy: id_core::presentation_policy::PresentationPolicy,
+    ) -> anyhow::Result<id_core::presentation_policy::PresentationPolicy> {
+        self.authorize_admin(supplied_admin)
+            .map_err(|_| anyhow::anyhow!("admin denied"))?;
+        self.world.set_presentation_policy(policy).await
+    }
+
+    /// Read this world's presentation policy. No token: the policy is
+    /// public pre-join metadata (#5970 §5).
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn presentation_policy(
+        &self,
+    ) -> anyhow::Result<id_core::presentation_policy::PresentationPolicy> {
+        self.world.presentation_policy().await
+    }
+
     /// Let admins compile Roc sources into this world on the fly.
     #[must_use]
     pub fn with_compiler(mut self, compiler: Compiler) -> Self {
@@ -285,7 +343,7 @@ impl WorldService {
     ///
     /// A human-readable refusal: unauthorized, disabled, or the compiler's
     /// own failure text (so an admin sees why their program did not build).
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn compile_and_install(
         &self,
         supplied_admin: Option<&str>,
@@ -345,10 +403,77 @@ impl WorldService {
                 true,
                 Some(provenance),
                 None,
+                None,
+                InstallAct::Install,
             )
             .await
             .map_err(|error| format!("install failed: {error:?}"))?;
         Ok((hash, sequence, diagnostics))
+    }
+
+    /// Compile source for an existing per-user binding on this server.
+    /// This trusted-host surface requires the world admin credential; it does
+    /// not grant players authority to select another user's binding.
+    /// Publication is pending until the next actor-owned function tick.
+    ///
+    /// # Errors
+    /// Refuses unauthorized, disabled, invalid, or failed compilations and
+    /// publications without replacing the previously active function.
+    #[cfg(feature = "sandbox-exec")]
+    pub async fn compile_and_publish_function(
+        &self,
+        supplied_admin: Option<&str>,
+        user: &str,
+        spec: &crate::world_compile::FunctionSpec,
+    ) -> Result<crate::world_functions::PublishAccepted, String> {
+        self.authorize_admin(supplied_admin)
+            .map_err(|_| "compile denied".to_owned())?;
+        let compiler = self
+            .compiler
+            .as_ref()
+            .ok_or("compilation is not enabled on this server")?;
+        // Bound compiler concurrency before spawning, shared with uploads.
+        let _permit = self
+            .try_reserve_module_upload()
+            .map_err(|error| format!("compile admission refused: {error:?}"))?;
+        let effective = self
+            .world
+            .caps_report()
+            .await
+            .map_err(|error| format!("compile failed: {error:#}"))?
+            .effective;
+        if spec.granted.iter().any(|grant| !effective.contains(grant)) {
+            return Err("function grants exceed the world's effective capabilities".to_owned());
+        }
+        let platform = crate::world_compile::FunctionPlatform::new(compiler.platform_dir.clone())
+            .map_err(|error| format!("function platform unavailable: {error:#}"))?;
+        // No artifact, platform path or executable comes from the submission.
+        // Compile outside the actor: its normal ticks continue throughout.
+        let artifact = if let Some(cache) = compiler.cache() {
+            crate::world_compile::compile_function_cached(
+                spec,
+                &platform,
+                &compiler.roc_bin,
+                COMPILE_TIMEOUT,
+                cache,
+                user,
+                crate::world_cache::CacheScope::Author,
+            )
+            .await
+        } else {
+            crate::world_compile::compile_function(
+                spec,
+                &platform,
+                &compiler.roc_bin,
+                COMPILE_TIMEOUT,
+            )
+            .await
+        }
+        .map_err(|error| format!("compile failed: {error:#}"))?;
+        self.world
+            .publish_compiled_function(user, artifact, spec.seed)
+            .await
+            .map_err(|error| format!("publish failed: {error:#}"))
     }
 
     /// Attach the world's records document and start mirroring program
@@ -376,11 +501,13 @@ impl WorldService {
     }
 
     /// Mark `wasm` as the active module after a restore: pin it in the blob
-    /// store (when attached) so peers can download it again.
+    /// store (when attached) so peers can download it again, and take the
+    /// install record the world journaled for those bytes.
     ///
     /// # Errors
     ///
-    /// Fails if the blob store refuses the bytes.
+    /// Fails if the blob store refuses the bytes or the world actor is
+    /// closed.
     pub async fn adopt_module(&self, wasm: Vec<u8>) -> anyhow::Result<()> {
         let hash = module_hash(&wasm);
         if let Some(blobs) = self.blobs.as_ref() {
@@ -393,7 +520,14 @@ impl WorldService {
                 .await?;
             *self.module_pin.lock().await = Some(pin);
         }
+        // The install record is the one the world journaled for these
+        // bytes (#8546), so an update after a restart still sees the bundle
+        // line it continues. Bytes the world does not record as its active
+        // install carry no record, and the query honestly reports none.
+        let (active, provenance) = self.world.active_install().await?;
+        let provenance = provenance.filter(|_| active.as_deref() == Some(hash.as_str()));
         *self.module_hash.write().await = Some(hash);
+        *self.module_provenance.write().await = provenance;
         Ok(())
     }
 
@@ -417,7 +551,21 @@ impl WorldService {
     /// friend actions are refused.
     #[must_use]
     pub fn with_outbox(mut self, outbox: crate::envelope_outbox::Outbox) -> Self {
+        let mut outbox = outbox;
+        if let Some(gate) = &self.envelope_boundary_gate {
+            outbox.set_boundary_gate(Arc::clone(gate));
+        }
         self.outbox = Some(Arc::new(Mutex::new(outbox)));
+        self
+    }
+
+    /// Gate direct envelope egress before outbox enqueue and on every retry.
+    #[must_use]
+    pub fn with_envelope_boundary_gate(
+        mut self,
+        gate: Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>,
+    ) -> Self {
+        self.envelope_boundary_gate = Some(gate);
         self
     }
 
@@ -500,7 +648,7 @@ impl WorldService {
     /// Compile, instantiate and atomically install a Wasm program. The module
     /// is first pinned in Iroh's blob store; only then does the actor activate
     /// it. A failed compile or write leaves the running program unchanged.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_wasm(
         &self,
         supplied_admin: Option<&str>,
@@ -514,7 +662,7 @@ impl WorldService {
 
     /// As [`Self::install_wasm`], with an optional signer signature for
     /// servers that configure a non-empty module trust list.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_wasm_with_signature(
         &self,
         supplied_admin: Option<&str>,
@@ -533,6 +681,8 @@ impl WorldService {
             false,
             None,
             signature,
+            None,
+            InstallAct::Install,
         )
         .await
     }
@@ -552,19 +702,53 @@ impl WorldService {
     /// [`BundleInstallError::Bundle`] naming the failed check when the file
     /// does not verify, or [`BundleInstallError::Install`] when the world
     /// refuses the verified payload.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_bundle(
         &self,
         supplied_admin: Option<&str>,
         bundle: &[u8],
         seed: u64,
     ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
+        self.install_bundle_with_policy(
+            supplied_admin,
+            bundle,
+            seed,
+            crate::world::InstallPolicy::Pinned,
+        )
+        .await
+    }
+
+    /// Sideload a program bundle as [`Self::install_bundle`] does, with the
+    /// owner's choice of how the install follows later versions (#8546).
+    ///
+    /// The policy is part of the install record the world journals, so it
+    /// survives a restart: [`crate::world::InstallPolicy::Tracking`] lets a
+    /// later in-envelope [`Self::update_bundle`] on the same version line
+    /// apply without approval, and [`crate::world::InstallPolicy::Pinned`]
+    /// keeps every update behind the owner's approval.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::install_bundle`].
+    #[cfg(feature = "sandbox-exec")]
+    pub async fn install_bundle_with_policy(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        policy: crate::world::InstallPolicy,
+    ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
         use crate::program_bundle::{BundleInstallError, ProgramBundle};
 
         let bundle = ProgramBundle::decode(bundle).map_err(BundleInstallError::Bundle)?;
         let signature = bundle.module_signature();
-        let provenance = crate::world::ModuleProvenance::Bundle(bundle.provenance());
+        let mut record = bundle.provenance();
+        record.policy = policy;
+        let provenance = crate::world::ModuleProvenance::Bundle(record);
         let hash = bundle.manifest().content_hash.clone();
+        // The bundle's signed `http.fetch` declaration (#18746) takes
+        // effect with the install and is journaled (#18887).
+        let http_fetch_sources = Some(bundle.manifest().http_fetch_sources.clone());
         let permit = self
             .try_reserve_module_upload()
             .map_err(BundleInstallError::Install)?;
@@ -577,12 +761,169 @@ impl WorldService {
             false,
             Some(provenance),
             Some(&signature),
+            http_fetch_sources,
+            InstallAct::Install,
         )
         .await
         .map_err(BundleInstallError::Install)
     }
 
-    #[cfg(feature = "sandbox")]
+    /// Change how the active bundle install follows later versions
+    /// (#8546), admin only. The change is journaled with the world before
+    /// the reply, so it survives a restart, and the next
+    /// [`Self::update_bundle`] decides under the new policy. Returns
+    /// whether the policy changed; the current policy journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `admin denied` for a wrong token, and with the world's
+    /// message when no bundle install is active, the world is read-only,
+    /// or storage fails.
+    pub async fn set_install_policy(
+        &self,
+        supplied_admin: Option<&str>,
+        policy: crate::world::InstallPolicy,
+    ) -> anyhow::Result<bool> {
+        self.authorize_admin(supplied_admin)
+            .map_err(|_| anyhow::anyhow!("admin denied"))?;
+        let changed = self.world.set_install_policy(policy).await?;
+        if let Some(crate::world::ModuleProvenance::Bundle(record)) =
+            self.module_provenance.write().await.as_mut()
+        {
+            record.policy = policy;
+        }
+        Ok(changed)
+    }
+
+    /// Apply a program bundle update to the active bundle install (#8546,
+    /// design v2 §5), fully offline.
+    ///
+    /// The candidate verifies first, and the active install must be a
+    /// bundle install whose version line it continues. The decision is
+    /// [`crate::program_update::decide_update`] on the verified manifest,
+    /// with the declared `http.fetch` sources as the compared capabilities:
+    /// a pinned install, or a candidate outside the update envelope,
+    /// returns [`BundleUpdate::ApprovalRequired`] and changes nothing unless
+    /// `approved` is set. An update that proceeds installs through the same
+    /// gates as [`Self::install_bundle`], carrying the running program's
+    /// state into the candidate, and records the candidate's identity with
+    /// the owner's policy kept.
+    ///
+    /// # Errors
+    ///
+    /// [`BundleUpdateError`] for a bundle that does not verify, an active
+    /// program that is not a bundle install, a candidate that is not an
+    /// update to it, a state that does not carry
+    /// ([`BundleUpdateError::RolledBack`]), or an install the world
+    /// refuses. Every error leaves the active install as it was.
+    ///
+    /// [`BundleUpdate::ApprovalRequired`]: crate::program_update::BundleUpdate::ApprovalRequired
+    /// [`BundleUpdateError`]: crate::program_update::BundleUpdateError
+    /// [`BundleUpdateError::RolledBack`]: crate::program_update::BundleUpdateError::RolledBack
+    #[cfg(feature = "sandbox-exec")]
+    pub async fn update_bundle(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        approved: bool,
+    ) -> Result<crate::program_update::BundleUpdate, crate::program_update::BundleUpdateError> {
+        use crate::program_bundle::ProgramBundle;
+        use crate::program_update::{
+            BundleUpdate, BundleUpdateError, MigrationProbe, RequiredCapabilities, UpdateDecision,
+            decide_update, http_fetch_capabilities, updated_install_record,
+        };
+
+        // Nothing about the install, not even whether an update would need
+        // approval, is told to a caller who is not the admin.
+        self.authorize_admin(supplied_admin).map_err(|error| {
+            BundleUpdateError::Install(match error {
+                InviteError::Disabled => InstallError::Disabled,
+                InviteError::Unauthorized => InstallError::Unauthorized,
+                InviteError::Unavailable => InstallError::Unavailable,
+                InviteError::InvalidBounds(_) => InstallError::InvalidUpload,
+            })
+        })?;
+        let bundle = ProgramBundle::decode(bundle).map_err(BundleUpdateError::Bundle)?;
+        let installed = self
+            .active_bundle_provenance()
+            .await
+            .ok_or(BundleUpdateError::NotABundleInstall)?;
+        let installed_sources = self
+            .world
+            .http_fetch_sources()
+            .await
+            .map_err(|_| BundleUpdateError::Install(InstallError::Unavailable))?;
+        let installed_capabilities = http_fetch_capabilities(installed_sources.as_deref());
+        let candidate_capabilities =
+            http_fetch_capabilities(Some(&bundle.manifest().http_fetch_sources));
+        let capabilities = RequiredCapabilities {
+            installed: &installed_capabilities,
+            candidate: &candidate_capabilities,
+        };
+        let summary = match decide_update(
+            &installed,
+            bundle.manifest(),
+            capabilities,
+            &MigrationProbe::Passed,
+        )
+        .map_err(BundleUpdateError::Refused)?
+        {
+            UpdateDecision::Applies(summary) => summary,
+            UpdateDecision::ApprovalRequired(summary) if approved => summary,
+            UpdateDecision::ApprovalRequired(summary) => {
+                return Ok(BundleUpdate::ApprovalRequired(summary));
+            }
+        };
+
+        let signature = bundle.module_signature();
+        let provenance =
+            crate::world::ModuleProvenance::Bundle(updated_install_record(&installed, &bundle));
+        let hash = bundle.manifest().content_hash.clone();
+        let http_fetch_sources = Some(bundle.manifest().http_fetch_sources.clone());
+        let permit = self
+            .try_reserve_module_upload()
+            .map_err(BundleUpdateError::Install)?;
+        let mut failure = None;
+        let installed_update = self
+            .install_wasm_reserved(
+                supplied_admin,
+                bundle.payload().to_vec(),
+                seed,
+                &hash,
+                permit,
+                false,
+                Some(provenance),
+                Some(&signature),
+                http_fetch_sources,
+                InstallAct::CarryState {
+                    failure: &mut failure,
+                },
+            )
+            .await;
+        match installed_update {
+            Ok((module_hash, sequence)) => Ok(BundleUpdate::Applied {
+                module_hash,
+                sequence,
+                summary,
+            }),
+            Err(InstallError::StateNotCarried) => {
+                let reason =
+                    failure.unwrap_or_else(|| "the running state did not carry".to_owned());
+                let rolled_back = decide_update(
+                    &installed,
+                    bundle.manifest(),
+                    capabilities,
+                    &MigrationProbe::Failed(reason),
+                )
+                .map_err(BundleUpdateError::Refused)?;
+                Err(BundleUpdateError::RolledBack(rolled_back.summary().clone()))
+            }
+            Err(error) => Err(BundleUpdateError::Install(error)),
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     pub(super) async fn install_wasm_reserved(
         &self,
         supplied_admin: Option<&str>,
@@ -591,8 +932,10 @@ impl WorldService {
         claimed_hash: &str,
         _permit: OwnedSemaphorePermit,
         compiled_from_source: bool,
-        provenance: Option<crate::world::ModuleProvenance>,
+        mut provenance: Option<crate::world::ModuleProvenance>,
         signature: Option<&ModuleSignature>,
+        http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+        act: InstallAct<'_>,
     ) -> Result<(String, u64), InstallError> {
         let _profile_operation = self.profile_operation.lock().await;
         self.authorize_admin(supplied_admin)
@@ -640,6 +983,9 @@ impl WorldService {
                 }
             }
         };
+        if let Some(crate::world::ModuleProvenance::Bundle(bundle)) = provenance.as_mut() {
+            bundle.publisher_trust = Some(trust_decision.clone());
+        }
         let is_native = crate::world_native::is_native_module(&wasm);
         if is_native && !self.native {
             return Err(InstallError::InvalidModule);
@@ -701,7 +1047,10 @@ impl WorldService {
             let limits = runtime.sandbox;
             let compile_bytes = wasm.clone();
             let program = tokio::task::spawn_blocking(move || {
-                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+                let mut guest =
+                    crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+                crate::world_store::admit_guest_under(&mut guest, &runtime);
+                anyhow::Ok(guest)
             })
             .await
             .map_err(|_| InstallError::InvalidModule)?
@@ -722,8 +1071,11 @@ impl WorldService {
             }
         }
 
-        // Native workers are never offered for peer download: only the Wasm
-        // tier gets pinned in the blob store.
+        // Native workers are not pinned in the blob store the way the Wasm
+        // tier is; a native module is still downloadable by
+        // join-capability holders via the module-directory fallback in
+        // `module_bytes` — download is not install (install needs an
+        // admin token plus a native-enabled server).
         let blobs = self.blobs.as_ref().ok_or(InstallError::Disabled)?.clone();
         let pin = (!is_native).then(|| {
             blobs
@@ -743,26 +1095,60 @@ impl WorldService {
             }
             None => None,
         };
-        let installed = self
-            .world
-            .install_program_with_trust(
-                module_hash.clone(),
-                seed,
-                Some(provenance.unwrap_or(crate::world::ModuleProvenance::Artifact)),
-                None,
-                Some(trust_decision),
-                guest,
-            )
-            .await
-            .map_err(|_| InstallError::Unavailable)?;
+        let provenance = provenance.unwrap_or(crate::world::ModuleProvenance::Artifact);
+        let installed = match act {
+            InstallAct::Install => self
+                .world
+                .install_program_with_trust(
+                    module_hash.clone(),
+                    seed,
+                    Some(provenance.clone()),
+                    None,
+                    Some(trust_decision),
+                    guest,
+                )
+                .await
+                .map_err(|_| InstallError::Unavailable)?,
+            // An update carries the running program's state into the
+            // replacement (#8546). The world refuses the whole act, and
+            // keeps the running program, when the state does not carry.
+            InstallAct::CarryState { failure } => self
+                .world
+                .upgrade_program(
+                    module_hash.clone(),
+                    seed,
+                    Some(provenance.clone()),
+                    None,
+                    Some(trust_decision),
+                    guest,
+                )
+                .await
+                .map_err(|error| {
+                    *failure = Some(format!("{error:#}"));
+                    InstallError::StateNotCarried
+                })?,
+        };
         if !matches!(
             installed.kind,
             crate::world::WorldEventKind::ProgramInstalled { .. }
         ) {
             return Err(InstallError::Unavailable);
         }
+        // The installed program's declared `http.fetch` source set
+        // (#18746) replaces the previous program's, and is journaled
+        // when it changes (#18887): a bundle's signed declaration, or
+        // none for any other module. Until this lands, a fetch is still
+        // bounded by the operator allowlist.
+        self.world
+            .set_http_fetch_sources(http_fetch_sources)
+            .await
+            .map_err(|error| {
+                tracing::error!("recording the declared http fetch sources failed: {error:#}");
+                InstallError::Unavailable
+            })?;
         *self.module_pin.lock().await = pin;
         *self.module_hash.write().await = Some(module_hash.clone());
+        *self.module_provenance.write().await = Some(provenance);
         Ok((module_hash, installed.sequence))
     }
 
@@ -776,7 +1162,7 @@ impl WorldService {
     /// installs are **Wasm-only**: a native artifact is refused even
     /// when this host enables native execution, so builder authority
     /// can never reach the native installer.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     pub async fn install_wasm_authorized(
         &self,
         token: JoinCapability,
@@ -828,7 +1214,10 @@ impl WorldService {
         let limits = runtime.sandbox;
         let compile_bytes = wasm.clone();
         let program = tokio::task::spawn_blocking(move || {
-            crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+            let mut guest =
+                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+            crate::world_store::admit_guest_under(&mut guest, &runtime);
+            anyhow::Ok(guest)
         })
         .await
         .map_err(|_| InstallError::InvalidModule)?
@@ -898,13 +1287,26 @@ impl WorldService {
         ) {
             return Err(InstallError::Unavailable);
         }
+        // A builder install is never a bundle, so it declares no
+        // `http.fetch` sources and clears the previous program's
+        // declaration (#18887); an unchanged `None` journals nothing.
+        self.world
+            .set_http_fetch_sources(None)
+            .await
+            .map_err(|error| {
+                tracing::error!("clearing the declared http fetch sources failed: {error:#}");
+                InstallError::Unavailable
+            })?;
         *self.module_pin.lock().await = Some(pin);
         *self.module_hash.write().await = Some(module_hash.clone());
+        *self.module_provenance.write().await = Some(crate::world::ModuleProvenance::Artifact);
         Ok((module_hash, installed.sequence))
     }
 
     /// Read the currently pinned module artifact for peer download.
-    /// The caller must already have authenticated as a world participant.
+    /// The caller must already have authenticated as a world participant
+    /// (a join-capability holder); guest program code cannot invoke a
+    /// download — only session frames can.
     ///
     /// Falls back to the module directory when there is no blob pin to
     /// serve from. A read-only replica clears its blob store so module
@@ -959,8 +1361,9 @@ impl WorldService {
             .parse()
             .map_err(|_| InstallError::InvalidUpload)?;
         // Wasm installs are pinned in the blob store; native installs are
-        // saved only in the module directory (they are never offered for
-        // peer download), so a stored native module is read from there.
+        // saved only in the module directory and served from there for
+        // join-capability-holder downloads (download is not install:
+        // install needs an admin token plus a native-enabled server),
         if let Some(blobs) = self.blobs.as_ref()
             && let Ok(bytes) = blobs.blobs().get_bytes(hash).await
             && bytes.len() <= MAX_WORLD_MODULE_BYTES
@@ -987,5 +1390,47 @@ impl WorldService {
     /// Hash of the currently active module, if the world runs one.
     pub async fn active_module_hash(&self) -> Option<String> {
         self.module_hash.read().await.clone()
+    }
+
+    /// The active install record (#8546): how the currently active module
+    /// entered the world, as recorded on its install event. `None` when no
+    /// module is active, or when the active module was adopted from
+    /// restored bytes whose install this service did not observe.
+    pub async fn active_module_provenance(&self) -> Option<crate::world::ModuleProvenance> {
+        self.module_provenance.read().await.clone()
+    }
+
+    /// The active install's bundle provenance, when the active module was
+    /// sideloaded from a verified program bundle (#8280). This is the
+    /// record an update flow (#8546) feeds to
+    /// [`crate::program_update::decide_update`].
+    pub async fn active_bundle_provenance(&self) -> Option<crate::world::BundleProvenance> {
+        match self.module_provenance.read().await.clone() {
+            Some(crate::world::ModuleProvenance::Bundle(provenance)) => Some(provenance),
+            _ => None,
+        }
+    }
+
+    /// Check offered bundle records for later releases of the active bundle
+    /// install's line (#8546, design v2 §4), at the owner's action.
+    ///
+    /// The records may come from any path (a registry listing, pkarr, a
+    /// local file's record) and are verified first. Discovery is the same
+    /// for both policies and changes nothing: it reports availability, and
+    /// applying a candidate is [`Self::update_bundle`]'s act.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::program_update::BundleUpdateError::NotABundleInstall`] when
+    /// the active program is not a bundle install, so it has no line.
+    pub async fn discover_updates(
+        &self,
+        offered: &[crate::program_bundle::BundleRecord],
+    ) -> Result<crate::program_update::Discovery, crate::program_update::BundleUpdateError> {
+        let installed = self
+            .active_bundle_provenance()
+            .await
+            .ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
+        Ok(crate::program_update::discover(&installed, offered))
     }
 }

@@ -16,7 +16,9 @@ differ: "main push" venues are nightly venues, and post-merge evidence for
 a commit is the next nightly run whose head contains it.
 
 Deploys are not CI and keep their push trigger: `container-images` (image
-publish) and `mcpx docs` (GitHub Pages). Jobs that only ran on `push`
+publish), `mcpx docs` (GitHub Pages), and `pm-console android` (the app's
+release, on pushes that touch the app; owner's instruction of 2026-11-22
+that the app is built and released by Actions without a person). Jobs that only ran on `push`
 were widened to `schedule` where the nightly run must do the same work:
 the id arm64 world-snapshot job, the mcpx `basic: test` job, the mcpx and
 mcpx-conformance `ON_MAIN` recording, and the Go module tidy commit. To
@@ -75,6 +77,31 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - `main-broken` keeps its `workflow_run` filter `branches: [main]`; no
   completion from an unrelated branch triggers that chain. Its main-failure
   monitoring and schedule/manual entrypoints remain.
+- **Sanctioned exception — `rebuild-flake-lock`** (#12520; recorded
+  2026-12-01 via #17965). This workflow is automation, not CI: it is the
+  receiving half of the laptop repo-keeper handoff — on a push to
+  `rebuild/**` it opens a pull request to main and merges it itself when
+  the diff is flake.lock alone. The branch push is its input mechanism,
+  so its `push` trigger on `branches: [rebuild/**]` is sanctioned here
+  and excepted by name in `check-ci-policy-agreement.sh`. It runs no
+  test CI, and no other non-main push trigger is sanctioned.
+- **Conformance pass, 2026-12-01 (#17965).** The `pull_request` legs
+  that had accumulated on eleven test/deploy workflows
+  (atlas-search-python-tests, d1-gateway-deploy,
+  desktop-commander-worker-tests, fleet-python-tests,
+  fleet-queue-backup-tests, fleet-search-parity-guard,
+  laptop-agent-tests, mcpx-worker-tests, pm-cloudflare-config,
+  queue-backup-tests, transport-adapter-schema) were removed to conform
+  to this contract; each keeps its `push: branches: [main]` leg with
+  its existing path filters (and `workflow_dispatch` where it already
+  had one).
+- **Conformance follow-up, 2026-12-01 (#18187).** The `pull_request`
+  legs that 2fe68467cf had wired into the seven docs workflows
+  (atlas-docs, code-book-docs, fleet-docs, id-docs, lab-docs,
+  mcpx-docs, pm-docs) were removed on the same terms; each keeps its
+  `push: branches: [main]` leg, its nightly schedule, and
+  `workflow_dispatch`. With this, `check-ci-policy-agreement.sh`
+  passes over the full workflow directory again.
 - Do not change Actions enablement, runner/security settings, credentials or
   in-flight runs as part of this trigger policy.
 
@@ -98,14 +125,16 @@ never a state that persists by default.
 | Workflow                  | Automatic venue       | Manual |
 | ------------------------- | --------------------- | ------ |
 | workflow-lint             | none                  | yes    |
-| pm-console-android        | none                  | yes    |
+| pm-console-android        | main push, path gated | yes    |
 | proxy-port-fallbacks      | none                  | yes    |
 | fleet-search-parity-guard | none                  | yes    |
 | fleet-rust-tests          | nightly schedule      | yes    |
+| pmo-contract-conformance  | nightly schedule      | yes    |
 | fleet-smoke               | main push, path gated | yes    |
 | opencode-config-guard     | nightly schedule      | yes    |
 | mcpx fix-test guard       | nightly schedule      | yes    |
 | production-line guard     | nightly schedule      | yes    |
+| root-status guard         | nightly schedule      | yes    |
 | go modules build          | nightly schedule      | yes    |
 | identity build            | nightly schedule      | yes    |
 | map build                 | nightly schedule      | yes    |
@@ -130,6 +159,25 @@ cache fallbacks remain performance optimizations, not correctness verdicts.
 The empty `.gitlab-ci.yml` defines no GitLab pipeline here; no cross-provider
 settings or other repositories were changed.
 
+## Nix cache backend (#13953 ask 2)
+
+Decision (2026-11-24, queue task 23293): keep **Magic Nix Cache**
+(`DeterminateSystems/magic-nix-cache-action`) as the CI nix cache backend.
+
+Reasons:
+
+- It is wired into every nix-building workflow already (13 uses on main);
+  Cachix would need a new secret and a rewrite of each job with no measured
+  gain for this repo's CI shape.
+- The known failure (HTTP 418 throttling under load, #774) is handled by
+  `fallback = true` in the nix-installer `extra-conf` of every workflow
+  (PR #8946 for id; PR #14314 for mcpx), so a throttled substituter degrades
+  to a source build instead of failing the job.
+- GitHub's `actions/cache` is not a nix store cache and is not adopted here.
+
+Revisit only if throttling reappears after the fallback lands: record the
+run evidence on #13953 and file the migration as its own follow-on.
+
 ## Release gate (#1782)
 
 Tag-based publishing is fail-closed. Before GoReleaser or the mcpx release
@@ -147,7 +195,7 @@ judged by trigger class (verified against the workflow files on main,
 build`, `go modules build`, `identity build`, `map build`, `id bench`):
   an exact-SHA push run when one exists, else the latest push-to-main
   run — a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`nix ci`, schedule/workflow_dispatch only): the
+- Non-push workflows (`nix ci`, `pm-console nightly`, schedule/workflow_dispatch only): the
   latest completed run on main, of any event, whose head SHA is the
   release SHA or an ancestor of it (decision on #1782, 2026-11-13,
   option (b) of issue note 6782949534). The judged code is always
@@ -155,9 +203,14 @@ build`, `go modules build`, `identity build`, `map build`, `id bench`):
   push-only rule would refuse every tag release permanently.
 
 The script keeps its watched-workflow lists in sync with
-`main-broken.yml` and the workflow triggers explicitly; if a watched
+`main-broken.yml` and the workflow triggers explicitly; its
+`--self-test` compares `WATCHED_WORKFLOWS` against
+`main-broken.yml`'s `workflow_run.workflows` list (when that file is
+present in the checkout) and fails when the two disagree; if a watched
 workflow is renamed or its trigger class changes, update both in the
-same change. A failed, cancelled, skipped, or in-progress verdict — or
+same change. The `workflow-lint.yml` `main-broken-contracts` job runs
+`release-gate.sh --self-test`, so list drift fails CI. A failed,
+cancelled, skipped, or in-progress verdict — or
 a workflow with no qualifying runs at all — refuses the release. A tag
 on a stale commit is refused even if its older runs were green. The
 checks use the Actions API and require `actions: read` permission.

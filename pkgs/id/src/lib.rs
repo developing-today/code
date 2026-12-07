@@ -1,8 +1,10 @@
-//! # ID - Peer-to-Peer File Sharing with Iroh
+//! # ID — peer-to-peer platform and Rust facade
 //!
-//! `id` is a peer-to-peer file sharing tool and library built on the [Iroh](https://iroh.computer)
-//! networking stack. It provides content-addressed blob storage with human-readable naming via tags,
-//! enabling secure, decentralized file sharing between peers.
+//! `id` is a peer-to-peer platform and Rust facade built on the
+//! [Iroh](https://iroh.computer) networking stack. Its workspace includes
+//! content-addressed file sharing, a sandboxed world runtime, directory,
+//! group, sync, currency, and optional web layers. The command application
+//! is implemented by `id-cli`; this facade preserves the public `id::` paths.
 //!
 //! ## Overview
 //!
@@ -22,10 +24,10 @@
 //! ```text
 //! ┌─────────────────────────────────────────────────────────────────┐
 //! │                         CLI / REPL                              │
-//! │  (main.rs - command dispatch, repl/runner.rs - interactive)    │
+//! │          id-cli command layer (facade re-exports)                │
 //! ├─────────────────────────────────────────────────────────────────┤
 //! │                      Command Handlers                           │
-//! │  put.rs │ get.rs │ find.rs │ list.rs │ serve.rs │ id.rs │ tag.rs│
+//! │   commands, protocol, store, tags, worlds, directory, sync       │
 //! ├─────────────────────────────────────────────────────────────────┤
 //! │              Protocol Layer (protocol.rs)                       │
 //! │  MetaRequest/Response │ FindMatch │ MetaProtocol               │
@@ -41,15 +43,12 @@
 //! └─────────────────────────────────────────────────────────────────┘
 //! ```
 //!
-//! ## Modules
+//! ## Facade modules
 //!
-//! - [`cli`] - Command-line argument parsing with clap
-//! - [`commands`] - Command implementations (put, get, find, list, serve, tag, etc.)
-//! - [`protocol`] - Network protocol types for metadata exchange
-//! - [`store`] - Blob storage and keypair management
-//! - [`tags`] - Metadata tag storage using iroh-docs CRDT documents
-//! - [`repl`] - Interactive REPL with shell-like features
-//! - [`helpers`] - Utility functions for parsing and formatting
+//! The root crate contains platform services and re-exports modules from
+//! workspace members, including `id-cli`, `id-core`, `id-caps`, `id-sync`,
+//! `id-worlds`, `id-directory`, and `id-web` (feature-gated). The facade's
+//! `cli`, `commands`, and `repl` paths are provided by `id-cli`.
 //!
 //! ## Signing contract — sign only what receipt would accept
 //!
@@ -205,14 +204,19 @@
 
 pub use id_core::abuse;
 pub use id_core::access;
-#[cfg(feature = "world")]
+pub use id_core::admission_gate;
+#[cfg(feature = "world-state")]
 pub mod artifact;
+pub use id_events::admission as events_admission;
 pub use id_events::attestation;
 pub mod backup;
+pub mod bench_ack_mode;
+pub mod bench_only_filter;
 pub mod blob_gate;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod boards;
 pub use id_core::connectivity;
+pub use id_store::admission;
 pub use id_store::chain;
 pub use id_store::chat;
 pub use id_store::chat_anchor;
@@ -221,26 +225,28 @@ pub mod currency;
 pub mod currency_poc;
 pub mod device_bridge;
 pub use id_core::discovery;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_auth;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_log;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_mail;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_view;
 pub use id_directory::keyset;
 pub use id_sync::dht;
+#[cfg(feature = "dht")]
+pub use id_sync::world_dht;
 pub mod didit;
 pub use id_store::documents;
 pub use id_store::media;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod encryption;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod envelope_net;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod envelope_outbox;
 pub use id_events::event_store;
 pub use id_events::event_sync;
@@ -252,18 +258,33 @@ pub mod grants;
 pub mod groups;
 pub mod hosted_binding;
 pub mod hosted_export;
-pub use id_events::idset;
-pub mod input_framing;
+pub mod hosted_freeze;
+pub mod hosted_ingest;
+pub mod hosted_migration;
+pub mod hosted_transfer;
+pub mod hosted_world_partition;
 pub use id_directory::invite;
 pub use id_directory::invites;
+pub use id_events::idset;
 pub use id_events::local_claims;
 pub use id_events::local_events;
 pub use id_store::issuer_rotation;
+pub use id_sync::admission as sync_admission;
 pub use id_sync::chained_message;
 pub use id_sync::log_sync;
+pub use id_worlds::input_framing;
 pub mod serve_proxy;
+pub mod serve_proxy_broker;
+pub mod serve_proxy_keepalive;
+pub mod serve_proxy_leg;
+pub mod serve_proxy_mux;
+pub mod serve_proxy_resume;
+pub mod serve_proxy_route;
+pub mod serve_proxy_scheduler;
+pub mod serve_proxy_session;
 pub use id_core::membership;
-#[cfg(feature = "world")]
+pub use id_core::migration_control;
+#[cfg(feature = "world-state")]
 pub use id_core::petname;
 pub use id_store::note_links;
 pub use id_store::notes;
@@ -271,21 +292,24 @@ pub mod pull_policy;
 pub use id_core::residency;
 pub mod references;
 pub use id_core::rejection;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::seitan;
 pub use id_store::search;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_store::session_checkpoint;
 pub use id_store::store;
-#[cfg(feature = "sandbox")]
+pub use id_store::turso;
+#[cfg(feature = "sandbox-exec")]
+pub use id_worlds::guest_burn;
+#[cfg(feature = "sandbox-exec")]
 pub use id_worlds::sandbox;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::shell_contract;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub use id_worlds::world_dev;
 pub mod store_traits;
 pub mod structured_logging;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_caps::world_caps;
 pub(crate) use id_core::is_format_char;
 pub use id_core::sync_method;
@@ -298,39 +322,39 @@ pub use id_core::waiting;
 pub use id_store::tag_claims;
 pub use id_store::tag_index;
 pub use id_store::tags;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_cache;
 pub use id_worlds::world_compile;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_doctor;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_fixture;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_caps::world_limits;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_caps::world_manifest;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_core::world_presentation;
 pub use id_worlds::world_hub;
 pub(crate) use id_worlds::world_line;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_native;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_net;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_records;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_replication_net;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_session;
 #[cfg(feature = "ssh")]
 pub use id_worlds::world_ssh;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_store;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(crate) use id_worlds::world_terminal;
 
 #[cfg(feature = "web")]

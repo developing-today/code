@@ -355,6 +355,34 @@ def batch(calls: List[Dict[str, Any]]) -> List[Any]:
     return out
 
 
+def generate(options: Dict[str, Any]) -> Dict[str, Any]:
+    """Ask the daemon's configured model for text, in the middle of a script (#1925).
+
+    generate({"prompt": "summarise these rows", "model": "summaries"})
+    returns the daemon's discriminated result: {"ok": True, "text": ...,
+    "model": ..., "provider": ...} or {"ok": False, "error": ...,
+    "errorKind": "unavailable" | "timeout" | "rejected" | "provider"}.
+    A model-side outcome is a value, never an exception; only a missing
+    or non-dict options argument raises TypeError, because there is no
+    request to describe. The Python client is synchronous throughout
+    (call and batch are), so generate is too -- the language-appropriate
+    shape of the same JSON contract the TypeScript binding implements.
+    """
+    if not isinstance(options, dict):
+        raise TypeError("generate: an options object is required")
+    try:
+        status, body = _post("/v1/generate", json.dumps(options).encode("utf-8"))
+    except OSError as exc:
+        return {"ok": False,
+                "error": "generate: the daemon could not be reached: %s" % exc,
+                "errorKind": "provider"}
+    if isinstance(body, dict) and isinstance(body.get("ok"), bool):
+        return body
+    return {"ok": False,
+            "error": "generate: the daemon answered http %d without a result" % status,
+            "errorKind": "provider"}
+
+
 def read_resource(server: str, uri: str) -> Any:
     """Read one MCP resource by URI from a named server."""
     status, body = _post("/v1/resource", json.dumps({"server": server, "uri": uri, "session": SESSION}).encode("utf-8"))
@@ -1337,7 +1365,7 @@ func PythonGlobals(nss []Namespace) string {
 	b.WriteString("# runner installs. Importing from mcpx_client works today and is equivalent;\n")
 	b.WriteString("# the bare names below become callable when the runner lands (#1917 phase 2).\n\n")
 	b.WriteString("from typing import Any, Dict, List, Optional\n\n")
-	b.WriteString("from mcpx_client import ToolError, tools, call, batch, read_resource, artifact, transport\n\n")
+	b.WriteString("from mcpx_client import ToolError, tools, call, batch, generate, read_resource, artifact, transport\n\n")
 	b.WriteString("LAST_RESULT: Any\n")
 	b.WriteString("ENDPOINT: str\n")
 	b.WriteString("SESSION: str\n")

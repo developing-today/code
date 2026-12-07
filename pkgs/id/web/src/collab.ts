@@ -71,6 +71,12 @@ export function isContentMode(value: unknown): value is ContentMode {
   return typeof value === "string" && (CONTENT_MODES as readonly string[]).includes(value);
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 // MessagePack encoder/decoder configured for array format
 const packr = new Packr({ useRecords: false, structuredClone: true });
 const unpackr = new Unpackr({ useRecords: false, structuredClone: true });
@@ -162,6 +168,13 @@ export function initCollab(
   let currentToken: string | null = token ?? null;
 
   let reconnectAttempts = 0;
+  // Consecutive Update frames whose well-shaped steps failed to apply,
+  // counted across reconnects (#1618). A successful Init resets
+  // reconnectAttempts, so a step the server stored but this client
+  // cannot apply would otherwise loop forever: Init, catch-up fails,
+  // reconnect, Init again. Only a successful apply resets this count.
+  let applyFailureStreak = 0;
+  const MAX_APPLY_FAILURES = 3;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   const sendQueue: Uint8Array[] = [];
   let connected = false;
@@ -182,6 +195,20 @@ export function initCollab(
 
   // Track our clientID (set when editor initializes)
   let myClientID: number | null = null;
+
+  // A Steps batch has been sent and its confirmation — the broadcast
+  // Update echoing the steps back — has not been applied yet. While a
+  // batch is in flight, prosemirror-collab's sendableSteps keeps
+  // returning it (it reports every unconfirmed step), so sending on
+  // the next editor:change would submit the same steps at the same
+  // base version a second time: the server accepts the first copy and
+  // rejects the resend with "Version mismatch", and the error path
+  // tears the session down for a resync, discarding unconfirmed edits
+  // and churning the save flow (#15146). The Update handler flushes
+  // the next batch when the in-flight one confirms, so waiting loses
+  // nothing. Cleared on Update, on Init (fresh session), and on the
+  // resync error path.
+  let stepsInFlight = false;
 
   const updateStatus = (status: "connecting" | "connected" | "disconnected" | "error"): void => {
     if (onStatus) onStatus(status);
@@ -209,7 +236,7 @@ export function initCollab(
       return;
     }
     if (connected && currentWs && currentWs.readyState === WebSocket.OPEN) {
-      currentWs.send(data);
+      currentWs.send(toArrayBuffer(data));
     } else {
       sendQueue.push(data);
     }
@@ -219,7 +246,7 @@ export function initCollab(
     while (sendQueue.length > 0 && currentWs && currentWs.readyState === WebSocket.OPEN) {
       const data = sendQueue.shift();
       if (data && currentWs) {
-        currentWs.send(data);
+        currentWs.send(toArrayBuffer(data));
       }
     }
   };
@@ -262,6 +289,11 @@ export function initCollab(
   // Listen for editor changes and send steps: [1, version, steps, clientID]
   const handleEditorChange = (): void => {
     if (!editorInstance) return;
+    if (stepsInFlight) {
+      // The pending steps are already with the server; the Update
+      // handler re-invokes this once they confirm (#15146).
+      return;
+    }
 
     console.log("[collab] handleEditorChange triggered");
     const sendable = getSendableSteps(editorInstance.view);
@@ -286,6 +318,7 @@ export function initCollab(
         return;
       }
       console.log("[collab] Sending", batch.length, "of", sendable.steps.length, "steps, version:", sendable.version);
+      stepsInFlight = true;
       send(MSG.STEPS, sendable.version, batch, sendable.clientID);
     }
   };
@@ -355,6 +388,9 @@ export function initCollab(
           return;
         }
         documentMode = mode;
+        // Fresh session state: nothing from the previous editor can
+        // still be awaiting confirmation (#15146).
+        stepsInFlight = false;
         console.log("[collab] Received Init, version:", version, "mode:", mode);
 
         if (!editorInstance) {
@@ -447,7 +483,12 @@ export function initCollab(
             // 3. Rebase any unconfirmed local steps over remote steps
             const tr = receiveTransaction(editorInstance.view.state, parsedSteps, clientIDs);
             editorInstance.view.dispatch(tr);
+            // Whatever this Update confirmed, the in-flight batch's
+            // steps are now part of the confirmed history (or were
+            // rebased over remote steps): a new batch may go out.
+            stepsInFlight = false;
             console.log("[collab] Applied transaction, new version:", getVersion(editorInstance.view.state));
+            applyFailureStreak = 0;
             // If this update confirmed one of our batches and more steps are
             // still pending (an oversized transaction chunked by stepBatch),
             // send the next batch now - no new editor:change event fires for
@@ -456,13 +497,25 @@ export function initCollab(
             handleEditorChange();
           } catch (err) {
             // Step application failed — editor state is desynchronized.
-            // Trigger reconnect to get fresh Init + catch-up from server.
-            console.error("[collab] Failed to apply steps, reconnecting:", err);
+            // Trigger reconnect to get fresh Init + catch-up from server,
+            // unless the same failure keeps coming back after fresh Inits
+            // (#1618): then retrying cannot help, so stop and say so.
+            applyFailureStreak++;
+            stepsInFlight = false;
             connected = false;
             intentionalClose = true;
             if (currentWs) {
               currentWs.close(4001, "Step apply failure");
             }
+            if (applyFailureStreak >= MAX_APPLY_FAILURES) {
+              console.error(
+                `[collab] Failed to apply steps ${applyFailureStreak} times in a row; not reconnecting:`,
+                err,
+              );
+              updateStatus("error");
+              break;
+            }
+            console.error("[collab] Failed to apply steps, reconnecting:", err);
             scheduleReconnect();
           }
         }
@@ -534,6 +587,7 @@ export function initCollab(
         // the server will send a fresh Init with the correct state
         if (typeof error === "string" && (error.includes("Version mismatch") || error.includes("desynchronized"))) {
           console.log("[collab] Recoverable error — scheduling reconnect to resync:", error);
+          stepsInFlight = false;
           connected = false;
           intentionalClose = true;
           if (currentWs) {
@@ -541,6 +595,10 @@ export function initCollab(
           }
           scheduleReconnect();
         } else {
+          // The batch this error answers will never confirm; release
+          // the in-flight latch so the next edit can resubmit the
+          // still-unconfirmed steps instead of wedging sync (#15146).
+          stepsInFlight = false;
           updateStatus("error");
         }
         break;
@@ -683,7 +741,7 @@ export function initCollab(
       // the URL to avoid leaking in logs/Referer headers over HTTPS.
       if (currentToken) {
         const authData = packr.pack([MSG.AUTH, currentToken]);
-        socket.send(authData);
+        socket.send(toArrayBuffer(authData));
         console.log("[collab] Sent AUTH message");
       }
       flushQueue();

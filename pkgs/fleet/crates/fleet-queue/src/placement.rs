@@ -17,12 +17,15 @@
 //!
 //! Sessions are server-side records keyed by an unguessable handle
 //! (`fp_` + 128-bit random), so any client can reconnect:
-//! `repo-queue session status|result|list`. STOPGAP (labeled, per
-//! the spec): records live in a local JSON store at
-//! `~/.local/state/fleet-place/sessions.json` — the same path and
-//! record shape the reference implementation used, so records
-//! migrate rather than being redesigned when the designed
-//! `agent.placement_sessions` table lands in the queue backend.
+//! `repo-queue session inspect|status|result|list`. Records live in the
+//! local JSON store at `~/.local/state/fleet-place/sessions.json`
+//! — the same path and record shape the reference implementation
+//! used — and mirror best-effort to the queue backend's
+//! `placement_sessions` table (#13146; the designed home the intake
+//! spec pointed at), so a handle resolves from any seat. The local
+//! store remains the always-available fallback and the only input
+//! to placement decisions: the mirror can neither fail nor stall a
+//! dispatch, and `FLEET_PLACE_REMOTE=off` disables it.
 //!
 //! Client interface (frozen v1):
 //!   repo-queue dispatch --repo <owner/name> --command '<cmd>'
@@ -32,7 +35,7 @@
 //!       [--dispatch] [--json] [--registry PATH]
 //!     Dry-run unless --dispatch. Prints the decision and, when a
 //!     session is written, its handle.
-//!   repo-queue session status HANDLE | result HANDLE |
+//!   repo-queue session inspect HANDLE [--json] | status HANDLE | result HANDLE |
 //!              list [--mine] [--json]
 //!   repo-queue surfaces [--registry PATH]
 //!
@@ -140,6 +143,13 @@ pub struct Job {
     pub actions_cache: Option<String>,
     pub actions_cache_restore_keys: Vec<String>,
     pub allow_paid_blacksmith: f64,
+    /// Workflow job timeout (`--timeout-minutes`, 5–120). None leaves
+    /// the workflow's own default (60) in force (#13178).
+    pub timeout_minutes: Option<u32>,
+    /// The placement session handle this dispatch belongs to. Not part
+    /// of the stored job: it travels as the `dispatch_id` input so the
+    /// run's display title names the session (#13178).
+    pub session_handle: Option<String>,
 }
 
 impl Job {
@@ -159,6 +169,7 @@ impl Job {
             "actions_cache": self.actions_cache,
             "actions_cache_restore_keys": self.actions_cache_restore_keys,
             "allow_paid_blacksmith": self.allow_paid_blacksmith,
+            "timeout_minutes": self.timeout_minutes,
         })
     }
 
@@ -177,7 +188,57 @@ impl Job {
         }
         Value::Object(out)
     }
+
+    /// Rebuild a job from its stored record — the `session status`
+    /// grant path re-dispatches a coordinator-queued session from the
+    /// job its dispatch pass committed. Unknown or missing fields
+    /// fall back to the dispatch defaults, exactly as the flag
+    /// parser would supply them.
+    fn from_json(v: &Value) -> Option<Job> {
+        let repo = v.get("repo")?.as_str()?.to_string();
+        let command = v.get("command")?.as_str()?.to_string();
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        Some(Job {
+            repo,
+            command,
+            git_ref: s("ref").unwrap_or_default(),
+            runner: s("runner").unwrap_or_else(|| "auto".to_string()),
+            platform: s("platform").unwrap_or_else(|| "linux".to_string()),
+            container: s("container"),
+            surface_pin: s("surface_pin"),
+            preferred_surface: s("preferred_surface"),
+            previous_run_id: v.get("previous_run_id").and_then(|x| x.as_i64()),
+            previous_run_repo: s("previous_run_repo"),
+            push_nix_cache: v
+                .get("push_nix_cache")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false),
+            actions_cache: s("actions_cache"),
+            actions_cache_restore_keys: v
+                .get("actions_cache_restore_keys")
+                .and_then(|x| x.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            allow_paid_blacksmith: v
+                .get("allow_paid_blacksmith")
+                .and_then(|x| x.as_f64())
+                .unwrap_or(0.0),
+            timeout_minutes: v
+                .get("timeout_minutes")
+                .and_then(|x| x.as_u64())
+                .and_then(|t| u32::try_from(t).ok())
+                .filter(|t| TIMEOUT_MINUTES_RANGE.contains(t)),
+            session_handle: None,
+        })
+    }
 }
+
+/// The range fleet-command.yml accepts for its `timeout_minutes` input.
+pub const TIMEOUT_MINUTES_RANGE: std::ops::RangeInclusive<u32> = 5..=120;
 
 // ----------------------------------------------------------------- context
 
@@ -189,6 +250,7 @@ impl Job {
 pub struct Ctx {
     pub owners: Value,
     pub owner_load: HashMap<String, (i64, i64)>, // owner -> (running, queued)
+    pub owner_load_coverage: HashMap<String, LoadCoverage>,
     pub owner_last_dispatch: HashMap<String, i64>,
     pub surface_last_dispatch: HashMap<String, i64>,
     pub owner_load_overridden: Vec<String>,
@@ -208,250 +270,107 @@ impl Ctx {
     }
 }
 
-// ------------------------------------------------------- side-effect surface
+/// How completely an owner's live load was observed while building
+/// the context. The collector counts running+queued runs per owner
+/// through the GitHub API; every required read either yields a count
+/// or is recorded as missing, so a zero is only ever reported as a
+/// *measured* zero when every read succeeded. Before this existed, a
+/// missing token, a 403, or a malformed 200 all collapsed to the
+/// same numeric 0 as a genuinely idle account (issue #13611).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadCoverageStatus {
+    /// Every required host/status read returned a valid count.
+    Measured,
+    /// Some reads returned counts; the rest are missing. The known
+    /// subtotal is a lower bound on the owner's true load.
+    Partial,
+    /// No read returned a count; the owner's load is unknown.
+    Unknown,
+    /// The load was supplied by the explicit `--assume-owner-load`
+    /// simulation override, not read from GitHub.
+    Simulated,
+}
 
-/// The boundary between the pure placement logic and the world:
-/// the GitHub API (as the App), the fleet-paperwork token flow, and
-/// the `gh codespace` surface. Production uses [`RealGh`]; tests
-/// substitute a fake.
-pub trait Gh {
-    /// An installation token for the repo's owner via the
-    /// fleet-paperwork helper, or None when the app does not cover
-    /// the repo / the helper is unavailable.
-    fn mint_token(&self, repo: &str) -> Option<String>;
-    /// Like the reference's app_token(): minting is mandatory on the
-    /// dispatch path — a surface the app cannot reach is ineligible,
-    /// loudly.
-    fn app_token(&self, repo: &str) -> R<String> {
-        self.mint_token(repo).ok_or_else(|| {
-            Die(format!(
-                "app token mint failed for {repo} (app does not cover it, \
-                 or the fleet-paperwork helper is unavailable) — surface \
-                 is ineligible for app dispatch until covered"
-            ))
+impl LoadCoverageStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LoadCoverageStatus::Measured => "measured",
+            LoadCoverageStatus::Partial => "partial",
+            LoadCoverageStatus::Unknown => "unknown",
+            LoadCoverageStatus::Simulated => "simulated",
+        }
+    }
+}
+
+/// Per-owner load-read coverage: what was observed, what is known,
+/// and what could not be read. Carried into the decision JSON so an
+/// operator can tell a measured idle account from an unreadable one.
+#[derive(Debug, Clone)]
+pub struct LoadCoverage {
+    pub status: LoadCoverageStatus,
+    pub known_running: i64,
+    pub known_queued: i64,
+    pub cap: i64,
+    pub read_at: i64,
+    pub source: String,
+    pub missing_reads: Vec<String>,
+}
+
+impl LoadCoverage {
+    /// The observed running+queued subtotal: exact for measured and
+    /// simulated coverage, a lower bound for partial coverage.
+    pub fn known_load(&self) -> i64 {
+        self.known_running.saturating_add(self.known_queued)
+    }
+
+    /// A numeric free-slot estimate is only meaningful when the
+    /// load figure is complete (measured) or an explicitly labeled
+    /// simulation. Partial coverage still proves saturation when
+    /// the known subtotal already reaches the cap.
+    pub fn estimated_free(&self, cap: i64) -> Option<i64> {
+        match self.status {
+            LoadCoverageStatus::Measured | LoadCoverageStatus::Simulated => {
+                Some((cap - self.known_load()).max(0))
+            }
+            LoadCoverageStatus::Partial if self.known_load() >= cap => Some(0),
+            _ => None,
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "status": self.status.as_str(),
+            "known_running": self.known_running,
+            "known_queued": self.known_queued,
+            "known_load": self.known_load(),
+            "cap": self.cap,
+            "read_at": self.read_at,
+            "source": self.source,
+            "missing_reads": self.missing_reads,
         })
     }
-    /// The signed-in user's own token, for a surface whose registry
-    /// entry says `"dispatch_as": "user"`. Dispatching a workflow with
-    /// a token the fleet already holds is a routine operation
-    /// (FDR-0013), so a surface the App is not installed on is still
-    /// usable. None where no user token is available.
-    fn user_token(&self) -> Option<String> {
-        None
-    }
-    fn api(&self, method: &str, path: &str, token: &str, body: Option<&Value>) -> R<(u16, Value)>;
-    /// `gh codespace list --json name,repository,state`, parsed.
-    fn codespace_list(&self) -> R<Vec<Value>>;
-    /// `gh codespace ssh -c NAME -- COMMAND`; returns the exit code.
-    fn codespace_ssh(&self, name: &str, command: &str) -> R<i32>;
-    /// Like codespace_ssh but also returns trimmed stdout (used to
-    /// validate the reused codespace's checked-out revision).
-    fn codespace_ssh_capture(&self, name: &str, command: &str) -> R<(i32, String)> {
-        Ok((self.codespace_ssh(name, command)?, String::new()))
-    }
-    fn sleep_secs(&self, secs: u64) {
-        std::thread::sleep(Duration::from_secs(secs));
-    }
-    fn now_epoch(&self) -> i64 {
-        now_epoch()
-    }
 }
 
-struct RealGh {
-    agent: ureq::Agent,
-    tokens: RefCell<HashMap<String, String>>,
-    /// The user's token, looked up at most once per run: a miss is
-    /// remembered too, so a cascade over several `dispatch_as: user`
-    /// surfaces does not repeat a slow lookup.
-    user: RefCell<Option<Option<String>>>,
+/// The `owner_load_coverage` fragment of the decision JSON, keyed
+/// by owner in sorted order so the output is deterministic.
+pub fn owner_load_coverage_json(ctx: &Ctx) -> Value {
+    let mut owners: Vec<&String> = ctx.owner_load_coverage.keys().collect();
+    owners.sort();
+    let mut out = Map::new();
+    for owner in owners {
+        out.insert(owner.clone(), ctx.owner_load_coverage[owner].to_json());
+    }
+    Value::Object(out)
 }
 
-/// The fleet-secrets name of the `gh` hosts file (the personal leg
-/// `fleet gh` uses).
-const USER_HOSTS_SECRET: &str = "github-cli.hosts-yml";
-
-/// The `oauth_token` value in gh's hosts.yml content. Line-shaped on
-/// purpose, like `fleet gh`'s own reader: the file is a small
-/// fixed-shape config.
-fn hosts_yml_token(hosts_yml: &str) -> Option<String> {
-    hosts_yml.lines().find_map(|line| {
-        let rest = line.trim().strip_prefix("oauth_token:")?;
-        let value = rest.trim().trim_matches('"').trim_matches('\'');
-        (!value.is_empty()).then(|| value.to_string())
-    })
-}
-
-/// The first usable token out of an ordered list of lookups; a
-/// lookup that yields only whitespace counts as a miss.
-fn first_token(lookups: &[&dyn Fn() -> Option<String>]) -> Option<String> {
-    lookups
-        .iter()
-        .filter_map(|lookup| lookup())
-        .map(|t| t.trim().to_string())
-        .find(|t| !t.is_empty())
-}
-
-impl RealGh {
-    fn new() -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .into();
-        RealGh {
-            agent,
-            user: RefCell::new(None),
-            tokens: RefCell::new(HashMap::new()),
-        }
-    }
-}
-
-fn paperwork_path() -> String {
-    std::env::var("FLEET_PAPERWORK").unwrap_or_else(|_| {
-        format!(
-            "{}/git/code/infra/fleet-paperwork/fleet_paperwork.py",
-            home_dir()
-        )
-    })
-}
-
-fn home_dir() -> String {
-    std::env::var("HOME").unwrap_or_default()
-}
-
-impl Gh for RealGh {
-    /// Where the user's token comes from, cheapest first: the
-    /// environment, the seat's own `gh` login, then the fleet secrets
-    /// chain by name (the same hosts file `fleet gh` reads). The
-    /// value goes into Authorization headers only.
-    fn user_token(&self) -> Option<String> {
-        if let Some(known) = self.user.borrow().as_ref() {
-            return known.clone();
-        }
-        let from_env = || {
-            ["GH_TOKEN", "GITHUB_TOKEN"]
-                .iter()
-                .filter_map(|k| std::env::var(k).ok())
-                .find(|v| !v.trim().is_empty())
-        };
-        let from_gh = || {
-            let out = std::process::Command::new("gh")
-                .args(["auth", "token"])
-                .stderr(std::process::Stdio::null())
-                .output()
-                .ok()?;
-            out.status
-                .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).to_string())
-        };
-        let from_secrets = || {
-            let config = fleet_config::Config::load().unwrap_or_default();
-            let hosts = fleet_secrets::Resolver::default_chain(&config)
-                .resolve(USER_HOSTS_SECRET)
-                .ok()?;
-            hosts_yml_token(hosts.expose())
-        };
-        let found = first_token(&[&from_env, &from_gh, &from_secrets]);
-        *self.user.borrow_mut() = Some(found.clone());
-        found
-    }
-
-    fn mint_token(&self, repo: &str) -> Option<String> {
-        if let Some(tok) = self.tokens.borrow().get(repo) {
-            return Some(tok.clone());
-        }
-        let path = paperwork_path();
-        if !std::path::Path::new(&path).exists() {
-            return None;
-        }
-        let out = std::process::Command::new("python3")
-            .args([&path, "token", "--repo", repo])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let tok = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if tok.is_empty() {
-            return None;
-        }
-        self.tokens
-            .borrow_mut()
-            .insert(repo.to_string(), tok.clone());
-        Some(tok)
-    }
-
-    fn api(&self, method: &str, path: &str, token: &str, body: Option<&Value>) -> R<(u16, Value)> {
-        let url = if path.starts_with("http") {
-            path.to_string()
-        } else {
-            format!("https://api.github.com{path}")
-        };
-        let auth = format!("Bearer {token}");
-        let mut resp = if method == "POST" {
-            self.agent
-                .post(&url)
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", &auth)
-                .send_json(body.cloned().unwrap_or_else(|| json!({})))
-                .map_err(|e| Die(format!("github api {method} {path}: {e}")))?
-        } else {
-            self.agent
-                .get(&url)
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", &auth)
-                .call()
-                .map_err(|e| Die(format!("github api {method} {path}: {e}")))?
-        };
-        let status = resp.status().as_u16();
-        let text = resp.body_mut().read_to_string().unwrap_or_default();
-        let payload = if text.trim().is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(&text).unwrap_or_else(|_| json!({ "message": text }))
-        };
-        Ok((status, payload))
-    }
-
-    fn codespace_list(&self) -> R<Vec<Value>> {
-        let out = std::process::Command::new("gh")
-            .args(["codespace", "list", "--json", "name,repository,state"])
-            .output()
-            .map_err(|e| Die(format!("gh codespace list: {e}")))?;
-        if !out.status.success() {
-            return die(format!(
-                "gh codespace list failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if text.is_empty() {
-            return Ok(vec![]);
-        }
-        serde_json::from_str(&text).map_err(|e| Die(format!("gh codespace list json: {e}")))
-    }
-
-    fn codespace_ssh(&self, name: &str, command: &str) -> R<i32> {
-        let out = std::process::Command::new("gh")
-            .args(["codespace", "ssh", "-c", name, "--", command])
-            .output()
-            .map_err(|e| Die(format!("gh codespace ssh: {e}")))?;
-        Ok(out.status.code().unwrap_or(-1))
-    }
-
-    fn codespace_ssh_capture(&self, name: &str, command: &str) -> R<(i32, String)> {
-        let out = std::process::Command::new("gh")
-            .args(["codespace", "ssh", "-c", name, "--", command])
-            .output()
-            .map_err(|e| Die(format!("gh codespace ssh: {e}")))?;
-        Ok((
-            out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).trim().to_string(),
-        ))
-    }
-}
+// ------------------------------------------------------- side-effect surface
+// Live GitHub surface — see placement/gh.rs (split for #16255);
+// `Gh` is re-exported here so `&dyn Gh` paths are unchanged.
+mod gh;
+pub use gh::Gh;
+pub(crate) use gh::{
+    RealGh, first_token, home_dir, hosts_yml_token, is_app_installation_token, pick_user_token,
+};
 
 // ---------------------------------------------------------------- registry
 
@@ -463,6 +382,23 @@ fn surf_str<'a>(surface: &'a Value, key: &str) -> &'a str {
 /// the App's installation token (registry field `dispatch_as`).
 fn dispatches_as_user(surface: &Value) -> bool {
     surf_str(surface, "dispatch_as") == "user"
+}
+
+/// The identity a surface dispatches as, for a session record's
+/// `actor` (#13178): the user's own credentials for a `dispatch_as:
+/// user` surface or a codespace, no remote identity for a laptop
+/// handoff, else the GitHub App installation. `None` (nothing chosen)
+/// records that no dispatch happened.
+pub(crate) fn dispatch_actor(surface: Option<&Value>) -> &'static str {
+    let Some(surface) = surface else {
+        return "none (no surface dispatched)";
+    };
+    match surf_str(surface, "kind") {
+        "laptop" => "laptop handoff (no remote dispatch)",
+        "codespace" => "user gh CLI credentials (codespace)",
+        _ if dispatches_as_user(surface) => "user token (dispatch_as: user)",
+        _ => "developing-today[bot] (GitHub App dispatch)",
+    }
 }
 
 /// The token a surface's API calls use, when one is available: the
@@ -634,1053 +570,29 @@ fn find_surface<'a>(registry: &'a Value, id: &str) -> Option<&'a Value> {
 
 // ------------------------------------------------------------ session store
 
-fn state_dir() -> String {
-    std::env::var("FLEET_PLACE_STATE")
-        .unwrap_or_else(|_| format!("{}/.local/state/fleet-place", home_dir()))
-}
-
-fn state_file() -> String {
-    format!("{}/sessions.json", state_dir())
-}
-
-/// Interprocess lock for the session store: a lock directory
-/// created with create_dir (atomic) next to the store file.
-/// Holders write pid+epoch into it; a lock older than 120s is
-/// stale (crashed holder) and is broken. This serializes the
-/// store's read-modify-write transactions so concurrent
-/// dispatches/status calls cannot drop each other's sessions
-/// (Codex P1 on PR #8325).
-struct StoreLock {
-    dir: String,
-}
-
-impl StoreLock {
-    fn acquire() -> R<StoreLock> {
-        let dir = format!("{}/sessions.lockdir", state_dir());
-        std::fs::create_dir_all(state_dir())
-            .map_err(|e| Die(format!("cannot create state dir: {e}")))?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            match std::fs::create_dir(&dir) {
-                Ok(()) => {
-                    let _ = std::fs::write(
-                        format!("{dir}/owner"),
-                        format!("{} {}", std::process::id(), now_epoch()),
-                    );
-                    return Ok(StoreLock { dir });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = std::fs::metadata(&dir)
-                        .and_then(|m| m.modified())
-                        .map(|t| t.elapsed().map(|d| d.as_secs() > 120).unwrap_or(false))
-                        .unwrap_or(false);
-                    if stale {
-                        let _ = std::fs::remove_dir_all(&dir);
-                        continue;
-                    }
-                    if std::time::Instant::now() > deadline {
-                        return die(format!(
-                            "session store is locked by another fleet-place process ({dir}); retry shortly"
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(e) => {
-                    return die(format!("cannot lock session store {dir}: {e}"));
-                }
-            }
-        }
-    }
-}
-
-impl Drop for StoreLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn with_store_lock<T>(f: impl FnOnce() -> R<T>) -> R<T> {
-    let _guard = StoreLock::acquire()?;
-    f()
-}
-
-/// Commit one new session record (and optionally its Blacksmith
-/// ledger entry) under the store lock, merging into the CURRENT
-/// store on disk — records written by other processes since this
-/// process loaded its snapshot are preserved.
-fn commit_new_session(rec: &Value, blacksmith_entry: Option<&Value>) -> R<()> {
-    let handle = rec
-        .get("handle")
-        .and_then(|h| h.as_str())
-        .unwrap_or("")
-        .to_string();
-    with_store_lock(|| {
-        let mut store = load_store();
-        if let Some(sessions) = store["sessions"].as_object_mut() {
-            sessions.insert(handle.clone(), rec.clone());
-        }
-        if let Some(entry) = blacksmith_entry {
-            if let Some(arr) = store["blacksmith_dispatches"].as_array_mut() {
-                let exists = arr
-                    .iter()
-                    .any(|d| d.get("handle").and_then(|h| h.as_str()) == Some(handle.as_str()));
-                if !exists {
-                    arr.push(entry.clone());
-                }
-            }
-        }
-        save_store(&store)
-    })
-}
-
-fn load_store() -> Value {
-    let path = state_file();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            return v;
-        }
-    }
-    json!({ "sessions": {}, "blacksmith_dispatches": [] })
-}
-
-fn save_store(store: &Value) -> R<()> {
-    let dir = state_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| Die(format!("cannot create state dir {dir}: {e}")))?;
-    let path = state_file();
-    let tmp = format!("{path}.tmp{}", std::process::id());
-    let mut text = serde_json::to_string_pretty(store).unwrap_or_default();
-    text.push('\n');
-    // Keys sorted for a stable store file, as the reference wrote it.
-    let text = sort_json_keys(&text);
-    std::fs::write(&tmp, text)
-        .and_then(|_| std::fs::rename(&tmp, &path))
-        .map_err(|e| Die(format!("cannot write session store {path}: {e}")))
-}
-
-fn sort_json_keys(text: &str) -> String {
-    fn sort(v: &Value) -> Value {
-        match v {
-            Value::Object(m) => {
-                let mut keys: Vec<&String> = m.keys().collect();
-                keys.sort();
-                let mut out = Map::new();
-                for k in keys {
-                    out.insert(k.clone(), sort(&m[k]));
-                }
-                Value::Object(out)
-            }
-            Value::Array(a) => Value::Array(a.iter().map(sort).collect()),
-            other => other.clone(),
-        }
-    }
-    match serde_json::from_str::<Value>(text) {
-        Ok(v) => serde_json::to_string_pretty(&sort(&v)).unwrap_or_else(|_| text.to_string()),
-        Err(_) => text.to_string(),
-    }
-}
-
-fn new_handle<Src: rand_source::RandSource>(rng: &Src) -> String {
-    let bytes = rng.bytes16();
-    let mut out = String::with_capacity(35);
-    out.push_str("fp_");
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
-}
-
-/// Randomness for handles, behind a tiny seam so tests are
-/// deterministic. Production reads /dev/urandom.
-mod rand_source {
-    pub trait RandSource {
-        fn bytes16(&self) -> [u8; 16];
-    }
-    pub struct URandom;
-    impl RandSource for URandom {
-        fn bytes16(&self) -> [u8; 16] {
-            use std::io::Read;
-            let mut buf = [0u8; 16];
-            // Read exactly 16 bytes: /dev/urandom is an endless
-            // stream, so a read-to-end here would never return.
-            if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-                if f.read_exact(&mut buf).is_ok() {
-                    return buf;
-                }
-            }
-            // Fallback: time + pid mixing (never expected on Linux).
-            let seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0)
-                ^ (std::process::id() as u64) << 32;
-            let mut x = seed | 1;
-            for b in buf.iter_mut() {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                *b = (x >> 32) as u8;
-            }
-            buf
-        }
-    }
-}
-
-fn submitted_by() -> String {
-    let user = std::env::var("USER").unwrap_or_else(|_| "unknown".to_string());
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "unknown".to_string());
-    format!("{user}@{host}")
-}
+mod store;
+pub(crate) use store::rand_source;
+pub use store::registry_without_surfaces;
+pub(crate) use store::state_file;
+pub(crate) use store::{
+    commit_new_session, failed_session_record, load_store, new_handle, save_store, submitted_by,
+    with_store_lock,
+};
 
 // ---------------------------------------------------------------- adapters
 
-#[derive(Debug, Clone)]
-pub struct Capacity {
-    pub summary: String,
-    pub free_slots: Option<i64>,
-    pub remaining_total_minutes: Option<f64>,
-}
-
-#[derive(Debug, Default)]
-pub struct DispatchResult {
-    pub run_id: Option<i64>,
-    pub run_url: Option<String>,
-    pub note: Option<String>,
-    pub codespace: Option<String>,
-    /// Set when the dispatch itself already knows the terminal
-    /// outcome (Codespace ssh exit code), so the session record
-    /// is terminal from the start instead of stuck `dispatched`.
-    pub terminal_state: Option<String>,
-}
-
-/// One adapter per registry `kind` (spec: "Adapters per placement
-/// kind"). Adding a placement type = a new adapter here plus a new
-/// `kind` value in the registry; the cascade below does not change.
-pub trait Adapter {
-    fn kind(&self) -> &'static str;
-    fn surface(&self) -> &Value;
-    fn eligible(&self, job: &Job, ctx: &Ctx, gh: &dyn Gh) -> (bool, String);
-    fn capacity(&self, job: &Job, ctx: &Ctx) -> Capacity;
-    fn dispatch(&self, job: &Job, gh: &dyn Gh) -> R<DispatchResult>;
-    fn status(&self, session: &Value, gh: &dyn Gh) -> String {
-        session
-            .get("state")
-            .and_then(|s| s.as_str())
-            .unwrap_or("unknown")
-            .to_string()
-    }
-}
-
-fn base_eligible(surface: &Value, job: &Job) -> (bool, String) {
-    let status = surf_str(surface, "status");
-    if status != "active" {
-        return (false, format!("surface status is '{status}', not 'active'"));
-    }
-    let dispatch_as = surf_str(surface, "dispatch_as");
-    if !matches!(dispatch_as, "" | "app" | "user") {
-        return (
-            false,
-            format!("surface dispatch_as is '{dispatch_as}', not 'app' or 'user'"),
-        );
-    }
-    if !surface_targets_job(surface, job) {
-        return (
-            false,
-            format!("{} is not in this surface's targets", job.repo),
-        );
-    }
-    (true, "eligible".to_string())
-}
-
-/// The dispatch_id for a surface whose workflow declares a
-/// `dispatch_id` input (registry flag `dispatch_id_input`, set for
-/// org-run.yml and dezren39/fleet's fleet-run.yml, which surface it
-/// in the run display title via `run-name:` — issue #8371). A fresh
-/// fp_ handle per dispatch. Surfaces without the flag get None:
-/// GitHub rejects dispatch inputs the workflow does not declare,
-/// so those keep the snapshot-exclusion fallback in correlate_run.
-fn dispatch_id_for(surface: &Value) -> Option<String> {
-    if surface.get("dispatch_id_input").and_then(|v| v.as_bool()) == Some(true) {
-        Some(new_handle(&rand_source::URandom))
-    } else {
-        None
-    }
-}
-
-/// Pick the run a dispatch created out of a workflow run list.
-/// Runs in the pre-dispatch snapshot (before_ids) and runs created
-/// before `since` are never candidates. With a dispatch_id, only a
-/// run whose display_title carries the id is a candidate — exact
-/// correlation even when another dispatch of the same workflow
-/// lands in the same poll window (issue #8371). Without one, the
-/// earliest new run wins (the snapshot-exclusion fallback).
-fn correlate_run(
-    runs: &[Value],
-    before_ids: &std::collections::HashSet<i64>,
-    since: i64,
-    dispatch_id: Option<&str>,
-) -> Option<(i64, String)> {
-    let mut candidates: Vec<(i64, i64, String)> = Vec::new();
-    for r in runs {
-        let id = r.get("id").and_then(|i| i.as_i64()).unwrap_or(0);
-        if before_ids.contains(&id) {
-            continue;
-        }
-        let created = r
-            .get("created_at")
-            .and_then(|c| c.as_str())
-            .and_then(parse_iso)
-            .unwrap_or(0);
-        if created < since {
-            continue;
-        }
-        if let Some(d) = dispatch_id {
-            let title = r
-                .get("display_title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if !title.contains(d) {
-                continue;
-            }
-        }
-        candidates.push((
-            created,
-            id,
-            r.get("html_url")
-                .and_then(|u| u.as_str())
-                .unwrap_or("")
-                .to_string(),
-        ));
-    }
-    candidates.sort();
-    candidates
-        .into_iter()
-        .next()
-        .map(|(_created, id, url)| (id, url))
-}
-
-pub struct GithubActionsAdapter {
-    surface: Value,
-    /// The runner this adapter dispatches: "github" for the plain
-    /// adapter, "blacksmith" for the Blacksmith variant (the
-    /// reference models Blacksmith as a subclass overriding
-    /// runner_name).
-    force_runner: &'static str,
-}
-
-impl GithubActionsAdapter {
-    /// The fleet-run workflow inputs for a job. Cache options travel
-    /// in a `jobs` entry (the workflows that accept bare repo/command
-    /// inputs ignore entry fields they do not know); the `runner`
-    /// input is sent only when it changes something (blacksmith) —
-    /// upstream's fleet-run rejects unknown inputs.
-    fn workflow_inputs(&self, job: &Job, dispatch_id: Option<&str>) -> Value {
-        if surf_str(&self.surface, "workflow") == "fleet-command.yml" {
-            let mut inputs = Map::new();
-            inputs.insert("repo".into(), json!(job.repo));
-            inputs.insert("command".into(), json!(job.command));
-            inputs.insert("runner".into(), json!(self.runner_name(job)));
-            inputs.insert("platform".into(), json!(job.platform));
-            if !job.git_ref.is_empty() {
-                inputs.insert("ref".into(), json!(job.git_ref));
-            }
-            if self.surface.get("container_input").and_then(Value::as_bool) == Some(true) {
-                if let Some(container) = &job.container {
-                    inputs.insert("container_image".into(), json!(container));
-                }
-            }
-            if let Some(cache) = &job.actions_cache {
-                let (key, path) = cache.split_once(':').unwrap_or((cache.as_str(), "."));
-                inputs.insert("actions_cache_key".into(), json!(key));
-                inputs.insert("actions_cache_path".into(), json!(path));
-                inputs.insert(
-                    "actions_cache_restore_keys".into(),
-                    json!(job.actions_cache_restore_keys.join("\n")),
-                );
-            }
-            if job.push_nix_cache {
-                inputs.insert("push_nix_cache".into(), json!(true));
-            }
-            if self
-                .surface
-                .get("previous_run_id_input")
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                if let Some(run_id) = job.previous_run_id {
-                    inputs.insert("previous_run_id".into(), json!(run_id.to_string()));
-                }
-                if let Some(repo) = &job.previous_run_repo {
-                    inputs.insert("previous_run_repo".into(), json!(repo));
-                }
-            }
-            if let Some(id) = dispatch_id {
-                inputs.insert("dispatch_id".into(), json!(id));
-            }
-            return Value::Object(inputs);
-        }
-        let mut entry = Map::new();
-        entry.insert("repo".into(), json!(job.repo));
-        entry.insert("command".into(), json!(job.command));
-        if !job.git_ref.is_empty() {
-            entry.insert("ref".into(), json!(job.git_ref));
-        }
-        let mut cache = Map::new();
-        if job.push_nix_cache {
-            cache.insert("push_nix".into(), json!(true));
-        }
-        if let Some(ac) = &job.actions_cache {
-            let (key, path) = match ac.split_once(':') {
-                Some((key, path)) => (key, path),
-                None => (ac.as_str(), "."),
-            };
-            cache.insert("actions_key".into(), json!(key));
-            cache.insert("actions_path".into(), json!(path));
-        }
-        if !job.actions_cache_restore_keys.is_empty() {
-            cache.insert(
-                "actions_restore_keys".into(),
-                json!(job.actions_cache_restore_keys),
-            );
-        }
-        let has_artifact_input = self
-            .surface
-            .get("previous_run_id_input")
-            .and_then(Value::as_bool)
-            == Some(true);
-        let has_platform_input =
-            self.surface.get("platform_input").and_then(Value::as_bool) == Some(true);
-        if has_artifact_input {
-            if let Some(run_id) = job.previous_run_id {
-                entry.insert("previous_run_id".into(), json!(run_id.to_string()));
-            }
-            if let Some(repo) = &job.previous_run_repo {
-                entry.insert("previous_run_repo".into(), json!(repo));
-            }
-        }
-        if has_platform_input {
-            entry.insert("platform".into(), json!(job.platform));
-        }
-        let mut inputs = Map::new();
-        let needs_jobs = !cache.is_empty()
-            || (has_artifact_input && job.previous_run_id.is_some())
-            || (has_platform_input && job.platform != "linux");
-        if needs_jobs {
-            if !cache.is_empty() {
-                entry.insert("cache".into(), Value::Object(cache));
-            }
-            inputs.insert(
-                "jobs".into(),
-                json!(Value::Array(vec![Value::Object(entry)]).to_string()),
-            );
-            // org-run.yml declares the top-level `repo` input
-            // required even when `jobs` is given — retain it.
-            inputs.insert("repo".into(), json!(job.repo));
-        } else {
-            inputs.insert("repo".into(), json!(job.repo));
-            inputs.insert("command".into(), json!(job.command));
-        }
-        if has_artifact_input {
-            if let Some(run_id) = job.previous_run_id {
-                inputs.insert("previous_run_id".into(), json!(run_id.to_string()));
-            }
-            if let Some(repo) = &job.previous_run_repo {
-                inputs.insert("previous_run_repo".into(), json!(repo));
-            }
-        }
-        if has_platform_input {
-            inputs.insert("platform".into(), json!(job.platform));
-        }
-        if surf_str(&self.surface, "workflow") == "org-run.yml" {
-            // org-run's setup job defaults to a Blacksmith runner;
-            // pin it to this dispatch's provider so a GitHub-only
-            // dispatch does not silently consume Blacksmith
-            // minutes outside the budget/ledger (Codex P2).
-            inputs.insert("setup_runner".into(), json!(self.runner_name(job)));
-        }
-        if self.runner_name(job) == "blacksmith" {
-            inputs.insert("runner".into(), json!("blacksmith"));
-        }
-        if !job.git_ref.is_empty() {
-            inputs.insert("ref".into(), json!(job.git_ref));
-        }
-        if let Some(id) = dispatch_id {
-            inputs.insert("dispatch_id".into(), json!(id));
-        }
-        Value::Object(inputs)
-    }
-
-    fn runner_name(&self, _job: &Job) -> &'static str {
-        self.force_runner
-    }
-
-    fn dispatch_workflow(&self, job: &Job, gh: &dyn Gh) -> R<DispatchResult> {
-        let s = &self.surface;
-        let repo = surf_str(s, "repo").to_string();
-        let workflow = surf_str(s, "workflow").to_string();
-        let token = surface_token(s, gh).ok_or_else(|| Die(no_token_reason(s)))?;
-        let dispatch_id = dispatch_id_for(s);
-        let inputs = self.workflow_inputs(job, dispatch_id.as_deref());
-        // Correlate the created run with THIS dispatch (Codex P1
-        // on PR #8325, exact-id fix in issue #8371): when the
-        // workflow declares a dispatch_id input (dispatch_id_for),
-        // the id generated above travels with the dispatch and the
-        // workflow surfaces it in the run's display title, so
-        // correlate_run can match exactly this dispatch's run even
-        // when another dispatch lands in the same poll window.
-        // The pre-dispatch snapshot of existing run ids is kept
-        // for every surface: it is the only correlation for
-        // workflows without the input (the fallback), and with an
-        // id it still excludes runs that predate this dispatch.
-        let list_runs = |gh: &dyn Gh| -> R<Vec<Value>> {
-            let (_st, runs) = gh.api(
-                "GET",
-                &format!(
-                    "/repos/{repo}/actions/workflows/{workflow}/runs?event=workflow_dispatch&per_page=100"
-                ),
-                &token,
-                None,
-            )?;
-            Ok(runs
-                .get("workflow_runs")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default())
-        };
-        let before_ids: std::collections::HashSet<i64> = list_runs(gh)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|r| r.get("id").and_then(|i| i.as_i64()))
-            .collect();
-        let (status, payload) = gh.api(
-            "POST",
-            &format!("/repos/{repo}/actions/workflows/{workflow}/dispatches"),
-            &token,
-            Some(&json!({ "ref": "main", "inputs": inputs })),
-        )?;
-        if status != 204 {
-            return die(format!(
-                "dispatch to {} failed: HTTP {status}: {}",
-                surf_str(s, "id"),
-                payload
-                    .get("message")
-                    .map(|m| m.to_string())
-                    .unwrap_or_else(|| payload.to_string())
-            ));
-        }
-        // Find the run the dispatch created: the earliest run
-        // that was not in the pre-dispatch snapshot and was
-        // created at/after the dispatch instant.
-        let since = gh.now_epoch() - 5;
-        let mut found: Option<(i64, String)> = None;
-        for _ in 0..12 {
-            gh.sleep_secs(3);
-            // A failed run-list request after the POST was
-            // accepted (HTTP 204) must not abort the command: the
-            // job is already executing, and discarding the
-            // session would lose the reconnectable handle (and
-            // invite a duplicate submission). Treat it as "not
-            // visible yet" and keep polling; after the loop the
-            // caller records an accepted-but-unresolved session.
-            if let Some((id, url)) = correlate_run(
-                &list_runs(gh).unwrap_or_default(),
-                &before_ids,
-                since,
-                dispatch_id.as_deref(),
-            ) {
-                found = Some((id, url));
-                break;
-            }
-        }
-        match found {
-            Some((id, url)) => Ok(DispatchResult {
-                run_id: Some(id),
-                run_url: Some(url),
-                ..Default::default()
-            }),
-            None => Ok(DispatchResult {
-                note: Some(
-                    "dispatch accepted (HTTP 204) but the run did not appear \
-                     within ~40s; resolve it from the workflow's run list"
-                        .to_string(),
-                ),
-                ..Default::default()
-            }),
-        }
-    }
-
-    fn run_state(&self, session: &Value, gh: &dyn Gh) -> String {
-        let run_id = match session.get("run_id").and_then(|r| r.as_i64()) {
-            Some(id) => id,
-            None => {
-                return session
-                    .get("state")
-                    .and_then(|s| s.as_str())
-                    .unwrap_or("unknown")
-                    .to_string();
-            }
-        };
-        let repo = surf_str(&self.surface, "repo");
-        let token = match surface_token(&self.surface, gh) {
-            Some(t) => t,
-            None => {
-                return session
-                    .get("state")
-                    .and_then(|s| s.as_str())
-                    .unwrap_or("unknown")
-                    .to_string();
-            }
-        };
-        match gh.api(
-            "GET",
-            &format!("/repos/{repo}/actions/runs/{run_id}"),
-            &token,
-            None,
-        ) {
-            Ok((200, run)) => map_run_state(&run),
-            _ => session
-                .get("state")
-                .and_then(|s| s.as_str())
-                .unwrap_or("unknown")
-                .to_string(),
-        }
-    }
-}
-
-impl Adapter for GithubActionsAdapter {
-    fn kind(&self) -> &'static str {
-        "github-actions"
-    }
-    fn surface(&self) -> &Value {
-        &self.surface
-    }
-    fn eligible(&self, job: &Job, ctx: &Ctx, gh: &dyn Gh) -> (bool, String) {
-        let _ = ctx;
-        if job.platform == "macos"
-            && self.surface.get("platform_input").and_then(Value::as_bool) != Some(true)
-        {
-            return (
-                false,
-                "this surface workflow does not declare the macOS platform input".to_string(),
-            );
-        }
-        let (ok, why) = base_eligible(&self.surface, job);
-        if !ok {
-            return (ok, why);
-        }
-        if job.runner == "blacksmith" {
-            return (
-                false,
-                "job pins runner=blacksmith; this is a github-runner surface".to_string(),
-            );
-        }
-        // A surface the App cannot reach can never dispatch
-        // (Codex P2 on PR #8325): live token availability is part
-        // of eligibility, so an inaccessible surface cannot win
-        // the cascade and then abort at dispatch time.
-        let token = match surface_token(&self.surface, gh) {
-            Some(token) => token,
-            None => return (false, no_token_reason(&self.surface)),
-        };
-        if self
-            .surface
-            .get("public_targets_only")
-            .and_then(Value::as_bool)
-            == Some(true)
-        {
-            match gh.api("GET", &format!("/repos/{}", job.repo), &token, None) {
-                Ok((200, target))
-                    if target.get("private").and_then(Value::as_bool) == Some(false) => {}
-                Ok((200, _)) => {
-                    return (
-                        false,
-                        "this surface has no private-repository checkout token; target is not verified public"
-                            .to_string(),
-                    );
-                }
-                Ok((status, _)) => {
-                    return (
-                        false,
-                        format!(
-                            "cannot verify public target {} on this surface (HTTP {status})",
-                            job.repo
-                        ),
-                    );
-                }
-                Err(error) => {
-                    return (
-                        false,
-                        format!("cannot verify public target {}: {}", job.repo, error.0),
-                    );
-                }
-            }
-        }
-        (true, "eligible".to_string())
-    }
-    fn capacity(&self, job: &Job, ctx: &Ctx) -> Capacity {
-        let owner = surf_str(&self.surface, "owner");
-        let (running, queued) = ctx.owner_load.get(owner).copied().unwrap_or((0, 0));
-        let cap = if job.platform == "macos" {
-            // Count all host runs conservatively as potential macOS
-            // consumers so dispatch never oversubscribes the small pool.
-            let macos_cap = ctx
-                .owners
-                .get(owner)
-                .and_then(|value| value.get("concurrent_macos_cap"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            ctx.owner_cap(owner).min(macos_cap)
-        } else {
-            ctx.owner_cap(owner)
-        };
-        let active = running + queued;
-        let free = (cap - active).max(0);
-        Capacity {
-            summary: format!(
-                "owner {owner}: {active} active job(s) on fleet runner hosts \
-                 (proxy for account load) vs cap {cap} -> {free} free slot(s)"
-            ),
-            free_slots: Some(free),
-            remaining_total_minutes: None,
-        }
-    }
-    fn dispatch(&self, job: &Job, gh: &dyn Gh) -> R<DispatchResult> {
-        self.dispatch_workflow(job, gh)
-    }
-    fn status(&self, session: &Value, gh: &dyn Gh) -> String {
-        self.run_state(session, gh)
-    }
-}
-
-/// Map a GitHub Actions run onto the session state vocabulary.
-pub fn map_run_state(run: &Value) -> String {
-    let status = run.get("status").and_then(|s| s.as_str()).unwrap_or("");
-    match status {
-        "queued" | "waiting" | "pending" | "requested" => "queued".to_string(),
-        "in_progress" => "running".to_string(),
-        "completed" => match run.get("conclusion").and_then(|c| c.as_str()) {
-            Some("success") | Some("skipped") | Some("neutral") => "succeeded".to_string(),
-            Some("cancelled") => "cancelled".to_string(),
-            _ => "failed".to_string(),
-        },
-        _ => "unknown".to_string(),
-    }
-}
-
-pub struct BlacksmithAdapter {
-    inner: GithubActionsAdapter,
-}
-
-impl BlacksmithAdapter {
-    fn budget(&self, job: &Job, ctx: &Ctx) -> (f64, f64, f64) {
-        let b = self
-            .inner
-            .surface
-            .get("budget")
-            .cloned()
-            .unwrap_or(json!({}));
-        let free = b
-            .get("free_minutes_monthly")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(3000.0);
-        let paid_cap = b
-            .get("paid_cap_minutes")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0)
-            + job.allow_paid_blacksmith;
-        (free, paid_cap, ctx.blacksmith_used_minutes)
-    }
-}
-
-impl Adapter for BlacksmithAdapter {
-    fn kind(&self) -> &'static str {
-        "blacksmith"
-    }
-    fn surface(&self) -> &Value {
-        &self.inner.surface
-    }
-    fn eligible(&self, job: &Job, ctx: &Ctx, gh: &dyn Gh) -> (bool, String) {
-        if surf_str(&self.inner.surface, "owner") == "dezren39" {
-            return (
-                false,
-                "Blacksmith is orgs-only; never the personal copy".to_string(),
-            );
-        }
-        if job.platform != "linux" {
-            return (
-                false,
-                "Blacksmith surfaces provide Linux runners only".to_string(),
-            );
-        }
-        let (ok, why) = base_eligible(&self.inner.surface, job);
-        if !ok {
-            return (ok, why);
-        }
-        if job.runner == "github" {
-            return (false, "job pins runner=github".to_string());
-        }
-        if surface_token(&self.inner.surface, gh).is_none() {
-            return (false, no_token_reason(&self.inner.surface));
-        }
-        // The budget binds pinned surfaces too (Codex round-4 on
-        // PR #8325): a --surface pin is a placement choice, not a
-        // paid-usage authorization. Remaining minutes already include
-        // the registry paid cap and any explicit
-        // --allow-paid-blacksmith allowance carried on the job.
-        let (free, paid_cap, used) = self.budget(job, ctx);
-        if free + paid_cap - used <= 0.0 {
-            return (
-                false,
-                format!(
-                    "blacksmith budget spent: {used:.0} of {free:.0} free                      min/mo used (+{paid_cap:.0} paid cap allowed) \u{2014} \
-                     pass --allow-paid-blacksmith to authorize paid minutes"
-                ),
-            );
-        }
-        (true, "eligible".to_string())
-    }
-    fn capacity(&self, job: &Job, ctx: &Ctx) -> Capacity {
-        let (free, paid_cap, used) = self.budget(job, ctx);
-        let remaining = (free + paid_cap - used).max(0.0);
-        Capacity {
-            summary: format!(
-                "blacksmith budget: {used:.0} of {free} free min/mo used \
-                 (+{paid_cap:.0} paid cap allowed) -> {remaining:.0} min placeable"
-            ),
-            free_slots: None,
-            remaining_total_minutes: Some(remaining),
-        }
-    }
-    fn dispatch(&self, job: &Job, gh: &dyn Gh) -> R<DispatchResult> {
-        // Same workflow as the github-actions surface hosting it;
-        // the inner adapter carries force_runner = "blacksmith", so
-        // the workflow inputs carry runner=blacksmith.
-        self.inner.dispatch_workflow(job, gh)
-    }
-    fn status(&self, session: &Value, gh: &dyn Gh) -> String {
-        self.inner.run_state(session, gh)
-    }
-}
-
-pub struct CodespaceAdapter {
-    surface: Value,
-    scope: RefCell<Option<bool>>,
-}
-
-impl CodespaceAdapter {
-    fn scope_ok(&self, gh: &dyn Gh) -> bool {
-        let mut slot = self.scope.borrow_mut();
-        if let Some(v) = *slot {
-            return v;
-        }
-        let ok = gh.codespace_list().is_ok();
-        *slot = Some(ok);
-        ok
-    }
-}
-
-impl Adapter for CodespaceAdapter {
-    fn kind(&self) -> &'static str {
-        "codespace"
-    }
-    fn surface(&self) -> &Value {
-        &self.surface
-    }
-    fn eligible(&self, job: &Job, ctx: &Ctx, gh: &dyn Gh) -> (bool, String) {
-        // The surface's registry status is pending-scope while the
-        // OAuth scope is ungranted; the live probe is the real gate
-        // either way (reference behavior).
-        if !self.scope_ok(gh) {
-            return (
-                false,
-                "gh codespace list fails (codespace OAuth scope not granted \
-                 on this token) — surface pending-scope"
-                    .to_string(),
-            );
-        }
-        if job.platform != "linux" {
-            return (
-                false,
-                "Codespaces provide Linux workspaces only".to_string(),
-            );
-        }
-        let explicitly_selected = job.surface_pin.as_deref() == Some(surf_str(&self.surface, "id"))
-            || job.preferred_surface.as_deref() == Some(surf_str(&self.surface, "id"));
-        if !ctx.laptop_busy && !explicitly_selected {
-            return (
-                false,
-                "codespaces are the last resort: laptop is not marked \
-                 saturated, so this tier is not reached"
-                    .to_string(),
-            );
-        }
-        if !surface_targets_job(&self.surface, job) {
-            return (
-                false,
-                format!("{} is not in this surface's targets", job.repo),
-            );
-        }
-        (true, "eligible".to_string())
-    }
-    fn capacity(&self, _job: &Job, _ctx: &Ctx) -> Capacity {
-        let core_hours = self
-            .surface
-            .get("budget")
-            .and_then(|b| b.get("core_hours_monthly"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(180.0);
-        let max_live = self
-            .surface
-            .get("max_live")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(3);
-        Capacity {
-            summary: format!(
-                "codespace budget: {core_hours} core-hours/mo (Pro); \
-                 reuse-only, max {max_live} live"
-            ),
-            free_slots: None,
-            remaining_total_minutes: None,
-        }
-    }
-    fn dispatch(&self, job: &Job, gh: &dyn Gh) -> R<DispatchResult> {
-        let spaces = gh
-            .codespace_list()
-            .map_err(|_| Die("codespace list failed at dispatch time (scope lost?)".to_string()))?;
-        let space = spaces
-            .iter()
-            .find(|c| c.get("repository").and_then(|r| r.as_str()) == Some(job.repo.as_str()));
-        let space = match space {
-            Some(s) => s,
-            None => {
-                return die(format!(
-                    "codespace surface selected but no existing codespace for {} \
-                     to reuse — fleet-place never creates codespaces; create one \
-                     deliberately, then resubmit",
-                    job.repo
-                ));
-            }
-        };
-        let name = space
-            .get("name")
-            .and_then(|n| n.as_str())
-            .unwrap_or("")
-            .to_string();
-        // Honor the requested revision (Codex P2 on PR #8325):
-        // the reused codespace must be checked out at the
-        // requested ref; fleet-place validates and refuses rather
-        // than running against different code than the session
-        // records.
-        if !job.git_ref.is_empty() {
-            let esc = job.git_ref.replace('\'', "'\\''");
-            let (hcode, head) = gh.codespace_ssh_capture(&name, "git rev-parse HEAD")?;
-            let (tcode, target) = gh.codespace_ssh_capture(
-                &name,
-                &format!(
-                    "git rev-parse --verify '{esc}^{{commit}}' 2>/dev/null || git rev-parse --verify 'origin/{esc}^{{commit}}' 2>/dev/null"
-                ),
-            )?;
-            if hcode != 0 || head.is_empty() || tcode != 0 || target.is_empty() {
-                return die(format!(
-                    "codespace {name}: cannot validate the requested ref {} \u{2014} \
-                     the reused codespace's checkout could not be resolved \
-                     against it; check out the ref in the codespace and \
-                     resubmit, or drop --ref",
-                    job.git_ref
-                ));
-            }
-            if head != target {
-                return die(format!(
-                    "codespace {name} is checked out at {head}, not the \
-                     requested ref {} ({target}) \u{2014} fleet-place does not \
-                     move a reused codespace's checkout; check out the ref \
-                     in the codespace and resubmit, or drop --ref",
-                    job.git_ref
-                ));
-            }
-        }
-        let code = gh.codespace_ssh(&name, &job.command)?;
-        Ok(DispatchResult {
-            codespace: Some(name.clone()),
-            note: Some(format!(
-                "job handed to a session in codespace {name} (ssh exit {code})"
-            )),
-            // The ssh call IS the execution: its exit code is the
-            // terminal outcome (Codex P2 on PR #8325).
-            terminal_state: Some(if code == 0 { "succeeded" } else { "failed" }.to_string()),
-            ..Default::default()
-        })
-    }
-}
-
-pub struct LaptopAdapter {
-    surface: Value,
-}
-
-impl Adapter for LaptopAdapter {
-    fn kind(&self) -> &'static str {
-        "laptop"
-    }
-    fn surface(&self) -> &Value {
-        &self.surface
-    }
-    fn eligible(&self, job: &Job, _ctx: &Ctx, _gh: &dyn Gh) -> (bool, String) {
-        if job.surface_pin.as_deref() == Some(surf_str(&self.surface, "id")) {
-            return (true, "job pins the laptop surface".to_string());
-        }
-        (
-            false,
-            "laptop work is owned by pm-dispatch/repo-queue lanes; \
-             fleet-place only records pinned handoffs"
-                .to_string(),
-        )
-    }
-    fn capacity(&self, _job: &Job, ctx: &Ctx) -> Capacity {
-        Capacity {
-            summary: format!(
-                "laptop busy flag: {} ({})",
-                ctx.laptop_busy, ctx.laptop_busy_source
-            ),
-            free_slots: None,
-            remaining_total_minutes: None,
-        }
-    }
-    fn dispatch(&self, _job: &Job, _gh: &dyn Gh) -> R<DispatchResult> {
-        Ok(DispatchResult {
-            note: Some(
-                "handoff recorded; execution belongs to the laptop's \
-                 pm-dispatch/repo-queue lanes"
-                    .to_string(),
-            ),
-            ..Default::default()
-        })
-    }
-}
-
-fn adapter_for(surface: &Value) -> Option<Box<dyn Adapter>> {
-    match surf_str(surface, "kind") {
-        "github-actions" => Some(Box::new(GithubActionsAdapter {
-            surface: surface.clone(),
-            force_runner: "github",
-        })),
-        "blacksmith" => Some(Box::new(BlacksmithAdapter {
-            inner: GithubActionsAdapter {
-                surface: surface.clone(),
-                force_runner: "blacksmith",
-            },
-        })),
-        "codespace" => Some(Box::new(CodespaceAdapter {
-            surface: surface.clone(),
-            scope: RefCell::new(None),
-        })),
-        "laptop" => Some(Box::new(LaptopAdapter {
-            surface: surface.clone(),
-        })),
-        _ => None,
-    }
-}
+mod adapters;
+mod coordinator;
+pub(crate) use coordinator::{coordinator, placement_load_report};
+mod inspect;
+mod remote;
+use adapters::adapter_for;
+#[cfg(test)]
+use adapters::correlate_run;
+pub use adapters::{
+    Adapter, BlacksmithAdapter, Capacity, CodespaceAdapter, DispatchResult, GithubActionsAdapter,
+    LaptopAdapter, map_run_state,
+};
 
 // ----------------------------------------------------------------- context
 
@@ -1724,10 +636,15 @@ pub fn build_ctx(
         }
     }
     let mut owner_load: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut owner_load_coverage: HashMap<String, LoadCoverage> = HashMap::new();
     let mut read_errors: Vec<String> = Vec::new();
+    let read_at = gh.now_epoch();
     for (owner, repos) in &hosts {
         let mut running: i64 = 0;
         let mut queued: i64 = 0;
+        let mut observed: usize = 0;
+        let mut expected: usize = 0;
+        let mut missing_reads: Vec<String> = Vec::new();
         for repo in repos {
             let minted = if user_repos.contains(repo) {
                 gh.user_token()
@@ -1737,13 +654,17 @@ pub fn build_ctx(
             let token = match minted {
                 Some(t) => t,
                 None => {
-                    read_errors.push(format!(
-                        "{repo}: no token available (not covered) — load counted as 0"
-                    ));
+                    expected += 2;
+                    let msg = format!(
+                        "{repo}: no token available (not covered) — load unobserved for this repo"
+                    );
+                    read_errors.push(msg.clone());
+                    missing_reads.push(msg);
                     continue;
                 }
             };
             for status_name in ["in_progress", "queued"] {
+                expected += 1;
                 match gh.api(
                     "GET",
                     &format!("/repos/{repo}/actions/runs?status={status_name}&per_page=1"),
@@ -1751,28 +672,72 @@ pub fn build_ctx(
                     None,
                 ) {
                     Ok((200, payload)) => {
-                        let total = payload
-                            .get("total_count")
-                            .and_then(|t| t.as_i64())
-                            .unwrap_or(0);
-                        if status_name == "in_progress" {
-                            running += total;
-                        } else {
-                            queued += total;
+                        match payload.get("total_count").and_then(|t| t.as_i64()) {
+                            Some(total) => {
+                                observed += 1;
+                                if status_name == "in_progress" {
+                                    running += total;
+                                } else {
+                                    queued += total;
+                                }
+                            }
+                            None => {
+                                let msg = format!(
+                                    "{repo} ({status_name}): HTTP 200 without a valid \
+                                     total_count — load unobserved"
+                                );
+                                read_errors.push(msg.clone());
+                                missing_reads.push(msg);
+                            }
                         }
                     }
                     Ok((code, _)) => {
-                        read_errors.push(format!("{repo} ({status_name}): HTTP {code}"))
+                        let msg = format!("{repo} ({status_name}): HTTP {code}");
+                        read_errors.push(msg.clone());
+                        missing_reads.push(msg);
                     }
-                    Err(e) => read_errors.push(format!("{repo} ({status_name}): {}", e.0)),
+                    Err(e) => {
+                        let msg = format!("{repo} ({status_name}): {}", e.0);
+                        read_errors.push(msg.clone());
+                        missing_reads.push(msg);
+                    }
                 }
             }
         }
+        let status = if overrides.contains_key(owner) {
+            LoadCoverageStatus::Simulated
+        } else if observed == expected {
+            LoadCoverageStatus::Measured
+        } else if observed > 0 {
+            LoadCoverageStatus::Partial
+        } else {
+            LoadCoverageStatus::Unknown
+        };
         if let Some(n) = overrides.get(owner) {
             running = *n;
             queued = 0;
         }
         owner_load.insert(owner.clone(), (running, queued));
+        owner_load_coverage.insert(
+            owner.clone(),
+            LoadCoverage {
+                status,
+                known_running: running,
+                known_queued: queued,
+                cap: owners
+                    .get(owner)
+                    .and_then(|o| o.get("concurrent_jobs_cap"))
+                    .and_then(|c| c.as_i64())
+                    .unwrap_or(0),
+                read_at,
+                source: if status == LoadCoverageStatus::Simulated {
+                    "--assume-owner-load override (simulation, not live counts)".to_string()
+                } else {
+                    "live GitHub Actions run counts over fleet runner hosts".to_string()
+                },
+                missing_reads,
+            },
+        );
     }
     let mut owner_last_dispatch: HashMap<String, i64> = HashMap::new();
     let mut surface_last_dispatch: HashMap<String, i64> = HashMap::new();
@@ -1835,6 +800,7 @@ pub fn build_ctx(
     Ctx {
         owners,
         owner_load,
+        owner_load_coverage,
         owner_last_dispatch,
         surface_last_dispatch,
         owner_load_overridden: overridden,
@@ -1927,6 +893,10 @@ pub fn decide(
     // distribute idle bursts evenly across accounts. Within an owner,
     // prefer its Fleet runner repo so followups can reuse that cache.
     let mut tier1: Vec<(i64, i64, i64, i64, String)> = Vec::new();
+    // Eligible surfaces whose owner load could not be fully read
+    // (and is not proven saturated): they carry no numeric estimate,
+    // but stay placeable under the unknown-capacity rule below.
+    let mut tier1_unknown: Vec<(i64, i64, i64, String)> = Vec::new();
     for s in &surfaces {
         if surf_str(s, "kind") != "github-actions" {
             continue;
@@ -1955,6 +925,15 @@ pub fn decide(
             } else {
                 reasoning.push(format!("tier1 unavailable {id}: no free account slots"));
             }
+        } else {
+            let owner = surf_str(s, "owner");
+            let owner_last = ctx.owner_last_dispatch.get(owner).copied().unwrap_or(0);
+            let surface_last = ctx.surface_last_dispatch.get(&id).copied().unwrap_or(0);
+            let priority = s
+                .get("selection_priority")
+                .and_then(Value::as_i64)
+                .unwrap_or(50);
+            tier1_unknown.push((owner_last, priority, surface_last, id));
         }
     }
     if !tier1.is_empty() {
@@ -1968,6 +947,31 @@ pub fn decide(
         let sid = tier1[0].4.clone();
         reasoning.push(format!(
             "tier1 pick {sid}: least-loaded eligible owner, with idle owners rotated by last dispatch"
+        ));
+        let surface = find_surface(registry, &sid).unwrap().clone();
+        return Ok((adapter_for(&surface), reasoning));
+    }
+    if !tier1_unknown.is_empty() {
+        // Unknown-capacity rule: with no measured headroom anywhere,
+        // an eligible free surface whose load is merely unreadable
+        // may still be picked — deterministically, and with the
+        // uncertainty named in the receipt. Unread load never
+        // authorizes paid overage: this tier is free GitHub-hosted
+        // capacity only, and tier 2 (Blacksmith) is not reached on
+        // the strength of an unknown.
+        tier1_unknown.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| a.3.cmp(&b.3))
+        });
+        let sid = tier1_unknown[0].3.clone();
+        reasoning.push(format!(
+            "tier1 pick {sid}: unknown-capacity rule — no eligible surface has \
+             measured headroom, and this surface's owner load could not be \
+             fully read, so its occupancy is unknown rather than zero; picked \
+             deterministically among unknown-capacity surfaces (owner \
+             rotation, selection priority, surface last dispatch, surface id)"
         ));
         let surface = find_surface(registry, &sid).unwrap().clone();
         return Ok((adapter_for(&surface), reasoning));
@@ -2026,6 +1030,151 @@ pub fn decide(
 
 // --------------------------------------------------------------- sessions
 
+/// #13765 queued-session completion: a session the coordinator
+/// queued carries its claim handle and job. Once the coordinator
+/// grants the claim, dispatch the stored job on the granted surface,
+/// confirm the slot, and move the record off `queued`. A failed
+/// dispatch releases the slot and fails the session. Best-effort: an
+/// unreachable coordinator or a claim that is not granted leaves the
+/// record queued for the next status call.
+fn complete_queued_session(
+    store: &mut Value,
+    handle: &str,
+    rec: &mut Value,
+    registry: &Value,
+    gh: &dyn Gh,
+) {
+    if rec.get("state").and_then(Value::as_str) != Some("queued") {
+        return;
+    }
+    let Some(claim_handle) = rec
+        .get("claim_handle")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let coord = coordinator::coordinator();
+    let Ok(status) = coord.claim_status(&claim_handle) else {
+        return;
+    };
+    let claim = status.get("claim").cloned().unwrap_or(Value::Null);
+    if claim.get("state").and_then(Value::as_str) != Some("granted") {
+        return;
+    }
+    let Some(mut job) = rec.get("job").and_then(Job::from_json) else {
+        return;
+    };
+    job.session_handle = Some(handle.to_string());
+    let Some(sid) = claim
+        .get("surface")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let Some(surface) = find_surface(registry, &sid) else {
+        return;
+    };
+    let Some(ad) = adapter_for(surface) else {
+        return;
+    };
+    let kind = surf_str(surface, "kind").to_string();
+    let runner_repo = surf_str(surface, "repo").to_string();
+    match ad.dispatch(&job, gh) {
+        Err(Die(msg)) => {
+            let _ = coord.release(&claim_handle, None);
+            rec["state"] = json!("failed");
+            rec["note"] = json!(format!("coordinator grant dispatch failed: {msg}"));
+        }
+        Ok(result) => {
+            let _ = coord.confirm(&claim_handle, result.run_id);
+            rec["actor"] = json!(dispatch_actor(Some(surface)));
+            rec["surface"] = json!(sid);
+            rec["surface_kind"] = json!(kind);
+            if !runner_repo.is_empty() {
+                rec["runner_repo"] = json!(runner_repo.clone());
+            }
+            if let Some(run_id) = result.run_id {
+                rec["portable_id"] = json!(format!("{runner_repo}#{run_id}"));
+            }
+            rec["run_id"] = result.run_id.map(Value::from).unwrap_or(Value::Null);
+            rec["run_url"] = result
+                .run_url
+                .clone()
+                .map(Value::from)
+                .unwrap_or(Value::Null);
+            rec["state"] = json!(match &result.terminal_state {
+                Some(s) => s.clone(),
+                None if result.run_id.is_some() => "queued".to_string(),
+                None => "dispatched".to_string(),
+            });
+            if let Some(note) = &result.note {
+                rec["note"] = json!(note);
+            }
+            if kind == "blacksmith" {
+                if let Some(arr) = store
+                    .get_mut("blacksmith_dispatches")
+                    .and_then(Value::as_array_mut)
+                {
+                    arr.push(json!({
+                        "handle": handle,
+                        "month": current_month(),
+                        "minutes": 0.0,
+                        "run_id": result.run_id,
+                        "note": "minutes reconciled from the run's duration on later invocations",
+                        "reconciled": false,
+                    }));
+                }
+            }
+        }
+    }
+    rec["updated_at"] = json!(now_iso());
+}
+
+/// Give a terminal session's coordinator slot back. Blacksmith slots
+/// settle with the run's reconciled minutes and wait for them; every
+/// other slot releases as soon as its run is terminal.
+fn settle_coordinator_claim(store: &Value, handle: &str, rec: &mut Value, state: &str, kind: &str) {
+    let Some(claim_handle) = rec
+        .get("claim_handle")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    if rec.get("coord_released").and_then(Value::as_bool) == Some(true) {
+        return;
+    }
+    if !["succeeded", "failed", "cancelled"].contains(&state) {
+        return;
+    }
+    let actual = if kind == "blacksmith" {
+        let reconciled = store
+            .get("blacksmith_dispatches")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find(|d| {
+                    d.get("handle").and_then(Value::as_str) == Some(handle)
+                        && d.get("reconciled").and_then(Value::as_bool) == Some(true)
+                })
+            })
+            .and_then(|d| d.get("minutes").and_then(Value::as_f64));
+        match reconciled {
+            Some(minutes) => Some(minutes),
+            None => return,
+        }
+    } else {
+        None
+    };
+    if coordinator::coordinator()
+        .release(&claim_handle, actual)
+        .is_ok()
+    {
+        rec["coord_released"] = json!(true);
+    }
+}
+
 fn refresh_session(store: &mut Value, handle: &str, registry: &Value, gh: &dyn Gh) -> R<Value> {
     let mut rec = store
         .get("sessions")
@@ -2037,6 +1186,7 @@ fn refresh_session(store: &mut Value, handle: &str, registry: &Value, gh: &dyn G
                 state_file()
             ))
         })?;
+    complete_queued_session(store, handle, &mut rec, registry, gh);
     let run_id = rec.get("run_id").and_then(|r| r.as_i64());
     let surface_id = rec
         .get("surface")
@@ -2104,10 +1254,99 @@ fn refresh_session(store: &mut Value, handle: &str, registry: &Value, gh: &dyn G
             }
         }
     }
+    let state = rec
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let kind = rec
+        .get("surface")
+        .and_then(Value::as_str)
+        .and_then(|sid| find_surface(registry, sid))
+        .map(|s| surf_str(s, "kind").to_string())
+        .unwrap_or_default();
+    settle_coordinator_claim(store, handle, &mut rec, &state, &kind);
     if let Some(sessions) = store.get_mut("sessions").and_then(|s| s.as_object_mut()) {
         sessions.insert(handle.to_string(), rec.clone());
     }
     Ok(rec)
+}
+
+/// Session states that never change again; reconciliation skips them.
+const TERMINAL_SESSION_STATES: [&str; 4] = ["succeeded", "failed", "cancelled", "expired"];
+
+/// How long a session may sit non-terminal WITHOUT a run before it
+/// is expired (#16824): placement either produces a run within
+/// minutes or the attempt never landed. The registry froze with
+/// records 4–6 days old still claiming queued/running because
+/// nothing ever reconciled them.
+const SESSION_NO_RUN_EXPIRY_SECS: i64 = 24 * 3600;
+
+/// Reconcile every non-terminal session record in the store
+/// against reality (#16824 fix-list item 3):
+/// - a record WITH a run is refreshed from the Actions run state
+///   (the same refresh `session status` performs for one handle);
+/// - a record WITHOUT a run whose placement never happened within
+///   SESSION_NO_RUN_EXPIRY_SECS is marked `expired` — except
+///   coordinator-claimed records (a `claim_handle` is present):
+///   those are the coordinator's to settle, never expired here.
+/// Returns how many records changed state. Best-effort per record:
+/// a refresh error leaves that record untouched.
+fn reconcile_sessions(store: &mut Value, registry: &Value, gh: &dyn Gh, now: i64) -> usize {
+    let handles: Vec<String> = store
+        .get("sessions")
+        .and_then(|s| s.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut changed = 0;
+    for handle in handles {
+        let (state, has_run, has_claim, created) =
+            match store.get("sessions").and_then(|s| s.get(&handle)) {
+                Some(rec) => (
+                    rec.get("state")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    rec.get("run_id").and_then(Value::as_i64).is_some(),
+                    rec.get("claim_handle").and_then(Value::as_str).is_some(),
+                    rec.get("created_at")
+                        .and_then(Value::as_str)
+                        .and_then(parse_iso),
+                ),
+                None => continue,
+            };
+        if TERMINAL_SESSION_STATES.contains(&state.as_str()) {
+            continue;
+        }
+        if has_run {
+            if let Ok(rec) = refresh_session(store, &handle, registry, gh) {
+                if rec.get("state").and_then(Value::as_str).unwrap_or("") != state {
+                    changed += 1;
+                }
+            }
+            continue;
+        }
+        if has_claim {
+            continue;
+        }
+        if let Some(created) = created {
+            if now - created > SESSION_NO_RUN_EXPIRY_SECS {
+                if let Some(rec) = store
+                    .get_mut("sessions")
+                    .and_then(|s| s.as_object_mut())
+                    .and_then(|m| m.get_mut(&handle))
+                {
+                    rec["state"] = json!("expired");
+                    rec["updated_at"] = json!(iso_from_epoch(now));
+                    rec["expiry_note"] = json!(
+                        "no run recorded within 24h of placement; expired by reconciliation (#16824)"
+                    );
+                    changed += 1;
+                }
+            }
+        }
+    }
+    changed
 }
 
 // --------------------------------------------------------------------- CLI
@@ -2281,7 +1520,7 @@ const DISPATCH_USAGE: &str = "usage: repo-queue dispatch --repo <owner/name> --c
 [--ref REF] [--runner auto|github|blacksmith] [--platform linux|macos] [--container IMAGE] \
 [--surface ID] [--followup HANDLE|OWNER/REPO#RUN_ID] [--push-nix-cache] \
 [--actions-cache KEY:PATH] [--actions-cache-restore-key PREFIX]... \
-[--allow-paid-blacksmith MINUTES] \
+[--allow-paid-blacksmith MINUTES] [--timeout-minutes 5-120] \
 [--laptop-busy] [--dispatch] [--json] [--registry PATH]\nDry-run unless --dispatch; prints the placement decision.";
 
 fn run_dispatch(args: &[String]) -> R<i32> {
@@ -2298,6 +1537,7 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     let mut actions_cache: Option<String> = None;
     let mut actions_cache_restore_keys: Vec<String> = Vec::new();
     let mut allow_paid: f64 = 0.0;
+    let mut timeout_minutes: Option<u32> = None;
     let mut laptop_busy_flag = false;
     let mut assume_owner_load = String::new();
     let mut assume_blacksmith_used: Option<f64> = None;
@@ -2382,6 +1622,16 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                     .parse::<f64>()
                     .map_err(|_| Die(format!("--allow-paid-blacksmith: not a number: {v}")))?;
             }
+            "--timeout-minutes" => {
+                i += 1;
+                let v = need(&rest, i, "--timeout-minutes")?;
+                let t = v
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|t| TIMEOUT_MINUTES_RANGE.contains(t))
+                    .ok_or_else(|| Die(format!("--timeout-minutes must be 5..=120, got {v}")))?;
+                timeout_minutes = Some(t);
+            }
             "--laptop-busy" => laptop_busy_flag = true,
             "--assume-owner-load" => {
                 i += 1;
@@ -2428,9 +1678,14 @@ fn run_dispatch(args: &[String]) -> R<i32> {
         actions_cache,
         actions_cache_restore_keys,
         allow_paid_blacksmith: allow_paid,
+        timeout_minutes,
+        session_handle: None,
     };
     let registry = registry_value(&cli)?;
     let gh = RealGh::new();
+    // #13146: the session mirror to the queue backend. Best-effort
+    // throughout — nothing below may fail because it did.
+    let remote = remote::session_remote();
     // Reconcile outstanding Blacksmith sessions BEFORE the
     // placement decision (Codex P2 on PR #8325), so the budget
     // figure build_ctx sums reflects real run durations rather
@@ -2459,13 +1714,18 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                 Ok(previous)
             })?
         } else {
-            load_store()
+            // #13146: the previous session may live only in the
+            // backend mirror (dispatched from another seat) — take
+            // the newer of the local and backend copies.
+            let local = load_store()
                 .get("sessions")
                 .and_then(Value::as_object)
                 .and_then(|sessions| sessions.get(handle))
-                .cloned()
+                .cloned();
+            let mirrored = remote.get(handle).ok().flatten();
+            remote::pick_session(local, mirrored)
                 .ok_or_else(|| Die(format!(
-                    "--followup {handle}: no session with this handle in the local Fleet placement store"
+                    "--followup {handle}: no session with this handle in the local or backend Fleet placement store"
                 )))?
         };
         let state = previous
@@ -2518,7 +1778,48 @@ fn run_dispatch(args: &[String]) -> R<i32> {
         assume_blacksmith_used,
         &gh,
     );
-    let (adapter, reasoning) = decide(&registry, &job, &ctx, &gh)?;
+    let (mut adapter, mut reasoning) = decide(&registry, &job, &ctx, &gh)?;
+    // #13765: decide() found no surface — consult the coordinator's
+    // true view before queuing. A seat with zero coverage (no token
+    // for a host) sees no room where the fleet has some; when the
+    // coordinator's occupancy shows room, re-decide once against
+    // those counts. An unreachable coordinator keeps today's queued
+    // path and names the fallback.
+    let mut coord_path = "coordinator";
+    let mut coord_error: Option<String> = None;
+    if adapter.is_none() && dispatch {
+        // Preserve the existing dry-run decision/output: only a real dispatch
+        // consults the coordinator's true view before it enters claim flow.
+        let coord = coordinator::coordinator();
+        match coord.load() {
+            Ok(load) => {
+                let overrides = coordinator::coord_overrides(&load);
+                if !overrides.is_empty() {
+                    let ctx2 = build_ctx(
+                        &registry,
+                        &store,
+                        laptop_busy_flag,
+                        &overrides,
+                        assume_blacksmith_used,
+                        &gh,
+                    );
+                    if let Ok((adapter2, mut reasoning2)) = decide(&registry, &job, &ctx2, &gh) {
+                        if adapter2.is_some() {
+                            reasoning.push(format!(
+                                "coordinator true view shows room ({overrides}); re-decided"
+                            ));
+                            reasoning.append(&mut reasoning2);
+                            adapter = adapter2;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                coord_path = "singular-fallback";
+                coord_error = Some(e);
+            }
+        }
+    }
     let mut out = Map::new();
     out.insert("job".into(), job.to_json_compact());
     out.insert(
@@ -2543,6 +1844,9 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     if !ctx.load_read_errors.is_empty() {
         out.insert("load_read_errors".into(), json!(ctx.load_read_errors));
     }
+    if !ctx.owner_load_coverage.is_empty() {
+        out.insert("owner_load_coverage".into(), owner_load_coverage_json(&ctx));
+    }
     if !dispatch {
         out.insert(
             "mode".into(),
@@ -2552,128 +1856,334 @@ fn run_dispatch(args: &[String]) -> R<i32> {
         return Ok(0);
     }
     let handle = new_handle(&rand_source::URandom);
-    match adapter {
-        None => {
-            let rec = json!({
-                "handle": handle,
-                "job": job.to_json(),
-                "surface": Value::Null,
-                "decision_reasoning": reasoning,
-                "run_id": Value::Null,
-                "run_url": Value::Null,
-                "state": "queued",
-                "submitted_by": submitted_by(),
-                "actor": "developing-today[bot] (GitHub App dispatch)",
-                "created_at": now_iso(),
-                "updated_at": now_iso(),
-            });
-            commit_new_session(&rec, None)?;
-            out.insert("handle".into(), json!(handle));
-            out.insert("state".into(), json!("queued"));
-        }
-        Some(adapter) => {
-            let result = adapter.dispatch(&job, &gh)?;
-            let surface = adapter.surface().clone();
-            let sid = surf_str(&surface, "id").to_string();
-            let kind = surf_str(&surface, "kind").to_string();
-            let runner_repo = surf_str(&surface, "repo").to_string();
-            let mut rec = Map::new();
-            rec.insert("handle".into(), json!(handle));
-            rec.insert("job".into(), job.to_json());
-            rec.insert("surface".into(), json!(sid));
-            rec.insert("surface_kind".into(), json!(kind));
-            if !runner_repo.is_empty() {
-                rec.insert("runner_repo".into(), json!(runner_repo.clone()));
+    job.session_handle = Some(handle.clone());
+    let coord = coordinator::coordinator();
+    let seat = coordinator::seat_name();
+    let mut chosen = adapter;
+    let mut claim_error = coord_error;
+    let mut claim: Option<(coordinator::ClaimDecision, Option<Value>)> = None;
+    let mut refused_once = false;
+    // #16824 item 1: surfaces whose dispatch already failed on this
+    // invocation, and the attempt records (surface + error) in
+    // order. A failed dispatch no longer aborts the whole dispatch
+    // leaving no session record: the claim+dispatch block below
+    // runs once per attempted surface, falls through to the next
+    // eligible surface after a failure, and commits exactly one
+    // session record per handle — dispatched, queued, or failed —
+    // whose `dispatch_attempts` and decision reasoning name every
+    // attempt. (The block is intentionally not re-indented.)
+    let mut tried_surfaces: Vec<String> = Vec::new();
+    let mut dispatch_attempts: Vec<Value> = Vec::new();
+    loop {
+        // #13765 claim-before-dispatch: a chosen surface is claimed from the
+        // coordinator first. A refused claim (budget spent) re-decides once
+        // with Blacksmith removed and claims the replacement.
+        while let Some(ad) = chosen.as_ref() {
+            let sid = surf_str(ad.surface(), "id").to_string();
+            let answer = coord.claim(
+                &handle,
+                &sid,
+                &seat,
+                coordinator::CLAIM_ESTIMATE_MINUTES,
+                job.allow_paid_blacksmith,
+            );
+            let (decision, claim_answer, err) = coordinator::classify_claim(answer);
+            if err.is_some() {
+                claim_error = err;
             }
-            if let Some(run_id) = result.run_id {
-                rec.insert(
-                    "portable_id".into(),
-                    json!(format!("{runner_repo}#{run_id}")),
+            if decision == coordinator::ClaimDecision::Refused && !refused_once {
+                refused_once = true;
+                reasoning.push(format!(
+                    "coordinator refused {sid} (budget spent); re-decided without Blacksmith"
+                ));
+                let reg2 = coordinator::registry_without_blacksmith(&registry);
+                let ctx2 = build_ctx(
+                    &reg2,
+                    &store,
+                    laptop_busy_flag,
+                    &assume_owner_load,
+                    assume_blacksmith_used,
+                    &gh,
                 );
+                let (next, mut reasoning2) = decide(&reg2, &job, &ctx2, &gh)?;
+                reasoning.append(&mut reasoning2);
+                chosen = next;
+                continue;
             }
-            rec.insert("decision_reasoning".into(), json!(reasoning));
-            rec.insert(
-                "run_id".into(),
-                result.run_id.map(Value::from).unwrap_or(Value::Null),
-            );
-            rec.insert(
-                "run_url".into(),
-                result
-                    .run_url
-                    .clone()
-                    .map(Value::from)
-                    .unwrap_or(Value::Null),
-            );
-            rec.insert(
-                "state".into(),
-                json!(match &result.terminal_state {
-                    Some(s) => s.clone(),
-                    None => {
-                        if result.run_id.is_some() {
-                            "queued".to_string()
+            claim = Some((decision, claim_answer));
+            break;
+        }
+        let placement_path = match &claim {
+            Some((decision, _)) => coordinator::placement_path(decision),
+            None => coord_path,
+        };
+        let mut rec = Map::new();
+        rec.insert("handle".into(), json!(handle));
+        rec.insert("job".into(), job.to_json());
+        rec.insert("placement_path".into(), json!(placement_path));
+        if let Some(err) = &claim_error {
+            rec.insert("coord_error".into(), json!(err));
+        }
+        rec.insert("decision_reasoning".into(), json!(reasoning));
+        rec.insert("owner_load_coverage".into(), owner_load_coverage_json(&ctx));
+        rec.insert("submitted_by".into(), json!(submitted_by()));
+        rec.insert(
+            "actor".into(),
+            json!(dispatch_actor(chosen.as_ref().map(|ad| ad.surface()))),
+        );
+        rec.insert("created_at".into(), json!(now_iso()));
+        rec.insert("updated_at".into(), json!(now_iso()));
+        match (chosen, claim) {
+            (Some(ad), Some((coordinator::ClaimDecision::Queued, claim_answer))) => {
+                let sid = surf_str(ad.surface(), "id").to_string();
+                let position = claim_answer
+                    .as_ref()
+                    .and_then(|v| v.get("position"))
+                    .and_then(|p| p.as_i64());
+                let mut queued = coordinator::queued_session_record(
+                    &handle,
+                    job.to_json(),
+                    &sid,
+                    &handle,
+                    &reasoning,
+                    owner_load_coverage_json(&ctx),
+                    &submitted_by(),
+                    dispatch_actor(Some(ad.surface())),
+                    &now_iso(),
+                );
+                if let Some(obj) = queued.as_object_mut() {
+                    if let Some(err) = &claim_error {
+                        obj.insert("coord_error".into(), json!(err));
+                    }
+                    if !dispatch_attempts.is_empty() {
+                        obj.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+                    }
+                }
+                commit_new_session(&queued, None, &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("state".into(), json!("queued"));
+                out.insert("placement_path".into(), json!(placement_path));
+                if let Some(pos) = position {
+                    out.insert("queue_position".into(), json!(pos));
+                }
+                break;
+            }
+            (Some(ad), Some((decision, _))) if coordinator::dispatch_now(&decision) => {
+                let granted = decision == coordinator::ClaimDecision::Granted;
+                let result = match ad.dispatch(&job, &gh) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if granted {
+                            let _ = coord.release(&handle, None);
+                        }
+                        // #16824 item 1: record the failed attempt and
+                        // fall through to the next eligible surface
+                        // instead of failing the whole dispatch with no
+                        // session record (the fleet-forks 403 left zero
+                        // sessions and no decision reasoning). A pinned
+                        // surface is explicit operator intent — no
+                        // fall-through — but its failed attempt is still
+                        // recorded before the error surfaces.
+                        let failed_sid = surf_str(ad.surface(), "id").to_string();
+                        let error_text = e.0.clone();
+                        dispatch_attempts.push(json!({
+                            "surface": failed_sid,
+                            "error": error_text,
+                        }));
+                        reasoning.push(format!("dispatch to {failed_sid} failed: {error_text}"));
+                        tried_surfaces.push(failed_sid.clone());
+                        let next = if job.surface_pin.is_none() {
+                            let reg2 = registry_without_surfaces(&registry, &tried_surfaces);
+                            let ctx2 = build_ctx(
+                                &reg2,
+                                &store,
+                                laptop_busy_flag,
+                                &assume_owner_load,
+                                assume_blacksmith_used,
+                                &gh,
+                            );
+                            match decide(&reg2, &job, &ctx2, &gh) {
+                                Ok((next, mut reasoning2)) => {
+                                    reasoning.append(&mut reasoning2);
+                                    next
+                                }
+                                Err(_) => None,
+                            }
                         } else {
-                            "dispatched".to_string()
+                            None
+                        };
+                        match next {
+                            Some(next_ad) => {
+                                reasoning.push(format!(
+                                    "falling through to {} after the {failed_sid} dispatch failure",
+                                    surf_str(next_ad.surface(), "id")
+                                ));
+                                chosen = Some(next_ad);
+                                claim = None;
+                                continue;
+                            }
+                            None => {
+                                let failed = failed_session_record(
+                                    rec,
+                                    &failed_sid,
+                                    &dispatch_attempts,
+                                    &reasoning,
+                                );
+                                commit_new_session(&failed, None, &*remote)?;
+                                return Err(e);
+                            }
                         }
                     }
-                }),
-            );
-            rec.insert("submitted_by".into(), json!(submitted_by()));
-            rec.insert(
-                "actor".into(),
-                json!("developing-today[bot] (GitHub App dispatch)"),
-            );
-            rec.insert("created_at".into(), json!(now_iso()));
-            rec.insert("updated_at".into(), json!(now_iso()));
-            if let Some(note) = &result.note {
-                rec.insert("note".into(), json!(note));
-            }
-            if let Some(cs) = &result.codespace {
-                rec.insert("codespace".into(), json!(cs));
-            }
-            let blacksmith_entry = if kind == "blacksmith" {
-                Some(json!({
-                    "handle": handle,
-                    "month": current_month(),
-                    "minutes": 0.0,
-                    "run_id": result.run_id,
-                    "note": "minutes reconciled from the run's duration on later invocations",
-                    "reconciled": false,
-                }))
-            } else {
-                None
-            };
-            commit_new_session(&Value::Object(rec), blacksmith_entry.as_ref())?;
-            out.insert("handle".into(), json!(handle));
-            if let Some(run_id) = result.run_id {
+                };
+                let surface = ad.surface().clone();
+                let sid = surf_str(&surface, "id").to_string();
+                let kind = surf_str(&surface, "kind").to_string();
+                let runner_repo = surf_str(&surface, "repo").to_string();
+                rec.insert("surface".into(), json!(sid));
+                rec.insert("surface_kind".into(), json!(kind));
                 if !runner_repo.is_empty() {
-                    out.insert("runner_repo".into(), json!(runner_repo));
-                    out.insert(
+                    rec.insert("runner_repo".into(), json!(runner_repo.clone()));
+                }
+                if let Some(run_id) = result.run_id {
+                    rec.insert(
                         "portable_id".into(),
                         json!(format!("{runner_repo}#{run_id}")),
                     );
                 }
+                if granted {
+                    rec.insert("claim_handle".into(), json!(handle));
+                }
+                rec.insert(
+                    "run_id".into(),
+                    result.run_id.map(Value::from).unwrap_or(Value::Null),
+                );
+                rec.insert(
+                    "run_url".into(),
+                    result
+                        .run_url
+                        .clone()
+                        .map(Value::from)
+                        .unwrap_or(Value::Null),
+                );
+                rec.insert(
+                    "state".into(),
+                    json!(match &result.terminal_state {
+                        Some(s) => s.clone(),
+                        None => {
+                            if result.run_id.is_some() {
+                                "queued".to_string()
+                            } else {
+                                "dispatched".to_string()
+                            }
+                        }
+                    }),
+                );
+                if granted {
+                    if let Err(e) = coord.confirm(&handle, result.run_id) {
+                        rec.insert("confirm_error".into(), json!(e));
+                    }
+                }
+                if let Some(note) = &result.note {
+                    rec.insert("note".into(), json!(note));
+                }
+                if let Some(cs) = &result.codespace {
+                    rec.insert("codespace".into(), json!(cs));
+                }
+                if !dispatch_attempts.is_empty() {
+                    // #16824 item 1: earlier surfaces failed before this
+                    // one dispatched — the attempts stay on the record.
+                    rec.insert("dispatch_attempts".into(), json!(dispatch_attempts));
+                }
+                let blacksmith_entry = if kind == "blacksmith" {
+                    Some(json!({
+                        "handle": handle,
+                        "month": current_month(),
+                        "minutes": 0.0,
+                        "run_id": result.run_id,
+                        "note": "minutes reconciled from the run's duration on later invocations",
+                        "reconciled": false,
+                    }))
+                } else {
+                    None
+                };
+                commit_new_session(&Value::Object(rec), blacksmith_entry.as_ref(), &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("placement_path".into(), json!(placement_path));
+                if let Some(run_id) = result.run_id {
+                    if !runner_repo.is_empty() {
+                        out.insert("runner_repo".into(), json!(runner_repo));
+                        out.insert(
+                            "portable_id".into(),
+                            json!(format!("{runner_repo}#{run_id}")),
+                        );
+                    }
+                }
+                out.insert(
+                    "run_id".into(),
+                    result.run_id.map(Value::from).unwrap_or(Value::Null),
+                );
+                out.insert(
+                    "run_url".into(),
+                    result.run_url.map(Value::from).unwrap_or(Value::Null),
+                );
+                break;
             }
-            out.insert(
-                "run_id".into(),
-                result.run_id.map(Value::from).unwrap_or(Value::Null),
-            );
-            out.insert(
-                "run_url".into(),
-                result.run_url.map(Value::from).unwrap_or(Value::Null),
-            );
+            _ => {
+                rec.insert("surface".into(), Value::Null);
+                rec.insert("run_id".into(), Value::Null);
+                rec.insert("run_url".into(), Value::Null);
+                rec.insert("state".into(), json!("queued"));
+                if !dispatch_attempts.is_empty() {
+                    rec.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+                }
+                commit_new_session(&Value::Object(rec), None, &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("state".into(), json!("queued"));
+                out.insert("placement_path".into(), json!(placement_path));
+                break;
+            }
         }
     }
+    // #13146: opportunistic migration — push any local records the
+    // backend still lacks (insert-or-ignore there; idempotent).
+    remote::sync_local_sessions(&*remote, &load_store());
     print_out(&Value::Object(out), cli.json, render_decision);
     Ok(0)
 }
 
-const SESSION_USAGE: &str = "usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] \
+const SESSION_USAGE: &str = "usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] \
 [--mine] [--json] [--registry PATH]";
 
+/// True when a session subcommand's tail asks for help. A help flag
+/// is never a session handle: `session status --help` used to look
+/// up a session literally named `--help` and error (#13175).
+fn session_help_requested(sub: &str, rest: &[String]) -> bool {
+    matches!(sub, "inspect" | "status" | "result" | "list")
+        && rest
+            .get(1..)
+            .is_some_and(|tail| tail.iter().any(|a| matches!(a.as_str(), "--help" | "-h")))
+}
+
 fn run_session(args: &[String]) -> R<i32> {
+    // Inspection has its own strict parser and never enters the refreshing session path.
+    if args.first().is_some_and(|arg| arg == "inspect") {
+        if session_help_requested("inspect", args) {
+            println!(
+                "usage: repo-queue session inspect HANDLE [--json] (read-only; no refresh or dispatch)"
+            );
+            return Ok(0);
+        }
+        return inspect::run(&args[1..]);
+    }
     let (cli, rest) = extract_common(args)?;
     let sub = rest.first().map(|s| s.as_str()).unwrap_or("");
+    if session_help_requested(sub, &rest) {
+        println!("{SESSION_USAGE}");
+        return Ok(0);
+    }
     let gh = RealGh::new();
+    // #13146: the session mirror to the queue backend (best-effort).
+    let remote = remote::session_remote();
     match sub {
         "status" | "result" => {
             let handle = rest
@@ -2684,12 +2194,29 @@ fn run_session(args: &[String]) -> R<i32> {
             let rec = if parse_portable_run_reference(&handle).is_some() {
                 resolve_portable_run_reference(&handle, &registry, &gh)?
             } else {
-                with_store_lock(|| {
+                // #13146: seed the local store from the backend
+                // mirror when it holds the newer copy (or the only
+                // copy — a session dispatched from another seat),
+                // refresh as usual, and mirror the refreshed record
+                // back. Any mirror failure leaves today's local-only
+                // behavior untouched.
+                let mirrored = remote.get(&handle).ok().flatten();
+                let rec = with_store_lock(|| {
                     let mut store = load_store();
+                    if let Some(m) = &mirrored {
+                        let local = store.get("sessions").and_then(|s| s.get(&handle)).cloned();
+                        if let Some(winner) = remote::pick_session(local, Some(m.clone())) {
+                            if let Some(sessions) = store["sessions"].as_object_mut() {
+                                sessions.insert(handle.clone(), winner);
+                            }
+                        }
+                    }
                     let rec = refresh_session(&mut store, &handle, &registry, &gh)?;
                     save_store(&store)?;
                     Ok(rec)
-                })?
+                })?;
+                let _ = remote.put(&rec);
+                rec
             };
             if sub == "status" {
                 print_out(&rec, cli.json, |r| {
@@ -2704,7 +2231,7 @@ fn run_session(args: &[String]) -> R<i32> {
                     )
                 });
             } else {
-                let terminal = ["succeeded", "failed", "cancelled"]
+                let terminal = TERMINAL_SESSION_STATES
                     .contains(&rec.get("state").and_then(|s| s.as_str()).unwrap_or(""));
                 let mut out = rec.as_object().cloned().unwrap_or_default();
                 out.insert("terminal".into(), json!(terminal));
@@ -2728,13 +2255,32 @@ fn run_session(args: &[String]) -> R<i32> {
         }
         "list" => {
             let mine = rest.iter().any(|a| a == "--mine");
-            let store = load_store();
+            // #16824: listing used to print stored states verbatim,
+            // so records whose runs finished days ago — or whose
+            // placement never produced a run — showed queued/running
+            // forever. Reconcile the local store first (under the
+            // store lock, persisted), then list as before.
+            let registry = registry_value(&cli)?;
+            let store = with_store_lock(|| {
+                let mut store = load_store();
+                let _ = reconcile_sessions(&mut store, &registry, &gh, now_epoch());
+                save_store(&store)?;
+                Ok(store)
+            })?;
             let me = submitted_by();
-            let mut sessions: Vec<Value> = store
+            let local_sessions: Vec<Value> = store
                 .get("sessions")
                 .and_then(|s| s.as_object())
                 .map(|m| m.values().cloned().collect())
                 .unwrap_or_default();
+            // #13146: union in the backend mirror's records (a
+            // failed mirror read lists local-only, as before), then
+            // take the chance to migrate local records upward.
+            let mirrored_sessions = remote
+                .list(if mine { Some(me.as_str()) } else { None }, 200)
+                .unwrap_or_default();
+            let mut sessions = remote::merge_session_records(local_sessions, mirrored_sessions);
+            remote::sync_local_sessions(&*remote, &store);
             sessions.sort_by(|a, b| {
                 b.get("created_at")
                     .and_then(|v| v.as_str())
@@ -2781,8 +2327,14 @@ fn run_session(args: &[String]) -> R<i32> {
     }
 }
 
+const SURFACES_USAGE: &str = "usage: repo-queue surfaces [--json] [--registry PATH]\n\nPrints the placement surface registry as JSON.";
+
 fn run_surfaces(args: &[String]) -> R<i32> {
-    let (cli, _rest) = extract_common(args)?;
+    let (cli, rest) = extract_common(args)?;
+    if rest.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        println!("{SURFACES_USAGE}");
+        return Ok(0);
+    }
     let registry = registry_value(&cli)?;
     println!(
         "{}",
@@ -2828,12 +2380,93 @@ mod tests {
     /// variable would drop the other into the real user store).
     static STORE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// #16824 item 1: the fall-through re-decide drops exactly the
+    /// surfaces whose dispatch already failed, in any order, and
+    /// keeps everything else — the failed surface (the fleet-forks
+    /// 403) must not be re-picked, the next eligible one must be.
+    /// Oracle: the canned three-surface registry.
+    #[test]
+    fn registry_without_surfaces_drops_only_the_failed() {
+        let reg = json!({"surfaces": [
+            {"id": "fleet-forks", "kind": "github-actions"},
+            {"id": "fleet-org", "kind": "github-actions"},
+            {"id": "fleet-org-blacksmith", "kind": "blacksmith"},
+        ]});
+        let ids = |v: &Value| -> Vec<String> {
+            v["surfaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|s| s.get("id").and_then(|i| i.as_str()).map(str::to_string))
+                .collect()
+        };
+        let after = registry_without_surfaces(&reg, &["fleet-forks".to_string()]);
+        assert_eq!(ids(&after), vec!["fleet-org", "fleet-org-blacksmith"]);
+        // The original registry is untouched (the caller re-decides
+        // from the clone; the full set still exists for the record).
+        assert_eq!(ids(&reg).len(), 3);
+        // Removing every surface leaves an empty cascade, and a
+        // registry without a surfaces key passes through unchanged.
+        let none = registry_without_surfaces(
+            &reg,
+            &[
+                "fleet-forks".to_string(),
+                "fleet-org".to_string(),
+                "fleet-org-blacksmith".to_string(),
+            ],
+        );
+        assert!(ids(&none).is_empty());
+        assert_eq!(
+            registry_without_surfaces(&json!({}), &["x".to_string()]),
+            json!({})
+        );
+    }
+
+    /// #16824 item 1: a dispatch whose surfaces all failed still
+    /// commits a session record — state `failed`, the last surface
+    /// tried, every attempt with its error, and the full decision
+    /// reasoning — instead of the pre-fix behavior of returning the
+    /// error with zero sessions recorded. Oracle: the canned base
+    /// record + attempt list, mirroring the 2026-11-29 fleet-forks
+    /// 403.
+    #[test]
+    fn failed_session_record_carries_every_attempt() {
+        let mut base = Map::new();
+        base.insert("handle".into(), json!("fp_test"));
+        base.insert("placement_path".into(), json!("singular-fallback"));
+        let attempts = vec![
+            json!({"surface": "fleet-forks",
+                    "error": "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration"}),
+            json!({"surface": "fleet-org",
+                    "error": "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration"}),
+        ];
+        let reasoning = vec![
+            "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration"
+                .to_string(),
+            "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration"
+                .to_string(),
+        ];
+        let rec = failed_session_record(base, "fleet-org", &attempts, &reasoning);
+        assert_eq!(rec["handle"], "fp_test");
+        assert_eq!(rec["state"], "failed");
+        assert_eq!(rec["surface"], "fleet-org");
+        assert_eq!(rec["run_id"], Value::Null);
+        assert_eq!(rec["run_url"], Value::Null);
+        assert_eq!(rec["dispatch_attempts"], json!(attempts));
+        assert_eq!(
+            rec["decision_reasoning"],
+            json!(reasoning),
+            "the reasoning the operator reads names each failed attempt"
+        );
+    }
+
     struct FakeGh {
         tokens_ok: bool,
         workflow_runs: Vec<Value>,
         post_runs: Vec<Value>,
         runs_by_id: Map2<i64, Value>,
         load_by_repo: Map2<String, (i64, i64)>, // repo -> (in_progress, queued)
+        load_replies: Map2<(String, String), (u16, Value)>, // (repo, status) -> canned load reply; repo "*" matches any
         codespace_ok: bool,
         codespace_items: Vec<Value>,
         codespace_exit: i32,
@@ -2850,6 +2483,7 @@ mod tests {
                 post_runs: Vec::new(),
                 runs_by_id: Map2::new(),
                 load_by_repo: Map2::new(),
+                load_replies: Map2::new(),
                 codespace_ok: false,
                 codespace_items: Vec::new(),
                 codespace_exit: 0,
@@ -2927,6 +2561,21 @@ mod tests {
                     .next()
                     .unwrap_or("")
                     .to_string();
+                let status_name = if path.contains("status=in_progress") {
+                    "in_progress"
+                } else {
+                    "queued"
+                };
+                if let Some((code, payload)) = self
+                    .load_replies
+                    .get(&(repo.clone(), status_name.to_string()))
+                    .or_else(|| {
+                        self.load_replies
+                            .get(&("*".to_string(), status_name.to_string()))
+                    })
+                {
+                    return Ok((*code, payload.clone()));
+                }
                 let (running, queued) = self.load_by_repo.get(&repo).copied().unwrap_or((0, 0));
                 let total = if path.contains("status=in_progress") {
                     running
@@ -3011,13 +2660,44 @@ mod tests {
             actions_cache: None,
             actions_cache_restore_keys: vec![],
             allow_paid_blacksmith: 0.0,
+            timeout_minutes: None,
+            session_handle: None,
         }
     }
 
     fn ctx(load: &[(&str, (i64, i64))], blacksmith_used: f64, laptop_busy: bool) -> Ctx {
+        let owners = registry()["owners"].clone();
+        let owner_load: HashMap<String, (i64, i64)> =
+            load.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+        // Fixtures state load as fact, so coverage is measured for
+        // every registry owner (defaulting to an observed zero).
+        let owner_load_coverage = owners
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(owner, o)| {
+                let (running, queued) = owner_load.get(owner).copied().unwrap_or((0, 0));
+                (
+                    owner.clone(),
+                    LoadCoverage {
+                        status: LoadCoverageStatus::Measured,
+                        known_running: running,
+                        known_queued: queued,
+                        cap: o
+                            .get("concurrent_jobs_cap")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0),
+                        read_at: FIXED_NOW,
+                        source: "test fixture".to_string(),
+                        missing_reads: vec![],
+                    },
+                )
+            })
+            .collect();
         Ctx {
-            owners: registry()["owners"].clone(),
-            owner_load: load.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            owners,
+            owner_load,
+            owner_load_coverage,
             owner_last_dispatch: HashMap::new(),
             surface_last_dispatch: HashMap::new(),
             owner_load_overridden: vec![],
@@ -3592,12 +3272,80 @@ mod tests {
         commit_new_session(
             &json!({ "handle": "fp_mine", "state": "queued" }),
             Some(&json!({ "handle": "fp_mine", "month": current_month(), "minutes": 0.0 })),
+            &remote::NullRemote,
         )
         .unwrap();
         let back = load_store();
         assert_eq!(back["sessions"]["fp_other"]["state"], json!("running"));
         assert_eq!(back["sessions"]["fp_mine"]["state"], json!("queued"));
         assert_eq!(back["blacksmith_dispatches"].as_array().unwrap().len(), 1);
+        unsafe { std::env::remove_var("FLEET_PLACE_STATE") };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A placement-mirror fake for the commit wiring tests:
+    /// records puts, and can be told to fail (the backend-down
+    /// case).
+    struct RecordingRemote {
+        puts: RefCell<Vec<Value>>,
+        fail: bool,
+    }
+
+    impl remote::SessionRemote for RecordingRemote {
+        fn put(&self, rec: &Value) -> Result<(), String> {
+            if self.fail {
+                return Err("backend down".to_string());
+            }
+            self.puts.borrow_mut().push(rec.clone());
+            Ok(())
+        }
+        fn get(&self, _handle: &str) -> Result<Option<Value>, String> {
+            Err("not used by commit".to_string())
+        }
+        fn list(&self, _who: Option<&str>, _limit: usize) -> Result<Vec<Value>, String> {
+            Err("not used by commit".to_string())
+        }
+        fn sync(&self, _records: &[Value]) -> Result<i64, String> {
+            Err("not used by commit".to_string())
+        }
+    }
+
+    #[test]
+    fn commit_new_session_mirrors_and_survives_remote_failure() {
+        // Oracle (#13146): the local commit lands identically
+        // whether the mirror accepts the record or is down; when
+        // the mirror is up it receives exactly the committed
+        // record — the local store is the commit, the mirror is a
+        // mirror.
+        let _store_env_guard = STORE_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let dir =
+            std::env::temp_dir().join(format!("fleet-place-test-mirror-{}", std::process::id()));
+        unsafe { std::env::set_var("FLEET_PLACE_STATE", &dir) };
+        let rec = json!({ "handle": "fp_mirror", "state": "queued" });
+        let up = RecordingRemote {
+            puts: RefCell::new(Vec::new()),
+            fail: false,
+        };
+        commit_new_session(&rec, None, &up).unwrap();
+        assert_eq!(up.puts.borrow().as_slice(), &[rec.clone()]);
+        assert_eq!(
+            load_store()["sessions"]["fp_mirror"]["state"],
+            json!("queued")
+        );
+        let down = RecordingRemote {
+            puts: RefCell::new(Vec::new()),
+            fail: true,
+        };
+        commit_new_session(
+            &json!({ "handle": "fp_offline", "state": "queued" }),
+            None,
+            &down,
+        )
+        .unwrap();
+        assert_eq!(
+            load_store()["sessions"]["fp_offline"]["state"],
+            json!("queued")
+        );
         unsafe { std::env::remove_var("FLEET_PLACE_STATE") };
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3715,6 +3463,57 @@ mod tests {
     }
 
     #[test]
+    fn reconcile_sessions_expires_stale_runless_records() {
+        // Oracle: #16824 fix-list item 3 — a non-terminal record
+        // whose placement never produced a run within the bounded
+        // window is expired; a fresh runless record and a
+        // coordinator-claimed record are left alone.
+        let reg = registry();
+        let now = parse_iso("2026-01-04T00:00:00Z").unwrap();
+        let mut store = json!({
+            "sessions": {
+                "fp_old": { "handle": "fp_old", "surface": "fleet-personal", "state": "queued", "created_at": "2026-01-01T00:00:00Z" },
+                "fp_fresh": { "handle": "fp_fresh", "surface": "fleet-personal", "state": "queued", "created_at": "2026-01-03T23:00:00Z" },
+                "fp_claimed": { "handle": "fp_claimed", "surface": "fleet-personal", "state": "queued", "claim_handle": "cq_1", "created_at": "2026-01-01T00:00:00Z" }
+            },
+            "blacksmith_dispatches": []
+        });
+        let gh = FakeGh::default();
+        let changed = reconcile_sessions(&mut store, &reg, &gh, now);
+        assert_eq!(changed, 1);
+        assert_eq!(store["sessions"]["fp_old"]["state"], json!("expired"));
+        assert_eq!(store["sessions"]["fp_fresh"]["state"], json!("queued"));
+        assert_eq!(store["sessions"]["fp_claimed"]["state"], json!("queued"));
+    }
+
+    #[test]
+    fn reconcile_sessions_refreshes_run_backed_records() {
+        // Oracle: #16824 fix-list item 3 — a queued record whose
+        // Actions run completed reconciles to the run's terminal
+        // state; an already-terminal record is never touched.
+        let reg = registry();
+        let now = parse_iso("2026-01-04T00:00:00Z").unwrap();
+        let mut store = json!({
+            "sessions": {
+                "fp_run": { "handle": "fp_run", "surface": "fleet-personal", "state": "queued", "run_id": 4242, "created_at": "2026-01-01T00:00:00Z" },
+                "fp_done": { "handle": "fp_done", "surface": "fleet-personal", "state": "succeeded", "run_id": 9999, "created_at": "2026-01-01T00:00:00Z" }
+            },
+            "blacksmith_dispatches": []
+        });
+        let gh = FakeGh {
+            runs_by_id: Map2::from([(
+                4242,
+                json!({ "status": "completed", "conclusion": "failure" }),
+            )]),
+            ..Default::default()
+        };
+        let changed = reconcile_sessions(&mut store, &reg, &gh, now);
+        assert_eq!(changed, 1);
+        assert_eq!(store["sessions"]["fp_run"]["state"], json!("failed"));
+        assert_eq!(store["sessions"]["fp_done"]["state"], json!("succeeded"));
+    }
+
+    #[test]
     fn store_roundtrip_preserves_sessions() {
         let _store_env_guard = STORE_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let dir = std::env::temp_dir().join(format!("fleet-place-test-{}", std::process::id()));
@@ -3760,6 +3559,45 @@ mod tests {
         // An empty value and a file without the line are misses.
         assert_eq!(hosts_yml_token("oauth_token:\n"), None);
         assert_eq!(hosts_yml_token("github.com:\n    user: someone\n"), None);
+    }
+
+    #[test]
+    fn app_installation_tokens_are_not_user_tokens() {
+        // Oracle: GitHub's token-kind prefixes. `ghs_` (and the
+        // legacy `v1.` shape) are App installation/server-to-server
+        // tokens; the user kinds are OAuth `gho_`, user-to-server
+        // `ghu_`, classic PAT `ghp_` and fine-grained
+        // `github_pat_`.
+        assert!(is_app_installation_token("ghs_abc123"));
+        assert!(is_app_installation_token("v1.abcdef"));
+        assert!(!is_app_installation_token("gho_abc123"));
+        assert!(!is_app_installation_token("ghu_abc123"));
+        assert!(!is_app_installation_token("ghp_abc123"));
+        assert!(!is_app_installation_token("github_pat_abc123"));
+        assert!(!is_app_installation_token("plain-token"));
+    }
+
+    #[test]
+    fn pick_user_token_falls_through_an_installation_token() {
+        // Oracle: #16824 item 2 — a user-token chain whose first
+        // lookup holds an App installation token (a seat whose
+        // GH_TOKEN slot carries one) must fall through to the next
+        // real user credential instead of dispatching as the App;
+        // a chain with only installation tokens yields None, so the
+        // surface reports ineligible rather than 403ing.
+        let installation = || Some("ghs_installation\n".to_string());
+        let user = || Some(" gho_user \n".to_string());
+        let none = || None;
+        assert_eq!(
+            pick_user_token(&[&installation, &user]).as_deref(),
+            Some("gho_user")
+        );
+        assert_eq!(
+            pick_user_token(&[&user, &installation]).as_deref(),
+            Some("gho_user")
+        );
+        assert_eq!(pick_user_token(&[&installation, &none]), None);
+        assert_eq!(pick_user_token(&[&none]), None);
     }
 
     #[test]
@@ -3959,5 +3797,503 @@ mod tests {
         );
         assert_eq!(jobs[0]["cache"]["actions_restore_keys"][1], "rust-code-");
         assert_eq!(inputs["dispatch_id"], "fp_test");
+    }
+
+    /// #13178: fleet-command.yml dispatches send `timeout_minutes`
+    /// only when the job sets one, as the string GitHub expects.
+    #[test]
+    fn fleet_command_sends_timeout_minutes_only_when_set_13178() {
+        let adapter = GithubActionsAdapter {
+            surface: json!({
+                "id": "fleet-org",
+                "kind": "github-actions",
+                "repo": "developing-today/fleet",
+                "workflow": "fleet-command.yml",
+            }),
+            force_runner: "github",
+        };
+        let inputs = adapter.workflow_inputs(&job(), None);
+        assert!(inputs.get("timeout_minutes").is_none());
+        let mut j = job();
+        j.timeout_minutes = Some(90);
+        let inputs = adapter.workflow_inputs(&j, None);
+        assert_eq!(inputs["timeout_minutes"], "90");
+    }
+
+    /// #13178: the stored job keeps `timeout_minutes` so a queued
+    /// session re-dispatches with it; out-of-range values are dropped
+    /// rather than sent to a workflow that would reject them.
+    #[test]
+    fn job_round_trips_timeout_minutes_13178() {
+        let mut j = job();
+        j.timeout_minutes = Some(30);
+        j.session_handle = Some("fp_sess".to_string());
+        let stored = j.to_json();
+        assert_eq!(stored["timeout_minutes"], 30);
+        assert!(stored.get("session_handle").is_none());
+        let back = Job::from_json(&stored).unwrap();
+        assert_eq!(back.timeout_minutes, Some(30));
+        assert_eq!(back.session_handle, None);
+        let mut bad = stored.clone();
+        bad["timeout_minutes"] = json!(500);
+        assert_eq!(Job::from_json(&bad).unwrap().timeout_minutes, None);
+        assert!(job().to_json_compact().get("timeout_minutes").is_none());
+    }
+
+    /// #13178: a surface whose workflow declares `dispatch_id` gets
+    /// the placement session handle, so the run title names the
+    /// session; without one a fresh handle is minted as before.
+    #[test]
+    fn dispatch_id_is_the_session_handle_13178() {
+        let surface = json!({"dispatch_id_input": true});
+        let mut j = job();
+        j.session_handle = Some("fp_session".to_string());
+        assert_eq!(
+            super::adapters::dispatch_id_for(&surface, &j).as_deref(),
+            Some("fp_session")
+        );
+        let fresh = super::adapters::dispatch_id_for(&surface, &job()).unwrap();
+        assert!(fresh.starts_with("fp_") && fresh != "fp_session");
+        assert_eq!(super::adapters::dispatch_id_for(&json!({}), &j), None);
+    }
+
+    /// #13178: the session record names who actually dispatched.
+    #[test]
+    fn dispatch_actor_follows_the_surface_auth_route_13178() {
+        let reg: Value = serde_json::from_str(EMBEDDED_REGISTRY).unwrap();
+        let actor = |id: &str| dispatch_actor(find_surface(&reg, id));
+        assert_eq!(
+            actor("fleet-personal"),
+            "developing-today[bot] (GitHub App dispatch)"
+        );
+        assert_eq!(actor("fleet-org"), "user token (dispatch_as: user)");
+        assert_eq!(actor("fleet-forks"), "user token (dispatch_as: user)");
+        assert_eq!(
+            actor("fleet-org-blacksmith"),
+            "user token (dispatch_as: user)"
+        );
+        assert_eq!(
+            actor("codespace-overflow"),
+            "user gh CLI credentials (codespace)"
+        );
+        assert_eq!(actor("laptop"), "laptop handoff (no remote dispatch)");
+        assert_eq!(dispatch_actor(None), "none (no surface dispatched)");
+    }
+
+    /// #13175 oracle: a help flag after a session subcommand is a
+    /// help request, never a handle; a real handle is not.
+    #[test]
+    fn session_help_flag_is_not_a_handle() {
+        let args = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        assert!(session_help_requested(
+            "status",
+            &args(&["status", "--help"])
+        ));
+        assert!(session_help_requested("result", &args(&["result", "-h"])));
+        assert!(session_help_requested("list", &args(&["list", "--help"])));
+        assert!(!session_help_requested(
+            "status",
+            &args(&["status", "fp_abc123"])
+        ));
+        assert!(!session_help_requested("status", &args(&["status"])));
+        assert!(!session_help_requested(
+            "bogus",
+            &args(&["bogus", "--help"])
+        ));
+    }
+
+    /// A load-reply table answering every fixture-registry host
+    /// repo with one canned reply per status.
+    fn all_load_replies(code: u16, payload: Value) -> Map2<(String, String), (u16, Value)> {
+        let mut replies = Map2::new();
+        for repo in [
+            "dezren39/fleet",
+            "developing-today/code",
+            "developing-today/fleet",
+        ] {
+            for status in ["in_progress", "queued"] {
+                replies.insert(
+                    (repo.to_string(), status.to_string()),
+                    (code, payload.clone()),
+                );
+            }
+        }
+        replies
+    }
+
+    #[test]
+    fn coverage_measured_zero_yields_numeric_headroom() {
+        // Fixture oracle (issue #13611): a fully observed zero with
+        // cap 40 is a measured zero — numeric headroom, normal pick,
+        // no unknown-capacity reasoning.
+        let reg = registry();
+        let gh = FakeGh::default();
+        let c = build_ctx(&reg, &json!({}), false, "", None, &gh);
+        let cov = &c.owner_load_coverage["dezren39"];
+        assert_eq!(cov.status, LoadCoverageStatus::Measured);
+        assert_eq!(cov.known_load(), 0);
+        assert_eq!(cov.cap, 40);
+        assert_eq!(cov.read_at, FIXED_NOW);
+        assert!(cov.missing_reads.is_empty());
+        let j = owner_load_coverage_json(&c);
+        assert_eq!(j["dezren39"]["status"], json!("measured"));
+        assert_eq!(j["dezren39"]["known_load"], json!(0));
+        assert_eq!(j["dezren39"]["cap"], json!(40));
+        let ad = adapter_for(find_surface(&reg, "fleet-personal").unwrap()).unwrap();
+        assert_eq!(ad.capacity(&job(), &c).free_slots, Some(40));
+        let (picked, reasoning) = decide(&reg, &job(), &c, &gh).unwrap();
+        assert_eq!(surf_str(picked.unwrap().surface(), "id"), "fleet-personal");
+        assert!(
+            !reasoning.iter().any(|r| r.contains("unknown-capacity")),
+            "{reasoning:?}"
+        );
+    }
+
+    #[test]
+    fn coverage_missing_token_is_unknown_not_zero() {
+        // Fixture oracle: no covering token -> the owner's load is
+        // unknown; no numeric headroom may be reported for it.
+        let reg = registry();
+        let gh = FakeGh {
+            tokens_ok: false,
+            ..Default::default()
+        };
+        let c = build_ctx(&reg, &json!({}), false, "", None, &gh);
+        let cov = &c.owner_load_coverage["dezren39"];
+        assert_eq!(cov.status, LoadCoverageStatus::Unknown);
+        assert_eq!(cov.known_load(), 0);
+        assert!(!cov.missing_reads.is_empty());
+        assert!(
+            cov.missing_reads
+                .iter()
+                .all(|m| m.contains("no token available")),
+            "{:?}",
+            cov.missing_reads
+        );
+        let j = owner_load_coverage_json(&c);
+        assert_eq!(j["dezren39"]["status"], json!("unknown"));
+        let ad = adapter_for(find_surface(&reg, "fleet-personal").unwrap()).unwrap();
+        let cap = ad.capacity(&job(), &c);
+        assert_eq!(cap.free_slots, None);
+        assert!(cap.summary.contains("load unknown"), "{}", cap.summary);
+    }
+
+    #[test]
+    fn coverage_http_403_is_unknown_and_falls_back_by_rule() {
+        // Fixture oracle: every load read refused (403) -> unknown
+        // coverage; with no measured headroom anywhere, tier 1 may
+        // still pick a free surface, but only under the named
+        // unknown-capacity rule, deterministically.
+        let reg = registry();
+        let gh = FakeGh {
+            load_replies: all_load_replies(403, json!({ "message": "Forbidden" })),
+            ..Default::default()
+        };
+        let c = build_ctx(&reg, &json!({}), false, "", None, &gh);
+        let cov = &c.owner_load_coverage["dezren39"];
+        assert_eq!(cov.status, LoadCoverageStatus::Unknown);
+        assert!(
+            cov.missing_reads.iter().all(|m| m.contains("HTTP 403")),
+            "{:?}",
+            cov.missing_reads
+        );
+        let ad = adapter_for(find_surface(&reg, "fleet-personal").unwrap()).unwrap();
+        assert_eq!(ad.capacity(&job(), &c).free_slots, None);
+        let (picked, reasoning) = decide(&reg, &job(), &c, &gh).unwrap();
+        assert_eq!(surf_str(picked.unwrap().surface(), "id"), "fleet-personal");
+        assert!(
+            reasoning
+                .iter()
+                .any(|r| r.contains("unknown-capacity rule")),
+            "{reasoning:?}"
+        );
+    }
+
+    #[test]
+    fn coverage_malformed_200_is_unobserved_not_zero() {
+        // Fixture oracle: an HTTP 200 without a valid total_count
+        // observes nothing — it must not collapse to a measured 0.
+        let reg = registry();
+        let gh = FakeGh {
+            load_replies: all_load_replies(200, json!({ "workflow_runs": [] })),
+            ..Default::default()
+        };
+        let c = build_ctx(&reg, &json!({}), false, "", None, &gh);
+        let cov = &c.owner_load_coverage["dezren39"];
+        assert_eq!(cov.status, LoadCoverageStatus::Unknown);
+        assert!(
+            cov.missing_reads
+                .iter()
+                .all(|m| m.contains("without a valid total_count")),
+            "{:?}",
+            cov.missing_reads
+        );
+        let j = owner_load_coverage_json(&c);
+        assert_eq!(j["dezren39"]["status"], json!("unknown"));
+        let ad = adapter_for(find_surface(&reg, "fleet-personal").unwrap()).unwrap();
+        assert_eq!(ad.capacity(&job(), &c).free_slots, None);
+    }
+
+    #[test]
+    fn coverage_partial_keeps_known_subtotal_and_yields_no_estimate() {
+        // Fixture oracle: in_progress reads 3 while the queued read
+        // fails -> partial coverage; the known subtotal 3 is kept as
+        // a lower bound, no numeric headroom is reported, and a
+        // measured surface elsewhere still wins the pick.
+        let reg = registry();
+        let mut replies = Map2::new();
+        replies.insert(
+            ("dezren39/fleet".to_string(), "in_progress".to_string()),
+            (200, json!({ "total_count": 3 })),
+        );
+        replies.insert(
+            ("dezren39/fleet".to_string(), "queued".to_string()),
+            (500, json!({ "message": "boom" })),
+        );
+        let gh = FakeGh {
+            load_replies: replies,
+            ..Default::default()
+        };
+        let c = build_ctx(&reg, &json!({}), false, "", None, &gh);
+        let cov = &c.owner_load_coverage["dezren39"];
+        assert_eq!(cov.status, LoadCoverageStatus::Partial);
+        assert_eq!(cov.known_running, 3);
+        assert_eq!(cov.known_queued, 0);
+        assert_eq!(cov.known_load(), 3);
+        assert_eq!(cov.missing_reads.len(), 1);
+        let j = owner_load_coverage_json(&c);
+        assert_eq!(j["dezren39"]["status"], json!("partial"));
+        assert_eq!(j["dezren39"]["known_load"], json!(3));
+        let ad = adapter_for(find_surface(&reg, "fleet-personal").unwrap()).unwrap();
+        let cap = ad.capacity(&job(), &c);
+        assert_eq!(cap.free_slots, None);
+        assert!(cap.summary.contains("at least 3"), "{}", cap.summary);
+        let (picked, reasoning) = decide(&reg, &job(), &c, &gh).unwrap();
+        assert_eq!(surf_str(picked.unwrap().surface(), "id"), "org-run");
+        assert!(
+            !reasoning
+                .iter()
+                .any(|r| r.contains("unknown-capacity rule")),
+            "{reasoning:?}"
+        );
+    }
+
+    #[test]
+    fn coverage_partial_subtotal_at_cap_proves_saturation() {
+        // A known subtotal that already reaches the cap proves
+        // saturation even when the remaining reads are missing:
+        // the estimate is a proven 0, not an unknown.
+        let reg = registry();
+        let mut replies = Map2::new();
+        replies.insert(
+            ("dezren39/fleet".to_string(), "in_progress".to_string()),
+            (200, json!({ "total_count": 40 })),
+        );
+        replies.insert(
+            ("dezren39/fleet".to_string(), "queued".to_string()),
+            (500, json!({ "message": "boom" })),
+        );
+        let gh = FakeGh {
+            load_replies: replies,
+            ..Default::default()
+        };
+        let c = build_ctx(&reg, &json!({}), false, "", None, &gh);
+        let cov = &c.owner_load_coverage["dezren39"];
+        assert_eq!(cov.status, LoadCoverageStatus::Partial);
+        assert_eq!(cov.estimated_free(40), Some(0));
+        let ad = adapter_for(find_surface(&reg, "fleet-personal").unwrap()).unwrap();
+        let cap = ad.capacity(&job(), &c);
+        assert_eq!(cap.free_slots, Some(0));
+        assert!(cap.summary.contains("saturated"), "{}", cap.summary);
+        let (picked, _) = decide(&reg, &job(), &c, &gh).unwrap();
+        assert_eq!(surf_str(picked.unwrap().surface(), "id"), "org-run");
+    }
+
+    #[test]
+    fn coverage_override_is_labeled_simulated() {
+        // Fixture oracle: an explicit --assume-owner-load override
+        // is a simulation — labeled in the JSON and the summary —
+        // and may yield a numeric estimate on that basis alone.
+        let reg = registry();
+        let gh = FakeGh::default();
+        let c = build_ctx(&reg, &json!({}), false, "dezren39=5", None, &gh);
+        let cov = &c.owner_load_coverage["dezren39"];
+        assert_eq!(cov.status, LoadCoverageStatus::Simulated);
+        assert_eq!(cov.known_load(), 5);
+        assert!(cov.source.contains("simulation"), "{}", cov.source);
+        let j = owner_load_coverage_json(&c);
+        assert_eq!(j["dezren39"]["status"], json!("simulated"));
+        assert_eq!(j["dezren39"]["known_load"], json!(5));
+        let ad = adapter_for(find_surface(&reg, "fleet-personal").unwrap()).unwrap();
+        let cap = ad.capacity(&job(), &c);
+        assert_eq!(cap.free_slots, Some(35));
+        assert!(cap.summary.contains("simulated"), "{}", cap.summary);
+    }
+
+    // Oracle (developing-today/code#15651): a dispatch-command input
+    // becomes GitHub run metadata the moment it is POSTed, so a
+    // command carrying a locally-resolvable laptop-tier credential
+    // value must die by secret NAME before the POST — never
+    // forwarding the value, and never echoing the command that
+    // carries it.
+    fn stub_resolver<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn dispatch_refuses_command_carrying_secret_value() {
+        use super::adapters::reject_secrets_in_command;
+        let value = "bearer-value-0123456789abcdef";
+        let pairs = [("desktop-commander.machine-bearer", value)];
+        let resolve = stub_resolver(&pairs);
+        let cmd = format!("fleet commander exec -- echo {value}");
+        let err = match reject_secrets_in_command(&cmd, &resolve) {
+            Ok(()) => panic!("a command carrying the T1 bearer value must die"),
+            Err(e) => e,
+        };
+        assert!(
+            err.0.contains("desktop-commander.machine-bearer"),
+            "{}",
+            err.0
+        );
+        assert!(!err.0.contains(value), "the error must not echo the value");
+        assert!(!err.0.contains(&cmd), "the error must not echo the command");
+    }
+
+    #[test]
+    fn dispatch_allows_command_without_secret_values() {
+        use super::adapters::reject_secrets_in_command;
+        let pairs = [(
+            "desktop-commander.machine-bearer",
+            "bearer-value-0123456789abcdef",
+        )];
+        let resolve = stub_resolver(&pairs);
+        assert!(reject_secrets_in_command("nix build .#mcpx", &resolve).is_ok());
+    }
+
+    #[test]
+    fn dispatch_skips_secrets_it_cannot_resolve() {
+        // Fail-open on resolution failure: when the broker cannot
+        // answer there is nothing to compare against, and the fleet
+        // stays dispatchable during a secrets-infra outage. A
+        // positive match always fails closed (previous test).
+        use super::adapters::reject_secrets_in_command;
+        let resolve = stub_resolver(&[]);
+        assert!(reject_secrets_in_command("nix build .#mcpx", &resolve).is_ok());
+    }
+
+    #[test]
+    fn dispatch_ignores_short_secret_values() {
+        // Short strings match innocent commands by accident (a
+        // port, a single word); real bearers and tokens are far
+        // longer, so values under the floor never trigger.
+        use super::adapters::{embedded_secret_name, reject_secrets_in_command};
+        assert_eq!(
+            embedded_secret_name("run on port 8080 now", &[("s", "8080")]),
+            None
+        );
+        let pairs = [("fleet.laptop-agent-token", "abc")];
+        let resolve = stub_resolver(&pairs);
+        assert!(reject_secrets_in_command("echo abc", &resolve).is_ok());
+    }
+
+    #[test]
+    fn dispatch_refuses_command_carrying_t3_proxy_credential() {
+        // #16368: the T3 credential is the password in the seat's
+        // HTTPS_PROXY userinfo — no broker name covers it, so the
+        // named-secret refusal alone would let it through as
+        // dispatch metadata.
+        use super::adapters::reject_proxy_credential_in_command;
+        let password = "proxy-password-0123456789";
+        let url = format!("http://seat:{password}@proxy.example:3130");
+        for cmd in [
+            format!("HTTPS_PROXY={url} fleet ssh health"),
+            format!("fleet ssh exec -- curl -x http://seat:{password}@proxy.example:3130 ."),
+            format!("echo {password}"),
+        ] {
+            let err = match reject_proxy_credential_in_command(&cmd, Some(&url)) {
+                Ok(()) => panic!("a command carrying the T3 proxy credential must die"),
+                Err(e) => e,
+            };
+            assert!(err.0.contains("HTTPS_PROXY"), "{}", err.0);
+            assert!(
+                !err.0.contains(password),
+                "the error must not echo the credential"
+            );
+            assert!(!err.0.contains(&cmd), "the error must not echo the command");
+        }
+    }
+
+    #[test]
+    fn dispatch_refuses_percent_encoded_t3_proxy_credential() {
+        // The tunnel percent-decodes the userinfo before use, so
+        // the decoded form of an encoded password is the same
+        // credential and must match too.
+        use super::adapters::{embedded_proxy_credential, reject_proxy_credential_in_command};
+        let url = "http://seat:p%40ssword-0123456789@proxy.example:3130";
+        assert!(embedded_proxy_credential("echo p@ssword-0123456789", url));
+        assert!(reject_proxy_credential_in_command("echo p@ssword-0123456789", Some(url)).is_err());
+    }
+
+    #[test]
+    fn dispatch_allows_credential_free_proxy_env() {
+        // The in-job T3 provisioning shape (#16368): join the
+        // tailnet inside the job and export tailscaled's local
+        // CONNECT proxy — a credential-free URL leaks nothing and
+        // must stay dispatchable. Unset proxy likewise.
+        use super::adapters::reject_proxy_credential_in_command;
+        let cmd = "export HTTPS_PROXY=http://127.0.0.1:3130; fleet ssh health";
+        assert!(reject_proxy_credential_in_command(cmd, Some("http://127.0.0.1:3130")).is_ok());
+        assert!(reject_proxy_credential_in_command(cmd, None).is_ok());
+        assert!(
+            reject_proxy_credential_in_command(
+                "nix build .#mcpx",
+                Some("http://seat:proxy-password-0123456789@proxy.example:3130")
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn proxy_credential_values_extracts_password_only() {
+        use super::adapters::proxy_credential_values;
+        assert_eq!(
+            proxy_credential_values("http://seat:proxy-password-0123456789@proxy.example:3130"),
+            vec!["proxy-password-0123456789".to_string()]
+        );
+        // No userinfo, userinfo without a password, and a short
+        // password under the shared floor all carry no matchable
+        // credential.
+        assert!(proxy_credential_values("http://127.0.0.1:3130").is_empty());
+        assert!(proxy_credential_values("http://seat@proxy.example:3130").is_empty());
+        assert!(proxy_credential_values("http://seat:short@proxy.example:3130").is_empty());
+        assert!(proxy_credential_values("").is_empty());
+    }
+
+    #[test]
+    fn embedded_secret_reports_the_matching_name() {
+        use super::adapters::{DISPATCH_SECRET_NAMES, embedded_secret_name};
+        assert!(DISPATCH_SECRET_NAMES.contains(&"desktop-commander.machine-bearer"));
+        assert!(DISPATCH_SECRET_NAMES.contains(&"fleet.laptop-agent-token"));
+        let found = embedded_secret_name(
+            "curl -H 'X-Agent-Token: agent-token-0123456789abcdef' https://laptop/",
+            &[
+                (
+                    "desktop-commander.machine-bearer",
+                    "bearer-value-0123456789abcdef",
+                ),
+                ("fleet.laptop-agent-token", "agent-token-0123456789abcdef"),
+            ],
+        );
+        assert_eq!(found, Some("fleet.laptop-agent-token"));
+        assert_eq!(
+            embedded_secret_name("nix build .#mcpx", &[("s", "v")]),
+            None
+        );
     }
 }

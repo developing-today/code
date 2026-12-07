@@ -1,0 +1,1 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass. STRENGTHS: complete, triaged scope. PRIORITY VALIDATION: priority/normal present, single, correct. FIXES I APPLIED: none needed. REMAINS: its scoped slice; no Drewry decision needed.

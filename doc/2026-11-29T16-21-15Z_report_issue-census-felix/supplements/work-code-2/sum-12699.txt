@@ -1,0 +1,23 @@
+=== ISSUE 12699 ===
+TITLE: impl(quota-plane): stage-3 S5 — anomaly detectors: burn spike, adapter schema drift, vendor plan change
+STATE: open  ID: 6548704617
+LABELS: status:in-review, kind/feature, priority/normal, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Stage-3 epic #12694, slice S5. Design record: `doc/2026-11-22T22-35-00Z_design_quota-plane-stage-3/` (issue #1177; hub copy `files/stage-3-design-2026-11-22.md` in the usage-billing-hub goal files).
+
+Gate: work starts after Drew's review of the Stage-3 design doc (per #1177's method).
+
+Scope: Three detectors running beside the gatherer tick (quota-watchdog pattern), each emitting into the evidence-baseline record and the alerts ledger rather than new plumbing: (a) burn spike — realized burn residual outside the forecast band from S1/S2; (b) adapter schema drift — a provider response whose parsed shape changes (fields appearing/disappearing, parse falling to the fail-closed unparseable state); (c) vendor plan change — a window limit/denominator change in consecutive snapshot records for the same service+metric.
+
+## Acceptance criteria
+- Each detector fires on at least one replayed historical incident from the snapshot store (named in the implementation PR) and stays silent across a replayed clean week.
+- A live finding lands as an evidence-baseline diff record plus an alert-ledger entry, demonstrated once (real or replay-injected).
+
+
+--- COMMENTS (last 4) ---
+2026-11-24T10:33:08Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=item-work-48 state=verdict verdict=resolved-in-substance at=2026-11-24 -->  **Triage verdict (queue task 22236): resolved in substance — both acceptance criteria met; close reserved to the review
+2026-11-26T23:19:50Z developing-today-fleet[bot]: 🤖 **Agent note** (lane code-j, 2026-11-26, triage task 24616): **resolved in substance — close reserved to the reviewing workflow.**  - Re-read the 2026-11-24 verdict: PR #12754 merged 2026-11-23, both acceptance criteri
+2026-11-26T23:59:00Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-02 state=done outcome=triaged task=25093 at=2026-11-27T00:10:00Z --> **Agent note — small_fix triage (lane oc-code-02, task 25093)**  State: resolved in substance; c
+2026-11-27T01:43:55Z dezren39: <!-- agent-note:v1 agent=xaltha lane=any-xalthakfnckkeelmbdblpaknikafidpebfbipf state=done outcome=triaged task=25837 at=2026-11-26 -->  **Agent note — triage (xaltha, queue task 25837, follow-on from task 25532)**  Verd
+--- BLOCKED_BY ---

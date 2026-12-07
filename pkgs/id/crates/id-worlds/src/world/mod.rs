@@ -39,19 +39,29 @@ mod core;
 mod handle;
 mod handoff_operations;
 pub mod hotness;
+mod http_fetch;
 mod journal;
 mod metrics;
+pub mod native_handoff;
+pub mod overload;
 mod provider_broker;
 mod replica;
 mod replication;
 mod replication_receiver;
 pub mod signed;
+pub mod spill_controller;
 pub mod spill_gate;
+pub mod spill_pool;
 mod upgrade;
 mod util;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod governance_grant_tests;
+#[cfg(test)]
+mod membership_tests;
 
 pub(crate) use actor::{
     AUDIT_TRACE_TARGET, AuditRecord, WorldActor, WorldCommand, emit_audit_record,
@@ -65,8 +75,8 @@ pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use coordinator::{
     ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
-    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, ReconcileOutcome,
-    STUCK_THRESHOLD_MS, TransitStage,
+    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, OwnerAssignment,
+    ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
@@ -79,19 +89,34 @@ pub use hotness::{FiredSignal, HotnessBand, HotnessReport, HotnessSignal};
 /// The F12.14 portal policy types (code#1068), re-exported so the
 /// handle/hub portal surface names the same types the kernel checks.
 pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
-pub(crate) use journal::JournalAdminHistory;
 pub use journal::{
-    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_BLOB,
-    JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_EXECUTION_PROFILE,
-    JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV, JOURNAL_VERSION_OPEN_PRESENCE,
-    JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PROGRAM_BUNDLE, JOURNAL_VERSION_REGION_HANDOFF,
-    JOURNAL_VERSION_SCHEDULE_RECURRENCE, JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_WORLD_BUDGET,
-    JOURNAL_VERSION_WRITE_LEASE, JournalEntry, JournalSignedMove, JournalSnapshot,
-    JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis, TrustDecision, WorldJournal,
-    journal_version_required_by,
+    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
+    JOURNAL_VERSION_CHAT_REFUSAL, JOURNAL_VERSION_CHECKPOINT_PARTS,
+    JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_GOVERNANCE_GRANTS,
+    JOURNAL_VERSION_HTTP_FETCH_CAPTURE, JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+    JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
+    JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP, JOURNAL_VERSION_MIRROR_RECEIPT,
+    JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
+    JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
+    JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
+    JOURNAL_VERSION_SAFETY_RECORDS, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
+    JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
+    JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
+    JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
+    TrustDecision, WorldJournal, journal_version_required_by,
 };
 pub use metrics::{
-    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
+    HistogramSnapshot, HostCapacitySnapshot, MetricsSnapshot, OutboundSnapshot, RegionWrites,
+    SendTicket, SessionQueueMetrics, WorldMetrics, WriteLocalitySnapshot,
+};
+pub use native_handoff::{
+    HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
+    NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
+    serve_native_peer,
+};
+pub use overload::{
+    OVERLOAD_POLICY_VERSION, OverloadActions, OverloadController, OverloadLevel, OverloadReport,
+    OverloadSignal,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{
@@ -133,7 +158,13 @@ impl SessionId {
 }
 
 /// A chat participant may send at most this many lines during the rolling window.
+///
+/// The runtime reads the cap from `id_caps::abuse_terms::AbuseTerms`
+/// (#18853); these names stay for the tests that exercise it, and a
+/// test pins them to the terms' defaults.
+#[cfg(test)]
 pub(crate) const CHAT_RATE_BURST: u8 = 50;
+#[cfg(test)]
 pub(crate) const CHAT_RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 /// Maximum host-authorized event history kept for fixture export.
 pub(crate) const MAX_ADMIN_HISTORY_EVENTS: usize = 4096;
@@ -173,6 +204,14 @@ pub struct WorldLimits {
     /// Trim the journal behind a program snapshot once this many events were
     /// committed since the last one. `0` disables checkpointing.
     pub checkpoint_every: u64,
+    /// When the world's journal acknowledges an append relative to the
+    /// sync that makes it durable (#557). Runtime configuration, not
+    /// journaled; the default [`JournalAckMode::Sync`] is the original
+    /// durability-before-ack contract. The relaxed modes trade a
+    /// bounded (or, for `Async`, sync-point-bounded) loss window for
+    /// fewer syncs on the input ack path — see [`JournalAckMode`] for
+    /// the guarantees and when to choose each.
+    pub journal_ack_mode: JournalAckMode,
     /// Minimum tick interval a program may subscribe to, in milliseconds.
     /// Subscriptions below this floor are refused at subscription time.
     pub min_tick_ms: u64,
@@ -181,6 +220,13 @@ pub struct WorldLimits {
     /// Capabilities the server allows any world to use. Runtime configuration,
     /// not journaled; a world's own ceiling and grants only narrow it.
     pub server_caps: BTreeSet<String>,
+    /// Hosts the `http.fetch` provider may fetch from (#1062): the
+    /// admin allowlist. Runtime configuration, not journaled; empty
+    /// by default, which refuses every fetch. Entries are matched
+    /// exactly against the URL's normalized host — no wildcards, no
+    /// implied subdomains. A bare host admits only the scheme's
+    /// default port; `host:port` admits that port only.
+    pub http_fetch_hosts: BTreeSet<String>,
 }
 
 impl Default for WorldLimits {
@@ -194,9 +240,11 @@ impl Default for WorldLimits {
             presentation_bytes: 8192,
             snapshot_bytes: 512 * 1024,
             checkpoint_every: 1000,
+            journal_ack_mode: JournalAckMode::Sync,
             min_tick_ms: 1000,
             grant_on_use: false,
             server_caps: crate::world_caps::default_ceiling_names(),
+            http_fetch_hosts: BTreeSet::new(),
         }
     }
 }
@@ -305,6 +353,20 @@ pub enum WorldEventKind {
         /// The event's JSON.
         event: String,
     },
+    /// A user-visible outbound notification from the world's program,
+    /// sent through the `notify` provider (#1062, F12.5). Host-authored:
+    /// `participant_id` is zero, the host commits it on the program's
+    /// behalf once the grant/ceiling decision and the rate bound pass.
+    /// Broadcast to participant sessions and retained like any committed
+    /// event, but it is not a chat line: it never enters chat history,
+    /// and the join projection shows it to every participant, not only
+    /// chat readers. Journals carrying one require
+    /// [`JOURNAL_VERSION_NOTIFY`].
+    Notification {
+        /// Notification text, UTF-8 and control-character sanitized,
+        /// bounded by the world's `chat_bytes` limit.
+        text: String,
+    },
     /// A world admin installed a new program. `participant_id` is zero for
     /// this host-authored event.
     ProgramInstalled {
@@ -312,6 +374,9 @@ pub enum WorldEventKind {
         module_hash: String,
         /// Seed passed to the program's `init`; with the module and the
         /// inputs after this event it reproduces the program state exactly.
+        /// After an upgrade that carried state (#8546), replay starts from
+        /// the carried snapshot instead of `init(seed)`, then applies the
+        /// inputs after this event.
         /// Journal/admin only: join projections redact it to zero (#240).
         #[serde(default)]
         seed: u64,
@@ -402,6 +467,19 @@ pub struct BundleProvenance {
     pub licence: Option<String>,
     /// The verified bundle signature, lower-case hex.
     pub bundle_signature: String,
+    /// Exact signed manifest bytes needed by a client-side release verifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_manifest: Option<String>,
+    /// Browser-verifiable signature over the manifest and SHA-256 of the
+    /// installed module bytes. Absent on legacy bundles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_proof_signature: Option<String>,
+    /// Signature that proves the installed module bytes came from the author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_signature: Option<String>,
+    /// The server trust-list decision that admitted this installed bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_trust: Option<TrustDecision>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,
@@ -519,6 +597,46 @@ pub enum Authority {
     Admin,
     /// A signed request made with this public key, as lower-case hex.
     Signed(String),
+}
+
+impl Authority {
+    /// The governance actions the process admin token carries: every
+    /// recognized action except `SUCCEED`. The governance design record
+    /// (`pkgs/id/book/design/governance-capabilities.md`, #18842) says
+    /// succession is granted explicitly or not at all, so an operator
+    /// token does not carry it implicitly.
+    pub const OPERATOR_GOVERNANCE: id_caps::governance::GovernanceScopes =
+        id_caps::governance::GovernanceScopes::MODERATION
+            .union(id_caps::governance::GovernanceScopes::ADMIT)
+            .union(id_caps::governance::GovernanceScopes::EXPEL)
+            .union(id_caps::governance::GovernanceScopes::DELEGATE);
+
+    /// The governance actions this authority may take in a world with
+    /// this directory (#18842). The admin token carries
+    /// [`Self::OPERATOR_GOVERNANCE`]. A signed key carries the
+    /// transitional moderator preset
+    /// ([`GovernanceScopes::MODERATION`](id_caps::governance::GovernanceScopes::MODERATION))
+    /// when the directory marks its account a moderator, and nothing
+    /// otherwise.
+    #[must_use]
+    pub fn governance_scopes(
+        &self,
+        directory: &crate::directory::Directory,
+    ) -> id_caps::governance::GovernanceScopes {
+        match self {
+            Self::Admin => Self::OPERATOR_GOVERNANCE,
+            Self::Signed(key) => {
+                if directory
+                    .account_for_key(key)
+                    .is_some_and(|account| directory.is_moderator(&account))
+                {
+                    id_caps::governance::GovernanceScopes::MODERATION
+                } else {
+                    id_caps::governance::GovernanceScopes::EMPTY
+                }
+            }
+        }
+    }
 }
 
 /// Which side of a region-seam handoff a [`HandoffTransferState`] records
@@ -661,7 +779,11 @@ pub const WRITE_LEASE_RENEWAL_INTERVAL_MS: u64 = 10_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 pub enum LeaseRejectionReason {
-    /// The writer is not the current lease holder (or there is none).
+    /// No holder stands while the authority is fencing and selecting a
+    /// successor. The caller should retry with backoff against the pool.
+    #[error("world write rejected: holder_lost (retryable)")]
+    HolderLost,
+    /// The writer is not the current lease holder in steady state.
     #[error("world write rejected: not_holder (retryable)")]
     NotHolder,
     /// The writer presented an epoch other than the current one.
@@ -708,6 +830,13 @@ pub struct WriteLeaseTransition {
     /// Why a revocation happened; absent for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The transition's durable per-world journal position (#13711):
+    /// strictly increasing across the lease history in journal order.
+    /// `0` means unstamped: a transition recorded before positions
+    /// existed. A checkpoint carries this whole history, so a
+    /// position survives compaction exactly when its transition does.
+    #[serde(default)]
+    pub position: u64,
 }
 
 /// One rejected stale append attempt, as the append authority audited
@@ -730,6 +859,10 @@ pub struct LeaseWriteRejection {
     /// When the authority received the attempt, in unix milliseconds
     /// on the authority's clock.
     pub received_at_ms: u64,
+    /// The audit's durable per-world journal position (#13711);
+    /// `0` means unstamped (pre-positions entry).
+    #[serde(default)]
+    pub position: u64,
 }
 
 /// One entry in a [`WriteLease`]'s audit history, in journal order.
@@ -746,6 +879,117 @@ pub enum WriteLeaseHistory {
     Transition(WriteLeaseTransition),
     /// A rejected append attempt the authority audited.
     Rejection(LeaseWriteRejection),
+}
+
+/// One mirror sync round's confirmed position (#13938 item 2): the
+/// newest journal position — a [`ReplicationCursor`] ordinal, the
+/// count of journal entries absorbed — that the mirror had durably
+/// confirmed for `writer` at `epoch` when the round completed.
+///
+/// Receipts are produced per sync round, validated by
+/// `WorldCore::record_mirror_receipt` (current epoch and lease holder
+/// only, positions monotonic within an epoch), and journaled as
+/// [`JournalEntry::MirrorPositionReceipt`] so a crash between the
+/// sync round and a lease handoff cannot lose the confirmed position:
+/// replay rebuilds the newest receipt for the current epoch, and the
+/// replay barrier a handoff arms targets exactly this position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirrorPositionReceipt {
+    /// The mirror-confirmed journal position (a replication-cursor
+    /// ordinal).
+    pub position: u64,
+    /// The write-lease epoch the confirmed position belongs to.
+    pub epoch: u64,
+    /// The write-lease holder whose appends the mirror confirmed.
+    pub writer: String,
+}
+
+/// The replay barrier standing between a lease handoff and the
+/// incoming writer's first append (#13938 item 2): armed when the
+/// write lease changes hands, targeting the mirror-confirmed position
+/// for the outgoing writer's last epoch. While it stands, the persist
+/// funnel refuses every mutation append with
+/// [`ReplayBarrierError::NotCleared`] — refused, never silently
+/// queued. It clears exactly when the replayed (consumed) journal
+/// position reaches `target_position`.
+///
+/// Oracle: no writer appends past the replay barrier, and the barrier
+/// position always equals the newest mirror position receipt for the
+/// current epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayBarrier {
+    /// The mirror-confirmed journal position replay must reach
+    /// before the incoming writer may append: the newest
+    /// [`MirrorPositionReceipt`] position recorded for
+    /// `outgoing_epoch`.
+    pub target_position: u64,
+    /// The outgoing writer's lease epoch — the epoch the target
+    /// receipt was recorded under.
+    pub outgoing_epoch: u64,
+}
+
+/// Why the replay barrier refused an operation (#13938 item 2). Every
+/// refusal is typed so the append boundary can report — and tests can
+/// assert — exactly which barrier rule fired; a refused append is
+/// never silently queued.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReplayBarrierError {
+    /// The barrier still stands: replay has consumed
+    /// `replayed_position` of the `target_position` journal entries
+    /// the mirror confirmed for the outgoing epoch, so a mutation
+    /// append is refused until replay catches up.
+    #[error(
+        "replay barrier not cleared: replay consumed position {replayed_position} \
+         of mirror-confirmed position {target_position} for epoch {outgoing_epoch}"
+    )]
+    NotCleared {
+        /// Journal position replay has consumed so far.
+        replayed_position: u64,
+        /// Mirror-confirmed position the barrier targets.
+        target_position: u64,
+        /// The outgoing writer's epoch the target belongs to.
+        outgoing_epoch: u64,
+    },
+    /// A mirror position receipt names an epoch other than the
+    /// current write-lease epoch: a stale-epoch receipt is refused
+    /// and never clears — or moves — the barrier.
+    #[error(
+        "mirror position receipt is for epoch {receipt_epoch}, \
+         but the write lease is at epoch {current_epoch}"
+    )]
+    StaleEpoch {
+        /// The epoch the receipt names.
+        receipt_epoch: u64,
+        /// The write-lease epoch in force.
+        current_epoch: u64,
+    },
+    /// A mirror position receipt names a writer other than the
+    /// current write-lease holder.
+    #[error(
+        "mirror position receipt names writer {receipt_writer:?}, \
+         but the write lease is held by {current_holder:?}"
+    )]
+    WriterMismatch {
+        /// The writer the receipt names.
+        receipt_writer: String,
+        /// The write-lease holder in force.
+        current_holder: String,
+    },
+    /// A mirror position receipt for the current epoch confirms a
+    /// position behind the newest receipt already recorded for that
+    /// epoch: confirmed positions are monotonic within an epoch.
+    #[error(
+        "mirror position receipt position {receipt_position} regresses \
+         behind the confirmed position {confirmed_position} for epoch {epoch}"
+    )]
+    PositionRegressed {
+        /// The position the refused receipt confirms.
+        receipt_position: u64,
+        /// The newest position already confirmed for the epoch.
+        confirmed_position: u64,
+        /// The epoch both receipts belong to.
+        epoch: u64,
+    },
 }
 
 /// The journal-resident write lease for one world (design #2819,
@@ -817,6 +1061,27 @@ impl WriteLease {
         *self == Self::bootstrap()
     }
 
+    /// The highest stamped journal position in the lease history
+    /// (#13711): the replay watermark — a successor that has
+    /// replayed this history has replayed through this position.
+    /// `0` when no transition or audit in the history carries a
+    /// stamped position (a world that never spilled, or a legacy
+    /// journal whose lease entries predate positions). History is
+    /// append-only and positions strictly increase in journal order,
+    /// so this is also the position the next live lease record
+    /// must exceed.
+    #[must_use]
+    pub fn last_position(&self) -> u64 {
+        self.history
+            .iter()
+            .map(|entry| match entry {
+                WriteLeaseHistory::Transition(transition) => transition.position,
+                WriteLeaseHistory::Rejection(rejection) => rejection.position,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Whether `now_ms` is past the current term. An untermed holder
     /// never expires; a world with no holder has nothing to expire.
     #[must_use]
@@ -840,6 +1105,9 @@ impl WriteLease {
         presented_epoch: u64,
         now_ms: u64,
     ) -> Result<(), LeaseRejectionReason> {
+        if self.holder.is_none() {
+            return Err(LeaseRejectionReason::HolderLost);
+        }
         if self.holder.as_deref() != Some(writer) {
             return Err(LeaseRejectionReason::NotHolder);
         }
@@ -849,6 +1117,20 @@ impl WriteLease {
         if self.is_expired(now_ms) {
             return Err(LeaseRejectionReason::Expired);
         }
+        Ok(())
+    }
+
+    /// A stamped journal position must advance past every stamped
+    /// position already in the history (#13711); `0` is the
+    /// unstamped legacy marker and neither advances the order nor
+    /// violates it. Checked after the domain validation, so a bad
+    /// epoch or holder reports its own error first.
+    fn ensure_position_advances(&self, position: u64) -> Result<()> {
+        ensure!(
+            position == 0 || position > self.last_position(),
+            "journal lease position {position} does not advance past {}",
+            self.last_position()
+        );
         Ok(())
     }
 
@@ -864,6 +1146,7 @@ impl WriteLease {
         holder: &str,
         epoch: u64,
         expires_at_ms: Option<u64>,
+        position: u64,
     ) -> Result<()> {
         ensure!(
             self.holder.is_none(),
@@ -871,6 +1154,7 @@ impl WriteLease {
             self.holder
         );
         self.advance_epoch(epoch, "grant")?;
+        self.ensure_position_advances(position)?;
         self.holder = Some(holder.to_owned());
         self.expires_at_ms = expires_at_ms;
         self.history
@@ -881,6 +1165,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms,
                 reason: None,
+                position,
             }));
         Ok(())
     }
@@ -892,7 +1177,13 @@ impl WriteLease {
     ///
     /// A renewal by a non-holder, under a different epoch, or moving
     /// the expiry backwards.
-    pub fn apply_renew(&mut self, holder: &str, epoch: u64, expires_at_ms: u64) -> Result<()> {
+    pub fn apply_renew(
+        &mut self,
+        holder: &str,
+        epoch: u64,
+        expires_at_ms: u64,
+        position: u64,
+    ) -> Result<()> {
         ensure!(
             self.holder.as_deref() == Some(holder),
             "journal renews the write lease for {holder:?}, held by {:?}",
@@ -908,6 +1199,7 @@ impl WriteLease {
                 .is_none_or(|current| expires_at_ms >= current),
             "journal renewal moves the write lease expiry backwards"
         );
+        self.ensure_position_advances(position)?;
         self.expires_at_ms = Some(expires_at_ms);
         self.history
             .push(WriteLeaseHistory::Transition(WriteLeaseTransition {
@@ -917,6 +1209,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms: Some(expires_at_ms),
                 reason: None,
+                position,
             }));
         Ok(())
     }
@@ -935,6 +1228,7 @@ impl WriteLease {
         to: &str,
         epoch: u64,
         expires_at_ms: Option<u64>,
+        position: u64,
     ) -> Result<()> {
         ensure!(
             self.holder.as_deref() == Some(from),
@@ -942,6 +1236,7 @@ impl WriteLease {
             self.holder
         );
         self.advance_epoch(epoch, "handoff")?;
+        self.ensure_position_advances(position)?;
         self.holder = Some(to.to_owned());
         self.expires_at_ms = expires_at_ms;
         self.history
@@ -952,6 +1247,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms,
                 reason: None,
+                position,
             }));
         Ok(())
     }
@@ -964,13 +1260,20 @@ impl WriteLease {
     ///
     /// A revocation of a non-holder, or an epoch that is not
     /// `current + 1`.
-    pub fn apply_revoke(&mut self, former_holder: &str, epoch: u64, reason: &str) -> Result<()> {
+    pub fn apply_revoke(
+        &mut self,
+        former_holder: &str,
+        epoch: u64,
+        reason: &str,
+        position: u64,
+    ) -> Result<()> {
         ensure!(
             self.holder.as_deref() == Some(former_holder),
             "journal revokes the write lease from {former_holder:?}, held by {:?}",
             self.holder
         );
         self.advance_epoch(epoch, "revocation")?;
+        self.ensure_position_advances(position)?;
         self.holder = None;
         self.expires_at_ms = None;
         self.history
@@ -981,6 +1284,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms: None,
                 reason: Some(reason.to_owned()),
+                position,
             }));
         Ok(())
     }
@@ -1024,6 +1328,7 @@ impl WriteLease {
             "journal audits rejected write {:?} twice",
             rejection.operation_id
         );
+        self.ensure_position_advances(rejection.position)?;
         self.history.push(WriteLeaseHistory::Rejection(rejection));
         Ok(())
     }
@@ -1049,6 +1354,7 @@ impl WriteLease {
                             .context("lease grant transition names no holder")?,
                         transition.epoch,
                         transition.expires_at_ms,
+                        transition.position,
                     )?,
                     LeaseTransitionKind::Renewed => replayed.apply_renew(
                         transition
@@ -1059,6 +1365,7 @@ impl WriteLease {
                         transition
                             .expires_at_ms
                             .context("lease renewal transition names no expiry")?,
+                        transition.position,
                     )?,
                     LeaseTransitionKind::HandedOff => replayed.apply_handoff(
                         transition
@@ -1071,6 +1378,7 @@ impl WriteLease {
                             .context("lease handoff transition names no target")?,
                         transition.epoch,
                         transition.expires_at_ms,
+                        transition.position,
                     )?,
                     LeaseTransitionKind::Revoked => replayed.apply_revoke(
                         transition
@@ -1082,6 +1390,7 @@ impl WriteLease {
                             .reason
                             .as_deref()
                             .context("lease revocation transition names no reason")?,
+                        transition.position,
                     )?,
                 },
                 WriteLeaseHistory::Rejection(rejection) => {
@@ -1572,6 +1881,11 @@ pub(crate) fn schedule_fired_event_from(id: &str, late: bool, source: Option<&st
 /// waits while the program cannot take a fire (`deliverable` is false): a due
 /// schedule that cannot be delivered would otherwise wake the loop without end.
 ///
+/// A due schedule whose fire was refused at the account's fuel rate waits
+/// until `not_before` instead (#1067): without this the loop retries the same
+/// refused fire, scans schedules and warns on every pass until rollover. A
+/// schedule that is not due yet keeps its own wake.
+///
 /// The deadline is anchored to `now_instant` (the injected clock's monotonic
 /// face), so a manual clock advancing `now_ms` past a schedule also advances
 /// this deadline.
@@ -1580,13 +1894,21 @@ pub(crate) fn next_schedule_wake(
     now_ms: u64,
     now_instant: std::time::Instant,
     deliverable: bool,
+    not_before: Option<std::time::Instant>,
 ) -> Option<std::time::Instant> {
     if !deliverable {
         return None;
     }
     let earliest = schedules.values().map(|schedule| schedule.at_ms).min()?;
     let wait = std::time::Duration::from_millis(earliest.saturating_sub(now_ms));
-    Some(now_instant + wait)
+    let wake = now_instant + wait;
+    Some(if wait.is_zero() {
+        not_before
+            .filter(|deadline| *deadline > wake)
+            .unwrap_or(wake)
+    } else {
+        wake
+    })
 }
 
 /// The newest `count` chat lines in `events`, oldest first, each carrying its
@@ -1673,10 +1995,28 @@ pub(crate) fn program_records(program: &mut dyn WorldProgram) -> Result<Option<R
 /// screen naming the failing call, keeps the program's state, and retries on
 /// the next event (see F11.17).
 pub trait WorldProgram: Send + 'static {
+    /// Set the account used to charge the immediately following
+    /// participant-input update. The actor clears this context before it
+    /// handles another command. Programs without account-aware billing may
+    /// ignore it.
+    fn replace_caller_account(&mut self, _account: Option<&str>) -> Option<String> {
+        None
+    }
+
     /// Apply an opaque participant input. Chat is managed by the host and is
     /// not passed to the game program.
     fn update(&mut self, _event: &WorldEvent) -> Result<()> {
         Ok(())
+    }
+
+    /// Project the view supplied to one user's mapped function for the
+    /// next world tick. The actor asks for this only when its optional
+    /// function-tick driver has a bound (user, binding); worlds without
+    /// a function mapping receive the empty view by default. Implementors
+    /// must return only data visible to `user` and must not mutate state.
+    #[cfg(feature = "sandbox-exec")]
+    fn function_view(&mut self, _user: &str, _binding: &str) -> Vec<u8> {
+        Vec::new()
     }
 
     /// Purely validate and prepare one side of an application-owned entity
@@ -1725,6 +2065,14 @@ pub trait WorldProgram: Send + 'static {
     /// faithfully: the journal is trimmed behind it.
     fn snapshot(&mut self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// Replace this program's state with `snapshot`, text another program's
+    /// [`Self::snapshot`] produced, so an upgraded program carries on from the
+    /// state its predecessor left (#8546). A program that cannot start from a
+    /// carried state refuses, and the upgrade is refused with it.
+    fn restore_state(&mut self, _snapshot: &str) -> Result<()> {
+        bail!("program cannot start from a carried state")
     }
 
     /// What the program wants from the server right now (see
@@ -1787,6 +2135,8 @@ pub(crate) struct AdminEventHistory {
 ///   program whose hidden state derives from `init(seed)` must not leak that
 ///   state to every participant.
 /// - A host-originated `System` event is never part of a participant stream.
+/// - A `Notification` is returned as is: it is addressed to the world's
+///   users, not to its chat readers, so the chat-read scope does not gate it.
 /// - Anything else is returned as is.
 ///
 /// The journal, the core's retained events and the admin paths keep the real
@@ -1821,6 +2171,17 @@ pub struct CapabilityBounds {
     /// Committed chat and input actions the capability may take. Enforced by
     /// the host alone, from its own journal.
     pub uses: Option<u32>,
+}
+
+/// An account the world has expelled (#18842, the governance action
+/// **expel**): who expelled it and when, kept so a checkpoint re-emits the
+/// same [`JournalEntry::Expelled`] the world journaled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Expulsion {
+    /// The signing key that expelled the account; `None` for the admin.
+    pub(crate) by: Option<String>,
+    /// World-clock milliseconds of the expulsion, when recorded.
+    pub(crate) at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug)]

@@ -72,14 +72,28 @@
 #                             30; must be positive).
 #   TURSO_DUMP_RETRY_PASS_DELAY_SECONDS
 #                             optional; how long to wait before the
-#                             second pass over databases that failed
-#                             the first pass (default 60; 0 = no
-#                             wait). On 2026-11-17 the
-#                             server closed the stream mid-transfer
-#                             (curl 18) on 4 of 42 databases twice in
-#                             a row while others of the same size
-#                             filed fine, so a later second pass is
-#                             the cheap way past a transient window.
+#                             next pass over databases that failed the
+#                             previous pass (default 60; 0 = no wait
+#                             before the first retry pass). On
+#                             2026-11-17 the server closed the stream
+#                             mid-transfer (curl 18) on 4 of 42
+#                             databases twice in a row while others of
+#                             the same size filed fine, so a later pass
+#                             is the cheap way past a transient window.
+#                             Retry passes repeat while download-stage
+#                             failures remain and the run's deadline
+#                             still leaves room for the wait plus one
+#                             useful attempt (#13115: on 2026-11-23 the
+#                             atlas /dump stream was cut on all 4 of
+#                             curl's own retries AND on the single
+#                             second pass, inside a few minutes, while
+#                             hours of deadline budget sat unused).
+#                             The wait doubles between spread passes,
+#                             capped at 900, so a bad window gets time
+#                             to pass instead of being hammered. A
+#                             delay of 0 asks for no waiting, so the
+#                             spread passes do not engage then — the
+#                             run ends after the second pass.
 #   TURSO_API_BASE            optional; Platform API base URL
 #                             (default https://api.turso.tech).
 #                             Test seam, mirrors COLD_STORE_S3_BASE.
@@ -87,6 +101,23 @@
 #                             from <TURSO_DUMP_BASE>/<name>/dump
 #                             instead of https://<hostname>/dump.
 #                             Test seam.
+#   TURSO_PAGED_FALLBACK      optional; 1 turns on the paged
+#                             fallback (#19455): when the /dump
+#                             download still fails after its retries,
+#                             scripts/paged_dump.py reads the same
+#                             database a page at a time through its
+#                             libsql pipeline API (POST <base>/v2/
+#                             pipeline) and writes a dump in the same
+#                             layout. Default 0 here;
+#                             turso-mesh-export-one.sh turns it on.
+#                             A virtual table or a libsql vector index
+#                             still needs /dump (the fallback refuses
+#                             them rather than write them half-right).
+#   TURSO_PAGED_BASE          optional; when set, the paged fallback
+#                             reads <TURSO_PAGED_BASE>/<name> instead
+#                             of https://<hostname>. Test seam.
+#   TURSO_DUMP_FORCE_PAGED    optional; 1 treats every /dump download
+#                             as failed. Test seam.
 #   SQLITE3_BIN               optional; the sqlite3 CLI used to
 #                             rebuild and verify each dump (default:
 #                             sqlite3 from PATH). The rebuild streams
@@ -105,13 +136,95 @@
 #                             never a fresh anonymous mktemp dir
 #                             (darwin-nix#373). Created mode 0700:
 #                             it holds minted database tokens.
+#   TURSO_EXPORT_CLASS      optional mesh seam: `a` (default) or `b`;
+#                             class B excludes the platform databases.
+#   TURSO_EXPORT_ONLY       optional mesh seam: export exactly this
+#                             database instead of the full inventory.
+#                             Requires the two output paths below; a
+#                             database absent from the inventory is an error.
+#   TURSO_EXPORT_SQL_OUT    optional mesh seam: write the repaired,
+#                             validated SQL dump here instead of filing
+#                             a cold-store backup.
+#   TURSO_EXPORT_SQLITE_OUT optional mesh seam: write the rebuilt,
+#                             integrity-checked SQLite file here.
 #
 # A database that fails any stage prints a loud ERROR line naming it;
 # the run continues with the remaining databases and exits non-zero
 # at the end if any database failed.
+# Arguments: none. Reject every argument before skip handling, lock
+# creation, network access or file writes.
 set -euo pipefail
 
+if (($# > 0)); then
+  printf 'export-turso.sh: unexpected argument: %s (usage: takes no arguments)\n' "$1" >&2
+  exit 2
+fi
+
+EXPORT_ONLY="${TURSO_EXPORT_ONLY:-}"
+EXPORT_SQL_OUT="${TURSO_EXPORT_SQL_OUT:-}"
+EXPORT_SQLITE_OUT="${TURSO_EXPORT_SQLITE_OUT:-}"
+MESH_CLASS="${TURSO_EXPORT_CLASS:-a}"
+MESH_OUTPUT_MODE=0
+if [[ -n ${EXPORT_ONLY} || -n ${EXPORT_SQL_OUT} || -n ${EXPORT_SQLITE_OUT} ]]; then
+  if [[ -z ${EXPORT_ONLY} || -z ${EXPORT_SQL_OUT} || -z ${EXPORT_SQLITE_OUT} ]]; then
+    echo "turso export: TURSO_EXPORT_ONLY, TURSO_EXPORT_SQL_OUT and TURSO_EXPORT_SQLITE_OUT must be set together" >&2
+    exit 2
+  fi
+  case "${MESH_CLASS}" in
+  a)
+    case "${EXPORT_ONLY}" in
+    atlas | fleet-platform | fleet-queue) ;;
+    *)
+      echo "turso export: unsupported class-A database name" >&2
+      exit 2
+      ;;
+    esac
+    ;;
+  b)
+    case "${EXPORT_ONLY}" in
+    atlas | fleet-platform | fleet-queue)
+      printf 'turso export: class-B mesh export cannot select class-A database %s\n' \
+        "${EXPORT_ONLY}" >&2
+      exit 2
+      ;;
+    esac
+    if [[ ! ${EXPORT_ONLY} =~ ^[A-Za-z0-9._-]+$ ]]; then
+      echo "turso export: invalid class-B database name" >&2
+      exit 2
+    fi
+    if [[ ${EXPORT_ONLY} == "." || ${EXPORT_ONLY} == ".." ]]; then
+      echo "turso export: invalid class-B database name" >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "turso export: TURSO_EXPORT_CLASS must be a or b" >&2
+    exit 2
+    ;;
+  esac
+  if [[ ${EXPORT_SQL_OUT} == "${EXPORT_SQLITE_OUT}" ]]; then
+    echo "turso export: SQL dump and SQLite output paths must differ" >&2
+    exit 2
+  fi
+  for output in "${EXPORT_SQL_OUT}" "${EXPORT_SQLITE_OUT}"; do
+    if [[ ${output} != /* || ${output%/*} == "${output}" || ! -d ${output%/*} ]]; then
+      echo "turso export: mesh output paths must be absolute paths in existing directories" >&2
+      exit 2
+    fi
+    if [[ -e ${output} || -L ${output} ]]; then
+      echo "turso export: refusing to overwrite an existing mesh output file" >&2
+      exit 2
+    fi
+  done
+  MESH_OUTPUT_MODE=1
+fi
+
 if [[ -z ${TURSO_PLATFORM_API_TOKEN:-} ]]; then
+  if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+    printf 'turso export: ERROR: TURSO_PLATFORM_API_TOKEN not set for class-%s mesh export\n' \
+      "${MESH_CLASS}" >&2
+    exit 1
+  fi
   echo "turso export: skipped (TURSO_PLATFORM_API_TOKEN not set)"
   exit 0
 fi
@@ -168,6 +281,11 @@ case "${DEADLINE_SECONDS}" in
 esac
 # 10#: a leading zero must not read as octal.
 DEADLINE=$((SECONDS + 10#${DEADLINE_SECONDS}))
+PAGED_FALLBACK="${TURSO_PAGED_FALLBACK:-0}"
+if [[ ${PAGED_FALLBACK} != 0 && ${PAGED_FALLBACK} != 1 ]]; then
+  echo "turso export: ERROR: TURSO_PAGED_FALLBACK must be 0 or 1 (got '${PAGED_FALLBACK}')" >&2
+  exit 1
+fi
 EXPORT_LAST="${TURSO_EXPORT_LAST-atlas}"
 API_BASE="${TURSO_API_BASE:-https://api.turso.tech}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -248,9 +366,23 @@ if [[ ${#DB_ROWS[@]} -eq 0 ]]; then
   echo "turso export: ERROR: Platform API returned no databases for org ${ORG}" >&2
   exit 1
 fi
+if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+  selected_rows=()
+  for row in "${DB_ROWS[@]}"; do
+    if [[ ${row%%$'\t'*} == "${EXPORT_ONLY}" ]]; then
+      selected_rows+=("${row}")
+    fi
+  done
+  if [[ ${#selected_rows[@]} -ne 1 ]]; then
+    printf 'turso export: ERROR: class-%s database %s is not present exactly once in the Platform API inventory\n' \
+      "${MESH_CLASS}" "${EXPORT_ONLY}" >&2
+    exit 1
+  fi
+  DB_ROWS=("${selected_rows[@]}")
+fi
 # TURSO_EXPORT_LAST: move the named (largest) databases to the end so
 # a slow one cannot keep the rest from being filed.
-if [[ -n ${EXPORT_LAST// /} ]]; then
+if [[ ${MESH_OUTPUT_MODE} -eq 0 && -n ${EXPORT_LAST// /} ]]; then
   ROWS_FIRST=()
   ROWS_LAST=()
   for row in "${DB_ROWS[@]}"; do
@@ -262,6 +394,45 @@ if [[ -n ${EXPORT_LAST// /} ]]; then
   done
   DB_ROWS=("${ROWS_FIRST[@]}" "${ROWS_LAST[@]}")
 fi
+
+# ------------------------------------------------------------ paged fallback
+# TURSO_DUMP_FORCE_PAGED is a test seam only: it treats every /dump
+# download as failed so the fallback path runs.
+paged_fallback_forced() {
+  [[ ${TURSO_DUMP_FORCE_PAGED:-0} == 1 ]]
+}
+
+paged_dump() {
+  local name="$1" hostname="$2" token="$3" out="$4" base rc=0 remaining
+  if [[ ${PAGED_FALLBACK} != 1 ]]; then
+    return 1
+  fi
+  if [[ -n ${TURSO_PAGED_BASE:-} ]]; then
+    base="${TURSO_PAGED_BASE}/${name}"
+  else
+    base="https://${hostname}"
+  fi
+  remaining=$((DEADLINE - SECONDS))
+  if [[ ${remaining} -lt 60 ]]; then
+    echo "turso export: ERROR: ${name}: no deadline left for the paged fallback" >&2
+    return 1
+  fi
+  # curl -o leaves whatever arrived before the cut; the fallback
+  # writes a fresh file and refuses to overwrite one.
+  rm -f -- "${out}"
+  echo "turso export: ${name}: /dump kept failing, trying the paged export"
+  # The token goes on stdin (printf is a shell builtin), never argv.
+  printf '%s\n' "${token}" |
+    python3 "${SCRIPT_DIR}/paged_dump.py" --base "${base}" --out "${out}" \
+      --deadline-seconds "${remaining}" || rc=$?
+  case "${rc}" in
+  0) return 0 ;;
+  3) echo "turso export: ERROR: ${name}: paged export cannot rebuild this schema; it needs /dump" >&2 ;;
+  *) echo "turso export: ERROR: ${name}: paged export failed too" >&2 ;;
+  esac
+  rm -f -- "${out}"
+  return 1
+}
 
 # ------------------------------------------------------------ one database
 export_one_run() {
@@ -309,14 +480,33 @@ PY
   remaining=$((DEADLINE - SECONDS))
   if [[ ${remaining} -lt 1 ]]; then remaining=1; fi
   if [[ ${remaining} -lt $((10#${dump_max_time})) ]]; then dump_max_time="${remaining}"; fi
-  if ! curl_auth "${jwt}" -fsS --compressed --max-time "${dump_max_time}" \
+  if paged_fallback_forced || ! curl_auth "${jwt}" -fsS --compressed --max-time "${dump_max_time}" \
     --retry 3 --retry-delay "${RETRY_DELAY}" --retry-all-errors \
     --retry-max-time "${remaining}" \
     "${dump_url}" -o "${dump_sql}"; then
     echo "turso export: ERROR: ${name}: dump download failed (${dump_url})" >&2
-    return 1
+    # Paged fallback (#19455): when the server keeps cutting the one
+    # long /dump response, read the same database a page at a time
+    # through its pipeline API instead. paged_dump.py writes COMMIT;
+    # only after every table was read to its end and deletes partial
+    # output, so everything below still sees a whole dump or nothing.
+    if ! paged_dump "${name}" "${hostname}" "${jwt}" "${dump_sql}"; then
+      # The one stage a later retry pass can plausibly fix (#13115):
+      # run_pass records it so the deadline-spread passes keep retrying
+      # this database while leaving deterministic failures alone.
+      FAIL_STAGE=download
+      return 1
+    fi
   fi
   unset jwt
+
+  # Non-sensitive provenance for failed reconstructions. The dump itself
+  # remains in the private scratch directory and is never printed.
+  local dump_bytes dump_sha256
+  dump_bytes="$(stat -c %s "${dump_sql}")" || return 1
+  dump_sha256="$(sha256sum "${dump_sql}")" || return 1
+  dump_sha256="${dump_sha256%% *}"
+  echo "turso export: ${name}: downloaded dump bytes=${dump_bytes} sha256=${dump_sha256}"
 
   # Repair pass (#1391): libsql registers virtual tables with an
   # INSERT INTO sqlite_schema whose embedded SQL is emitted verbatim
@@ -403,6 +593,16 @@ PY
     return 1
   fi
 
+  if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+    if ! cp -- "${filtered_sql}" "${EXPORT_SQL_OUT}" ||
+      ! cp -- "${db_file}" "${EXPORT_SQLITE_OUT}"; then
+      echo "turso export: ERROR: ${name}: could not write the validated mesh export artifacts" >&2
+      return 1
+    fi
+    echo "turso export: ${name}: validated mesh artifacts ready (tables=${user_tables})"
+    return 0
+  fi
+
   if ! gzip -6 -f "${db_file}"; then
     echo "turso export: ERROR: ${name}: gzip failed" >&2
     return 1
@@ -428,6 +628,7 @@ PY
 export_one() {
   local name="$1" hostname="$2"
   local rc=0
+  FAIL_STAGE=other
   export_one_run "${name}" "${hostname}" || rc=$?
   rm -f "${WORK}/${name}.sql" "${WORK}/${name}.filtered.sql" \
     "${WORK}/${name}.rebuild.err" \
@@ -437,9 +638,11 @@ export_one() {
 }
 
 # One pass over a list of "Name<TAB>Hostname" rows; the rows that
-# failed are left in PASS_FAILED for the caller.
+# failed are left in PASS_FAILED for the caller, and the subset whose
+# failure was the /dump download stage in PASS_FAILED_DOWNLOAD.
 run_pass() {
   PASS_FAILED=()
+  PASS_FAILED_DOWNLOAD=()
   local row name hostname
   for row in "$@"; do
     name="${row%%$'\t'*}"
@@ -449,6 +652,9 @@ run_pass() {
     # recorded here instead of aborting the run via set -e.
     if ! export_one "${name}" "${hostname}"; then
       PASS_FAILED+=("${row}")
+      if [[ ${FAIL_STAGE} == download ]]; then
+        PASS_FAILED_DOWNLOAD+=("${row}")
+      fi
     fi
   done
 }
@@ -463,10 +669,65 @@ if [[ ${#PASS_FAILED[@]} -gt 0 ]]; then
   sleep "${RETRY_PASS_DELAY}"
   run_pass "${PASS_FAILED[@]}"
 fi
-FAILURES=${#PASS_FAILED[@]}
+# Further passes (#13115): only the download-stage failures keep
+# being retried — a rebuild or filing failure is deterministic and a
+# later window cannot fix it, but a cut /dump stream can (2026-11-23:
+# the atlas stream was cut on curl's own retries AND on the second
+# pass, inside a few minutes, while hours of deadline budget sat
+# unused). The passes repeat while download failures remain AND the
+# run's deadline still leaves room for the wait plus one useful
+# attempt window (60s — the same floor export_one applies before
+# starting a database). The wait doubles between passes, capped at
+# 900. A RETRY_PASS_DELAY of 0 means the operator asked for no
+# waiting, so there is nothing to spread with and the spread passes
+# do not engage — the run ends after the second pass, as before.
+FINAL_FAILED=()
+for row in "${PASS_FAILED[@]}"; do
+  still_download=0
+  for drow in "${PASS_FAILED_DOWNLOAD[@]}"; do
+    if [[ ${drow} == "${row}" ]]; then
+      still_download=1
+      break
+    fi
+  done
+  if [[ ${still_download} -eq 0 ]]; then FINAL_FAILED+=("${row}"); fi
+done
+retry_delay="${RETRY_PASS_DELAY}"
+while [[ ${#PASS_FAILED_DOWNLOAD[@]} -gt 0 && 10#${retry_delay} -gt 0 ]]; do
+  remaining=$((DEADLINE - SECONDS))
+  if [[ ${remaining} -lt $((10#${retry_delay} + 60)) ]]; then
+    echo "turso export: ${#PASS_FAILED_DOWNLOAD[@]} database(s) still failing and only ${remaining}s of the run's deadline remains — no room for another retry pass" >&2
+    break
+  fi
+  echo "turso export: retrying ${#PASS_FAILED_DOWNLOAD[@]} download-failed database(s) after ${retry_delay}s (${remaining}s of the run's deadline remains)"
+  sleep "${retry_delay}"
+  run_pass "${PASS_FAILED_DOWNLOAD[@]}"
+  # A database whose download now succeeds can still fail a later
+  # stage; that failure is final, so move it out of the retry set.
+  for row in "${PASS_FAILED[@]}"; do
+    still_download=0
+    for drow in "${PASS_FAILED_DOWNLOAD[@]}"; do
+      if [[ ${drow} == "${row}" ]]; then
+        still_download=1
+        break
+      fi
+    done
+    if [[ ${still_download} -eq 0 ]]; then FINAL_FAILED+=("${row}"); fi
+  done
+  retry_delay=$((10#${retry_delay} * 2))
+  if [[ ${retry_delay} -gt 900 ]]; then retry_delay=900; fi
+done
+# Whatever download failures remain (no room, or no spreading) are
+# final too.
+FINAL_FAILED+=("${PASS_FAILED_DOWNLOAD[@]}")
+FAILURES=${#FINAL_FAILED[@]}
 
 if [[ ${FAILURES} -gt 0 ]]; then
   echo "turso export: ${FAILURES} of ${#DB_ROWS[@]} database(s) FAILED" >&2
   exit 1
 fi
-echo "turso export: all ${#DB_ROWS[@]} database(s) filed"
+if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+  echo "turso export: mesh artifacts ready for ${#DB_ROWS[@]} database(s)"
+else
+  echo "turso export: all ${#DB_ROWS[@]} database(s) filed"
+fi

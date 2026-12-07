@@ -109,6 +109,21 @@ class SilenceEvaluationTests(unittest.TestCase):
         self.assertEqual(just_under["status"], "ok")
         self.assertEqual(just_over["status"], "silent")
 
+    def test_darwin_nix_threshold_clears_observed_normal_gap(self):
+        # darwin-nix#2369: the largest normal gap over the newest 100
+        # completed runs measured 2026-11-30 was 6.63h, which fired a
+        # false silence at the old 6h threshold. The per-repo threshold
+        # must clear that tail; a 7h-old last run is normal there.
+        threshold = check_silence.REPO_THRESHOLDS_HOURS["dezren39/darwin-nix"]
+        self.assertGreater(threshold, 6.63)
+        ev = check_silence.evaluate(
+            "dezren39/darwin-nix",
+            one_run("2026-11-17T05:00:00Z"),
+            check_silence.parse_ts(NOW),
+            threshold,
+        )
+        self.assertEqual(ev["status"], "ok")
+
     def test_newest_run_wins_regardless_of_order(self):
         runs = one_run("2026-11-17T11:00:00Z", 101) + one_run(
             "2026-11-10T11:00:00Z", 99

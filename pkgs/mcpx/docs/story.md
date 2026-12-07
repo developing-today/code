@@ -1,5 +1,9 @@
 # mcpx
 
+> OpenCode integration update: the V1 mcpx plugin and deployed mirror were
+> retired by PR #19876. The supported native integration is the OpenCode V2
+> profile adapter; see [the V2 guide](opencode-plugin-v2.md).
+
 > A user types a prompt. An agent that has never heard of mcpx works out what
 > it is, writes one script, and hands back two screenshots. This is that walk,
 > with the exact bytes it saw.
@@ -330,9 +334,14 @@ Python cold members accept keyword arguments or one positional argument
 dictionary. TypeScript object/promise machinery such as an unknown `then`
 is not synthesized; use the existing raw `call` escape hatch for such names.
 
-This is a correctness fallback, not a change to eager startup waits. Discovery
-and generation still perform no per-namespace network fetch; only a requested
-cold-member invocation refreshes its target. Virtual namespaces refresh the
+This is a correctness fallback, and since #1868 point 3 slice 2 the CLI no
+longer pays a blocking full refresh up front on implicit entry paths:
+`ensureAnySchemas` starts the schema read in the background and serves the
+cached namespaces immediately, while the first use of a cold namespace
+awaits its read daemon-side. An explicit `--ns` selection still awaits
+that namespace's read. Discovery and generation still perform no
+per-namespace network fetch; only a requested cold-member invocation
+refreshes its target. Virtual namespaces refresh the
 selected mount's source, not every unrelated source. Existing visibility,
 capability, argument and confirmation policies still apply.
 
@@ -1454,6 +1463,10 @@ unless named in `plumbing.launcherPlaceholderRepeat`.
 
 ## The harness knows what the agent does not
 
+This section records the historical V1 session-injection mechanism. OpenCode
+V2 now supplies the session id through its session hook and environment API;
+the active adapter is documented in [opencode-plugin-v2.md](opencode-plugin-v2.md).
+
 ```
 id:           the-harness-knows-what-the-agent-does-not
 since:        pre-release
@@ -1469,9 +1482,9 @@ apart, and nothing in a shell command carries that: the agent does not know
 its own session id, and asking it to pass one would spend tokens on plumbing
 and be forgotten half the time.
 
-So the harness supplies it. `plugin/opencode/mcpx-session.ts` puts a handful
-of variables into every shell command; mcpx reads them and the agent never
-learns any of it happened.
+The retired V1 adapter supplied this through [retired V1 session adapter](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts).
+The current V2 adapter supplies session identity with the OpenCode session
+hook and environment API; see `docs/opencode-plugin-v2.md`.
 
 `MCPX_TRACE_IDS` is a list of pairs rather than a flat id, because a flat one
 cannot say "this session, whose parent is that one, in this worktree". An
@@ -2371,7 +2384,7 @@ It is the mirror of elicitation:
 mcpx has no model, so it cannot answer either itself. What it can do is carry
 the request to something that can. A sampling request becomes a stored
 question -- same table, same deadline, same routing as elicitation -- and
-whatever drives mcpx answers it. The opencode plugin is the natural answerer:
+whatever drives mcpx answers it. The OpenCode V2 plugin is the natural answerer:
 it holds a session with a real model already.
 
 Declining a sampling request becomes an error, because the specification has
@@ -3086,7 +3099,7 @@ of the code.*
 
 ---
 
-# Summary
+## Summary
 
 mcpx puts every MCP server behind one command so their schemas stay out of the
 model's context until something asks for them, and leases a separate server
@@ -3097,7 +3110,49 @@ The walk above is the whole interface: `ls` to see what exists, `search` to
 find a tool, `types` to load one namespace, `run` to do the work. Everything
 else in this document is detail underneath those four verbs.
 
-# Notes and links
+## Operator and contributor contract (DOC-01)
+<!-- id: operator-and-contributor-contract-doc-01 since: unreleased -->
+
+The contract with the humans and agents who operate and change mcpx, in the
+shape of the fleet package's DOC-01 (#10728):
+
+- **The surface is the code.** The CLI dispatch table, the settings registry
+  (`mcpx config --schema --plumbing`), the generated `/v1` OpenAPI document
+  (`mcpx openapi`), and `pkg/client` are the authority on what mcpx can do.
+  Documentation — this README (`docs/story.md`, symlinked from `README.md`),
+  the book under `docs/`, and [`docs/coverage.md`](./coverage.md) — must not
+  present a designed spelling as shipped. Where a doc and the code disagree,
+  the code wins and the disagreement is fixed or filed as an issue in the
+  same pass it is found.
+- **The book is part of the same change.** Any change to a command, flag,
+  setting, default, `/v1` route, MCP protocol obligation, or operational
+  procedure updates the matching chapter of `docs/` in the same change.
+  Automated gates hold this true: `TestCommittedRegionsAreCurrent`
+  (`internal/refdoc`), `TestTheDocumentationListsEverySetting` and
+  `TestEveryDocumentHasAChapter` (`internal/settings`),
+  `TestEveryDispatchedCommandIsDeclared` and `TestStoryDocumentIsCurrent`
+  (`internal/cli`), and `TestEveryDocumentationLinkResolves`
+  (`internal/defaults`). Prose edits to `docs/*.md` also require a
+  `docs/changes/` fragment (or trivial marker) checked by `tools/docs-history`
+  in `mcpx.yml`.
+- **The build and symlink contract are mechanical.** `create-missing = false`
+  in `book.toml` makes a missing `SUMMARY.md` chapter a build
+  failure, never a stub; `.#mcpx-docs` (`mcpx-docs.yml`) gates on
+  `tools/docs-twins` twin currency and publishes at the repository Pages root
+  (`https://developing-today.github.io/code/`). `README.md` must be either a
+  valid symlink (git mode `120000`) to `docs/story.md` or the non-empty
+  regular-file front door of #17441, and `docs/story.md` must contain this
+  DOC-01 contract — the docs-check invariant accepts either README form; see
+  [`docs/release-runbook.md`](./release-runbook.md) for the story vs.
+  feature-list split.
+- **Policy ceilings and isolation are boundaries, not conventions.**
+  Capability ceilings, session-scoped process isolation, and credential
+  boundaries are enforced by the daemon and supervisor, never by client
+  goodwill or documentation notes. Live programme state and dependency
+  tracking live in [`docs/program/issue-map.md`](./program/issue-map.md) and
+  [`docs/program/high-level-roadmap.md`](./program/high-level-roadmap.md).
+
+## Notes and links
 
 - [`AGENTS.md`](../AGENTS.md) — the instruction file abridged above. This is
   the text to inject into an agent's session; it is deliberately short, and
@@ -3117,9 +3172,9 @@ else in this document is detail underneath those four verbs.
 - [`docs/remote.md`](./remote.md) — reaching a daemon on another machine:
   `ssh://` endpoints, `ssh -L` socket forwarding, `ssh -R` for a daemon
   behind NAT, and MCP over ssh.
-- [`docs/opencode-plugin.md`](./opencode-plugin.md) — what the plugin does and
-  why, opencode v1 against v2, and which parts are opencode's rather than
-  general enough to port to another harness.
+- [`opencode-plugin-v2.md`](./opencode-plugin-v2.md) — the current
+  OpenCode V2 adapter, and [`opencode-plugin.md`](./opencode-plugin.md)
+  — the retired V1 design history.
 - [`scripts/stress.sh`](../scripts/stress.sh) — concurrency and leak checks
   against real servers. [`scripts/bench.sh`](../scripts/bench.sh) — latency
   comparison.
@@ -3128,3 +3183,7 @@ else in this document is detail underneath those four verbs.
   documents this pattern as "programmatic tool calling".
 - [Cloudflare, *Code Mode*](https://blog.cloudflare.com/code-mode/) — where the
   idea was first argued publicly.
+- [The mcpx programme prompt](https://github.com/developing-today/code/blob/main/doc/2026-11-23T12-40-29Z_design_mcpx_program_investigation_prompt/2026-11-23T12-40-29Z_design_mcpx_program_investigation_prompt.md) —
+  the full-investigation prompt for the mcpx programme (tracking issue
+  #13264): design completion and build-out for the gateway, its config
+  system, and its fleet, Atlas and ID integration surface.

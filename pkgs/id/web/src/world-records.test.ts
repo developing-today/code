@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { clickWorldJoin } from "./world-test-connect";
 
 /**
  * #1458 regression tests: the world page's records fetch.
@@ -104,7 +105,7 @@ describe("world page records fetch (#1458)", () => {
     expect(root.dataset.initialized).toBe("true");
 
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     socket = FakeSocket.all[0];
     socket.open();
@@ -292,7 +293,7 @@ describe("world page records fetch (#1458)", () => {
     const reconnectedSocket = FakeSocket.all.at(-1);
     expect(reconnectedSocket).toBeDefined();
     reconnectedSocket!.open();
-    expect(reconnectedSocket!.sent("join")[0]).toHaveProperty("after", 9);
+    expect(reconnectedSocket!.sent("join")[0]).toHaveProperty("after", null);
   });
 
   it("rejects wrong-shape records frames without changing rendered records or fetch state (#7908)", () => {

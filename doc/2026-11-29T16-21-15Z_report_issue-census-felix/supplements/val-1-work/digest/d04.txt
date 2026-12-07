@@ -1,0 +1,456 @@
+===== #15341 =====
+TITLE: Complete the repo-queue worker shift migration to OpenChamber scheduled lanes (#2174 wave 1)
+LABELS@fetch: status/blocked, priority/normal, queue/blocked, effort/l, meta/enriched, kind/infrastructure, epic/opencode-platform
+UPDATED@fetch: 2026-11-28T15:09:15Z  COMMENTS: 5
+BLOCKED_BY: []
+BODY (2995 ch): Refs #2174
+Refs #14222
+Refs #1658
+
+Follow-on from the Muse→OpenCode cron wrapper inventory (#14222): the repo-queue worker shift family carries the disposition **migrate — wave 1**. The native side is partially landed: 15 OpenChamber queue lanes + the #3026 claimant/executor exist (registry Surface 2a; rollout record 2026-10-29 → 2026-10-31) and run additively beside the Muse lanes.
+
+Scope of this issue: the completion half — measured parity A/B per queue (native lane outcomes vs Muse lane outcomes), then lane-by-lane retirement of the Muse shift jobs, keeping the Muse definitions disabled-not-deleted until parity holds, per the study's reversibility rule. Related rollout history: #1658.
+
+Lane roster at inventory (2026-11-25): registry (2026-11-03 review) lists 22 shift jobs (code pilot A-P, nix x2, openchamber x2, opencode x2; nix-b and opencode-b disabled); the newer repo projections show 33 lane definitions (any-a..y unfiltered, code-a..e code-only, not-code-a..c). The two rosters are different generations of the same family — reconcile them against the live scheduler as this issue's first step; the inventory seat could not read the primary seat's live job states.
+
+Gating: #2174 requires monitoring gaps 1-4 closed and demonstrated on a pilot before wave migration proceeds. Per the #14222 inventory record, gaps 1 (PR #8437) and 3 (PR #11158) are merged; gap 2 (token accounting, #2072 exporter work) and gap 4 (server residency) were still open at inventory time — verify thei
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  **Related:** #2174 (migration program, gating owner); #14222 inventory and its record PR #15351 (MERGED — the spawning inventory, not a resolution); #1658 (rollout history); #3026 claimant/executor and the 15 additive OpenChamber queue lanes are the native side already landed. Sibling wave items: #15342 (wave 2, monitor gathering), #15340, #15339.  **Live check:** no open PR refe
+  [dezren39 2026-11-26]: Progress (xaltha lane, 2026-11-26): first slice landed as PR #15473 — criterion 1 (roster reconciliation) addressed.  - The 22 and the 33 are two generations of the same family with **zero job-id overlap**: registry generation = 22 pilot-project lanes (16 code A–P + 2 each nix/openchamber/opencode; 20 enabled, `-nix-b`/`-opencode-b` disabled, 2026-11-03 census); projection generation = 33 filter-k
+  [dezren39 2026-11-26]: ## Triage verdict (lane code-j, task 23869)  - **Verdict:** Issue already in-flight with slice 1 (PR #15473, lane xaltha) merged — criterion 1 (roster reconciliation) addressed. The 22 registry lanes (generation 1) vs 33 projection lanes (generation 2) are reconciled as zero-overlap generations with a rename + filter-model change and parallelism increase (22→33). Record created at  with test .  - 
+  [dezren39 2026-11-26]: ## Triage recheck — primary-seat pilot evidence (task 24171, 2026-11-26)  The current OpenChamber scheduler read confirms `code-f` is enabled, but its last 48 hours do not satisfy the pilot gate: 57/57 recorded runs succeeded and all have token attribution, yet run history has a 20-hour gap (2026-11-25 13:40Z to 2026-11-26 09:40Z). The configured `*/40` cron produces observed 20/40-minute interval
+  [dezren39 2026-11-28]: ## Lane 0852-K recheck (2026-11-28, queue task 24171)  Premise + ownership check firsthand: read issue + all 4 comments, verified blockers live.  - Criterion 1 (roster reconciliation) already landed: PR #15473 MERGED 2026-11-26T09:30:27Z. - Blocker gap 2 (#2072, token-accounting exporter) verified still OPEN today (labels include status:in-review, queue/parked) — #2174 gating therefore not closed.
+CENSUS-DECISION: add=[] remove=[] edges=[2072] close=False
+
+===== #15340 =====
+TITLE: Migrate new-issue-creator lanes to OpenChamber scheduled tasks (#2174 wave 1)
+LABELS@fetch: status/needs-triage, priority/normal, effort/l, meta/enriched, kind/infrastructure, epic/opencode-platform
+UPDATED@fetch: 2026-11-29T13:48:26Z  COMMENTS: 6
+BLOCKED_BY: []
+BODY (2912 ch): Refs #2174
+Refs #14222
+
+Follow-on from the Muse→OpenCode cron wrapper inventory (#14222): the issue-creator family carries the disposition **migrate — wave 1**. One OpenChamber scheduled task per repo-lane (new-session mode, project = that repo's laptop clone, cadence unchanged), per the study §3 candidate #2.
+
+Lanes at inventory (2026-11-25, from doc/fleet-schedule-registry.md, last full review 2026-11-03): `new-issue-creator-code-a` (30m, enabled), `new-issue-creator-code-b` (30m, enabled), `new-issue-creator-opencode` (1h, enabled), `new-issue-creator-openchamber` (1h, enabled), `new-issue-creator-nix` (2h, enabled); the unpinned `new-issue-creator` and `new-issue-creator-b` are recorded disabled — their disposition in the inventory is retire-if-still-idle, decided inside this issue. Bookkeeping (backlogs, sweep.log) is sandbox-resident today and must move or be proxied per gap 5. Start with one lane as a measured A/B port before the rest.
+
+Gating: #2174 requires monitoring gaps 1-4 closed and demonstrated on a pilot before wave migration proceeds. Per the #14222 inventory record, gaps 1 (PR #8437) and 3 (PR #11158) are merged; gap 2 (token accounting, #2072 exporter work) and gap 4 (server residency) were still open at inventory time — verify their state before starting. Not enqueued at filing: the queue broker is unreachable (incident #15131); enqueue when it recovers.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "desig
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  Related: #2174 (gating program), #14222 (cron wrapper inventory; merged PR #15351 is the inventory record, not a resolution of this issue). No merged PR or commit found that performs this migration — the issue is live.  Notes: the gating check is the critical path — gaps 2 (token accounting, #2072 exporter work) and 4 (server residency) were still open at inventory time, so verif
+  [dezren39 2026-11-26]: ## Progress note — criterion 1 verified (xaltha lane, 2026-11-26)  **PR:** #15463 — verification record in `doc/2026-11-26T07-46-31Z_verification_15340-monitoring-gaps/` plus a 9-check evidence test (registered as `doc.15340-gap-evidence`).  **Criterion 1 verdicts:** - **Gap 2 (token accounting) — CLOSED.** Exporter PR #4680 merged 2026-11-03 (`pm-stack/opencode-usage-export/`, 15-min timer, live 
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: ## Triage verdict — gap 4 live check CLOSED, pilot gate remains (lane RI, queue task 23870, 2026-11-26)  **Premise/ownership:** Issue is open and live; no live claim (the prior xaltha slice's PR #15463 is MERGED 2026-11-26T09:33:33Z), no held/user label, no Drew-decision gate. Labels: `status/needs-triage`, `priority/normal`, `effort/l`, `kind/infrastructure`, `epic/opencode-platform`. This is a t
+  [developing-today-fleet[bot] 2026-11-26]: ## Re-check — park condition still unmet (lane SM, queue task 23870, 2026-11-26)  Task 23870 was re-claimed at 2026-11-26T12:50:27Z after lane RI's triage park earlier today. This lane re-verified the park rather than redoing the migration:  - **Premise/ownership:** Issue open and live; no live claim by another lane, no held/user label, no Drew-decision gate. Prior slice PR #15463 is merged. - **C
+  [developing-today-fleet[bot] 2026-11-26]: ## Re-check — park condition still unmet (lane TD, queue task 23870, 2026-11-26)  Task 23870 was re-claimed at 2026-11-26T13:16:12Z (rung: queue; `fleet agent doctor` at claim time showed all four legs ok — bridge, queue, github, shell — so the queue broker tunnel flap reported around 07:12 CST had recovered by this lane's claim). This lane re-verified the park rather than redoing the migration:  
+  [developing-today-fleet[bot] 2026-11-29]: > *This was generated by AI during triage.* > > 🤖 **Agent note** · triage recheck (lane code-j, queue task 23870, 2026-11-29) > > **Triage verdict: REAL AND CURRENT — still gated; no change since the last recheck.** > > Annotated per the standing triage doctrine (#7016): validate, annotate, return for real work unless invalid/solved/small-fix. None of those exits applies — effort/l migration work 
+CENSUS-DECISION: add=[] remove=[] edges=[2072] close=False
+
+===== #15339 =====
+TITLE: Migrate openchamber-conductor (dispatcher + babysitter successor) to OpenChamber scheduled tasks (#2174 wave 1)
+LABELS@fetch: status/needs-triage, priority/normal, effort/l, meta/enriched, kind/infrastructure, epic/opencode-platform
+UPDATED@fetch: 2026-11-29T13:22:06Z  COMMENTS: 6
+BLOCKED_BY: []
+BODY (2888 ch): Refs #2174
+Refs #14222
+
+Follow-on from the Muse→OpenCode cron wrapper inventory (#14222): the `openchamber-dispatcher` (15m) + `openchamber-babysitter` (20m) pair, and their merged successor `openchamber-conductor` (20m), carry the inventory disposition **migrate — wave 1, first** (the pair is the management plane the other migrations need; the study's suggested order puts it first).
+
+Scope: port the conductor runbook to OpenChamber scheduled tasks (existing-session pokes into persistent dispatcher/babysitter sessions per the study §3 shape (a); the native-module shape (b) is the destination, not this issue). Migrating is this issue's work — the inventory issue #14222 explicitly did not do it.
+
+State at inventory (2026-11-25, from doc/fleet-schedule-registry.md, last full review 2026-11-03): all three Muse jobs recorded disabled; conductor scratch logs run to 2026-11-08. Live state on the primary seat was not verifiable from the inventory seat — confirm before porting.
+
+Gating: #2174 requires monitoring gaps 1-4 closed and demonstrated on a pilot before wave migration proceeds. Per the #14222 inventory record, gaps 1 (PR #8437) and 3 (PR #11158) are merged; gap 2 (token accounting, #2072 exporter work) and gap 4 (server residency) were still open at inventory time — verify their state before starting. Not enqueued at filing: the queue broker is unreachable (incident #15131); enqueue when it recovers.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": []
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  Related: #2174 (gating program), #14222 (cron wrapper inventory; merged PR #15351 is the inventory record, not a resolution of this issue). No merged PR or commit found that performs this migration — the issue is live.  Notes: this is the wave-1-first item — the conductor is the management plane the other migrations need, so its port unblocks #15340/#15341/#15342-class work. Live
+  [dezren39 2026-11-26]: ## Progress — gating verification slice landed (PR #15457)  First slice for #15339 (feature-slice): PR #15457 — https://github.com/developing-today/code/pull/15457 — discharges the two "verify before porting" acceptance criteria and records the gating verdict.  **Criterion 1 (live state) — verified with a stated limit.** All three jobs (`openchamber-dispatcher` 15m, `openchamber-babysitter` 20m, `
+  [dezren39 2026-11-26]: ## Triage verdict — Lane RJ (queue task 23871)  Premise + ownership check (2026-11-26): issue is live and unclaimed for ongoing work — no live claim, no held/user label, no Drew-decision gate in the body or comments. The fleet-monitor intake note and the xaltha slice note are prior completed work, not live claims.  **Validated state:** - PR #15457 (gating verification slice) is **MERGED** 2026-11-
+  [dezren39 2026-11-26]: ## Re-check — Lane SL (queue task 23871, re-claim)  Premise + ownership check (2026-11-26): issue is live and OPEN, no live claim / held or user label / Drew-decision gate in body or comments beyond the prior completed notes. Prior Lane RJ triage (comment https://github.com/developing-today/code/issues/15339#issuecomment-7192075438) parked task 23871 with a ready condition; this re-claim re-verifi
+  [dezren39 2026-11-29]: ## Premise re-verification — lane 0647-L11 (2026-11-29)  Picked up as an assigned item; premise checked before claiming work. Findings:  - **Gate state unchanged.** Gap 2 owner #2072 is still OPEN (updated 2026-11-26). Gap 4 (server residency) is still unproven: the newest evidence on #2174 is the 2026-11-26 primary-seat pilot read (task #24171) — 48h pilot NOT passing (20h history gap, cadence mi
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-P state=triaged task=23871 --> ## Triage verdict — Felix lane 0640-P (queue task 23871), 2026-11-29  Premise + ownership check firsthand: issue + all comments read; no live claim for the migration work (prior notes are completed triages/verifications); task 23871 claimed by this lane via fleet agent next (queue rung).  **Verdict: valid issue, correctly gate
+CENSUS-DECISION: add=[] remove=[] edges=[2072] close=False
+
+===== #15146 =====
+TITLE: [Performance] E2E chromium suite takes 1072s against the 600s target, with 22 failures in VM-mode wiring
+LABELS@fetch: kind/performance, priority/high, app/id, effort/l, meta/enriched, epic/id-maintenance, primary-parent/id-maintenance, stray-work
+UPDATED@fetch: 2026-11-27T19:05:44Z  COMMENTS: 12
+BLOCKED_BY: []
+BODY (2775 ch): Measured 2026-11-25 under #15079 (record: https://github.com/developing-today/code/issues/15079#issuecomment-7166279655).
+
+With the suite made runnable via the config's VM-test wiring (one manually started server, `playwright install --with-deps chromium`), current main (d57bda6a308d, run https://github.com/developing-today/fleet/actions/runs/45636554405): **118 passed / 22 failed of 140 tests; summed per-spec wall 1072s** vs the #6378 target of <600s.
+
+Per spec (wall, failed/passed): websocket 451s (7/15), world-surface 239s (5/0), editor-features 139s (0/47), autosave 122s (5/2), file-operations 86s (4/16), basic 25s (1/19), navigation 6s (0/17), offline-service-worker 4s (0/2).
+
+Caveat: specs shared one server in this wiring, which the config itself warns leaks state between specs (note #229), so failure counts are an upper bound; a clean per-spec-isolated baseline needs the local-mode fix (companion issue filed from the same record). The runtime miss is large enough that it stands regardless.
+
+Scope: profile the websocket and world-surface specs (timeout/retry burn dominates), fix the genuine failures or split them into per-spec defect issues, and bring the chromium suite under 600s with per-spec isolation.
+
+Done check: a remote per-spec-isolated chromium run totals ≤600s and the remaining failures, if any, each have their own issue.
+
+Refs #15079, #6378
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "ro
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-25T15:14Z (digest 2026-11-25T15:15:05Z) - **Found via:** monitor reconciliation — intake enrichment (protocol §5) - **Task:** Intake pass: verified still live, appended acceptance criteria, normalized labels (priority/high, effort/l, status/needs-triage, app
+  [developing-today-fleet[bot] 2026-11-25]: Claim: felix lane taking the first slice of #15146 — profile the websocket and world-surface specs, fix genuine failures, cut timeout/retry burn. Working in worktree ~/workspace/issue-15146/wt on branch felix/15146-e2e-chromium; verification runs remote via fleet-command. PR will be left unmerged for Felix's review.  Refs #15146
+  [developing-today-fleet[bot] 2026-11-25]: Progress from a felix lane: the websocket spec — the suite's largest block — is root-caused, fixed, and green; the world-surface failures are a genuine app defect, filed as #15170. PR incoming with the spec fixes (test files only; no test deleted, no assertion weakened).  **Re-measured baseline on current main** (02ff71b79, the measurement's exact wiring: one manually started server, per-spec invo
+  [developing-today-fleet[bot] 2026-11-25]: Merged by Felix: PR #15179 (2026-11-25). The websocket spec's failures were test defects from the name-first migration (setup navigated to / instead of /files, post-save hash read from the URL instead of the editor's data-hash, plus an autosave rate-limit race and an empty-blob hash case) — all fixed in the test files, no assertion weakened. Verification run 45671948750: 22/22 pass, wall 132s vs 4
+  [dezren39 2026-11-25]: Claim: xaltha lane taking the next slice of #15146 — profiling the unprofiled autosave (5 failed), file-operations (4 failed) and basic (1 failed) specs from the #15079 measurement, fixing genuine test/app defects, and re-measuring per-spec-isolated (local mode now works after #15145 / PR #15167). Felix's websocket slice (PR #15179, merged) and world-surface defect (#15170) are NOT duplicated. Wor
+  [dezren39 2026-11-25]: Progress (xaltha lane): per-spec-isolated re-measurement of the three unprofiled specs from the #15079 measurement was dispatched remotely against branch xaltha/15146-autosave-fileops (664c77ac1 base + no code changes yet), one fleet-command run per spec, local mode (config-managed webServers, fresh per-spec server, CI=1 so retries=2 and no server reuse), chromium only:  - autosave: run https://gi
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: ## Triage verdict — RM lane (queue task 23875), 2026-11-26  🤖 **Agent note** · triaged - **Agent:** archer (RM lane, replacement lane) - **Task:** Triage per standing doctrine: premise + ownership check (all comments read), validate, small-fix-or-return-to-queue. - **Verdict: VALID, not a small fix — return to queue for real implementation work.** Effort/L and priority/high labels are correct. The
+  [dezren39 2026-11-26]: Progress (oc-code-01): isolated basic Chromium run 45845476359 on commit 65ba60f0b410a2b8206548d419c641c900faf70d reproduced 19 passed / 1 failed (27.2s). Failure is `created file appears in file list`: the filename locator resolves to an `<a href="/edit/<name>">` but Playwright reports it hidden on all 3 attempts. This is a test-visible list issue, not a build/setup failure. I am inspecting the l
+  [developing-today[bot] 2026-11-27]: ## Triage revalidation — task 24174 (2026-11-27, code-f)  **Verdict: valid, not a small fix; implementation follow-up routed.** I read the full failure log for Fleet run 45845476359. It reached test execution and reports 19 passed / 1 failed in 27.2s. The failure is `created file appears in file list`: the expected `/edit/<name>` anchor resolves, but Playwright reports it hidden on all three attem
+  [developing-today-fleet[bot] 2026-11-27]: code-f task 26047: isolated Chromium profiling finally executed (not a setup failure) on commit b7842648eceb02eb9ca59d2a9c0137dca3d1a1ed. Logs: https://github.com/dezren39/fleet/actions/runs/45990682455 . Each spec used a separate Playwright invocation with fresh local-mode servers.  | Spec | Passed | Failed | Invocation wall seconds | |---|---:|---:|---:| | basic | 19 | 1 | 28.637 | | autosave | 
+  [developing-today-fleet[bot] 2026-11-27]: ## Slice 2 (oc-code-04): hidden created-file row — root cause + fix verified  **Root cause** (ground-truth from remote diagnostic runs on branch `oc-code-04/15146-basic-visibility`): the created-file row is 700px wide flex, but the anchor renders `display:block` at **0.0px wide** — a flex-basis content collapse, not a crowding/viewport issue. The list rendered the file's full ~60-char origin node 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=code-h state=slice-pr-open -->\n**Slice PR open: #16288 (file-list crowded-row fix).**\n\nRoot cause from the oc-code-04 remote diagnosis, verified then orphaned without a PR: a locally created file stamps the full ~60-char node id as origin, rendered in full inside a nowrap span, leaving the filename link (the row's only shrinkable item) zero width. Same signature as the 
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15142 =====
+TITLE: [Performance] pkgs/id unit tests take 358s against the 120s target — profile and cut
+LABELS@fetch: kind/performance, status/needs-triage, priority/normal, app/id, effort/m, meta/enriched
+UPDATED@fetch: 2026-11-28T05:52:20Z  COMMENTS: 20
+BLOCKED_BY: []
+BODY (2360 ch): Measured 2026-11-25 under #15079 (record: https://github.com/developing-today/code/issues/15079#issuecomment-7166279655).
+
+`cargo nextest run --all-features --lib` on current main (7103c55b9e94): 6129 passed / 0 failed / 19 skipped, nextest execution **358.03s** vs the #6378 target of <120s. Run: https://github.com/developing-today/fleet/actions/runs/45627992299 (4-core / 16 GB fleet runner, real web/dist assets built first).
+
+Scope: profile the suite (nextest slow-test/timing output, per-crate and per-test breakdown), identify the dominant costs (test count has grown to 6129; likely suspects: world/sandbox suites and property tests), and cut execution to target without deleting coverage — e.g. slow-test isolation into the integration class, parallelism/profile tuning, or splitting feature sets. Any test moved between classes keeps running somewhere.
+
+Done check: a remote run on a fleet runner shows `--lib` execution ≤120s with the full test count still executed across the unit+integration classes.
+
+Refs #15079, #6378
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-25T15:08:03Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": "/home/hatch",
+    "model": null,
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** repo-fleet-monitor run 2026-11-25T15:14Z (digest 2026-11-25T15:15:05Z) - **Found via:** monitor reconciliation — intake enrichment (protocol §5) - **Task:** Intake pass: verified still live, appended acceptance criteria, normalized labels (priority/normal, effort/m, status/needs-triage, a
+  [developing-today-fleet[bot] 2026-11-25]: Claimed by felix lane (Muse sandbox seat) 2026-11-25. Plan: profile the pkgs/id unit suite remotely (per-crate and per-test timings on a fleet runner), record the profile here, then land one PR cutting the dominant costs without dropping coverage.
+  [developing-today-fleet[bot] 2026-11-25]: ## Timing profile — pkgs/id unit suite (#15142 criterion 1)  Measured 2026-11-25 on a fleet runner (4-core / 16 GB), current main `02ff71b79`, real web/dist assets built first, fresh CARGO_TARGET_DIR. Run: https://github.com/developing-today/fleet/actions/runs/45648493590  Command: `cargo nextest run --all-features --lib --profile ci` (JUnit per-test timings).  - **6129 passed / 0 failed / 19 skip
+  [developing-today-fleet[bot] 2026-11-25]: Progress (felix lane): profile recorded above (comment 7167806712); first cut landed as PR #15163, left unmerged for Felix's review.  Before/after on comparable remote runs (`--all-features --lib`, ci profile, fresh target dir): execution 484.96s → **333.23s**; summed per-test time 1931.0s → **1323.9s (−31%)**; the target test 186.26s → **2.46s**; test count unchanged at **6129 passed / 19 skipped
+  [developing-today-fleet[bot] 2026-11-25]: First cut merged by Felix: PR #15163 (2026-11-25). The 186s download-budget property test was rebuilding an Argon2id envelope for each of its 256 cases; the envelope is now built once per test process and shared (the budget property never inspects envelope bytes — same cases, same assertions). Full suite on the branch: 6129 passed / 0 failed, execution 484.96s → 333.23s, summed per-test time −31%.
+  [developing-today-fleet[bot] 2026-11-25]: Claimed by felix lane (Muse sandbox seat) 2026-11-25 for the second cut: the id-directory keyset fold test `generated_histories_fold_to_the_model_state` (61.27s in the recorded profile). Plan: find the per-case repeated cost in the test, remove the repeated work without dropping cases or assertions, verify remotely with per-test timings (fold test time + full id-directory lib suite pass count). PR
+  [developing-today-fleet[bot] 2026-11-25]: Second cut landed as PR #15324 (left unmerged for Felix). Target: the keyset fold test `generated_histories_fold_to_the_model_state` (61.27s in the profile).  Root cause: the keyset test helpers re-derived ed25519 keys on every call — `key(seed)` pays a scalar multiplication inside `SigningKey::from_bytes`, and `public(seed)` built a whole SigningKey to read the public half — hundreds of times per
+  [developing-today-fleet[bot] 2026-11-25]: Claimed by felix lane (Muse sandbox seat) 2026-11-25 for the third cut: the boards property family (~217s in the recorded profile). Plan: identify the per-case repeated cost in the boards property tests, remove repeated work test-only (same cases, same assertions, keys byte-identical), verify remotely with per-test timings plus the full affected crate lib suite. PR left unmerged for Felix.
+  [developing-today-fleet[bot] 2026-11-25]: Third cut landed as PR #15325 (left unmerged for Felix). Target: the boards property family in the root id crate.  Root cause of the removable part: the tests module's `key(seed)` helper pays an ed25519 scalar multiplication per call, and the generated game-post properties call it constantly — `participant()` derives one key per generated participant (up to 32/case; ~4,200 derivations across gener
+  [developing-today-fleet[bot] 2026-11-25]: Claimed by felix lane (Muse sandbox seat) 2026-11-25 for the fourth cut: the id-events sync/ingest/clear-tag block (~250s in the recorded profile — `test_loopback_converges_for_mixed_k_and_t` 64.9s, `test_clear_tag_chunks_600_claims_into_three_events` 46.2s, `test_a_batch_decides_and_stores_what_per_event_ingest_does` 42.1s, `test_an_interrupted_session_restarts_without_duplicates` 33.7s). Scope: 
+  [dezren39 2026-11-26]: Fourth slice (felix lane): the id-events sync/ingest/clear-tag block — **profiled; no test-only cut exists for this block.** The removable-repetition pattern of cuts 1–3 (PRs #15163, #15324, #15325) is not present here; the block's cost is a per-event product cost, measured below and routed to a new product-side issue, #15328. No PR from this slice.  ## Baselines (isolated single-test runs, defaul
+  [developing-today-fleet[bot] 2026-11-26]: Claimed by felix lane (Muse sandbox seat) 2026-11-25 for the fifth cut: the id-worlds sandbox conformance/fuel block from the recorded profile (comment 7167806712) — the last remaining block named on this issue after cuts 1–3 (PRs #15163, #15324, #15325) and the id-events diagnosis (comment 7178885990, routed to #15328). Slowest named test: `sandbox::tests::checked_in_examples_stay_within_fuel_bud
+  [developing-today-fleet[bot] 2026-11-26]: Fifth cut landed as PR #15337 (left unmerged for Felix). Target: the id-worlds sandbox conformance/fuel block — the last block named in the recorded profile (comment 7167806712). **Diagnosis: the block is compile-bound; a test-only cut exists but is small, and the dominant remainder is product-side, filed as #15334.**  ## Baselines (run 45730091085, branch == main 16a74a453)  Nextest (`--features 
+  [dezren39 2026-11-26]: ## Done-check measurement (felix lane) — bound NOT met; issue stays open  Fresh full-suite measurement on current main, now that all five slices have landed (backup PR #15163, keyset PR #15324, boards PR #15325, id-events diagnosis routed to #15328, id-worlds sandbox PR #15337 merged 2026-11-26T02:07:54Z).  **Run:** https://github.com/developing-today/fleet/actions/runs/45740591587 (fleet runner, 
+  [dezren39 2026-11-26]: ## Triage verdict — Lane RN (queue task 23877)  🤖 **Agent note** · triaged - **Agent:** archer (Lane RN, Muse sandbox seat) - **Task:** Queue task 23877 — triage of this issue (coverage reconciliation import, #7016) - **Verdict:** VALID and already extensively worked; NOT closable, and no small fix remains. Returned for real implementation work.  **Premise + ownership check (2026-11-26):** Issue i
+  [dezren39 2026-11-26]: ## Re-measurement (xaltha lane, queue task 24173) — bound still NOT met; issue stays open  Fresh full-suite re-measurement on current main, following up the Lane RN triage (2026-11-26T12:33Z), which noted the #15334 sandbox compile-cache effect was not yet reflected in any full-suite number. This run also includes PR #15336 (#15328 ID-only stored reads, merged 2026-11-26T10:06Z) and PR #15396 (#15
+  [developing-today-fleet[bot] 2026-11-26]: ## Re-measurement blocked on recipe drift — ready condition met, next slice scoped (code-g lane, queue task 24173)  **Ready condition met:** PR #15654 (`perf(id-events): memoize verified stored decodes`) MERGED 2026-11-26T18:07Z as `6b675fa` (merge commit `6b675fa5dbb2ae1e0bfbbf009db3eb8b8c23c446`). Its in-PR matched-performance evidence (run 45872076039, same runner, main parent `091f77e` vs `82a
+  [dezren39 2026-11-27]: ## Re-measurement (2237-I lane, queue task 24173) — recipe verified, bound still NOT met; issue stays open  The parked slice's three steps are done:  **1. Canonical assets pre-build entry point — VERIFIED.** The recorded recipe's `./scripts/build.sh assets debug` runs from `pkgs/id`: on current main the script is `pkgs/id/scripts/build.sh` (header: `Usage: build.sh [variant] [profile]`, variant `a
+  [developing-today-fleet[bot] 2026-11-27]: ### Feature-Slice Result: Keyset Fold-Order Property Perf (PR #16224)  - **Diagnosis:** `id-directory keyset::tests::generated_histories_fold_to_the_model_state` took >60s (71.5s on the fleet runner) because the property generated a history and then re-inserted every record into *four* separate logs (forward, reverse, left, right), re-running full signature verification (SHA-256 + Ed25519 verify +
+  [developing-today-fleet[bot] 2026-11-28]: Next slice open: #16445 — skip re-verify of freshly signed board objects in `SignedBoardObject::sign`.  Measured (laptop, `cargo test -p id --lib`): `rules_resolution_is_independent_of_insertion_order` 61.63s → 30.73s single-threaded; full `boards::` family 146 passed in 41.21s. Construction-only change; receipt/verify paths untouched.
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15114 =====
+TITLE: watchdog incident: meta quota producer failing (session-expired)
+LABELS@fetch: kind/bug, priority/high, effort/s, meta/enriched, app/fleet, watchdog-incident, epic/fleet-maintenance, primary-parent/fleet-maintenance, stray-work
+UPDATED@fetch: 2026-11-28T00:09:27Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (3104 ch): The quota watchdog escalated source `meta` after every repair rung was spent (#6033, design #6031).
+
+- failure class: `session-expired`
+- consecutive failures: 408
+- last detail: quota: HTTP 401 (landed on /api/portal/teams/1073226932208501/subscription-quota) — laptop dev.meta.ai session needs re-login
+- incident id: `meta:2026-11-21T05:03:17.062Z`
+
+Repair log (every rung tried):
+- 2026-11-25T08:33:08.315Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T08:48:17.316Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T09:03:17.180Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T09:18:12.071Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T09:33:18.073Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T09:48:07.814Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T10:03:13.565Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T10:18:09.084Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T10:33:03.318Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T10:48:06.559Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T11:03:18.486Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T11:18:17.317Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T11:33:19.816Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T11:49:30.509Z rung 3: failed — all rungs exhausted; escalating
+- 2026-11-25T12:05:38.287Z rung 3: failed — all rung
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  - **Related issues/PRs:** Carries only the watchdog-incident label at filing. Related: #15123 (same silent-failure family). Merged PRs referencing this issue: none found in a merged-PR search this run. - **Notes:** Intake pass by the fleet monitor (protocol §5): acceptance criteria appended to the body, labels normalized, `meta/enriched` applied. The issue reads as still live — n
+  [dezren39 2026-11-25]: ## Progress — xaltha lane, 2026-11-25 ~14:25 CST  **Slice landed: PR #15215** (Refs, not Closes) — the "session expiry produces a loud, owned alert before readings go stale" criterion.  Root cause found in `pm-stack/aggregator/src/meta-renewal.ts`: `STALE_MS` and `MetaRenewalDeps.staleMs` were declared but never consulted, so a valid stored credential reported `valid` every keeper cycle while the 
+  [dezren39 2026-11-25]: agent-note:v1 — #14863 graph-hygiene audit, slice N1 (xaltha, 2026-11-25) State correction (comment-only): this issue still reads `status/needs-triage`, but work is already in flight — PR #15215 "aggregator: meta keeper raises attention when quota readings go stale (#15114)" is open. The needs-triage label no longer matches reality; left for the owning lane to update per its convention. Refs #1486
+  [dezren39 2026-11-25]: Verification update (xaltha lane, 2026-11-25 ~16:41 CST follow-up): the re-run noted in the previous progress note, run 45691019655 (fleet-command, developing-today/fleet, for PR #15215), has concluded — status completed, conclusion **failure** (created 2026-11-25T20:02:10Z, completed 20:11:21Z). Metadata only — no CI logs read (log-readback held, #14553), cause unconfirmed. Per the previous note,
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** · PR #15215 landed (direct no-queue diagnosis lane, 2026-11-26 ~04:06 CST)  [PR #15215 — aggregator: meta keeper raises attention when quota readings go stale](https://github.com/developing-today/code/pull/15215) is **MERGED** (merge commit `2a7164de45ecc3b9b4dc33a8e8822a4cbc4a71d8`), landing this issue's "loud, owned alert before readings go stale" acceptance criterion.  Getting 
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** · Triage verdict — queue lane RP, task 23879, 2026-11-26 ~06:31 CST  **Premise + ownership check (all comments read):** no live claim, no held/user label, no assignee. The earlier xaltha lane finished its slice; nothing else is in flight on this issue. Premise is still valid — this is not a stale watchdog filing.  **Acceptance criteria, verified one by one:**  - [x] *"Session expi
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · Lane 2107-K (charlie ADVANCE, fallback rank 4), 2026-11-26 ~21:07 CST  **Premise-check on the full record (issue + all comments): premise still valid, issue still OPEN, no new producer success.**  Acceptance criteria, re-verified this run:  - [x] *"Session expiry produces a loud, owned alert before readings go stale"* — landed: PR #15215 MERGED (merge commit `2a7164de45ecc3b9b4d
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 · 0337-H · bench premise-check (DRIVE alpha, 2026-11-27 03:37 CST)  Premise-check only, per lane assignment. Read the issue + all comments firsthand and verified live state this run:  - Issue is still **OPEN** at check time, with no comments after lane 2107-K's 2026-11-27T03:14:52Z note. The body states the watchdog auto-closes this issue on the next producer success — it has not clo
+  [dezren39 2026-11-27]: agent-note:v1 — lane 1322-I (delta PRESS, 2026-11-27 13:22 CST) fallback premise-check: stand-down, hands blocker unchanged.  Read the issue + ALL comments firsthand this run. Acceptance stands exactly as lane 2107-K (2026-11-27T03:14Z) and bench 0337-H (2026-11-27T09:46Z) recorded: - [x] Loud stale alert — landed, PR #15215 MERGED (2a7164de45ecc3b9b4dc33a8e8822a4cbc4a71d8). - [ ] Session renewed 
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 --> **Agent note** · premise-check — lane any-n, 2026-11-28T00:09:26Z  Read the issue + all comments firsthand. Stand-down, hands blocker unchanged: - [x] Loud stale alert — landed (PR #15215 MERGED). - [ ] Session renewed / quota production resumes — still unmet; issue still OPEN, so no producer success has landed. - Remaining work is the laptop dev.meta.ai session re-login (ha
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15112 =====
+TITLE: id-world slice 4 of #14862: three-machine demonstration — Actions serves, Blacksmith and laptop play, one shared artifact
+LABELS@fetch: kind/feature, priority/high, app/id, queue/blocked, effort/m, meta/enriched, source/agent, status/in-review
+UPDATED@fetch: 2026-11-29T11:57:38Z  COMMENTS: 11
+BLOCKED_BY: []
+BODY (2960 ch): Final slice of #14862 (Rock board games): the recorded three-machine demonstration from the parent issue's acceptance criteria.
+
+Scope:
+- A GitHub Actions runner serves a board game (slice 3's central-server topology, #15111), a Blacksmith runner connects as player 1, and the laptop connects as player 2.
+- Compile once: the game binary/wasm is built a single time, stored as a workflow artifact, and the second and third machines — and any re-run of the first — pull the existing artifact instead of rebuilding. The run record must show the artifact being downloaded, not rebuilt, on the joining machines.
+- A short real game is played across the three machines and the demonstration is recorded (workflow run ids, artifact id, and the game record) on #14862.
+
+Acceptance: the three-machine game completes with the compile-once artifact flow proven in the run record; #14862's acceptance criteria are then all met and the parent can close.
+
+Blocked by #15111 (multiplayer). Note: the Blacksmith leg spends metered minutes — Drewry's standing rule is Blacksmith only with a real reason; this demonstration is the reason the parent issue itself names, so it is in scope here and nowhere else. Filed by Felix (lane, 2026-11-25) as part of the #14862 slice split. Enqueue deferred: the queue broker is unreachable at filing time (amd-6 outage); enqueue when it recovers. agent-note:v1 — state: filed; Found via: #14862 slice split.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "link
+  [developing-today-fleet[bot] 2026-11-26]: ## Intake review  Fleet monitor intake pass (protocol §5) — 2026-11-26.  **Still live:** yes. No merged PR resolves this issue (merged-PR search for "15112" returns only PR #15113, slice 1 of the same parent — a sibling, not this demonstration). Parent #14862 is OPEN.  **Blocker update:** the issue says "Blocked by #15111 (multiplayer)" — #15111 is now CLOSED, so this slice is unblocked and ready 
+  [developing-today-fleet[bot] 2026-11-26]: ## Triage verdict — queue task 23880 (Lane RQ, 2026-11-26)  **Verdict: premise VALID, unblocked, NOT a small fix — return to queue for real work (implementation lane, not triage).**  Premise + ownership check (all comments read): - Only prior comment is the 2026-11-26 fleet-monitor intake review. No live claim, no held/user label, no Drew-decision gate on this issue. Labels: kind/feature, priority
+  [dezren39 2026-11-26]: ## Triage update — queue task 23880 (Lane UL, 2026-11-26)  **Verdict unchanged: premise VALID, unblocked, NOT a small fix — implementation is the live three-machine run. Triage task completed on this verdict (no code change, no closing-keyword PR).**  New evidence since the Lane RQ verdict (comment #7192158421) and the 13:05Z park: - **Laptop route is now reachable from the executor:** `fleet lapt
+  [dezren39 2026-11-26]: ## Artifact-sharing slice — task 24245 (2026-11-26)  PR #15632 adds one SHA-named `board-games-${{ github.sha }}` artifact containing the built checkers and chess bundles, records the artifact identity in the workflow summary, and adds a separate consumer job that downloads and verifies both wasm modules without rebuilding.  The full three-machine Actions/Blacksmith/laptop game is still outstandin
+  [developing-today-fleet[bot] 2026-11-26]: ## Continuation checkpoint — task 24245 (2026-11-26)  The artifact producer/consumer slice is no longer blocked: PR #15632 merged at `39e9431c7e5d60fd141682fbf9450848250f2ec3`. Run 45842005443 completed successfully on the PR head; all three jobs passed, including the consumer job that downloads and verifies the wasm modules without rebuilding. Follow-up main run 45858218992 also passed all three 
+  [developing-today-fleet[bot] 2026-11-27]: ## Progress — runtime-closure slice (code-j lane)  PR #16136 is open (head `5bbc2f81`, branch `fleet/code-j-15112-runtime`), left unmerged for parent verification.  Acceptance census against current main: - Wasm compile-once + cross-run reuse: met by merged #16123 (no overlap — different files). - Packaged `id` runtime for unequipped participants: this PR — strict contract script + 4-case oracle (
+  [developing-today-fleet[bot] 2026-11-27]: Remote result: developing-today/fleet#45993646536 concluded `success` (Ran 4 tests, OK) for PR #16136 at `5bbc2f81`. Local result matched (4 OK). PR left open for parent diff verification; live three-machine game and run/game record remain the outstanding criterion.
+  [developing-today-fleet[bot] 2026-11-28]: ## Triage recheck — queue task 24245 (lane oc-code-01, 2026-11-28)  Verdict unchanged: premise VALID, NOT a small fix — live three-machine demonstration still outstanding. No code changed in this pass.  New evidence since the 2026-11-26 continuation checkpoint:  - Runtime-closure slice landed: PR #16136 (package id runtime closure for unequipped participants) MERGED as 5f25540266740e3f0b452754aa79
+  [developing-today-fleet[bot] 2026-11-28]: ## Triage recheck — queue task 24245 (lane code-f, 2026-11-28)  Verdict unchanged: premise VALID, NOT a small fix — live three-machine demonstration still outstanding. No code changed in this pass.  Re-verified firsthand this run (all deltas vs the 00:10Z oc-code-01 recheck: none): - #15112 OPEN (status/in-review, queue/blocked); parent #14862 OPEN (in-progress, queue/claimed, work/assigned); name
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix state=graph-corrected slice=N5 of #14863 --> Felix lane (muse), #14863 audit slice N5 (blocked-set verification): removed the stale native blocked_by edge to #15111 — #15111 is CLOSED (2026-11-25), so the edge no longer states a live block. The issue's real remaining gate is unchanged and already recorded (lane code-f, 2026-11-28): the live three-machine demonstratio
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 **Triage Recheck Verdict (2026-11-29):** Verified the state of issue #15112 against current main. Verdict remains **VALID, NOT a small fix** — implementation is the live three-machine run, which is outstanding. The blocker #15111 is CLOSED, but the core gate—a runnable laptop id-client route AND a green manual runtime-workflow retry—persists. Issue remains **OPEN** (status/in-review, queue/block
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15098 =====
+TITLE: mcpx: complete gopls worktree live proof after PR #8049
+LABELS@fetch: kind/feature, status/blocked, priority/normal, queue/blocked, effort/s, meta/enriched
+UPDATED@fetch: 2026-11-29T13:34:41Z  COMMENTS: 26
+BLOCKED_BY: []
+BODY (1890 ch): Follow-up to the incomplete live-workspace proof in #961 after the configuration flip in PR #8049.
+
+## Evidence
+
+- PR #8049 changed `gopls-mcp-server` to `mcpx.scope = "worktree"` in the fleet config.
+- #961's acceptance requires three live checks: `go_package_api` on a module path returns the real API promptly; the same proof from a linked worktree is rooted in that worktree; and two callers in distinct checkouts have distinct gopls instances in `mcpx status`.
+- PR #8049's body and issue comment #6780423113 state that these checks were not run because the daemon still loaded the pre-merge Nix-store config. Issue #961 was closed on 2026-11-10 before the live proof was recorded.
+- A current issue search found no separate tracker for these three checks. Lane 2 has the closure pointer on #13871 comment 7162914420; this issue tracks the executable remainder without reopening #961.
+
+## Scope
+
+Revalidate the currently running mcpx daemon and complete the three #961 live checks. If the daemon is still using the pre-merge config, update it through the supported config generation/deployment path and restart via the managed service path before running the checks; do not hand-edit an ephemeral config. Record the daemon version/config state, prompt outcome, linked-worktree root, and the two distinct instances observed in `mcpx status`.
+
+If prerequisites prevent the live proof, record the exact blocker and route a separately scoped activation fix. Do not report a proof from an unconnected
+  [dezren39 2026-11-25]: AUDIT-7 follow-up disposition: live Gopls workspace proof remains open after #8049. The issue records main-checkout `go_package_api`, linked-worktree root selection, and distinct per-worktree gopls instances. Live queue task #23811 is enqueued to verify the managed daemon/config and capture these results. The source closure pointer remains #13871 comment 7162914420.
+  [developing-today-fleet[bot] 2026-11-25]: Claim — Archer item lane IW-367 (2026-11-25). Taking this item end to end: revalidate the running mcpx daemon's config generation, then run the three #961 live checks (go_package_api from the main checkout, the same from a linked worktree rooted in that worktree, and two callers in distinct checkouts producing distinct gopls instances in mcpx status). Premise checked fresh: issue open, no lane cla
+  [developing-today-fleet[bot] 2026-11-25]: ## Interim record — IW-367: daemon revalidated, root cause found  **Daemon state (live, 2026-11-25 ~13:57Z):** `mcpx.service` (systemd user unit) running since 07:11:16 CST, daemon pid 1946, config `/nix/store/h850kw5lqr0f70ynspvs3b711nijyp59-mcpx-config.json`. `mcpx status` reports:  ``` gopls_mcp_server     shared     global   0/1       8 ```  Scope is **global**, not worktree — checks 2 and 3 c
+  [developing-today-fleet[bot] 2026-11-25]: 🤖 **Agent note** · <state: picked up> - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 08:14 CST - **Found via:** monitor reconciliation - **Task:** Label/state reconciliation: task 23811 is claimed with a live lease in repo-health-code-pilot, but the issue labels did not mirror the claim. Labels synced to the truth: queue/claimed + work/assigned + status/in-progres
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=claim worker=agent-next-24-local ts=2026-11-26T10:28:46Z -->  Picked up by `agent-next-24-local` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `agent-next-24-local` posts progress markers; after 30 minutes of silence any other worker may pick this up.)  Resuming stale gopls wo
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:35:08Z -->  Progress from `agent-next-24-local`: The live daemon still reports gopls scope=global. Added worktree scope to the declarative Home Manager source and Nix-evaluated the generated host setting as worktree; preparing a focused remote config build.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:38:32Z -->  Progress from `agent-next-24-local`: Draft PR #15531 is open with the declarative scope fix. Nix eval confirms the host setting; both Fleet verification jobs remain queued with no runner. Building the generated Home Manager activation package locally for the required managed service validation.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:40:22Z -->  Progress from `agent-next-24-local`: The generated Home Manager activation package is still building locally on the host to support the required managed deployment; remote Fleet build remains queued. No activation has run yet.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:43:03Z -->  Progress from `agent-next-24-local`: The managed Home Manager activation build is still running on the host; it is rebuilding the home profile, including the mcpx service derivation. No user service has been activated or restarted yet.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:44:17Z -->  Progress from `agent-next-24-local`: Activation-package build is compiling the profile’s Fleet, mcpx, and Atlas components; this is the host-specific build needed before managed Home Manager activation. The change remains on draft PR #15531; no service restart has run yet.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:52:11Z -->  Progress from `agent-next-24-local`: The host’s managed Home Manager generation is still building from the branch; the active daemon remains on the old global-scope config until the generated activation succeeds. Remote Fleet verification jobs remain queued.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:55:08Z -->  Progress from `agent-next-24-local`: No new activation-build result yet; the Nix host generation is still building and both Fleet sessions are queued. PR #15531 remains draft and the service has not been switched.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T10:59:33Z -->  Progress from `agent-next-24-local`: The host activation build has entered mcpx's full Go check phase; an E2E test process has been active 12 minutes under its 30-minute test timeout. Awaiting that build result before activating the Home Manager generation.
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T11:02:52Z -->  Progress from `agent-next-24-local`: Still awaiting the generated Home Manager build: mcpx - run TypeScript against your MCP servers from the command line    A local daemon owns every MCP server process. Scripts import a generated,   fully typed client and call tools as ordinary async functions, so only the 
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=heartbeat worker=agent-next-24-local ts=2026-11-26T11:07:02Z -->  Progress from `agent-next-24-local`: The activation build remains blocked in mcpx's E2E test; the process is at 16m+ of its 30m test timeout. No config activation has occurred. PR #15531 is the declarative fix.
+  [dezren39 2026-11-26]: agent-note:v1 state: blocked-upstream  The declarative config fix is in draft PR #15531. Nix evaluation of `nixosConfigurations.amd.config.home-manager.users.user.services.mcpx.settings.mcpServers.gopls-mcp-server.mcpx.scope` returned `worktree`.  The managed Home Manager activation build failed before activation: `/nix/store/iavh29vsqsh28gjp854fj4i01rh8lqc0-mcpx-0.1.0.drv` failed its Go checks. T
+  [dezren39 2026-11-26]: <!-- fleet-claim v1 kind=release worker=agent-next-24-local outcome=free ts=2026-11-26T11:17:20Z -->  Released by `agent-next-24-local` (outcome: free). Managed Home Manager activation build failed on existing mcpx package Go checks before activation. Progress note records failures, related open work (#15407, #3016), and the exact resume condition; returning the fallback claim for parking.
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=parked task=23811 -->  **Fresh blocker check (OpenChamber lane oc-code-03, 2026-11-26 22:25Z).** The required managed laptop daemon cannot be reached: `fleet shell targets` reports laptop and Codespaces unreachable. The local `mcpx status` is not a substitute: it resolves to `/home/user/git/code/.mcpx.json`, reports gopls scope `worktree`, and has zero live gopls instances
+  [dezren39 2026-11-26]: xaltha lane (queue task #23811, hourly run 2026-11-26 16:41 CST) — blocker recheck with fresh evidence:  **Changed since the 22:25Z park:** the amd laptop IS now reachable (`fleet shell targets`: laptop reachable=true). I inspected the managed daemon read-only via fleet shell:  - `mcpx.service` (user, Home Manager) is active, running since 2026-11-26 03:38 CST, daemon config = `/nix/store/h850kw5l
+  [developing-today[bot] 2026-11-27]: <!-- agent-note:v1 state=parked task=23811 -->  Fresh recheck (oc-code-01, task 23811, 2026-11-27): the three live proofs still cannot be run against the managed laptop daemon. PR #15531 is still OPEN + DRAFT, not merged; `fleet shell targets` currently reports both laptop and Codespaces unreachable, so there is no route to verify or activate the Home Manager daemon. #15631 is closed and PR #15699
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=repo-worker-code lane=any-n task=23811 -->  **Fresh live-proof recheck — task 23811, lane any-n (2026-11-27).** The three proofs remain blocked because the required managed laptop daemon is unreachable and has not activated the worktree-scoped config.  Fresh evidence: - `fleet shell targets`: laptop reachable=false, Codespaces reachable=false; local is the fallback target.
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=repo-worker-code lane=code-i task=23811 -->  **Fresh live-proof recheck — task 23811, lane code-i (2026-11-28 ~03:35Z).** The three proofs remain blocked. Fresh evidence this run:  - `fleet shell targets`: laptop reachable=true (route recovered since the 2026-11-27 park), Codespaces unreachable. - Activation PR #15531 (`fix(mcpx): scope gopls server to worktree`) is still 
+  [developing-today-fleet[bot] 2026-11-28]: code-j re-verify (task 23811, attempt 3): live proofs still blocked, no proofs run, no changes made.  Fresh evidence 2026-11-28 ~04:05Z: - Managed mcpx.service still crash-looping: 203/EXEC, restart counter 3638. ExecStart binary %h/.local/state/mcpx/bin/mcpx is a dangling symlink to /tmp/mcpx-health-hang.pGoMPL/targets/newbin (health-check leftover, /tmp path gone). - Deployed managed config drif
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-01 task=23811 -->  **Fresh live-proof recheck — task 23811, lane oc-code-01 (2026-11-28 ~04:30Z).** The three proofs remain blocked. Fresh evidence this run:  - Managed `mcpx.service` (user unit) still crash-looping: `activating (auto-restart)`, NRestarts=4151 and climbing, every start exits 203/EXEC. ExecStart `/home/user/.local/state/mcpx/bi
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=repo-worker-code lane=code-j task=23811 --><!-- markdownlint-disable -->  **Fresh live-proof recheck — task 23811 (lane code-j, 2026-11-28 ~00:40 CST).** The three proofs remain blocked; no proofs run, nothing changed.  Fresh evidence: - Managed `mcpx.service` (user unit) still crash-looping: `activating (auto-restart)`, `NRestarts=6541`, every start exits `203/EXEC`. `Exe
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-N state=blocker-repaired --> **Blocker repaired (Felix lane 0640-N, 2026-11-29 ~07:32 CST) — the managed mcpx daemon is live again; the three gopls proofs are now unblocked.**  Lane code-j's 2026-11-28 recheck (task 23811) found the managed `mcpx.service` crash-looping with no live managed daemon. Fresh diagnosis today found the chain had moved since:  1. `
+CENSUS-DECISION: add=[] remove=['status/blocked'] edges=[] close=False
+
+===== #15079 =====
+TITLE: [Performance] Measure remaining pkgs/id test runtime targets after nextest
+LABELS@fetch: kind/performance, status/in-progress, user/review, priority/normal, effort/m, meta/enriched, meta/protocol-gap
+UPDATED@fetch: 2026-11-29T08:40:57Z  COMMENTS: 16
+BLOCKED_BY: []
+BODY (1824 ch): Follow-up to the incomplete performance work on #6378. PR #8032 adopted `cargo-nextest` for `pkgs/id` recipes and shards, but the original issue was closed before its timing targets were measured.
+
+## Evidence
+
+- #6378 sets targets of unit tests under 2 minutes, integration tests under 5 minutes and E2E tests under 10 minutes; it also calls for NixOS VM test optimization and CI/CD optimization.
+- PR #8032's recorded `cargo nextest run --all-features --lib` result is 3,468 tests in 132 seconds with a stub `web/dist` (one stub-only failure; the web tests passed after building real assets). This does not meet the 120-second unit target and does not measure integration, E2E, VM or full CI paths.
+- The #6378 triage note #6737334164 explicitly left VM-test optimization and selective-by-path execution as later slices. A current issue search found no follow-up for those criteria.
+
+## Scope
+
+Measure current-main `pkgs/id` test and CI legs on remote Fleet runners with production-equivalent web assets. Record the exact command, commit SHA, run handle/URL, elapsed time and result for unit, integration, E2E and NixOS VM tests, plus the PR CI path. Compare each result with #6378's thresholds and separate build/setup time from test execution time.
+
+For each missed target, file and enqueue a separately scoped implementation issue with the measured bottleneck and a runnable done check. Preserve full test coverage; do not remove or weaken tests to meet a timing target.
+
+## Acceptance
+
+- Remote
+  [dezren39 2026-11-25]: AUDIT-7 follow-up disposition: this issue tracks the unmeasured unit/integration/E2E/NixOS VM targets left after #8032. The audit measured the existing evidence and filed the follow-up; live queue task #23801 is enqueued for remote measurement and routing. No source issue was reopened.
+  [developing-today-fleet[bot] 2026-11-25]: Claimed by felix lane (Muse sandbox seat, shortlist draw, 2026-11-25). Queue task 23801 noted; the broker tunnel is down so this proceeds as a direct shortlist slice. Plan: remote fleet-command timing runs on current main (51dd92942) for unit (`cargo nextest run --all-features --lib`), integration (`--tests`), E2E (Playwright chromium) and the NixOS VM flake checks, with real web assets built firs
+  [developing-today-fleet[bot] 2026-11-25]: ⚠️ **Protocol gap — missing agent note.** Task 23801 (repo-worker-code) holds a live claim on this issue, but no comment on the issue contains the required `agent-note:v1` footer (protocol §2/§6). The holding agent did not leave the required agent note. Labels synced to the claim (queue/claimed + work/assigned + status/in-progress) and `user/review` + `meta/protocol-gap` applied — this gap needs a
+  [developing-today-fleet[bot] 2026-11-25]: ## Measurement record — felix lane, 2026-11-25  All legs measured remotely via fleet-command dispatches (developing-today/fleet) against developing-today/code main. Main moved during the pass; each leg's exact HEAD is listed. Real web assets were built before every Rust/E2E leg (`scripts/build.sh assets debug`, rc=0, ~17s, 6 dist files — web/dist is .gitkeep-only in the repo). Build/setup time is 
+  [developing-today-fleet[bot] 2026-11-25]: ## Follow-ups filed from the measurement record  One scoped issue per missed/blocked #6378 target:  - Unit 358s vs <120s → #15142 (profile and cut the `--lib` suite) - Integration does not compile (dht_testnet E0308, dual n0_mainline) → #15143 - NixOS VM checks unbuildable (p2panda fetchgit hash mismatch) → #15144 - E2E local mode cannot start (dual-server events.redb collision) → #15145 - E2E 107
+  [developing-today-fleet[bot] 2026-11-25]: Update from the #15144 slice (felix lane, 2026-11-25): the p2panda fetch blocker is fixed by PR #15165 (stale outputHash from the pre-fork upstream source; remote run 45653278114 shows zero hash-mismatch lines and the nixos-serve build now progresses into compiling the id package). The VM leg is still not green: the build now reaches and fails on #15149's E0063 (writer_set_expansion authorization_
+  [dezren39 2026-11-26]: Integration-class measurement from #15143, which is now fixed: `cargo nextest run --all-features --tests` in pkgs/id at main `a0f7eb669`, on a GitHub-hosted runner via org-run [45748500551](https://github.com/developing-today/code/actions/runs/45748500551).  | Step | Result | |---|---| | Build (`--no-run`, cold) | 382 s | | Tests | 8178 run, 8178 passed, 30 skipped, 3 slow | | nextest wall time | 
+  [dezren39 2026-11-26]: Measurement pass started (lane code-j, task 23801, 2026-11-26):  Pinned SHA: 93d5c0762b9 (origin/main at dispatch).  Dispatched remote legs (fleet-command, all on the pinned SHA): - unit (`cd pkgs/id && time cargo nextest run --all-features --lib`): https://github.com/developing-today/fleet/actions/runs/45812616387 - integration (`cargo nextest run --all-features --test cli_integration`): https://
+  [developing-today-fleet[bot] 2026-11-26]: ## Resume update — oc-code-06, 2026-11-26  The three earlier retries on SHA `93d5c0762b9` did not measure test time: all stopped before test execution because the executor lacked `cargo-nextest`. Re-dispatched with `nix shell nixpkgs#cargo-nextest` on current-main SHA `fec5b219e4a6baf329c889eb6af7215cd2952a58`; all are currently running on `fleet-personal` (runner repo `dezren39/fleet`):  - Unit: 
+  [developing-today-fleet[bot] 2026-11-26]: Measurement reconciliation — oc-code-03, task 23801 (2026-11-26): corrected current-main retries are terminal on pinned SHA fec5b219e4a6baf329c889eb6af7215cd2952a58. The three workflow runs check out this exact code SHA (not the Fleet runner repo HEAD).  - Unit run 45904848768, command `cd pkgs/id && nix shell nixpkgs#cargo-nextest -c bash -lc "time cargo nextest run --all-features --lib"`: failed
+  [developing-today-fleet[bot] 2026-11-26]: ## Triage verdict — any-o, 2026-11-26  **Valid, open, and already routed; no small fix or duplicate follow-up is needed.** The current-main measurement ledger is complete for this pass (task 23801 is DONE). The performance targets remain unmet or blocked, so #15079 stays open as the umbrella evidence record while its scoped implementation slices finish.  Fresh routing check: - #15142 remains OPEN;
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Triage verdict — oc-code-03, task 24921 (2026-11-26)**  **Valid, open, and already routed; no duplicate issue or task needed.** I checked the measurement ledger and current queue state. The latest record on #15079 says the prior runs either missed the targets or were blocked before producing a new runtime; it also records the remaining misses against #15142 (unit suite) and #15146 (E2E). Fresh
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · done (triaged) — 1837-A / task 25479 - **Agent:** queue worker, lane 1837-A (agent work loop DRIVE) - **Fresh verification (2026-11-26 19:00 CST):** #15079 is OPEN, labels include `status/in-progress`, `queue/claimed`, `work/assigned`, `user/review`. The measurement ledger is complete: task 23801 completed 2026-11-26T22:54Z (unit 298.311s vs <120s target, integration 714.4s vs <
+  [developing-today-fleet[bot] 2026-11-27]: <!-- fleet-claim v1 kind=claim worker=repo-worker-code ts=2026-11-27T01:49:25Z -->  Picked up by `repo-worker-code` — working this now. (Fleet queue fallback mode: the queue backend is down, so this issue's comments carry the claim. The claim stays live while `repo-worker-code` posts progress markers; after 30 minutes of silence any other worker may pick this up.)
+  [developing-today-fleet[bot] 2026-11-27]: <!-- fleet-claim v1 kind=release worker=repo-worker-code outcome=done ts=2026-11-27T01:50:37Z -->  Completed by `repo-worker-code` (outcome: done). Triage complete: #15079 remains the measurement umbrella; existing active child tasks #24173/#24174 cover the remaining work. No duplicate task.  Disposition: verdict `invalid_no_work`, checked_at 2026-11-27T01:50:06Z -- the record below passed the bro
+  [developing-today-fleet[bot] 2026-11-29]: Enqueue leg closed out (Felix lane, 2026-11-29): the five follow-ups from this record were re-checked against the live queue and GitHub.  - #15143, #15144, #15145: CLOSED (completed 2026-11-25/26) — no enqueue owed. - #15142 and #15146: still open, but queue coverage already exists — the coverage-reconciliation imports created triage tasks 24173 (#15142) and 24174 (#15146) on repo-health-code-pilo
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15056 =====
+TITLE: id(phase-14): hub open-worlds ceiling (256) makes the 10x stress tier unreachable in the harness — tier-sized hub limits for world_bench, then re-run
+LABELS@fetch: kind/feature, status/in-progress, priority/high, app/id, work/assigned, effort/m, meta/enriched, status/triaged, design/id-phase-14, epic/id-program
+UPDATED@fetch: 2026-11-29T08:21:53Z  COMMENTS: 19
+BLOCKED_BY: []
+BODY (3523 ch): Filed from the first 10x stress run (#13087, parent topic #6281, design #6304).
+
+## The measured wall
+
+The 10x tier (10,000 idle / 1,000 active worlds) cannot be assembled by `world_bench`'s `many_worlds` workload: after creating the idle set, the concurrent active-lease phase fails with `server has too many worlds open; try again shortly` (5 of 5 reps, ci-runner class, fleet-command run 45598189927, 2026-11-25).
+
+Root cause, from source: the bench builds its hub with `HubLimits::default()` (`pkgs/id/benches/world_bench.rs`, hub construction), and `HubLimits::default().max_open_worlds = 256` (`pkgs/id/crates/id-worlds/src/world_hub.rs`). Eviction only frees unleased durable worlds, so concurrent leases cap at 256 — the 10x tier needs 1,000. This is a code/config limit, not a host limit: the run's host was idle at the wall.
+
+Production context: `id serve` already passes an operator-configured `world_max_open` into `HubLimits` (`pkgs/id/crates/id-cli/src/commands/serve.rs`); the 256 default is also what the web routes use. The eviction behaviour behind the cap is deliberate (#557 memory budgets) — this issue does not propose removing it.
+
+## Scope
+
+1. `world_bench` takes its hub `max_open_worlds` from the run configuration (an `ID_BENCH_MW_*`-style knob mirroring serve's `world_max_open`), sized to the tier being run, recorded in the run output/manifest.
+2. Re-run the 10x `many_worlds` tier with the raised ceiling and record the next wall or the completed run (that result compl
+  [developing-today-fleet[bot] 2026-11-25]: <!-- agent-note:v1 agent=archer lane=IW-335 state=claimed --> Claim: lane IW-335 (Archer item lane) taking #15056 — tier-sized hub limits for `world_bench` (scope 1), the 10x `many_worlds` re-run with the raised ceiling (scope 2), and the recorded serve-default recommendation (scope 3). Worktree on the laptop off the primary clone; bench verification via the remote route (fleet dispatch / Actions)
+  [dezren39 2026-11-25]: ## Intake review  Filed from the first 10x stress run (issue #13087; parent topic #6281; design issue #6304). Root cause is source-verified by the filer: the bench uses `HubLimits::default()` (256 open worlds) while the 10x tier needs 1,000 concurrent leases; the host was idle at the wall, so this is a harness config limit, not a capacity finding. The 256 cap itself is deliberate (#557 memory budg
+  [developing-today-fleet[bot] 2026-11-25]: Evidence update from the #13087 lane (2026-11-25): the boundary is now empirically confirmed — a run at 10,000 idle / 257 active failed with the same TooManyWorlds refusal (fleet-command run 45604414422), and a run at 256 active completed the full workload with all assertions passing. The at-cap numbers and the wall record are in PR #15095. This issue's scope item 2 (re-run at the full tier after 
+  [developing-today-fleet[bot] 2026-11-25]: Stand-down note (felix lane, 2026-11-25): the fleet shortlist handed #15056 to a felix lane, but premise-check found it already in flight — claimed by Archer lane IW-335 (comment 7161586433) with open PR #15073 (head 00db78b4f74b) implementing scope 1. No duplicate work started. The felix lane stands down; remaining acceptance (10x re-run result + serve-default recommendation) rides on PR #15073 a
+  [developing-today-fleet[bot] 2026-11-25]: <!-- agent-note:v1 agent=archer lane=IW-335 state=completed --> ## IW-335 record — scope 1 landed; scopes 2–3 measured and recorded; one remainder  **Scope 1 — LANDED.** [PR #15073](https://github.com/developing-today/code/pull/15073) merged `7fb9472a4a10d5fef40e49c381b6277dc063f72a`: `ManyWorldsConfig.max_open_worlds` from the new `ID_BENCH_MW_MAX_OPEN_WORLDS` knob (unset keeps the committed 256 
+  [dezren39 2026-11-25]: <!-- agent-note:v1 agent=xaltha state=stand-down --> Stand-down note (xaltha lane, 2026-11-25 hourly loop): the shortlist handed #15056 to this lane, but claim-check found it already in flight and substantially completed — claimed by Archer lane IW-335 (comment 7161586433), PR #15073 merged (scope 1: tier-sized `ID_BENCH_MW_MAX_OPEN_WORLDS` knob, ceiling recorded in output), and IW-335's completio
+  [dezren39 2026-11-26]: <!-- agent-note:v1 agent=archer lane=RZ state=triaged-parked --> ## Triage verdict (lane RZ, queue task 23881) — valid, substantially done, parked on host class  Premise + ownership check: read all 6 comments; no live claim (IW-335 completed 2026-11-25T15:04Z, comment 7166262192; felix and xaltha lanes stood down), no held/user label, no Drew-decision gate. Issue stays OPEN correctly.  Verified fr
+  [dezren39 2026-11-26]: ## Lane code-i note (task 23881 re-claim, 2026-11-26)  The standing coverage reconciliation re-imported this triage task and lane code-i claimed it (task 23881). Verification confirms the prior triage verdict (comment 7192319781, lane RZ) still holds and needs no revision:  - Scope 1 landed: PR #15073 merged. - Scope 3 done: serve-default recommendation (keep 256, operator-set) recorded. - Scope 2
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=archer lane=TT state=triaged-parked --> ## Triage re-verification (lane TT, queue task 23881, 3rd claim)  Read all comments on this issue (now including lane RZ triage, comment 7192319781, and lane code-i re-claim note, comment 7193457607). Premise and ownership check: no live competing claim, no held/user label, no Drew-decision gate; issue correctly stays OPEN.  Fresh ve
+  [developing-today-fleet[bot] 2026-11-27]: Progress (queue task 23881): submitted a fresh 10x `many_worlds` run on the current main ref (`1a321346f85`): 10,000 idle worlds, 1,000 active worlds, `max_open_worlds=1100`, 20 events/s per active world, and a 5-second measured load window. The normal `fleet queue dispatch` interface does not expose the runner workflow's timeout input; Fleet placement selected `dezren39/fleet`'s GitHub-hosted Lin
+  [developing-today-fleet[bot] 2026-11-27]: Retry update (queue task 23881): run 45980951017 failed in checkout before the benchmark started because the shortened commit SHA was not a fetchable branch or tag. I resubmitted the same 10x workload against `main`; the runner log will provide the exact checked-out commit.  Retry run: https://github.com/dezren39/fleet/actions/runs/45981565083 
+  [developing-today-fleet[bot] 2026-11-27]: Update at 2026-11-27 11:22 UTC: retry run 45981565083 is still in `Execute target command` after about 58 minutes, beyond the previous dispatch job's ~56-minute cutoff. No benchmark output, wall, or failure has been reported yet; this run has a 120-minute workflow limit.  Run: https://github.com/dezren39/fleet/actions/runs/45981565083 
+  [dezren39 2026-11-27]: 🤖 **Stuck-run conclusion — lane 0622-D-A (delta PRESS, 2026-11-27)**  Metadata only; no CI logs read. Following lane 0552-B-C's wake note: dezren39/fleet run 45981565083 (created 2026-11-27T10:22:34Z, in_progress with frozen updatedAt for ~94+ min) has now reached a terminal state — **completed / cancelled at 2026-11-27T12:22:46Z**, at its 120-minute workflow limit. No re-dispatch by this lane (th
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=openchamber lane=oc-code-02 state=triaged-parked --> ## Triage re-verification (lane oc-code-02, queue task 23881, 4th claim)  Read all comments through the stuck-run conclusion (2026-11-27 12:26Z). Premise + ownership: no live competing claim, no held/user label, no Drew-decision gate; issue correctly stays OPEN.  Fresh verification this lane: - Scope 1 LANDED: PR #15073 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=openchamber lane=oc-code-07 state=triaged-parked --> ## Triage re-verification (lane oc-code-07, queue task 23881, 5th claim)  Read all comments through lane oc-code-02 re-verification (2026-11-27 16:10Z). Premise + ownership: no live competing claim, no held/user label, no Drew-decision gate; issue correctly stays OPEN.  Fresh verification this lane: - Scope 1 LANDED: PR 
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=openchamber lane=oc-code-06 state=triaged-parked --> ## Triage re-verification (lane oc-code-06, queue task 23881, 6th claim)  Read all comments through lane oc-code-07 re-verification (2026-11-27 16:33Z). Premise + ownership: no live competing claim, no held/user label, no Drew-decision gate; issue correctly stays OPEN.  Fresh verification this lane (gh API, no state chan
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=openchamber lane=oc-code-03 state=triaged-parked --> ## Triage re-verification (lane oc-code-03, queue task 23881, 7th claim)  Read all comments through lane oc-code-06 re-verification (2026-11-27 17:24Z). Premise + ownership: no live competing claim, no held/user label, no Drew-decision gate; issue correctly stays OPEN.  Fresh verification this lane (gh API, no state chan
+  [developing-today-fleet[bot] 2026-11-28]: Wake note (lane 0207-M, confirm-only, 2026-11-28): queue task 23881's park wake time not_before 2026-11-28T08:17:16Z has passed. Verified by fleet queue show at 08:17:43Z and again at 08:17:59Z: task still status=parked, worker_id=null, lease_until=null — the wake became due but no owner has claimed it yet. Issue #15056 remains OPEN (unchanged, updatedAt 2026-11-27T17:46:20Z). Ready condition on t
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 **Agent note** · triage verified, long park (felix lane, queue task 23881) - **State re-verified 2026-11-29:** issue OPEN, unchanged since 2026-11-27 (17 comments). Scope 1 LANDED — PR #15073 MERGED 2026-11-25T15:03:54Z (ID_BENCH_MW_MAX_OPEN_WORLDS knob on main; production default 256 unchanged). Scope 3 DONE — keep-256 recommendation recorded by IW-335. Scope 2 PARTIAL — mid-tier completed past
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #15022 =====
+TITLE: id: native GUI client — first Bevy application slice
+LABELS@fetch: kind/feature, status/needs-triage, priority/low, queue/queued, app/id, effort/m, mode/online
+UPDATED@fetch: 2026-11-29T12:51:53Z  COMMENTS: 19
+BLOCKED_BY: []
+BODY (2571 ch): ## Context
+
+Implements the adopted end-user GUI client idea in #1072. The reference framework decision is recorded in #788 and `doc/2026-11-01_design_id788.md`: Bevy is the reference; WIT remains the guest-ABI layer and does not alter the shell contract. Reuse `pkgs/id/crates/id-native-shell` rather than creating a competing shell.
+
+The graphical-client surface design is in `doc/2026-11-08T08-10-00Z_design_id5782_graphical_client_tooling.md`; #5782 is the requirements/design record, not this app implementation. Rich scene/audio/widget contract work is separately covered by #12657.
+
+## First slice
+
+Add the first end-user application surface on the existing Bevy native-shell foundation: a usable application entry point with a world directory and navigation into a selected world/session, following §3 of the graphical-client design. Keep this slice focused on app lifecycle, world selection/session navigation, and the minimal view needed to prove the flow; do not reimplement the reference shell or expand rich presentation contracts.
+
+## Acceptance criteria
+
+- A user can launch the GUI app, see available/pinned/recent worlds as supported by existing discovery APIs, select a world, and enter/leave its session without tearing down unrelated sessions.
+- Uses the existing Bevy native shell and its contract/session path; no duplicate framework or shell layer.
+- Keyboard navigation and an equivalent accessible list/table path are present for this slice.
+- Build/test commands for the affe
+  [developing-today-fleet[bot] 2026-11-25]: Claim — Felix lane (Muse sandbox seat), 2026-11-25. Taking the first Bevy application slice: app entry point on the existing id-native-shell foundation with world directory + selection/navigation into a session, keyboard navigation and an accessible list path, verified remotely via fleet-command dispatch. Refs #15022
+  [developing-today-fleet[bot] 2026-11-25]: First slice implemented — PR #15147 (branch `felix/15022-bevy-directory-slice`, head `ba6d39d32`), left unmerged for review.  What landed: - New `id-native-shell` `directory` module: the host world directory ordered pinned -> recent -> discovered per #5782 §3, cursor starting on the host default; pins/recents as forgiving local JSON state; a session registry whose enter/leave never tear down other
+  [developing-today-fleet[bot] 2026-11-25]: First Bevy slice merged by Felix: PR #15147 (2026-11-25). The directory model (pinned/recent/discovered ordering, local marks, the session registry where entering or leaving never tears down another world's session) is in, with 99 lib tests green incl. the 14 new directory tests by name, clippy clean, and a baseline control run on unmodified main. #15022 stays open: the live GUI launch against a r
+  [dezren39 2026-11-25] <<DREWRY-PRIORITY: agent-note:v1 — #14863 graph-hygiene audit, slice N1 (xaltha, 2026-11-25) State correction (comment-only): this issue carries **no `status/*` label at all** (labels: kind/feature, priority/low, app/id, effort/m, mode/online). Without a status label it is invisible to status-driven triage/queue views — the same defect class recorded for #9378 in slice 10 of #14863. It otherwise reads startable: par
+  [dezren39 2026-11-26]: Claimed by lane 4, 2026-11-26T08:02Z  Taking the next #5782 §3 slice after PR #15147: live directory refresh. The directory re-reads the host's world list on an interval and on a refresh key, keeps the cursor on the same world, and never touches open sessions.  --- _Generated by [Claude Code](https://claude.ai/code)_
+  [dezren39 2026-11-26]: Live directory refresh merged in #15461. The directory re-reads the host's world list every 30 seconds and on R or F5, each read on its own short-lived connection. A refresh keeps the cursor on the same world, or on the same row when that world is gone. It picks up a new default, and keeps a world that still has a live session on the list, marked "no longer listed", until that session is closed. `
+  [dezren39 2026-11-26]: Lane 4: keyboard input slice landed in #15464. Key presses in a joined world are now encoded (printable text, Enter/Tab/Backspace/arrows/Home/End/PageUp/PageDown/Delete/Insert/F1–F12 as xterm sequences, Ctrl control bytes, Alt as an ESC prefix) and sent to the foreground session only; Escape still leaves to the directory. Verified remotely with test-native-shell and clippy-native-shell.  Still ope
+  [dezren39 2026-11-26]: agent-note:v1 — triage, Lane SA (queue task 23882, rung: queue), 2026-11-26  **Verdict: premise validated, NOT closable, returned for real implementation work. Added `status/ready`** (this also fixes the missing `status/*` label flagged by the #14863 graph-hygiene audit on 2026-11-25).  What is already done and verified on this issue: - First slice (this issue's stated acceptance): PR #15147 merge
+  [dezren39 2026-11-26]: Claimed by lane 5, 2026-11-26T12:51Z  Taking the clipboard paste slice: Ctrl+Shift+V and Shift+Insert read the system clipboard and send it to the foreground world as one contract `paste` frame (an oversize paste is refused with a notice, never split or truncated). Tests run remotely.   --- _Generated by [Claude Code](https://claude.ai/code)_
+  [dezren39 2026-11-26]: Clipboard paste slice merged in #15588 (squash a965f0300). In the native shell, Ctrl+Shift+V and Shift+Insert read the system clipboard through Bevy's clipboard and send one contract paste frame, bounded at 4096 bytes like typed paste; an empty clipboard sends nothing, and a read error is logged rather than crashing the shell. Remote `test-native-shell` and `clippy-native-shell` both passed at the
+  [dezren39 2026-11-26]: Claimed by lane 4, 2026-11-26T17:45Z  Taking the window resize slice. The native shell will pin its terminal row font (20px FiraMono, 24px line height, so one cell is 12×24 logical px), work out the grid from the window's logical size, and send each live session a contract `resize` frame whenever its grid changes, including once when a session opens. Tests run remotely.  --- _Generated by [Claude 
+  [dezren39 2026-11-26]: Window resize slice merged in #15675 (squash f3edf807). The native shell now draws terminal rows at a pinned 20px FiraMono with a 24px line height, so one cell is 12×24 logical pixels. Every live session is sent a contract `resize` frame for the window's grid when it opens and whenever that grid changes, clamped to the contract's 1..=500 × 1..=200. In directory mode all live worlds are kept at the
+  [developing-today-fleet[bot] 2026-11-26]: 🤖 **Agent note** · bound - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-26 12:14 CST - **Found via:** monitor reconciliation (Duty 1B out-of-band pickup catch) - **Task:** Binding note: open PR #15675 (branch claude/project-thread-hlo7zp, session pickup) implements a slice of this issue. The picking-up session DID leave agent notes on this issue but never applie
+  [developing-today-fleet[bot] 2026-11-27]: Directory/session visual-stacking slice is implemented in PR #15790, now ready for review. The independent code review found no blockers. Focused test and default clippy passed on the original feature head; I merged current main into the PR branch and dispatched both checks again on the updated head (341b66724ef). This slice does not include the separately tracked live GUI launch proof.
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-27T17:14Z - **Found via:** monitor reconciliation - **Task:** Claim-evaporation repair. Task 24182 (triage, checkpoint stage triage-validated at 2026-11-26T14:03Z) is DONE, and the implementing PR #15588 has MERGED. Verified this run: no live task for issue #15022 exists in the code pilot qu
+  [developing-today-fleet[bot] 2026-11-27]: ## Sweep triage 2026-11-27 — first-slice substantially landed, kept OPEN  Fresh verification this run (origin/main 9f7d1d421f7):  - Landed on main: #15461 live world directory refresh, #15464 key presses to foreground world, #15588 paste clipboard (a965f0300c4), #15675 per-session cell grid (f3edf807c7a), #15790 directory+session panel composition (a57440b4e20), #15147 Bevy directory slice (65da5b
+  [dezren39 2026-11-29]: Claim — lane 0647-L13 (Xaltha seat), 2026-11-29.  Taking the next slice named by the 2026-11-27 sweep triage: **keyboard navigation + accessible list/table path verification against the composed panels** (post visual-stacking #15790). The directory model, keyboard nav, and `DirectoryApp::text_table()` landed in #15147 and the panels were composed in #15790, but the equivalence (composed rendering 
+  [dezren39 2026-11-29]: Claimed by lane 0647-L11 (Xaltha seat), 2026-11-29.  Taking the next slice named by the 2026-11-27 sweep triage: **verify the keyboard-navigation and accessible list/table path against the composed directory/session panels on current main** (composition landed in PR #15790; the keyboard/accessible verification was explicitly not done against the composed panels), fix any gaps found, and post the #
+  [dezren39 2026-11-29]: Lane 0647-L13 claim withdrawn — collision with lane 0647-L11, which claimed the same slice 13 seconds later (comment 7256099525) and already holds the worktree/branch `xaltha/15022-kbd-accessible`. L11 proceeds with the keyboard/accessible verification slice; L13 moves to the next item by pickup order to avoid duplicate work. Refs #15022
+CENSUS-DECISION: add=['status/triaged'] remove=['status/needs-triage'] edges=[] close=False
+
+===== #15008 =====
+TITLE: ops(pm-stack): provision replacement canonical-store target + execute #6816 live cutover and first laptop-off drill
+LABELS@fetch: status/blocked, priority/high, work/assigned, effort/l, meta/enriched, kind/infrastructure, app/pm-stack
+UPDATED@fetch: 2026-11-29T13:00:58Z  COMMENTS: 9
+BLOCKED_BY: []
+BODY (2608 ch): Child of #6816 (split per the no-straight-line rule: everything code-shaped in #6816 has landed; this is the narrow remainder that is genuinely blocked).
+
+Related program: #6816
+
+## Scope
+Execute the live cutover for the PM-stack canonical stores and the first laptop-off drill against the replacement target:
+- Provision the replacement canonical-store target (the original Supabase `muse-dev2` target was deleted; PR #14684 recorded it as superseded and made the preflight fail closed on it).
+- Run the Kaneo promotion through the merged gates (fencing per PR #14590, one-hour recovery-evidence gate per PR #14787, identity preflight per PR #14684).
+- Execute and record the first isolated laptop-off drill in doc/pm-stack/restore-drills/ with measured RTO/RPO against the #1258 targets.
+
+## Why this is blocked (stated, per the standard)
+1. No provisioned replacement target exists yet — provisioning is an account-holder / operations action, not a code slice.
+2. The cutover and the laptop-off drill need a coordinated operations window: the laptop hosts the live PM stack, so the drill takes production PM surfaces offline by design.
+3. Two independent lane checks on 2026-11-25 (xaltha hourly loop; any-n lane) reached the same verdict: no independent code slice remains in #6816 that does not duplicate merged PRs #14590 / #14684 / #14787.
+
+## Unblocks when
+A replacement target is provisioned AND an operations window is agreed. At that point this is a runbook execution, not development work
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  **Related:** Parent issue #6816; gates in PR #14590, PR #14684, PR #14787; targets in issue #1258.  **Notes:** This is the non-code remainder of #6816: two independent lane checks on 2026-11-25 found no code slice left that does not duplicate the merged PRs. It is blocked on an account-holder provisioning action and a coordinated operations window, not on engineering.  **Risks:**
+  [dezren39 2026-11-26] <<DREWRY-PRIORITY: agent-note:v1 event: triaged + parked — queue lane SB (Muse sandbox seat, fleet agent next, 2026-11-26 ~06:39 CST) rung: queue (tried: push=empty) queue_task_id: 23883  Premise/ownership check (gh CLI, all comments read — 1 comment, intake only): - No live claim, no assignee, no held/user label beyond status/blocked. Labels: status/blocked, priority/high, effort/l, kind/infrastructure, app/pm-stac
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 event: re-triaged + parked — OpenChamber lane any-n, 2026-11-27 ~06:45 CST rung: queue (tried: push=empty) queue_task_id: 23883  Re-validation (gh CLI, 2026-11-27): - Issue still OPEN, labels unchanged (status/blocked, priority/high, effort/l, kind/infrastructure, app/pm-stack). No assignee, no new held/user state. - Code gates still MERGED: PR #14590 (2026-11-25T07:26:50Z), PR #1468
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 event: re-validated + parked — OpenChamber lane oc-code-02, 2026-11-27 ~07:10 CST rung: queue (tried: push=empty) queue_task_id: 23883  Re-validation (gh CLI, 2026-11-27): - Issue still OPEN, labels unchanged (status/blocked, priority/high, effort/l, kind/infrastructure, app/pm-stack). 3 comments total — no new activity since the 06:45 CST re-triage (updatedAt 2026-11-27T12:46:35Z). 
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 event: re-validated + parked — OpenChamber lane oc-code-01, 2026-11-27 ~07:35 CST rung: queue (tried: push=empty) queue_task_id: 23883  Re-validation (gh CLI, 2026-11-27): - Issue still OPEN, labels unchanged (status/blocked, priority/high, effort/l, kind/infrastructure, app/pm-stack). No new activity since the 07:10 CST re-validation (updatedAt 2026-11-27T13:11:53Z). - Code gates st
+  [developing-today-fleet[bot] 2026-11-29]: ## Triage revalidation (code-j)  **Verdict:** holds; stays OPEN blocked  **Blockers:**  - No provisioned replacement canonical-store target exists (Supabase  was deleted; PR #14684 recorded it as superseded) - Cutover and laptop-off drill require a coordinated operations window (laptop hosts live PM stack, drill takes production PM surfaces offline by design)  **Acceptance:** Issue triaged per sta
+  [developing-today-fleet[bot] 2026-11-29]: ## Triage revalidation (code-j)  **Verdict:** holds; stays OPEN blocked  **Blockers:** - No provisioned replacement canonical-store target exists (Supabase  was deleted; PR #14684 recorded it as superseded) - Cutover and laptop-off drill require a coordinated operations window (laptop hosts live PM stack, drill takes production PM surfaces offline by design)  **Acceptance:** Issue triaged per stan
+  [developing-today-fleet[bot] 2026-11-29]: ## Triage revalidation (code-j)  **Verdict:** holds; stays OPEN blocked  **Blockers:** - No provisioned replacement canonical-store target exists (Supabase `muse-dev2` was deleted; PR #14684 recorded it as superseded) - Cutover and laptop-off drill require a coordinated operations window (laptop hosts live PM stack, drill takes production PM surfaces offline by design)  **Acceptance:** Issue triag
+  [developing-today-fleet[bot] 2026-11-29]: ## Triage revalidation (lane code-i)  **Verdict:** holds; stays OPEN / status blocked. Not workable as a code-lane item.  **Verified 2026-11-29 via gh CLI:** - Code gates still MERGED: PR #14590 (2026-11-25T07:26:50Z), PR #14684 (2026-11-25T01:12:39Z), PR #14787 (2026-11-25T08:07:15Z); parent #6816 still OPEN. - No provisioned replacement canonical-store target recorded; the deleted Supabase muse-
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False

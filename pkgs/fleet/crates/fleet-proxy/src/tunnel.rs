@@ -169,10 +169,19 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// Parse the egress endpoint from the `HTTPS_PROXY` env var. The
-/// error strings name shapes only — never the URL (it carries the
-/// credential).
+/// Parse the tailnet egress endpoint: the seat's recorded tailnet
+/// proxy when it has one ([`fleet_config::tailnet_https_proxy`],
+/// #12555), else the `HTTPS_PROXY` env var. A process started from
+/// a sandbox shell carries the platform egress proxy in
+/// `HTTPS_PROXY`, and tailnet tunnels through it fail while the
+/// process looks healthy; the Cloudflare leg
+/// ([`egress_from_env_url_port`]) keeps using that ambient proxy.
+/// The error strings name shapes only — never the URL (it carries
+/// the credential).
 pub fn egress_from_env(proxy_port: u16) -> Result<Egress, String> {
+    if let Some(raw) = fleet_config::tailnet_https_proxy() {
+        return egress_from_url(&raw, proxy_port);
+    }
     let raw = std::env::var("HTTPS_PROXY")
         .map_err(|_| "HTTPS_PROXY must be set (runtime proxy env)".to_string())?;
     egress_from_url(&raw, proxy_port)
@@ -273,6 +282,33 @@ pub fn connect_tunnel(
     target_port: u16,
 ) -> std::io::Result<TcpStream> {
     connect_tunnel_with_deadline(egress, target_host, target_port, TRANSPORT_DEADLINE)
+}
+
+/// Render a failed tunnel open as a named-leg health statement
+/// (#16987 R6). The bare io error — "Resource temporarily
+/// unavailable (os error 11)" — does not say WHICH leg is down,
+/// so an exec start or queue call against a dead laptop tunnel
+/// read as an opaque failure even though the failing leg was
+/// identifiable from the target and the errno. For the errnos
+/// that mean "the laptop leg is not there", name the leg and
+/// what happened, keeping the raw error in brackets for the
+/// record; any other error keeps the plain shape.
+pub fn tunnel_open_error(target_host: &str, target_port: u16, error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let statement = match error.kind() {
+        ErrorKind::WouldBlock => {
+            "laptop leg down or saturated: the tunnel connect was not accepted"
+        }
+        ErrorKind::ConnectionRefused => {
+            "laptop leg refused the connection: nothing is listening at the tunnel target"
+        }
+        ErrorKind::TimedOut => "laptop leg timed out: the tunnel target did not answer",
+        ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => {
+            "laptop leg unreachable: no tailnet route to the tunnel target"
+        }
+        _ => return format!("tunnel to {target_host}:{target_port}: {error}"),
+    };
+    format!("tunnel to {target_host}:{target_port}: {statement} [{error}]")
 }
 
 /// Open a raw stream tunnel for long-lived byte relays
@@ -511,9 +547,88 @@ pub fn connect_cf_tunnel(egress: &Egress, cf_host: &str) -> std::io::Result<Shar
     })
 }
 
+/// TLS over an already-connected TCP stream (a CONNECT tunnel or a
+/// direct dial) with a caller's client configuration: the laptop
+/// agent's Broker TLS Phase 1 leg (BT-4, #14402) validates the
+/// daemon's `broker-server` leaf against the fleet trust bundle
+/// rather than the public roots [`connect_cf_tunnel`] uses. The
+/// handshake is driven to completion here, within `setup`, so an
+/// untrusted leaf is refused before any request byte is written;
+/// once established the standard tunnel timeouts apply.
+#[cfg(feature = "serve")]
+pub fn tls_over_tcp(
+    tcp: TcpStream,
+    config: std::sync::Arc<rustls::ClientConfig>,
+    server_name: &str,
+    setup: Duration,
+) -> std::io::Result<SharedTlsStream> {
+    tcp.set_read_timeout(Some(setup))?;
+    tcp.set_write_timeout(Some(setup))?;
+    let name = rustls::pki_types::ServerName::try_from(server_name.to_string()).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("bad TLS server name {server_name:?}: {e}"),
+        )
+    })?;
+    let conn = rustls::ClientConnection::new(config, name)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
+    let mut stream = rustls::StreamOwned::new(conn, tcp);
+    while stream.conn.is_handshaking() {
+        stream.conn.complete_io(&mut stream.sock)?;
+    }
+    stream.sock.set_read_timeout(Some(TUNNEL_READ_TIMEOUT))?;
+    stream.sock.set_write_timeout(Some(TUNNEL_WRITE_TIMEOUT))?;
+    Ok(SharedTlsStream {
+        inner: std::sync::Arc::new(std::sync::Mutex::new(stream)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Oracle for the three tests below: the #16987 R6 mapping —
+    // an errno that means "the laptop leg is not there" renders
+    // as a named-leg health statement with the raw error kept in
+    // brackets; any other errno keeps the plain shape.
+    #[test]
+    fn tunnel_open_error_names_the_leg_for_outage_errnos() {
+        let cases = [
+            (11, "not accepted"), // EAGAIN: listener saturated / leg down
+            (111, "refused"),     // ECONNREFUSED
+            (110, "timed out"),   // ETIMEDOUT
+            (101, "unreachable"), // ENETUNREACH
+        ];
+        for (errno, needle) in cases {
+            let rendered = tunnel_open_error(
+                "100.99.113.103",
+                4801,
+                &std::io::Error::from_raw_os_error(errno),
+            );
+            assert!(
+                rendered.starts_with("tunnel to 100.99.113.103:4801: laptop leg"),
+                "errno {errno}: {rendered}"
+            );
+            assert!(rendered.contains(needle), "errno {errno}: {rendered}");
+            assert!(
+                rendered.contains(&format!("[{}", std::io::Error::from_raw_os_error(errno))),
+                "errno {errno}: raw error kept: {rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn tunnel_open_error_keeps_the_plain_shape_for_other_errnos() {
+        let rendered = tunnel_open_error(
+            "100.99.113.103",
+            4801,
+            &std::io::Error::from_raw_os_error(22),
+        );
+        assert_eq!(
+            rendered,
+            "tunnel to 100.99.113.103:4801: Invalid argument (os error 22)"
+        );
+    }
 
     #[test]
     fn egress_parses_the_runtime_proxy_shape() {

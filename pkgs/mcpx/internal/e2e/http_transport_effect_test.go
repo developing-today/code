@@ -7,10 +7,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/cli"
+	"github.com/developing-today/code/pkgs/mcpx/internal/daemon"
+	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
 )
 
 // Effect probes for the http/transport settings family (#8469, task
@@ -307,20 +315,20 @@ func TestHTTPShutdownGraceBoundsHowLongAStopWaits(t *testing.T) {
 			done <- result{st: resp.StatusCode, body: string(b)}
 		}()
 		// The script needs a moment to be in flight inside the
-		// daemon; the stop below is what is being measured, and it
-		// must not begin before the call it may or may not wait for.
-		// The stop command itself returns as soon as the daemon has
-		// accepted the shutdown, so what is timed is the call: cut
-		// at the grace, or answered when the script finishes.
+		// daemon. Measure the stop command itself: it returns only
+		// after the daemon's graceful shutdown has drained or cut
+		// active requests, so measuring after it returns would miss
+		// the grace period entirely.
 		time.Sleep(1 * time.Second)
-		e.run("stop")
 		start := time.Now()
+		e.run("stop")
+		stopTook := time.Since(start)
 		select {
 		case r := <-done:
-			return r.err == nil && r.st == http.StatusOK && strings.Contains(r.body, "exec-done"), time.Since(start)
+			return r.err == nil && r.st == http.StatusOK && strings.Contains(r.body, "exec-done"), stopTook
 		case <-time.After(10 * time.Second):
 			t.Fatal("the exec call neither answered nor was cut within 10s of the stop")
-			return false, time.Since(start)
+			return false, stopTook
 		}
 	}
 
@@ -406,6 +414,173 @@ func TestHTTPStreamBufferMaxEndsAnOversizedEventLine(t *testing.T) {
 	}
 	if strings.Contains(tiny, "\"kind\":\"call.finished\"") {
 		t.Fatalf("no event should be delivered past a 256-byte line ceiling:\n%s", tiny)
+	}
+}
+
+// idleProbeServer holds each pair of requests until both have reached it.
+// This forces two connections to be live concurrently, then lets the test
+// observe how many the configured client retains for its next pair.
+func idleProbeServer(t *testing.T, network string) (string, *atomic.Int64, func(), func()) {
+	t.Helper()
+	var ln net.Listener
+	var err error
+	endpoint := ""
+	if network == "unix" {
+		dir, mkdirErr := os.MkdirTemp("", "mcp-")
+		if mkdirErr != nil {
+			t.Fatal(mkdirErr)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		path := filepath.Join(dir, "p.sock")
+		ln, err = net.Listen("unix", path)
+		endpoint = "unix://" + path
+	} else {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err == nil {
+			endpoint = "http://" + ln.Addr().String()
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	connections := &atomic.Int64{}
+	var mu sync.Mutex
+	arrived := 0
+	gate := make(chan struct{})
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			arrived++
+			if arrived == 2 {
+				close(gate)
+			}
+			current := gate
+			mu.Unlock()
+			<-current
+			_, _ = io.WriteString(w, "ok")
+		}),
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				connections.Add(1)
+			}
+		},
+	}
+	go func() { _ = server.Serve(ln) }()
+	reset := func() {
+		mu.Lock()
+		arrived = 0
+		gate = make(chan struct{})
+		mu.Unlock()
+	}
+	return endpoint, connections, func() { _ = server.Close() }, reset
+}
+
+func configuredClient(t *testing.T, endpoint string, env ...string) *cli.Client {
+	t.Helper()
+	sch, err := settings.New(settings.Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := settings.NewSet(sch)
+	if err := sch.ApplyEnv(set, env); err != nil {
+		t.Fatal(err)
+	}
+	return cli.NewClientAtWithSettings(daemon.Paths{}, "", endpoint, set)
+}
+
+func pingPair(t *testing.T, c *cli.Client) {
+	t.Helper()
+	results := make(chan bool, 2)
+	for range 2 {
+		go func() { results <- c.Ping(context.Background()) }()
+	}
+	for range 2 {
+		select {
+		case ok := <-results:
+			if !ok {
+				t.Fatal("health request failed")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("health request pair did not complete")
+		}
+	}
+}
+
+func TestHTTPIdleConnectionPoolSettingsChangeReuse(t *testing.T) {
+	recordSettingProbes(t)
+	for _, tc := range []struct {
+		name, network, setting string
+	}{
+		{"local idle connection cap", "unix", "MCPX_HTTP_IDLE_CONNS"},
+		{"remote idle connection cap", "tcp", "MCPX_HTTP_REMOTE_IDLE_CONNS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, configured := range []struct {
+				name string
+				env  []string
+				want int64
+			}{
+				{"default", nil, 0},
+				{"one retained connection", []string{tc.setting + "=1"}, 1},
+			} {
+				t.Run(configured.name, func(t *testing.T) {
+					endpoint, conns, closeServer, reset := idleProbeServer(t, tc.network)
+					defer closeServer()
+					client := configuredClient(t, endpoint, configured.env...)
+					pingPair(t, client)
+					if got := conns.Load(); got != 2 {
+						t.Fatalf("first concurrent pair opened %d connections, want 2", got)
+					}
+					reset()
+					pingPair(t, client)
+					newConnections := conns.Load() - 2
+					if got := newConnections == 1; got != (configured.want == 1) {
+						t.Fatalf("second concurrent pair opened %d new connections; constrained=%v", newConnections, configured.want == 1)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestHTTPIdleConnTimeoutExpiresAnIdleClientConnection(t *testing.T) {
+	recordSettingProbes(t)
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want int64
+	}{
+		{"default", nil, 1},
+		{"short timeout", []string{"MCPX_HTTP_IDLE_CONN_TIMEOUT=50ms"}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			connections := &atomic.Int64{}
+			server := &http.Server{
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }),
+				ConnState: func(_ net.Conn, state http.ConnState) {
+					if state == http.StateNew {
+						connections.Add(1)
+					}
+				},
+			}
+			go func() { _ = server.Serve(ln) }()
+			defer func() { _ = server.Close() }()
+			client := configuredClient(t, "http://"+ln.Addr().String(), tc.env...)
+			if !client.Ping(context.Background()) {
+				t.Fatal("first health request failed")
+			}
+			time.Sleep(200 * time.Millisecond)
+			if !client.Ping(context.Background()) {
+				t.Fatal("second health request failed")
+			}
+			if got := connections.Load(); got != tc.want {
+				t.Fatalf("accepted %d connections after idle interval, want %d", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -534,6 +709,88 @@ func TestTransportBearerTokenGatesTheDaemon(t *testing.T) {
 	open.run("ls")
 	if code, _ := getWith(t, endpointOf(t, open)+"/v1/health", nil); code != http.StatusOK {
 		t.Fatalf("oracle: with no bearerToken set a raw caller should be served, got %d", code)
+	}
+}
+
+// auth.mode governs per-user daemon keys (#13659). Under required, a
+// raw TCP caller with no credential is refused 401 with a Bearer
+// challenge, and so is one presenting an mcpx key the store does not
+// hold; the owner's unix socket needs no key, so the CLI (which reaches
+// the daemon over the socket) and a raw socket caller keep working.
+// Under the default (off), the same raw TCP caller is served.
+func TestAuthModeRequiredGatesTCPButNotTheSocket(t *testing.T) {
+	e := newEnv(t, oneServer)
+	e.setenv("MCPX_AUTH_MODE=required")
+	e.run("ls")
+	ep := endpointOf(t, e)
+	req, err := http.NewRequest(http.MethodGet, ep+"/v1/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("required: an unauthenticated TCP caller should be refused 401, got %d", resp.StatusCode)
+	}
+	if resp.Header.Get("WWW-Authenticate") != "Bearer" {
+		t.Fatalf("required: the 401 should carry a Bearer challenge, got %q", resp.Header.Get("WWW-Authenticate"))
+	}
+	unknown := daemon.KeyPrefix + strings.Repeat("A", 43)
+	if code, body := getWith(t, ep+"/v1/health", map[string]string{"Authorization": "Bearer " + unknown}); code != http.StatusUnauthorized {
+		t.Fatalf("required: an unknown key should be refused 401, got %d: %s", code, body)
+	} else if strings.Contains(body, unknown) {
+		t.Fatalf("the refusal echoes the presented key: %s", body)
+	}
+	sock, err := e.socketClient(t).Get("http://mcpx/v1/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sock.Body.Close()
+	if sock.StatusCode != http.StatusOK {
+		t.Fatalf("required: the owner's socket should need no key, got %d", sock.StatusCode)
+	}
+	if out := e.run("ls"); !strings.Contains(out, "demo") {
+		t.Fatalf("the CLI should keep working over the socket under auth.mode=required:\n%s", out)
+	}
+
+	open := newEnv(t, oneServer)
+	open.run("ls")
+	if code, _ := getWith(t, endpointOf(t, open)+"/v1/health", nil); code != http.StatusOK {
+		t.Fatalf("oracle: with auth.mode unset a raw TCP caller should be served, got %d", code)
+	}
+}
+
+// auth.capabilityCeilings names the upstream tools each daemon key
+// may call (#13659). A discovery key -- the default ceiling for a
+// created key -- grants no upstream tool call, so its first call is
+// refused 403; widening the discovery ceiling to name demo:echo lets
+// the same key through. The first call proves the default; the
+// settings-set proves the value governs, live (the setting is hot).
+func TestAuthCapabilityCeilingsDenyAToolOutsideTheCeiling(t *testing.T) {
+	e := newEnv(t, oneServer)
+	e.setenv("MCPX_AUTH_MODE=permissive")
+	out := e.run("--json", "auth", "key", "create", "--user", "probe", "--label", "probe")
+	var created struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal([]byte(out), &created); err != nil || created.Secret == "" {
+		t.Fatalf("key create should return a secret: %v\n%s", err, out)
+	}
+	e.run("ls")
+	ep := endpointOf(t, e)
+	call := func() (int, string) {
+		return postWith(t, ep+"/v1/call", `{"server":"demo","tool":"echo","args":{"message":"hi"}}`,
+			map[string]string{"Authorization": "Bearer " + created.Secret, "Content-Type": "application/json"})
+	}
+	if code, body := call(); code != http.StatusForbidden {
+		t.Fatalf("a discovery key should be refused its upstream call 403, got %d: %s", code, body)
+	}
+	e.run("settings", "set", "auth.capabilityCeilings", `[{"name":"discovery","tools":["demo:echo"]}]`)
+	if code, body := call(); code != http.StatusOK || !strings.Contains(body, "hi") {
+		t.Fatalf("naming demo:echo in the discovery ceiling should serve the call, got %d: %s", code, body)
 	}
 }
 

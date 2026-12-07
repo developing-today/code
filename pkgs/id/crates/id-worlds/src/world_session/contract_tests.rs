@@ -120,7 +120,7 @@ async fn a_full_joined_session_conforms_and_never_shows_the_seed() {
     let cap = guest.expose().to_owned();
 
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap, "after": null}))
+    peer.say(json!({"type": "join", "capability": cap, "expected_module_hash": "ab".repeat(32), "after": null}))
         .await;
     peer.drain().await;
     assert_eq!(peer.check.phase(), Phase::Joined);
@@ -198,6 +198,9 @@ async fn query_and_upload_sessions_conform() {
         json!({"type": "caps", "capability": cap}),
         json!({"type": "set_caps_ceiling", "admin_token": "admin", "ceiling": ["time.now"]}),
         json!({"type": "execution_profile_info", "capability": cap}),
+        json!({"type": "presentation_policy_info"}),
+        json!({"type": "set_presentation_policy", "admin_token": "admin", "policy": {}}),
+        json!({"type": "set_presentation_policy", "admin_token": "wrong", "policy": {}}),
         json!({"type": "invite", "admin_token": "wrong", "display_name": "eve"}),
     ] {
         let mut peer = CheckedPeer::connect(svc.clone());
@@ -224,7 +227,8 @@ async fn the_journaled_vs_ephemeral_boundary_is_what_the_contract_says() {
     let (_, guest) = world.issue("ada", WorldScopes::GUEST).await.unwrap();
     let cap = guest.expose().to_owned();
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap})).await;
+    peer.say(json!({"type": "join", "capability": cap, "expected_module_hash": "ab".repeat(32)}))
+        .await;
     peer.drain().await;
 
     let mut checked = 0;
@@ -290,8 +294,14 @@ async fn agent_profile_session_gets_scoped_diffs_and_stale_inputs_are_rejected()
     }
 
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap, "after": null, "agent_profile": true}))
-        .await;
+    peer.say(json!({
+        "type": "join",
+        "capability": cap,
+        "expected_module_hash": "ab".repeat(32),
+        "after": null,
+        "agent_profile": true
+    }))
+    .await;
     let frames = peer.drain().await;
     let mut current_revision = newest_view_revision(&frames, u64::MAX);
     assert_ne!(
@@ -401,7 +411,7 @@ async fn a_human_session_gets_no_agent_profile_frames() {
     let cap = guest.expose().to_owned();
 
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap, "after": null}))
+    peer.say(json!({"type": "join", "capability": cap, "expected_module_hash": "ab".repeat(32), "after": null}))
         .await;
     peer.drain().await;
     peer.say(json!({"type": "screen_subscribe", "event_classes": ["chat_posted"]}))

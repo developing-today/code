@@ -1,0 +1,941 @@
+===== #8822 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Body is a complete tracking record — directive, what shipped 2026-10-19 (nix copy audited, gaps migrated, vendored copy removed, pinned flake input), the living document (`doc/living/mcpx-dedup-canonical-source.md`), and the register entry (F2.2) are all named. Triage-verified repeatedly, most recently today by census lane CEN-C06.
+- GAPS: None material for pickup — no implementation work exists on this issue. The one open follow-up in the body (whether Drew wants a submodule at the old mcpx path for local editing) was never answered.
+- FIXES I APPLIED: None needed — priority/low was applied by today's census pass before mine; kind/design already present; no blockers named and none exist.
+- REMAINS: Drew's call only — park/abandon this tracking home, or answer the submodule follow-up. Nothing for a lane to pick up.
+
+===== #8821 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Complete tracking record: the `opencode-gateway` AI Gateway, its 2026-10-07 creation and verification, the living document, and register entry C4 are all recorded; the narrow grounded-search exception is correctly cross-pointed to #8807.
+- GAPS: None material. Tracking epic #8805 is closed; this home stays open by its own stated rule (until Drew parks/abandons it or a successor supersedes it).
+- FIXES I APPLIED: None needed — priority/low applied by today's census pass; kind/design already present.
+- REMAINS: Nothing lane-actionable. Drew parks/abandons when he chooses.
+
+===== #8820 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Complete record of the shipped credential architecture (scoped tokens minted and live-tested 2026-10-07, 5 on-disk secrets backed up to Bitwarden with sha256 round-trip), living document and register entry C2 named. priority/low + kind/design already correct.
+- GAPS: One record gap, noted in the body itself: Drew's 2026-10-07 plugin question (which plugin rejected the cfat key, and what error) was never fully resolved in the record.
+- FIXES I APPLIED: None needed — labels already correct on recheck.
+- REMAINS: Nothing lane-actionable; the plugin question is a record gap for Drew if he still cares. Tracking home stays open per its own rule.
+
+===== #8810 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The decision is recorded on the issue (2026-11-22 decision:v1): NixOS laptop target, shell-command CLI, existing fleet auth, no new credentials. Scope and acceptance are crisp, and draft PR #12312 carries the SSH one-command docs checkpoint.
+- GAPS: The title's premise is stale — "needs Drew's OS / call-method / auth answers" was discharged by the 2026-11-16 fleet-decidable audit and the 2026-11-22 decision. What actually remains is one hands step plus finishing the prototype; that was only visible deep in the thread.
+- FIXES I APPLIED: None to labels (priority/normal, kind/feature, status/blocked all accurate). This comment consolidates the real remainder at the top of the thread.
+- REMAINS: Drew (or a coordinated laptop session): run the hands:v1 step — the SSH preflight and documented mcpx call from the NixOS laptop, posting both outputs here. Then the prototype + README can be finished and PR #12312 merged.
+
+===== #8809 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The gate is documented per leg with a full access inventory (comment 6947723371), and the 2026-11-22 #12234 sweep narrowed the owner action precisely. The fleet rule (no knowingly-failing servers) is stated in the body.
+- GAPS: 122 comments are mostly repeated prerequisite revalidations; the current per-leg state had to be consolidated from several notes (done below).
+- FIXES I APPLIED: None to labels (priority/normal, kind/feature, status/blocked all accurate).
+- REMAINS: Drew's logins, per leg: GitHub leg was verified working via a standalone MCP handshake (not yet through the daemon); Datadog leg is not owner-blocked and continues independently; the one narrowed owner action is the Atlassian MCP OAuth login on the laptop — complete it or decline it. After each login, the fleet adds that server to the mcpx set and verifies a real call through the daemon.
+
+===== #8808 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The deliverable this issue exists for is complete and on the thread: the 2026-11-17 per-domain classification covers all 40 register domains with current registrar, current DNS host, a recommendation (stay on Porkbun / move DNS to Cloudflare / full transfer), and rationale for each. Ruling of record (2026-11-06) is in the body.
+- GAPS: None in the deliverable. The issue stays open only because its final acceptance item is Drew's.
+- FIXES I APPLIED: None needed — priority/normal + kind/feature already correct; no blocker labels apply.
+- REMAINS: Drew's per-domain picks from the prepared classification (criterion 2). Any transfers/DNS moves he approves become their own follow-through issues.
+
+===== #8807 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The body records Drew's 2026-11-06 narrow AI Gateway exception precisely (transport for Web Search API traffic only), and the bake-off evidence ($0 spent, HTTP 402 web_search_payment_required, $0 balance) is concrete.
+- GAPS: The body's framing is stale: the billing gate it calls unanswered was ANSWERED — the pending-questions ledger item was resolved 2026-11-16 and recorded here 2026-11-17: BYOK, using the provider key (see census lane CEN-C06's note today for the full correction trail). The current real blockers are different: (1) the vaulted `cloudflare.api-token-web-search` failed Cloudflare verification with 401 Invalid API Token in the 2026-11-22 inspection; (2) no implementation design artifact or code surface for the plane exists yet in this repo.
+- FIXES I APPLIED: None to labels — status/blocked stays accurate, but for the credential reason above, not the answered billing gate. This comment replaces the stale gate framing at the top of the thread.
+- REMAINS: Fleet-side, not Drew: repair or re-mint the web-search token in the vault and verify it against Cloudflare, then stand up the grounded search plane strictly inside the 2026-11-06 ruling (Web Search API via AI Gateway as transport only, provider routing policy + search ledger as designed 2026-11-05).
+
+===== #8787 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Exemplary split of done vs remaining: the repo half is merged and was verified on main 2026-11-23 (PR #11285, `nixos/services/signal-audit` included for host `amd` in `nixos/hosts/default.nix`), and the body states the constraints (root + activation, ride a coordinated switch, kill-family syscalls only) up front.
+- GAPS: None in the record. The remaining acceptance (rules actually loaded + the signal-attribution drill via `ausearch -k signal-attribution`) is host-side only and cannot be evidenced from the repo.
+- FIXES I APPLIED: None needed — priority/normal, kind/infrastructure, status/blocked all accurate.
+- REMAINS: A coordinated root session on amd-6 at the next switch: activate, prove the auditd rules loaded, run the attribution drill, post the ausearch output here. Then this closes.
+
+===== #8777 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Incident record is complete and honest: timeline verified on the laptop, no data lost (18/18 resolutions), sender honestly recorded as unidentified after a fleet-wide hunt that cleared every candidate, and the follow-up attribution work was split to #8787.
+- GAPS: None in the record. The incident itself is fixed (services restored 2026-11-11, restart hardening applied as live drop-ins, draft persistence landed via PR #8778 + follow-up).
+- FIXES I APPLIED: None needed — priority/normal, kind/infrastructure, status/blocked all accurate for the remainder below.
+- REMAINS: One blocked host/config step: deploy the systemd user-unit changes declaratively, delete the live drop-ins, daemon-reload, and run the post-switch health checks — needs a host cutover window/authorization on the laptop. Nothing else is outstanding.
+
+===== #8625 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Body is pickup-ready: parent (#8567), design record sections, and three testable acceptance bullets (per-agent identity/ceiling enforced inside the branch queries, provenance on every hit, audit logging). The dependency history is fully documented in the thread.
+- GAPS: None blocking. The slice-1 identity/audit work (PR #15903: AGENT_TOKENS-derived identity, structured query audit log) covers part of the acceptance; the mcpx-namespace wiring per the design remains.
+- FIXES I APPLIED: None needed — priority/high + kind/design stand; the recorded blocked_by edge to #8623 is closed and no blocked status remains (correctly).
+- REMAINS: Nothing — ready for pickup. The dependency block has cleared (#8622 and #8623 both CLOSED, verified 2026-11-27): next step is the mcpx namespace in front of atlas-core run_search per design §§3–4, with the negative ceiling/scope tests named in the acceptance.
+
+===== #8605 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Precise symptom + evidence (the 2026-11-11 #8568 live proof: answer recorded, incident still open, closed by hand), and the fix is merged: PR #11289 — the answer endpoint now closes the `needs-drew:<ledgerId>` incident via `closeOpenIncidentByKey`, with the alerts test suite green (55 pass incl. the #8605 suite, per the 2026-11-27 park note).
+- GAPS: No code gaps. The only unproven acceptance item is the live end-to-end proof, which needs a coordinated run against the live aggregator.
+- FIXES I APPLIED: None needed — priority/normal, kind/bug, status/parked all accurate.
+- REMAINS: The live proof, when a coordinated run is scheduled: raise a test needs-drew question, answer it, and read the incident as closed in /api/alerts.json with no manual write. Then this closes. No Drew decision needed.
+
+===== #8585 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Clean closing-slice definition (label de-mirroring + final reconciliation, with the slice-1 classification as the method), and the fan-in is now machine-readable: native blocked_by edges to #8581 and #8583 were added 2026-11-25.
+- GAPS: None. Slices 1 (#8579), 2 (#8580), 4 (#8582), 6 (#8584) are CLOSED; slices 3 (#8581) and 5 (#8583) remain open — that is the whole block.
+- FIXES I APPLIED: None needed — priority/normal, kind/infrastructure, status/blocked all accurate; edges verified present.
+- REMAINS: Nothing until #8581 and #8583 close; then this slice is a straightforward pickup (de-mirroring writes removal + one reconciliation pass).
+
+===== #8581 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The verb-contract scope is precisely stated, including Drew's ruling from #8575 (no verb refuses on a degraded leg; it degrades, reports its mode, and continues) and the mirror-cache requirement from slice 2.
+- GAPS: Progress state was scattered: the exact-task status pilot slice landed 2026-11-23 (PR #13309 merged), and this issue is now a recorded native blocker for #8583 and #8585 — the remaining verb/fallback slices are the open remainder, not the whole contract.
+- FIXES I APPLIED: None needed — priority/high + kind/infrastructure stand; status/parked reflects the current hold between slices.
+- REMAINS: Nothing — pickup-ready for the next slice: the remaining verb route/degraded-mode declarations and fallback slices per the body, in the tool itself (pkgs/fleet), each verb reporting its operating mode on every call.
+
+===== #8575 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The design is complete and ruled (Drew, 2026-11-11: implement in full): problem statement, the one-door/one-home principle, and the failure-scenario plan requirement are all in the body.
+- GAPS: None at the design level. Rollup state (verified 2026-11-27): slices #8579, #8580, #8582, #8584 CLOSED with merged PRs; #8581, #8583, #8585 OPEN, each already carrying a live queue task — no parent-level packet is needed or missing.
+- FIXES I APPLIED: None needed — priority/normal + kind/design correct for a design tracker.
+- REMAINS: Nothing — this tracker closes when the designated closing slice #8585 lands.
+
+===== #8570 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Strong recon in the body: the "five tools" are already one Bun/TypeScript monorepo deployed as separate processes, tabulated process-by-process, with the design file and sibling phases (#8568, #8569) named.
+- GAPS: None structural. Progress is slice-wise and recorded: the in-process projector-reader slice merged 2026-11-27 (PR #16052 — `pickSource()` prefers the store-backed ProjectorReader when `PM_CORE_PROJECTOR_DATABASE_URL` is set, HTTP reader remains fallback).
+- FIXES I APPLIED: None needed — priority/normal + kind/feature correct.
+- REMAINS: Nothing — pickup continues with the next consolidation slice per the body's phase plan (merge aggregator, quota gatherer, fleet-feed collector and projector into pm-core; dispatch stays separate).
+
+===== #8230 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Tight follow-on spec: the tool's contract is pinned to §7 of the merged design (PR #8225), the comparison invariants are exact (per-span content hashes, per-version content_hash, bit-identical f32 vectors, §6 provenance additions as the only manifest differences), and failure behaviour is specified (names the version and first divergent span, never degrades to a warning).
+- GAPS: The status was stale: the issue carried status/blocked on prerequisites #8227 (shard writer) and #8228 (restore importer) — both are now CLOSED (verified via the dependencies API today), so the gate has cleared. It also carried no kind/* label.
+- FIXES I APPLIED: Removed status/blocked (both native blocked_by prerequisites are closed — this issue is UNBLOCKED); added kind/feature.
+- REMAINS: Nothing — ready for pickup. Implement `cold-roundtrip-verify` per design §7; acceptance is that the (now-landed) shard writer and restore importer test suites both gate on this tool.
+
+===== #8170 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Exemplary incident record: root causes (lane working in the primary clone; stale worktree squatting main), the preservation-first fix, and the 2026-11-14 recurrence accounting under Drew's ruling are all documented with paths and timestamps.
+- GAPS: The prevention half is still not durable. Fresh evidence today (2026-11-29): the builder's-advocate note (04:16 CST) found /home/user/git/code again holding an unmerged UU file with conflict markers, and lane 0640-E's read-only inspection (13:35Z) found the primary clone again occupied as a lane worktree (branch oc-code-08/atlas-5350-slice). The pattern this issue exists to kill has recurred twice since the "fix applied" entry.
+- FIXES I APPLIED: None to labels — priority/critical and status/in-progress remain accurate while the recurrence is live.
+- REMAINS: Laptop-side prevention, not a repo slice: keep lanes out of the primary clone (worktree discipline + the pm-git-sync clean-main guard doing its job), and clear the current occupation/dirt on amd-6. This stays open until the prevention holds through a recurrence-free interval.
+
+===== #7612 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Well-formed implementation tracker: the #5831 decision record is the named oracle, scope enumerates node/edge types and the v1 operations, and acceptance demands per-invariant tests plus a three-surface parity suite over a shared fixture graph.
+- GAPS: Two label/status tangles: status/needs-triage was still carried after 30 comments of triage (stale), and status/blocked names no issue blocker — the actual gate is a programme-timing decision under epic #2056, recorded in the thread. Progress state: slices 1–2 are MERGED (PR #15469, 2026-11-26: id-core graph navigation + wire format); the remaining operations/parity work is the open remainder.
+- FIXES I APPLIED: Removed status/needs-triage (plainly stale). Kept status/blocked, with the gate named here precisely: implementation timing is a separate later decision under programme epic #2056 — there is no native blocked_by dependency.
+- REMAINS: The remaining v1 slice set (operations beyond slices 1–2 + the CLI/script/agent parity suite) once the #2056 timing decision lands; the decision itself is a programme call, not a lane blocker for preparatory slices.
+
+===== #6759 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Proper umbrella form: the #5925 design is complete in the parent, the end state is enumerated (the exact `fleet init` ensure-set), and slices are checkboxed in the body with per-slice landing notes in the thread (pidstat collector ✓, tree-size family landed, boot-record fold LANDED 2026-11-28 via hatch-personal PR 132, queue task 22899 completed).
+- GAPS: One stale gate: the init.sh-deletion slice was recorded as blocked on #5770 (generic restorer) — #5770 is now CLOSED (deployment-epic M3, verified in #5765's 2026-11-27 recheck), so that gate has cleared and the deletion slice is unblocked.
+- FIXES I APPLIED: None needed — priority/normal, kind/feature, status/triaged all accurate.
+- REMAINS: Nothing blocking: remaining slices per the body checklist, with the ~/tools/init.sh deletion slice now gated only on its own care (it deletes a live seat file — coordinate with the seat keepers when picked up).
+
+===== #6651 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The ruling, background, and three acceptance criteria are crisply recorded, and the thread carries the full delivery trail.
+- GAPS: None remaining. The issue was stale-open: census lane CEN-C05 re-verified firsthand today that all three criteria are satisfied, and removed the stale status/blocked + queue/blocked labels — but left closure to the owning lane. I am closing it on that evidence:
+  - Criterion 1 (reconstruction recorded): evidence at comment 6728506094.
+  - Criterion 2 (Muse-side equivalent live): PR #15709 MERGED 2026-11-26; its blocker #15631 (main NixOS breakage) CLOSED 2026-11-26; the 2026-11-27 verify pass (task 24330) found alignment-handler.service active/running with zero failures.
+  - Criterion 3 (one live end-to-end pass): staged pass recorded — Fleet run 45880717721, 11 tests, ACK→RESULT (offline sender, per the standing no-live-send rule).
+- FIXES I APPLIED: Closed as completed on the evidence above.
+- REMAINS: Nothing.
+
+===== #6581 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: This is the single merged record Drew ordered 2026-11-06 ("merge the designs and migrate tables over. now."), reconciling the §9 placement audit (PR #5689) and designs #5690–#5693 into one wave plan; PR #14768's read-only schema artifact inspector is merged.
+- GAPS: None structural. Wave state (verified 2026-11-27): #5691 CLOSED; #5690, #5692, #5693 OPEN, each with its own triage and a bounded remainder (PG decommission gate, consumer cutover, archive drop date-gate respectively — see their census notes).
+- FIXES I APPLIED: None needed — priority/high + kind/infrastructure stand for Drew's standing migration order; status:in-review reflects the wave's staged state.
+- REMAINS: Nothing at the tracker level — work proceeds on the three open wave children; this tracker closes when they do.
+
+===== #6513 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Build order comes straight from the design (#6436 §11), parent (#5678) and object model (#2048) are named, and the thread keeps an accurate slice ledger.
+- GAPS: None. Slice state (verified 2026-11-26): slice 1 landed (#8419), slice 2 landed (PR #13631 merged 2026-11-23, #13522 closed), slice 4 closed (#13524). Remaining: slice 3 — databases (#13523, OPEN) and slice 5 — fidelity/re-import (#13525, OPEN). No live queue item covers either — that is the only gap, and it is a routing gap, not a spec gap.
+- FIXES I APPLIED: None needed — priority/normal + kind/feature correct.
+- REMAINS: Nothing — pickup-ready: implement slice 3 (#13523) next per the design's build order, then slice 5 (#13525); this tracker closes when both land.
+
+===== #6381 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Acceptance criteria are explicit (tag suggestions, NL search, metadata extraction, model integration, configurable settings), and the thread's triage history is thorough.
+- GAPS: The stated blockers have cleared — #6377 (decouple Web UI) and #1061 (provider registry) are both CLOSED — and the routed design spike #14478 has also CLOSED (GO for AI-assisted tag suggestions; see census lane CEN-C05's note today for the decision detail). What remains is the owner decision the spike recorded, not engineering discovery.
+- FIXES I APPLIED: None needed — priority/low + kind/enhancement stand; status/parked accurately reflects the deliberate park pending that decision.
+- REMAINS: Drew: the owner decision recorded at the close of spike #14478 (scope of the AI file-management features beyond tag suggestions). After that call, the tag-suggestion slice is pickup-ready.
+
+===== #6312 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A real plan of record: Drew's 2026-11-05 decision (all seven themes planned), the first implementation items he agreed, and native child issues carrying the work. Progress is measurable and was reported 2026-11-27: 35 child issues, 16 closed (45%); six of the seven v1 design issues closed.
+- GAPS: None at the epic level. The first-implementation trail is recorded in the thread (#6276, #10695, #10706, #10708, #10709, spike set #6300/#7913–#7917 with their current states).
+- FIXES I APPLIED: None needed — priority/normal + kind/feature correct for the plan-of-record epic.
+- REMAINS: Nothing — work proceeds on the child issues; this epic closes when the Phase 14 children do.
+
+===== #6276 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The body is a complete core-topic charter: Drew's Phase 14 principles verbatim, the research/design-only mandate, and a v1 design plus v2–v4 follow-on ladder already recorded in the thread.
+- GAPS: The sequencing gate was prose-only: the thread's verdicts name #1067 as the gate (its ownership pick is Drew's outstanding call), but no native blocked_by edge existed, and the issue carried a stale status/needs-triage alongside status/blocked + status/waiting-dependency (the needs-triage label has since been removed in today's census pass).
+- FIXES I APPLIED: Added a native blocked_by edge to #1067 (OPEN) so the sequencing gate is machine-readable. Priority/high left standing — the gate is a live Drew decision, and this is the first implementation theme Drew agreed in the Phase 14 plan.
+- REMAINS: Drew: the #1067 ownership pick. Once it lands, the ladder recorded here is the pickup route.
+
+===== #6279 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Complete Phase 14 core-topic charter (Drew's principles, research/design mandate), with triage confirming the v1 design already delivered (PR #8243).
+- GAPS: None structural. Live remainder sits in the v1 slices #10927 and #10930 (both OPEN); their follow-up tasks are terminal, so residual work stays with those slice records, not this umbrella.
+- FIXES I APPLIED: None needed — priority/low + kind/feature stand for a long-horizon research umbrella.
+- REMAINS: Nothing — this umbrella stays open as the topic tracker while #10927/#10930 carry the remaining slice work.
+
+===== #6280 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Complete core-topic charter; the version ladder state is verified repeatedly in the thread (v1 delivered: #6300, #6302, #6303 CLOSED; #6301 — agents-as-citizens v2 outline — OPEN with its own queue coverage; plan of record #6312 OPEN).
+- GAPS: None. The parked status is deliberate and accurately labelled (status/parked + status/triaged).
+- FIXES I APPLIED: None needed — priority/normal + kind/feature correct.
+- REMAINS: Nothing — pickup continues on child #6301; this tracker follows the Phase 14 plan of record.
+
+===== #6228 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A phased implementation programme with the design note as authority (PR #6223 merged; recommendation GO with phasing), each phase's semantics pinned (Phase 1 = #5375 escaping fix with the §5 `exact` invariant).
+- GAPS: None structural. Progress is recorded slice-wise: Phase 3's manifest-derived CLI filter slice is in flight as PR #15995 (opened 2026-11-27, task 26078).
+- FIXES I APPLIED: None needed — priority/normal + kind/enhancement stand; status/in-progress is accurate.
+- REMAINS: Nothing — pickup continues phase by phase per design §8; the current open slice is PR #15995's review/merge, then the next manifest-derived filter slice.
+
+===== #8546 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Implementation issue with a named design of record (`doc/2026-11-11T05-24-00Z_design_id_program_eco…`, from Phase-14 step #6293) and a defined scope (program update channels + update flow into worlds, pkgs/id).
+- GAPS: None structural. status/in-progress is accurate and the thread carries the working state.
+- FIXES I APPLIED: None needed — priority/normal + kind/feature stand.
+- REMAINS: Nothing — implementation continues per the design of record; this closes when the update channels + flow land with their tests.
+
+===== #6666 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Acceptance is three crisp checkboxes and the thread keeps an exact criterion ledger: criterion 1 ✅ (serve-mode ShardedBackend wiring + re-discovery, PR #11216 merged 2026-11-17), criterion 2 ✅ (snapshot_id feeds the result-cache key, #5668/#9943 slices), standalone --shards path covered.
+- GAPS: Criterion 3 (persistent embedded replicas for internal/public) is the sole remainder, and its gate was prose-only: it is tracked by #11213 (staged 1–4; integration shape decided in the 2026-11-23 decision record, PR #12868), but no native blocked_by edge existed.
+- FIXES I APPLIED: Added a native blocked_by edge to #11213 (OPEN) so criterion 3's gate is machine-readable. status/blocked + priority/normal verified accurate.
+- REMAINS: Nothing until #11213 stage 4 lands; then criterion 3 completes and this closes. Note #11213's stage 1 spike needs a laptop shard + live Turso — a host-window item on that issue, not this one.
+
+===== #6167 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The umbrella body carries each queued follow-up with its evidence, and the latest live proof (lane code-h, 2026-11-27, read-only) verified the OpenClaw gateway UP on the laptop (app 2026.10.7, service running). Census lane CEN-C04 consolidated the per-section states earlier today.
+- GAPS: None structural — the sections have mixed states by design (§1 activation queue was gated on #6156's HM-generation failure; the remaining sections await their live proofs), which is why this carries status/blocked as an umbrella rather than a single gate.
+- FIXES I APPLIED: None needed — priority/normal + kind/enhancement stand; status/blocked was set in today's census pass and matches C04's consolidated verdict.
+- REMAINS: Section-by-section live proofs on the laptop as each section's gate clears (per C04's summary above); no single pickup resolves the umbrella.
+
+===== #6077 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The dependency structure is exemplary: native blocked_by edges to #6073, #6074, #6075 (all OPEN) were added by the 2026-11-25 graph-hygiene pass, and the body's checklist separates physical links, addressing, and switch-port configuration.
+- GAPS: None. The block is physical sequencing, not missing information.
+- FIXES I APPLIED: None needed — priority/normal, kind/chore, status/blocked all accurate; edges verified present today.
+- REMAINS: Drew's on-site pass: this interconnect follows the three Dell switch tickets (#6073–#6075, all hands items). Once the switches are racked, the cabling/IP-plan/port-config steps here are the follow-on.
+
+===== #6075 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Drew's per-switch step list (a)–(f) is complete in the body (rails/rack, firmware with factory-config capture first, hardware verification, initial config, repo config-store at lab/switches/<hostname>, physical labels), and the hands:v1 marker names the exact owner action.
+- GAPS: None. Sibling state is consistent: #6077 carries native blocked_by edges to this ticket.
+- FIXES I APPLIED: None needed — priority/normal + kind/chore stand; status/blocked was aligned with its siblings in today's census pass.
+- REMAINS: Drew, on-site: rack Dell switch 3 and record model, hostname, and management address here. No fleet lane can perform or verify the physical steps.
+
+===== #6074 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Same complete per-switch step list as its siblings, the hands:v1 marker, and the #12234 audit trail (Drew's 2026-11-12 "yes this weekend hopefully" answer is recorded; no hardware facts since).
+- GAPS: None in the record — the gap is purely that the physical work has not happened yet.
+- FIXES I APPLIED: None needed — priority/normal, kind/chore, status/blocked all accurate.
+- REMAINS: Drew, on-site: rack Dell switch 2 (steps (a)–(f)) and record model, hostname, and management address here. Blocks #6077's interconnect.
+
+===== #7944 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The four invariants from the #5905 decision record are enumerated precisely (signed-manifest admission before routable, name-collision refusal with stable code, default_ceiling: excluded for new providers, re-admission on manifest version change, ceiling-composition audit enumeration).
+- GAPS: Two label defects: no kind/* label, and the issue briefly carried two priority labels from today's census passes (priority/high added over the standing priority/normal). Slice state: slice 1's criterion is already satisfied by merged PR #10958 (DeclarationRegistry verifies the signed manifest before filing) — the remaining invariants are the open work.
+- FIXES I APPLIED: Added kind/security; normalized priority to the single standing band priority/normal (removed the duplicate priority/high).
+- REMAINS: Nothing — pickup-ready. Next bounded slice: the ceiling-composition audit enumeration (registry + grant ledger + journal), then the remaining admission invariants per the #5905 record.
+
+===== #7969 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Scope is pinned to the #6019 design record (PR #7968) section by section — sweep runner (§6 locking/drain, §2 usefulness filter with closed reason-code set), landing rules (content-addressed staging; the runner never promotes and never deletes; promotion stays with the #6057 gate), guardrail monitor (§4), reporting (§5).
+- GAPS: None in the spec. State: an implementation exists as PR #12301 and queue task 20732 is bound to it as pr-bound-shepherd (review CI, merge when green, do NOT re-implement) — that binding is the pickup route, recorded here so no lane re-implements from scratch.
+- FIXES I APPLIED: None needed — priority/normal + kind/feature stand; status/parked + queue/parked correctly reflect the shepherd park (a stale status/needs-triage was already removed in today's census pass).
+- REMAINS: Shepherd PR #12301 to merge. The body's gates still bind after merge — notably the secret-tier hold until #6059 lands, so no production schedule is enabled by the merge alone.
+
+===== #8043 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The body is a model incident-cleanup record: the fabricated-result mechanism, the healthy-service evidence (all 6 targets verified on real Globalping output), and the same-day correction in the daily log are all cited.
+- GAPS: Criteria 1–2 stand verified by repeated firsthand read-only checks (latest 2026-11-28T04:28Z): the three false incidents remain closed/absent on /alerts. The sole remainder is criterion 3's evidence — a fresh scheduled Globalping watch run reporting all 6 targets healthy with no new incident. Label defect found: the issue briefly carried two priority labels from today's census passes.
+- FIXES I APPLIED: Added kind/chore; normalized priority to the single standing band priority/low (removed the duplicate priority/normal).
+- REMAINS: One scheduled Globalping watch run with all-healthy output — an evidence gate, no code work and no Drew decision. This closes when that run is recorded here.
+
+===== #8052 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The body is the complete dispatch brief for the Scheduled Suggestions run (survey scope, verification bar, filing rules), so the run vehicle is self-describing.
+- GAPS: None for its purpose. Two independent triage verdicts (2026-11-26) concur: this is the pm-dispatch-owned Scheduled Suggestions run vehicle, not a queue-lane acceptance task, and no new substantive work product has landed since the 2026-11-24 second-pass note.
+- FIXES I APPLIED: Added kind/chore (run vehicle / housekeeping); priority/low was applied in today's census pass and stands.
+- REMAINS: Nothing for lanes — leave open for the dispatch owner's scheduled runs.
+
+===== #8102 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A complete dated audit: Drew's rule ("all the providers renew themselves", 2026-11-09) stated up front, the three same-night defect instances that motivated it, and every door checked against the rule with the live-config method recorded.
+- GAPS: Label defects: no kind/* label, and the issue briefly carried two priority labels from today's census passes (priority/high over the standing priority/low — a parked audit record is not high priority). The audit's own remainder is a dated re-check: the park extends past the 2026-12-03 gate recorded in the thread.
+- FIXES I APPLIED: Added kind/security (credential/token-renewal surface); normalized priority to priority/low (removed the duplicate priority/high).
+- REMAINS: The dated acceptance re-check after 2026-12-03 — verify each provider still self-renews and record it here. No Drew decision needed.
+
+===== #5765 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Tracking epic with an accurate, verifiable checklist (rechecked 2026-11-27): closed children #5766, #5768 (M1), #5769 (M2), #5770 (M3), #5771; the design of record is PR #5764.
+- GAPS: It carried no kind/* label despite being a pure tracker. Open remainder, each with its own route: #5767 (Cloudflare target class — blocked, close-out demo outstanding), #5772 (VM guests — parked, host-proof remainder), #15827 (M4: pm-stack off the checkout — open, first slices in flight).
+- FIXES I APPLIED: Added kind/tracker.
+- REMAINS: Nothing at the epic level — it closes when #5767, #5772, and #15827 land.
+
+===== #5772 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The current-state inventory is exact (libvirtd enabled, zero guest definitions, the one microvm.nix `prometheus` seed and the flake's make-vm-configurations machinery), and the first deliverable already landed: PR #9186 (renderer decision, guest registry + mutable carve-out list with waiver rule, `deploy vm:` spec). Dependency #10083 is CLOSED.
+- GAPS: It carried no kind/* label. The sole remaining acceptance is not a repo slice: the live AMD-host lifecycle proof in `doc/2026-11-12_vm-guests-generation-discipline…`.
+- FIXES I APPLIED: Added kind/infrastructure. priority/normal + status/parked stand.
+- REMAINS: A dedicated quiesced AMD host window to run the lifecycle proof (create/start/stop/destroy a declarative guest end-to-end) and record it here. Host scheduling is Drew's call.
+
+===== #5773 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The design commitments are precise (two independently toggleable front-end stages in pipeline order, classical spell-correction mechanism with Damerau–Levenshtein + trigram candidates, planner/rewriter with provenance), and the gate ledger is maintained in the thread.
+- GAPS: None now. Original gates were #5774 + #5668 + #5733: #5668 CLEARED (closed 2026-11-17) and #5733 CLEARED (closed); the sole remaining blocker is #5774 (the query-time parameter surface where Stage 2's toggles live), and a native blocked_by edge to #5774 is recorded.
+- FIXES I APPLIED: None needed — priority/normal, kind/feature, status/blocked all accurate; edge verified present.
+- REMAINS: Nothing — this unblocks the moment #5774 lands; pickup then follows the body's stage plan.
+
+===== #5690 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Design scope is fully discharged with receipts: agent.events sink (PR #6762) and quota_records sink (PR #6655) MERGED, the nine-point design (PR #14109) merged 2026-11-24, and `doc/fleet/agent-events-turso.md` on main. The body's placement argument (§9: append-only ledgers are Turso staging natives) is evidence-backed with live row counts.
+- GAPS: None in the record. Sole remainder is Step 4: Postgres decommission of the two source tables.
+- FIXES I APPLIED: None needed — priority/normal, kind/design, status/blocked all accurate for the gated remainder.
+- REMAINS: Drew-gated: the Step 4 PG decommission needs a green PG window / Drew's go per the design doc. After the decommission is verified, this closes; the wave tracker is #6581.
+
+===== #5692 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Design scope discharged (PRs #5667, #5689, #13930 merged) and wave-1 shadow copy completed with exact parity (97,178 rows, 2026-11-06) — the migration evidence is stronger than most.
+- GAPS: The execution gate was prose-only: the consumer cutover (ingest/view repoint) is owned by umbrella #6581, and four shared staging tables also touch #5695's D1 tail — but no native blocked_by edge existed.
+- FIXES I APPLIED: Added a native blocked_by edge to #6581 (OPEN, status:in-review) so the cutover gate is machine-readable. priority/normal + kind/design + status/blocked stand.
+- REMAINS: The #6581 consumer cutover; then the curated-rows move completes and this closes. Nothing else is missing for pickup.
+
+===== #5693 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The migration itself is complete with receipts: cutover landed (PR #10047), design/closeout PR #13923 merged, and the retention math is explicit (last Postgres ci.events write 2026-11-06T18:00:26Z; 90-day boundary 2027-02-04 — verified not yet met, 2026-11-29).
+- GAPS: None. Sole remainder: dropping the read-only Postgres `ci.events` archive.
+- FIXES I APPLIED: None needed — priority/low, kind/design, status/parked all accurate for a date-gated remainder.
+- REMAINS: Two gates, both recorded: (1) the 2027-02-04 retention boundary must pass; (2) Drew's drop decision after it. Calendar + Drew item — no lane action before then.
+
+===== #5670 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Drew's §8 order is itemized as a live-items → destinations table (atlas_search.py → pkgs/atlas-search as the permanent Python reference, eval3.py + golden-311 → eval tooling, embed scripts → aggregator stages, wrapper retirement condition), and Phase 1 is complete (PR #14133).
+- GAPS: Label defects: no kind/* label, and the issue briefly carried two priority labels from today's census passes (priority/normal added over the standing priority/medium). Child state (per today's census pass): #14128 OPEN (atlas-ingest adapter gap → #14162), #14129 OPEN (atlas-backup → `fleet search backup`; PR #16813 in flight, closes after one nightly cycle on the verb), #14131 OPEN/parked.
+- FIXES I APPLIED: Added kind/infrastructure; normalized priority to the single standing band priority/medium (removed the duplicate priority/normal).
+- REMAINS: Nothing at the tracker level — pickup continues on #14128/#14129/#14131; the tracker closes when the outside copies are retired.
+
+===== #5674 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A properly decomposed design parent: parent protocol #2036 is CLOSED, child decision records #5808/#5809/#5810 are CLOSED, and the problem statement (canonical postcard wire schema + adapter family for non-UDP carriers) is precise about what it does not replace.
+- GAPS: None. Follow-on design tickets (1, 2, 3–8 per the triage record) carry the implementation path; no code fix belongs on this issue itself.
+- FIXES I APPLIED: None needed — priority/normal, kind/design, status/triaged all accurate.
+- REMAINS: Nothing — this design parent follows its follow-on tickets; pickup belongs there.
+
+===== #5695 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Complete and honest design record, including the counter-argument against its own move (54 rows may not justify a third platform) and the §9.4 Q2 gate stated up front.
+- GAPS: None remaining in the record. Gate history: §9.4 Q2 was ANSWERED (Drew, 2026-11-06), the D1 pilot EXECUTED and completed 54/54 rows verified (2026-11-07, loaded from the backup dump — no PG window needed), and the cutover design landed in PR #14113.
+- FIXES I APPLIED: None needed — priority/normal was applied in today's census pass and stands; kind/design + status/triaged accurate.
+- REMAINS: The cutover tail rides the #5692-headed migrations (see #6581 wave state) — no separate pickup on this issue. It stays open as the design home until the wave lands.
+
+===== #5696 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The body IS the complete decision record (9,384 chars): verified topology, the actual proxy path, and a reasoned verdict per eBPF use — data-path acceleration rejected for the current topology, observability deferred with named triggers T1–T4.
+- GAPS: None. Repeated triage (latest 2026-11-26) concurs: already settled, no follow-on packet.
+- FIXES I APPLIED: None needed — priority/low was applied in today's census pass and stands; kind/design + status/triaged accurate.
+- REMAINS: Nothing until one of triggers T1–T4 fires; then the observability half re-opens as its own implementation issue.
+
+===== #5783 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The homelessness argument is well-evidenced: #2343 (bridge) and #5686 (provider model) each scope the ESP32 platform questions OUT in their own words, and this issue owns exactly that gap (boards, provisioning, firmware lifecycle/OTA, power, field failure modes). The decision record is merged (PR #8001) and every input relation is settled (#2343, #5686, #5684, #5671 all CLOSED).
+- GAPS: The design cannot finish on settled inputs alone: the board/provisioning/OTA/power choices themselves are unsettled design decisions (per census lane CEN-C04's verdict today), and they are not enumerated as a pick-list anywhere on the issue.
+- FIXES I APPLIED: None needed — priority/low, kind/design, status/triaged all accurate.
+- REMAINS: Drew/design decisions on the platform choices (reference board posture, provisioning route, OTA/signing scheme, power behaviour) — once picked, the design completes from the merged record's skeleton. Flagged for Drew's decision list.
+
+===== #5774 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The principle is stated as a testable rule (anything not baked into storage is settable per query, identical names in CLI flags and the raw query format), with a v1 knob inventory (per-shard/global top-k, signal weights + multipliers, Jaccard depth/threshold, RRF k, stage toggles, hint override).
+- GAPS: State correction for pickers: the query-time parameter contract v1 has LANDED (PR #8259 merged 2026-11-10 — versioned defaults shared by CLI, raw SearchRequest and atlas-core; independent shard/global top-k; configurable RRF k and weights). What remains is not the contract but the evidence half: benchmark-derived defaults per the issue's purpose (values benchmarked without editing code), which is why the standing verdict is "blocked on evidence, not code" (CEN-C04, today). This issue also gates #5773 via a native blocked_by edge.
+- FIXES I APPLIED: None needed — priority/normal + kind/feature stand.
+- REMAINS: The benchmark/evidence pass over the landed knob surface to set proven defaults; then #5773 unblocks and this can close.
+
+===== #5534 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The design governs explicitly (design #2036, `doc/2026-11-01_design_id2036.md`), scope is bounded (pkgs/id + tests), and the current state is honestly recorded: messaging/envelope layer landed; the v1 relay protocol as specified is not fully landed. Labels were completed in today's census pass (app/id + kind/enhancement; priority/high + status/in-review stand).
+- GAPS: The unlanded relay remainder is not sliced anywhere — there is no bounded sub-issue a lane can claim against the design's relay sections, which is why this keeps drawing triage instead of implementation.
+- FIXES I APPLIED: None needed after today's label completion; this comment records the slicing gap as the pickup blocker.
+- REMAINS: Next step for whoever picks this up: cut the relay remainder into one bounded slice against the #2036 design doc (name the protocol sections it covers), implement it in pkgs/id with tests naming the design as oracle, and record the slice here. No Drew decision needed.
+
+===== #5523 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Design provenance is complete (#2283, `doc/2026-11-01_design_id2283.md`) and the scope boundary (pkgs/id + tests) is clear.
+- GAPS: The body's premise is stale and I am correcting it here: it claims "zero implementation / no jurisdiction logic anywhere in pkgs/id", but the hosted data-plane scaffold for #5199 merged in PR #5286 already implements a large part of design #2283 in `pkgs/id/hosted-worker` — `src/routing.ts` with fail-closed `parseJurisdiction` and per-user store scoping (scoping findings 2026-11-04, re-validated 2026-11-14). A cold picker would re-build what exists.
+- FIXES I APPLIED: None to labels (priority/normal + kind/enhancement accurate). This comment supplies the corrected current-state summary.
+- REMAINS: The umbrella remainder = the parts of #2283 the #5199 scaffold does not cover; next step is a gap pass diffing the design doc against pkgs/id/hosted-worker and filing the delta as bounded slices.
+
+===== #5451 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Acceptance is complete and testable: scheduled dry-run key-set diff against the committed mirror, drift surfaced as an app-filed issue with key NAMES only (never values), demonstrated once against a stale mirror and once against a fresh one.
+- GAPS: The blocker is operational, and I am recording it plainly because an earlier note today said "blocker: none found": the freshness workflow is gated (no BWS_FRESHNESS_ENABLED variable) and the repo has NO registered Actions runners (total_count=0, re-verified 2026-11-26 and 2026-11-28) — per the 2026-11-22 runner decision, no new runner and no flag change until an existing fleet-host runner holding Bitwarden access registers.
+- FIXES I APPLIED: None needed — priority/normal stands; the labels correctly show the parked state.
+- REMAINS: Infra decision: register a credentialed fleet-host runner (or revisit the flag/runner decision) — then the workflow enables and the two demonstrations in the acceptance can run. Flagged for Drew's list as an infra call.
+
+===== #5350 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Programme epic with an approved design of record (PR #5348), headline decisions in the body, and Gates A/B/C defined. All six step issues #5351–#5356 are CLOSED (re-verified today by two lanes).
+- GAPS: None in the record. The epic's only open gate is Gate C (the index-backend default), explicitly deferred pending paired A/B evidence.
+- FIXES I APPLIED: None needed — priority/high + kind/enhancement stand for Drew's ruled programme.
+- REMAINS: Drew-side: the Gate C A/B evidence lives in dezren39/hatch-personal#20 (OPEN, last updated 2026-11-12). When that evidence lands, Gate C is decided and the cutover remainder proceeds; no lane-executable slice remains on this epic until then.
+
+===== #5447 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The body is a complete removal brief: why the override exists (nixpkgs Haskell builder dropped pkg-config from build environments at the channel rev; the Cabal-7620 failure is quoted), where it lives (`nixos/environment/default.nix`, the nixpkgs-25 overlay extending haskellPackages.regex-pcre), and Drew's 2026-11-04 ruling that created it.
+- GAPS: It carried no kind/* label. The wait condition is external: stock haskellPackages.regex-pcre must build at the channel rev without the override.
+- FIXES I APPLIED: Added kind/chore. priority/low + status/parked + status/waiting-dependency accurately reflect the upstream wait.
+- REMAINS: Pickup when the channel rev updates: test-build stock regex-pcre; if it builds, delete the overlay override, rebuild the amd closure, and close this. No Drew decision needed.
+
+===== #5528 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Implementation issue with a named design (#3397 — jurisdiction-partitioned hosted worlds and world blobs) and an accurate status/in-progress; sibling #5523's census note today records the shared scaffold state in pkgs/id/hosted-worker.
+- GAPS: None structural found on recheck; progress is tracked in the thread against the design.
+- FIXES I APPLIED: None needed — priority/normal + kind/infrastructure stand.
+- REMAINS: Nothing — implementation continues per design #3397; closes when the partitioned worlds + blob paths land with tests.
+
+===== #6254 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A properly quantified pool flag: AA Intelligence Index 34.6 vs the seated Flash-class rungs, catalog pricing, and throughput — the trade is stated in numbers, not vibes, and the hypothesis is routed through the #1342 controlled-test mechanism as designed.
+- GAPS: None now. The gate was prose-only until the 2026-11-25 graph-hygiene pass; the native blocked_by edge to #1342 (OPEN) is verified present today, and the gate was re-verified 2026-11-28 (task 12499: #1342's controlled A/B acceptance is still incomplete).
+- FIXES I APPLIED: None needed — priority/low was applied in today's census pass and fits a speculative pool candidate; kind/feature + status/blocked accurate.
+- REMAINS: The #1342 controlled A/B (Hy4 vs Flash #high on real task batches, after a fresh opencode-go quota read). This flag lands or dies on that evidence — no Drew decision needed.
+
+===== #8583 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The replica itself is implemented (local SQLite coordination replica, merged PR #12692), and today's decision:v1 record (posted twice — a duplicate worth knowing about) assesses the remainder precisely: production claim selection and replica population/refresh semantics are required for the replica to function during database-down conditions.
+- GAPS: The label state contradicted the decision record: that record concludes "this is a design-level gap, not a queue-side blocker" (FDR-0013), yet status/blocked still stood.
+- FIXES I APPLIED: Removed status/blocked, per the decision record's own conclusion. The native blocked_by edge to #8581 stays — slice 3's contract is a genuine dependency for the db-degraded mode, and the decision did not dispute it. priority/high stands.
+- REMAINS: The design work itself: specify production claim selection + replica population/refresh semantics, then wire them. Pickup-ready as a design-then-implement slice under parent #8575.
+
+===== #7938 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Implementation home with the design of record linked in the body (#5780 design doc), the product shape summarized in one paragraph (thick local-first client, Kotlin/Compose shell around a Rust client-only core, hardware-backed Ed25519 where a real-device spike proves it), and slices tracked as children.
+- GAPS: None structural. Slice state (2026-11-27): slice 1 complete; slice 2 (identity/enrollment spike, child #15842) implemented — PR #15856 opened with the Keystore verdict and envelope-fallback default, with owed on-device confirmation runs named in the spike record; slice 5 still gated on #1831.
+- FIXES I APPLIED: None needed — priority/normal, kind/feature, status/in-progress all accurate.
+- REMAINS: Nothing — pickup continues on the child slices (#15842's review/merge next); this tracker closes when the v1 slices land.
+
+===== #7849 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Most of the #5874 §8 scope has landed with receipts: event kinds/folds, acceptance plumbing and stale-base review (PRs #14895, #15294), terminal text/CLI flows (PRs #15292, #15384). The decision record (PR #7848) is the named oracle, and the body's timing note is honest (prioritisation is a separate decision, possibly months out — hence priority/low).
+- GAPS: The sole remainder — the GUI half of §8 item 3 (talk-page resolution markers + proposal review) — has a real detail gap, found by the 2026-11-27 packet checkpoint: pkgs/id/crates/id-web has NO talk-page route or page, and pkgs/id/web has no talk-page UI, so there is nothing to render a ThreadProjection into yet. Supplying the missing detail here: the GUI slice must be re-scoped as (a) a talk-page route + page shell in id-web/id web, then (b) resolution markers + proposal review rendering on it. It cannot be picked up as a single rendering slice until (a) exists.
+- FIXES I APPLIED: None to labels (priority/low + kind/feature accurate). This comment adds the re-scoping detail above.
+- REMAINS: File/claim slice (a) when the #5874 timing decision activates this track; (b) follows. No Drew decision needed beyond the standing prioritisation call.
+
+===== #7574 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Scope is crisply bounded (per-world budgets, control-traffic priority, grant-time admission control) with the design section pinned (#5787 §4), and the trigger discipline is exemplary: trigger T3 has been re-verified firsthand twice on 2026-11-28 and has NOT fired.
+- GAPS: None. The wait is the design: T3 requires phases 1–2 landed plus a recorded spill-host fairness case (a host actually holding >1 spilled world); #7572 and #7573 are still OPEN and #5685 has no fairness case recorded.
+- FIXES I APPLIED: None needed — priority/low, kind/enhancement, status/parked + status/waiting-dependency all accurate.
+- REMAINS: Nothing until T3 evidence appears; then reproduce the design #5787 §7 oracle first, per the recorded wake condition.
+
+===== #6827 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Empirically verified facts (CLI v1.0.33 on scratch DBs: no rename verb, forks inherit mode, the export/import conversion procedure), and delivery is tracked honestly: acceptance 1 MET (the canonical rule "every new fleet Turso DB is born --tursodb" is the headline of `doc/fleet/turso-databases.md`, landed 2026-11-08), and the runbook slice landed 2026-11-28 (PR #16435: --tursodb on all three runbook creation commands; 3 bare creates → 0).
+- GAPS: None. The tracker remains open for one external reason: the holdout conversions + the absence of a native verb.
+- FIXES I APPLIED: None needed — priority/low + kind/infrastructure accurate.
+- REMAINS: Nothing until Turso ships a rename/mode-convert verb; then the holdout DBs convert without export/import. External wait, no Drew decision.
+
+===== #6816 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Drew's #1258 rulings are quoted in the body (all PM-stack state to Supabase muse-dev2, nothing laptop-only, tested cold restore within 4h, backup cadence), acceptance is checkboxed, and the routine/backup dependencies are explicitly consumed-not-duplicated (#1514, #3869).
+- GAPS: The remainder's ownership was only in the thread: all code-shaped slices are merged on main and the acceptance artifacts exist; the live cutover + first laptop-off drill are owned by #15008 (OPEN, status/blocked), gated on the #1752 end-state decision and a provisioned replacement target + ops window. No native edge recorded that chain.
+- FIXES I APPLIED: Added a native blocked_by edge to #15008 so the cutover gate is machine-readable. priority/high stands (Drew's standing rulings).
+- REMAINS: Drew: the #1752 end-state decision; then #15008's cutover + drill window. Nothing code-shaped remains here.
+
+===== #8231 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Precise compaction contract from the merged design (PR #8225 §8): successor-shard re-pack under §4 rules, whole-shard deletion only when every version is retired, never edit in place, tombstones stay in hot metadata per #6026 §4.4 — with a byte-identical-restore acceptance via cold-roundtrip-verify.
+- GAPS: It carried no kind/* label, and its gate ledger needed today's state: the fan-in edges are #8227 (now CLOSED), #8229 (now CLOSED), #8230 (OPEN); the fourth named gate #6041 is CLOSED and satisfied. The sole remaining prerequisite is #8230 — which this census just unblocked (its own prerequisites closed), so the chain is finally moving.
+- FIXES I APPLIED: Added kind/feature. status/blocked correctly stays while #8230 is open.
+- REMAINS: Nothing — pickup order is now mechanical: land #8230 (cold-roundtrip-verify), then this compaction slice per design §8.
+
+===== #6307 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Outline step with an explicit entry condition and deliverable (refined outline + next-step breakdown), correctly chained: native blocked_by edge to #6306 (OPEN) verified present.
+- GAPS: None. The chain state, verified 2026-11-27: #6304 (v1, in review) → #6305 (v2) → #6306 (v3) → this v4. No design work is appropriate here until #6306's design lands.
+- FIXES I APPLIED: None needed — priority/low, kind/feature, status/blocked + status/waiting-dependency all accurate for the chain tail.
+- REMAINS: Nothing — this step's turn comes when #6306 closes with its design recorded.
+
+===== #6306 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Same disciplined outline form as its chain siblings (entry condition, deliverable, F12.13 chaos scope: partition/heal, host death mid-session, replica lag with the journal as arbiter), with a native blocked_by edge to #6305 (OPEN).
+- GAPS: Label tangles from earlier passes were fixed in today's census (contradictory status/needs-triage and queue/blocked removed by CEN-C05); on my recheck the remaining set — status/blocked + status/waiting-dependency — is coherent.
+- FIXES I APPLIED: None needed after today's fixes — priority/low + kind/feature stand.
+- REMAINS: Nothing — resume after #6305 closes with its design recorded; then this v3 outline is the pickup.
+
+===== #6305 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The v2 outline scope is concrete (journal snapshot/compaction policy, presence and fan-out budgets, degradation ladder behind the #553 metrics), chained by a native blocked_by edge to #6304 (OPEN, status/in-review — the actively-worked chain head, PR #15906).
+- GAPS: Two defects were fixed in today's census pass (CEN-C05): a duplicate priority pair (priority/low removed; priority/high stands as the immediate successor in the active ladder) and a stale queue/claimed from queue task 13039, which a 2026-11-29 stall record shows has sat claimed 20d+ by an ended lane. The queue-side claim itself is a queue matter, noted here for the record.
+- FIXES I APPLIED: None needed after today's fixes.
+- REMAINS: Nothing — when #6304's design lands, this v2 outline is the next pickup in the ladder.
+
+===== #6304 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The ladder's active head: v1 design scope is measurable (generator + harness at 10x/100x world sizes; join/replay/frame/memory on laptop-class and server-class hosts; deliverable = design doc + first measured limits table), and open PR #15906 records the current many-worlds admission wall and the outstanding qualified server-class run.
+- GAPS: Label pairs flagged by the 2026-11-25 graph-hygiene audit were resolved in today's census pass (duplicate priority pair and status pair cleaned; priority/high stands).
+- FIXES I APPLIED: None needed after today's fixes — status/in-review is accurate while PR #15906 is open.
+- REMAINS: The qualified server-class run to complete the limits table, then merge #15906; that unblocks #6305 (v2) down the ladder.
+
+===== #6277 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Active core-topic umbrella with a live frontier: v1 #6287 and v2 outline #6288 CLOSED; the v4 step's entry condition was met and its design MERGED 2026-11-28 (PR #16496, `doc/2026-11-28T06-10-00Z_design_id6290_open_discovery_v4/`), with the next-step breakdown filed (#16499 subscription budgets, #16500 curator attestations, #16501 local reputation, #16502 hosted transparency/appeals under #1067).
+- GAPS: None. v2 public-registry design #10712 remains OPEN with its prerequisites — that is the other live frontier thread, recorded in the 2026-11-27 revalidation.
+- FIXES I APPLIED: None needed — priority/normal, kind/feature, status/triaged all accurate.
+- REMAINS: Nothing — work proceeds on #10712 and the #16499–#16502 breakdown; this umbrella follows.
+
+===== #6073 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Complete per-switch step list including the config-store establishment duty (this ticket creates the lab/switches/<hostname>/ home if none exists), parent epic #6066 carries the build-out sequence, and the hands:v1 marker names the owner action.
+- GAPS: A sequencing contradiction in the record, flagged rather than papered over: the #6066 epic's proposed sequence puts the Dell switches (stage 2) BEFORE edge routing + mesh (stage 3), but this ticket's hands:v1 marker (from the 2026-11-22 #12234 sweep, citing Drew's 2026-11-12 sequence remark) says switch 1 goes in AFTER #6067 (edge routing) and #6068 (mesh) — while #6067's own body says it is sequenced after the switches are racked, and #6067 already carries native blocked_by edges to the switch tickets. I have NOT added the marker's edges: #6073 → #6067 on top of #6067 → #6073 would create a blocked_by cycle in which neither ticket can ever start.
+- FIXES I APPLIED: None to labels (priority/normal, kind/chore, status/blocked stand) — deliberately no edge change until the sequence is confirmed.
+- REMAINS: Drew: one-line sequence confirmation — switches before edge routing (epic order), or router/mesh first (marker order)? Then the edges get drawn to match, and the on-site racking proceeds in that order.
+
+===== #6071 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The one ambiguity in Drew's dictation was settled by his own ruling (2026-11-05: "DXO10" = Celestia DX010; title/checklist corrected), the model-confirmation checkbox is done, and the remaining checklist is purely physical (rack/mount ×3, power + network, label each).
+- GAPS: None in the record. Drew deferred the install on 2026-11-05 ("not today") with no date.
+- FIXES I APPLIED: None needed — priority/normal, kind/chore, status/blocked all accurate.
+- REMAINS: Drew, on-site: install the 3 Celestia DX010 units and record the install here. No fleet lane can perform or verify it.
+
+===== #6070 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The dictated item is preserved verbatim with the fleet's interpretation recorded openly ("four more rack units / items to rack — correct it here if wrong"), and the acceptance requires the four items to be identified on the ticket.
+- GAPS: The four items are UNIDENTIFIED — the fleet cannot identify them remotely, and the recorded interpretation may itself be a dictation garble. That identification is the one owner action; everything else (rack, power/network, label) is on-site work at the same pass.
+- FIXES I APPLIED: None needed — priority/normal + kind/chore accurate; no blocked status applies (the gate is identification, recorded here).
+- REMAINS: Drew, on-site: name the four items (or correct the interpretation), rack them, and record what they turned out to be here.
+
+===== #6068 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Small, complete physical ticket: rewire mesh nodes onto the new plant, verify coverage/roaming, record final placement + config changes. The old escalation gate is answered (Drew, 2026-11-12) and is not re-asked.
+- GAPS: The sequencing was prose-only: the body says "after edge routing" and the thread names #6067 (edge routing + rewire) as the sequencing blocker, but no native blocked_by edge existed.
+- FIXES I APPLIED: Added a native blocked_by edge to #6067 (OPEN). priority/normal + kind/chore stand.
+- REMAINS: Drew, on-site, after #6067: rewire the mesh and record placement/config here. Sequencing for #6073 (switch 1) runs through this ticket.
+
+===== #5893 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A design ticket with a two-confirmation acceptance, honestly tracked: confirmation 1 is DONE (the per-scenario tier table, derived from the landed #5892 catalogue by the §2 rules, recorded in the CI-tiering record via PR #15048).
+- GAPS: None. Sole remainder: §5 confirmation 2 — per-metric scheduled bench numbers — waits on the first stored server-baseline/v1.0 run. That is an evidence gate, not missing specification.
+- FIXES I APPLIED: None needed — priority/normal, kind/design, status/blocked all accurate.
+- REMAINS: The first stored server-baseline/v1.0 run; when it exists, confirmation 2 completes and this closes. No Drew decision needed.
+
+===== #5760 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A real audit against Drew's rule ("any binaries we run should be built using Nix"), with the fleet binary's build provenance documented per copy (store-built brokers; laptop ~/.local/bin; sandbox ~/tools/fleet musl static-pie).
+- GAPS: Label defects: no kind/* label, and the issue carried two priority labels (priority/high + priority/low). Substance: the tracked scope is DISCHARGED — all four tracked non-Nix pieces are CLOSED (#5343 laptop-agent rehome, #5604 search serve role, #5703 quota recorder, #5697 SSH recovery path), per today's CEN-C04 recheck. What remains is not repo work: (1) verify the sandbox binary refresh actually took (this seat's fleet binary has been pin-reverted and keeper-restored repeatedly — the drift is live), and (2) establish a deployed-binary drift check so lag is detected instead of audited by hand.
+- FIXES I APPLIED: Added kind/infrastructure; normalized priority to priority/high (removed priority/low) — the remaining drift-check item gates every lane's tooling, as today's queue-leg work showed.
+- REMAINS: (1) Verify the sandbox binary refresh; (2) land a deployed-binary drift check (keeper-side comparison against the keeper reference build is the natural home). Then this audit tracker can close.
+
+===== #5756 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Measured problem statement (trips.jsonl n=1149: warm call p50 369ms with daemon work 1–11ms — transport ≈99% of cost) and real delivery: the mux implementation plus the step-5 acceptance harness (probe PR #15865; runner PR #16001, `scripts/fleet/proxy-mux-acceptance.sh`), loopback-verified (warm p50 ~115µs, 128 concurrent streams, 0 failures, 328/328 trip IDs).
+- GAPS: None in the record. The four §6 LIVE thresholds remain unverified — they need the live sandbox↔laptop pair as the measurement venue, and the 2026-11-28 re-probe found the laptop reachable again after an unreachable interval.
+- FIXES I APPLIED: None needed — priority/normal, kind/performance, status/in-progress all accurate.
+- REMAINS: Run the acceptance harness against the live pair and record the four §6 thresholds here; then this closes. Venue item (live laptop window), not a Drew decision.
+
+===== #5755 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Authoritative shard map in the body (29 TursoDB scan shards + 2 content stores, tier/chunk counts, the #5669 restore record as source), and delivery is substantially landed: slice 1 fan-out/merge/ShardedBackend (PR #6661), follow-ups #6662/#6664/#6665/#5668 CLOSED, #6666 serve/snapshot wiring merged via PR #11216 except its slice 3.
+- GAPS: The sole remaining scope was named only in the thread: #11213 (persistent embedded replicas), with no native edge.
+- FIXES I APPLIED: Added a native blocked_by edge to #11213 (OPEN). priority/normal + kind/feature stand.
+- REMAINS: Nothing — this parent tracker closes when #11213 lands (same remainder as #6666 criterion 3).
+
+===== #5753 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Unusually well-evidenced research/design: the archaeology actually found the artifacts (Drew's Dec-2023 pkgs/mappy/migrations/limit.kdl scratchpad; the two unadopted KDL Discussions #344/#362), Packet A is COMPLETE (kdl-rs fork vendored at pkgs/id/vendor/kdl via PR #14296, annotation slots + kdlx parse/lint verified on main), and Packet B1 slice 2a LANDED (PR #15749 merged 2026-11-27, diff verified confined to the vendored fork).
+- GAPS: None found on recheck — the packet structure carries the remaining work.
+- FIXES I APPLIED: None needed — priority/normal, kind/design, status/in-progress all accurate.
+- REMAINS: Nothing — pickup continues with the next packet/slice per the thread's packet map.
+
+===== #5715 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Cleanly bounded follow-up: the producer side is built and verified (producer + 6/6 tests), the prerequisite contract (#3977) is CLOSED with the freshness /publish seam merged and verified intact on current main, and the scope guard is explicit (do not edit the external scheduler from this repo).
+- GAPS: None in this repo. Sole remainder: apply the recorded step 2c (comment 6851269052) to the LIVE orchestration-pass schedule, plus next-run verification — that surface belongs to the external keep-the-four-repos-healthy goal/cron, not to developing-today/code and not to a person.
+- FIXES I APPLIED: None needed — priority/normal + kind/feature accurate.
+- REMAINS: The scheduler owner applies step 2c to the live orchestration-pass and verifies the next run publishes after durable commit. Flagged in my census report as a cross-surface item for the owning goal.
+
+===== #5203 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Well-scoped measurement programme (authoritative per-direction WAN byte counter preserved across router reboots; provider metrics for Cloudflare/R2/Workers/Turso with measured-vs-estimate discipline; monthly report into the existing billing surface), parented to #5030 with the observability umbrella #1090 named.
+- GAPS: The next-slice gate was decision-record-only: the 2026-11-22 decision:v1 blocks the next code slice on #1097 until physical evidence identifies the deployed WAN-facing NIC/interface (topology doc gates on #1080/#1097), and the body's own prerequisites are #1084 (addressing/fabric plan) + the #5030 design review — but no native blocked_by edge existed.
+- FIXES I APPLIED: Added a native blocked_by edge to #1097 (the decision-named gate for the next slice). priority/normal, kind/infrastructure, status/in-progress stand.
+- REMAINS: Physical evidence from the lab (deployed WAN NIC/interface, via #1097) unblocks the next slice; #1084 and the #5030 ratification proceed in parallel on their own issues.
+
+===== #5082 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The symptom evidence is precise (four routes, ~12.0s empty-reply deaths with curl exit 52, the 5.1s degraded successes, /program HTML regrown to 1.16MB), the steward now watches these surfaces every run, and the queue disposition is merged_verified with the residual tracked in #10383 — this stays open as the umbrella tracker.
+- GAPS: It carried no kind/* label, and (per CEN-C03's note today, which also added the missing priority/high) the body's evidence set is from 2026-11-03: nothing in the record confirms whether the ~12s empty-reply deaths still reproduce today.
+- FIXES I APPLIED: Added kind/bug.
+- REMAINS: First step for whoever picks this up: re-probe the four routes (/board, /api/board.json, /api/overview.json, /frag/overview) against the live aggregator and record timings here; if the deaths no longer reproduce, the umbrella can close against the #10383 residual; if they do, the fresh evidence restarts the fix track.
+
+===== #5065 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Complete, bounded scope: emit `babysitter-escalation:v1` on all three channels (cycle report, bound-issue agent note, queue-task park reason at ladder step 4) with the §4 field set from the #2021 design doc, so escalations become countable, routable, and auditable.
+- GAPS: None found on recheck (CEN-C03 concurs today: scope and acceptance complete, no blocker).
+- FIXES I APPLIED: None needed — priority/normal + kind/enhancement + status/triaged accurate.
+- REMAINS: Nothing — ready for pickup as a single bounded implementation.
+
+===== #5060 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The gap is named precisely (the OpenDesign provider reads a managed session credential the OpenCode server cannot hold; the Meta leg already complies via GET /api/credential), and the route is DECIDED: Drew's 2026-11-15 decision:v1 approved option (a) — scoped OpenCode-owned session-cookie/workspace credential with provider-only quota API, secrets via provider tooling.
+- GAPS: None in the record. The blocker is implementation in the fork: the OpenCode fork server exposes no quota/usage surface and no credential shape that can hold the OpenDesign session cookie, so the ask cannot yet terminate at the server as the 2026-11-03 ruling requires.
+- FIXES I APPLIED: None needed — priority/high, kind/design, status/blocked all accurate.
+- REMAINS: The fork slice (server-side quota surface + session-credential shape, in the OpenCode fork) — after it lands, the OpenDesign leg repoints and this closes. No new Drew ruling needed unless the termination requirement itself is revisited.
+
+===== #5030 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The design this issue asked for is DELIVERED: traffic classification, tunnel topology, budgets, and failure matrix — lane-reviewed and merged in PR #8399 (2026-11-11); `fleet queue verify-disposition 5030` returns merged_verified. The constraint framing (2 Gbps symmetric fiber is the scarce resource) is recorded in the body.
+- GAPS: None in the design work. The issue remains open for exactly one step: final acceptance routes through Drew's review (user/review).
+- FIXES I APPLIED: None needed — priority/normal was applied in today's census pass; kind/infrastructure accurate.
+- REMAINS: Drew: ratify (or send back) the merged egress design. On ratification this closes; child #5203's measurement programme already proceeds against it.
+
+===== #5008 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Correctly drawn dependency fan-in: native blocked_by edges to #1744 (phase 2, OPEN), #5006 (phase 3, OPEN), #5007 (phase 4, OPEN), with the fourth edge #5005 (phase 1) CLOSED — verified in the 2026-11-25 graph-hygiene pass and re-verified today. Scope respects the single-writer rules per component/table.
+- GAPS: None. This is the last phase of epic #3142 by its own design ("the last phase to start"), so the block is ordering, not missing work.
+- FIXES I APPLIED: None needed — priority/normal, kind/enhancement, status/blocked all accurate.
+- REMAINS: Nothing until phases 2–4 (#1744, #5006, #5007) land; then the inspect/pause/repair surface is the pickup.
+
+===== #8242 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Drew's ruling is recorded (Antithesis declined 2026-11-10; "we should just consider ways to do deterministic simulations"), and the evaluation scope is exactly bounded (written comparison + recommendation).
+- GAPS: None. The issue was stale-open: census lane CEN-C05 re-verified firsthand today that the stated scope is complete and every implementation slice the recommendation produced has landed — evaluation delivered (task 20104); slice 1 synctest pilot (PR #15062 merged); slice 2 record-and-replay transport seam (PR #15153 merged 2026-11-25); slice 3 opt-in TraceCapture + redaction before persistence (PR #15843 merged 2026-11-27). No further next work is named on the issue.
+- FIXES I APPLIED: Closed as completed on the evidence above (C05 flagged it for owner-lane closure; the evidence is airtight).
+- REMAINS: Nothing. If a further slice is ever intended, it needs its own filing.
+
+===== #8427 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The problem was precisely diagnosed from #6167 §5 (the heartbeat dies with the gateway, so the watch must live outside OpenClaw), with a bounded scope and a drill requirement.
+- GAPS: None. The issue was stale-open: census lane CEN-C05 re-verified firsthand today — the off-box watch is built and live (15-minute probe from outside OpenClaw), the schedule registry matches (PR #12705 merged 2026-11-23), the controlled drill was executed 2026-11-22 21:03–21:11 CST with a full timestamped log on this issue, and the watch has since done its job on a real event (it surfaced the current OpenClaw gateway outage, down since 2026-11-28, in the main chat). The stale status/parked was already removed in today's pass; status/in-review stood.
+- FIXES I APPLIED: Closed as completed on the evidence above.
+- REMAINS: Nothing — the watch is a standing live mechanism now, not an open work item.
+
+===== #8479 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The finding is verified with counts/classes only (no content reproduced): the shard-set boundary is clean (0 secret-bearing rows across all 29 internal DBs; the secret tier holds exactly its labeled set), and the violation is located precisely — 638 secret-bearing chunks co-resident in the production monolith and a full local replica, standing since 2026-11-11.
+- GAPS: None in the record. I concur with CEN-C05's note today (which added the missing priority/high): the remediation cannot start because the remediation DECISION has not been made, and the 2026-11-28 revalidations confirm no purge has been executed (staging gate via #5670 still in flight, re-checked without data access).
+- FIXES I APPLIED: None needed after C05's priority fix — priority/high, kind/enhancement, status/in-progress stand.
+- REMAINS: Drew's decision, stated plainly: (a) purge the secret-bearing rows from the production monolith and local replicas (destructive), or (b) reclassify the monolith/replicas as secret-tier storage and amend the standing rule ("secret material exists ONLY in the 2 secret DBs"). Until it is recorded, no lane can execute either path. Flagged at the top of my census report's decision list — this is the group's one live secret-boundary exposure.
+
+===== #5535 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Bounded implementation issue (design #2048 governs; scope pkgs/id + tests), with an honest current-state line: documents + note-links landed; the multiplayer wiki layer is incomplete. Drew's Q3 read-authority gate is DECIDED (public-by-default with arbitrary group/user grants).
+- GAPS: Two defects fixed here: (1) the issue carried two priority labels (priority/normal + priority/medium); (2) status/blocked was stale — its recorded dependency #3819 (durable multiplayer checkpoints/merges, phase 3) is now CLOSED (completed; verified via the API today — lane 0415-H's acceptance audit closed it 2026-11-29), so the block has cleared.
+- FIXES I APPLIED: Removed status/blocked (UNBLOCKED — #3819 closed); normalized priority to the single band priority/normal (removed priority/medium).
+- REMAINS: Nothing — ready for pickup: phase 3 multiplayer docs/wiki behaviour per design #2048, on top of the landed documents + note-links and the now-closed #3819 checkpoint/merge foundation.
+
+===== #7573 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The staleness contract is specified testably (every read carries its replay watermark; beyond the lag bound the replica refuses with retryable `replica-behind`; read-your-writes/monotonic reads against the client's last acknowledged position; presence only as ephemeral TTL'd unjournaled data).
+- GAPS: One gate was prose-only: the body's issue dependency #3805 is CLOSED (satisfied), trigger T2 is an event gate (first production spill, or measured stale/refused reads at the holder — no edge applies, per the 2026-11-25 hygiene pass), but phase 1 (#7572, in flight) is an issue gate with no native edge.
+- FIXES I APPLIED: Added a native blocked_by edge to #7572 (OPEN). priority/low + kind/enhancement + status/blocked stand.
+- REMAINS: Nothing until T2 fires and #7572 lands; then this phase-2 slice is the pickup, per design #5787 §3.
+
+===== #7572 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Delivery is nearly complete with receipts: trigger T1 has fired (#3804, #3805 closed), all five implementation slice PRs are merged (#14749, #14991, #15041 et al.), and acceptance criteria 1–2 pass — three independent lane checks today concur (including Felix lane 0640-I's premise check this morning).
+- GAPS: None in the record. Sole remainder: the Q2(b) game-day evidence — failover measurements from a DEPLOYED environment, which cannot be produced from a checkout.
+- FIXES I APPLIED: None needed — priority/high, kind/enhancement, status/blocked all accurate for an evidence-gated remainder.
+- REMAINS: A deployed-environment game day: run the failover sequence (fence → select → grant at epoch+1 → replay barrier → resume) on a real deployment, record the measurements here, and this closes. Venue item, not a Drew decision.
+
+===== #7297 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Drew's 2026-11-07 branch-disposition ruling is recorded verbatim in substance, the per-repo triage protocol is defined (one triage task per repo pilot queue; per-PR validate → close-with-reason or route to finish/merge), and the code slice is verified SATISFIED (2026-11-24 second pass + 2026-11-26 re-verification: no open PR in developing-today/code references this batch; salvages #8047, #8616, #7940 et al. merged).
+- GAPS: It carried no kind/* label despite being a pure cross-repo tracker (with 1,921 comments of batch record). The remaining slices belong to the opencode / openchamber / nix repo batches — outside this repo.
+- FIXES I APPLIED: Added kind/tracker. priority/low stands.
+- REMAINS: The opencode/openchamber/nix slices close on their own repos' triage; this tracker closes when the last repo slice reports in. Nothing for a code-repo lane.
+
+===== #7079 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The audit Drew ordered (2026-11-07, after the 766 verification found only 8 of 766 "done" tasks truly done) has a recorded first tranche in the body (5,236 closed issues across 4 repos; 200 sampled at the 766 evidence standard; 183/200 legitimate-linked), and the remainder is well-defined with a durable resume point (lane 1737-F's 2026-11-28 triage).
+- GAPS: kind/enhancement was plainly wrong for a closure-audit tracker. (Today's census pass already cleaned the triple status labels + queue pair down to status/in-progress + queue/queued, which matches reality.)
+- FIXES I APPLIED: Replaced kind/enhancement with kind/tracker. priority/normal stands.
+- REMAINS: Nothing — the audit remainder continues from the recorded resume point; this tracker follows the tranches.
+
+===== #7030 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The problem is proven, not asserted: the broker claimed lowest-number-first while Drew's label design maps expedite⇒90 / next-up⇒70 (verified against turso_queue.rs on four dates), so Drew's expedite set was systematically deprioritized. The fix chain is landed: brief ratified, label-mapping fix merged (PR #12755, 2026-11-23), live-store re-band recorded (PR #12464), #12744 closed.
+- GAPS: None in the record. Two narrow remainders (per CEN-C05's consolidation today): (1) the running broker is still pre-fix, so acceptance item 2's live producer-path readback waits on the broker deploy; (2) the #12228 soak — which completes today, 2026-11-29 ~17:10Z.
+- FIXES I APPLIED: None needed — priority/critical stands (Drew's expedite set is the fleet's top priority class by definition); status/in-review accurate while the readback is outstanding.
+- REMAINS: Deploy the fixed broker build, run the live readback, and record the #12228 soak result; then this closes. The broker deploy is the same seat-binary-refresh item tracked in my census report.
+
+===== #7013 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The watch design (v1) is recorded at filing, the rationale is concrete (deprecations and stealth refreshes silently rot pool/burn math), and the implementation has landed: PR #15857 merged (verified on main 2026-11-27), with follow-on #14236 owning the landing/reconciliation of one orphaned commit's watch artifacts (commit 3f6e88b18 — not on main, no PR; explicitly no rebuild planned).
+- GAPS: It carried no kind/* label despite being a standing watch tracker for a tracked goal.
+- FIXES I APPLIED: Added kind/tracker. priority/normal stands.
+- REMAINS: Nothing at the tracker level — the weekly watch runs from the landed implementation; #14236 carries the artifact reconciliation.
+
+===== #8465 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The coverage guard is landed (`guardedMain` in pkgs/mcpx/internal/e2e evaluating the runtime ledger against api.Ops()/cli.Commands() after every full suite run), the five exempted CLI features are named (embeddings, feedback, proxy, scripts, skills), and the burn-down LANDED: PR #11240 merged 2026-11-17 delivered the running-group integration coverage, and the five exemption lines are verified gone from `feature_coverage_exemptions.txt` on current main (2026-11-27).
+- GAPS: The recorded close condition "remains gated" in two 2026-11-27 verdicts, but neither verdict names what the gate is on this issue — a picker cannot tell from the thread what final evidence closes it. Recording the gap plainly here: the missing artifact is a final full-suite coverage-ledger run on current main showing zero exemptions for this group, attached to this issue.
+- FIXES I APPLIED: None needed — priority/normal + kind/test accurate.
+- REMAINS: Run the full mcpx suite once on current main and record the clean ledger verdict here; then this closes. No Drew decision needed.
+
+===== #6286 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Standard Phase 14 outline form (scope, entry condition, deliverable), correctly chained: native blocked_by edge to #6285 (OPEN) verified present.
+- GAPS: None. Chain state: #6284 (v2) delivered its outline but remains open with children in flight → #6285 (v3) not started → this v4 outline is not yet due (re-verified 2026-11-28: do not start it).
+- FIXES I APPLIED: None needed — priority/low + kind/feature accurate.
+- REMAINS: Nothing — this step's turn comes when #6285's design is written.
+
+===== #6285 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Outline scope is concrete (live-world migration between hosts, F12.13 read-replica replication, F12.11 multi-node sessions), chained by a verified native blocked_by edge to #6284 (OPEN).
+- GAPS: An old duplicate-priority flag (priority/high + priority/low, flagged 2026-11-25) is resolved on recheck — only priority/low stands, matching its Phase 14 ladder siblings. #6284's outline and breakdown are delivered but #6284 remains open with children in flight, so this rung has not started (CEN-C04 concurs today).
+- FIXES I APPLIED: None needed on recheck.
+- REMAINS: Nothing — resume when #6284 closes with its design recorded.
+
+===== #6024 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The research deliverable exists and is honest about its limits: an answered-provisional three-zone posture is on record, and the counsel-question packet (PR #7804) is merged — expressly without ratifying the posture. Family links (#5977, #5979, #5984, #5986) and the parent (#6018) are all named.
+- GAPS: None in the research. Children #6053–#6056 are CLOSED; the decision child #6052 is OPEN and parked (its own gate recorded there).
+- FIXES I APPLIED: None needed — priority/normal, kind/design, status/triaged all accurate.
+- REMAINS: Drew: ratify (or amend) the three-zone ingestion posture — the decision is routed through #6052. On ratification, the external-corpus gates downstream (#6025's scope exclusions) settle.
+
+===== #6018 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Canonical programme tracker with an auditable statement inventory (S1–S40 with per-statement dispositions) and children closed into it as they complete. Child census (2026-11-27, re-verified today): CLOSED — #6019, #6020, #6022, #6023, #6026, #6027, #6028 (7 of 11).
+- GAPS: None at the tracker level. Open children carry the remainder, each with its own gate: #6021 (boundary remediation wave — see #8479's Drew decision), #6024 (licensing gate — decision routed via #6052), #6025 (first-pass corpus — blocked on #3125), #6029 (embed provenance audit — repair filing gated on #3125).
+- FIXES I APPLIED: None needed — priority/normal + kind/tracker accurate.
+- REMAINS: Nothing — the tracker closes when its four open children do.
+
+===== #5678 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A design-to-make-designs programme that actually delivered: the competitor feature matrix is merged (PR #7887), and all cluster/importer design children are closed (#5837–#5848, #6439 — including AI-over-notes and Joplin), verified 2026-11-27.
+- GAPS: None. The remaining downstream implementation lives outside this programme, principally #6513 (Notion importer, OPEN — slices landing).
+- FIXES I APPLIED: None needed — priority/normal + kind/design accurate.
+- REMAINS: Nothing — this programme tracker follows #6513 and any further follow-on designs it spawned.
+
+===== #4919 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A measured adoption problem, not a vibe: the mechanism landed with #1582 (completion records support pool/model/effort/cost_usd), and the meta-reviewer measured 1 of 846 post-landing completions carrying any telemetry keys (task 6525, mostly nulls), with model_hint non-null in 0 of 5,743 payloads.
+- GAPS: The code chain was independently re-verified complete (lane 1437-G stand-down, 2026-11-27: no authorable slice remains) — what is missing is adoption evidence: completions across worker paths actually carrying the fields at scale, which the #1340 meta-reviewer measures.
+- FIXES I APPLIED: None needed — priority/normal + kind/infrastructure accurate.
+- REMAINS: Operational rollout: worker completion paths (queue complete callers, lane runbooks) must pass pool/model/effort/cost on every completion; the meta-reviewer's next windows are the verification. This closes when adoption is measured, not when code lands.
+
+===== #4904 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The blocker is documented with everything a human needs: tenancy signup stuck "in progress" for drewrypope@gmail.com, support refs CPCOE-29381 (internal) and follow-ups 261024-000583 / 261026-001280, the "on" cloud account name as given, and the constraints (signup in Drew's own browser; no virtual/prepaid cards; no VPN/proxy). Always Free terms are re-verified in the body.
+- GAPS: None in the record — nothing here is automatable until sign-in works (explicitly independent of #5203, per that issue's decision note).
+- FIXES I APPLIED: None needed — priority/low + kind/infrastructure + status/blocked accurate.
+- REMAINS: Drew (hands): finish the parked OCI signup's final step in your browser on the laptop and note the tenancy name here — or work the Oracle support chat citing both follow-up refs. Then the Always Free provisioning in the body is fleet work.
+
+===== #4825 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Fully specified slice: the four v1 anomaly classes (burn-without-progress, single-session dominance, unattributed growth, + completeness rules) with thresholds as named constants with tests per the design note (`doc/spend-rollups-design-1259.md`), surfacing through the EXISTING alert throat (pm-stack/aggregator/src/alerts.ts, #3676) into Needs-you — no new notification path. A verification leg already landed (PR #16533 merged 2026-11-28: cost-anomaly presentation test suite).
+- GAPS: The dependency is real but not edge-shaped: the body says "Depends on the rollup-store slice of #1259" — #1259 is the design issue; its rollup-store implementation slice is the actual gate, so no native blocked_by edge to #1259 itself would be truthful. Recorded here so no picker mistakes the design issue for the blocker.
+- FIXES I APPLIED: None needed — priority/normal, kind/feature, task/triage all accurate.
+- REMAINS: Land the #1259 rollup-store slice; then this slice is pickup-ready as specified (parent epic #1184).
+
+===== #6299 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Standard Phase 14 outline form (conformance suite as a public kit, capability-provider SDK F13.7, registry listing for shells), correctly chained: native blocked_by edge to #6298 (OPEN) verified present.
+- GAPS: None. The ladder state: #6297 (v2) delivered its outline and stands in-review as the slice container; #6298 (v3) is parked on it; this v4 waits on #6298.
+- FIXES I APPLIED: None needed — priority/low, kind/feature, status/blocked + status/waiting-dependency all accurate.
+- REMAINS: Nothing — this step's turn comes when #6298's design is written.
+
+===== #6298 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Outline scope is evocative and bounded (the ESP32 wing as an id shell: join a world, show a screen, send input — a physical terminal on the same contract), chained by a native blocked_by edge to #6297 (OPEN; edge added by the 2026-11-25 hygiene pass).
+- GAPS: A duplicate priority pair (priority/high + priority/low, flagged 2026-11-25) was resolved in today's census pass — priority/low stands, matching the ladder.
+- FIXES I APPLIED: None needed after today's fix — status/parked accurately reflects the wait on #6297's child ladder.
+- REMAINS: Nothing — resume when #6297's v2 child ladder completes and this v3 outline comes due.
+
+===== #6297 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The v2 outline is DELIVERED (decision record on the issue), its entry condition holds (v1 #6296 CLOSED, design PR #8243 merged), and the issue now correctly stands as status/in-review — the open container for its child slices, which continue independently (the temporary queue/claimed label was properly removed 2026-11-26 when no direct queue task remained).
+- GAPS: None found on recheck.
+- FIXES I APPLIED: None needed — priority/low + kind/feature + status/in-review all accurate.
+- REMAINS: Nothing — this container closes when its child slices land; #6298 (v3) is gated on that ladder.
+
+===== #6067 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Physical ticket with the fleet config-home duty stated (edge router config stored in the same home the switch tickets establish), related fabric work linked (#1084), and correct native blocked_by edges to #6073, #6074, #6075 (all OPEN) added by the 2026-11-25 hygiene pass.
+- GAPS: A sequencing contradiction elsewhere in the set, flagged on #6073 (not here): the #6066 epic order puts switches before edge routing (this ticket's own body agrees — "after the Dell switches are racked and configured"), while #6073's hands marker claims the reverse. The edges on THIS issue match the epic and its body, so they stand; the marker on #6073 is the outlier Drew should confirm.
+- FIXES I APPLIED: None needed — priority/normal, kind/chore, status/blocked all accurate; edges verified present.
+- REMAINS: Drew, on-site, after the switches: rewire the edge, reconfigure routing, verify WAN/LAN + DHCP/DNS, store the config. Sequencing confirmation requested on #6073.
+
+===== #6066 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The build-out epic carries Drew's story and a proposed sequence (racking → switches → edge routing + mesh → interconnect → cluster), with children owning the work: CLOSED #6076, #6078; OPEN in sequence — #6070, #6071, #6073, #6074, #6075, #6067, #6068, #6077 (all physical, Drew on-site), plus prerequisite power work #1105 and cluster bootstrap #1086 open beyond the ticket set.
+- GAPS: One contradiction inside the set, flagged on #6073: its hands marker reverses the epic's switches→routing order. Drew's one-line confirmation is requested there; the epic's order is the plan of record until he says otherwise.
+- FIXES I APPLIED: None needed — priority/normal, kind/chore, status/triaged accurate for a tracking epic.
+- REMAINS: Drew's on-site passes, in the epic's sequence; the epic closes when the cluster is up on the stable network.
+
+===== #6052 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The decision content is READY: the three-zone posture is fully reasoned from the GitHub ToS §D analysis (own repos clear; external repos Drew participated in = private personal search, no redistribution; external public bulk = private personal search only, factual metadata always safe), with the research source and the parent gate (#6024) linked.
+- GAPS: None in the analysis. The decision is parked: two verify passes record it parked on #6066, and a native blocked_by edge to #6066 (OPEN) was added 2026-11-25 so the wait is machine-readable.
+- FIXES I APPLIED: None needed — priority/normal, kind/design, status/waiting-dependency all accurate.
+- REMAINS: Drew: make the call on the three-zone posture when the sequence reaches it (the #6066 park is the recorded sequencing). This is the decision child that settles the #6024 licensing gate.
+
+===== #6029 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The requested audit is COMPLETE (task 10396) and should not be rerun — the corpus (107,639 chunks) was measured against the #3125 provenance standard (`repo@hash:path` or source-system marks), and the repair buckets A–E are the defined remainder.
+- GAPS: None. The repair filing is gated: buckets A–E are filed and routed only after #3125 (provenance registry phase 1) closes; the native blocked_by edge to #3125 (OPEN) is in place.
+- FIXES I APPLIED: None needed — priority/normal, kind/chore, status/blocked all accurate.
+- REMAINS: Nothing until #3125 closes; then file/route repair buckets A–E from the completed audit. Parent programme: #6018.
+
+===== #6025 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The ingestion scope is enumerated exactly (the full repo estate delta-safely, all findable docs including the #5981 sweep's untracked material, and dezren39/cairn), and the readiness ledger is maintained: all other gates are CLOSED (#6019, #6021, #6028, #5981, #6023, #10412), with #6024's scope exclusion (external-repo comments stay out) correctly applied.
+- GAPS: None. Sole blocker: the #3125 provenance/occurrence gate (OPEN) — slices 6–7 merged, but slice 8 (end-to-end serve-path verification) is not closed out; its proof PR #14545 is OPEN and mergeable but not merged. Native blocked_by edge to #3125 verified present.
+- FIXES I APPLIED: None needed — priority/normal, kind/enhancement, status/blocked all accurate.
+- REMAINS: Merge/close out PR #14545 + #3125 slice 8; then the first-pass ingestion is the pickup. Parent programme: #6018.
+
+===== #5685 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Programme umbrella with a completed decomposition: six of seven children are CLOSED (#5891, #5892, #5894, #5895, #5896, #5897), each carrying part of the shared load/measurement machinery the design argues for.
+- GAPS: None. Sole remainder: child #5893 (CI tiering), itself blocked on the first stored server-baseline run (see its census note).
+- FIXES I APPLIED: None needed — priority/normal, kind/design, status/triaged all accurate.
+- REMAINS: Nothing — this umbrella closes when #5893 closes.
+
+===== #5007 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Phase scope is well-formed (backlog state derived from Supabase + GitHub; markdown becomes a generated view; consumers keep the same shape during transition; flip only after the derived view matches), and phase 1 (#5005) is CLOSED.
+- GAPS: Its ordering gate was prose-only: the thread names phase 2 (#1744, OPEN) as "the ordering dependency this phase follows", and its sibling phases (#5006, #5008) both carry native edges to #1744 — this one didn't. (status/waiting-dependency was added in today's census pass, matching the siblings.)
+- FIXES I APPLIED: Added a native blocked_by edge to #1744. priority/normal + kind/enhancement stand.
+- REMAINS: The P0/P1 migration-plan preconditions plus #1744's shared-table migration; then the derived-backlog build + live-stack demonstration + reversible flip per the acceptance.
+
+===== #5006 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Phase scope is careful (snapshots land as DB rows first, served JSON derived, shape unchanged, file pipeline kept until the DB path is verified — no big-bang), and the gate was narrowed firsthand 2026-11-28: Move-1 venue #6815 is CLOSED, leaving #1744 as the gate; the native blocked_by edge to #1744 (OPEN) is in place.
+- GAPS: None. The migration-plan preconditions P0 (pmp_links backup legs) and P1 (target schema vetted against pm-stack/SHARED-SCHEMA-MAP.md) are named in the body.
+- FIXES I APPLIED: None needed — priority/normal, kind/enhancement, status/blocked + status/waiting-dependency all accurate.
+- REMAINS: Nothing until #1744 lands and P0/P1 are confirmed; then the DB-first flip is the pickup. Phase 5 (#5008) and phase 4 (#5007) share the #1744 gate.
+
+===== #4989 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: All preparatory work is verified done and the write window is fully specified: the project is byte-identical to the post-repair tree (PR #2730), dns_config.yaml holds 151 records, and the plan posture is clean and re-verified read-only 2026-11-26 (exit 0; 0 to add, 0 to change, 1 to destroy — the phantom state entry this issue exists to clear; terraform.tfstate.enc sha256 unchanged, Jan-2025 serial-84 snapshot).
+- GAPS: None. The split from #1860 was done precisely so the read-only issue could close while this write window waits for its own authorization (#1860: "NO apply without Drew's explicit go-ahead").
+- FIXES I APPLIED: None needed — priority/normal, kind/infrastructure, status/blocked all accurate.
+- REMAINS: Drew's explicit go-ahead for the DNS apply window: clear the phantom state entry, re-save the encrypted state, and decide the 9 unmanaged developing-today.com records. Flagged on my census decision list.
+
+===== #4986 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The framework artifact is fully specified (the four placement-record fields — option, rule, pool_read_at with the ≤60-minute measurement gate, supervision — and the closed option set), so placements become re-auditable rather than vibes.
+- GAPS: It carried no kind/* label. Acceptance state needs one correction to today's earlier census summary: acceptance item 4 (the weekly audit sample) has LANDED — published as a dated record via PR #16629 (merged 2026-11-29T02:11Z, lane 1952-C). Remaining: item (a) — the placement record emitted on the queue-worker handoff path (PoC PR #10915 reviewed and accepted for rollout) and the OpenChamber dispatcher path.
+- FIXES I APPLIED: Added kind/infrastructure. priority/normal stands.
+- REMAINS: Roll the placement record out to the two remaining emission paths (queue-worker handoff, OpenChamber dispatcher); then all four acceptance items are met.
+
+===== #4921 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The failure mode is documented with a correction ledger (two windows, 6 corrections, each traced to a single unreliable read — fabricated, truncated, or carried over from a prior run's probe file), so the fix's acceptance is measurable: zero single-read recordings.
+- GAPS: None in the specification. State has been unchanged since 2026-11-26 — the two-agreeing-reads gate simply hasn't been implemented in the steward's recording path yet.
+- FIXES I APPLIED: None needed — priority/normal + kind/infrastructure accurate.
+- REMAINS: Nothing — ready for pickup: implement the two-agreeing-on-disk-reads requirement before any queue-health figure is recorded in the pool-change ledger (hidden_files/pool-change-ledger.md machinery), keeping the append-only correction path for anything that still slips through.
+
+===== #8408 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Ownership is cleanly split (this issue owns enforcement; #5203 owns counters/meters/reports — no duplicate dashboard), acceptance is testable (admission/shaping at the actual WAN scheduler, budget-threshold holds, provider hard-wall margins, 95% pause of deferrable jobs), and the dependencies are edge-shaped: native blocked_by edges to #5030 (OPEN) and #5203 (OPEN) verified present; the third named dependency #1084 is CLOSED (satisfied).
+- GAPS: An old duplicate-priority flag (priority/normal + priority/low) is resolved on recheck — only priority/low stands. No implementation has started, correctly: both gates are open.
+- FIXES I APPLIED: None needed on recheck.
+- REMAINS: Two gates: (1) Drew's ratification of the #5030 egress design (PR #8399 merged 2026-11-11; ratification pending — flagged on my census decision list); (2) #5203's authoritative measured metrics. Then implementation is the pickup.
+
+===== #8324 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: This is a Scheduled Suggestions dispatch container, and its record is complete: the pass it tracks ran 2026-11-13 (lane code-d, bounded gh-API form) and its only filing, #9602, is CLOSED (completed 2026-11-18). Three re-checks (2026-11-17, 2026-11-24, 2026-11-26/27) concur: no follow-on.
+- GAPS: It carried no kind/* label.
+- FIXES I APPLIED: Added kind/tracker (it is a tracking container, per the #5648 container precedent). priority/low stands.
+- REMAINS: Nothing — the container stays open as its run's tracking record; no new survey or filings belong here.
+
+===== #8282 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The scope has the right safety shape (template bundles reference programs by identity + content hash, never silently re-hosted binaries; strip rules are explicit and manifest-recorded — member lists, credentials/secrets, per-user data, grants stripped by default; a template never carries another user's identity material), with the design of record cited (#6278, decision D5).
+- GAPS: One label anomaly worth the holder's eye: the issue carries `status:in-review` (with a colon) rather than the fleet's usual `status/in-review` spelling — left untouched in this pass rather than guessed at. State note: slice 6 LANDED (PR #15979 merged 2026-11-27, verified by fleet-command run 45961836667 at the exact head); the issue was auto-closed by the PR's closing linkage and correctly REOPENED the same day, because per the PR body slice 6 does not complete this issue.
+- FIXES I APPLIED: None needed — priority/normal + kind/enhancement accurate.
+- REMAINS: The full durable round-trip (export → import as a working world) and the remaining acceptance, in later slices. Ready for the next slice.
+
+===== #7011 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The question is Drew's and it is empirical by design (find the concurrency sweet spot where the sandbox VM finishes the most work per credit — 95% CPU with 35 completions beats a ground-to-halt box), with a baseline already taken (2026-11-07) and a sampled-profile plan. Execution issue for tracked goal goal_8c75ed164542.
+- GAPS: It carried no kind/* label. Venue/gate state is precise: the sweep must run on the sandbox VM itself (4 vCPU — laptop/Actions venues cannot answer it), gated on a quiet window; the last check from the VM (2026-11-28) found the gate NOT met on memory only.
+- FIXES I APPLIED: Added kind/research. priority/normal + status/parked stand.
+- REMAINS: Nothing but the quiet window: when the sandbox VM is idle enough, run the sampled load sweep at stepped concurrency, record the sweet spot here, and fold it into delegation practice. No Drew decision needed.
+
+===== #6992 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The outage report is evidence-grade: both write endpoints (POST /v1/sessions, POST /v1/tasks) answering 502, four consecutive days of failing scheduled runs cited by run ID, and the structural point made plainly — the failure-recovery path dispatches through the same dead service.
+- GAPS: None in the record. State update from today's census (CEN-C05, re-verified firsthand): THE OUTAGE IS STILL LIVE — the newest deduped recurrence (2026-11-29T13:09Z, run 46265780075) now fails with HTTP 530 / error 1033, and a further recurrence at 14:49Z today shows the main-broken watcher unable to file its own breakage through pm-dispatch. Down since 2026-11-04.
+- FIXES I APPLIED: None needed — priority/high + kind/bug stand (a month-long dead dispatch service whose consumers include breakage-filing itself).
+- REMAINS: Restore the pm-dispatch service (the 530/1033 signature points at the tunnel/origin being down, not the app logic), then verify both endpoints answer and the daily upstream sync completes. First step for the picker: check the service's origin/tunnel health before touching code.
+
+===== #6972 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The flag is filed exactly as the mechanism intends: a hypothesis for the controlled-test mechanism (#1342), not an order — with the quantified trade (Beam 1.0 AA II 17.7 → 17.73 on two consecutive pulls, down from 30 at seating; bandmates priced on the same pulls) and an explicit "no config change is proposed by this issue".
+- GAPS: None. The wait is edge-shaped: native blocked_by edge to #1342 (OPEN) verified present.
+- FIXES I APPLIED: None needed — priority/low, kind/feature, status/triaged + status/waiting-dependency all accurate.
+- REMAINS: Pool-composition owns the decision: Beam is currently priced as wall-insurance pending the R31 scout re-lead test. The flag resolves when #1342's mechanism evaluates it — no lane action and no Drew decision needed here.
+
+===== #6284 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: This rung's own deliverable is COMPLETE: entry condition met (#6283 CLOSED, v1 design merged via PR #10692), the refined custody & lifecycle outline posted (task 13294, 2026-11-16), and the dependency-ordered next-step breakdown filed (task 21493, 2026-11-23). Its recorded dependency edge (#10695) is CLOSED/satisfied.
+- GAPS: None. The rung stays open because its breakdown children are in flight (Q1 #13739 CLOSED; Q2 #13744 OPEN/in progress, with the rest of the child set tracked on the issue) — CEN-C04 concurs today. That is also what gates #6285 (v3) downstream.
+- FIXES I APPLIED: None needed — priority/low + kind/feature accurate.
+- REMAINS: Nothing at this rung — it closes when its breakdown children land.
+
+===== #6282 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A Phase 14 core topic whose version ladder is now COMPLETE: v1 #6308 CLOSED (2026-11-18), v2 #6309 CLOSED (design via PR #13749), v3 #6310 CLOSED (outline via PR #14469), v4 #6311 CLOSED as completed (creator-ecosystem outline on main via PR #16614, 2026-11-28) — each with its follow-on children filed.
+- GAPS: None found on recheck.
+- FIXES I APPLIED: None needed — priority/low + kind/feature accurate for a core-topic tracker.
+- REMAINS: Nothing at the topic level — the v4 breakdown children (#16615–#16618) carry the forward work; this tracker follows them.
+
+===== #6281 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: A Phase 14 core-topic umbrella with real measurements already banked: the first 10x stress run #13087 is CLOSED (PR #15095 merged; recorded result: 256 active-world hub ceiling).
+- GAPS: None. Open children carry the remainder: #6304 (v1 design) and #13088 (100x feasibility — itself gated on the #13087 record, now available). The reference-laptop run noted as outstanding on #13087's record is a venue item for that child, not this umbrella.
+- FIXES I APPLIED: None needed — priority/low + kind/feature accurate.
+- REMAINS: Nothing — the umbrella follows #6304 and #13088.
+
+===== #5964 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Drew's requirement is stated with its trust chain intact (the server compiles user code itself — never trusted pre-compiled; placement + hot-swap on tick boundaries; capability-gated), as V3 of the #5955 programme (statements S36–S38, S45). Its two recorded dependency edges (#5995, #5996) are both CLOSED/satisfied.
+- GAPS: None. Implementation is landing in slices, verified on the thread: server compile/capability gate (PR #14243), interface hash/activation checks (PR #15458), compile cache (PR #15478), publish/swap registry (PR #15581), per-user sandbox instances + tick-boundary state restore (PR #15756), slice-6 call path `FunctionHost::call` with trap isolation (PR #15973).
+- FIXES I APPLIED: None needed — priority/normal + kind/design accurate.
+- REMAINS: Two named follow-ups: crash recovery and budget integration. Then this V3 stage closes, and with it the #5955 programme.
+
+===== #5955 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The programme tracker for Drew's 2026-11-04 worlds mega-brief carries the full decomposition record (113 statements, S1–S113, each mapped to a child or an existing issue), and delivery is nearly complete: 11 of 12 mapped children are CLOSED (#5956, #5957, #5958, #5959, #5960, #5962, #5965, #5966, #5970, #5977, #5987).
+- GAPS: None. Sole remaining child: #5964 (dynamic user functions, V3) — open with its crash-recovery + budget-integration remainder, slices landing.
+- FIXES I APPLIED: None needed — priority/normal + kind/design accurate.
+- REMAINS: Nothing — this tracker closes when #5964 closes.
+
+===== #5648 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: The record is unambiguous and repeatedly verified: this issue is a Scheduled Suggestions dispatch container (its body is the dispatch prompt, not a change request), its run outputs #5649 and #5650 are both CLOSED, and six prior triage passes plus today's CEN-C04 pass all reach the same verdict — stale, not a work item, nothing remains to implement.
+- GAPS: One genuine ambiguity the passes disagree on, recorded plainly: #8324's container note cites THIS issue as the precedent for containers staying OPEN as tracking records, while CEN-C04's note today recommends closing this one. Both positions are on record; the class rule needs one word from Drew rather than another lane's guess.
+- FIXES I APPLIED: None — deliberately: closing a tracking container against a cited precedent is Drew's call, not a census fix. priority/low stands.
+- REMAINS: Drew, one line: close stale Scheduled Suggestions containers when their run outputs are closed (this one first), or keep them open as records (the #8324 precedent)? Flagged on my census decision list. Either way, no work item exists here.
+
+===== #5536 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Active implementation umbrella with receipts: phases A–C landed (#3800/#3801/#3802), phase E quote/linked-batch builder (PR #5777), slice-1 gateway wiring (PR #14798 merged, closes #14393), and a fresh code-level scoping against current main (2026-11-26, design doc §3 invariants / §4 phases A–G). The governing rule is stated in the body: if implementation shows design #2063 wrong, file a design amendment rather than diverging silently.
+- GAPS: It carried two priority labels (priority/high + priority/normal). Nothing in the record marks this as expedite-class or unblocking work — it is sound feature implementation in progress, the default band, matching its sibling implementation issues from the same filing batch (e.g. #5535 at priority/normal).
+- FIXES I APPLIED: Normalized priority to the single band priority/normal (removed priority/high). kind/feature + status/in-progress stand.
+- REMAINS: Nothing — ready for the next slice: file and land the slice-2 packet (production binding of the conversion engine + the rate-authorisation flow per design #2063, doc/2026-11-01_design_id2063.md).
+
+===== #4604 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Standing tracker for the git-hygiene-sweep job (filed to close acceptance box 5 of #1371), verified live at filing and re-verified since: the schedule registry records git-hygiene-sweep ENABLED on its 4-hour cadence (doc/fleet-schedule-registry.md), and each run's reconciliation outcome is recorded where the job's instruction requires.
+- GAPS: None. This tracker stays open BY DESIGN — its acceptance is a continuing condition (job enabled + outcomes recorded), not a finish line.
+- FIXES I APPLIED: None needed — priority/normal + kind/infrastructure accurate.
+- REMAINS: Nothing — the sweep's runs are the ongoing evidence; if the job is ever retired, this tracker closes with it.
+
+===== #6290 =====
+Census 2026-11-29 (Felix):
+- STRENGTHS: Standard Phase 14 outline form, and this rung actually finished: entry condition met (v3 design merged via PR #16144; #6289 closed as completed 2026-11-28), refined outline posted on this issue 2026-11-28 with tightened scope and open questions answered or explicitly deferred, the v4 design record merged (PR #16496, doc/2026-11-28T06-10-00Z_design_id6290_open_discovery_v4/), the next-step breakdown filed and linked (#16499, #16500, #16501, #16502, #16503), and the Phase 14 principles check done in the design record.
+- GAPS: None. The issue was stale-open: census lane CEN-C05 re-verified every acceptance criterion firsthand today and flagged it for owner-lane closure; the remaining work lives in the five follow-on issues, which carry their own priorities.
+- FIXES I APPLIED: Closed as completed on the evidence above.
+- REMAINS: Nothing — follow-ons #16499–#16503 carry the forward work.
+

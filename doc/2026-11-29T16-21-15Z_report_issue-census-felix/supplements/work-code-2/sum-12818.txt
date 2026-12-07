@@ -1,0 +1,19 @@
+=== ISSUE 12818 ===
+TITLE: id(phase-14): shells v2 slice 2 — TUI client feature completion on the shell contract (#6297)
+STATE: open  ID: 6551553861
+LABELS: status:in-review, kind/feature, user/review, priority/normal, work/assigned, meta/protocol-gap, epic/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+Follow-on slice 2 of the More shells v2 outline ([#6297](https://github.com/developing-today/code/issues/6297); record `doc/2026-11-23T03-17-14Z_design_more_shells_v2/`, PR #12816). Scope source: #1071 (native TUI client, ratatui).
+
+First deliverable is the TUI's capability statement (decision D3 in the outline): frames sent, server frames presented, capability providers declared, exclusions named. Then feature completion: the full text-native world-session workflow (join, read, act, reconnect under the v1 history-identity rule) at parity with the browser shell's text surface. Done = conformance on the recorded session plus behavioral completion checks for that workflow.
+
+Refs #6297
+Refs #1071
+
+--- COMMENTS (last 4) ---
+2026-11-26T22:42:23Z dezren39: Claimed by lane 11, 2026-11-26T22:42Z  Taking the next piece of the TUI feature completion: the deterministic three-panel text projection the statement describes (room/object selector, room/document, chatroom), as a pure
+2026-11-26T22:51:48Z dezren39: Merged in PR #15755 (squash bb80abf63): `id_tui_shell::present` projects a folded session onto the three panels (room/object selector, room/document, chatroom), with every host string made escape-free. Remote run 4590657
+2026-11-27T22:01:07Z developing-today-fleet[bot]: ## Behavioral completion landed (slice-2 item c) — #16307 merged  Live-host behavioral tests are on main via #16307 (merge `fd0228cf`, bot-merged after the remote suite run went green). This issue stays open: the shipped
+2026-11-27T23:03:39Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+--- BLOCKED_BY ---

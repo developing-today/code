@@ -60,6 +60,42 @@
 //! [`MAX_BLOBS`], [`MAX_BLOB_TOTAL_BYTES`]); a write past a bound is
 //! refused with `bad_args` and a reason, and stores nothing.
 //!
+//! `http.fetch` (#1062, F12.5) is one request, `{"url":U}`, answered
+//! with `{"url":U2,"status":N,"body":"<base64>","body_bytes":N}`
+//! where `U2` is the URL that produced the response after any
+//! followed redirects and the body travels base64 like `blob`
+//! content. It is the first outward-facing provider and is **off by
+//! default**: it registers [`DefaultCeiling::Excluded`], so no
+//! default ceiling names it, and the executor additionally refuses
+//! any host outside the admin allowlist
+//! (`WorldLimits::http_fetch_hosts` in the worlds crate, empty by
+//! default) before connecting. Redirects are followed manually, at
+//! most [`MAX_HTTP_FETCH_REDIRECTS`] hops, and every hop must pass
+//! the same allowlist check — no redirects off the list. URL,
+//! response, timeout and rate bounds are
+//! [`MAX_HTTP_FETCH_URL_BYTES`], [`MAX_HTTP_FETCH_RESPONSE_BYTES`],
+//! [`MAX_HTTP_FETCH_TIMEOUT_MS`] and [`MAX_HTTP_FETCH_BURST`] per
+//! [`HTTP_FETCH_RATE_WINDOW_MS`]. A fetch is an effect, not world
+//! state: it journals nothing, and replay never sees one.
+//!
+//! `notify` (#1062, F12.5) is one request, `{"text":T}`, answered
+//! with `{"sequence":N}`: a user-visible outbound notification,
+//! committed to the world's event stream as a `Notification`
+//! event (host-authored, participant 0) and broadcast to the
+//! world's sessions — not a chat line: it never enters chat
+//! history, and the join projection shows it to every participant,
+//! not only chat readers. Like `http.fetch` it is **off by
+//! default** ([`DefaultCeiling::Excluded`]); unlike a fetch its
+//! target is fixed — the world's own users — so there is no
+//! allowlist, and the volume control is a rate bound instead:
+//! at most [`MAX_NOTIFY_BURST`] attempts per
+//! [`NOTIFY_RATE_WINDOW_MS`] per world. The text takes the
+//! `chat.say` bound (the world's `chat_bytes` limit) and the chat
+//! sanitizer. The notification is journaled before its result is
+//! delivered, as the ordinary committed event it is, so it
+//! survives restarts at its sequence and is never delivered twice
+//! across a reopen.
+//!
 //! The server answers each new request with
 //! `{"cap":"result","id":"r1","ok":true,"value":...}` (or `"ok":false` with an
 //! `"error"`), and each subscription with its own events
@@ -115,6 +151,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+
+use crate::cap_class;
 
 /// Version of the `wants` document the host understands.
 pub const WANTS_VERSION: u64 = 1;
@@ -296,665 +334,29 @@ pub struct ProviderManifest {
     /// namespace with an excluded default ceiling (see
     /// [`ProviderManifest::side_contract_violation`]).
     pub side: ProviderSide,
+    /// The capability class this provider's name maps to for
+    /// change-notice disclosure: an id in the shipped class table
+    /// ([`crate::cap_class::CAP_CLASSES`]), carried as registry data —
+    /// never derived from the name (#5999 §2.4). A name whose class
+    /// assignment has not been designed yet carries
+    /// [`crate::cap_class::CLASS_UNKNOWN`] and so always discloses,
+    /// until a design pass assigns it a class.
+    pub class: &'static str,
 }
 
-/// Existing catalog entries as full manifests. The macro generates the
-/// compatibility [`CATALOG`] view from this one source of truth.
-macro_rules! define_provider_registry {
-    ($(
-        $name:literal => {
-            version: $version:expr,
-            kind: $kind:expr,
-            argument_schema: $argument_schema:expr,
-            bounds: $bounds:expr,
-            required_scope: $required_scope:expr,
-            default_ceiling: $default_ceiling:expr,
-        },
-    )+) => {
-        /// All statically registered production providers, in stable catalog
-        /// order. The registry assembles [`CATALOG_ENTRIES`] from this list so
-        /// feature-gated, registry-only providers can join without touching
-        /// the production entries.
-        pub const PRODUCTION_CATALOG_ENTRIES: &[ProviderManifest] = &[
-            $(ProviderManifest {
-                name: $name,
-                version: $version,
-                kind: $kind,
-                argument_schema: $argument_schema,
-                bounds: $bounds,
-                required_scope: $required_scope,
-                default_ceiling: $default_ceiling,
-                side: ProviderSide::Host,
-            }),+
-        ];
+mod catalog;
+mod client;
+mod purity;
 
-        /// Compatibility view of the provider registry's ordered names.
-        pub const CATALOG: &[&str] = &[$($name),+];
-    };
-}
-
-/// Argument schema for providers that take no arguments.
-const NO_ARGUMENTS: &[ProviderArgument] = &[];
-/// Argument schema for `chat.say`: one required `text` string.
-const CHAT_SAY_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "text",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Argument schema for `chat.history`: an optional `count`.
-const CHAT_HISTORY_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "count",
-    value_type: ArgumentType::UnsignedInteger,
-    required: false,
-}];
-/// Argument schema for `records.read`: optional `prefix` and `after`.
-const RECORDS_READ_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "prefix",
-        value_type: ArgumentType::String,
-        required: false,
-    },
-    ProviderArgument {
-        name: "after",
-        value_type: ArgumentType::String,
-        required: false,
-    },
-];
-/// Argument schema for `schedule.at`: a required `id` and `at`, plus the
-/// optional recurrence pair `interval_ms` / `count` (#1355): a recurring
-/// schedule names both, a one-shot schedule names neither.
-const SCHEDULE_AT_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "id",
-        value_type: ArgumentType::String,
-        required: true,
-    },
-    ProviderArgument {
-        name: "at",
-        value_type: ArgumentType::UnsignedInteger,
-        required: true,
-    },
-    ProviderArgument {
-        name: "interval_ms",
-        value_type: ArgumentType::UnsignedInteger,
-        required: false,
-    },
-    ProviderArgument {
-        name: "count",
-        value_type: ArgumentType::UnsignedInteger,
-        required: false,
-    },
-    ProviderArgument {
-        name: "world",
-        value_type: ArgumentType::String,
-        required: false,
-    },
-];
-/// Argument schema for `schedule.cancel`: one required `id` string.
-const SCHEDULE_CANCEL_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "id",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-
-/// Bounds shared by simple request providers: the argument byte cap.
-const COMMON_REQUEST_BOUNDS: &[ProviderBound] = &[ProviderBound::ArgsBytes(MAX_ARGS_BYTES)];
-/// Bounds for `chat.say`: argument bytes plus the world chat byte limit.
-const CHAT_SAY_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::WorldLimit("chat_bytes"),
-];
-/// Bounds for `chat.history`: argument bytes plus the history line cap.
-const CHAT_HISTORY_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::Items(MAX_CHAT_HISTORY_LINES),
-];
-/// Bounds for `records.read`: argument bytes plus the page byte cap.
-const RECORDS_READ_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::ResponseBytes(MAX_RECORDS_RESULT_PAGE_BYTES),
-];
-/// Argument schema for `kv.get` and `kv.delete`: one required `key`.
-const KV_KEY_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "key",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Argument schema for `kv.set`: a required `key` and `value`. Values
-/// are arbitrary JSON; the schema's `Object` kind names the
-/// structured-payload slot, and the executor accepts any JSON value
-/// while bounding its serialized size ([`MAX_KV_VALUE_BYTES`]).
-const KV_SET_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "key",
-        value_type: ArgumentType::String,
-        required: true,
-    },
-    ProviderArgument {
-        name: "value",
-        value_type: ArgumentType::Object,
-        required: true,
-    },
-];
-/// Bounds for `kv.get`: argument bytes, the key cap, and the value cap
-/// the single returned value must fit.
-const KV_GET_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_KV_KEY_BYTES),
-    ProviderBound::ResponseBytes(MAX_KV_VALUE_BYTES),
-];
-/// Bounds for `kv.set`: argument bytes, the key cap, and the entry cap.
-const KV_SET_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_KV_KEY_BYTES),
-    ProviderBound::Items(MAX_KV_ENTRIES),
-];
-/// Bounds for `kv.delete`: argument bytes plus the key cap.
-const KV_DELETE_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_KV_KEY_BYTES),
-];
-/// Argument schema for `blob.get` and `blob.delete`: one required
-/// `hash`, the blob's content address.
-const BLOB_HASH_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "hash",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Argument schema for `blob.put`: a required `data`, the content as
-/// a base64 string. The executor decodes it and bounds the decoded
-/// size ([`MAX_BLOB_BYTES`]).
-const BLOB_PUT_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "data",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Bounds for `blob.put`: argument bytes and the blob-count cap. The
-/// content cap is on the decoded bytes, which the argument byte cap
-/// already over-bounds (base64 is longer than the content).
-const BLOB_PUT_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::Items(MAX_BLOBS),
-];
-/// Bounds for `blob.get`: argument bytes, the address cap, and the
-/// encoded-content cap the single returned blob must fit.
-const BLOB_GET_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_BLOB_ID_BYTES),
-    ProviderBound::ResponseBytes(MAX_BLOB_ENCODED_BYTES),
-];
-/// Bounds for `blob.delete`: argument bytes plus the address cap.
-const BLOB_DELETE_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_BLOB_ID_BYTES),
-];
-/// Bounds for `schedule.at`: argument bytes, id bytes, pending cap, and horizon.
-const SCHEDULE_AT_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_SCHEDULE_ID_BYTES),
-    ProviderBound::Items(MAX_PENDING_SCHEDULES),
-    ProviderBound::HorizonMillis(MAX_SCHEDULE_HORIZON_MS),
-];
-/// Bounds for `schedule.cancel`: argument bytes plus the id byte cap.
-const SCHEDULE_CANCEL_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::IdentifierBytes(MAX_SCHEDULE_ID_BYTES),
-];
-/// Bounds for tick providers: the interval cap plus the world tick floor.
-const TICK_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::Items(MAX_TICK_INTERVALS),
-    ProviderBound::WorldLimit("min_tick_ms"),
-];
-/// Argument schema for `loc.position`: an optional precision ceiling in
-/// whole metres. A fix less precise than the ceiling is refused with
-/// `outside_ceiling` / `precision_ceiling`, never silently degraded.
-const LOC_POSITION_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "max_accuracy_m",
-    value_type: ArgumentType::UnsignedInteger,
-    required: false,
-}];
-/// Argument schema for `device.info`: an optional manifest version
-/// the program understands. An unsupported version is refused rather
-/// than silently interpreted (#2338).
-const DEVICE_INFO_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "v",
-    value_type: ArgumentType::UnsignedInteger,
-    required: false,
-}];
-/// `form.present` registers a validated form for the host's trusted presenter.
-const FORM_PRESENT_ARGUMENTS: &[ProviderArgument] = &[
-    ProviderArgument {
-        name: "form_id",
-        value_type: ArgumentType::String,
-        required: true,
-    },
-    ProviderArgument {
-        name: "form",
-        value_type: ArgumentType::Object,
-        required: true,
-    },
-];
-/// `form.cancel` cancels one pending presentation.
-const FORM_CANCEL_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "form_id",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Bounds for `loc.position`: the argument byte cap.
-const LOC_POSITION_BOUNDS: &[ProviderBound] = &[ProviderBound::ArgsBytes(MAX_ARGS_BYTES)];
-/// Bounds for `loc.watch`: the concurrent-watch cap. The interval
-/// floor ([`MIN_LOC_WATCH_INTERVAL_MS`]) is enforced by
-/// [`parse_loc_watch_interval_ms`].
-const LOC_WATCH_BOUNDS: &[ProviderBound] = &[ProviderBound::Items(MAX_LOC_WATCHES)];
-/// `speech.capture` frames use the same event-sized ceiling as `media.stream`.
-const SPEECH_CAPTURE_BOUNDS: &[ProviderBound] = &[ProviderBound::ResponseBytes(MAX_EVENT_BYTES)];
-/// `speech.synthesize` accepts text; voice selection is a runtime concern.
-const SPEECH_SYNTHESIZE_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "text",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-/// Forms share the request argument bound and have a bounded pending set.
-const FORM_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::Items(MAX_PENDING_FORMS),
-];
-
-define_provider_registry! {
-    "time.now" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "time.tick" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("time.tick:<positive-milliseconds>"),
-        bounds: TICK_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "random.u64" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "players" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("players"),
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "players.list" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "chat.say" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(CHAT_SAY_ARGUMENTS),
-        bounds: CHAT_SAY_BOUNDS,
-        required_scope: RequiredScope::Chat,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "chat.history" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(CHAT_HISTORY_ARGUMENTS),
-        bounds: CHAT_HISTORY_BOUNDS,
-        required_scope: RequiredScope::ChatRead,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "records.read" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(RECORDS_READ_ARGUMENTS),
-        bounds: RECORDS_READ_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    // The F12.5 `kv` store (#1062): a bounded, durable, per-world
-    // key-value store. Inward-facing like `records.read` and
-    // `schedule.*`, so it joins default ceilings; every use still
-    // passes the grant/ceiling decision and its audit entry.
-    "kv.get" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(KV_KEY_ARGUMENTS),
-        bounds: KV_GET_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "kv.set" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(KV_SET_ARGUMENTS),
-        bounds: KV_SET_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "kv.delete" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(KV_KEY_ARGUMENTS),
-        bounds: KV_DELETE_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    // The F12.5 `blob` store (#1062): a bounded, durable, per-world
-    // set of content-addressed blobs. Inward-facing like `kv.*` and
-    // `records.read`, so it joins default ceilings; every use still
-    // passes the grant/ceiling decision and its audit entry.
-    "blob.put" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(BLOB_PUT_ARGUMENTS),
-        bounds: BLOB_PUT_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "blob.get" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(BLOB_HASH_ARGUMENTS),
-        bounds: BLOB_GET_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "blob.delete" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(BLOB_HASH_ARGUMENTS),
-        bounds: BLOB_DELETE_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "schedule.at" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(SCHEDULE_AT_ARGUMENTS),
-        bounds: SCHEDULE_AT_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "schedule.cancel" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(SCHEDULE_CANCEL_ARGUMENTS),
-        bounds: SCHEDULE_CANCEL_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "world.info" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "device.info" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(DEVICE_INFO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "form.present" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(FORM_PRESENT_ARGUMENTS),
-        bounds: FORM_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "form.result" => {
-        version: 1,
-        kind: ProviderKind::Event,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[ProviderBound::ResponseBytes(MAX_EVENT_BYTES)],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "form.cancel" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(FORM_CANCEL_ARGUMENTS),
-        bounds: FORM_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    // Sensor caps (#2341): excluded from default ceilings, so a world
-    // reaches them only through an explicit ceiling entry and an
-    // explicit grant, and each use passes the consent seam.
-    "loc.position" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(LOC_POSITION_ARGUMENTS),
-        bounds: LOC_POSITION_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-    },
-    "loc.watch" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("loc.watch:<positive-milliseconds>"),
-        bounds: LOC_WATCH_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-    },
-    // Microphone capabilities require an explicit ceiling/grant and a
-    // per-use consent decision. Capture frames share the media event ceiling.
-    "speech.transcribe" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-    },
-    "speech.capture" => {
-        version: 1,
-        kind: ProviderKind::Subscription,
-        argument_schema: ArgumentSchema::Subscription("speech.capture"),
-        bounds: SPEECH_CAPTURE_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Excluded,
-    },
-    "speech.synthesize" => {
-        version: 1,
-        kind: ProviderKind::Request,
-        argument_schema: ArgumentSchema::JsonObject(SPEECH_SYNTHESIZE_ARGUMENTS),
-        bounds: COMMON_REQUEST_BOUNDS,
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "Key" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "Screen" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "RocJson" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "RocGrid" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "RocCap" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-    "RocText" => {
-        version: 1,
-        kind: ProviderKind::PlatformModule,
-        argument_schema: ArgumentSchema::NotApplicable,
-        bounds: &[],
-        required_scope: RequiredScope::Join,
-        default_ceiling: DefaultCeiling::Included,
-    },
-}
-
-/// Name of the registry-only test provider (#1061 exit proof).
-///
-/// Only present with the `test-provider` feature, which production builds
-/// never enable. It is a plain platform-module name so the compile gate can
-/// recognize an `import` of it as a module import.
 #[cfg(feature = "test-provider")]
-pub const TEST_PROVIDER_NAME: &str = "RegistryProbe";
-
-/// The registry-only test provider (#1061 exit proof).
-///
-/// It registers exactly like a production provider — one manifest entry — and
-/// deliberately opts out of every default ceiling: adding a provider must
-/// never widen a world's authority by itself (#838).
-#[cfg(feature = "test-provider")]
-const TEST_PROVIDER_MANIFEST: ProviderManifest = ProviderManifest {
-    name: TEST_PROVIDER_NAME,
-    version: 1,
-    kind: ProviderKind::PlatformModule,
-    argument_schema: ArgumentSchema::NotApplicable,
-    bounds: &[],
-    required_scope: RequiredScope::Join,
-    default_ceiling: DefaultCeiling::Excluded,
-    side: ProviderSide::Host,
+pub use catalog::TEST_PROVIDER_NAME;
+pub use catalog::{CATALOG, CATALOG_ENTRIES, PRODUCTION_CATALOG_ENTRIES};
+pub use client::{
+    CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_MANIFEST, CLIENT_FILE_READ_NAME,
+    CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME, MAX_CLIENT_FILE_READ_BYTES,
+    MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
 };
-
-/// The name of the first client-side provider (F13.7 step 5).
-pub const CLIENT_FILE_READ_NAME: &str = "client.file.read";
-
-/// Argument schema for `client.file.read`: one required `path` string,
-/// interpreted by the client executor relative to its user-selected
-/// root (never as a host path).
-const CLIENT_FILE_READ_ARGUMENTS: &[ProviderArgument] = &[ProviderArgument {
-    name: "path",
-    value_type: ArgumentType::String,
-    required: true,
-}];
-
-/// Largest single read `client.file.read` may return, in bytes: the
-/// design's starting bound for the first slice (32 KiB), mirrored by
-/// the client shell's `LocalBounds::DESIGN_DEFAULT`.
-pub const MAX_CLIENT_FILE_READ_BYTES: usize = 32_768;
-
-/// Bounds for `client.file.read`: argument bytes plus the read cap.
-const CLIENT_FILE_READ_BOUNDS: &[ProviderBound] = &[
-    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-    ProviderBound::ResponseBytes(MAX_CLIENT_FILE_READ_BYTES),
-];
-
-/// The `client.file.read` manifest (F13.7 step 5, design
-/// `doc/2026-11-01_design_id789.md`): the first provider executed by
-/// the originating session's client rather than the host. It registers
-/// exactly like a production provider — one manifest entry — and is
-/// excluded from every default ceiling, so registration alone widens
-/// no world's authority: both the world ceiling/grant and the local
-/// client grant must permit it before any read can happen.
-pub const CLIENT_FILE_READ_MANIFEST: ProviderManifest = ProviderManifest {
-    name: CLIENT_FILE_READ_NAME,
-    version: 1,
-    kind: ProviderKind::Request,
-    argument_schema: ArgumentSchema::JsonObject(CLIENT_FILE_READ_ARGUMENTS),
-    bounds: CLIENT_FILE_READ_BOUNDS,
-    required_scope: RequiredScope::Join,
-    default_ceiling: DefaultCeiling::Excluded,
-    side: ProviderSide::Client,
-};
-
-/// Production client-side entries, assembled into the registry after
-/// the host production entries. They are deliberately not part of the
-/// macro-generated legacy [`CATALOG`] name view: that view is the host
-/// catalog compatibility surface, and adding a client provider must
-/// not edit it (F13.7 acceptance: registry growth without a host
-/// catalog edit).
-///
-/// This is the declared client segment, and the source of truth the
-/// registry exit proofs assert against: the assembled registry is
-/// exactly the legacy [`CATALOG`] entries, then these entries, then
-/// any feature-gated registry-only additions — nothing else.
-pub const CLIENT_CATALOG_ENTRIES: &[ProviderManifest] = &[CLIENT_FILE_READ_MANIFEST];
-
-/// Registry-only entries added on top of [`PRODUCTION_CATALOG_ENTRIES`].
-#[cfg(feature = "test-provider")]
-const EXTRA_CATALOG_ENTRIES: &[ProviderManifest] = &[TEST_PROVIDER_MANIFEST];
-/// Registry-only entries added on top of [`PRODUCTION_CATALOG_ENTRIES`].
-#[cfg(not(feature = "test-provider"))]
-const EXTRA_CATALOG_ENTRIES: &[ProviderManifest] = &[];
-
-/// Number of manifests in the assembled provider registry.
-const CATALOG_ENTRY_COUNT: usize =
-    PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len() + EXTRA_CATALOG_ENTRIES.len();
-
-/// Assemble the production manifests, the production client-side
-/// entries, and any feature-gated registry-only additions into one
-/// array, in that order.
-///
-/// This is the only place the registry grows. Adding a provider means adding a
-/// manifest — never editing dispatch or core files (#1061).
-const fn assemble_catalog_entries() -> [ProviderManifest; CATALOG_ENTRY_COUNT] {
-    let mut entries = [PRODUCTION_CATALOG_ENTRIES[0]; CATALOG_ENTRY_COUNT];
-    let mut index = 0;
-    while index < PRODUCTION_CATALOG_ENTRIES.len() {
-        entries[index] = PRODUCTION_CATALOG_ENTRIES[index];
-        index += 1;
-    }
-    let mut client = 0;
-    while client < CLIENT_CATALOG_ENTRIES.len() {
-        entries[PRODUCTION_CATALOG_ENTRIES.len() + client] = CLIENT_CATALOG_ENTRIES[client];
-        client += 1;
-    }
-    let mut extra = 0;
-    while extra < EXTRA_CATALOG_ENTRIES.len() {
-        entries[PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len() + extra] =
-            EXTRA_CATALOG_ENTRIES[extra];
-        extra += 1;
-    }
-    entries
-}
-
-/// The assembled registry storage, in stable catalog order.
-static ASSEMBLED_CATALOG_ENTRIES: [ProviderManifest; CATALOG_ENTRY_COUNT] =
-    assemble_catalog_entries();
-
-/// All statically registered providers, in stable catalog order.
-pub const CATALOG_ENTRIES: &[ProviderManifest] = &ASSEMBLED_CATALOG_ENTRIES;
+pub use purity::{ImpurityKind, PurityClass};
 
 impl ProviderManifest {
     /// The F13.7 side contract, enforced by the registry conformance
@@ -1123,6 +525,56 @@ pub const MAX_BLOBS: usize = 256;
 /// bounded independently of the count and size caps, whose product
 /// would allow 1 MiB.
 pub const MAX_BLOB_TOTAL_BYTES: usize = 256 * 1024;
+
+/// Longest `http.fetch` URL, in bytes: the de-facto interoperable
+/// URL length, and a quarter of [`MAX_ARGS_BYTES`], so a maximal
+/// URL leaves the args document its framing.
+pub const MAX_HTTP_FETCH_URL_BYTES: usize = 2048;
+/// Largest `http.fetch` response body, in bytes. The result
+/// travels in a result event capped by [`MAX_EVENT_BYTES`]; the
+/// body rides base64 (4/3 expansion), so 32 KiB of body is 43,691
+/// characters — inside the event cap alongside the final URL (at
+/// most [`MAX_HTTP_FETCH_URL_BYTES`]), the status and the
+/// envelope, with slack. The next power of two, 48 KiB, encodes
+/// to 65,536 characters — the entire event budget before any
+/// other field — so 32 KiB is the largest power of two that fits.
+/// A longer body is refused, never silently truncated.
+pub const MAX_HTTP_FETCH_RESPONSE_BYTES: usize = 32 * 1024;
+/// Most redirects one `http.fetch` follows. Each hop is resolved
+/// against the current URL and must pass the same validation and
+/// allowlist check as a fresh request; a hop off the list refuses
+/// the fetch, and so does a redirect past this count.
+pub const MAX_HTTP_FETCH_REDIRECTS: usize = 3;
+/// Total time budget for one `http.fetch`, in milliseconds, all
+/// redirect hops together. The client-provider deadline precedent
+/// is 30 s; a fetch is a single round trip, and the budget also
+/// bounds how long one fetch can occupy the synchronous actor.
+pub const MAX_HTTP_FETCH_TIMEOUT_MS: u64 = 10_000;
+/// Most `http.fetch` attempts one world may make per rate window.
+/// Attempts are counted when made — refused and failed fetches
+/// spend the budget too — because the bound is on traffic
+/// attempted under the host's name, not on responses received.
+pub const MAX_HTTP_FETCH_BURST: usize = 10;
+/// The `http.fetch` rate window, in milliseconds: a burst of
+/// [`MAX_HTTP_FETCH_BURST`] per minute lets a program poll one
+/// endpoint every six seconds while capping its worst-case actor
+/// occupancy at ten timeouts per minute.
+pub const HTTP_FETCH_RATE_WINDOW_MS: u64 = 60_000;
+
+/// Most `notify` attempts one world may make per rate window.
+/// Attempts are counted when made — once the check passes, before
+/// the event is committed — because the bound is on interruptions
+/// attempted, not on notifications that happened to commit.
+pub const MAX_NOTIFY_BURST: usize = 5;
+/// The `notify` rate window, in milliseconds: the `http.fetch`
+/// window at half its burst. A fetch is invisible to users; a
+/// notification interrupts every one of them and occupies a slot
+/// in the retained event window, so it is costlier per use. A
+/// burst of [`MAX_NOTIFY_BURST`] per minute is a sustained one
+/// notification per twelve seconds — room for event-driven
+/// alerts, and a program that needs a faster channel to users
+/// already has `chat.say` under its own abuse limits.
+pub const NOTIFY_RATE_WINDOW_MS: u64 = 60_000;
 /// Largest page of records served over the session protocol and the
 /// host view, in bytes. Cap results are not served this way: a
 /// `records.read` result is delivered through `result_event` and is
@@ -1232,6 +684,11 @@ pub fn validate_blob_hash(hash: &str) -> Result<()> {
     );
     Ok(())
 }
+
+pub use crate::http_fetch_url::{
+    HttpFetchSource, MAX_HTTP_FETCH_SOURCES, http_fetch_entry_admits, http_fetch_source_admits,
+    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
+};
 
 /// Whether `name` is a capability the server can provide.
 #[must_use]
@@ -1622,6 +1079,12 @@ impl CapError {
         Self::denied_with("consent_required")
     }
 
+    /// Direct cross-boundary call refused under `Embed` containment: `cap_denied`.
+    #[must_use]
+    pub fn isolation_boundary_violation() -> Self {
+        Self::denied_with("isolation_boundary_violation")
+    }
+
     /// The OS refused the location permission (#2341): `cap_denied`.
     #[must_use]
     pub fn os_permission_denied() -> Self {
@@ -1708,13 +1171,20 @@ impl CapError {
     }
 }
 
-/// Whether `cap` is a sensor capability. Sensor caps are per-use by default:
-/// a wildcard grant never reaches them, and grant-on-use never mints a
-/// durable grant for them. Microphone input (`speech.transcribe` and
-/// `speech.capture`) follows the same rule as the `loc.*` family.
+/// Whether `cap` is a sensor capability.
+///
+/// Sensor caps are per-use by default: a wildcard grant never reaches them,
+/// and grant-on-use never mints a durable grant for them. Microphone input
+/// (`speech.transcribe` and `speech.capture`) and Tier 3 background layout
+/// introspection (`layout.inspect.background`) follow the same rule as the
+/// `loc.*` family.
 #[must_use]
 pub fn is_sensor_cap(cap: &str) -> bool {
-    cap.starts_with("loc.") || matches!(cap, "speech.transcribe" | "speech.capture")
+    cap.starts_with("loc.")
+        || matches!(
+            cap,
+            "speech.transcribe" | "speech.capture" | "layout.inspect.background"
+        )
 }
 
 /// Where a location reading came from (#2341). The source is part of
@@ -2293,8 +1763,9 @@ pub struct CapsReport {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::catalog::{EXTRA_CATALOG_ENTRIES, RECORDS_READ_BOUNDS, SPEECH_CAPTURE_BOUNDS};
     use super::*;
 
     #[test]
@@ -2616,6 +2087,298 @@ mod tests {
     }
 
     #[test]
+    fn http_fetch_urls_validate_and_yield_their_host() {
+        // The host comes back normalized: lowercase, no trailing
+        // root dot — the spelling the allowlist is matched against.
+        assert_eq!(
+            validate_http_fetch_url("https://Example.COM/a/b?x=1").unwrap(),
+            "example.com"
+        );
+        assert_eq!(
+            validate_http_fetch_url("http://example.com./").unwrap(),
+            "example.com"
+        );
+        assert_eq!(
+            validate_http_fetch_url("http://127.0.0.1:8080/x").unwrap(),
+            "127.0.0.1"
+        );
+        assert_eq!(
+            validate_http_fetch_url("https://[2001:db8::1]/x").unwrap(),
+            "[2001:db8::1]"
+        );
+        let long = format!(
+            "https://example.com/{}",
+            "a".repeat(MAX_HTTP_FETCH_URL_BYTES)
+        );
+        for bad in [
+            "",
+            "example.com/no-scheme",
+            "ftp://example.com/file",
+            "file:///etc/passwd",
+            "https://user@example.com/",
+            "https://user:secret@example.com/",
+            "https://",
+            "http://exa mple.com/",
+            long.as_str(),
+        ] {
+            assert!(validate_http_fetch_url(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            normalize_http_fetch_host("EXAMPLE.com."),
+            "example.com",
+            "allowlist entries normalize the same way"
+        );
+    }
+
+    #[test]
+    fn http_fetch_declared_sources_validate_and_admit_like_allowlist_entries() {
+        // Oracle (#18746): a declared entry canonicalizes to the
+        // normalized host (plus its port when named), refuses
+        // URL-shaped or wildcard spellings, and admits exactly the
+        // URLs the same spelling would admit as an allowlist entry.
+        assert_eq!(
+            validate_http_fetch_entry("EXAMPLE.com.").unwrap(),
+            "example.com"
+        );
+        assert_eq!(
+            validate_http_fetch_entry("api.example.com:8443").unwrap(),
+            "api.example.com:8443"
+        );
+        assert_eq!(
+            validate_http_fetch_entry("[2001:db8::1]:8443").unwrap(),
+            "[2001:db8::1]:8443"
+        );
+        for host in ["[2001:db8::1]", "2001:db8::1"] {
+            assert_eq!(validate_http_fetch_entry(host).unwrap(), host);
+        }
+        for bad in [
+            "",
+            "https://example.com/",
+            "example.com/path",
+            "user@example.com",
+            "*.example.com",
+            "example.com:99999",
+            "example.com:",
+            "example.com:abc",
+            "example.com:80x",
+            "[2001:db8::1]:",
+            "[2001:db8::1]:abc",
+            "exa mple.com",
+        ] {
+            assert!(validate_http_fetch_entry(bad).is_err(), "{bad:?}");
+        }
+        let source = HttpFetchSource {
+            entry: "example.com".to_owned(),
+            capture_lifetime_ms: Some(60_000),
+        };
+        assert!(http_fetch_source_admits(&source, "https://example.com/"));
+        assert!(!http_fetch_source_admits(
+            &source,
+            "https://example.com:8443/"
+        ));
+        assert!(!http_fetch_source_admits(
+            &source,
+            "https://api.example.com/"
+        ));
+    }
+
+    #[test]
+    fn http_fetch_allowlist_entries_constrain_ports() {
+        // (entry, url, admitted)
+        let cases = [
+            // A bare host admits the scheme's default port only,
+            // whether the URL spells it out or not.
+            ("example.com", "https://example.com/", true),
+            ("example.com", "http://example.com/", true),
+            ("example.com", "https://example.com:443/", true),
+            ("EXAMPLE.com.", "http://example.com:80/x", true),
+            ("example.com", "https://example.com:8443/", false),
+            ("example.com", "http://example.com:443/", false),
+            ("example.com", "https://example.com:80/", false),
+            // An entry with a port admits that port only, under
+            // either scheme, and still matches the host exactly.
+            ("example.com:8443", "https://example.com:8443/", true),
+            ("example.com:8443", "http://example.com:8443/", true),
+            ("example.com:443", "https://example.com/", true),
+            ("example.com:8443", "https://example.com/", false),
+            ("example.com:8443", "https://example.com:8444/", false),
+            ("example.com:8443", "https://api.example.com:8443/", false),
+            // IPv4 and bracketed IPv6 hosts, with and without a port.
+            ("127.0.0.1:8080", "http://127.0.0.1:8080/x", true),
+            ("127.0.0.1", "http://127.0.0.1:8080/x", false),
+            ("[2001:db8::1]", "https://[2001:db8::1]/x", true),
+            ("[2001:db8::1]:8443", "https://[2001:db8::1]:8443/x", true),
+            ("[2001:db8::1]", "https://[2001:db8::1]:8443/x", false),
+            // Malformed entries and URLs admit nothing.
+            ("example.com:99999", "https://example.com:9999/", false),
+            ("example.com:", "https://example.com/", false),
+            ("example.com", "ftp://example.com/", false),
+            ("example.com", "https://user@example.com/", false),
+        ];
+        for (entry, url, admitted) in cases {
+            assert_eq!(
+                http_fetch_entry_admits(entry, url),
+                admitted,
+                "{entry:?} admitting {url:?}"
+            );
+        }
+    }
+
+    mod http_fetch_allowlist_properties {
+        //! Property tests for the `http.fetch` allowlist's port rule
+        //! (#12659). The oracle is the rule itself: an entry with a
+        //! port admits exactly that port, a bare host admits exactly
+        //! the scheme's default port, and an entry whose port suffix
+        //! is not a valid port admits nothing.
+        use super::super::{http_fetch_entry_admits, validate_http_fetch_entry};
+        use proptest::prelude::*;
+
+        fn host() -> impl Strategy<Value = String> {
+            prop_oneof![
+                "[a-z][a-z0-9]{0,8}(\\.[a-z][a-z0-9]{0,8}){0,2}",
+                (any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>())
+                    .prop_map(|(a, b, c, d)| format!("{a}.{b}.{c}.{d}")),
+                // Nonzero groups keep the spelling canonical, the
+                // form the URL parser gives back.
+                (1u16.., 1u16..).prop_map(|(a, b)| format!("[2001:db8::{a:x}:{b:x}]")),
+            ]
+        }
+
+        fn scheme() -> impl Strategy<Value = (&'static str, u16)> {
+            prop_oneof![Just(("http", 80u16)), Just(("https", 443u16))]
+        }
+
+        proptest! {
+            #[test]
+            fn a_port_entry_admits_exactly_its_port(
+                host in host(),
+                (scheme, _default) in scheme(),
+                listed in 1u16..,
+                requested in 1u16..,
+            ) {
+                let entry = format!("{host}:{listed}");
+                let url = format!("{scheme}://{host}:{requested}/x");
+                prop_assert_eq!(http_fetch_entry_admits(&entry, &url), listed == requested);
+            }
+
+            #[test]
+            fn a_bare_entry_admits_exactly_the_default_port(
+                host in host(),
+                (scheme, default) in scheme(),
+                requested in 1u16..,
+            ) {
+                let url = format!("{scheme}://{host}:{requested}/x");
+                prop_assert_eq!(http_fetch_entry_admits(&host, &url), requested == default);
+                let unported = format!("{scheme}://{host}/x");
+                prop_assert!(http_fetch_entry_admits(&host, &unported));
+            }
+
+            #[test]
+            fn a_malformed_port_suffix_admits_nothing(
+                host in host(),
+                (scheme, _default) in scheme(),
+                suffix in prop_oneof![
+                    Just(String::new()),
+                    "[a-z][a-z0-9]{0,8}",
+                    "[0-9]{1,5}[a-z]",
+                    (65_536u32..10_000_000).prop_map(|port| port.to_string()),
+                ],
+                requested in 1u16..,
+            ) {
+                let entry = format!("{host}:{suffix}");
+                // Oracle (#18746, #20238): a malformed declared port
+                // is rejected at admission, not stored as a dead source.
+                prop_assert!(validate_http_fetch_entry(&entry).is_err());
+                let ported = format!("{scheme}://{host}:{requested}/x");
+                let unported = format!("{scheme}://{host}/x");
+                prop_assert!(!http_fetch_entry_admits(&entry, &ported));
+                prop_assert!(!http_fetch_entry_admits(&entry, &unported));
+            }
+
+            #[test]
+            fn another_host_is_never_admitted(
+                listed in host(),
+                requested in host(),
+                (scheme, _default) in scheme(),
+                port in 1u16..,
+            ) {
+                prop_assume!(listed != requested);
+                let url = format!("{scheme}://{requested}:{port}/x");
+                let ported_entry = format!("{listed}:{port}");
+                prop_assert!(!http_fetch_entry_admits(&listed, &url));
+                prop_assert!(!http_fetch_entry_admits(&ported_entry, &url));
+            }
+        }
+    }
+
+    #[test]
+    fn notify_is_registered_but_off_by_default() {
+        // The provider exists in the catalog (an operator can name
+        // it in a ceiling) but joins no default ceiling: the
+        // registry half of the #1062 off-by-default rule. The rate
+        // half is the executor's.
+        assert!(catalog_names().contains("notify"));
+        assert!(!default_ceiling_names().contains("notify"));
+        let manifest = PROVIDER_REGISTRY.get("notify").unwrap();
+        assert_eq!(manifest.default_ceiling, DefaultCeiling::Excluded);
+        assert_eq!(manifest.required_scope, RequiredScope::Join);
+        assert!(
+            manifest
+                .bounds
+                .contains(&ProviderBound::WorldLimit("chat_bytes"))
+        );
+    }
+
+    #[test]
+    fn client_notify_is_registered_but_off_by_default() {
+        // #10930 (shells v1 slice 4): the mobile shell's
+        // notification power exists in the registry in the F12.4
+        // manifest shape — an operator can name it in an explicit
+        // ceiling — but it is client-side and joins no default
+        // ceiling: the registry half of the off-by-default rule
+        // for client providers. The executor half (local grant,
+        // bounds, revoke, audit) is the shell adapter's, in the
+        // follow-on slice.
+        let manifest = PROVIDER_REGISTRY.get(CLIENT_NOTIFY_NAME).unwrap();
+        assert_eq!(manifest.side, ProviderSide::Client);
+        assert_eq!(manifest.default_ceiling, DefaultCeiling::Excluded);
+        assert_eq!(manifest.required_scope, RequiredScope::Join);
+        assert_eq!(manifest.side_contract_violation(), None);
+        assert!(catalog_names().contains(CLIENT_NOTIFY_NAME));
+        assert!(!CATALOG.contains(&CLIENT_NOTIFY_NAME));
+        assert!(!default_ceiling_names().contains(CLIENT_NOTIFY_NAME));
+        // The schema is a re-sync hint only: the single optional
+        // `head` field, and no content-bearing field — a
+        // notification under this provider carries no world
+        // content of its own (shells v1 record §1).
+        match manifest.argument_schema {
+            ArgumentSchema::JsonObject(fields) => {
+                assert_eq!(fields.len(), 1);
+                assert_eq!(fields[0].name, "head");
+                assert_eq!(fields[0].value_type, ArgumentType::UnsignedInteger);
+                assert!(!fields[0].required);
+            }
+            other => panic!("client.notify schema must be a JSON object, got {other:?}"),
+        }
+        assert!(manifest.bounds.contains(&ProviderBound::ResponseBytes(
+            MAX_CLIENT_NOTIFY_RESPONSE_BYTES
+        )));
+    }
+
+    #[test]
+    fn http_fetch_is_registered_but_off_by_default() {
+        // The provider exists in the catalog (an operator can name
+        // it in a ceiling) but joins no default ceiling: the
+        // registry half of the #1062 off-by-default rule. The
+        // allowlist half is the executor's.
+        assert!(catalog_names().contains("http.fetch"));
+        assert!(!default_ceiling_names().contains("http.fetch"));
+        let manifest = PROVIDER_REGISTRY.get("http.fetch").unwrap();
+        assert_eq!(manifest.default_ceiling, DefaultCeiling::Excluded);
+        assert_eq!(manifest.required_scope, RequiredScope::Join);
+    }
+
+    #[test]
     fn result_events_are_bounded_and_carry_codes() {
         let ok: serde_json::Value =
             serde_json::from_str(&result_event("a", Ok(serde_json::json!({"n":1})))).unwrap();
@@ -2653,7 +2416,7 @@ mod tests {
             records.push(entry.clone());
             used += entry_bytes;
         }
-        assert!(!records.is_empty());
+        assert_ne!(records, [] as [serde_json::Value; 0]);
         // 256 raw key bytes (128 backslash+quote pairs), the longest a
         // record key may be, and the worst case for JSON escaping.
         let next_after: String = (0..128)
@@ -2692,6 +2455,7 @@ mod tests {
             required_scope: RequiredScope::Join,
             default_ceiling,
             side: ProviderSide::Host,
+            class: cap_class::CLASS_UNKNOWN,
         }
     }
 
@@ -2701,19 +2465,24 @@ mod tests {
             assert_eq!(entry.side_contract_violation(), None, "{}", entry.name);
         }
         // F13.7 step 5 registers the first client provider,
-        // client.file.read. Every other catalog entry is still
-        // host-side, and the legacy host catalog view is unchanged:
-        // the client provider joins the registry without joining
-        // CATALOG or any default ceiling.
+        // client.file.read; #10930 adds the second, client.notify.
+        // Every other catalog entry is still host-side, and the
+        // legacy host catalog view is unchanged: the client
+        // providers join the registry without joining CATALOG or
+        // any default ceiling.
         let client_entries: Vec<&ProviderManifest> = CATALOG_ENTRIES
             .iter()
             .filter(|entry| entry.side == ProviderSide::Client)
             .collect();
-        assert_eq!(client_entries.len(), 1);
+        assert_eq!(client_entries.len(), 2);
         assert_eq!(client_entries[0].name, CLIENT_FILE_READ_NAME);
+        assert_eq!(client_entries[1].name, CLIENT_NOTIFY_NAME);
         assert_eq!(client_entries[0].default_ceiling, DefaultCeiling::Excluded);
+        assert_eq!(client_entries[1].default_ceiling, DefaultCeiling::Excluded);
         assert!(!CATALOG.contains(&CLIENT_FILE_READ_NAME));
+        assert!(!CATALOG.contains(&CLIENT_NOTIFY_NAME));
         assert!(!default_ceiling_names().contains(CLIENT_FILE_READ_NAME));
+        assert!(!default_ceiling_names().contains(CLIENT_NOTIFY_NAME));
     }
 
     #[test]
@@ -2762,12 +2531,13 @@ mod tests {
         #[cfg(not(feature = "test-provider"))]
         let production_names: Vec<&str> = entry_names.clone();
         // F13.7 step 5: the registry also carries the production
-        // client-side entries (client.file.read), which are
-        // deliberately not part of the legacy catalog view this test
-        // pins — registration without a host catalog edit.
+        // client-side entries (client.file.read, and client.notify
+        // since #10930), which are deliberately not part of the
+        // legacy catalog view this test pins — registration without
+        // a host catalog edit.
         let production_names: Vec<&str> = production_names
             .into_iter()
-            .filter(|name| *name != CLIENT_FILE_READ_NAME)
+            .filter(|name| *name != CLIENT_FILE_READ_NAME && *name != CLIENT_NOTIFY_NAME)
             .collect();
         assert_eq!(
             production_names, CATALOG,
@@ -2790,6 +2560,8 @@ mod tests {
                 "blob.put",
                 "blob.get",
                 "blob.delete",
+                "http.fetch",
+                "notify",
                 "schedule.at",
                 "schedule.cancel",
                 "world.info",
@@ -2808,8 +2580,30 @@ mod tests {
                 "RocGrid",
                 "RocCap",
                 "RocText",
+                "Term",
+                "Ui",
+                "Line",
+                "LayoutPure",
+                "Qr",
+                "Pdf",
+                "layout.self",
+                "embed.slot",
+                "layout.inspect.page",
+                "layout.inspect.pages",
+                "layout.inspect.background",
+                "net.connect",
+                "exec.python",
+                "ipc.call",
+                "ipc.subscribe",
+                "layout.integrate",
+                "portal.send",
+                "stream.post",
+                "clipboard.read",
+                "clipboard.write",
+                "fs.sandbox.read",
+                "fs.sandbox.write",
             ],
-            "registry retains the catalog names and order (plus form.*, loc.* and speech.*)"
+            "registry retains the catalog names and order (plus form.*, loc.*, speech.*, and multi-platform caps)"
         );
         assert_eq!(
             PROVIDER_REGISTRY.entries().len(),
@@ -2861,12 +2655,37 @@ mod tests {
         // subtracted the same way.
         // client.file.read (F13.7 step 5) is likewise Excluded: it is
         // in the registry's name set but joins no default ceiling.
+        // client.notify (#10930) is Excluded for the same reason: a
+        // client-side provider the local user grants per world.
+        // http.fetch (#1062) is Excluded for the same reason: an
+        // outward-facing provider joins no default ceiling, and its
+        // executor additionally enforces the admin host allowlist.
+        // notify (#1062) is Excluded likewise: an outward-facing
+        // provider whose effect lands on the world's users, with a
+        // per-world rate bound in its executor instead of a list.
         let excluded_from_ceiling = names(&[
             "loc.position",
             "loc.watch",
             "speech.transcribe",
             "speech.capture",
+            "http.fetch",
+            "notify",
+            "layout.inspect.page",
+            "layout.inspect.pages",
+            "layout.inspect.background",
+            "net.connect",
+            "exec.python",
+            "ipc.call",
+            "ipc.subscribe",
+            "layout.integrate",
+            "portal.send",
+            "stream.post",
+            "clipboard.read",
+            "clipboard.write",
+            "fs.sandbox.read",
+            "fs.sandbox.write",
             CLIENT_FILE_READ_NAME,
+            CLIENT_NOTIFY_NAME,
         ]);
         #[cfg(feature = "test-provider")]
         let excluded_from_ceiling = {
@@ -3386,5 +3205,191 @@ mod tests {
         assert_eq!(delivered["cap"], "loc.watch");
         assert_eq!(delivered["source"], "network");
         assert_eq!(delivered["accuracy_m"], 12.0);
+    }
+
+    #[test]
+    fn every_production_and_client_provider_has_explicit_purity_and_unknowns_fail_closed() {
+        for entry in PRODUCTION_CATALOG_ENTRIES
+            .iter()
+            .chain(CLIENT_CATALOG_ENTRIES.iter())
+        {
+            let purity = entry.purity();
+            assert_ne!(
+                purity,
+                PurityClass::Impure(ImpurityKind::Unknown),
+                "production/client provider {} must have an explicit non-Unknown purity",
+                entry.name
+            );
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(entry.name),
+                purity,
+                "{}",
+                entry.name
+            );
+        }
+
+        // Pure capabilities
+        for pure_name in [
+            "Key",
+            "Screen",
+            "RocJson",
+            "RocGrid",
+            "RocCap",
+            "RocText",
+            "Term",
+            "Ui",
+            "Line",
+            "LayoutPure",
+            "Qr",
+            "Pdf",
+            "layout.self",
+            "embed.slot",
+        ] {
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(pure_name),
+                PurityClass::Pure,
+                "{pure_name}"
+            );
+            assert!(PROVIDER_REGISTRY.purity_for_name(pure_name).is_pure());
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(pure_name).impurity_kind(),
+                None
+            );
+        }
+
+        // Representative impure categories
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("time.now"),
+            PurityClass::Impure(ImpurityKind::Nondeterministic)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.inspect.page"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.inspect.pages"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.inspect.background"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("stream.post"),
+            PurityClass::Impure(ImpurityKind::StateWrite)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("fs.sandbox.read"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("fs.sandbox.write"),
+            PurityClass::Impure(ImpurityKind::StateWrite)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("exec.python"),
+            PurityClass::Impure(ImpurityKind::ExternalIo)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("net.connect"),
+            PurityClass::Impure(ImpurityKind::ExternalIo)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("ipc.call"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("ipc.subscribe"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("layout.integrate"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("portal.send"),
+            PurityClass::Impure(ImpurityKind::CrossAppBridge)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("client.file.read"),
+            PurityClass::Impure(ImpurityKind::AmbientRead)
+        );
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name("client.notify"),
+            PurityClass::Impure(ImpurityKind::ExternalIo)
+        );
+
+        // Unregistered names, wildcard, dynamic marker, and test probe fail closed.
+        for fail_closed in ["*", UNKNOWN_CAP_USAGE_KEY, "future.unregistered.cap"] {
+            assert_eq!(
+                PROVIDER_REGISTRY.purity_for_name(fail_closed),
+                PurityClass::Impure(ImpurityKind::Unknown),
+                "{fail_closed}"
+            );
+            assert!(!PROVIDER_REGISTRY.purity_for_name(fail_closed).is_pure());
+            assert_eq!(
+                PROVIDER_REGISTRY
+                    .purity_for_name(fail_closed)
+                    .impurity_kind(),
+                Some(ImpurityKind::Unknown)
+            );
+        }
+        #[cfg(feature = "test-provider")]
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name(TEST_PROVIDER_NAME),
+            PurityClass::Impure(ImpurityKind::Unknown)
+        );
+    }
+
+    #[test]
+    fn layout_inspect_background_is_sensor_and_excluded_from_wildcard_and_grant_on_use() {
+        assert!(is_sensor_cap("layout.inspect.background"));
+        assert!(!is_sensor_cap("layout.self"));
+        assert!(!is_sensor_cap("layout.inspect.page"));
+        assert!(!is_sensor_cap("layout.inspect.pages"));
+
+        // Excluded from default ceiling.
+        assert!(!default_ceiling_names().contains("layout.inspect.background"));
+
+        // Even inside an explicit ceiling, `*` grant and grant-on-use do not reach it.
+        let mut ledger = CapLedger::new(names(&["*"]), true);
+        let mut ceiling = default_ceiling_names();
+        ceiling.insert("layout.inspect.page".to_owned());
+        ceiling.insert("layout.inspect.pages".to_owned());
+        ceiling.insert("layout.inspect.background".to_owned());
+        ledger.set_allowed(ceiling.clone());
+
+        assert!(ledger.is_granted("layout.inspect.page"));
+        assert!(ledger.is_granted("layout.inspect.pages"));
+        assert!(!ledger.is_granted("layout.inspect.background"));
+        assert!(!ledger.effective().contains("layout.inspect.background"));
+        assert_eq!(
+            ledger.decide("layout.inspect.background"),
+            Decision::Deny(CapError::consent_required())
+        );
+
+        // Explicit grant plus explicit ceiling allows it.
+        let mut explicit_ledger = CapLedger::new(names(&["layout.inspect.background"]), false);
+        explicit_ledger.set_allowed(ceiling);
+        assert!(explicit_ledger.is_granted("layout.inspect.background"));
+        assert!(
+            explicit_ledger
+                .effective()
+                .contains("layout.inspect.background")
+        );
+        assert_eq!(
+            explicit_ledger.decide("layout.inspect.background"),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn isolation_boundary_violation_uses_cap_denied_code_and_reason() {
+        let err = CapError::isolation_boundary_violation();
+        assert_eq!(err.code(), "cap_denied");
+        assert_eq!(
+            err.reason().map(String::as_str),
+            Some("isolation_boundary_violation")
+        );
     }
 }

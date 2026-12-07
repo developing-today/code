@@ -559,6 +559,7 @@ Both render in the board cards (execution strip) and the item drill-down.
 ```bash
 cd pm-stack/aggregator
 bun install
+(cd ../projector && bun install)  # pm-core's in-process projector-store reader
 bun run dev          # http://127.0.0.1:4870
 ```
 
@@ -577,33 +578,36 @@ except the default Source itself: serving fixtures without an explicit
 a deployment that forgets `PM_AGG_SOURCE=live` fails at startup instead
 of silently showing canned data. `bun run dev` sets the switch for you.
 
-| Env var                    | Default                                                      | Purpose                                                                                                                                                                                                |
-| -------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PM_AGG_SOURCE`            | `fixtures` (dev-gated, see below)                            | `live` reads Kaneo/Grist/projector, falling back to fixtures per facet; explicit `fixtures` stays available for deliberate fixture work; unset/invalid without `PM_AGG_DEV=1` refuses to start (#1195) |
-| `PM_AGG_DEV`               | —                                                            | Set to `1` for local development: allows the implicit (unset or invalid `PM_AGG_SOURCE`) fixture default; never set in deployment — `install.sh` renders `PM_AGG_SOURCE=live` instead                  |
-| `PM_AGG_PORT`              | `4870`                                                       | HTTP port                                                                                                                                                                                              |
-| `PM_AGG_HOSTS`             | `127.0.0.1`                                                  | Comma-separated bind addresses (deployment: loopback + tailnet; no public route)                                                                                                                       |
-| `PM_AGG_FEED_FILE`         | `./fleet-feed.json`                                          | The fleet feed (quota + sandbox attention) written by the collector (below)                                                                                                                            |
-| `PM_AGG_SNAPSHOTS_DIR`     | `./snapshots`                                                | Usage snapshot store (hub §4): monthly `usage-YYYY-MM.jsonl` files; read by the hub, appended by the background feed-ingest tick, writer jobs + the one-shot backfill                                  |
-| `PM_AGG_QUOTA_VIEW`        | stewardship goal's `visibility/quota-view.md`                | Hub fallback source when the feed carries no `saas`/`payg` sections yet                                                                                                                                |
-| `PM_AGG_QUOTA_REGISTRY`    | repo-health goal's `provider-quota-registry.md`              | The hub's second dated-read source (billing incidents) for the same fallback                                                                                                                           |
-| `PM_AGG_OPENCHAMBER_STATE` | `~/.config/openchamber/managed-opencode/state.json`          | Laptop OpenCode server port + password source (laptop attention, live)                                                                                                                                 |
-| `KANEO_URL`                | `http://127.0.0.1:5173`                                      | Kaneo base URL (board reader)                                                                                                                                                                          |
-| `KANEO_ADMIN_EMAIL`        | —                                                            | Kaneo admin email (secret `kaneo.admin-password` pairs with it)                                                                                                                                        |
-| `KANEO_ADMIN_PASSWORD`     | —                                                            | Kaneo admin password (Bitwarden `kaneo.admin-password`)                                                                                                                                                |
-| `GRIST_URL`                | `http://127.0.0.1:8484`                                      | Grist base URL                                                                                                                                                                                         |
-| `GRIST_API_KEY`            | —                                                            | Grist API key (Bitwarden `grist.api-key`)                                                                                                                                                              |
-| `GRIST_ROADMAP_DOC`        | `czYHYKgG9SHcm9CPwiKEq1`                                     | The `Program roadmap` document id (Phase 2 seed)                                                                                                                                                       |
-| `PM_PROJECTOR_URL`         | `http://127.0.0.1:7801`                                      | Projector + link registry base URL (`/items`, `/comments`, `/links`); `off` disables it                                                                                                                |
-| `PM_PROJECTOR_API_TOKEN`   | —                                                            | Projector bearer token; the GitHub hot-list consumer uses it to acknowledge completed checkpoints (copy the same secret configured on the projector into the aggregator environment)                   |
-| `PM_AGG_COMMENTS_FILE`     | `./comments.json`                                            | Dashboard comment store (#906) — aggregator-local; created on first comment                                                                                                                            |
-| `PM_AGG_ACTIONS_FILE`      | `./actions.json`                                             | Dashboard action store (#1152/#1154/#1156) — aggregator-local; created on first action                                                                                                                 |
-| `PM_AGG_REGISTRY_FILE`     | `./registry.json`                                            | Durable session identity registry (#906) — merged records persist across restarts                                                                                                                      |
-| `PM_AGG_ACTIVITY_FILE`     | `~/.local/state/pm-aggregator/activity-ingestion.json`       | Activity-ingestion store (#3321) — per-source checkpoints, dedupe seen sets, source status, and gap records for watchdog/Kaneo/GitHub writers                                                          |
-| `PM_AGG_STORE_BACKEND`     | `file`                                                       | Backing store for the four #6815 stores: `file` (local JSON, dev/test/rollback) or `turso` (canonical in Turso). Any other value refuses to start; see "Store backend" below                           |
-| `PM_AGG_STORE_WRITER`      | `pm-aggregator.service`                                      | Writer identity recorded on remote rows (`agg_store_documents.writer`), so the single writer of a store is visible in the data                                                                         |
-| `BWS_BIN`                  | first of `/run/current-system/sw/bin/bws`, `~/tools/bin/bws` | Bitwarden Secrets Manager binary used to resolve the Turso store token by NAME only                                                                                                                    |
-| `BWS_ACCESS_TOKEN_FILE`    | `~/.config/bws/access-token`                                 | Machine-account access token file for `bws`; never logged, never rendered into the archive                                                                                                             |
+| Env var                     | Default                                                      | Purpose                                                                                                                                                                                                     |
+| --------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PM_AGG_SOURCE`             | `fixtures` (dev-gated, see below)                            | `live` reads Kaneo/Grist/projector, falling back to fixtures per facet; explicit `fixtures` stays available for deliberate fixture work; unset/invalid without `PM_AGG_DEV=1` refuses to start (#1195)      |
+| `PM_AGG_DEV`                | —                                                            | Set to `1` for local development: allows the implicit (unset or invalid `PM_AGG_SOURCE`) fixture default; never set in deployment — `install.sh` renders `PM_AGG_SOURCE=live` instead                       |
+| `PM_AGG_PORT`               | `4870`                                                       | HTTP port                                                                                                                                                                                                   |
+| `PM_AGG_HOSTS`              | `127.0.0.1`                                                  | Comma-separated bind addresses (deployment: loopback + tailnet; no public route)                                                                                                                            |
+| `PM_AGG_FEED_FILE`          | `./fleet-feed.json`                                          | The fleet feed (quota + sandbox attention) written by the collector (below)                                                                                                                                 |
+| `PM_AGG_SNAPSHOTS_DIR`      | `./snapshots`                                                | Usage snapshot store (hub §4): monthly `usage-YYYY-MM.jsonl` files; read by the hub, appended by the background feed-ingest tick, writer jobs + the one-shot backfill                                       |
+| `PM_AGG_QUOTA_VIEW`         | stewardship goal's `visibility/quota-view.md`                | Hub fallback source when the feed carries no `saas`/`payg` sections yet                                                                                                                                     |
+| `PM_AGG_QUOTA_REGISTRY`     | repo-health goal's `provider-quota-registry.md`              | The hub's second dated-read source (billing incidents) for the same fallback                                                                                                                                |
+| `PM_AGG_OPENCHAMBER_STATE`  | `~/.config/openchamber/managed-opencode/state.json`          | Laptop OpenCode server port + password source (laptop attention, live)                                                                                                                                      |
+| `KANEO_URL`                 | `http://127.0.0.1:5173`                                      | Kaneo base URL (board reader)                                                                                                                                                                               |
+| `KANEO_ADMIN_EMAIL`         | —                                                            | Kaneo admin email (secret `kaneo.admin-password` pairs with it)                                                                                                                                             |
+| `KANEO_ADMIN_PASSWORD`      | —                                                            | Kaneo admin password (Bitwarden `kaneo.admin-password`)                                                                                                                                                     |
+| `GRIST_URL`                 | `http://127.0.0.1:8484`                                      | Grist base URL                                                                                                                                                                                              |
+| `GRIST_API_KEY`             | —                                                            | Grist API key (Bitwarden `grist.api-key`)                                                                                                                                                                   |
+| `GRIST_ROADMAP_DOC`         | `czYHYKgG9SHcm9CPwiKEq1`                                     | The `Program roadmap` document id (Phase 2 seed)                                                                                                                                                            |
+| `PM_PROJECTOR_URL`          | `http://127.0.0.1:7801`                                      | Projector + link registry base URL (`/items`, `/comments`, `/links`); `off` disables it                                                                                                                     |
+| `PM_PROJECTOR_API_TOKEN`    | —                                                            | Projector bearer token; the GitHub hot-list consumer uses it to acknowledge completed checkpoints (copy the same secret configured on the projector into the aggregator environment)                        |
+| `PM_AGG_STACK_TOKEN_SECRET` | —                                                            | Shared HS256 secret for five-minute brokered-write stack tokens; leave unset to disable `/api/stack-token/exchange`                                                                                         |
+| `PM_AGG_COMMENTS_FILE`      | `./comments.json`                                            | Dashboard comment store (#906) — aggregator-local; created on first comment                                                                                                                                 |
+| `PM_AGG_ACTIONS_FILE`       | `./actions.json`                                             | Dashboard action store (#1152/#1154/#1156) — aggregator-local; created on first action                                                                                                                      |
+| `PM_AGG_REGISTRY_FILE`      | `./registry.json`                                            | Durable session identity registry (#906) — merged records persist across restarts                                                                                                                           |
+| `PM_AGG_ACTIVITY_FILE`      | `~/.local/state/pm-aggregator/activity-ingestion.json`       | Activity-ingestion store (#3321) — per-source checkpoints, dedupe seen sets, source status, and gap records for watchdog/Kaneo/GitHub writers                                                               |
+| `PM_AGG_STORE_BACKEND`      | `file`                                                       | Backing store for the #6815 stores plus dashboard comments (#1744): `file` (local JSON, dev/test/rollback) or `turso` (canonical in Turso). Any other value refuses to start; see "Store backend" below     |
+| `PM_AGG_ALERTS_BACKEND`     | `legacy`                                                     | Alert incidents/events/send ledger: `legacy` keeps `alerts.*`; `shared` opts into `public.agg_alerts_*` after a verified slice-3 backfill. Invalid values fail closed.                                      |
+| `PM_AGG_STORE_WRITER`       | `pm-aggregator.service`                                      | Writer identity recorded on remote rows (`agg_store_documents.writer`), so the single writer of a store is visible in the data                                                                              |
+| `PM_PUSH_REGISTRY_BACKEND`  | `turso` (unset)                                              | Push registry backend (CF-5e, #15561): `d1` routes the five `push_*` registry tables to D1 `fleet-platform`; anything else keeps Turso. Rendered as `d1` by `install.sh`; see "Push registry backend" below |
+| `BWS_BIN`                   | first of `/run/current-system/sw/bin/bws`, `~/tools/bin/bws` | Bitwarden Secrets Manager binary used to resolve the Turso store token by NAME only                                                                                                                         |
+| `BWS_ACCESS_TOKEN_FILE`     | `~/.config/bws/access-token`                                 | Machine-account access token file for `bws`; never logged, never rendered into the archive                                                                                                                  |
 
 Secrets are read from the environment only and are never committed or
 printed. Names here reference Bitwarden entries (`kaneo.*`, `grist.*`).
@@ -650,18 +654,137 @@ historical ranges) is documented in `ACTIVITY_SOURCE_COVERAGE` in
 with rows retained in the hot list; upstream webhook deliveries the
 projector never received and pre-hot-list history remain unsupported.
 
+### Outcome quality links (#2072 requirement 6)
+
+`/api/outcomes.json` includes `qualityLinks` from the optional
+`PM_AGG_OUTCOME_QUALITY_LINKS_FILE` JSONL sidecar. The default is
+`outcome-quality-links.jsonl` in the aggregator state directory. Records
+are explicit evidence links; the aggregator does not infer that a PR caused
+a bug or was reverted from actors, branches, titles, or timestamps. Each
+line has exactly these fields:
+
+```json
+{ "id": "pr-41-reverted-by-52", "kind": "pr-reverted-by", "subjectRef": "developing-today/code#41", "relatedPullRequests": ["developing-today/code#52"], "evidenceUrl": "https://github.com/developing-today/code/pull/52" }
+```
+
+`pr-redone-by` has the same one-follow-up-PR shape. `issue-contributors`
+uses an issue as `subjectRef` and requires at least two distinct PR refs in
+`relatedPullRequests`. All refs use `owner/repo#number`; evidence URLs must
+point to GitHub issues, PRs, or their comments. Duplicate IDs, malformed
+rows, and unsupported links fail the outcomes endpoint visibly rather than
+silently dropping or inventing quality data. A missing sidecar means there
+are no curated links yet.
+
+Curate one record from a JSON file with
+`bun scripts/curate-outcome-quality-link.ts --record PATH`; this validates the
+schema and prints the record without writing. Add `--apply` to append it to the
+configured sidecar. The writer validates the existing file first, treats an
+identical ID/value as an idempotent retry, refuses an ID reused for different
+content, and reads the appended record back before reporting success.
+
 ### Store backend: Turso (#6815)
 
-Four stores that used to live only as laptop-local JSON under the
-aggregator's state dir are canonical in Turso. The
-`PM_AGG_STORE_BACKEND` switch picks exactly one active backend:
+The four #6815 stores (actions, activity ingestion, usage snapshots,
+and AA last-good), dashboard comments, roadmap annotations, and saved
+views use the same `PM_AGG_STORE_BACKEND` switch. It picks exactly one
+active backend:
 
-| Store              | `file` backend                                           | `turso` backend                                |
-| ------------------ | -------------------------------------------------------- | ---------------------------------------------- |
-| Dashboard actions  | `actions.json` (`PM_AGG_ACTIONS_FILE`)                   | `agg_actions` (contract `20261105_0001`)       |
-| Activity ingestion | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)       | `agg_activity_ingestion` + `agg_activity_gaps` |
-| Usage snapshots    | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`) | `agg_usage_snapshots`                          |
-| AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
+| Store               | `file` backend                                                 | `turso` backend                                              |
+| ------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| Dashboard actions   | `actions.json` (`PM_AGG_ACTIONS_FILE`)                         | `agg_actions` (contract `20261105_0001`)                     |
+| Activity ingestion  | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)             | `agg_activity_ingestion` + `agg_activity_gaps`               |
+| Usage snapshots     | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`)       | `agg_usage_snapshots`                                        |
+| AA last-good        | `aa-last-good.json` (collector)                                | `agg_store_documents` key `aa-last-good`                     |
+| Dashboard comments  | `comments.json` (`PM_AGG_COMMENTS_FILE`)                       | `shared_comments` (contract `20261122_0001`)                 |
+| Roadmap annotations | `roadmap-annotations.json` (`PM_AGG_ROADMAP_ANNOTATIONS_FILE`) | `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases` |
+| Saved views         | `views.json` (`PM_AGG_VIEWS_FILE`)                             | `agg_views` (contract `20261129_0002`)                       |
+
+Before switching a deployment to `turso`, copy a stable
+`roadmap-annotations.json` snapshot into
+`agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, inspect it
+first with the default dry-run:
+
+```sh
+bun run scripts/backfill-roadmap-annotations-to-turso.ts --annotations PATH
+```
+
+Pause the aggregator before applying, then add `--apply` to that command. The
+importer retains the source file, refuses conflicting immutable IDs or aliases
+before any write, and checks both tables with a fresh readback. A partial
+transport failure is safe to retry. The runtime store follows the same switch:
+`file` reads and writes the JSON store; `turso` reads and appends through the
+shared tables. There is no dual-write or silent local-file fallback. The code
+change adds this backend path but does not claim a live backfill or deployment.
+After Turso accepts new annotations, changing back to `file` requires a
+verified remote-to-file restore first; the retained pre-cutover JSON is not
+automatically kept current.
+
+Saved views follow the same guarded cutover. Before selecting `turso`, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` to validate and
+preview the `views.json` import. Pause the aggregator, apply with `--apply`,
+and require the importer's fresh readback to verify every source row before
+changing `PM_AGG_STORE_BACKEND`. The backfill is idempotent for identical IDs
+and refuses conflicting content. In `turso` mode all reads and mutations use
+`agg_views`; the local file is neither read nor written. Once Turso accepts
+new view changes, restore a fresh verified export of `agg_views` to
+`views.json` before switching back to `file`—the retained pre-cutover file
+will be stale. Pause the aggregator, preview with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE"`,
+then write and verify the replacement with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE" --apply --replace`.
+This code change adds the backend path but does not claim a live backfill or
+deployment.
+
+### Alert ledger: shared-schema opt-in (#1744 slice 3)
+
+Alert incidents, incident events, and notification-send history have a
+per-store selector because their current source is the existing `alerts.*`
+Turso ledger, not a JSON file. `PM_AGG_ALERTS_BACKEND` defaults to `legacy`;
+`shared` selects `public.agg_alerts_incidents`,
+`public.agg_alerts_incident_events`, and
+`public.agg_alerts_notification_sends`. This selector is independent of
+`PM_AGG_STORE_BACKEND`, so enabling another store cannot cut alerts over
+before this ledger has been copied and verified. Push endpoints, preferences,
+and Web Push key material remain on the push-registry backend.
+
+Before selecting `shared`, pause the aggregator and capture the current
+legacy ledger to a mode-0600 file:
+
+```sh
+bun scripts/export-alerts-from-legacy.ts --output PATH --apply
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH
+```
+
+Review the dry-run report; then apply the backfill while the aggregator is
+paused. The importer verifies a fresh readback and refuses conflicting IDs or
+content. Only after `verified: true` should the operator set
+`PM_AGG_ALERTS_BACKEND=shared`. This PR adds the path and tools but performs no
+live copy or backend switch.
+
+```sh
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH --apply
+```
+
+To roll back after shared writes, pause the aggregator, export the current
+shared rows, and backfill them to the legacy tables before selecting
+`PM_AGG_ALERTS_BACKEND=legacy`:
+
+```sh
+bun scripts/export-alerts-from-turso.ts --output PATH --apply
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH
+```
+
+The restore dry-run reports conflicts without writes. If the shared export is
+the authoritative snapshot and matches the intended rollback point, pause the
+aggregator and apply with `--replace`; that explicitly clears the legacy alert
+tables, reimports incidents before child ledgers, and verifies a fresh
+readback before any backend change. If apply fails, leave the backend on
+`shared` and rerun the restore from the validated export. The source export
+remains mode 0600 for a later retry or comparison.
+
+```sh
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH --apply --replace
+```
 
 Rules the implementation holds to:
 
@@ -675,18 +798,41 @@ Rules the implementation holds to:
   aggregator stores; the collector writes only its `aa-last-good`
   document and is recorded as writer `fleet-feed-collector`
   (`PM_AGG_STORE_WRITER`). Rows carry that identity.
-- **Local files are a cache.** With `turso` active, any remaining
+- **Local files are not implicit fallbacks.** With `turso` active, any remaining
   local copy (`actions.json`, `activity-ingestion.json`,
-  `snapshots/`, `aa-last-good.json`) is a rebuildable cache, not the
-  source of truth: a fresh state dir boots empty and reconstructs from
-  Turso (covered by `test/store-remote-backends.test.ts`).
+  `snapshots/`, `aa-last-good.json`, `comments.json`, `views.json`) is a rebuildable
+  cache, not the source of truth: a fresh state dir boots empty and
+  reconstructs from Turso (covered by `test/store-remote-backends.test.ts`
+  and `test/views-backend-1744.test.ts`).
+  `roadmap-annotations.json` is retained as a pre-cutover rollback snapshot;
+  it is not read or written in Turso mode and must be restored from a verified
+  remote export before switching back to `file` after remote writes.
+  The same rule applies to `views.json`; after a Turso view mutation, restore
+  the current remote rows before switching back.
 - **Schema is consumed, not redesigned.** `agg_actions` follows the
   #3142 contract in migration `20261105_0001`; the additive
   `20261116_0001_aggregator_remote_stores` adds the activity, snapshot
-  and document tables. Those PostgreSQL files are the contract; the
+  and document tables, `20261122_0001_shared_comments` (#1744) adds
+  the comments table, and `20261129_0002_agg_views` adds saved views.
+  Those PostgreSQL files are the contract; the
   live Turso tables mirror them, and `src/turso-stores.ts`
   (`storeStatement`) translates the statements in
   `src/remote-stores.ts` to SQLite.
+
+- **Unchanged rows are not rewritten.** Action, comment and activity
+  UPSERTs compare their existing mutable fields in SQLite. The activity
+  tables' raw `updated_at` columns mark the last stored content change,
+  not the last attempted save; source status/checkpoint timestamps and
+  active gap windows still advance as before. The daily export is full
+  and ordered by primary key, not incremental by timestamp.
+
+- **Optional internal measurement.** A controlled probe can inject a
+  `TursoWriteMetrics` instance into `createTursoStoreGetter` and read its
+  in-process cumulative snapshot. The running service does not create
+  a meter or publish metrics. Counters only reflect successful responses
+  for the four UPSERT families and distinguish missing counts from zero.
+  Skipped means input candidates minus reported affected rows, only when
+  both are valid. Reported provider writes are not an invoice estimate.
 
 Deploy with `PM_AGG_STORE_BACKEND=turso` (rendered by `install.sh` and
 set in the NixOS unit); the store token is resolved from Bitwarden by
@@ -711,6 +857,27 @@ Out of scope here (follow-on, #3989): the sibling stores
 `item-history.jsonl` still live only as laptop-local files and need the
 same treatment in their own change.
 
+### Push registry backend: D1 (#15561)
+
+The five push registry tables — `push_endpoints`, `push_preferences`,
+`push_item_stages`, `push_item_stage_events`, `push_registry_meta` —
+are canonical in D1 `fleet-platform` under the #14866 Cloudflare-first
+ruling. `PM_PUSH_REGISTRY_BACKEND=d1` (rendered by `install.sh`)
+routes the registry readers and writers, the stage pipeline and the
+sender's endpoint lookup through the D1 client (`src/d1-stores.ts`);
+the `alerts_*` ledger tables stay on the Turso client either way. The
+switch is fail-closed: D1 requested but unavailable rejects instead of
+silently serving the registry from Turso.
+
+Deploy: run `scripts/copy-push-registry-to-d1.ts --copy` first (the
+refresh-at-flip — any Turso writes since the previous copy would
+otherwise be missed), then `install.sh` on the laptop, then verify
+live with a real registration lookup and a test send.
+
+Rollback is the reverse: remove the rendered line (or set the variable
+to anything but `d1`) and re-run `install.sh`. The Turso copy is never
+written by the D1 path, so it stays exactly as the flip left it.
+
 ## Capability provenance matrix (#1200)
 
 The single source of truth for what the aggregator reads, facet by
@@ -726,18 +893,20 @@ the load-bearing claims against the code and configuration (see
 
 | Facet                        | Live source (provenance)                                                                                                                                                | Fallback                                                   | Deployment                                                                                                                                                                                                                    |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Board                        | Kaneo REST (`/api/task/tasks/<project>`, all four projects), enriched with projector registry links                                                                     | fixtures                                                   | Kaneo container (compose, `pm-stack/`)                                                                                                                                                                                        |
-| Roadmap                      | Grist REST (`/api/docs/<doc>/tables/Roadmap/records`), enriched with projector registry links                                                                           | fixtures (the real Grist seed rows)                        | Grist container (compose, `pm-stack/`)                                                                                                                                                                                        |
+| Board                        | Kaneo REST (`/api/task/tasks/<project>`, all four projects), enriched with projector registry links                                                                     | none: empty, `unavailable` names the cause (#14065)        | Kaneo container (compose, `pm-stack/`)                                                                                                                                                                                        |
+| Roadmap                      | Grist REST (`/api/docs/<doc>/tables/Roadmap/records`), enriched with projector registry links                                                                           | none: empty, `unavailable` names the cause (#14065)        | Grist container (compose, `pm-stack/`)                                                                                                                                                                                        |
 | Registry links               | Projector `GET /links?subject=…`, unioned into board cards and roadmap rows                                                                                             | Kaneo external links / text refs                           | projector (below)                                                                                                                                                                                                             |
-| Items (refs)                 | Fleet feed's GitHub Project pool FIRST (#910 stage 5); refs outside the pool resolve via projector `GET /items?refs=…`                                                  | fixtures, per ref                                          | feed collector (sandbox) + projector                                                                                                                                                                                          |
-| Comments (GitHub projection) | Projector `GET /comments?refs=…`                                                                                                                                        | fixtures                                                   | projector (below)                                                                                                                                                                                                             |
+| Items (refs)                 | Fleet feed's GitHub Project pool FIRST (#910 stage 5); refs outside the pool resolve via projector `GET /items?refs=…`                                                  | none: unresolved, `unavailable` names the cause (#14065)   | feed collector (sandbox) + projector                                                                                                                                                                                          |
+| Comments (GitHub projection) | Projector `GET /comments?refs=…`                                                                                                                                        | none: empty, `unavailable` names the cause (#14065)        | projector (below)                                                                                                                                                                                                             |
 | Dashboard comments           | Aggregator-local store (`PM_AGG_COMMENTS_FILE`, default `./comments.json`) — written by the dashboard itself, never projected                                           | none (local file)                                          | aggregator unit                                                                                                                                                                                                               |
-| Quota (#851)                 | Fleet feed file (`fleet-feed.json`), overlaid by the quota gatherer's `quota-current.json`                                                                              | fixtures when no feed exists                               | collector (sandbox) + gatherer timer                                                                                                                                                                                          |
-| Attention (#852)             | Laptop OpenCode server live (state file, 45s cache) + sandbox via fleet feed                                                                                            | fixtures when neither is reachable                         | OpenCode servers (both hosts)                                                                                                                                                                                                 |
-| DNS (#906)                   | Fleet feed `dns` section, parsed collector-side from the #902 register                                                                                                  | fixtures when no section exists                            | collector (sandbox)                                                                                                                                                                                                           |
-| Registry (#906)              | Feed registry records (sandbox OpenCode, Muse launches) merged with live laptop OpenCode records into the durable registry file                                         | fixtures when the feed is absent                           | aggregator unit + collector                                                                                                                                                                                                   |
+| Quota (#851)                 | Fleet feed file (`fleet-feed.json`), overlaid by the quota gatherer's `quota-current.json`                                                                              | none: no pools, `unavailable` names the cause (#14065)     | collector (sandbox) + gatherer timer                                                                                                                                                                                          |
+| Attention (#852)             | Laptop OpenCode server live (state file, 45s cache) + sandbox via fleet feed                                                                                            | none: empty, `unavailable` names the cause (#1116)         | OpenCode servers (both hosts)                                                                                                                                                                                                 |
+| DNS (#906)                   | Fleet feed `dns` section, parsed collector-side from the #902 register                                                                                                  | none: the page says the section is not collected           | collector (sandbox)                                                                                                                                                                                                           |
+| Registry (#906)              | Feed registry records (sandbox OpenCode, Muse launches) merged with live laptop OpenCode records into the durable registry file                                         | the stored registry, marked `store only`                   | aggregator unit + collector                                                                                                                                                                                                   |
 | **Projector** (service)      | GitHub projection + link registry at `PM_PROJECTOR_URL` (default `http://127.0.0.1:7801`); 15-minute reconcile timer keeps it fresh (no public webhook route by design) | facets fall back per the rows above when it is unreachable | **Deployed**: `pm-projector` user unit declared in `nixos/services/pm-stack`; the aggregator unit `Wants`/`After` it and pins `PM_PROJECTOR_URL` to it                                                                        |
 | **Pad** (service)            | — (the aggregator reads no Pad data; Pad is not a facet source)                                                                                                         | —                                                          | **Deployed as the planning layer only**: NixOS OCI container `pm-pad`, declared by `services.pm-apps` (`nixos/services/pm-apps/default.nix`); named here so its absence from the facet rows is a stated fact, not an omission |
+
+A facet that is `unavailable` or `partial-unavailable` also says since when: `provenanceDetail` carries `unavailableSince`, the time the facet's string turned unavailable in this process, and its freshness chip shows it in UTC minutes (#14065).
 
 Observed runtime (checked 2026-11-02 by task 6104 via the stack's status
 surfaces): at `06:04:56.726Z`, the aggregator briefly reported the

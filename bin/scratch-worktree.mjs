@@ -11,12 +11,17 @@
 //
 //   add     names the path with a per-run unique id (UTC timestamp plus
 //           random suffix), refuses loudly if the path already exists,
-//           fetches the base, runs `git worktree add` without masking its
+//           fetches the base (which must name a remote, such as
+//           origin/main, unless --no-fetch is given), runs `git worktree add` without masking its
 //           exit status, and records an owner token in the worktree's own
 //           git dir (so the tree stays clean).
 //   remove  removes a scratch worktree only when the caller presents the
 //           token `add` printed and the tree is clean; never --force. It
-//           prints what it removed.
+//           prints what it removed. A tree whose only untracked file is
+//           the fleet-owned `.fleet-session-id` marker counts as clean
+//           (#14309): the fleet writes that marker into session
+//           worktrees, and repos that do not ignore it would otherwise
+//           make every scratch tree unremovable by this tool.
 //
 // Usage:
 //   node bin/scratch-worktree.mjs add --repo <checkout> --prefix <name>
@@ -93,8 +98,18 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
     throw new ScratchError(3, `refusing to adopt existing scratch path ${target}`);
   }
   if (fetch) {
+    // Only a remote-qualified base can be fetched. A bare branch name such
+    // as `main` would otherwise skip the fetch and branch from a stale local
+    // ref while the output still looks fresh (#12172), so it is refused
+    // unless the caller opts out of fetching with --no-fetch.
     const slash = base.indexOf('/');
-    if (slash > 0) git(['fetch', '-q', base.slice(0, slash), base.slice(slash + 1)], repo);
+    if (slash <= 0) {
+      throw new ScratchError(
+        2,
+        `--base ${base} has no remote prefix, so it cannot be fetched; pass origin/${base.replace(/^\/+/, '')} (or --no-fetch to use the local ref)`,
+      );
+    }
+    git(['fetch', '-q', base.slice(0, slash), base.slice(slash + 1)], repo);
   }
   const baseSha = git(['rev-parse', '--verify', `${base}^{commit}`], repo);
   fs.mkdirSync(scratchRoot, { recursive: true });
@@ -107,6 +122,19 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
   fs.writeFileSync(ownerFile(target), `${token}\n`, { mode: 0o600 });
   return { path: target, token, base, head };
 };
+
+// The fleet session marker: written by the fleet into the worktree a
+// session runs in, never part of the tree's own work. Only the exact
+// untracked root entry is excused — a tracked or modified marker, a
+// marker in a subdirectory, or any other untracked file still blocks
+// removal (#14309).
+export const FLEET_SESSION_MARKER = '.fleet-session-id';
+
+export const blockingChanges = (status) =>
+  status
+    .split('\n')
+    .filter((line) => line !== '' && line !== `?? ${FLEET_SESSION_MARKER}`)
+    .join('\n');
 
 export const remove = ({ path: target, token }) => {
   if (!target) throw new ScratchError(2, '--path is required');
@@ -122,9 +150,19 @@ export const remove = ({ path: target, token }) => {
   if (recorded !== token) {
     throw new ScratchError(3, `refusing to remove ${target}: it belongs to another run`);
   }
-  const status = git(['status', '--porcelain', '--untracked-files=all'], target);
+  const status = blockingChanges(git(['status', '--porcelain', '--untracked-files=all'], target));
   if (status !== '') {
     throw new ScratchError(3, `refusing to remove ${target}: it has uncommitted changes:\n${status}`);
+  }
+  const markerPath = path.join(target, FLEET_SESSION_MARKER);
+  const markerTracked = git(['ls-files', '--', FLEET_SESSION_MARKER], target) !== '';
+  if (!markerTracked) {
+    try {
+      const marker = fs.lstatSync(markerPath);
+      if (marker.isFile() || marker.isSymbolicLink()) fs.unlinkSync(markerPath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
   }
   const head = git(['rev-parse', 'HEAD'], target);
   git(['worktree', 'remove', target], target);

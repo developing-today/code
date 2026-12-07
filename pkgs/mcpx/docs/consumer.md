@@ -215,6 +215,12 @@ sends as few as it can.
 The generated script is validated with the step-1 diagnostics before anything
 runs, and returned rather than run unless `autonomy: run` is asked for.
 
+When the configured provider answers HTTP 402, the answer is still HTTP 200 with
+`model: "none"` and `reason: "provider_payment_required"` beside a fixed
+`message`. That is distinct from a provider that is merely unavailable, which
+keeps the generic no-answer message. The provider's own response body is never
+returned to the caller (#13610).
+
 Whatever is asked for, the daemon's `autonomy.max` is the most it does: a
 request above it — in a body, the `X-Mcpx-Settings` header, the CLI's
 `--run`, an MCP tool call or the plugin — is lowered to it, not refused, and
@@ -226,12 +232,13 @@ diagnostics) and `hooks.autonomy` (whether configured script hooks run).
 ## Running a script from the daemon
 
 `recipe_run` and `intent` in run mode need to execute something, and the
-daemon has never run scripts. `Server.execScript` calls `internal/runner`
-directly, against the daemon's own endpoint. **This is a seam, not a design.**
-`POST /v1/exec` has since landed, with its own options and permission model
-(`internal/api/ops_exec.go`, `internal/daemon/routes_exec.go`), but
-`execScript` (`internal/daemon/consumer.go:517`) has not yet been rerouted
-through it. It is one function, marked, for exactly that reason.
+daemon runs them through the same `ExecService` as `POST /v1/exec`
+(`internal/daemon/routes_exec.go`). The service generates the client from
+the daemon's registry without an HTTP loopback call, carries the caller's
+session, endpoint, bearer token and run timeout, and applies the daemon's
+execution settings. `Server.execScript` keeps its legacy `ExecResult`
+shape by capturing raw stderr alongside the service's bounded stdout result;
+the public `/v1/exec` request and response schema are unchanged.
 
 ## The concerns from the issue, and what was decided
 
@@ -259,8 +266,9 @@ mcpx sits under still owns the loop, the tools and the session.
 Provider credentials remain opt-in: `model.apiKeyEnv` names the variable for
 the singular provider, while `model.providers` can map provider names to their
 own `baseURL` and `apiKeyEnv`. mcpx never scans the environment for key names.
-`model.profiles` names ordered lists of `provider/model` ids, so a failure or
-unconfigured entry falls through to the next configured provider. A profile
+`model.profiles` names ordered lists of `provider/model` ids. An upstream
+HTTP 402 ends this generation immediately. Other provider failures or
+unconfigured entries fall through to the next configured provider. A profile
 can set its own token budget and per-attempt timeout. `model.default` and an
 operation's model override may each name either a profile or a provider/model
 id; when every profile entry is unavailable, generation stays on its

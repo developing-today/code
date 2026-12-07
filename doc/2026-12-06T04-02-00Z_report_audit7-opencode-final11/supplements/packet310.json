@@ -1,0 +1,78 @@
+{
+  "title": "AUDIT-7 OpenCode batch3: recover earlier 20 missing receipts (PR1468-1512)",
+  "body": "Recover 20 source-backed tracker receipts for exact snapshot set [1468, 1470, 1472, 1473, 1474, 1479, 1480, 1482, 1483, 1490, 1491, 1492, 1495, 1499, 1501, 1505, 1507, 1509, 1510, 1512]. Aggregate label/backfill and spot-check notes do not supply individual rows. Recover durable evidence first; fill only missing evidence; preserve later receipts.",
+  "priority": 70,
+  "max_attempts": 1000,
+  "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-310",
+  "payload": {
+    "schema": "repo-task/v1",
+    "kind": "feature_slice",
+    "repo": "developing-today/code",
+    "implementation_repo": "developing-today-forks/opencode",
+    "issue": {
+      "number": 13879,
+      "url": "https://github.com/developing-today/code/issues/13879",
+      "title": "AUDIT-7 Lane 4 \u2014 MERGED-PR-AUDIT tracking",
+      "state_checked_at": "2026-12-06T03:43:00Z"
+    },
+    "problem": "Recover 20 source-backed tracker receipts for exact snapshot set [1468, 1470, 1472, 1473, 1474, 1479, 1480, 1482, 1483, 1490, 1491, 1492, 1495, 1499, 1501, 1505, 1507, 1509, 1510, 1512]. Aggregate label/backfill and spot-check notes do not supply individual rows. Recover durable evidence first; fill only missing evidence; preserve later receipts.",
+    "evidence": [
+      "Slice308 receipt and snapshot reconciliation: https://github.com/developing-today/code/issues/13879#issuecomment-7451141931",
+      "Original task21608 frozen 250 PR list; no new census required.",
+      "The first40 and middle18 lack individual tracker receipt rows; this is a record gap, not an assertion of unimplemented code."
+    ],
+    "acceptance": [
+      "Post/read back exactly 20 source-backed rows for payload.slice.pr_numbers, with spawning issue/no-issue, verdict and public evidence.",
+      "Read back exactly one Lane4 outcome label per PR, deduplicate any real gap against later merged work, and give new owning-repo gaps live queue coverage.",
+      "Do not duplicate slices301-308 receipts; keep code#13879 and code#13871 OPEN."
+    ],
+    "scope": {
+      "include": [
+        "Read code#13879 and code#13871 live; respect current holds/claims, and recover existing durable evidence first.",
+        "Read the full body and complete file patches for each PR; read each spawning issue and all comments; check later merged work before any gap filing.",
+        "Apply/read back exactly one Lane4 outcome per PR; post/read back exactly the 20-row receipt on code#13879.",
+        "Do not enqueue sibling receipt ranges: producer task27727 already routed slices309-311 (first20, next20, middle18). Only route a newly discovered non-overlapping remainder with evidence."
+      ],
+      "exclude": [
+        "No PRs outside this exact payload.slice.pr_numbers set.",
+        "Do not close #13879 or #13871.",
+        "Do not reopen closed issues; send suspected closure corrections to Lane 2 through #13871.",
+        "No production deploys or broad code changes."
+      ]
+    },
+    "slice": {
+      "number": 310,
+      "parent_issue": 13879,
+      "repo": "developing-today-forks/opencode",
+      "pr_numbers": [
+        1468, 1470, 1472, 1473, 1474, 1479, 1480, 1482, 1483, 1490, 1491, 1492, 1495, 1499, 1501, 1505, 1507, 1509,
+        1510, 1512
+      ],
+      "parent_task": 27727,
+      "criterion": "20 exact earlier snapshot entries have individual source-backed receipt rows.",
+      "done_check": "Receipt number set equals payload.slice.pr_numbers once each; exact-one matching audit outcome label per PR read back.",
+      "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-slice310"]
+    },
+    "tests": [
+      "Read back the posted ledger and assert PR-number set equals payload.slice.pr_numbers, no duplicate/missing rows and one verdict/source per row.",
+      "Read back every affected audit outcome label."
+    ],
+    "risk": {
+      "level": "low",
+      "flags": []
+    },
+    "priority_reason": "Low-priority finite receipt recovery from frozen audit snapshot; record gaps only.",
+    "timebox_minutes": 45,
+    "context_refs": [
+      "https://github.com/developing-today/code/issues/13879",
+      "https://github.com/developing-today/code/issues/13871",
+      "https://github.com/developing-today/code/issues/13879#issuecomment-7451141931"
+    ],
+    "dedupe": {
+      "checked_at": "2026-12-06T04:00:07.152223+00:00",
+      "basis": "Compared original snapshot only with all tracker comments and live task27725 range; slices309-311 are distinct earlier gaps, not final11 or preceding20."
+    },
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
+    "max_attempts": 1000
+  }
+}

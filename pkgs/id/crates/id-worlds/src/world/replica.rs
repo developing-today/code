@@ -395,7 +395,7 @@ mod tests {
 
         let snapshot = replica.snapshot(spectator_token.clone()).await.unwrap();
         assert_eq!(snapshot.current_sequence, 0);
-        assert!(snapshot.events.is_empty());
+        assert_eq!(snapshot.events, [] as [WorldEvent; 0]);
         assert!(
             replica
                 .chat(spectator_token.clone(), "must not commit")
@@ -808,7 +808,10 @@ mod tests {
         let (replica, cursor) = serve_replica(restored, Box::new(Counter { count: 0 })).unwrap();
         assert!(replica.is_read_only());
         assert_eq!(cursor.sequence, writer_sequence);
-        assert_eq!(cursor.entries, 4);
+        // Six journal entries: the header, the issued capability, and
+        // each input's append stamp ahead of its committed event
+        // (#13938 item 1).
+        assert_eq!(cursor.entries, 6);
         let (replica_sequence, replica_records) = replica.records();
         assert_eq!(replica_sequence, writer_sequence);
         assert_eq!(*replica_records, *writer_records);
@@ -1148,7 +1151,12 @@ mod tests {
         )
         .unwrap();
         let (replica, _) = serve_replica(restored, Box::new(Counter { count: 0 })).unwrap();
-        let hub = WorldHub::single(WorldService::new(replica, None));
+        let initial_sequence = replica
+            .snapshot(token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+        let hub = WorldHub::single(WorldService::new(replica.clone(), None));
         let (to_server, inbound) = mpsc::channel(16);
         let (outbound, mut from_server) = mpsc::channel(64);
         tokio::spawn(async move {
@@ -1187,13 +1195,27 @@ mod tests {
             .await
             .unwrap();
         let frames = drain(&mut from_server).await;
+        // Oracle: replica scopes project to JOIN, so the session's CHAT
+        // preflight refuses before dispatch. The actor remains read-only too.
         assert!(
-            frames.iter().any(|frame| frame["type"] == "error"
-                && frame["message"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains("read-only")),
+            frames
+                .iter()
+                .any(|frame| frame["type"] == "error" && frame["message"] == "join denied"),
             "spectator chat refuses: {frames:?}"
+        );
+        assert!(!frames.iter().any(|frame| frame["type"] == "event"));
+        let error = replica
+            .chat(token.clone(), "hi".to_owned())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("read-only"), "{error:#}");
+        assert_eq!(
+            replica
+                .snapshot(token.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            initial_sequence
         );
 
         to_server

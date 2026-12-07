@@ -1,0 +1,41 @@
+=== ISSUE 12986 ===
+TITLE: supabase-exec live-broken: canonical management token sees zero projects (muse-dev2 out of scope)
+STATE: closed  ID: 6553643303
+LABELS: kind/bug, priority/normal, epic/saas-service, primary-parent/saas-service, stray-work
+ASSIGNEES: 
+BODY:
+## Problem
+
+`~/tools/supabase-exec.py` — the fleet-wide Supabase SQL helper — is correctly converted to the canonical Bitwarden pointers (found by the #2796 audit re-verification, 2026-11-23), but it **fails live against muse-dev2**:
+
+- The ref pointer `supabase.muse-dev2.project-ref` resolves correctly to the muse-dev2 ref.
+- The token it resolves, `supabase.muse-dev2.access-token-muse-cli`, authenticates against the Supabase Management API (GET /v1/projects → HTTP 200) but the project list is **empty** — the token sees zero projects.
+- Consequently POST /v1/projects/{ref}/database/query returns **HTTP 404 "Resource has been removed"** (the API's response for a project outside the token's visibility).
+
+So the helper is silently broken for every consumer (e.g. `pkgs/fleet/runtime-db-export/run_sql_pg.py` and `load_rows_pg.py` shell out to it) — not by a hardcode, but because the management token's scope/account no longer covers muse-dev2. This is the same failure shape the 2026-10-30 cutover exposed (scoped token vs. project mismatch), one layer up.
+
+## Evidence (2026-11-23, Lane HB)
+
+- File read: `supabase-exec.py` contains no project ref/URL at all; ref and token both resolve from BWS at runtime.
+- BWS `supabase.muse-dev2.project-ref` → resolves to the muse-dev2 ref (verified equal, value not recorded here beyond what #2796 already names).
+- Live run `supabase-exec.py <select 1>` → HTTP 404, `{"message":"Resource has been removed"}`.
+- Same token, GET https://api.supabase.com/v1/projects → HTTP 200, `[]`.
+
+## Fix (owner: Drew — Supabase account action)
+
+Mint or re-scope a Supabase management token so it can see the muse-dev2 project in the account/org that owns it, and store it in BWS under the existing name `supabase.muse-dev2.access-token-muse-cli` (no code change needed — that is the point of the pointer design). Then re-run `supabase-exec.py` with a trivial read-only query and confirm HTTP 200 with result rows.
+
+## Acceptance
+
+- `supabase-exec.py` with `select 1` returns HTTP 200 and rows against muse-dev2.
+- GET /v1/projects with the stored token lists the muse-dev2 project.
+
+Found during: #2796 acceptance criterion 3 re-verification.
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T11:16:11Z dezren39: <!-- agent-note:v1 --> **Fresh confirmation — Lane SD (archer), 2026-11-23 ~05:15 CST, from the laptop:** this gate is unchanged and is now the *only* blocker for code#2796's criterion-3 live leg. The `supabase.muse-dev2
+2026-11-24T10:34:57Z developing-today-fleet[bot]: <!-- agent-note:v1 --> **Triage verdict — Lane ITEM-WORK-53 (archer), 2026-11-24 ~04:36 CST: NOT resolved; defect confirmed live today; the only fix is a Supabase account action by Drew.**  Fresh probe from the laptop ju
+2026-11-29T14:29:46Z developing-today-fleet[bot]: Census note (Xaltha census lane CEN-C12, 2026-11-29) — cross-reference that changes the fix picture.  This issue asks Drew to mint/re-scope the Supabase management token so it can see muse-dev2. But #13245 records live-p
+2026-11-29T14:45:06Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=0640-Y state=done --> 🤖 Agent note · felix lane 0640-Y (2026-11-29) — CLOSE-OUT as superseded.  This issue asks for a re-scoped Supabase management token so supabase-exec can see muse-
+--- BLOCKED_BY ---

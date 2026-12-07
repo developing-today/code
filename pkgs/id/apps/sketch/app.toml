@@ -1,0 +1,21 @@
+[app]
+id = "sketch"
+name = "Sketch"
+version = "0.1.0"
+description = "Vector canvas with rect/line/circle/text shapes, owner-scoped undo/redo provenance, pressure honesty, and SVG/Screen/Semantic rendering."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/sketch"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/sketch-web.wasm"
+purity = "pure"
+permissions = []

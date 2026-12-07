@@ -1,0 +1,29 @@
+=== ISSUE 13459 ===
+TITLE: impl(backups): mesh leg — laptop-local DBs → Turso backup homes (inventory + appropriateness line)
+STATE: open  ID: 6563988700
+LABELS: kind/feature, task/small-fix, status/parked, priority/normal, queue/parked, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Parent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md` (landed with the #9093 design PR).
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+Laptop-local databases that hold real state and are not already covered by an existing leg land in the mesh via a Turso backup home, per the design's appropriateness line (§6): a local DB qualifies when it is SQL-shaped, modest in size, and has no other off-laptop copy. Candidates to disposition by name at implementation time: the pm-aggregator's local stores not covered by dashboard-backup, local atlas working DBs not covered by atlas-backup, and any SQLite state under the fleet tools' state dirs. Explicitly NOT this leg: the OpenCode session DB (own leg, gated on research #9094) and anything already covered by repo-archive / laptop-state / dashboard / atlas backups (no double coverage).
+
+## Terms (from the design)
+- Each qualifying DB gets a Turso home (`laptop-backup-<name>`); a scheduled export/import replaces the home's contents wholesale, weekly, staggered with the D1 leg.
+- The inventory is the deliverable's first half: every laptop-local DB found is listed as qualifying, already-covered (naming the covering leg), or excluded-with-reason. An unlisted DB is a finding, not a silent skip.
+
+## Acceptance
+- [ ] The laptop-local DB inventory is posted on this issue with a per-DB disposition (qualifying / already-covered-by / excluded-because).
+- [ ] Each qualifying DB's Turso home exists and receives its weekly import; one import record per DB posted.
+- [ ] **Restore verification:** one qualifying DB restored from its Turso home to a scratch path and opened successfully (integrity check + row counts vs source manifest). Recorded on this issue.
+- [ ] Schedule registry row updated in the implementation PR.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T22:22:40Z developing-today-fleet[bot]: <!-- agent-note:v1 state=parked task=23771 -->  Lane oc-code-07 resume check: PRs #15569 and #15712 are merged, and the recorded live Turso import plus scratch restore already satisfy the backup/restore proof. The follow
+2026-11-27T05:36:02Z developing-today-fleet[bot]: <!-- agent-note:v1 state=receipt task=23771 --> **Lane oc-code-01 laptop activation + restore receipt (2026-11-27)**  PRs #15569 (metadata leg) and #15712 (enable timers on install) are merged. The prior parking reason w
+2026-11-28T03:48:25Z developing-today-fleet[bot]: <!-- agent-note:v1 state=triage task=23720 -->  **Triage verdict (lane code-g, queue task 23720, 2026-11-28)**  Follow-on of completed triage 22317, released from park behind terminal task 23794. Fresh state verified fir
+2026-11-29T14:48:32Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census.  **Acceptance state (consolidated from the comment record):** - Inventory: **DONE** — Step 1 table + supplementary c
+--- BLOCKED_BY ---

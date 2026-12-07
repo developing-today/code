@@ -30,10 +30,39 @@ use atlas_core::filters::{Filters, TURSO_SHAPE, branch_queries};
 use atlas_core::turso::{PipelineTransport, TursoBackend};
 use atlas_core::types::{Row, Stmt, Value};
 use atlas_core::{
-    DEFAULT_VEC_TABLE, FixedEmbedder, LocalBackend, SearchMode, SearchOptions, VectorBackend,
-    run_get_chunk, run_search,
+    DEFAULT_VEC_TABLE, DisclosureContext, FixedEmbedder, LocalBackend, SearchMode, SearchOptions,
+    VectorBackend, run_get_chunk, run_search,
 };
 use serde_json::Value as Json;
+
+/// The Python oracle records per-hit `sensitivity` labels in the legacy
+/// ladder spellings (`shareable`, `personal`, ...). Since #19274 the Rust
+/// envelope emits the canonical rung names (#13506), so the parity diff
+/// maps the recorded labels onto their canonical names. Unknown labels
+/// stay as recorded, as the Rust side keeps them.
+fn canonical_sensitivity(want: &Json) -> Json {
+    match want {
+        Json::Object(map) => Json::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("sensitivity", Json::String(label)) => {
+                            atlas_core::filters::Sensitivity::from_published_name(label)
+                                .map_or_else(
+                                    || value.clone(),
+                                    |rung| Json::String(rung.canonical_name().to_owned()),
+                                )
+                        }
+                        _ => canonical_sensitivity(value),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.iter().map(canonical_sensitivity).collect()),
+        other => other.clone(),
+    }
+}
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -125,6 +154,9 @@ fn dns_config_source_is_retrievable_by_vector_search_fixture() {
     let mut options = SearchOptions::new(query);
     options.mode = SearchMode::Vector;
     options.k = 1;
+    // Parity harnesses model the local Python CLI surface:
+    // state its local-owner disclosure context (#12404).
+    options.context = DisclosureContext::LocalOwner;
     let got = run_search(
         &be,
         &FixedEmbedder { raw: query_vector },
@@ -173,6 +205,9 @@ fn default_filters() -> Filters {
 
 fn case_request(name: &str) -> (SearchOptions, Filters) {
     let mut o = SearchOptions::new("how do we back up the database");
+    // The recorded Python envelopes come from the local CLI:
+    // state the local-owner disclosure context (#12404).
+    o.context = DisclosureContext::LocalOwner;
     let f = match name {
         "hybrid_default" => default_filters(),
         "hybrid_secret_ceiling" => filters(&[], &[], &[], &[], "secret-bearing", None, None),
@@ -242,14 +277,24 @@ fn local_search_envelopes_match_python() {
     for case in exp["search_cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let (opts, f) = case_request(name);
-        let got =
+        let mut got =
             run_search(&be, &embedder, &f, &opts).unwrap_or_else(|e| panic!("case {name}: {e}"));
+        // The Python oracle predates the query-as-data design
+        // (#18607, section 6.3): every Rust envelope now also
+        // carries the additive `versions` short form, which the
+        // recorded Python envelopes cannot contain. Additive keys
+        // are invisible to readers under the section C doctrine,
+        // so the parity diff ignores it.
+        got.as_object_mut()
+            .expect("envelope is an object")
+            .remove("versions");
+        let want = canonical_sensitivity(&case["envelope"]);
         assert_eq!(
             got,
-            case["envelope"],
+            want,
             "case {name} envelope mismatch\nrust: {}\npython: {}",
             serde_json::to_string_pretty(&got).unwrap(),
-            serde_json::to_string_pretty(&case["envelope"]).unwrap(),
+            serde_json::to_string_pretty(&want).unwrap(),
         );
     }
 }
@@ -275,6 +320,7 @@ fn grouped_wrap_range_k_considers_all_candidates() {
     let embedder = FixedEmbedder { raw: qvec_raw };
     let run = |k: usize| {
         let mut o = SearchOptions::new("how do we back up the database");
+        o.context = DisclosureContext::LocalOwner;
         o.group_by_session = true;
         o.pool = 2;
         o.k = k;
@@ -300,7 +346,12 @@ fn local_get_chunk_matches_python() {
             other => panic!("unknown case {other}"),
         };
         let got = run_get_chunk(&be, cid, neighbors).expect("get chunk");
-        assert_eq!(got, case["envelope"], "case {}", case["name"]);
+        assert_eq!(
+            got,
+            canonical_sensitivity(&case["envelope"]),
+            "case {}",
+            case["name"]
+        );
     }
 }
 

@@ -25,9 +25,6 @@
 //!
 //! A page that is not the last carries a [`Cursor`] bound to the
 //! snapshot frontier and the query (see [`super::cursor`]).
-//!
-//! Module wiring into `graph/mod.rs` belongs to slice 9110-09; until
-//! then the integration test includes this file by path.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -69,6 +66,20 @@ impl Profile {
 pub trait GraphReadPolicy {
     /// Whether the caller may read `graph`.
     fn may_read(&self, graph: &LogicalGraphId) -> bool;
+
+    /// The authority generation this policy speaks for (#18874).
+    ///
+    /// Cursors bind the generation they were issued under; a resume
+    /// whose policy reports a different generation is refused, so a
+    /// revocation learned between pages cannot be silently outlived by
+    /// a cached cursor. An implementation whose authority can change
+    /// (group membership, grant revocation, ceiling change) MUST
+    /// advance its generation whenever that authority changes, exactly
+    /// as feed projections advance theirs. The default `0` is for
+    /// policies whose authority never changes.
+    fn authority_generation(&self) -> u64 {
+        0
+    }
 }
 
 /// A query variable name: 1 to 64 ASCII letters, digits or `_`.
@@ -409,6 +420,15 @@ fn matches(pattern: &TriplePattern, assertion: &StoredAssertion, bindings: &mut 
 
 /// Runs one page of `query` over `snapshot`.
 ///
+/// Authority (#18874): `policy` is consulted fresh on every call,
+/// including cursor resumes — the policy passed at resume time is the
+/// authority of record for that page. A cursor supplies position only
+/// and no independent authority, and (cursor format v2) it binds the
+/// [`GraphReadPolicy::authority_generation`] it was issued under: if
+/// the resume-time policy reports a different generation, the resume
+/// is refused as [`QueryError::CursorExpired`] instead of serving a
+/// page under stale authority.
+///
 /// # Errors
 ///
 /// [`QueryError`] for a malformed query, an unreadable named graph, a
@@ -446,7 +466,7 @@ pub fn run(
     }
     let digest = query.digest();
     let offset = match &query.cursor {
-        Some(cursor) => cursor.resume(snapshot.frontier, digest)?,
+        Some(cursor) => cursor.resume(snapshot.frontier, digest, policy.authority_generation())?,
         None => 0,
     };
 
@@ -505,7 +525,14 @@ pub fn run(
                 .collect(),
         })
         .collect();
-    let next_cursor = (end < total).then(|| Cursor::new(snapshot.frontier, digest, end));
+    let next_cursor = (end < total).then(|| {
+        Cursor::new(
+            snapshot.frontier,
+            digest,
+            policy.authority_generation(),
+            end,
+        )
+    });
     Ok(QueryPage {
         complete: next_cursor.is_none(),
         cost: Cost {

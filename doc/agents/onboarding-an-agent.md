@@ -24,6 +24,23 @@ fleet agent next                                   # each time you want work
   done. Exit `5` means no rung had work this run.
 - `fleet agent doctor` repeats the reachability check at any time.
 
+## One-command bootstrap per seat kind
+
+When starting on a bare seat that has no `fleet` binary yet, pick the
+bootstrap script for the seat kind (#12236):
+
+| Seat kind       | Script                                      | Defaults                          |
+| --------------- | ------------------------------------------- | --------------------------------- |
+| Muse sandbox    | `scripts/muse/bootstrap.sh`                 | `--kind muse`, restores home      |
+| Codespace       | `scripts/fleet/bootstrap-codespace.sh`      | `--kind generic --name codespace` |
+| Laptop service  | `scripts/fleet/bootstrap-laptop-service.sh` | `--kind laptop --name laptop`     |
+| Plain Linux box | `scripts/fleet/bootstrap-linux.sh`          | `--kind generic`                  |
+
+All four also accept `scripts/fleet/bootstrap.sh --seat <kind>`. Each
+non-Muse script installs the sha256-verified `fleet` binary, runs
+`fleet agent enroll` and `fleet agent doctor`, and enters the three-line
+`fleet agent next` loop.
+
 ## An agent that can only make HTTPS requests
 
 Enrol it from any seat that has the binary, then give the agent its name:
@@ -59,6 +76,24 @@ finds: a command pushed to you, the shared queue, the host's shortlist, then
 the highest-priority open issue. If the shortlist is low and nobody is
 refilling it, your task for that run is to refill it. You do not choose the
 rung; the answer says which one fed you and why the others did not.
+
+When `fleet agent next` fails, the laptop is unavailable, or the shortlist is
+trending dry (even before it is empty), query GitHub issues directly by
+priority labels and pull a balanced mix of work across the prioritized
+fallback categories (designs & unlocking foundation slices, gotcha-free
+end-to-end features, narrow composable Fleet subcommands, issue-graph and
+blocker-splitting audits, and Cloudflare/Turso/laptop/environment backup
+audits) documented in [`.agents/skills/next-work/SKILL.md`](../../.agents/skills/next-work/SKILL.md).
+
+## Fresh-lane portability & feeding findings back to the fleet
+
+New sessions often boot in fresh lanes that were **not** the lane that
+initially set up the Nix scripts or local environment workarounds. Never rely
+on one-off local lane state: when you discover a bootstrap fix, Nix/tooling
+pitfall, or reusable operational best practice, implement and commit it back
+into `developing-today/fleet` (see `docs/lane-operating-rules.md` there) and
+the relevant repo skills/runbooks so every subsequent lane inherits it
+automatically.
 
 ## Builds
 

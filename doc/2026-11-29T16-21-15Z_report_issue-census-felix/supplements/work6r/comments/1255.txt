@@ -1,0 +1,7 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: three independent triages (2026-11-26/27) agree and the gate is named exactly: the design answers (action safety, audit identity) rest on #1253's identity model.
+GAPS: the blocker #1253 (open) was named in text and triage but had NO native blocked_by edge, and the issue carried no status/* label.
+PRIORITY VALIDATION: priority/low, single, correct — a speculative design layer, "do when convenient," and a blocked issue keeps its intrinsic band (#9199).
+FIXES I APPLIED: added the native blocked_by edge to #1253; added status/blocked.
+REMAINS: write the conversational-layer design note once #1253 closes; no Drewry decision needed beyond #1253's own open question.

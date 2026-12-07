@@ -36,11 +36,18 @@ permissions:
   contents: read
 
 concurrency:
-  # Push-to-main runs are keyed by run_id so every merged tree gets
-  # its own completed run (the scripts-test/nix-ci contract); manual
-  # dispatch runs share a per-ref group so a new dispatch supersedes
-  # the stale one. (Main-only CI policy: no PR runs exist.)
-  group: fleet-smoke-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  # All runs share one per-ref group and a new run supersedes the
+  # one still going (#17004). This replaces the earlier per-run_id
+  # keying for push events ("every merged tree gets its own completed
+  # run"): a full run takes ~2h (the last success on main was
+  # 2026-11-26, at 125–143 min wall), so under a busy merge day the
+  # per-run keying stacked 17 concurrent multi-hour builds that
+  # throttled the shared Actions cache and made every build slower —
+  # a self-reinforcing pile-up with the smoke signal dark. The
+  # newest tree's run covers the cumulative state of main; superseded
+  # trees lose their individual runs. (Main-only CI policy: no PR
+  # runs exist.)
+  group: fleet-smoke-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -80,8 +87,26 @@ jobs:
       - name: Build the four fleet variant outputs
         id: build
         run: |
-          mapfile -t outs < <(nix build --no-link --print-out-paths \
-            .#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)
+          # Bounded retry (#14859): a GitHub Actions cache rate limit
+          # disables the magic-nix-cache substituter mid-build, and
+          # that attempt falls back to source builds. A fresh attempt
+          # re-queries the substituter once the short rate-limit
+          # window passes and reuses whatever the failed attempt
+          # already fetched or built into the local store. Three
+          # attempts bound the cost of a genuinely broken build.
+          outs=()
+          for attempt in 1 2 3; do
+            mapfile -t outs < <(nix build --no-link --print-out-paths \
+              .#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)
+            if [ "${#outs[@]}" -eq 4 ]; then
+              break
+            fi
+            echo "::warning::build attempt ${attempt}: got ${#outs[@]} of 4 variant outputs"
+            outs=()
+            if [ "${attempt}" -lt 3 ]; then
+              sleep 60
+            fi
+          done
           if [ "${#outs[@]}" -ne 4 ]; then
             echo "::error::expected 4 variant outputs, got ${#outs[@]}"
             exit 1

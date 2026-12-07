@@ -13,7 +13,12 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use id_core::boundary::EnforcementPoint;
+use id_core::boundary_surfaces::FrameworkOutcome;
+use id_directory::directory::BoundaryGate;
+
 mod checkpoint_parts;
+mod governance_grants;
 mod operations;
 
 use checkpoint_parts::{
@@ -25,6 +30,21 @@ mod admin_history;
 
 pub(crate) use admin_history::AdminHistoryByteLedger;
 use admin_history::{admin_history_bytes, admin_history_event_bytes};
+
+#[derive(Clone)]
+pub(crate) struct WorldBoundaryGateHandle(Arc<dyn BoundaryGate>);
+
+impl WorldBoundaryGateHandle {
+    pub(crate) fn check(&self, point: EnforcementPoint, subject: &str) -> FrameworkOutcome {
+        self.0.check(point, subject)
+    }
+}
+
+impl std::fmt::Debug for WorldBoundaryGateHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WorldBoundaryGateHandle(..)")
+    }
+}
 
 fn presence_after(events: &[WorldEvent]) -> BTreeSet<u64> {
     let mut present = BTreeSet::new();
@@ -66,6 +86,21 @@ pub(super) fn validate_entity_ref(entity_ref: &str) -> Result<()> {
     Ok(())
 }
 
+/// One captured `http.fetch` response (#18993): the metadata record a
+/// `JournalEntry::HttpFetchCapture` entry carries into core state. The
+/// response body is deliberately not part of the record — it reaches
+/// the journal once, through the request's `System` delivery event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HttpFetchCapture {
+    /// The fetched URL, exactly as requested.
+    pub url: String,
+    /// World-clock milliseconds at capture.
+    pub captured_at_ms: u64,
+    /// The declared capture lifetime in force for the fetched source,
+    /// in world-clock milliseconds, when one was stated.
+    pub capture_lifetime_ms: Option<u64>,
+}
+
 /// Mutable world state. Keep it behind one actor/mutex so event sequencing is serialized.
 #[derive(Debug)]
 pub struct WorldCore {
@@ -101,12 +136,46 @@ pub struct WorldCore {
     /// journaled before its result is delivered, and replay rebuilds
     /// the store from the journal.
     pub(crate) kv: BTreeMap<String, String>,
+    /// D5 template role definitions, without membership or access-control
+    /// policy. Re-emitted by checkpoints so durable template metadata survives
+    /// journal compaction.
+    pub(crate) template_roles: Vec<crate::world_template::RoleDefinition>,
+    /// Accounts expelled from the world (#18842): no capability acting for
+    /// one may be minted until an admission lifts the expulsion.
+    pub(crate) expelled: BTreeMap<String, Expulsion>,
     /// The world's blob set (#1062): content address (the blob's
     /// iroh-blobs hash as lowercase hex) to content bytes. Bounded
     /// by the `MAX_BLOB_*` caps; every mutation is journaled before
     /// its result is delivered, and replay rebuilds the set from the
     /// journal, verifying each blob against its address.
     pub(crate) blobs: BTreeMap<String, Vec<u8>>,
+    /// `http.fetch` attempt timestamps (#1062), world-clock
+    /// milliseconds, oldest first: the rolling rate window
+    /// (`MAX_HTTP_FETCH_BURST` per `HTTP_FETCH_RATE_WINDOW_MS`).
+    /// Ephemeral by design — the rate window is not journaled,
+    /// and a restart resets it.
+    /// The `http.fetch` sources the world's program declared for
+    /// itself (#18746), taken from its signed bundle manifest.
+    /// `None` means the program declared no set: the operator
+    /// allowlist alone decides, as before #18746. `Some` binds the
+    /// intersection rule — a fetch must be admitted by a declared
+    /// source AND by the allowlist — and an empty `Some` refuses
+    /// every fetch as undeclared.
+    pub(crate) http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    /// Captured `http.fetch` responses (#18993), oldest first: the
+    /// metadata record #18888's lifetime enforcement reads. Journaled
+    /// state (unlike the ephemeral attempt window below): restored
+    /// from `JournalEntry::HttpFetchCapture` entries and re-emitted
+    /// by compaction, so the record survives restart and checkpoint.
+    pub(crate) http_fetch_captures: Vec<HttpFetchCapture>,
+    pub(crate) http_fetch_attempts: VecDeque<u64>,
+    /// `notify` attempt timestamps (#1062), world-clock
+    /// milliseconds, oldest first: the rolling rate window
+    /// (`MAX_NOTIFY_BURST` per `NOTIFY_RATE_WINDOW_MS`).
+    /// Ephemeral by design, like the fetch window — the bound
+    /// shapes a live program's interruptions, and a restart
+    /// resets it.
+    pub(crate) notify_attempts: VecDeque<u64>,
     /// Schedule-delivery consent by peer world (#1355 part 2): this
     /// world's half of the reciprocal F12.14 grant pair.
     pub(crate) schedule_grants: BTreeMap<String, ScheduleGrant>,
@@ -120,6 +189,10 @@ pub struct WorldCore {
     /// source retry is answered from (#1355 part 2).
     pub(crate) schedule_receipts: BTreeSet<(String, String, u64)>,
     pub(crate) isolation: Isolation,
+    /// The world's presentation policy (#14731 slice 2b), restored from
+    /// `PresentationPolicy` journal entries. The default denies user
+    /// shaders and disguise-class filters.
+    pub(crate) presentation: id_core::presentation_policy::PresentationPolicy,
     pub(crate) cross_world_write: bool,
     pub(crate) cross_world_forced: bool,
     pub(crate) file_scope: FileScope,
@@ -127,6 +200,8 @@ pub struct WorldCore {
     /// Events committed since the journal last started from a checkpoint.
     pub(crate) since_checkpoint: u64,
     pub(crate) capabilities: HashMap<u64, CapabilityRecord>,
+    /// Explicit immutable governance assignments; absence grants nothing.
+    pub(crate) governance_grants: BTreeMap<u64, governance_grants::GovernanceGrant>,
     /// Chat rate limiting as a consumer of the shared #2244 P0-A abuse
     /// evaluator: one frame bucket per participant (keyed by a
     /// participant-derived endpoint id), with the historical chat caps
@@ -134,6 +209,19 @@ pub struct WorldCore {
     pub(crate) chat_abuse: crate::abuse::AbuseEvaluator,
     /// Monotonic origin used for chat bucket refill timestamps.
     pub(crate) chat_epoch: std::time::Instant,
+    /// Wall-clock time (unix ms) of the last journaled chat refusal per
+    /// participant (#18853): the coalescing state for
+    /// [`JournalEntry::ChatRefused`], so at most one refusal entry per
+    /// participant per refill window reaches the journal. Runtime
+    /// state only — rebuilt empty on restore, like the evaluator's
+    /// buckets.
+    pub(crate) chat_refusal_journaled: HashMap<u64, u64>,
+    /// A chat-refusal audit entry produced by `prepare_chat` that the
+    /// caller has not yet journaled (#18853). The actor drains it via
+    /// `take_chat_refusal_entry` and persists it; a caller that never
+    /// drains it simply leaves the refusal unjournaled, exactly the
+    /// pre-#18853 behaviour.
+    pub(crate) pending_chat_refusal: Option<JournalEntry>,
     pub(crate) events: VecDeque<WorldEvent>,
     /// Bounded journal-order history for admin-authorized fixture export.
     pub(crate) admin_history: VecDeque<WorldEvent>,
@@ -148,6 +236,10 @@ pub struct WorldCore {
     /// restore can deliver one leave for sessions lost with the process.
     pub(crate) open_presence: BTreeSet<u64>,
     pub(crate) directory: crate::directory::Directory,
+    /// Runtime boundary gate for world membership and blob operations.
+    /// Like the directory's signup/login gate, this is reinstalled by the
+    /// serving app after journal restore and is never persisted.
+    pub(crate) world_boundary_gate: Option<WorldBoundaryGateHandle>,
     pub(crate) petnames: crate::petname::Petnames,
     /// Active region-seam handoffs this world is a side of (#3870 phase 1,
     /// design #2818 §3): export fences/payloads and import receipts,
@@ -160,6 +252,36 @@ pub struct WorldCore {
     /// checkpoint's `lease` field. Bootstrap (DO holder, epoch 0) for
     /// every world that has never spilled.
     pub(crate) write_lease: WriteLease,
+    /// Append stamps applied from this journal (#13938 item 1): the
+    /// sequence the next stamp's operation ID must carry. Derived
+    /// state — rebuilt by journal replay and advanced live by the
+    /// actor's persist funnel — never persisted itself: a checkpoint
+    /// stands in for the stamps it compacted, so the sequence
+    /// restarts with each compacted journal and operation IDs are
+    /// unique within a journal, scoped by (writer, epoch).
+    pub(crate) append_stamp_seq: u64,
+    /// The newest mirror position receipt for the current lease epoch
+    /// (#13938 item 2): the mirror-confirmed journal position the
+    /// replay barrier targets when the lease next changes hands.
+    /// Derived state — rebuilt by journal replay from
+    /// [`JournalEntry::MirrorPositionReceipt`] entries and advanced
+    /// live by `record_mirror_receipt` — never persisted itself
+    /// beyond the receipt entries that rebuild it.
+    pub(crate) mirror_receipt: Option<MirrorPositionReceipt>,
+    /// The replay barrier armed by the latest lease handoff or
+    /// takeover (#13938 item 2), when a mirror receipt stood for the
+    /// outgoing epoch: while it stands, the persist funnel refuses
+    /// mutation appends with [`ReplayBarrierError::NotCleared`]. It
+    /// clears exactly when [`WorldCore::replayed_position`] reaches
+    /// its target. Derived state, rebuilt by journal replay.
+    pub(crate) replay_barrier: Option<ReplayBarrier>,
+    /// The journal position replay has consumed: the count of journal
+    /// entries applied by restore, in the same ordinal space as
+    /// [`ReplicationCursor`] and [`MirrorPositionReceipt::position`]
+    /// (the `Created` header is position 1). Advanced live only by
+    /// `note_replayed_position`, when a catching-up writer consumes
+    /// more of the journal after restore. Monotonic within a journal.
+    pub(crate) replayed_position: u64,
     /// Author keys bound to participants for signed move capture (#2814):
     /// participant id to the player's ed25519 verifying key bytes. A bound
     /// participant's inputs must arrive player-signed (see
@@ -176,21 +298,13 @@ pub struct WorldCore {
     pub(crate) replica_mode: bool,
 }
 
-/// The abuse-evaluator policy for world chat: the historical caps
-/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) expressed as a
-/// token bucket — same burst, same sustained rate.
+/// The abuse-evaluator policy for world chat, seeded from the world's
+/// abuse terms (#18853). The default terms are the historical caps
+/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) as a token bucket —
+/// same burst, same sustained rate — so behaviour is unchanged until a
+/// carrier for per-world terms lands.
 fn chat_abuse_policy() -> crate::abuse::AbusePolicy {
-    let limits = crate::abuse::BucketLimits {
-        frames_per_sec: u64::from(CHAT_RATE_BURST) / CHAT_RATE_WINDOW.as_secs().max(1),
-        frame_burst: u64::from(CHAT_RATE_BURST),
-        bytes_per_sec: 0,
-        byte_burst: 0,
-    };
-    crate::abuse::AbusePolicy {
-        authorized: limits,
-        pre_authorization: limits,
-        max_connections_per_peer: usize::MAX,
-    }
+    id_caps::abuse_terms::AbuseTerms::default().chat_policy()
 }
 
 /// The evaluator endpoint key for one chat participant: the participant
@@ -395,28 +509,43 @@ impl WorldCore {
             caps_ceiling: crate::world_caps::default_ceiling_names(),
             schedules: BTreeMap::new(),
             kv: BTreeMap::new(),
+            template_roles: Vec::new(),
+            expelled: BTreeMap::new(),
             blobs: BTreeMap::new(),
+            http_fetch_sources: None,
+            http_fetch_captures: Vec::new(),
+            http_fetch_attempts: VecDeque::new(),
+            notify_attempts: VecDeque::new(),
             schedule_grants: BTreeMap::new(),
             portal_grants: id_caps::portal::PortalGrants::new(),
             schedule_receipts: BTreeSet::new(),
             isolation: Isolation::default(),
+            presentation: id_core::presentation_policy::PresentationPolicy::default(),
             cross_world_write: false,
             cross_world_forced: false,
             file_scope: FileScope::default(),
             file_write_override: false,
             since_checkpoint: 0,
             capabilities: HashMap::new(),
+            governance_grants: BTreeMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
+            chat_refusal_journaled: HashMap::new(),
+            pending_chat_refusal: None,
             events: VecDeque::new(),
             admin_history: VecDeque::new(),
             admin_history_complete: true,
             admin_history_ledger: AdminHistoryByteLedger::default(),
             open_presence: BTreeSet::new(),
             directory: crate::directory::Directory::new(),
+            world_boundary_gate: None,
             petnames: crate::petname::Petnames::new(),
             handoff_transfers: Vec::new(),
             write_lease: WriteLease::bootstrap(),
+            append_stamp_seq: 0,
+            mirror_receipt: None,
+            replay_barrier: None,
+            replayed_position: 0,
             author_keys: HashMap::new(),
             move_chains: HashMap::new(),
             signed_moves: Vec::new(),
@@ -533,6 +662,11 @@ impl WorldCore {
         let mut program = None;
         let mut replay = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
+        // The install a `ProgramStateCarried` entry may still attach to
+        // (#8546): its sequence and the module it replaced. Only the
+        // install's own builder record and the funnel's control metadata
+        // may sit between the two.
+        let mut carry_target: Option<(u64, Option<String>)> = None;
         let entries: Vec<JournalEntry> = entries.into_iter().collect();
         // #557 Phase 2: enforce the per-world total memory budget at
         // restore. The effective limit resolves the journal's FINAL
@@ -607,8 +741,30 @@ impl WorldCore {
                 });
             }
         };
+        // The header is journal position 1 in the replication-cursor
+        // ordinal space (#13938 item 2): replay has consumed it.
+        core.replayed_position = 1;
         let mut checkpoint_parts = PendingCheckpointParts::default();
+        // Append-stamp coverage (#13938 item 1): in a journal that
+        // carries stamps, every mutation entry must be covered by the
+        // latest stamp, and a stamp is valid only while the lease it
+        // names is in force. Lease transitions and checkpoints are
+        // boundaries — they end the previous stamp's coverage, so the
+        // first mutation after one needs a fresh stamp.
+        let mut stamps_seen: u64 = 0;
+        let mut stamp_coverage: Option<(String, u64)> = None;
+        // The epoch of the most recently revoked holder (#13938 item
+        // 2): a grant that follows the revocation is a takeover from
+        // that holder, and both transitions advance the epoch, so the
+        // outgoing epoch cannot be derived from the grant's epoch.
+        let mut last_revoked_epoch: Option<u64> = None;
         for entry in entries {
+            // Replay consumes this entry: advance the consumed
+            // position before applying it, so a barrier armed by a
+            // lease transition inside this entry is judged against a
+            // replay position that includes the transition itself
+            // (#13938 item 2).
+            core.replayed_position = core.replayed_position.saturating_add(1);
             if checkpoint_parts.has_parts()
                 && !matches!(
                     &entry,
@@ -625,6 +781,61 @@ impl WorldCore {
                 journal_version >= required_version,
                 "journal entry requires version {required_version}, but header is version {journal_version}"
             );
+            // The stamp classification runs before the entry is
+            // applied: boundaries clear coverage, and a mutation entry
+            // in a stamped journal must sit under a stamp naming the
+            // holder at its epoch. Entries before the journal's first
+            // stamp are the legacy prefix and are not covered or
+            // checked — stamps begin where the funnel began writing
+            // them.
+            match &entry {
+                JournalEntry::AppendStamp { .. } => {}
+                // A mirror position receipt is control metadata like
+                // the append stamp itself (#13938 item 2): exempt from
+                // stamp coverage, and it does not end the coverage in
+                // force — the mutation entries after it still sit
+                // under the stamp that precedes it.
+                JournalEntry::MirrorPositionReceipt { .. } => {}
+                JournalEntry::LeaseGranted { .. }
+                | JournalEntry::LeaseRenewed { .. }
+                | JournalEntry::LeaseHandedOff { .. }
+                | JournalEntry::LeaseRevoked { .. }
+                | JournalEntry::LeaseWriteRejected { .. }
+                // `Forked` is appended by `fork_world` outside the
+                // persist funnel, so it can never carry funnel
+                // coverage; it is audit-only and changes no state.
+                | JournalEntry::Forked { .. }
+                // The safety-report and block audit entries (#18853)
+                // are appended by the operator-side filing/block
+                // paths, outside the persist funnel, so they can
+                // never carry funnel coverage either; they are
+                // audit-only and change no state.
+                | JournalEntry::SafetyReportFiled { .. }
+                | JournalEntry::BlockRecorded { .. }
+                | JournalEntry::Checkpoint { .. }
+                | JournalEntry::CheckpointSnapshotPart { .. }
+                | JournalEntry::CheckpointEventsPart { .. }
+                | JournalEntry::CheckpointAdminPart { .. } => {
+                    stamp_coverage = None;
+                }
+                _ => {
+                    if stamps_seen > 0 {
+                        let holder = core
+                            .write_lease
+                            .holder
+                            .clone()
+                            .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+                        ensure!(
+                            stamp_coverage.as_ref()
+                                == Some(&(holder.clone(), core.write_lease.epoch)),
+                            "journal mutation entry is not covered by an append stamp \
+                             naming the current write-lease holder {holder:?} at epoch {}",
+                            core.write_lease.epoch
+                        );
+                    }
+                }
+            }
+            let pending_carry = carry_target.take();
             match entry {
                 JournalEntry::Created { .. } => anyhow::bail!("duplicate world journal header"),
                 JournalEntry::Issued {
@@ -930,6 +1141,49 @@ impl WorldCore {
                     core.execution_profile = profile;
                 }
                 JournalEntry::Isolation { isolation } => core.isolation = isolation,
+                JournalEntry::PresentationPolicy { policy } => {
+                    policy
+                        .validate()
+                        .context("invalid presentation policy in journal")?;
+                    core.presentation = policy;
+                }
+                JournalEntry::HttpFetchSources { sources } => {
+                    core.set_http_fetch_sources(sources)
+                        .context("invalid http fetch source set in journal")?;
+                }
+                JournalEntry::HttpFetchCapture {
+                    url,
+                    captured_at_ms,
+                    capture_lifetime_ms,
+                } => {
+                    core.http_fetch_captures.push(HttpFetchCapture {
+                        url,
+                        captured_at_ms,
+                        capture_lifetime_ms,
+                    });
+                }
+                JournalEntry::Expelled { subject, by, at_ms } => {
+                    core.restore_expulsion(subject, Expulsion { by, at_ms })?;
+                }
+                JournalEntry::Admitted { subject, .. } => core.restore_admission(&subject)?,
+                JournalEntry::GovernanceGranted {
+                    participant_id,
+                    scopes,
+                    delegated_by,
+                } => {
+                    core.validate_governance_assignment(participant_id, scopes, delegated_by)?;
+                    core.apply_governance_assignment(participant_id, scopes, delegated_by);
+                }
+                JournalEntry::TemplateRolesSet { roles } => {
+                    let mut names = BTreeSet::new();
+                    ensure!(
+                        roles
+                            .iter()
+                            .all(|role| !role.name.is_empty() && names.insert(&role.name)),
+                        "journal template roles have an empty or duplicate name"
+                    );
+                    core.template_roles = roles;
+                }
                 JournalEntry::CrossWorldWrite { enabled } => {
                     core.cross_world_write = enabled;
                     if !enabled {
@@ -1213,18 +1467,26 @@ impl WorldCore {
                     holder,
                     epoch,
                     expires_at_ms,
+                    position,
                 } => {
+                    // A grant after a revocation is a writer takeover
+                    // from the revoked holder: arm the barrier for
+                    // that holder's epoch, tracked at the revocation.
+                    let outgoing_epoch =
+                        last_revoked_epoch.unwrap_or_else(|| epoch.saturating_sub(1));
                     core.write_lease
-                        .apply_grant(&holder, epoch, expires_at_ms)?;
+                        .apply_grant(&holder, epoch, expires_at_ms, position)?;
+                    core.arm_replay_barrier(outgoing_epoch);
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseRenewed {
                     holder,
                     epoch,
                     expires_at_ms,
+                    position,
                 } => {
                     core.write_lease
-                        .apply_renew(&holder, epoch, expires_at_ms)?;
+                        .apply_renew(&holder, epoch, expires_at_ms, position)?;
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseHandedOff {
@@ -1232,18 +1494,27 @@ impl WorldCore {
                     to,
                     epoch,
                     expires_at_ms,
+                    position,
                 } => {
+                    // The handoff arms the replay barrier for the
+                    // incoming writer (#13938 item 2): its target is
+                    // the newest mirror receipt for the outgoing
+                    // epoch, captured before the lease advances.
+                    let outgoing_epoch = core.write_lease.epoch;
                     core.write_lease
-                        .apply_handoff(&from, &to, epoch, expires_at_ms)?;
+                        .apply_handoff(&from, &to, epoch, expires_at_ms, position)?;
+                    core.arm_replay_barrier(outgoing_epoch);
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseRevoked {
                     former_holder,
                     epoch,
                     reason,
+                    position,
                 } => {
+                    last_revoked_epoch = Some(core.write_lease.epoch);
                     core.write_lease
-                        .apply_revoke(&former_holder, epoch, &reason)?;
+                        .apply_revoke(&former_holder, epoch, &reason, position)?;
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseWriteRejected {
@@ -1253,6 +1524,7 @@ impl WorldCore {
                     observed_epoch,
                     reason,
                     received_at_ms,
+                    position,
                 } => {
                     core.write_lease.apply_rejection(LeaseWriteRejection {
                         writer,
@@ -1261,8 +1533,64 @@ impl WorldCore {
                         observed_epoch,
                         reason,
                         received_at_ms,
+                        position,
                     })?;
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
+                }
+                JournalEntry::AppendStamp {
+                    writer,
+                    epoch,
+                    operation_id,
+                } => {
+                    // A stamp is valid only while the lease it names
+                    // is in force: it must name the holder at its
+                    // epoch (the DO authority when no holder stands),
+                    // and its operation ID must be the next in the
+                    // journal's stamp sequence — a replayed, forged or
+                    // stale-writer stamp fails the restore whole,
+                    // exactly as a forged lease transition does.
+                    let holder = core
+                        .write_lease
+                        .holder
+                        .clone()
+                        .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+                    ensure!(
+                        writer == holder && epoch == core.write_lease.epoch,
+                        "journal append stamp names writer {writer:?} at epoch {epoch}, \
+                         but the write lease is held by {holder:?} at epoch {}",
+                        core.write_lease.epoch
+                    );
+                    let expected = format!("{writer}:{epoch}:{}", core.append_stamp_seq + 1);
+                    ensure!(
+                        operation_id == expected,
+                        "journal append stamp carries operation ID {operation_id:?}, \
+                         expected {expected:?}"
+                    );
+                    core.append_stamp_seq = core.append_stamp_seq.saturating_add(1);
+                    stamps_seen = stamps_seen.saturating_add(1);
+                    stamp_coverage = Some((writer, epoch));
+                    carry_target = pending_carry;
+                }
+                JournalEntry::MirrorPositionReceipt {
+                    position,
+                    epoch,
+                    writer,
+                } => {
+                    // A receipt is valid only for the lease in force
+                    // at its journal position — the current holder at
+                    // the current epoch — with a position that does
+                    // not regress behind the newest receipt already
+                    // replayed for this epoch (#13938 item 2). The
+                    // same typed refusals the live boundary returns;
+                    // in replay they refuse the restore whole, exactly
+                    // as a forged append stamp does.
+                    core.record_mirror_receipt(MirrorPositionReceipt {
+                        position,
+                        epoch,
+                        writer,
+                    })
+                    .map_err(anyhow::Error::new)?;
+                    carry_target = pending_carry;
                 }
                 JournalEntry::CheckpointSnapshotPart {
                     sequence,
@@ -1285,9 +1613,71 @@ impl WorldCore {
                 // Audit-only: the install is carried by the `Committed`
                 // `ProgramInstalled` event; this entry records who ordered it
                 // and changes no restored state.
-                JournalEntry::BuilderInstalled { .. } => {}
+                JournalEntry::BuilderInstalled { .. } => carry_target = pending_carry,
+                // An upgrade (#8546): the install just replayed starts from
+                // the state its predecessor left, not from a fresh guest,
+                // and that state already reflects every handoff transfer
+                // the predecessor applied, so none is replayed into it.
+                JournalEntry::ProgramStateCarried {
+                    sequence,
+                    from_module_hash,
+                    snapshot,
+                } => {
+                    let Some((install_sequence, replaced)) = pending_carry else {
+                        anyhow::bail!(
+                            "carried program state does not follow the install it belongs to"
+                        );
+                    };
+                    ensure!(
+                        sequence == install_sequence && sequence == core.sequence,
+                        "carried program state names install {sequence}, \
+                         but follows install {install_sequence}"
+                    );
+                    ensure!(
+                        replaced.as_deref() == Some(from_module_hash.as_str()),
+                        "carried program state names a module the install did not replace"
+                    );
+                    let Some(installed) = program.as_mut() else {
+                        anyhow::bail!("carried program state has no installed program");
+                    };
+                    ensure!(
+                        installed.snapshot.is_none(),
+                        "install already carries a program state"
+                    );
+                    installed.snapshot = Some(snapshot);
+                    replay.clear();
+                }
+                // The owner's policy change (#8546) applies to the install
+                // record of the active bundle install it names.
+                JournalEntry::InstallPolicySet {
+                    module_hash,
+                    policy,
+                } => {
+                    ensure!(
+                        core.active_module_hash.as_deref() == Some(module_hash.as_str()),
+                        "install policy names a module that is not the active install"
+                    );
+                    let Some(ModuleProvenance::Bundle(record)) =
+                        core.active_module_provenance.as_mut()
+                    else {
+                        anyhow::bail!("install policy follows an install with no bundle record");
+                    };
+                    record.policy = policy;
+                    if let Some(installed) = program.as_mut() {
+                        installed.provenance = core.active_module_provenance.clone();
+                    }
+                }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
+                // Audit-only (#18853): the refusal record changes no
+                // restored state; the evaluator's buckets are runtime
+                // state and are never rebuilt from the journal.
+                JournalEntry::ChatRefused { .. } => {}
+                // Audit-only (#18853): a filed report stays in the
+                // operator's report log and a block stays behind the
+                // `BlockList` seam; both entries record the fact for
+                // the chain and change no restored state.
+                JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {}
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,
@@ -1355,6 +1745,7 @@ impl WorldCore {
                             provenance,
                             ..
                         } => {
+                            carry_target = Some((event.sequence, core.active_module_hash.clone()));
                             core.active_module_hash = Some(module_hash.clone());
                             core.active_module_provenance = provenance.clone();
                             core.active_seed = *seed;
@@ -1394,6 +1785,10 @@ impl WorldCore {
                             "host system events must use the unsequenced system journal entry"
                         ),
                         WorldEventKind::Chat(_) => {}
+                        // A notification is history, not program input:
+                        // it is retained by `commit_prepared` below and
+                        // never fed to the program's replay (#1062).
+                        WorldEventKind::Notification { .. } => {}
                     }
                     core.commit_prepared(event)?;
                 }
@@ -1456,6 +1851,12 @@ impl WorldCore {
                         core.validate_restored_event_author(event, true)?;
                     }
                     core.sequence = sequence;
+                    // A checkpoint stands in for the append stamps it
+                    // compacted, so the stamp sequence restarts here:
+                    // stamps after the checkpoint are validated from
+                    // operation seq 1 (#13938 item 1; see the
+                    // `append_stamp_seq` field contract).
+                    core.append_stamp_seq = 0;
                     core.events = events.into();
                     while core.events.len() > core.limits.retained_events {
                         core.events.pop_front();
@@ -1726,7 +2127,9 @@ impl WorldCore {
                 Some((WorldScopes::INPUT, "INPUT"))
             }
             WorldEventKind::Chat(_) => Some((WorldScopes::CHAT, "CHAT")),
-            WorldEventKind::System { .. } | WorldEventKind::ProgramInstalled { .. } => None,
+            WorldEventKind::System { .. }
+            | WorldEventKind::ProgramInstalled { .. }
+            | WorldEventKind::Notification { .. } => None,
         };
         if let Some((scope, name)) = required_scope {
             ensure!(
@@ -1811,6 +2214,37 @@ impl WorldCore {
                 isolation: self.isolation,
             });
         }
+        if self.presentation != id_core::presentation_policy::PresentationPolicy::default() {
+            entries.push(JournalEntry::PresentationPolicy {
+                policy: self.presentation.clone(),
+            });
+        }
+        // The declared `http.fetch` source set (#18887) rides along like
+        // the presentation policy: without it compaction would drop the
+        // declaration and the world would fetch beyond what the app
+        // declared. No declaration writes nothing.
+        if let Some(sources) = &self.http_fetch_sources {
+            entries.push(JournalEntry::HttpFetchSources {
+                sources: Some(sources.clone()),
+            });
+        }
+        // The fetch capture records (#18993) ride along the same way:
+        // without them compaction would drop the record #18888's
+        // lifetime enforcement reads. No captures writes nothing.
+        for capture in &self.http_fetch_captures {
+            entries.push(JournalEntry::HttpFetchCapture {
+                url: capture.url.clone(),
+                captured_at_ms: capture.captured_at_ms,
+                capture_lifetime_ms: capture.capture_lifetime_ms,
+            });
+        }
+        if !self.template_roles.is_empty() {
+            entries.push(JournalEntry::TemplateRolesSet {
+                roles: self.template_roles.clone(),
+            });
+        }
+        entries.extend(self.expulsion_entries());
+        entries.extend(self.governance_grant_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {

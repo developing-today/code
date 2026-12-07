@@ -150,7 +150,7 @@ async fn serve_stream(
         let snapshot = tokio::task::spawn_blocking(move || snapshot_source.read())
             .await
             .context("initial replication snapshot read task")??;
-        let sidecars = gather_sidecars(&lease, &snapshot.bytes).await?;
+        let sidecars = gather_sidecars(lease.service(), &snapshot.bytes).await?;
         send_snapshot(
             &mut send,
             signing_key,
@@ -165,11 +165,11 @@ async fn serve_stream(
     };
 
     loop {
-        match updates.recv().await {
-            Ok(ReplicationUpdate::Append {
+        match next_replication_update(&mut updates).await? {
+            ReplicationUpdate::Append {
                 header_version: update_version,
                 entry,
-            }) => {
+            } => {
                 if update_version != header_version {
                     bail!("journal header changed without a reset snapshot");
                 }
@@ -188,8 +188,8 @@ async fn serve_stream(
                 cursor = after;
                 prev_frame_digest = digest;
             }
-            Ok(ReplicationUpdate::Reset(reset)) => {
-                let sidecars = gather_sidecars(&lease, &reset.bytes).await?;
+            ReplicationUpdate::Reset(reset) => {
+                let sidecars = gather_sidecars(lease.service(), &reset.bytes).await?;
                 let (after, version, digest) = send_snapshot(
                     &mut send,
                     signing_key,
@@ -205,17 +205,26 @@ async fn serve_stream(
                 header_version = version;
                 prev_frame_digest = digest;
             }
-            Ok(ReplicationUpdate::ResetFailed) => {
+            ReplicationUpdate::ResetFailed => {
                 bail!("writer could not capture a required journal reset snapshot");
             }
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                bail!(
-                    "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
-                );
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                bail!("world replication feed closed");
-            }
+        }
+    }
+}
+
+/// Receive one update using the production feed's explicit lag disposition.
+/// Returning an error ends `serve_stream`, which drops the peer stream so the
+/// replica must reconnect through a fresh snapshot.
+async fn next_replication_update(
+    updates: &mut tokio::sync::broadcast::Receiver<ReplicationUpdate>,
+) -> Result<ReplicationUpdate> {
+    match updates.recv().await {
+        Ok(update) => Ok(update),
+        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => bail!(
+            "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
+        ),
+        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+            bail!("world replication feed closed")
         }
     }
 }
@@ -233,9 +242,23 @@ fn ensure_nonce(nonce: &[u8; 16]) -> Result<()> {
 /// store holds them. Refreshed on every snapshot — the initial sync
 /// and every compaction/header reset — which is the replication
 /// refresh cadence for facts the journal itself does not carry.
-struct SnapshotSidecars {
+pub(crate) struct SnapshotSidecars {
     directory: Vec<u8>,
     module: Option<Vec<u8>>,
+}
+
+/// Where a session's signed frames go: the replication stream, or a
+/// world export file ([`crate::world_export`]). Both receive exactly the
+/// same frames in the same order.
+pub(crate) trait FrameSink {
+    /// Write one encoded frame.
+    fn put(&mut self, frame: &[u8]) -> impl std::future::Future<Output = Result<()>> + Send;
+}
+
+impl FrameSink for SendStream {
+    async fn put(&mut self, frame: &[u8]) -> Result<()> {
+        write_frame_bounded(write_frame(self, frame), FRAME_WRITE_TIMEOUT).await
+    }
 }
 
 /// Capture the sidecars for one snapshot image: subjects are the
@@ -245,8 +268,8 @@ struct SnapshotSidecars {
 /// the service's content-addressed store under the actor's active
 /// module hash — a load failure aborts the stream rather than serving
 /// a journal whose program the replica could never restore.
-async fn gather_sidecars(
-    lease: &crate::world_hub::WorldLease,
+pub(crate) async fn gather_sidecars(
+    service: &crate::world_session::WorldService,
     snapshot_bytes: &[u8],
 ) -> Result<SnapshotSidecars> {
     let mut subjects = std::collections::BTreeSet::new();
@@ -259,7 +282,6 @@ async fn gather_sidecars(
             subjects.insert(subject);
         }
     }
-    let service = lease.service();
     let (directory, active_hash) = service.world().replica_sidecars(subjects).await?;
     let module = match (active_hash, service.module_dir.as_ref()) {
         (Some(hash), Some(dir)) => Some(
@@ -273,8 +295,8 @@ async fn gather_sidecars(
 
 // Take ownership of each snapshot so its journal buffer cannot escape into
 // the long-lived update loop after the transfer has been sent.
-async fn send_snapshot(
-    send: &mut SendStream,
+pub(crate) async fn send_snapshot(
+    send: &mut impl FrameSink,
     signing_key: &SigningKey,
     world_id: &str,
     source: [u8; 32],
@@ -316,6 +338,86 @@ async fn send_snapshot(
     // its cursor and before the terminal commits it: the facts frame
     // is always sent (an empty one replaces the replica's facts with
     // none), the module only when the writer holds the active bytes.
+    let prev_frame_digest = send_sidecars_and_terminal(
+        send,
+        signing_key,
+        world_id,
+        source,
+        nonce,
+        snapshot.header_version,
+        cursor,
+        sidecars,
+        prev_frame_digest,
+    )
+    .await?;
+    Ok((cursor, snapshot.header_version, prev_frame_digest))
+}
+
+/// Send an incremental custody set (#13747 slice 1): the journal entries in
+/// `tail_bytes` as tail frames chained from `base`, then the sidecars and a
+/// terminal — the same frames a replica that had already reached `base`
+/// would receive, so a recipient verifies the set exactly like a snapshot
+/// batch and chains it to the snapshot (or incremental) set covering `base`.
+pub(crate) async fn send_incremental(
+    send: &mut impl FrameSink,
+    signing_key: &SigningKey,
+    world_id: &str,
+    source: [u8; 32],
+    nonce: [u8; 16],
+    header_version: u32,
+    base: ReplicationCursor,
+    tail_bytes: &[u8],
+    sidecars: &SnapshotSidecars,
+    prev_frame_digest: [u8; 32],
+) -> Result<(ReplicationCursor, [u8; 32])> {
+    let mut cursor = base;
+    let mut prev_frame_digest = prev_frame_digest;
+    if !tail_bytes.is_empty() {
+        let chunks = split_entry_payload(tail_bytes).context("split incremental journal tail")?;
+        for payload in chunks {
+            let envelope = ReplicationEnvelope::tail(
+                world_id,
+                source,
+                header_version,
+                nonce,
+                cursor,
+                prev_frame_digest,
+                payload,
+            )?;
+            cursor = envelope.cursor_after;
+            prev_frame_digest = write_envelope(send, signing_key, envelope).await?;
+        }
+    }
+    prev_frame_digest = send_sidecars_and_terminal(
+        send,
+        signing_key,
+        world_id,
+        source,
+        nonce,
+        header_version,
+        cursor,
+        sidecars,
+        prev_frame_digest,
+    )
+    .await?;
+    Ok((cursor, prev_frame_digest))
+}
+
+async fn send_sidecars_and_terminal(
+    send: &mut impl FrameSink,
+    signing_key: &SigningKey,
+    world_id: &str,
+    source: [u8; 32],
+    nonce: [u8; 16],
+    header_version: u32,
+    cursor: ReplicationCursor,
+    sidecars: &SnapshotSidecars,
+    mut prev_frame_digest: [u8; 32],
+) -> Result<[u8; 32]> {
+    // The sidecars ride inside the batch, after the journal reaches
+    // its cursor and before the terminal commits it: the facts frame
+    // is always sent (an empty one replaces the replica's facts with
+    // none), the module only when the writer holds the active bytes.
     let directory_chunks = if sidecars.directory.is_empty() {
         vec![Vec::new()]
     } else {
@@ -325,7 +427,7 @@ async fn send_snapshot(
         let envelope = ReplicationEnvelope::directory(
             world_id,
             source,
-            snapshot.header_version,
+            header_version,
             nonce,
             cursor,
             prev_frame_digest,
@@ -338,7 +440,7 @@ async fn send_snapshot(
             let envelope = ReplicationEnvelope::module(
                 world_id,
                 source,
-                snapshot.header_version,
+                header_version,
                 nonce,
                 cursor,
                 prev_frame_digest,
@@ -353,16 +455,16 @@ async fn send_snapshot(
         world_id,
         source,
         nonce,
-        snapshot.header_version,
+        header_version,
         cursor,
         prev_frame_digest,
     )
     .await?;
-    Ok((cursor, snapshot.header_version, prev_frame_digest))
+    Ok(prev_frame_digest)
 }
 
 async fn send_tail(
-    send: &mut SendStream,
+    send: &mut impl FrameSink,
     signing_key: &SigningKey,
     world_id: &str,
     source: [u8; 32],
@@ -398,7 +500,7 @@ async fn send_tail(
 }
 
 async fn send_terminal(
-    send: &mut SendStream,
+    send: &mut impl FrameSink,
     signing_key: &SigningKey,
     world_id: &str,
     source: [u8; 32],
@@ -419,14 +521,14 @@ async fn send_terminal(
 }
 
 async fn write_envelope(
-    send: &mut SendStream,
+    send: &mut impl FrameSink,
     signing_key: &SigningKey,
     envelope: ReplicationEnvelope,
 ) -> Result<[u8; 32]> {
     let signed = SignedReplicationEnvelope::sign(envelope, signing_key)
         .context("replication signing key does not match source")?;
     let bytes = signed.encode_frame().context("encode replication frame")?;
-    write_frame_bounded(write_frame(send, &bytes), FRAME_WRITE_TIMEOUT).await?;
+    send.put(&bytes).await?;
     Ok(frame_digest(&bytes))
 }
 
@@ -456,7 +558,7 @@ pub const REPLICA_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from
 /// A fresh, non-zero session nonce for one replication session. The
 /// server binds every signed frame of the session to this nonce, and
 /// the receiver refuses frames minted for any other session.
-fn fresh_session_nonce() -> [u8; 16] {
+pub(crate) fn fresh_session_nonce() -> [u8; 16] {
     use rand::RngExt as _;
     loop {
         let nonce: [u8; 16] = rand::rng().random();
@@ -634,7 +736,7 @@ mod tests {
 
     use iroh::{
         Endpoint, EndpointAddr, TransportAddr,
-        endpoint::{RelayMode, presets},
+        endpoint::{QuicTransportConfig, RelayMode, presets},
         protocol::Router,
     };
     use tempfile::TempDir;
@@ -648,6 +750,24 @@ mod tests {
     async fn endpoint() -> Endpoint {
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    async fn outage_client_endpoint() -> Endpoint {
+        // Only the outage test needs a failed handshake to finish promptly. Iroh
+        // 1.5.0's socket unreachable-peer test uses a 200 ms max idle timeout;
+        // allow 1 s here for loaded CI loopback without the default 30 s wait.
+        // Let QUIC give up itself rather than canceling an in-flight handshake.
+        let loopback_test_budget = Duration::from_secs(1);
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .transport_config(
+                QuicTransportConfig::builder()
+                    .max_idle_timeout(Some(loopback_test_budget.try_into().unwrap()))
+                    .build(),
+            )
             .bind()
             .await
             .unwrap()
@@ -689,6 +809,23 @@ mod tests {
     fn request_requires_nonzero_session_nonce() {
         assert!(ensure_nonce(&[0; 16]).is_err());
         assert!(ensure_nonce(&[1; 16]).is_ok());
+    }
+
+    /// Oracle: the production stream receiver turns Tokio's bounded-feed lag
+    /// into an explicit reconnect error instead of silently skipping updates.
+    #[tokio::test]
+    async fn production_lag_handler_requires_snapshot_reconnect() {
+        let (sender, mut updates) = tokio::sync::broadcast::channel(1);
+        sender.send(ReplicationUpdate::ResetFailed).unwrap();
+        sender.send(ReplicationUpdate::ResetFailed).unwrap();
+
+        let error = next_replication_update(&mut updates)
+            .await
+            .expect_err("production lag handler ends the stream with an error");
+        assert_eq!(
+            error.to_string(),
+            "replication subscriber fell behind by 1 durable updates; reconnect for a fresh snapshot"
+        );
     }
 
     #[tokio::test]
@@ -752,6 +889,11 @@ mod tests {
     // exactly where it stood.
     #[tokio::test]
     async fn sync_replica_once_absorbs_the_writer_snapshot() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::sync_replica_once_absorbs_the_writer_snapshot",
+        ) {
+            return;
+        }
         let dir = TempDir::new().unwrap();
         let (service, _) = open_world(
             dir.path(),
@@ -793,7 +935,7 @@ mod tests {
             cursor.ordinal >= 1,
             "the snapshot absorbs at least the Created header"
         );
-        assert!(!receiver.read_journal().unwrap().is_empty());
+        assert_ne!(receiver.read_journal().unwrap(), [] as [u8; 0]);
 
         // A refused session (wrong admin token) commits nothing and
         // the previously synced cursor stands.
@@ -857,18 +999,23 @@ mod tests {
     }
 
     // Oracle: #806 phase 5 acceptance item 4 — a writer outage on the
-    // durable path loses nothing: a sync against the dead writer does
-    // not succeed and leaves the committed cursor and journal bytes
-    // untouched, and the restarted writer (same directory, same
-    // pinned source) resyncs the replica in place to the identical
+    // durable path loses nothing: a sync against the dead writer returns
+    // a transport error (not outer timeout cancellation), leaving the
+    // committed cursor and journal bytes untouched. The restarted writer
+    // (same directory, same pinned source) resyncs in place to the identical
     // verified cursor with no journal drift.
     #[tokio::test]
     async fn writer_outage_and_restart_resync_without_journal_drift() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::writer_outage_and_restart_resync_without_journal_drift",
+        ) {
+            return;
+        }
         let writer_dir = TempDir::new().unwrap();
         let writer = start_writer(writer_dir.path()).await;
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let source = *signing_key.verifying_key().as_bytes();
-        let client_endpoint = endpoint().await;
+        let client_endpoint = outage_client_endpoint().await;
         let replica_dir = TempDir::new().unwrap();
         let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
 
@@ -882,7 +1029,7 @@ mod tests {
         .await
         .unwrap();
         let journal = receiver.read_journal().unwrap();
-        assert!(!journal.is_empty());
+        assert_ne!(journal, [] as [u8; 0]);
 
         // Outage: the writer goes away entirely.
         let dead_addr = writer.addr.clone();
@@ -899,8 +1046,8 @@ mod tests {
         )
         .await;
         assert!(
-            !matches!(outage, Ok(Ok(_))),
-            "a sync against a dead writer must not succeed"
+            matches!(outage, Ok(Err(_))),
+            "a dead writer must cause a transport error before the outer safety timeout"
         );
         assert_eq!(receiver.committed_cursor(), Some(cursor));
         assert_eq!(
@@ -935,6 +1082,11 @@ mod tests {
     // verified cursor and journal bytes do not drift).
     #[tokio::test]
     async fn replica_restart_reopens_synced_state_and_resync_is_idempotent() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::replica_restart_reopens_synced_state_and_resync_is_idempotent",
+        ) {
+            return;
+        }
         let writer_dir = TempDir::new().unwrap();
         let writer = start_writer(writer_dir.path()).await;
         let signing_key = SigningKey::from_bytes(&[7; 32]);
@@ -995,6 +1147,11 @@ mod tests {
     // verified cursor with no journal drift.
     #[tokio::test]
     async fn follow_session_reconnects_after_a_writer_restart() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::follow_session_reconnects_after_a_writer_restart",
+        ) {
+            return;
+        }
         let writer_dir = TempDir::new().unwrap();
         let writer = start_writer(writer_dir.path()).await;
         let signing_key = SigningKey::from_bytes(&[7; 32]);
@@ -1056,7 +1213,7 @@ mod tests {
         assert!(commits >= 1, "the snapshot commit was absorbed");
         assert_eq!(receiver.committed_cursor(), Some(synced));
         let journal = receiver.read_journal().unwrap();
-        assert!(!journal.is_empty());
+        assert_ne!(journal, [] as [u8; 0]);
 
         // Reconnect: the restarted writer (same directory, same
         // pinned source) serves a fresh follow session that catches
@@ -1122,6 +1279,11 @@ mod tests {
 
     #[tokio::test]
     async fn default_world_requires_admin_before_replication_frames() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::default_world_requires_admin_before_replication_frames",
+        ) {
+            return;
+        }
         let dir = TempDir::new().unwrap();
         let (service, _) = open_world(
             dir.path(),

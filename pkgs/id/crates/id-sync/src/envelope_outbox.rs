@@ -5,12 +5,13 @@
 //! on open, so an entry that was not finished survives a restart. A line cut
 //! short by a crash was never acknowledged, so it is dropped on open.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[cfg(unix)]
 use std::fs::File;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use iroh_tickets::endpoint::EndpointTicket;
 
 use crate::artifact::{self, SignedArtifact};
 use crate::envelope::Envelope;
-use crate::envelope_net::deliver;
+use crate::envelope_net::{EnvelopeBoundaryGate, deliver};
 
 /// Deliveries attempted before an envelope is given up.
 pub const MAX_ATTEMPTS: u32 = 12;
@@ -128,6 +129,7 @@ pub struct Outbox {
     path: PathBuf,
     entries: BTreeMap<String, Entry>,
     finished_order: VecDeque<String>,
+    boundary_gate: Option<Arc<dyn EnvelopeBoundaryGate>>,
 }
 
 impl Outbox {
@@ -142,6 +144,7 @@ impl Outbox {
             path: path.into(),
             entries: BTreeMap::new(),
             finished_order: VecDeque::new(),
+            boundary_gate: None,
         };
         let bytes = match fs::read(&outbox.path) {
             Ok(bytes) => bytes,
@@ -218,7 +221,48 @@ impl Outbox {
         self.enqueue_payload(&Payload::Artifact(artifact), target)
     }
 
+    /// Install the live server boundary policy for new entries and retries.
+    /// This is runtime wiring; it is deliberately not written to the journal.
+    pub fn set_boundary_gate(&mut self, gate: Arc<dyn EnvelopeBoundaryGate>) {
+        self.boundary_gate = Some(gate);
+    }
+
+    /// Queue a batch after checking every target and current boundary outcome.
+    /// Boundary denials are found before the first journal write.
+    pub fn enqueue_many(&mut self, payloads: Vec<(String, Payload)>) -> Result<Vec<String>> {
+        let mut keys = Vec::with_capacity(payloads.len());
+        let mut unique = BTreeSet::new();
+        for (target, payload) in &payloads {
+            check_target(target)?;
+            self.ensure_boundary_allows(payload)?;
+            let key = payload.key(target);
+            ensure!(!self.entries.contains_key(&key), "{key} is already queued");
+            ensure!(
+                unique.insert(key.clone()),
+                "{key} is duplicated in the enqueue batch"
+            );
+            keys.push(key);
+        }
+
+        let mut committed: Vec<String> = Vec::new();
+        for ((target, payload), key) in payloads.into_iter().zip(&keys) {
+            let record = match payload {
+                Payload::Envelope(envelope) => Record::Queued { target, envelope },
+                Payload::Artifact(artifact) => Record::QueuedArtifact { target, artifact },
+            };
+            if let Err(error) = self.commit(record) {
+                for id in &committed {
+                    let _ = self.withdraw(id);
+                }
+                return Err(error);
+            }
+            committed.push(key.clone());
+        }
+        Ok(keys)
+    }
+
     fn enqueue_payload(&mut self, payload: &Payload, target: &str) -> Result<()> {
+        self.ensure_boundary_allows(payload)?;
         let key = payload.key(target);
         ensure!(!self.entries.contains_key(&key), "{key} is already queued");
         let record = match payload {
@@ -232,6 +276,29 @@ impl Outbox {
             },
         };
         self.commit(record)
+    }
+
+    fn ensure_boundary_allows(&self, payload: &Payload) -> Result<()> {
+        if let Some(outcome) = self.boundary_outcome(payload) {
+            ensure!(
+                outcome.is_allow(),
+                "outbox payload refused by boundary ({})",
+                outcome.name()
+            );
+        }
+        Ok(())
+    }
+
+    fn boundary_outcome(
+        &self,
+        payload: &Payload,
+    ) -> Option<id_core::boundary_surfaces::FrameworkOutcome> {
+        self.boundary_gate.as_ref().map(|gate| match payload {
+            Payload::Envelope(envelope) => {
+                gate.check_envelope(&envelope.from, Some(&envelope.audience))
+            }
+            Payload::Artifact(artifact) => gate.check_envelope(&artifact.author, None),
+        })
     }
 
     /// The IDs of envelopes that are queued and due at `now`.
@@ -262,7 +329,10 @@ impl Outbox {
         let mut denied = Vec::new();
         for id in self.due(now) {
             if let Some(entry) = self.entries.get(&id) {
-                if check(entry) {
+                let boundary_allows = self
+                    .boundary_outcome(&entry.payload)
+                    .is_none_or(|outcome| outcome.is_allow());
+                if check(entry) && boundary_allows {
                     admitted.push(id);
                 } else {
                     denied.push(id);
@@ -338,14 +408,7 @@ impl Outbox {
     }
 
     fn commit(&mut self, record: Record) -> Result<()> {
-        let mut line = serde_json::to_string(&record)?;
-        line.push('\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.sync_data()?;
+        commit_with_parent_sync(&self.path, &record, sync_parent_dir)?;
         self.apply(record)?;
         Ok(())
     }
@@ -686,6 +749,57 @@ pub fn check_target(target: &str) -> Result<EndpointAddr> {
         .map_err(|error| anyhow!("{target} is neither an endpoint ticket nor a node ID: {error}"))
 }
 
+/// [`Outbox::commit`] with the parent-directory sync step supplied by
+/// the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing journal are durable once the file data is synced, but a
+/// freshly created journal is a new directory entry: without a parent
+/// sync after creation, a crash can lose the whole journal even though
+/// the commit reported success — and [`Outbox::open`] treats a missing
+/// file as an empty log, so the first queued envelope would disappear.
+/// The creation path therefore syncs the parent and propagates a
+/// failure, and `commit` applies the record only after this returns.
+fn commit_with_parent_sync(
+    path: &Path,
+    record: &Record,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
+    let mut line = serde_json::to_string(record)?;
+    line.push('\n');
+    let created = !path.exists();
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    file.write_all(line.as_bytes())?;
+    file.sync_data()?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Syncs a directory so a new entry inside it is durable. Directory
+/// handles are a unixism here; elsewhere the file sync is all the
+/// platform offers (the compaction path makes the same split).
+#[cfg(unix)]
+fn sync_parent_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+/// No-op counterpart of the unix parent sync on other platforms.
+#[cfg(not(unix))]
+fn sync_parent_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 fn backoff_ms(attempts: u32) -> u64 {
     let shift = attempts.saturating_sub(1).min(20);
     (BASE_DELAY_MS << shift).min(MAX_DELAY_MS)
@@ -696,6 +810,68 @@ fn backoff_ms(attempts: u32) -> u64 {
 mod tests {
     use super::*;
     use crate::envelope::EnvelopeKind;
+    use iroh::address_lookup::MemoryLookup;
+    use iroh::endpoint::Connection;
+    use iroh::endpoint::{RelayMode, presets};
+    use iroh::protocol::{AcceptError, ProtocolHandler, Router};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct ToggleBoundaryGate {
+        allowed: Arc<AtomicBool>,
+        checks: Arc<AtomicUsize>,
+    }
+
+    impl EnvelopeBoundaryGate for ToggleBoundaryGate {
+        fn check_envelope(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            if self.allowed.load(Ordering::SeqCst) {
+                id_core::boundary_surfaces::FrameworkOutcome::Allow
+            } else {
+                id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                }
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct BlockOneSubject;
+
+    impl EnvelopeBoundaryGate for BlockOneSubject {
+        fn check_envelope(
+            &self,
+            subject: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            if subject == "blocked" {
+                id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                }
+            } else {
+                id_core::boundary_surfaces::FrameworkOutcome::Allow
+            }
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct CountingEnvelopeProtocol(Arc<AtomicUsize>);
+
+    impl ProtocolHandler for CountingEnvelopeProtocol {
+        async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            crate::envelope_net::answer_frames(&conn, |_| async {
+                crate::envelope_net::Reply::Applied
+            })
+            .await
+        }
+    }
 
     const NOW: u64 = 1_000_000_000;
     const MINUTE: u64 = 60_000;
@@ -719,6 +895,140 @@ mod tests {
 
     fn path(dir: &tempfile::TempDir) -> PathBuf {
         dir.path().join("outbox.jsonl")
+    }
+
+    async fn endpoint(lookup: Option<&MemoryLookup>) -> Endpoint {
+        let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+        match lookup {
+            Some(lookup) => builder.address_lookup(lookup.clone()).bind().await.unwrap(),
+            None => builder.bind().await.unwrap(),
+        }
+    }
+
+    fn loopback_addr(ep: &Endpoint) -> EndpointAddr {
+        EndpointAddr::from_parts(
+            ep.id(),
+            ep.bound_sockets().iter().map(|addr| {
+                let ip = if addr.ip().is_unspecified() {
+                    std::net::Ipv4Addr::LOCALHOST.into()
+                } else {
+                    addr.ip()
+                };
+                iroh::TransportAddr::Ip(std::net::SocketAddr::new(ip, addr.port()))
+            }),
+        )
+    }
+
+    #[test]
+    fn boundary_denial_prevents_durable_outbox_enqueue() {
+        // Oracle: a denied outbound envelope leaves neither an in-memory entry
+        // nor a journal file that could be replayed after restart.
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let mut outbox = Outbox::open(&journal).unwrap();
+        let checks = Arc::new(AtomicUsize::new(0));
+        outbox.set_boundary_gate(Arc::new(ToggleBoundaryGate {
+            allowed: Arc::new(AtomicBool::new(false)),
+            checks: Arc::clone(&checks),
+        }));
+
+        assert!(outbox.enqueue(&target(), envelope("denied")).is_err());
+
+        assert_eq!(outbox.entries().count(), 0);
+        assert!(!journal.exists());
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn denied_payload_in_a_batch_prevents_all_durable_enqueues() {
+        // Oracle: the full batch is boundary-checked before the first journal
+        // append, so a later denied payload leaves earlier allowed payloads
+        // absent from durable storage too.
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let mut outbox = Outbox::open(&journal).unwrap();
+        outbox.set_boundary_gate(Arc::new(BlockOneSubject));
+        let mut allowed = envelope("allowed");
+        allowed.from = "ann".to_owned();
+        let mut denied = envelope("denied");
+        denied.from = "blocked".to_owned();
+        let target = target();
+
+        assert!(
+            outbox
+                .enqueue_many(vec![
+                    (target.clone(), Payload::Envelope(allowed)),
+                    (target, Payload::Envelope(denied)),
+                ])
+                .is_err()
+        );
+
+        assert_eq!(outbox.entries().count(), 0);
+        assert!(!journal.exists());
+    }
+
+    #[test]
+    fn boundary_is_rechecked_before_each_outbox_retry() {
+        // Oracle: an envelope queued while allowed is withheld from the due
+        // send set when the current BridgeFederation decision changes to deny.
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        let allowed = Arc::new(AtomicBool::new(true));
+        let checks = Arc::new(AtomicUsize::new(0));
+        outbox.set_boundary_gate(Arc::new(ToggleBoundaryGate {
+            allowed: Arc::clone(&allowed),
+            checks: Arc::clone(&checks),
+        }));
+        let target = target();
+        let id = Payload::Envelope(envelope("queued")).key(&target);
+        outbox.enqueue(&target, envelope("queued")).unwrap();
+        allowed.store(false, Ordering::SeqCst);
+
+        let (admitted, denied) = outbox.due_checked(NOW, |_| true);
+
+        assert!(admitted.is_empty());
+        assert_eq!(denied, vec![id]);
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn boundary_denial_keeps_a_queued_envelope_off_the_transport() {
+        // Oracle: a payload admitted at enqueue but denied at retry makes no
+        // transport connection and consumes no attempt.
+        let server = endpoint(None).await;
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let _router = Router::builder(server.clone())
+            .accept(
+                crate::envelope_net::ENVELOPE_ALPN,
+                CountingEnvelopeProtocol(Arc::clone(&accepted)),
+            )
+            .spawn();
+        let lookup = MemoryLookup::new();
+        let addr = loopback_addr(&server);
+        lookup.add_endpoint_info(addr);
+        let client = endpoint(Some(&lookup)).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        let allowed = Arc::new(AtomicBool::new(true));
+        outbox.set_boundary_gate(Arc::new(ToggleBoundaryGate {
+            allowed: Arc::clone(&allowed),
+            checks: Arc::new(AtomicUsize::new(0)),
+        }));
+        let target = server.id().to_string();
+        outbox
+            .enqueue(&target, envelope("queued-for-retry"))
+            .unwrap();
+        allowed.store(false, Ordering::SeqCst);
+        let outbox = Mutex::new(outbox);
+
+        assert_eq!(flush(&outbox, &client, NOW).await.unwrap(), 0);
+
+        assert_eq!(accepted.load(Ordering::SeqCst), 0);
+        let queue = outbox.lock().await;
+        let entry = queue.entries().next().unwrap();
+        assert_eq!(entry.attempts, 0);
+        assert_eq!(entry.finish, None);
     }
 
     fn queued_line(id: &str) -> String {
@@ -793,7 +1103,7 @@ mod tests {
             .unwrap();
         let entry = outbox.entry("e1").unwrap();
         assert_eq!((entry.attempts, entry.next_at), (1, NOW + MINUTE));
-        assert!(outbox.due(NOW + MINUTE - 1).is_empty());
+        assert_eq!(outbox.due(NOW + MINUTE - 1), [] as [String; 0]);
         assert_eq!(outbox.due(NOW + MINUTE), vec!["e1".to_owned()]);
 
         for attempt in 2..=MAX_ATTEMPTS {
@@ -804,7 +1114,7 @@ mod tests {
         }
         let entry = outbox.entry("e1").unwrap();
         assert_eq!(entry.finish, Some(Finish::GaveUp));
-        assert!(outbox.due(u64::MAX).is_empty());
+        assert_eq!(outbox.due(u64::MAX), [] as [String; 0]);
 
         let reopened = Outbox::open(path(&dir)).unwrap();
         assert_eq!(reopened.entry("e1").unwrap().finish, Some(Finish::GaveUp));
@@ -821,7 +1131,7 @@ mod tests {
         let entry = outbox.entry("e1").unwrap();
         assert_eq!(entry.finish, Some(Finish::Refused));
         assert_eq!(entry.last_error.as_deref(), Some("bad signature"));
-        assert!(outbox.due(u64::MAX).is_empty());
+        assert_eq!(outbox.due(u64::MAX), [] as [String; 0]);
         assert!(outbox.record("e1", NOW, Outcome::Delivered).is_err());
         drop(outbox);
 
@@ -955,7 +1265,7 @@ mod tests {
         outbox.enqueue(&target(), envelope("e1")).unwrap();
         outbox.withdraw("e1").unwrap();
         assert!(outbox.entry("e1").is_none());
-        assert!(outbox.due(u64::MAX).is_empty());
+        assert_eq!(outbox.due(u64::MAX), [] as [String; 0]);
         assert!(outbox.withdraw("e1").is_err());
         drop(outbox);
 
@@ -1202,10 +1512,10 @@ mod tests {
         let evidence_expires_at = NOW + MINUTE;
         let (admitted, denied) = outbox.due_checked(NOW, |_| NOW < evidence_expires_at);
         assert_eq!(admitted, vec!["e1".to_owned()]);
-        assert!(denied.is_empty());
+        assert_eq!(denied, [] as [String; 0]);
         let retry_at = NOW + 2 * MINUTE;
         let (admitted, denied) = outbox.due_checked(retry_at, |_| retry_at < evidence_expires_at);
-        assert!(admitted.is_empty());
+        assert_eq!(admitted, [] as [String; 0]);
         assert_eq!(denied, vec!["e1".to_owned()]);
         // Denied, not finished: the entry is still queued and due.
         assert_eq!(outbox.due(retry_at), vec!["e1".to_owned()]);
@@ -1217,5 +1527,56 @@ mod tests {
         assert!(check_target(&target()).is_ok());
         assert!(check_target("https://bo.example/envelope").is_err());
         assert!(check_target("not a node").is_err());
+    }
+
+    // Oracle (#16719): creating the outbox journal is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // appending to an existing journal does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn commit_syncs_the_parent_only_when_it_creates_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+
+        let syncs = std::cell::Cell::new(0_u32);
+        commit_with_parent_sync(&journal, &queued_record("e1"), |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(journal.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        commit_with_parent_sync(&journal, &queued_record("e2"), |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing journal must not re-sync"
+        );
+
+        let reopened = Outbox::open(journal).unwrap();
+        assert_eq!(reopened.entries().count(), 2);
+    }
+
+    // Oracle (#16719): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let error = commit_with_parent_sync(&journal, &queued_record("e1"), |_| {
+            Err(io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
     }
 }

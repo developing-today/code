@@ -1,5 +1,11 @@
-{ pkgs, ... }:
+{
+  inputs,
+  pkgs,
+  system,
+  ...
+}:
 let
+  fleetPackage = inputs.self.packages.${system}.fleet;
   # The script the rustdesk-password-assert service runs.
   rustdeskPasswordAssert = pkgs.writeShellScript "rustdesk-password-assert" ''
     set -eu
@@ -22,7 +28,7 @@ let
     # to be on this env call.
     pw=""
     for _ in $(seq 1 60); do
-      if pw="$(${pkgs.util-linux}/bin/runuser -u user -- env HOME=/home/user XDG_CONFIG_HOME=/home/user/.config PATH=${pkgs.bash}/bin:${pkgs.coreutils}/bin:${pkgs.bws}/bin sh -c 'export BWS_ACCESS_TOKEN="$(cat /home/user/.config/bws/access-token)"; exec /home/user/.local/bin/fleet secrets get rustdesk.amd-6-password' 2>/dev/null)" && [ -n "$pw" ]; then
+      if pw="$(${pkgs.util-linux}/bin/runuser -u user -- env HOME=/home/user XDG_CONFIG_HOME=/home/user/.config PATH=${pkgs.bash}/bin:${pkgs.coreutils}/bin:${pkgs.bws}/bin sh -c 'export BWS_ACCESS_TOKEN="$(cat /home/user/.config/bws/access-token)"; exec ${fleetPackage}/bin/fleet secrets get rustdesk.amd-6-password' 2>/dev/null)" && [ -n "$pw" ]; then
         break
       fi
       pw=""

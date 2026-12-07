@@ -66,6 +66,18 @@ Commit `package.json`, `package-lock.json`, and `src/` together. The
 committed `dist/` is a convenience copy for local inspection only —
 deploys upload the flake-built bundle, never the committed one.
 
+## Production releases
+
+Changes under `pkgs/cold-store-reaper/worker/` on `main` run
+`.github/workflows/cold-store-rehydrator-deploy.yml`. The workflow installs
+the test tools, runs `npm test` and `npm run build`, then calls the shared CF
+versions workflow. It keeps the current version at 100%, stages the candidate
+at 0%, requires `/version` to report the exact merge SHA, promotes only after
+that gate, and records the deployed commit in `pm-stack/platform/workers.json`.
+To roll back, dispatch `.github/workflows/cf-worker-versions-release.yml`
+from `main`, choose `cold-store-rehydrator`, select `rollback`, and enter the
+version id.
+
 ## Deploy (GitHub Actions, staging gate required)
 
 The deployment sequence is **upload → private staging → promote**. The
@@ -120,6 +132,16 @@ Bitwarden token lookup (`cloudflare.api-token-day-to-day`, overridable with
 secrets are not fetched or copied. Local no-argument invocation uploads an
 immutable version. Promotion/rollback is available only through the trusted
 workflow after private staging passes.
+
+## Secret maintenance
+
+The deploy app no longer provisions or rotates the Worker's runtime
+secrets: it never fetches or copies their values. Before promotion it
+verifies that the version carries the existing secret bindings —
+`REHYDRATOR_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`GOOGLE_REFRESH_TOKEN` — and refuses a version missing any of them. The
+bindings themselves live on the Worker in Cloudflare and are maintained
+outside this app.
 
 Until `sync-manifest` has run at least once against a manifest containing
 verified bundles, every `/fetch/<sha>` is a well-formed 404.

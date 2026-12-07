@@ -26,6 +26,9 @@ import {
   validateNewIncident,
   validateNewSubscription,
   AlertsStore,
+  SUBSCRIPTION_SELECT,
+  LEGACY_CLASS_ALIASES,
+  normalizeClassMap,
   type AlertTickOptions,
   type AlertsStore as AlertsStoreType,
   type Incident,
@@ -46,6 +49,10 @@ import { sqlInt, sqlJson, sqlStr, type SqlClient } from "../src/sql-client.ts";
 import { needsDrewIncidentKey } from "../src/needs-drew.ts";
 import type { Config } from "../src/config.ts";
 import type { NotificationHistoryEntry, NotificationSnapshot } from "../src/notifications.ts";
+import { ConsoleCandidateStore } from "../src/console-candidates.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 describe("getAlertsStore retry-after-null memoization", () => {
   test("retries a null client, shares the next in-flight attempt, and caches success", async () => {
@@ -107,12 +114,15 @@ describe("class + quiet merges (design §1/§2)", () => {
   test("incident defaults on; explicit off survives", () => {
     expect(mergeClasses(undefined)).toEqual({
       incident: true,
-      "needs-drew": true,
+      "needs-user": true,
       "quota-wall": true,
       "quota-near-wall": true,
       "section-risk": true,
       "stack-health": true,
+      trouble: true,
       "blocked-age": true,
+      // #10035: the prompt-answer class joins the defaults.
+      prompt: true,
     });
     expect(mergeClasses({ incident: false }).incident).toBe(false);
     expect(mergeClasses({ incident: true, "quota-wall": false })["quota-wall"]).toBe(false);
@@ -149,12 +159,75 @@ describe("class + quiet merges (design §1/§2)", () => {
   test("non-boolean class values are ignored", () => {
     expect(mergeClasses({ "quota-wall": "yes", a: 1, b: null })).toEqual({ ...DEFAULT_CLASSES });
   });
-  test("classEnabled preserves old rows while new rows get defaults", () => {
+  test("classEnabled backfills reviewed defaults for pre-class rows (#13940)", () => {
+    // A pre-class row: created before the #8568 classes existed, so its
+    // stored map carries only the classes of its day. Classes added
+    // after creation take their reviewed defaults — the row ends with
+    // needs-drew + quota-wall + stack-health ON without re-subscribing.
+    const preClass = { classes: { incident: true } };
+    expect(classEnabled(preClass, "needs-drew")).toBe(true);
+    expect(classEnabled(preClass, "quota-wall")).toBe(true);
+    expect(classEnabled(preClass, "stack-health")).toBe(true);
+    expect(classEnabled(preClass, "incident")).toBe(true);
     expect(classEnabled({ classes: {} }, "incident")).toBe(true);
+    expect(classEnabled({ classes: {} }, "needs-drew")).toBe(true);
+    // Stored choices always win, including explicit opt-outs.
     expect(classEnabled({ classes: { incident: false } }, "incident")).toBe(false);
     expect(classEnabled({ classes: { incident: true } }, "incident")).toBe(true);
-    expect(classEnabled({ classes: {} }, "needs-drew")).toBe(false);
+    expect(classEnabled({ classes: { "needs-drew": false } }, "needs-drew")).toBe(false);
+    // New rows still receive the reviewed defaults via mergeClasses.
     expect(classEnabled({ classes: mergeClasses(undefined) }, "needs-drew")).toBe(true);
+    // A class with no reviewed default stays off.
+    expect(classEnabled({ classes: {} }, "no-such-class")).toBe(false);
+  });
+  test("needs-drew reads as the needs-user class of record (#14084 ruling)", () => {
+    expect(LEGACY_CLASS_ALIASES["needs-drew"]).toBe("needs-user");
+    expect(Object.hasOwn(DEFAULT_CLASSES, "needs-drew")).toBe(false);
+    expect(DEFAULT_CLASSES["needs-user"]).toBe(true);
+    // A stored legacy key keeps its choice under the new id.
+    expect(normalizeClassMap({ incident: true, "needs-drew": false })).toEqual({ incident: true, "needs-user": false });
+    // Where both are present, the class of record wins.
+    expect(normalizeClassMap({ "needs-drew": false, "needs-user": true })).toEqual({ "needs-user": true });
+    expect(classEnabled({ classes: { "needs-drew": false } }, "needs-user")).toBe(false);
+    expect(classEnabled({ classes: { "needs-user": false } }, "needs-drew")).toBe(false);
+    // Intake never stores the old key.
+    const merged = mergeClasses({ "needs-drew": false });
+    expect(merged["needs-user"]).toBe(false);
+    expect(Object.hasOwn(merged, "needs-drew")).toBe(false);
+    const parsed = validateNewSubscription({
+      endpoint: "https://push.example/legacy",
+      keys: { p256dh: "p", auth: "a" },
+      classes: { "needs-drew": false },
+    });
+    expect(parsed.ok && parsed.value.providedClasses).toEqual({ "needs-user": false });
+  });
+  test("subscription intake takes the registry fields and rejects an unknown client", () => {
+    const app = validateNewSubscription({
+      endpoint: "https://fcm.googleapis.com/fcm/send/app",
+      keys: { p256dh: "p", auth: "a" },
+      client: "android-app",
+      deviceId: "dev-1",
+      label: "Pixel",
+      delivery: { immediate: false, rateCap: { max: 3, perMinutes: 60 }, grouping: true, groupReminderMinutes: 120 },
+    });
+    expect(app.ok).toBe(true);
+    if (app.ok) {
+      expect(app.value.client).toBe("android-app");
+      expect(app.value.deviceId).toBe("dev-1");
+      expect(app.value.label).toBe("Pixel");
+      expect(app.value.delivery).toEqual({
+        immediate: false,
+        rateCap: { max: 3, perMinutes: 60 },
+        grouping: true,
+        groupReminderMinutes: 120,
+      });
+    }
+    const plain = validateNewSubscription({ endpoint: "https://push.example/p", keys: { p256dh: "p", auth: "a" } });
+    expect(plain.ok && plain.value.delivery).toBeUndefined();
+    expect(
+      validateNewSubscription({ endpoint: "https://push.example/x", keys: { p256dh: "p", auth: "a" }, client: "fax" })
+        .ok,
+    ).toBe(false);
   });
   test("quiet defaults 23:00–07:00 America/Chicago; partial overrides merge", () => {
     expect(mergeQuiet(undefined)).toEqual({ start: "23:00", end: "07:00", tz: "America/Chicago", enabled: true });
@@ -280,7 +353,11 @@ describe("stored subscription preference reads (#4978)", () => {
     ]);
     expect(inQuietHours(loaded[0].quiet, new Date("2026-01-15T12:00:00Z"))).toBe(true);
     expect(rawRows.map((row) => row.quiet)).toEqual([invalidQuiet, validQuiet]);
-    expect(queries).toEqual(["select * from alerts.push_subscriptions order by created_at"]);
+    // #14084 S1: the read comes from the push registry, and reading
+    // never writes (the fake answers the seed-marker probe, so the
+    // one-shot legacy seed is skipped here).
+    expect(queries.at(-1)).toBe(`${SUBSCRIPTION_SELECT} order by e.created_at, e.id`);
+    expect(queries.filter((q) => /^\s*(insert|update|delete)\b/i.test(q))).toEqual([]);
   });
 });
 
@@ -351,12 +428,14 @@ describe("validation", () => {
     if (ok.ok) {
       expect(ok.value.classes).toEqual({
         incident: true,
-        "needs-drew": true,
+        "needs-user": true,
         "quota-wall": true,
         "quota-near-wall": true,
         "section-risk": true,
         "stack-health": true,
+        trouble: true,
         "blocked-age": true,
+        prompt: true,
       });
       expect(ok.value.quiet.tz).toBe("America/Chicago");
     }
@@ -600,7 +679,7 @@ describe("alert tick delivery state", () => {
     };
     let dashboardPushes = 0;
     const push: typeof successfulSend = async (_target, payload) => {
-      if ((payload as { class: string }).class === "needs-drew") dashboardPushes += 1;
+      if ((payload as { class: string }).class === "needs-user") dashboardPushes += 1;
       return successfulSend(_target, payload);
     };
     const item = {
@@ -622,6 +701,149 @@ describe("alert tick delivery state", () => {
     expect(dashboardPushes).toBe(1);
     expect(historyRows.map((row) => row.outcome)).toEqual(["sent", "suppressed-dedupe"]);
     expect(historyRows.every((row) => row.subscriptionId === sub.id)).toBe(true);
+  });
+
+  test("console trouble candidates use unified preferences, dedupe and sender", async () => {
+    const now = Date.parse("2026-11-03T18:00:00Z");
+    const { store } = alertTickStore({ deliveries: [], escalations: [] });
+    const sub: PushSubscriptionRow = {
+      id: "sub-console-trouble",
+      endpoint: "https://push.example/sub-console-trouble",
+      p256dh: "p256dh",
+      auth: "auth",
+      classes: { incident: true, trouble: true },
+      quiet: { start: "23:00", end: "07:00", tz: "UTC" },
+      user_agent: null,
+      created_at: "2026-11-01T00:00:00Z",
+      last_seen_at: "2026-11-01T00:00:00Z",
+      gone_count: 0,
+    };
+    store.listSubscriptions = async () => [sub];
+    const historyRows: NotificationHistoryEntry[] = [];
+    const notificationHistory: NonNullable<AlertTickOptions["notificationHistory"]> = {
+      read: async () => [...historyRows],
+      append: async (entry) => {
+        historyRows.push(entry);
+      },
+    };
+    const pushed: unknown[] = [];
+    const push: typeof successfulSend = async (_target, payload) => {
+      pushed.push(payload);
+      return successfulSend(_target, payload);
+    };
+    const consoleCandidate = {
+      class: "trouble",
+      objectRef: "console:trouble:unit-pm-aggregator.service",
+      stateFingerprint: "failed:since:1733250000000",
+      title: "A unit keeps failing",
+      body: "pm-aggregator.service has stayed failed for five minutes.",
+      url: "/console/#more/services",
+      observedAt: new Date(now).toISOString(),
+      breakthrough: true,
+    };
+    const dashboardSnapshot = async (): Promise<NotificationSnapshot> =>
+      ({
+        attention: { drew: [], drewExtra: [] },
+        quota: { pools: [] },
+        health: { services: [] },
+        consoleCandidates: [consoleCandidate],
+      }) as unknown as NotificationSnapshot;
+
+    await runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now });
+    await runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now: now + 60_000 });
+
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toMatchObject({ class: "trouble", objectRef: consoleCandidate.objectRef });
+    expect(historyRows.map((row) => row.outcome)).toEqual(["sent", "suppressed-dedupe"]);
+    expect(historyRows.every((row) => row.subscriptionId === sub.id)).toBe(true);
+  });
+
+  test("console intake: a retried batch sends once, and a cleared then new failure is a new episode", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "console-candidates-"));
+    try {
+      const now = Date.parse("2026-11-03T18:00:00Z");
+      const { store } = alertTickStore({ deliveries: [], escalations: [] });
+      const sub: PushSubscriptionRow = {
+        id: "sub-console-intake",
+        endpoint: "https://push.example/sub-console-intake",
+        p256dh: "p256dh",
+        auth: "auth",
+        classes: { incident: true, trouble: true },
+        quiet: { start: "23:00", end: "07:00", tz: "UTC" },
+        user_agent: null,
+        created_at: "2026-11-01T00:00:00Z",
+        last_seen_at: "2026-11-01T00:00:00Z",
+        gone_count: 0,
+      };
+      store.listSubscriptions = async () => [sub];
+      const historyRows: NotificationHistoryEntry[] = [];
+      const notificationHistory: NonNullable<AlertTickOptions["notificationHistory"]> = {
+        read: async () => [...historyRows],
+        append: async (entry) => {
+          historyRows.push(entry);
+        },
+      };
+      const pushed: Array<{ objectRef?: string; stateFingerprint?: string }> = [];
+      const push: typeof successfulSend = async (_target, payload) => {
+        pushed.push(payload as { objectRef?: string });
+        return successfulSend(_target, payload);
+      };
+      const intake = new ConsoleCandidateStore(join(dir, "console-candidates.json"));
+      const failed = {
+        class: "trouble" as const,
+        objectRef: "console:trouble:unit:pm-aggregator.service",
+        stateFingerprint: "failed",
+        title: "A unit failed",
+        body: "pm-aggregator.service",
+        url: "/console/#more/services",
+        observedAt: new Date(now).toISOString(),
+        breakthrough: true,
+      };
+      let t = now;
+      const dashboardSnapshot = async (): Promise<NotificationSnapshot> =>
+        ({
+          attention: { drew: [], drewExtra: [] },
+          quota: { pools: [] },
+          health: { services: [] },
+          consoleCandidates: await intake.current(t),
+        }) as unknown as NotificationSnapshot;
+      const tick = async () =>
+        runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now: t });
+
+      await intake.apply({ candidates: [failed], cleared: [] }, t);
+      await tick();
+      // The console's answer was lost and it submits the same pair again.
+      t += 60_000;
+      await intake.apply({ candidates: [{ ...failed, observedAt: new Date(t).toISOString() }], cleared: [] }, t);
+      await tick();
+      expect(pushed).toHaveLength(1);
+      // Mended: cleared, and the next tick records the episode's end.
+      t += 60_000;
+      await intake.apply({ candidates: [], cleared: [failed.objectRef] }, t);
+      await tick();
+      // A new failure of the same unit is a new episode; within six hours
+      // of the last send it is held by the pipeline's cooldown.
+      t += 60_000;
+      await intake.apply({ candidates: [failed], cleared: [] }, t);
+      await tick();
+      expect(pushed).toHaveLength(1);
+      await intake.apply({ candidates: [], cleared: [failed.objectRef] }, t);
+      await tick();
+      t += 7 * 60 * 60_000;
+      await intake.apply({ candidates: [failed], cleared: [] }, t);
+      await tick();
+      expect(pushed).toHaveLength(2);
+      expect(historyRows.map((row) => row.outcome)).toEqual([
+        "sent",
+        "suppressed-dedupe",
+        "recovered",
+        "suppressed-cooldown",
+        "recovered",
+        "sent",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("quiet-hour candidates persist across ticks and drain as one digest at window end", async () => {
@@ -917,12 +1139,17 @@ describe("test push (Drew 2026-11-01: the /alerts test button)", () => {
   };
 
   function stubStore(subs: PushSubscriptionRow[]) {
-    const sends: { class: string; objectRef: string; outcome: string }[] = [];
+    const sends: { class: string; objectRef: string; outcome: string; endpointId?: string }[] = [];
     const gone: string[] = [];
     const alive: string[] = [];
     const store = {
       listSubscriptions: async () => subs,
-      logSend: async (e: { class: string; objectRef: string; outcome: "sent" | "gone" | "error" }) => {
+      logSend: async (e: {
+        class: string;
+        objectRef: string;
+        outcome: "sent" | "gone" | "error";
+        endpointId?: string;
+      }) => {
         sends.push(e);
       },
       noteSubscriptionGone: async (endpoint: string) => {
@@ -940,7 +1167,14 @@ describe("test push (Drew 2026-11-01: the /alerts test button)", () => {
     const { store, sends, alive } = stubStore([row]);
     const summary = await sendTestPush(store, "https://amd-6.example.ts.net", async () => ({ ok: true, status: 201 }));
     expect(summary).toEqual({ subscriptions: 1, sent: 1, gone: 0, errors: 0 });
-    expect(sends).toEqual([{ class: "test", objectRef: TEST_OBJECT_REF, outcome: "sent" }]);
+    expect(sends).toEqual([
+      {
+        class: "test",
+        objectRef: TEST_OBJECT_REF,
+        outcome: "sent",
+        endpointId: "99999999-8888-7777-6666-555555555555",
+      },
+    ]);
     expect(alive).toEqual([row.endpoint]);
   });
 
@@ -960,7 +1194,14 @@ describe("test push (Drew 2026-11-01: the /alerts test button)", () => {
       error: "gone",
     }));
     expect(summary).toEqual({ subscriptions: 1, sent: 0, gone: 1, errors: 0 });
-    expect(sends).toEqual([{ class: "test", objectRef: TEST_OBJECT_REF, outcome: "gone" }]);
+    expect(sends).toEqual([
+      {
+        class: "test",
+        objectRef: TEST_OBJECT_REF,
+        outcome: "gone",
+        endpointId: "99999999-8888-7777-6666-555555555555",
+      },
+    ]);
     expect(gone).toEqual([row.endpoint]);
   });
 });
@@ -1077,6 +1318,12 @@ describe("push subscription redaction (#3693)", () => {
       "created_at",
       "last_seen_at",
       "gone_count",
+      // #14084 S1 registry fields (additive; no key material).
+      "transport",
+      "client",
+      "device_id",
+      "label",
+      "delivery",
     ];
     for (const body of [getBody, postBody]) {
       expect(body).not.toContain(sentinelP256dh);

@@ -1,0 +1,494 @@
+===== #14565 =====
+TITLE: cold-store-rehydrator: private staging workflow + prod environment for Actions upload/promotion (remainder of #5767, PR #12569)
+LABELS@fetch: status/blocked, priority/normal, effort/m, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-29T13:03:57Z  COMMENTS: 6
+BLOCKED_BY: []
+BODY (2416 ch): Remainder of #5767 after PR #14244 (external-Worker deploy registration) merged as c0c36ab21f5.
+
+Draft PR #12569 ports the cold-store-rehydrator Worker deploy to GitHub Actions but stays fail-closed: promotion needs a trusted `.github/workflows/cold-store-rehydrator-private-staging.yml` run and an evidence artifact bound to the upload run, version ID and source SHA. That workflow does not exist, so promotion currently refuses.
+
+Remaining work:
+1. Design and verify an isolated private staging method compatible with this Durable Object Worker (no public Version URLs, no production refresh secrets).
+2. Add the trusted private staging workflow and its evidence artifact.
+3. Configure the protected `cold-store-rehydrator-production` environment (reviewers, Worker-scoped token, account ID variable).
+4. Dispatch upload from main, validate the version/baseline, then promote.
+
+Origin: queue task 22894 (code-i lane), 2026-11-24. No live Cloudflare operation performed.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T19:38:06Z",
+    "session_id": "ses_e5df111e888ffeAxnfvUQD0n29",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": [],
+    "
+  [developing-today[bot] 2026-11-24]: [CODE-5358](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/hko6p6j73jxxdmghz63epx27)
+  [dezren39 2026-11-24]: Refs #12569 — this issue owns that PR's remainder (private staging workflow + prod environment).
+  [developing-today-fleet[bot] 2026-11-24]: ITEM-WORK-219 lane record — design settled, implementation spec below; coding routed to a laptop OpenCode session (see flag note at the end). No live Cloudflare operation performed; no files edited.  ## Premise check (2026-11-24)  - Issue is open, labelled `status/blocked`, no live lane claim in comments (only the bot link and Drew's note that this issue owns PR #12569's remainder). - PR #12569 is
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  - **Related:** remainder of #5767 after PR #14244 merged (c0c36ab21f5); draft PR #12569 is the fail-closed Actions port waiting on this work. - **Liveness:** verified live — the trusted private staging workflow named in the body does not exist yet, so promotion still refuses by design. Not solved. - **Notes:** acceptance criteria appended from the body's own four remaining-work s
+  [dezren39 2026-11-26]: Triage (lane 9, queue task 23896, 2026-11-26): still valid, still blocked. Nothing has changed since the 2026-11-24 design record above.  - **Still live:** `main` has no cold-store-rehydrator workflow at all. The upload and promote workflows exist only on draft PR #12569 (`cf-rehydrator-actions`, open, draft), so promotion cannot run. - **Step 2 is code-only and can be done by a lane,** but it bui
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-J state=triaged task=23896 --> **Triage verdict — felix lane 0640-J (2026-11-29), queue task 23896: still live, fully specced, routed to implementation.**  Fresh verification today: - PR #12569 is still OPEN and draft (the fail-closed Actions port whose promotion gate this issue unblocks). - Main still has none of the step-2 files: `.github/workflows` carri
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14524 =====
+TITLE: 9378 after-measure (2026-12-10): before/after burn-by-hour for the time-of-day window switch
+LABELS@fetch: kind/feature, priority/low, queue/parked, effort/s, meta/enriched
+UPDATED@fetch: 2026-11-26T20:27:20Z  COMMENTS: 5
+BLOCKED_BY: []
+BODY (2722 ch): Follow-up to #9378 / PR #14523 (stage-2 window-context recording on route_attempt).
+
+**Do no earlier than 2026-12-10T20:22:09Z** (the spec's after window is two weeks after #14523 merged at 2026-11-26T20:22:09Z).
+
+**Task:** rerun the before query from the PR body over the two weeks after #14523 merged, and compare against the before snapshot recorded there (trailing 14d to 2026-11-24: 954 background attempts, 4 in-peak — 2 mimo-family, 2 other, 0 deepseek-family). After #14523 the same comparison can group by the recorded `window_class` column directly instead of the clock-derived expression.
+
+**Precondition to check first:** peak-hour background traffic. The before window showed queue work runs Fri-evening/Sat UTC batches, almost never inside the DeepSeek peak windows (Mon–Fri 01:00–04:00 + 06:00–10:00 UTC), so a before/after delta may still be noise. If peak traffic is still ~nil, the honest outcome is to report that (optionally alongside scheduling queue work into a peak window so the switch has something to measure) rather than forcing a comparison.
+
+**Expected directions (spec §4.2):** lower median cost per 1M tokens in peak after the switch with no failover-count rise; less quota expiring unused; no pool walling earlier than before.
+
+Refs #14523, Refs #9378 (acceptance), #11797 (stage-1 spec, measurement §4), #14523 (recording implementation + before snapshot).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": nul
+  [developing-today[bot] 2026-11-24]: [CODE-5348](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/xe001i2ucd1yljviumbvtir9)
+  [dezren39 2026-11-24]: Refs #14523
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  - **Related:** follow-up to #9378 / PR #14523 (merged, window-context recording live 2026-11-24) - **Liveness:** no merged PR references this issue; it is a scheduled measurement, not a defect — nothing to resolve early. - **Risks:** date-gated: any run before 2026-12-08 measures the wrong window; peak traffic may be ~nil, making the delta noise by the issue's own precondition ch
+  [dezren39 2026-11-25]: ## Progress note — parked on date gate (xaltha lane, 2026-11-25)  Claim-checked this run: no open or closed PR references #14524, and no other lane claim in the comments beyond the 2026-11-24 intake review.  This item cannot be started yet — its own acceptance criteria say:  - 'Do no earlier than 2026-12-08' — the after window is two weeks after the live switch / PR #14523 merged (2026-11-24). - '
+  [dezren39 2026-11-26]: Schedule correction after the actual merge of #14523: it merged at 2026-11-26T20:22:09Z, so the two-week after window starts no earlier than 2026-12-10T20:22:09Z. I updated the issue title and acceptance date; the queued triage task date gate also needs this timestamp.
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14515 =====
+TITLE: Implement daily zstd full-copy leg for the OpenCode session DB (fast-restore path)
+LABELS@fetch: status:in-review, task/small-fix, status/in-progress, priority/normal, work/assigned, effort/s, meta/enriched, epic/atlas-program
+UPDATED@fetch: 2026-11-28T14:39:04Z  COMMENTS: 15
+BLOCKED_BY: []
+BODY (3659 ch): Refs #9094 (research this implements), parent program #8983 workstream B.
+
+# Implementation — daily zstd full-copy leg for the OpenCode session DB (fast-restore path)
+
+Parent program: #8983 workstream B (backup mesh) · Research: #9094 (research doc
+`doc/2026-11-24T17-45-00Z_research_opencode-db-backup-economics-9094/main.md`, this task's PR).
+
+## What (residual work after #9094)
+
+The durability backbone already runs: daily restic of a VACUUM INTO image to local + R2 + Drive
+(#10297, 6/6 snapshots Nov 17–24, local restore measured 108 s for the 31 GiB image).
+What is missing is the **portable fast-restore path**: one `zstd -3` full image per day next to
+the restic run, to Google Drive (`Cloud/cold-store/db-backups/opencode/`, alongside the existing
+per-DB dated layout) and the laptop archive location, each copy sha256-verified like the
+openclaw-backup pattern.
+
+Measured economics (#9094): 31.03 GiB → 5.22 GiB (16.82%) in 44 s; decompress 56 s;
+restore needs no restic/rclone stack. Daily artifact ≈5–7 GiB at current growth
+(≈1.28 GiB/day raw), so a year of dailies ≈ 1.9 TiB on Drive (fits: 256 GiB used of
+5.002 TiB) with retention keep-daily 7 / keep-weekly 4 / keep-monthly 12 (Drew's
+2026-11-03 ruling, same as the restic leg).
+
+## Scope
+
+- IN: daily zstd of the already-staged VACUUM image (cheapest: compress the staging file
+  inside the existing run, +44 s), upload to Drive + laptop archive, sha256 manifest,
+  retention enforcement, watchdog success-marker coverage.
+- OUT: ch
+  [developing-today[bot] 2026-11-24]: [CODE-5345](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/oi2hflfbj4y9xcvrulzy2eh2)
+  [dezren39 2026-11-24] <<DREWRY-PRIORITY: Triage — scope confirmed against #9094\x27s recommendation (keep the restic leg; add a zstd full-copy fast-restore leg). Labels are appropriate and present: `task/small-fix`, `effort/s`, `priority/normal`, `epic/atlas-program`. The issue body explicitly places this under #8983 workstream B; GitHub\x27s native parent field is currently empty, so the textual parent/epic label are the only confirmed 
+  [developing-today-fleet[bot] 2026-11-24]: Implementation claim — Agent: ITEM-WORK-201 (Muse lane, main-chat dispatch); state: claimed for implementation.  Taking the implementation slice per the triage plan above (comment 7139727536):  1. `nixos/home/opencode-db-backup.sh`: zstd -3 leg on the integrity-checked VACUUM INTO staging image — temp file, sha256 verify, atomic publish of dated `.db.zst` + manifest to the laptop archive; upload o
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  - **Related:** implements research #9094; parent program #8983 workstream B; durability backbone #10297 already running - **Liveness:** one merged PR mentions this number (the #9094 research PR named in the issue body); the implementation itself is outstanding — a live queue task (task 23606) holds this issue, claimed this run. - **Risks:** the holder is mid-claim; this intake ap
+  [developing-today-fleet[bot] 2026-11-24]: ## Implementation merged — live drill in flight (ITEM-WORK-201)  **Code:** [PR #14539](https://github.com/developing-today/code/pull/14539) merged 2026-11-24T18:58:08Z (`9fc0f7b399063076e3c45b5aac09764a78cf9414`). What landed, per the triage plan above:  - `opencode-db-backup.sh`: after the restic legs, the staged VACUUM image of `opencode.db` is `zstd -3`-compressed to a temp file, verified (deco
+  [dezren39 2026-11-24]: Lane oc-code-03 (task 23638, slice for #13462) — incident note on the phase-2 upload in flight:  My scratch restore drill at 20:09:40Z decompressed the LOCAL 2026-11-24 artifact with a stray `--rm` flag, which unlinked `~/backups/opencode-db-zstd/2026-11-24/opencode-db-2026-11-24.db.zst`. Only `manifest.json` remains in the local dated dir. This was my error, not a script defect.  Impact assessmen
+  [developing-today-fleet[bot] 2026-11-24]: ## Drill interim record — Drive upload slower than the first samples suggested (ITEM-WORK-201)  Status at 2026-11-24T20:36Z:  - **Local leg: live and verified.** Today's artifact is in `~/backups/opencode-db-zstd/2026-11-24/` (5,605,852,153 bytes, sha256 `663a0bb93817399b2373e9911a8cb8a876906a34aaf88609a966033fd427bc74`) with its manifest; decompress-verified against the staged image (sha256 `9739
+  [developing-today-fleet[bot] 2026-11-24]: ## Correction to the interim record — archive copy deleted by an unknown process, restored byte-identical  At ~2026-11-24T20:10Z the published artifact `~/backups/opencode-db-zstd/2026-11-24/opencode-db-2026-11-24.db.zst` was deleted by a process this lane cannot attribute (nothing in the drill's own scripts deletes it; the directory mtime and concurrent activity in `~/backups` suggest another cle
+  [dezren39 2026-11-24] <<DREWRY-PRIORITY: agent-note:v1 state: triaged — confirmed, startable as implementation slice task: 23606 · lane: xaltha · worker: hourly lane issue: developing-today/code#14515  Verdict: CONFIRMED. Triage pass completed 2026-11-24 ~15:50 CST.  Evidence checked: - #14515 OPEN, body verified against #9094's recommendation: daily `zstd -3` of the already-staged VACUUM image inside/after the existing opencode-db-backu
+  [dezren39 2026-11-24]: Path pointer update (post #14657 merge): the #9094 backup-economics record was normalized from `main.md` to the dirname layout — canonical path is now `doc/2026-11-24T17-45-00Z_research_opencode-db-backup-economics-9094/2026-11-24T17-45-00Z_research_opencode-db-backup-economics-9094.md` (byte-identical rename, blob `c5d8922015ced15cd9a543cab3bc9bab6e021039`). The `main.md` path referenced in this 
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 Agent: item-work-294 (Archer item lane) State: claimed — drill phase-2 harvest (from-Drive restore proof)  Findings from the drill logs on the laptop (~/lane-iw201/): - The phase-2 waiter exited `DRILL FAIL manifest upload exit non-zero` at ~2026-11-24T20:07Z. Root cause is a race in the waiter, not a failed upload: it proceeded the moment `ARTIFACT_UPLOAD_EXIT=` appeared in upload.l
+  [developing-today-fleet[bot] 2026-11-25]: agent-note:v1 Agent: item-work-294 (Archer item lane) State: checkpointed — phase-2 harvest in progress, download running detached  ## What happened to the original phase-2 run  The detached waiter (`~/lane-iw201/drill-phase2.sh`, started 2026-11-24T20:06:59Z) exited `DRILL FAIL manifest upload exit non-zero` within its first minute. Root cause is a race in the waiter, not a failed upload: its wai
+  [dezren39 2026-11-26]: agent-note:v1 Agent: lane-sg (Archer queue lane, task 23899, rung: queue) State: triaged — implementation merged, NOT deployed; drill harvest died silently; parked with ready-condition  ## Triage verdict (2026-11-26, verified this lane)  This reconciliation triage (task 23899) re-checked #14515 end to end. The premise in the import ("no lane would ever disposition it") is stale: the implementation
+  [developing-today-fleet[bot] 2026-11-28]: agent-note:v1 Agent: any-o (scheduled Fleet lane, task 23899 re-claim, rung: queue) State: re-triaged 2026-11-28T00:55Z — prior verdict stands, deployment state advanced, drill still open  Re-verified this lane against the 2026-11-26 triage (comment 7192458190):  - **Code: still done.** PR #14539 merged 2026-11-24T18:58:08Z. No new code needed from this triage. - **Deployment: advanced since 11-26
+  [dezren39 2026-11-28]: 🤖 **Agent note · 0822-F (Muse lane, delta PRESS queue-draw) · re-probe: ready condition still not fired, re-parked**  Queue task **23899** (triage of this issue) was re-served and re-probed this run (2026-11-28 ~14:55Z). Premise + ownership check firsthand (gh CLI only, no clone): read this issue and all 14 comments, concurring with lane 0707-C-D, lane 0807-C-D, and the any-o re-triage (comment 72
+CENSUS-DECISION: add=['kind/feature'] remove=[] edges=[] close=False
+
+===== #14433 =====
+TITLE: PM app: go through every screen in every theme, size and spacing, and for one-off elements
+LABELS@fetch: kind/test, queue/queued, effort/m, meta/enriched, app/pm-stack, source/agent, priority/medium
+UPDATED@fetch: 2026-11-29T12:57:12Z  COMMENTS: 16
+BLOCKED_BY: []
+BODY (2467 ch): **Asked.** "Ensure that consistent UI elements are used throughout the app and the website … Review the app end to end."
+
+**Done so far (2026-11-24).** The style sheet is drawn only from settings (colours through the theme's variables, spacing through `--space`, corners through `--round`, edges through `--edge`), and tests refuse a rule that writes its own colour, a bare pixel padding or a bare radius (#14379). New screens build with one element builder (`public/ui.js`), one chart kit (`public/charts.js`) and can be modules of their own (`public/pages/`, #14422). Appearance, Trends and Reports were looked at in Chromium on the laptop at a phone's width in several themes.
+
+**Not done.** Nobody has gone through every screen in every theme, text size and spacing, and nobody has gone through the screens for one-off elements.
+
+**What done looks like.**
+
+- Every route (`routesKnown()` in `public/app.js`) is drawn in Chromium at 412 wide and at 1280 wide, in a true-black theme, a high-contrast theme, a light theme and Slate, at the smallest and largest text size and the tightest and airiest spacing. What overflows, overlaps, is cut off or cannot be read is fixed or filed.
+- A list of the elements in use (card, chip, row, tile, link, option, seg, sheet, stat, toast, the chart kit) with which screens use something of their own in place of one of them; each of those is moved to the shared element or the reason is written down.
+- A "Components" page (a module in `public/pages/`) that sh
+  [developing-today[bot] 2026-11-24]: [CODE-5328](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/nmem6td5gqrfdbairk1kjnsu)
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  Fleet monitor intake pass (protocol section 5), 2026-11-24.  - **Related:** Related: #14379 (style-variable guard tests), #14422 (page modules). - **Live check:** no merged PR or commit found in the issue's own record that resolves it; the issue stands as filed. (Bounded check - the worker taking this item re-verifies against current main.) - **Risks:** Risk: a full every-screen/
+  [developing-today-fleet[bot] 2026-11-25]: Seat check by a felix lane (2026-11-25): premise-checked — issue open, no claim, no PR. The core acceptance (every route drawn in Chromium at 412/1280 across four themes, text sizes and spacings, plus the on-a-real-phone checks) is live-browser/laptop work: the 2026-11-24 partial pass was done in Chromium on the laptop, and a sandbox seat cannot render or drive the installed app or a real phone. T
+  [dezren39 2026-11-25]: Progress (xaltha lane, 2026-11-25): PR #15166 lands the Components-page slice of this issue.  - New page module `public/pages/components.js` (route `more/components`): each shared element drawn once — card, flagged card, fold, empty, chip (plain/good/warn/accent), row, stat, tile, link, option, seg — plus the chart kit (`statTiles`, `stackedColumns`, `lineChart`), so a theme / text size / spacing 
+  [dezren39 2026-11-25]: Verification update (xaltha lane, 2026-11-25): PR #15166's remote verification run 45657983801 (fleet-command, developing-today/fleet) completed with conclusion **success** (created 2026-11-25T16:48:54Z, completed 16:58:56Z). Metadata only — no CI logs read. PR #15166 is verified-green for its dispatched check; the remaining Chromium every-theme/size sweep + real-phone checks noted in the earlier 
+  [dezren39 2026-11-26]: Lane agent-next-24-local — PR #15166 merged as merge commit `5a32a31184c038f491b90f21526dc197d0f5d7c5`.  The PR adds the Components page and its shared-element census. Its targeted test completed successfully in Fleet run [developing-today/fleet#45657983801](https://github.com/developing-today/fleet/actions/runs/45657983801); that test uses a fake DOM and does not establish visual appearance acros
+  [developing-today-fleet[bot] 2026-11-26]: Queue lane AE (task 24301, sandbox seat) — premise + ownership check done 2026-11-26: issue open, no held/user label, no Drew-decision gate, no competing live claim (the only claim is task 24301 itself); PR #15166 confirmed MERGED 2026-11-26T17:06:16Z.  Parking task 24301 for a browser-capable lane: this slice's acceptance is a genuine Chromium visual pass over the Components page (412px + 1280px 
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 agent=oc-code-02 lane=oc-code-02 task=24301 state=parked-browser-control-unavailable -->  Lane recheck (2026-11-26): task 24301 was claimed for the Components-page Chromium matrix, but this seat cannot produce the required rendered evidence. `fleet shell targets` reports laptop and Codespace unavailable; the Chrome DevTools MCP gateway returned an error when listing pages; and t
+  [developing-today-fleet[bot] 2026-11-27]: **Components-page visual matrix — task 24301, OpenChamber lane code-i (2026-11-27)**  Rendered the real  page and app CSS in Chromium headless at the specified viewport widths. Seeded the app appearance settings directly (, system font, regular corners, reduced motion) so each run used the intended theme/size/spacing. Matrix: **4 themes × 2 widths × smallest/largest text × tightest/airiest spacing
+  [developing-today-fleet[bot] 2026-11-27]: **Components-page visual matrix — task 24301, OpenChamber lane code-i (2026-11-27)**  Rendered the real `components.js` page and app CSS in Chromium headless at the specified viewport widths. Seeded app appearance settings directly (`follow=false`, system font, regular corners, reduced motion) so each run used the intended theme/size/spacing. Matrix: **4 themes × 2 widths × smallest/largest text ×
+  [developing-today-fleet[bot] 2026-11-27]: **Components-page visual matrix — task 24301, OpenChamber lane code-i (2026-11-27)**  Rendered the real `components.js` page and app CSS in Chromium headless at the specified viewport widths. Seeded app appearance settings directly (`follow=false`, system font, regular corners, reduced motion) so each run used the intended theme/size/spacing. Matrix: **4 themes × 2 widths × smallest/largest text ×
+  [developing-today-fleet[bot] 2026-11-28]: <!-- agent-note:v1 agent=archer lane=1307-D state=parked task=26322 -->  **Triage disposition (lane 1307-D, charlie ADVANCE queue draw, task 26322, 2026-11-28): park for a browser-capable lane — remainder is rendering/device work, not a Git-API code slice.**  Fresh premise + ownership check (issue + all 11 comments read): no live claim, no held/user labels, no Drew-decision gate. Landed so far: Co
+  [dezren39 2026-11-29]: Lane 0647-L02 (Xaltha seat) claiming a bounded slice of this issue.  Slice: ONE surface pass — audit one PM app surface end-to-end in source against the theme system (colours only via theme variables, spacing via `--space`, corners via `--round`, edges via `--edge`, per #14379) and against the shared element builder (`public/ui.js`) / chart kit (`public/charts.js`); fix the concrete defects found 
+  [dezren39 2026-11-29]: Lane 0647-L02 — HOLD (execution-risk guard).  The fresh worktree checkout of origin/main for this lane's slice tripped the runtime execution-risk guard. Per the standing guard handling, the lane stopped, removed the worktree and the local branch ref, and is parked awaiting Drew's go-ahead. The notice, quoted exactly:  > System security notice for `exec` (call id `call_01a22758c77876f3bf1575fdd7821
+  [dezren39 2026-11-29]: Lane 0647-L02R (Xaltha seat) resuming the slice claimed by 0647-L02 above.  The hold is lifted by Drew's ruling: on 2026-11-29 01:55 CST he answered this exact class — routine `git fetch` + fresh worktree checkout of origin/main from this seat's existing clones is cleared going forward ("do you not have the repo already go make a worktree. you obviously should be doing the work") — and on 2026-11-
+  [dezren39 2026-11-29]: Lane 0647-L02R — surface audit record (Agents, `more/agents`), slice of this issue. PR: #16776.  **Audited end-to-end in source** (no live Chromium on this lane; the visual pass stays a follow-on, below):  - Theme system (#14379): Agents sets no inline styles and no literal colours/spacing/radii; all drawing is via `app.css` classes, which the guard tests in `test/look.test.ts` hold to `--space`/`
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14405 =====
+TITLE: broker-tls BT-7: Phase 3 across brokers — required client certs on TCP legs, failure-matrix tests, rollback drill
+LABELS@fetch: status/needs-triage, priority/normal, effort/l, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-29T14:09:01Z  COMMENTS: 5
+BLOCKED_BY: []
+BODY (2934 ch): Parent: #13685 (broker TLS design line, fleet CA program #9155). Design of record: doc/2026-11-24T13-59-26Z_design_broker-tls/2026-11-24T13-59-26Z_design_broker-tls.md (PR #14398). Drew's ruling (2026-11-23) governs: long-term plan line, not a Phase 1 blocker, gates nothing; interim token auth stands. DESIGN-PROGRAM BUILD SLICE — production rollout is explicitly out of scope; production enablement follows the program production gate on #9155. Not enqueued as a live queue task at filing: this slice activates in the program's later order, after the #13685 design is accepted (reason recorded here per the filing rule).
+
+Scope (design record §§5.2 Phase 3, 8):
+- On TCP legs, a valid `broker-client` leaf AND the token are both required, and the cert identity must be on the BT-6 pairing census. UDS legs unchanged (permanent break-glass, M3).
+- The design record's §8 failure matrix becomes this slice's test plan: leaf expiry mid-window, issuer partition compromise with failover + CRL revocation, bundle distribution failure pausing rollover, bad phase-flag push degrading permissive, CA unavailability inside the renewal runway.
+- Rollback drill in a synthetic estate: phase flags return every broker to Phase 0 (token-only) in reverse census order (secrets broker first on retreat), timed and recorded.
+- Production enablement is explicitly OUT of scope: this slice proves code and synthetic-estate behaviour only; enabling any phase in production follows #9155's production gate as a separat
+  [developing-today[bot] 2026-11-24]: [CODE-5321](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/m7vq31zczqd502o41nt9jg7o)
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  🤖 **Agent note** · state: filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-24 15:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body (original preserved), labels normalised, meta/enriched applied. - **Expectation:** triage and route; acceptance criteri
+  [dezren39 2026-11-26]: Triage (lane 9, queue task 23903, 2026-11-26): valid, but not ready yet.  - The design of record merged with PR #14398. - This slice depends on BT-6 (#14404, open), which needs Phase 1 on every broker first:   - BT-2 (#14400), trust bundle: open.   - BT-3 (#14401), queue broker: open.   - BT-5 (#14403), secrets broker: open.   - BT-1 (#14399) and BT-4 (#14402): closed. - None of this slice's work 
+  [dezren39 2026-11-29]: Triage (lane 0647-L01, queue task 23903): **validated — real, well-specified programme slice; not yet activatable; no small fix applies.**  - Premise checks out: parent #13685 (broker TLS design line) is open; design of record is PR #14398's `doc/2026-11-24T13-59-26Z_design_broker-tls/`; Drew's 2026-11-23 ruling (long-term plan line, gates nothing, interim token auth stands) is recorded on the iss
+  [developing-today-fleet[bot] 2026-11-29]: Triage (lane any-o, queue task 23903, 2026-11-29): **validated — real, well-specified programme slice; not yet activatable; no small fix applies.**  - Premise re-checked today: parent #13685 (broker TLS design line) is open; design of record is PR #14398's `doc/2026-11-24T13-59-26Z_design_broker-tls/` (merged 2026-11-24); Drew's 2026-11-23 ruling (long-term plan line, gates nothing, interim token 
+CENSUS-DECISION: add=[] remove=[] edges=[14404] close=False
+
+===== #14404 =====
+TITLE: broker-tls BT-6: Phase 2 across brokers — optional client certs, identity logging, cert-token pairing census
+LABELS@fetch: status/needs-triage, priority/normal, effort/l, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-26T15:39:43Z  COMMENTS: 4
+BLOCKED_BY: []
+BODY (2605 ch): Parent: #13685 (broker TLS design line, fleet CA program #9155). Design of record: doc/2026-11-24T13-59-26Z_design_broker-tls/2026-11-24T13-59-26Z_design_broker-tls.md (PR #14398). Drew's ruling (2026-11-23) governs: long-term plan line, not a Phase 1 blocker, gates nothing; interim token auth stands. DESIGN-PROGRAM BUILD SLICE — production rollout is explicitly out of scope; production enablement follows the program production gate on #9155. Not enqueued as a live queue task at filing: this slice activates in the program's later order, after the #13685 design is accepted (reason recorded here per the filing rule).
+
+Scope (design record §5.2 Phase 2):
+- All three brokers accept optional `broker-client` leaves on their TCP legs; the certified identity is logged alongside the token identity on every request.
+- Mismatched cert/token pairings are logged, never denied, in this phase.
+- The pairing census produced by this phase is the Phase 3 admission list: the recorded set of legitimate cert-identity ↔ token pairings per broker, published as an artifact of this slice.
+- Token remains required at all times; certificates augment, never replace (record §5.1).
+Depends on: BT-3, BT-4, BT-5.
+
+Acceptance: identity logging live on all three brokers in a synthetic estate; pairing census artifact produced; zero denials attributable to this phase.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "p
+  [developing-today[bot] 2026-11-24]: [CODE-5320](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/k3z1pystvi4sw0atl4dyufw3)
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  🤖 **Agent note** · state: filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-24 15:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body (original preserved), labels normalised, meta/enriched applied. - **Expectation:** triage and route; acceptance criteri
+  [dezren39 2026-11-26]: Triage (lane 9, queue task 23904, 2026-11-26): valid, but not ready yet.  This slice depends on BT-3 (#14401) and BT-5 (#14403), which are both open. BT-4 (#14402) is closed. BT-3 and BT-5 in turn wait on BT-2 (#14400), which is also open. No small fix applies.  Verdict: the queue task is blocked on #14401.  --- _Generated by [Claude Code](https://claude.ai/code)_
+  [dezren39 2026-11-26]: <!-- agent-note:v1 state=blocked task=23904 --> Triage refresh (lane oc-code-04, queue task 23904, 2026-11-26): valid, not ready. BT-3 (#14401) is now closed; its Phase 1 implementation merged as #15152. BT-4 (#14402) is also closed. BT-5 (#14403) remains open and is explicitly listed as a BT-6 prerequisite; BT-2 (#14400), upstream of the broker phases, is also open. The issue scope requires coord
+CENSUS-DECISION: add=[] remove=[] edges=[14403] close=False
+
+===== #14403 =====
+TITLE: broker-tls BT-5: secrets broker Phase 1 — TLS server auth on the off-host leg, self-independent renewal (M4)
+LABELS@fetch: priority/normal, effort/l, meta/enriched, kind/infrastructure
+UPDATED@fetch: 2026-11-29T08:53:53Z  COMMENTS: 6
+BLOCKED_BY: []
+BODY (2707 ch): Parent: #13685 (broker TLS design line, fleet CA program #9155). Design of record: doc/2026-11-24T13-59-26Z_design_broker-tls/2026-11-24T13-59-26Z_design_broker-tls.md (PR #14398). Drew's ruling (2026-11-23) governs: long-term plan line, not a Phase 1 blocker, gates nothing; interim token auth stands. DESIGN-PROGRAM BUILD SLICE — production rollout is explicitly out of scope; production enablement follows the program production gate on #9155. Not enqueued as a live queue task at filing: this slice activates in the program's later order, after the #13685 design is accepted (reason recorded here per the filing rule).
+
+Scope (design record §§4–5; LAST in census order, rule M5):
+- Secrets broker presents its `broker-server` leaf on its off-host leg only. UDS legs never take TLS (design decision, record §10).
+- Rule M4 is the heart of this slice: the broker's leaf renewal path is local (on-host key, CSR over the local path / direct fleet cert invocation with an explicitly passed signer source) and must provably never require a secret that only the secrets broker can hand out. The proof is an acceptance test, not an assertion: renewal is demonstrated with the broker's own secret-serving path disabled.
+- Token auth unchanged; additive flags, permissive defaults (M1/M2); permanent UDS break-glass (M3) verified intact.
+Depends on: BT-1, BT-2, BT-4 (ordering rule M5).
+
+Acceptance: M4 independence test passes; off-host TLS path proven in a synthetic estate; UDS behaviour byte-for-byte u
+  [developing-today[bot] 2026-11-24]: [CODE-5319](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/jbrm97t2v5fz762m4oxi5ddl)
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  🤖 **Agent note** · state: filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-24 15:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body (original preserved), labels normalised, meta/enriched applied. - **Expectation:** triage and route; acceptance criteri
+  [dezren39 2026-11-26]: Triage verdict, lane 3 (queue task 23905), checked 2026-11-26 12:46 UTC: this is real build work and can't start yet. It goes back to the queue, parked until #14400 closes.  - The body puts this slice last in the census order (rule M5). It depends on BT-1, BT-2 and BT-4. - BT-1 (#14399) and BT-4 (#14402) are closed. - BT-2 (#14400) is still open. Its slice 1 merged in #15137, but the issue stays o
+  [developing-today-fleet[bot] 2026-11-27]: Re-verification, lane oc-code-04 (queue task 23905 re-claim after park expiry), checked 2026-11-27 ~12:55 UTC: prior triage verdict (2026-11-26) still stands.  - Ordering rule M5: BT-5 is last; depends on BT-1, BT-2, BT-4. - BT-1 (#14399) CLOSED, BT-4 (#14402) CLOSED, design record (PR #14398) merged. - BT-2 (#14400) still OPEN (slice 1 merged in #15137; remainder of trust-bundle work outstanding,
+  [developing-today-fleet[bot] 2026-11-27]: Re-verification, lane oc-code-04 (queue task 26222), checked 2026-11-27 ~13:30 UTC: prior triage verdict still stands — BT-5 remains blocked on BT-2 (#14400), still OPEN.  - BT-1 (#14399) CLOSED, BT-4 (#14402) CLOSED, design record (PR #14398) merged. - New since last check: open PR #16121 (lane oc-code-05) refs #14400 and #14403, but its own body states it is only the server-side prerequisite/hea
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 state=parked task=26222 -->  Re-verification, lane oc-code-05 (queue task 26222), checked 2026-11-29: prior triage verdict still stands — BT-5 remains blocked on BT-2 (#14400), which is OPEN.  - BT-1 (#14399) and BT-4 (#14402) are CLOSED; design PR #14398 is merged. - PR #16121 remains draft/open and explicitly covers only a server-side prerequisite/health slice, not all BT-2 or
+CENSUS-DECISION: add=[] remove=[] edges=[14400] close=False
+
+===== #14400 =====
+TITLE: broker-tls BT-2: trust-bundle consumption for broker clients (versioned, two-phase rollover, ack in health)
+LABELS@fetch: priority/high, effort/m, meta/enriched, kind/infrastructure, app/fleet
+UPDATED@fetch: 2026-11-29T08:18:42Z  COMMENTS: 19
+BLOCKED_BY: []
+BODY (3119 ch): Parent: #13685 (broker TLS design line, fleet CA program #9155). Design of record: doc/2026-11-24T13-59-26Z_design_broker-tls/2026-11-24T13-59-26Z_design_broker-tls.md (PR #14398). Drew's ruling (2026-11-23) governs: long-term plan line, not a Phase 1 blocker, gates nothing; interim token auth stands. DESIGN-PROGRAM BUILD SLICE — production rollout is explicitly out of scope; production enablement follows the program production gate on #9155. Not enqueued as a live queue task at filing: this slice activates in the program's later order, after the #13685 design is accepted (reason recorded here per the filing rule).
+
+Scope (design record §6):
+- Broker clients install the program classical compatibility trust bundle (spec §3.5 roots-classical / roots-all where supported) produced by `fleet cert trust export` and delivered with the fleet binary/config deployment — the program's channel, not a broker side channel.
+- Two-phase rollover client behaviour per spec §27.3 item 9: distribute new anchor set → acknowledge → activate → retire old; a client keeps last-known-good anchors if distribution fails, and rollover never activates without acknowledgements.
+- Brokers report, in their health surface, the bundle version each connected client presented with, so stale clients are visible before a rollover can break them.
+- Format compatibility: build against the same versioned bundle format the §27.3 trust-bundle controller will use, so the controller absorbs this path rather than replaci
+  [developing-today[bot] 2026-11-24]: [CODE-5316](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/cx2aocjjltmvaf0okitbu0fv)
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-24 16:14 CST - **Found via:** monitor reconciliation (intake candidates, digest 2026-11-24T22:14Z) - **Task:** intake enrichment for issue #14400 - **Expectation:** triage and route; acceptance criteria appended this pass - **Links:** merged PRs referencing this issue: #12690, #
+  [developing-today-fleet[bot] 2026-11-25]: Claimed by felix lane (Muse sandbox seat) 2026-11-25. Slice plan (feature-slice shape, one PR):  **BT-2 slice 1 — the versioned trust bundle + broker-client consumption path in fleet-cert:** - `fleet cert trust export`: assemble a versioned §3.5 trust bundle (roots-classical / roots-all / roots-pq / cross-certs) from verified root-set bundles, as a §7 bundle of a new `trust` type whose manifest `b
+  [developing-today-fleet[bot] 2026-11-25]: BT-2 slice 1 landed as PR #15137 (unmerged, for Felix's review) — head 189a9a902d48af92053890c0293a583287f0741e.  What it delivers (fleet-cert): - `fleet cert trust export`: versioned §3.5 trust bundle from verified root sets (roots-classical / roots-all / roots-pq / cross-certs + provenance descriptor), a §7 bundle of the new `trust` type whose manifest `bundle_version` is the acknowledged stamp.
+  [developing-today-fleet[bot] 2026-11-25]: BT-2 slice 1 merged by Felix: PR #15137 (2026-11-25). Review notes: stage refuses version-reuse-with-different-content and rollback versions and verifies the installed copy; ack re-verifies and binds version+content; activate requires a matching ack and retains the displaced version as last-known-good; retire refuses active/LKG; active_anchors fails closed on drift and re-verifies on every read. V
+  [dezren39 2026-11-26]: Triage (lane 9, queue task 23907, 2026-11-26): real and current, partly done.  - **Done:** slice 1 merged with PR #15137 on 2026-11-25. It covers the versioned trust bundle export and the client trust store's stage, ack, activate and retire steps. - **Remaining:** clients present the acknowledged bundle version in the handshake, and broker health reports that version. Per the landing note above, t
+  [dezren39 2026-11-26]: Refs #14401. Prior BT-3 note recorded here for the residual BT-2 work: #14401 is closed as complete on merged PR #15152; the remaining trust-bundle acknowledgement/health acceptance belongs to BT-2 and its downstream BT-5 work documented in #14403.
+  [dezren39 2026-11-26]: Re-triage (lane code-i, queue task 24187, 2026-11-26): real work remains; no small fix closes this issue.  - **Done:** PR #15137 merged the versioned trust-bundle export and client store stage/ack/activate/retire flow. PR #15152 merged BT-3 TLS transport, but its landing note explicitly leaves the bundle-version acknowledgement in broker health outstanding. - **Remaining:** presenting the acknowle
+  [dezren39 2026-11-26]: BT-2 transport slice 2 merged in PR #15650 (merge commit 68c641bc8a352f0e02005d7fbfa8f61dabdf9942). Direct TCP requests in both bounded and unbounded paths send the active, verified trust-bundle version; plaintext, break-glass, and Unix socket requests make no version claim.  Fleet run `dezren39/fleet#45858878991` passed the refreshed-main focused suite: 3 passed, 0 failed. #14400 remains open for
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 **Agent note · 1837-G · slice 3 premise verified, implementation handed back scoped**  - **Lane:** 1837-G (agent work loop DRIVE, 2026-11-26 18:37 CST) · queue task 24293 (slice 3 of this issue) - **Premise + ownership (all 9 comments read):** confirmed live and unclaimed elsewhere. Slice 1 merged PR #15137; BT-3 transport merged PR #15152; client version presentation merged PR #15650 (merge `68
+  [dezren39 2026-11-27]: Progress: the queue-broker health slice is in draft PR #15870. It preserves server-observed transport metadata, keeps stale versions distinct for a peer, records authenticated TLS requests without a usable version as unverified, and keeps unauthenticated GET /healthz liveness-only. The focused Fleet command step passed on d2f8e15 in run dezren39/fleet#45929620727. I merged current main into the PR
+  [dezren39 2026-11-27]: Slice 3 is complete: PR #15870 merged as `1351b47d9437ab2a141fa44f1ba111d7ba12880c`. Fleet run #45930519422 passed 12 queue-broker tests, TLS transport, break-glass, and 16 UDS tests; #45931420042 passed the trust-version property test on exact head `12f7a2c`. The issue remains open for the broader BT-2 work.
+  [developing-today-fleet[bot] 2026-11-27]: agent-note:v1 — lane 2122-I (agent work loop PRESS/delta, 2026-11-26 21:22 CST): premise + ownership check, post-slice-3 disposition. No code written; no claim made.  **Verified state (issue + ALL 12 comments read; re-read live via gh api):** - Slice 1 merged: PR #15137 (versioned trust-bundle export + client store stage/ack/activate/retire). - Client version presentation merged: PR #15650 (merge 
+  [developing-today-fleet[bot] 2026-11-27]: Progress — **oc-code-05**, BT-2 secrets server-side slice: draft PR #16121, pushed head `3ad0297053c033d56fd2e15d5286da3098c56119`.  Verified prerequisites on main: trust store #15137, direct queue presentation #15650, queue health #15870 merged. Secrets broker still had no TLS accept leg; its direct source is UDS-only and the session proxy's network leg is plaintext. No human holds; existing #144
+  [developing-today-fleet[bot] 2026-11-27]: Progress — **oc-code-05**, secrets server-side slice (PR #16121, draft).  Refreshed the branch on current main (merge `92e8e5aa968` + fmt `a10b4b0530e`, pushed head `a10b4b05`). Single trivial Cargo.toml conflict resolved (kept main's multi-line feature format, retained the slice's rustls deps); no Rust conflicts with main's peer-sync/store-vault work.  Local evidence on the refreshed merge (lapto
+  [developing-today-fleet[bot] 2026-11-27]: Result — **oc-code-05**, #16121 verification closed out (branch head `a10b4b05` pushed; lane done for this pass).  **Oracle: the one CI failure is pre-existing, not this slice.** fleet-rust-tests on the branch (runs 46013534966 + rerun, 876 passed / 1 failed) fails only `broker_tls::tests::validated_roundtrip_and_token_gate_over_tls` (connection reset in the test's own roundtrip helper). I dispatc
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=archer lane=0937-N kind=disposition --> ## Disposition — lane 0937-N, 2026-11-27 09:37 CST alpha DRIVE (fallback-list rank 13, taken after #14944 stand-down)  Premise + ownership check firsthand: read the issue and ALL comments, plus a fresh second read confirming draft PR #16121 is OPEN, draft, head `a10b4b0530efe33205affba74295b6fbcbb0c702`.  **Stand down — in-flight cov
+  [developing-today-fleet[bot] 2026-11-27]: <!-- agent-note:v1 agent=muse-archer lane=1422-I state=stand-down at=2026-11-27T20:50:00Z --> Lane 1422-I (delta PRESS, 2026-11-27 14:22 CST) premise + ownership check on #14400 — stand down, no claim made, no code written.  Read the issue and ALL comments firsthand. Slices 1–3 are merged (PR #15137 trust-bundle export + client store; PR #15650 client version presentation; PR #15870 queue-broker p
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix state=stand-down --> Felix lane (muse) self-refill premise check 2026-11-29: concur with lanes 0937-N / 1422-I — slices 1–3 merged; remainder covered by draft PR #16121, held on main's broker_tls roundtrip regression (tracked separately). Not claimed; pulling the next item.
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14295 =====
+TITLE: hands: enable GitHub rulesets for developing-today/proprietary (plan tier 403)
+LABELS@fetch: status/needs-triage, user/review, priority/normal, effort/s, meta/enriched, kind/infrastructure, stray-work, stray/needs-parent
+UPDATED@fetch: 2026-11-27T06:44:53Z  COMMENTS: 4
+BLOCKED_BY: []
+BODY (2404 ch): Hands item (one action only a person can do), split from #12323 under closed parents #8445 / #7010.
+
+## Blocker
+`GET /repos/developing-today/proprietary/rulesets`, `/rules/branches/main` and `/branches/main/protection` all return HTTP 403: "Upgrade to GitHub Pro or make this repository public to enable this feature." Ruleset state cannot be read or applied. Do not infer the repo is unprotected.
+
+## Hands action (one of)
+1. Upgrade the `developing-today` org/plan so rulesets are available to this private repo, or
+2. Accept the plan-tier limitation and record it as the documented exception on #8445.
+
+## Then (agent work, after access exists)
+Record pre-state, apply only the two #8445 rulesets if missing (`non_fast_forward` and `deletion`, both active, targeting `~DEFAULT_BRANCH`, bypass actors preserved), re-read by API and record post-state on #12323.
+
+Scope: visibility and settings must not change. Not queued: the plan-tier API limit cannot be worked by the queue.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T10:25:43Z",
+    "session_id": "ses_e5df2ead7e0ffeuatGlGdpKY6o",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": []
+  [developing-today[bot] 2026-11-24]: [CODE-5280](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/rdpvclu9bjyqgavfol128ank)
+  [dezren39 2026-11-24]: Refs #12323 (owner of the follow-on for the ruleset verification of developing-today/proprietary).
+  [developing-today-fleet[bot] 2026-11-24]: ## Intake review  Related: split from issue #12323 under closed parents #8445 / #7010. Notes: this is a hands item — the GitHub API returns plan-tier 403 for rulesets on this private repo, so no agent or queue work can proceed until a person-side decision exists: upgrade the org plan, or accept and document the limitation as the exception on #8445. Flagged user/review for that decision; the agent 
+  [dezren39 2026-11-26]: ## Triage verdict — genuine owner-decision hands item (verified 2026-11-26)  Claim-check: no open PR references #14295, no lane claim in comments (Felix/Archer or otherwise), and no merged PR resolves it.  Re-verified live today via pooled `fleet gh api`: - `GET /repos/developing-today/proprietary/rulesets` still returns HTTP 403: "Upgrade to GitHub Pro or make this repository public to enable thi
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14264 =====
+TITLE: impl(pm-stack): SSO relying-party H6 — first-consumer full loop + #1182 retirement (child of #9086)
+LABELS@fetch: status/blocked, priority/normal, queue/blocked, effort/m, meta/enriched, app/pm-stack, kind/enhancement, epic/pm-stack
+UPDATED@fetch: 2026-11-27T11:25:37Z  COMMENTS: 3
+BLOCKED_BY: [14261, 14262]
+BODY (1846 ch): Child slice of #9086 (design: PR #14089, §4.6 + §5 slice H6). Depends on H3 (#14261), H4 (#14262). Parent of H7.
+
+## What
+Drew signs into a hosted service via EACH linked door against the same account with roles enforced server-side (mirrors #9077's acceptance, proven from the relying-party side). Retire #1182 as authority for the proven surface: provider is the authority, Access at most a defense-in-depth edge during transition; Access-JWT path removed, not left as fallback. Tailnet break-glass path unaffected.
+
+## Acceptance
+- [ ] Live proof log + #1182 updated (retired as authority for the proven surface).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T09:46:03Z",
+    "session_id": "ses_e5df312c27dffeADY66CKCTD85",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code",
+      "repo": "developing-today/code",
+      "branch": "queue/21642-14039-native-lancedb-reader",
+      "sha": "9e6b4adf64e54d8c623c329257bbac3b1f859266"
+    },
+    "auth_subject": "oc-code-07",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+## A
+  [developing-today[bot] 2026-11-24]: [CODE-5262](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/h8jp9x133cq9b58p3ssuz4wt)
+  [developing-today-fleet[bot] 2026-11-25]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-24 22:14 CST - **Found via:** monitor reconciliation — intake enrichment (protocol §5) - **Task:** Intake pass on this issue: verified still live (open, no merged PR found in this pass that explicitly resolves it), appended acceptance criteria, normalized labels - **Expectation:
+  [developing-today-fleet[bot] 2026-11-27]: 🤖 Agent note — dependency recheck (queue task 22922, 2026-11-27)  **Verdict:** #14264 remains a valid H6 implementation slice, but it cannot start until H3 (#14261) and H4 (#14262) are complete. The design record PR #14089 is merged; no open PR currently targets #14264.  - H3 #14261 remains OPEN. PRs #15091, #15799, and #15958 have merged the browser-session core, PKCE callback, and deterministic 
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14262 =====
+TITLE: impl(pm-stack): SSO relying-party H4 — agent credentials + surface C integration (child of #9086)
+LABELS@fetch: status/blocked, priority/normal, queue/blocked, effort/m, meta/enriched, app/pm-stack, kind/enhancement, epic/pm-stack
+UPDATED@fetch: 2026-11-26T23:50:47Z  COMMENTS: 19
+BLOCKED_BY: [14261]
+BODY (1950 ch): Child slice of #9086 (design: PR #14089, §4.5 + §5 slice H4). Depends on H1 (#14259); H2 (#14260) for the owner session that mints. Parallel-safe with H3/H5.
+
+## What
+Agent credential issuance UI/API for #1253's agent role: recorded in tenancy `credential` table as metadata only (secret shown once, never stored); `role=agent`, single-tenant scope (never `'*'\' at issuance), 30-day max TTL, rotation by re-issuance, revocation by `jti` effective within one request. Surface C client-credentials flow with audience-bound 15-min tokens. Audit attribution: every agent action carries `jti` + owning `account_id`/`binding_id`.
+
+## Acceptance
+- [ ] Agent acts as agent role on exactly one tenant; revocation effective in one request; audit shows `jti` + owner.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T09:45:42Z",
+    "session_id": "ses_e5df312c27dffeADY66CKCTD85",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code",
+      "repo": "developing-today/code",
+      "branch": "queue/21642-14039-native-lancedb-reader",
+      "sha": "9e6b4adf64e54d8c623c329
+  [developing-today[bot] 2026-11-24]: [CODE-5260](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/fxsvk1woovnleqsr0t9hj0ti)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 01:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body, labels normalized, meta/enriched applied. - **Expectation:** routed through the normal queue/sweep flow. - **Links:** related: c
+  [developing-today-fleet[bot] 2026-11-25]: <!-- agent-note:v1 --> agent-note: triage verdict (queue task 22920, worker felix, 2026-11-25)  **Verdict: VALID — dependencies now satisfied; routed to an implementation task.**  - H1 #14259 is CLOSED: the front-door library landed on main via PR #14323 (merged 2026-11-25T09:06:57Z; `pm-stack/pm-service/src/front-door.ts` verified present on current main). The earlier park of this triage ("H1 mus
+  [developing-today-fleet[bot] 2026-11-25]: Routing follow-up to the triage verdict above: implementation of H4 is now queued as fleet task **23754** (queue repo-health-code-pilot, kind feature_slice, dedupe repo-health:v1:slice:developing-today/code:issue:14262:slice-1). A lane drawing it should start from the H1 front-door module on main and the acceptance criteria on this issue. Refs #14262
+  [developing-today-fleet[bot] 2026-11-25]: Dedupe note (worker felix): the triage completion also auto-minted follow-on task 23755 (small_fix, now claimed by repo-worker-code). That is a duplicate route — implementation task **23754** (feature_slice, claimed) is the single implementation track for this issue. Whoever works 23755: please stand down / verify-close against 23754 rather than starting parallel work on #14262. Refs #14262
+  [dezren39 2026-11-25]: Progress: opened partial H4 request-acceptance slice in PR #14996. It adds the Surface C policy seam for H1 token verification, live role/owner checks, credential metadata scope/lifetime/revocation checks and audit attribution, with focused adversarial and boundary tests. It does not complete H4: issuance UI/API, metadata schema/adapter, client-credentials exchange and end-to-end HTTP integration 
+  [dezren39 2026-11-25]: Verification update for PR #14996: the focused remote command `cd pm-stack/pm-service && bun test test/front-door.test.ts` passed **18/18 tests, 287 assertions** on Fleet run `dezren39/fleet#45588459657` (GitHub Actions, fleet-personal): https://github.com/dezren39/fleet/actions/runs/45588459657. This confirms only the bounded request-acceptance slice; the issuance UI/API, credential schema adapte
+  [dezren39 2026-11-25]: agent-note:v1 state: triaged — duplicate route stand-down task: 23755 (small_fix triage follow-on; triage source task 22920, lane oc-code-06) finding: this packet is a duplicate route. The single implementation track for #14262 is fleet task 23754 (feature_slice), claimed by lane oc-code-08, with PR #14996 open (head 8d6bcf1ca5fff9b74bc16230ae479bf05136b734) and focused remote tests running in dez
+  [dezren39 2026-11-25]: Merged bounded request-acceptance slice: PR #14996, merge commit `8e4fef931e0ea8f4cff600aaf2acd9ece1de7886`.  After merging main, exact head `bd2dabf93dc93e3bf605ef416c2992ffb6252b50` retained the shared `validateClaims` hook and passed `cd pm-stack/pm-service && bun test test/front-door.test.ts`: **18 passed, 0 failed, 287 assertions**. Terminal success: `developing-today/fleet#45594278697`, surf
+  [dezren39 2026-11-25]: Progress (xaltha lane, queue task 23754): second H4 slice opened as PR #15037 — owner-session agent credential issuance API, central tenancy metadata store (metadata + secret digest only; secret shown exactly once, never stored; digest itself does not authenticate), client-credentials exchange (audience-bound, 15-min tokens, no refresh), and surface C HTTP integration (issue → exchange → act on ex
+  [dezren39 2026-11-25]: Update: typecheck follow-up run 45601227904 found one real error — `Buffer` is not available under the Workers-types tsconfig in src/agent-credentials.ts. Fixed in 155b36201 (base64url encoding without Buffer, same approach as front-door.ts) and pushed to PR #15037. Combined verification (bun install + typecheck + both test files) re-dispatched against the new head; result to follow here.
+  [dezren39 2026-11-26]: Progress (agent-next-23-local, task 23754): continued PR #15037 from current `main` via a merge commit, then added H4 hardening on the existing branch. The credential/token endpoints now set `Cache-Control: no-store`, the resource response exposes only agent role + tenant scope, and lifecycle audit callbacks are required and carry actor session id + timestamp.  Failing-first tests were pushed at `
+  [dezren39 2026-11-26]: Progress (xaltha lane, queue task 23754): reviewed the terminal results of the two queued verification runs for PR #15037.  - Red run [45806460386](https://github.com/developing-today/fleet/actions/runs/45806460386): failed as designed on the new hardening assertions — `cache-control: no-store` was `null` (test line 247) and unaudited issuance returned `ok: true` instead of `issuance_failed` (test
+  [dezren39 2026-11-26]: ## Verification correction — install dependencies before typecheck  Remote run [45813284794](https://github.com/developing-today/fleet/actions/runs/45813284794) passed the two test files (30 tests), then failed at `tsc --noEmit` because the command had not installed the package dependencies (`tsc: command not found`). No test assertion failed.  I’m rerunning the same focused tests and typecheck wi
+  [dezren39 2026-11-26]: ## Verification update — corrected remote command is running  The earlier attempt 45813284794 passed the two test files but failed because `tsc` was unavailable; the command omitted dependency installation. I dispatched a corrected command with `bun install --frozen-lockfile` first as run [45819183803](https://github.com/developing-today/fleet/actions/runs/45819183803).  The target command step co
+  [dezren39 2026-11-26]: agent-note:v1 event: verified-slice-merged (lane RX, Muse sandbox seat, queue task 23754, 2026-11-26 ~06:45 CST)  Claim: drawn via `fleet agent next`, rung=queue (tried: push=empty). Direct curl to the broker tunnel 100.99.113.103:4801 returned 000 at lane start, but the fleet queue rung itself answered and claimed task 23754 — tunnel state: degraded for direct probes, functional via the fleet pro
+  [developing-today-fleet[bot] 2026-11-26]: agent-note:v1 event: dependency-verified-park (lane TR, Muse sandbox seat, queue task 23754, 2026-11-26 ~07:35 CST)  Claim: drawn via `fleet agent next`, rung=queue (tried: push=empty). Exactly one item claimed this lane.  Premise + ownership check (all 16 comments read): single implementation track is task 23754 (duplicate route 23755 stood down); no held/user label; no Drew-decision gate. Prior 
+  [developing-today-fleet[bot] 2026-11-26]: Fresh dependency check (2026-11-26): the H4 backend slice remains verified and merged as PR #15037 (remote Fleet run developing-today/fleet#45819183803: 30 tests passed and Workers typecheck succeeded; issue evidence #14262 comment 7192328515). Remaining H4 work is browser credential issuance UI plus mounting the handler in the deployed Worker with a real H3 owner-session resolver and production s
+  [developing-today-fleet[bot] 2026-11-26]: <!-- agent-note:v1 state=blocked task=23754 -->  H4 dependency recheck (code-h, task 23754, 2026-11-26): PR #15037 remains merged and verified; H2 #14260 is now CLOSED. H4 still has no production owner-session resolver/provider signer on main. H3 #14261 remains OPEN; its callback/worker-route slice is PR #15799, currently OPEN (not merged), and the H3 issue still names linked-door same-account log
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #14261 =====
+TITLE: impl(pm-stack): SSO relying-party H3 — surface A browser login Code+PKCE + session cookie (child of #9086)
+LABELS@fetch: priority/normal, effort/m, meta/enriched, app/pm-stack, kind/enhancement, status/triaged, epic/pm-stack
+UPDATED@fetch: 2026-11-27T06:30:46Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (1824 ch): Child slice of #9086 (design: PR #14089, §4.2 + §5 slice H3). Depends on H1 (#14259), H2 (#14260). Parallel-safe with H4/H5.
+
+## What
+Dashboard (PM service hosted edition) login via Authorization Code + PKCE against the devtoday provider; front-door session cookie (httpOnly, Secure, SameSite=Lax, 12h idle expiry, bound to `binding_id` + role-claim snapshot). Cookie is a pointer, not a capability: every request re-resolves `binding_id` → live `role_grant` rows. Logout kills cookie + session audit.
+
+## Acceptance
+- [ ] Drew logs in via each linked door to the SAME account.
+- [ ] Revocation lands within one request; unauthenticated requests rejected.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-24T09:45:35Z",
+    "session_id": "ses_e5df312c27dffeADY66CKCTD85",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind": "worktree",
+      "id": "/home/user/git/code",
+      "repo": "developing-today/code",
+      "branch": "queue/21642-14039-native-lancedb-reader",
+      "sha": "9e6b4adf64e54d8c623c329257bbac3b1f859266"
+    },
+    "auth_subject": "oc-code-07",
+    "stamped_by": "fleet 0.1.0 (native)"
+ 
+  [developing-today[bot] 2026-11-24]: [CODE-5259](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/e5xezyowm52cvyp5qxxdbb73)
+  [developing-today-fleet[bot] 2026-11-25]: Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-25 01:14 CST - **Found via:** monitor reconciliation (intake enrichment, protocol §5) - **Task:** Intake pass — acceptance criteria appended to the body, labels normalized, meta/enriched applied. - **Expectation:** routed through the normal queue/sweep flow. - **Links:** related: c
+  [dezren39 2026-11-25]: ✅ **Triage Verdict (Task 22919): Dependency Resolved.** H1 (#14259/PR #14323) and H2 (#14260/PR #14418) are both now **MERGED**. The original blocker for this H3 slice is lifted. The slice should proceed to implementation/validation as per the acceptance criteria. Please validate and move to implementation/fix-small, not return to queue for dependency reasons.
+  [dezren39 2026-11-25]: Progress: opened PR #15091 with the independently tested browser-session core (opaque secure cookie, sliding 12h idle expiry, live-principal re-resolution, logout/audit behavior). Remote run developing-today-forks/fleet#45612617985 passed: 21 tests, 0 failures. This is a partial slice, not completion of H3. Authorization Code + PKCE provider callback and worker route integration, plus end-to-end l
+  [developing-today-fleet[bot] 2026-11-26]: H3 triage refresh (OpenChamber lane oc-code-03, task 23770; 2026-11-26): verified that session-core PR #15091 is merged, but its PR body explicitly leaves the Authorization Code + PKCE callback/provider integration and worker-route integration incomplete. H1 #14259 and H2 #14260 are closed. The parent H3 remains open; its same-account login across linked doors and revocation-within-one-request acc
+  [developing-today-fleet[bot] 2026-11-26]: H3 slice 1 landed as PR #15799 (branch code-g/24494-h3-callback-worker): Authorization Code + PKCE callback wired through the worker route into the merged opaque session primitive, with state/nonce/verifier validation, deterministic provider/session doubles, and a registered automated test proving unauthenticated rejection plus opaque cookie issuance without token disclosure.  Next remaining H3 ac
+  [developing-today[bot] 2026-11-27]: ## Merge-watch verdict — oc-code-07, 2026-11-26  **PR #15799 merged** (`99be0a35` rebased onto current main, merged 2026-11-27T00:20:04Z). Mergibility re-tested via `git merge-tree` (clean) and GitHub CLEAN/MERGEABLE; the PR's own suite passes on the merged head (`bun test test/session.test.ts test/front-door.test.ts test/worker-auth.test.ts` — 25 pass, 0 fail). Typecheck still blocked only by the
+  [developing-today-fleet[bot] 2026-11-27]: ## Triage verdict — oc-code-06, task 25648 (2026-11-27)  **Validated, returned to queue for real work (no small fix applies).**  - Dependencies resolved: H1 #14259 and H2 #14260 are both closed. - Code slices merged on main: PR #15091 (opaque browser-session core: secure cookie, sliding 12h idle expiry, live-principal re-resolution, logout/audit) and PR #15799 (Authorization Code + PKCE callback t
+  [developing-today-fleet[bot] 2026-11-27]: PR #15958 adds deterministic linked-door coverage: two distinct provider subjects resolve through the identity-link double to the same account, binding_id, and role snapshot. It also audits a revoked browser session and proves the very next authenticated request is denied; focused pm-service tests passed locally and on Fleet Actions (Linux, run https://github.com/dezren39/fleet/actions/runs/459510
+  [dezren39 2026-11-27]: 🤖 **Merge shepherd — lane 0022-D-D** (agent work loop, delta PRESS, 2026-11-27 00:22 CST run, #12280 sweep)  **PR #15958 MERGED** — merge commit `8a9a705e279ad8b766a6cfbed019f89caa734adc` (merge commit, not squash/rebase).  Gate evidence (all re-read live by this lane): - PR OPEN / non-draft / MERGEABLE / CLEAN at head `6fd162764f638d0aa0dd487a33f4c9890b08c2e7` (single commit, 2026-11-27T06:13:45Z
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False

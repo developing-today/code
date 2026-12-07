@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MIN_PROMPT_SPEC_CHARS,
   ValidationError,
+  parseAgentWakeRequest,
   parseModel,
   parseSessionRequest,
   parseTaskRequest,
@@ -28,13 +29,11 @@ describe("priority mapping", () => {
     expect(resolvePriority(null)).toBe(40);
   });
 
-  test("scale numbers pass through", () => {
-    for (const v of [10, 20, 30, 40, 50, 70, 90]) expect(resolvePriority(v)).toBe(v);
+  test("all in-range integers pass through unchanged", () => {
+    for (let v = 1; v <= 999; v += 1) expect(resolvePriority(v)).toBe(v);
   });
 
-  test("resolve_priority_preserves_ratified_15_25_without_snapping", () => {
-    // DST-02 (#9452): ratified expedite=15 and next-up=25 are preserved
-    // losslessly — never aliased to 10/20 or to each other.
+  test("ratified anchor integers pass through unchanged", () => {
     expect(resolvePriority(15)).toBe(15);
     expect(resolvePriority(25)).toBe(25);
     expect(resolvePriority("15")).toBe(15);
@@ -44,27 +43,22 @@ describe("priority mapping", () => {
   });
 
   test("decimal integer strings follow the numeric scale and validation", () => {
-    for (let v = 10; v <= 90; v++) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
-    for (const v of ["5", "95", "50.5", "", "0x32", "5e1"]) {
+    for (const v of [1, 2, 15, 25, 42, 999]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
+    for (const v of ["0", "1000", "50.5", "", "0x32", "5e1"]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
     }
   });
 
-  test("off-scale integers in range snap to the nearest standard scale value", () => {
-    // Ratified band values (15, 25) are preserved losslessly and excluded as
-    // snap targets so nothing aliases onto them (#9452 DST-02).
-    expect(resolvePriority(16)).toBe(20);
-    expect(resolvePriority(24)).toBe(20); // tie between 20 and 30 -> down
-    expect(resolvePriority(26)).toBe(30);
-    expect(resolvePriority(45)).toBe(40); // tie -> down
-    expect(resolvePriority(60)).toBe(50); // tie -> down
-    expect(resolvePriority(80)).toBe(70); // tie -> down
-    expect(resolvePriority(89)).toBe(90);
+  test("values outside 1..=999 are rejected", () => {
+    for (const v of [0, 1000, -1]) {
+      expect(() => resolvePriority(v)).toThrow(ValidationError);
+      expect(() => resolvePriority(String(v))).toThrow(ValidationError);
+    }
   });
 
   test("out-of-range and non-numeric priorities are rejected", () => {
-    expect(() => resolvePriority(5)).toThrow(ValidationError);
-    expect(() => resolvePriority(95)).toThrow(ValidationError);
+    expect(() => resolvePriority(0)).toThrow(ValidationError);
+    expect(() => resolvePriority(1000)).toThrow(ValidationError);
     expect(() => resolvePriority(40.5)).toThrow(ValidationError);
     expect(() => resolvePriority("urgent")).toThrow(ValidationError);
     expect(() => resolvePriority(true)).toThrow(ValidationError);
@@ -151,10 +145,10 @@ describe("model parsing", () => {
 describe("request validation", () => {
   test("action-shaped priority strings resolve for both request types", () => {
     for (const [priority, expected] of [
-      ["10", 10],
-      ["45", 40],
-      ["50", 50],
-      ["90", 90],
+      ["15", 15],
+      ["25", 25],
+      ["42", 42],
+      ["999", 999],
       ["high", 20],
       [undefined, 40],
     ] as const) {
@@ -163,6 +157,16 @@ describe("request validation", () => {
       expect(parseTaskRequest(payload).priority).toBe(expected);
       expect(parseSessionRequest(payload).priority).toBe(expected);
     }
+    // The dispatch surface carries the free-integer queue contract
+    // (#19177): in-range values pass through exactly and values above
+    // 999 are rejected by both request parsers.
+    const offProfile = JSON.parse(
+      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "1000" }),
+    );
+    expect(() => parseTaskRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseTaskRequest(offProfile)).toThrow(/integer 1-999/);
+    expect(() => parseSessionRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseSessionRequest(offProfile)).toThrow(/integer 1-999/);
   });
   test("sessions require repo and prompt; defaults issue+wait on", () => {
     const r = parseSessionRequest({
@@ -440,6 +444,11 @@ describe("session directory symlink confinement (issue #3999)", () => {
   const inner = join(clone, "inner");
   const outside = join(base, "outside");
   const outsideSub = join(outside, "sub");
+
+  afterAll(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
   mkdirSync(inner, { recursive: true });
   mkdirSync(outsideSub, { recursive: true });
   symlinkSync(outside, join(clone, "worktrees"), "dir");
@@ -512,9 +521,38 @@ describe("session directory symlink confinement (issue #3999)", () => {
     expect(resolveSessionDirectory("oidc", code, alias, repoDirs)).toBe(clone);
     expect(resolveSessionDirectory("oidc", code, join(alias, "inner"), repoDirs)).toBe(inner);
   });
+});
 
-  test("fixture cleanup", () => {
-    rmSync(base, { recursive: true, force: true });
-    expect(true).toBe(true);
+describe("origin_context_id (#16909 R2b)", () => {
+  const prompt = "Fix the parser so trailing whitespace in a mark is rejected";
+
+  test("a session request carries a supplied origin_context_id, trimmed", () => {
+    const r = parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: " ctx-1 " });
+    expect(r.originContextId).toBe("ctx-1");
+  });
+
+  test("an absent or blank origin_context_id is undefined (no record is made)", () => {
+    expect(parseSessionRequest({ repo: "developing-today/code", prompt }).originContextId).toBeUndefined();
+    expect(
+      parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: "  " }).originContextId,
+    ).toBeUndefined();
+  });
+
+  test("a non-string origin_context_id is a validation error", () => {
+    expect(() => parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: 7 })).toThrow(
+      /origin_context_id/,
+    );
+  });
+
+  test("a wake request carries a supplied origin_context_id", () => {
+    const w = parseAgentWakeRequest({
+      event: "message.created",
+      address: "agent:xaltha",
+      message_ids: [1],
+      origin_context_id: "ctx-2",
+    });
+    expect(w.originContextId).toBe("ctx-2");
+    const bare = parseAgentWakeRequest({ event: "message.created", address: "agent:xaltha", message_ids: [1] });
+    expect(bare.originContextId).toBeUndefined();
   });
 });

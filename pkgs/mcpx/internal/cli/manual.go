@@ -327,6 +327,23 @@ func handCommands() []Command {
 				"with something else.",
 		},
 		{
+			Name: "auth", Group: "daemon",
+			Local:   "Manages keys in the local daemon state directory; no HTTP endpoint provisions, lists, or revokes credentials.",
+			Usage:   "key <create|list|revoke> [flags]",
+			Summary: "create, list, and revoke local daemon keys",
+			Detail: "`mcpx auth key create` requires --user and --label; --ceiling " +
+				"defaults to discovery. The raw `mcpx_key_...` bearer is printed only " +
+				"at creation. `list` shows public metadata only, never the bearer or " +
+				"its hash. A lost key cannot be recovered: create a replacement, update " +
+				"its caller, then revoke the old key by ID. Revocation is permanent and " +
+				"takes effect on the next request.",
+			Examples: []string{
+				"mcpx auth key create --user owner --label laptop-cli --ceiling full",
+				"mcpx auth key list",
+				"mcpx auth key revoke 0123456789ab",
+			},
+		},
+		{
 			Name: "config", Group: "configuration",
 			Local:   "Reads the configuration files on the caller's search path; `settings` is the running daemon's view.",
 			Usage:   "[--path|--sources|--defaults|--schema]",
@@ -401,6 +418,41 @@ func handCommands() []Command {
 			Name: "init", Group: "configuration",
 			Local:   "Writes a file into the current directory.",
 			Summary: "write a starter configuration file",
+		},
+		{
+			Name: "install", Group: "configuration",
+			Local:   "Edits the current project's OpenCode host configuration.",
+			Usage:   "opencode",
+			Summary: "add mcpx as an OpenCode local MCP server",
+			Detail: "Run this from the OpenCode project root. It updates the " +
+				"effective project config: an existing `.opencode/opencode.jsonc` " +
+				"or `.opencode/opencode.json` first, then a root `opencode.jsonc` " +
+				"or `opencode.json`; if none exists it creates root `opencode.jsonc`. " +
+				"It adds `mcp.servers.mcpx` so OpenCode starts `mcpx serve` over stdio. " +
+				"The edit preserves JSONC comments, is a no-op when the same " +
+				"entry is already present, and refuses to replace a different " +
+				"entry. The first mcpx definition in that precedence order governs, " +
+				"including inherited entries: identical entries leave every file " +
+				"unchanged, while conflicting entries are refused. This first path " +
+				"installs the MCP tool surface only; it " +
+				"does not install plugins or configure session identity.",
+			Examples: []string{"mcpx install opencode"},
+		},
+		{
+			Name: "uninstall", Group: "configuration",
+			Local:   "Edits the current project's OpenCode host configuration.",
+			Usage:   "opencode",
+			Summary: "remove mcpx's recognized OpenCode local MCP server",
+			Detail: "Run this from the OpenCode project root. It selects the first " +
+				"mcpx definition using install's project config precedence: " +
+				".opencode JSONC, .opencode JSON, root JSONC, then root JSON. " +
+				"Only the exact local server definition written by install is removed; " +
+				"customized entries are refused and absent entries are a no-op. " +
+				"JSONC comments, unrelated settings, permissions and empty parent " +
+				"objects are preserved. Only one file is edited: lower-precedence " +
+				"definitions can become effective afterward and are left untouched. " +
+				"No binaries, plugins, sessions or config files are deleted.",
+			Examples: []string{"mcpx uninstall opencode"},
 		},
 		{
 			Name: "schema", Group: "discovery",

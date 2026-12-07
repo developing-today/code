@@ -285,10 +285,11 @@ pub(super) async fn save_handler(
         archive_name
     );
 
-    // Notify collab clients editing the old hash about the new version
+    // Notify collab clients editing the old hash about the new version,
+    // refreshing the live session's content from the saved bytes (#17070)
     state
         .collab
-        .notify_new_version(&req.name, &new_hash_str)
+        .notify_new_version(&req.name, &new_hash_str, &bytes)
         .await;
 
     // Record successful save for rate limiting (also releases the

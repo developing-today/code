@@ -2,7 +2,7 @@
   "dependencies": {
     "fzstd": "^0.1.1"
   },
-  "description": "Cold-store rehydrator Worker: serves single objects out of Google Drive cold bundles (see ../README.md and worker/README.md).",
+  "description": "Cold-store rehydrator Worker: serves single objects out of Google Drive cold bundles (see ../README.md and worker/README.md). Main pushes use the staged, exact-commit Cloudflare release workflow.",
   "devDependencies": {
     "esbuild": "^0.28.0"
   },

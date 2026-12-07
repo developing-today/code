@@ -116,6 +116,12 @@ run_watchdog_jobs() { # $1 jobs list
     PATH="$BIN:$PATH" bash "$SCRIPT" 26 "$1" >"$TMP_ROOT/out.log" 2>&1
   RC=$?
 }
+run_watchdog_mesh() { # mesh records are independently fixture-controlled
+  HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
+    LAPTOP_BACKUPS_MESH_RECORDS="$MESH_RECORDS" \
+    PATH="$BIN:$PATH" bash "$SCRIPT" 26 mesh >"$TMP_ROOT/out.log" 2>&1
+  RC=$?
+}
 
 expect_ok() {
   if [[ $RC -eq 0 ]]; then
@@ -295,6 +301,48 @@ set_triggers "1 hour ago" "1 hour ago"
 run_watchdog_jobs dashboard,repo-archive
 expect_ok state-not-enabled
 
+# --- opencode-db zstd leg coverage (code#14515) ------------------------------
+# The zstd leg has its own success marker, checked separately from
+# the restic marker: neither leg may mask the other.
+OCDB_MARKER="$TMP_ROOT/opencode-db-marker"
+OCDB_ZSTD_MARKER="$TMP_ROOT/opencode-db-zstd-marker"
+write_ocdb_marker() { date -d "$1" +%s >"$OCDB_MARKER"; }
+write_ocdb_zstd_marker() { date -d "$1" +%s >"$OCDB_ZSTD_MARKER"; }
+run_watchdog_opencode_db() {
+  HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
+    LAPTOP_BACKUPS_OPENCODE_DB_MARKER="$OCDB_MARKER" \
+    LAPTOP_BACKUPS_OPENCODE_DB_ZSTD_MARKER="$OCDB_ZSTD_MARKER" \
+    PATH="$BIN:$PATH" bash "$SCRIPT" 26 opencode-db >"$TMP_ROOT/out.log" 2>&1
+  RC=$?
+}
+trig_ago "1 hour ago" >"$TRIG/opencode-db-backup.timer"
+write_ocdb_marker "1 hour ago"
+write_ocdb_zstd_marker "2 hours ago"
+run_watchdog_opencode_db
+expect_ok opencode-db-zstd-fresh
+
+# stale zstd marker with a FRESH restic marker -> named failure: a
+# successful restic run must not mask a stale zstd leg
+write_ocdb_zstd_marker "40 hours ago"
+run_watchdog_opencode_db
+expect_named_failure opencode-db-zstd-stale 'zstd leg'
+
+# missing zstd marker -> named failure
+rm -f "$OCDB_ZSTD_MARKER"
+run_watchdog_opencode_db
+expect_named_failure opencode-db-zstd-missing 'zstd leg'
+
+# future zstd marker (beyond skew tolerance) -> named failure
+write_ocdb_zstd_marker "2 hours"
+run_watchdog_opencode_db
+expect_named_failure opencode-db-zstd-future 'zstd leg'
+
+# a fresh zstd marker does not mask a stale restic marker either
+write_ocdb_zstd_marker "1 hour ago"
+write_ocdb_marker "40 hours ago"
+run_watchdog_opencode_db
+expect_named_failure opencode-db-restic-stale opencode-db-backup
+
 # cold-store job: fresh trigger + success result + fresh ledger -> 0
 set_cs_trigger "1 hour ago"
 set_cs_result success
@@ -333,6 +381,118 @@ set_triggers "1 hour ago" "1 hour ago"
 set_cs_result failure
 run_watchdog
 expect_ok cs-not-in-default-jobs
+
+# --- fleet-queue coverage (code#16990) ---------------------------------------
+# The fleet-queue Turso -> D1 export gets the cold-store treatment:
+# timer trigger + service Result + its own run record. A trigger
+# alone cannot see a mid-flight kill or a silently stale export.
+FQ_RECORD="$TMP_ROOT/fleet-queue-record.json"
+set_fq_trigger() { trig_ago "$1" >"$TRIG/fleet-queue-backup-export-d1.timer"; }
+set_fq_result() { printf '%s\n' "$1" >"$TRIG/fleet-queue-backup-export-d1.service"; }
+write_fq_record() { # $1 result, $2 finished spec
+  python3 - "$1" "$(iso_ago "$2")" <<'PYEOF'
+import json, os, sys
+rec = {"job": "fleet-queue-backup-export-d1",
+       "started_at": sys.argv[2], "finished_at": sys.argv[2],
+       "result": sys.argv[1], "exit_code": 0 if sys.argv[1] == "complete" else 1,
+       "failing_step": None if sys.argv[1] == "complete" else "export"}
+with open(os.environ["FQ_RECORD_OUT"], "w") as fh:
+    json.dump(rec, fh)
+PYEOF
+}
+run_watchdog_fq() {
+  HOME="$HOME_DIR" LAPTOP_BACKUPS_RECORD="$RECORD" WATCHDOG_STUB_TRIGGERS="$TRIG" \
+    LAPTOP_BACKUPS_FLEET_QUEUE_RECORD="$FQ_RECORD" \
+    PATH="$BIN:$PATH" bash "$SCRIPT" 26 fleet-queue >"$TMP_ROOT/out.log" 2>&1
+  RC=$?
+}
+
+# fleet-queue: fresh trigger + success result + fresh complete record -> 0
+set_fq_trigger "1 hour ago"
+set_fq_result success
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "1 hour ago"
+run_watchdog_fq
+expect_ok fq-fresh
+
+# fleet-queue: stale run record -> named failure (the silent-stall shape)
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "40 hours ago"
+run_watchdog_fq
+expect_named_failure fq-stale-record fleet-queue
+
+# fleet-queue: failed run record, however fresh -> named failure
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record failed "10 minutes ago"
+run_watchdog_fq
+expect_named_failure fq-failed-record fleet-queue
+
+# fleet-queue: failed last Result with a fresh record -> named failure
+# (the mid-flight kill shape: fired, started, never completed)
+set_fq_result failure
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "10 minutes ago"
+run_watchdog_fq
+expect_named_failure fq-failed-result fleet-queue
+
+# fleet-queue: missing run record -> named failure
+set_fq_result success
+rm -f "$FQ_RECORD"
+run_watchdog_fq
+expect_named_failure fq-missing-record fleet-queue
+
+# fleet-queue: stale timer -> named failure
+set_fq_trigger "40 hours ago"
+FQ_RECORD_OUT="$FQ_RECORD" write_fq_record complete "1 hour ago"
+run_watchdog_fq
+expect_named_failure fq-stale-timer fleet-queue
+
+# fleet-queue is not in the default job set: its violations stay
+# silent for hosts/jobs that did not opt in
+RECORD_OUT="$RECORD" write_record complete "1 hour ago"
+set_triggers "1 hour ago" "1 hour ago"
+set_fq_result failure
+run_watchdog
+expect_ok fq-not-in-default-jobs
+
+# --- mesh restore-verification rotation (code#13463) ------------------------
+# One record per leg x store pair is required. Fresh successful records
+# cover all combinations; the record format is the rotation's durable
+# evidence, not a status file synthesized by the watchdog.
+MESH_RECORDS="$TMP_ROOT/mesh"
+mkdir -p "$MESH_RECORDS"
+write_mesh_record() { # $1 leg, $2 store, $3 result, $4 verification time
+  python3 - "$1" "$2" "$3" "$(iso_ago "$4")" "$MESH_RECORDS" <<'PYEOF'
+import json, os, sys
+leg, store, result, verified_at, root = sys.argv[1:]
+with open(os.path.join(root, f"{leg}.{store}.json"), "w") as fh:
+    json.dump({"leg": leg, "store": store, "result": result,
+               "verified_at": verified_at, "detail": "scratch restore row counts match"}, fh)
+PYEOF
+}
+for leg in class-a class-b replicate class-d class-e embeds; do
+  for store in r2 laptop drive; do
+    write_mesh_record "$leg" "$store" ok "10 days ago"
+  done
+done
+run_watchdog_mesh
+expect_ok mesh-rotation-fresh
+
+# Deliberately stalled leg: one leg/store record is older than the
+# quarterly rotation bound and must be named rather than hidden by other
+# fresh combinations.
+write_mesh_record class-a laptop ok "100 days ago"
+run_watchdog_mesh
+expect_named_failure mesh-stalled-leg class-a
+if grep -q 'store=laptop' "$TMP_ROOT/out.log"; then
+  echo "ok: mesh-stalled-leg: output names store=laptop"
+else fail "mesh-stalled-leg: output does not name store=laptop: $(cat "$TMP_ROOT/out.log")"; fi
+
+# A failed restore result is a failure even when its record is fresh.
+write_mesh_record class-a laptop failed "1 hour ago"
+run_watchdog_mesh
+expect_named_failure mesh-failed-restore class-a
+
+# Missing per-pair evidence catches an unstarted rotation.
+rm -f "$MESH_RECORDS/embeds.drive.json"
+run_watchdog_mesh
+expect_named_failure mesh-missing-record 'leg=embeds store=drive'
 
 if ((failures > 0)); then
   echo "laptop-backups-watchdog tests: $failures failure(s)" >&2

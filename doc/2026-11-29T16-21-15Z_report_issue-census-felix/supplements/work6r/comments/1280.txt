@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: exemplary diagnosis — measured from the affected host: the Deco BE11000 advertises a ULA prefix and itself as IPv6 default router but has no onward global IPv6 path; global v6 dies at hop 1 while IPv4 is healthy (measurement set: comment 6720277252).
+PRIORITY VALIDATION: this issue carried priority/high plus the legacy priority/medium. priority/medium is NOT in the ratified band set (critical/high/normal/low), so I re-judged it on the merits: a live uplink defect that stalls payload transfers and breaks npm/pnpm fetches in Nix builds across the home machines is "important and time-sensitive" — priority/high is the right single band.
+FIXES I APPLIED: removed legacy priority/medium; priority/high stands alone.
+REMAINS: FOR DREWRY / hands — the fix is on the router/ISP side (Deco IPv6 configuration or ISP path), not in this repo; the diagnosis and resume criteria are complete for whoever picks it up.

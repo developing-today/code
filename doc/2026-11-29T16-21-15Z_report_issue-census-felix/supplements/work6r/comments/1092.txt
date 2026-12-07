@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: correctly blocked — native blocked_by edges to #1087 and #1088 (both open) are verified in place; the verdict of record (2026-11-09) has been re-confirmed six times through 2026-11-27.
+GAPS: carried no status/* label despite the verified blocked state.
+FIXES I APPLIED: added status/blocked.
+REMAINS: deploy the ID app via FluxCD once the platform (#1087) and platform services (#1088) exist; no Drewry decision needed.

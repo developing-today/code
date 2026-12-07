@@ -56,7 +56,11 @@
 #   7/7/4 retention (laptop/R2 dates, Drive archives). Migrated from
 #   the sandbox cron 2026-10-30 per Drew's laptop-only execution rule
 #   (code#1515). Script: ./atlas-backup.sh (vendored here; credentials
-#   from Bitwarden by name at runtime, never in the store).
+#   from Bitwarden by name at runtime, never in the store). Since
+#   code#14129 the unit runs the shell script's port in the fleet
+#   binary (`fleet search backup`) instead of the vendored script;
+#   the script stays as the rollback path until one nightly cycle
+#   has run on the verb.
 # - cold-store-nightly (daily 03:12): the cold-store reaper's nightly
 #   backup set (D1 exports, Turso exports) to Google
 #   Drive. Migrated from the sandbox 2026-10-28 (code#1723). Script:
@@ -82,7 +86,19 @@
 #   repo-archive-backup is covered via its timer's
 #   last-trigger time ONLY: its script (~/tools/repo-archive-
 #   backup.sh) and its restic credentials live outside this repo, so
-#   no run record is required of it.
+#   no run record is required of it. With fleetQueueBackup.enable
+#   (code#16990), the fleet-queue backup export is covered via
+#   its timer, its service's last Result, and its own run record
+#   (~/backups/fleet-queue/.last-run.json, written by
+#   infra/fleet-queue-backup's export wrapper on every exit path).
+#   The units covered are the live D1 -> D1 leg
+#   (fleet-queue-backup-export-d1; the Turso leg retired with
+#   CF-3, code#14943).
+#   With watchdog.meshEnable (code#13463), it also reads the backup
+#   mesh's restore-verification records: one per leg x store pair
+#   under ~/backups/mesh/restore-verification, each successful and no
+#   older than watchdog.meshMaxAgeHours (a quarter), so a stalled
+#   rotation is named by leg and store.
 #
 # Pruning discipline: each job prunes only the dated directories it
 # created itself. The sandbox's backup job writes into its own tree under
@@ -101,7 +117,13 @@ let
     builtins.readFile ./pm-dashboard-backup.sh
   );
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
-  atlasPkg = pkgs.writeShellScriptBin "atlas-backup" (builtins.readFile ./atlas-backup.sh);
+  # The atlas job runs the fleet binary's `fleet search backup` verb
+  # (code#14129); atlas-backup.sh stays in the tree as the rollback script
+  # (run it by hand) rather than as a packaged ExecStart.
+  # The same root-flake Fleet output that serves the laptop CLI and
+  # brokers (U3 of #14134). Runtime NixOS switches must not create a
+  # second Fleet derivation from the host's unrelated nixpkgs pin.
+  inherit (cfg) fleetPackage;
   statePkg = pkgs.writeShellScriptBin "laptop-state-backup" (
     builtins.readFile ./laptop-state-backup.sh
   );
@@ -120,6 +142,8 @@ let
     ++ (lib.optional cfg.state.enable "state")
     ++ (lib.optional cfg.opencodeDb.enable "opencode-db")
     ++ (lib.optional cfg.coldStoreNightly.enable "cold-store")
+    ++ (lib.optional cfg.fleetQueueBackup.enable "fleet-queue")
+    ++ (lib.optional cfg.watchdog.meshEnable "mesh")
   );
   watchdogWanted = cfg.watchdog.enable && watchdogJobs != "";
   servicePath = lib.makeBinPath [
@@ -137,6 +161,11 @@ in
 {
   options.services.laptop-backups = {
     enable = lib.mkEnableOption "the laptop backup jobs (dashboard, repo archive, openclaw, cold-store, atlas)";
+    fleetPackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
+      description = "Root flake Fleet package used by Fleet-backed backup jobs.";
+    };
 
     dashboard = {
       enable = lib.mkOption {
@@ -257,6 +286,22 @@ in
       };
     };
 
+    # The fleet-queue backup export is not managed by this
+    # module: its units are installed from infra/fleet-queue-backup
+    # (code#8584). This flag only tells the watchdog the export runs
+    # on this host, so its freshness is checked (code#16990); a host
+    # without the export leaves it off and is not failed for the
+    # missing record. The export as it runs today is the D1 -> D1
+    # leg (fleet-queue-backup-export-d1, since CF-3 code#14943);
+    # the Turso leg is retired.
+    fleetQueueBackup = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "The fleet-queue backup export (infra/fleet-queue-backup, code#8584; the live D1 -> D1 leg, fleet-queue-backup-export-d1, since CF-3 code#14943) runs on this host; adds the fleet-queue job to the watchdog (code#16990).";
+      };
+    };
+
     watchdog = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -272,6 +317,52 @@ in
         type = lib.types.str;
         default = "*-*-* 06,12,18:30:00";
         description = "Times of day the watchdog runs (systemd calendar).";
+      };
+      meshEnable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Also report the backup mesh's restore-verification rotation records (code#13463): every leg x store pair under ~/backups/mesh/restore-verification must have a successful record no older than a quarter. Off until the rotation runners exist; enabling it before then fails naming every unverified pair, which is the intended reading.";
+      };
+      meshLegs = lib.mkOption {
+        type = lib.types.addCheck (lib.types.listOf (
+          lib.types.enum [
+            "class-a"
+            "class-b"
+            "replicate"
+            "class-d"
+            "class-e"
+            "embeds"
+          ]
+        )) (values: values != [ ]);
+        default = [
+          "class-a"
+          "class-b"
+          "replicate"
+          "class-d"
+          "class-e"
+          "embeds"
+        ];
+        description = "Nonempty list of mesh legs whose restore-verification records the watchdog requires. Defaults to the complete topology; an explicit pilot scope does not enable mesh checking by itself.";
+      };
+      meshStores = lib.mkOption {
+        type = lib.types.addCheck (lib.types.listOf (
+          lib.types.enum [
+            "r2"
+            "laptop"
+            "drive"
+          ]
+        )) (values: values != [ ]);
+        default = [
+          "r2"
+          "laptop"
+          "drive"
+        ];
+        description = "Nonempty list of mesh stores whose restore-verification records the watchdog requires for every selected leg. Defaults to all stores; meshEnable remains the activation switch.";
+      };
+      meshMaxAgeHours = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 2200;
+        description = "Maximum age (hours) of a leg x store restore-verification record before the watchdog names it (default 2200h, a little over a quarter).";
       };
     };
   };
@@ -316,7 +407,18 @@ in
           Unit.Description = "Daily atlas.db backup - local + R2 + Drive (code#1515)";
           Service = {
             Type = "oneshot";
-            ExecStart = "${atlasPkg}/bin/atlas-backup";
+            # code#14129: run the fleet binary's port of the shell
+            # original (`fleet search backup`, pkgs/fleet/crates/
+            # fleet-search/src/backup.rs) — same destinations, sha256
+            # verification, dedupe, rotation, verdict lines and exit
+            # codes, so the watchdog and the backup log see the same
+            # contract. The vendored shell script (atlas-backup.sh in
+            # this directory) stays in the tree as the rollback path
+            # until one nightly cycle has run on the verb; the verb reads
+            # its Bitwarden token from ~/.config/bws/access-token itself
+            # and finds bws via ~/tools/bin in the PATH below, exactly as
+            # the shell original did.
+            ExecStart = "${fleetPackage}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";
           };
@@ -387,6 +489,9 @@ in
             Environment = [
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
+              "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
+              "LAPTOP_BACKUPS_MESH_LEGS=${lib.concatStringsSep "," cfg.watchdog.meshLegs}"
+              "LAPTOP_BACKUPS_MESH_STORES=${lib.concatStringsSep "," cfg.watchdog.meshStores}"
             ];
           };
         };

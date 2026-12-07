@@ -316,10 +316,12 @@ pub struct FeedbackVote {
 }
 
 /// Aggregation weight for a requester kind (design section 6.3):
-/// Drew and other human users 1.0, agents 0.25, anonymous 0.1.
+/// the owner and other human users 1.0, agents 0.25, anonymous
+/// 0.1. The legacy kind `drew` (#13507 A7, renamed to `owner`)
+/// keeps its 1.0 weight for records read without normalisation.
 pub fn requester_weight(kind: &str) -> f64 {
     match kind {
-        "drew" | "user" => 1.0,
+        "owner" | "drew" | "user" => 1.0,
         "agent" => 0.25,
         _ => 0.1,
     }
@@ -546,7 +548,11 @@ impl WindowStats {
     }
 }
 
-fn hot_trace_files(dir: &Path) -> Result<Vec<(PathBuf, (i64, u32, u32))>> {
+/// One hot trace file and the civil day `(year, month, day)` its
+/// file name encodes.
+type HotTraceFile = (PathBuf, (i64, u32, u32));
+
+fn hot_trace_files(dir: &Path) -> Result<Vec<HotTraceFile>> {
     let mut files = Vec::new();
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -681,10 +687,10 @@ pub fn aggregate_traces(
                     embed_id: embed_id.clone(),
                     ..Default::default()
                 });
-                if e.embed_content_hash.is_empty() {
-                    if let Some(h) = r.get("embed_content_hash").and_then(Json::as_str) {
-                        e.embed_content_hash = h.to_string();
-                    }
+                if e.embed_content_hash.is_empty()
+                    && let Some(h) = r.get("embed_content_hash").and_then(Json::as_str)
+                {
+                    e.embed_content_hash = h.to_string();
                 }
                 e.pool_entries += 1;
                 e.pool_queries.insert(query_id.clone());

@@ -2,7 +2,7 @@
 
 `mcpx` is the Go MCP gateway and Code Mode runner in `pkgs/mcpx`. It pools MCP servers behind one daemon, runs TypeScript scripts against them, and hands a running daemon to its successor during upgrades.
 
-This repo is the only source for `mcpx`. The macOS flake in `dezren39/nix` deleted its vendored copy on 2026-10-19 (dezren39/nix#468) and now builds mcpx from a pinned source-only input of this repo, and the OpenCode and OpenChamber forks consume the result. Sources: [`pkgs/mcpx/TODO.md`](../../pkgs/mcpx/TODO.md), [`pkgs/mcpx/docs/`](../../pkgs/mcpx/docs/), and the large mcpx backlog in `dezren39/nix`, which issue #309 moves here. Backlog numbers below are written as `nix#N`. How to read this file: [planning README](../README.md).
+This repo is the only source for `mcpx`. The macOS flake in `dezren39/nix` deleted its vendored copy on 2026-10-19 (dezren39/nix#468) and now builds mcpx from a pinned source-only input of this repo, and the OpenCode and OpenChamber forks consume the result. Sources: [`pkgs/mcpx/TODO.md`](../../pkgs/mcpx/TODO.md), [`pkgs/mcpx/docs/`](../../pkgs/mcpx/docs/), and the large mcpx backlog in `dezren39/nix`, which issue #309 re-homed here. Backlog numbers below are written as `nix#N`. How to read this file: [planning README](../README.md).
 
 ## Now
 
@@ -11,11 +11,9 @@ This repo is the only source for `mcpx`. The macOS flake in `dezren39/nix` delet
 
 ## Next
 
-| Title                                           | Status   | Intent                                                                                                                                                                     | Links                                  |
-| ----------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| A supervisor that owns each stdio child's pipes | idea     | Today's takeover handoff is a stopgap that passes pipes over a unix socket. A supervisor that outlives the daemon makes a daemon upgrade a plain restart of the front end. | #1384, [TODO](../../pkgs/mcpx/TODO.md) |
-| Resume upstream sessions after a cold restart   | partial  | Legacy streamable HTTP sessions persist across cold restarts, with expired-session fallback and cleanup; the graceful-shutdown DELETE question remains open.               | #1414, [TODO](../../pkgs/mcpx/TODO.md) |
-| Script runtime follow-ups                       | proposed | Capability probe and clearer parse-failure diagnostics for `--runtime node`, and recipes with `@param` holes.                                                              | nix#108, nix#367                       |
+| Title                     | Status   | Intent                                                                                                        | Links            |
+| ------------------------- | -------- | ------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Script runtime follow-ups | proposed | Capability probe and clearer parse-failure diagnostics for `--runtime node`, and recipes with `@param` holes. | nix#108, nix#367 |
 
 ## Later
 

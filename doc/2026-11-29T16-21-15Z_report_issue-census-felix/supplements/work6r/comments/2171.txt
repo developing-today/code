@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete scope (usage/billing hub aggregator->D1 retarget) with acceptance.
+GAPS: carried no kind/* label.
+FIXES I APPLIED: added kind/infrastructure (hosted-data retarget work). Priority/normal already present and right.
+REMAINS: the retarget implementation, sequenced with the Cloudflare-first programme (#14866 family); no Drewry decision needed.

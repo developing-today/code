@@ -41,8 +41,15 @@ reads "live":
      promise the broker picks THIS task). The session then works
      under --worker opencode-claimant, as in claimant.py's sink
      path;
-  5. create the worker session on the OpenCode server through
-     claimant.py's verified transport, journal its id to
+  5. resolve the task's resume hint first (claimant step 4b,
+     #16939 gap 2): a requested session that is present, in this
+     queue's primary, and idle is continued — never re-created and
+     never deleted by this trigger — with requested/actual recorded
+     on the launch record; a missing or wrong-worktree session
+     follows FDR-0001's recorded fallback (create fresh, record
+     why), and an unknown-state or busy session launches nothing.
+     Otherwise create the worker session on the OpenCode server
+     through claimant.py's verified transport, journal its id to
      inflight.jsonl immediately, and verify its location is the
      queue repo's laptop primary BEFORE binding — a mismatch deletes
      the session, checkpoints launch_failed on the task, and stops;
@@ -52,7 +59,10 @@ reads "live":
   7. checkpoint stage "launched" as the claiming worker (the verb
      enforces claim ownership), then send the execution prompt
      through claimant.py's verified _send_prompt (a failed POST is
-     reconciled against the session's messages before one resend);
+     reconciled against the session's messages before one resend)
+     and verify delivery against a server read-back of the
+     session's messages: a send the read-back cannot confirm does
+     not read as prompt_ok (#16939 gap 2);
   8. post the agent-note on the issue/PR (non-fatal, as in the
      helper this file replaces).
 
@@ -169,8 +179,15 @@ def journal(rec):
 
 
 def queue(*args, timeout=120):
+    # #6533: the trigger acts as the claimant, never as the lane whose
+    # shell ran it, so an inherited REPO_QUEUE_LANE stays out of every
+    # repo-queue call (the client falls back to it for holder checks).
     p = subprocess.run(
-        [repo_queue_cmd(), *args], capture_output=True, text=True, timeout=timeout
+        [repo_queue_cmd(), *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=claimant._queue_env(),
     )
     return p.returncode, p.stdout, p.stderr
 
@@ -240,6 +257,56 @@ def packet_for(row):
     return payload if isinstance(payload, dict) else {}
 
 
+def resume_hint_for(row):
+    """The task's resume hint, merged the way poll._candidate_entry
+    merges it: the broker row's top-level field first (the rich
+    /list projection carries it since the #16939 gap-1 fix), then
+    the packet's own field."""
+    hint = row.get("resume_session_id")
+    if not (isinstance(hint, str) and hint.strip()):
+        hint = packet_for(row).get("resume_session_id")
+    return hint.strip() if isinstance(hint, str) and hint.strip() else None
+
+
+def _resume_session_for(row, directory):
+    """Resolve the task's resume hint before creating a session —
+    claimant.py step 4b (_resume_session_for_task) mirrored for
+    this trigger, through claimant's verified session reads.
+
+    The one deliberate difference: the session's worktree is judged
+    against THIS launch's target directory (the queue's primary in
+    REPOS), not claimant's own PRIMARY_CLONE — the standing
+    claimant only ever launches into the code primary, while a
+    per-task launch targets the named queue's primary. Verdicts and
+    the FDR-0001 fallback vocabulary are claimant's: a missing or
+    wrong-worktree session falls back to a fresh create with the
+    reason recorded; unknown reads and busy sessions fail closed
+    (launch nothing) — neither is proof it is safe to substitute.
+
+    Returns (resume_session_id, requested_session_id, fallback):
+    resume_session_id is the session to continue, or None to create
+    fresh; requested_session_id is the hint as asked, or None when
+    the task carries no hint."""
+    requested = resume_hint_for(row)
+    if requested is None:
+        return None, None, None
+    verdict, session = claimant._get_session(requested)
+    if verdict == "gone":
+        return None, requested, "missing_session"
+    if verdict != "ok" or session.get("id") != requested:
+        return None, requested, "session_state_unknown"
+    location = session.get("location")
+    sess_dir = location.get("directory") if isinstance(location, dict) else None
+    if not sess_dir or os.path.realpath(sess_dir) != os.path.realpath(directory):
+        return None, requested, "worktree_mismatch"
+    active_ids = claimant._fetch_active_ids()
+    if active_ids is None:
+        return None, requested, "session_activity_unknown"
+    if requested in active_ids:
+        return None, requested, "busy_session"
+    return requested, requested, None
+
+
 def repo_for(row, queue_name):
     repo = packet_for(row).get("repo")
     return repo if isinstance(repo, str) and repo else REPOS[queue_name][0]
@@ -272,13 +339,20 @@ def hard_stop_reason(repo, ref):
     if not ref:
         return None
     kind, num = ref
-    cmd = (
-        ["pr", "view", str(num), "--repo", repo, "--json", "labels,state,title"]
-        if kind == "pr"
-        else ["issue", "view", str(num), "--repo", repo, "--json", "labels,state,title"]
-    )
+    # The labels/state/title read runs through the fleet gh
+    # sync-view verb (code#10973) over the token rotation, not a
+    # raw gh composition.
+    cmd = [
+        str(claimant.FLEET_CMD),
+        "gh",
+        "sync-view",
+        "--repo",
+        repo,
+        kind,
+        str(num),
+    ]
     try:
-        p = subprocess.run(["gh", *cmd], capture_output=True, text=True, timeout=60)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         if p.returncode != 0:
             return f"label-check-failed:{p.stderr.strip()[:160]}"
         d = json.loads(p.stdout)
@@ -307,6 +381,68 @@ def route_for(row):
             if prov and mdl:
                 return prov, mdl
     return "opencode-route", "workhorse"
+
+
+# --- Routing policy as config (#1187 criterion 4) ----------------------
+#
+# .opencode/instructions/routing-policy.md is the policy: Workhorse is
+# the default route; the Specialist/Summit class (the #1187 design's
+# Frontier tier) is reached only by a fresh launch with the reason
+# recorded — "a launch whose reason is not recorded is not a policy
+# escalation". ROUTE_TIERS is that policy as data: route leaf -> tier
+# class. A leaf missing from the table is "unclassified": recorded as
+# such in the ledger entry, never silently read as the default.
+ROUTE_TIERS = {
+    "workhorse": "workhorse",
+    "fast": "fast",
+    "specialist": "frontier",
+    "summit": "frontier",
+    "frontier": "frontier",
+}
+
+# Packet/progress keys that carry a recorded escalation reason, read in
+# route_for's precedence (progress, then packet).
+ESCALATION_REASON_KEYS = ("escalation_reason", "route_reason")
+
+
+def escalation_reason_for(row):
+    """The recorded escalation reason for the row's route, else None:
+    a top-level escalation_reason/route_reason string on progress or
+    packet, or the reason carried on a dict-shaped route record."""
+    for source in (row.get("progress") or {}, packet_for(row)):
+        for key in ESCALATION_REASON_KEYS:
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        route = source.get("route")
+        if isinstance(route, dict):
+            for key in ESCALATION_REASON_KEYS + ("reason",):
+                value = route.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return None
+
+
+def routing_decision(row):
+    """The launch's routing ledger entry (#1187 criterion 4): the
+    route route_for picked, its tier class from ROUTE_TIERS, and — for
+    a frontier-tier route — the recorded escalation reason, with
+    escalation_reason_recorded False when none was recorded (the
+    weekly report's flag; null for non-frontier tiers, where no reason
+    is owed). Workhorse-first is the observed default because route_for
+    falls back to workhorse and this entry makes every deviation from
+    it visible in the launch record."""
+    prov, mdl = route_for(row)
+    tier = ROUTE_TIERS.get(mdl, "unclassified")
+    reason = escalation_reason_for(row) if tier == "frontier" else None
+    return {
+        "route": f"{prov}/{mdl}",
+        "tier": tier,
+        "escalation_reason": reason,
+        "escalation_reason_recorded": (reason is not None)
+        if tier == "frontier"
+        else None,
+    }
 
 
 def exhausted(row):
@@ -390,13 +526,21 @@ def post_agent_note(row, ref, repo, sid):
     claimant.ensure_state_dir()
     with open(path, "w") as f:
         f.write(note_body(row, ref, sid, url))
-    ncmd = (
-        ["pr", "comment", str(ref[1]), "--repo", repo, "--body-file", str(path)]
-        if ref[0] == "pr"
-        else ["issue", "comment", str(ref[1]), "--repo", repo, "--body-file", str(path)]
-    )
+    # The note post runs through the fleet gh sync-comment verb
+    # (code#10973) over the token rotation, not a raw gh composition.
+    ncmd = [
+        str(claimant.FLEET_CMD),
+        "gh",
+        "sync-comment",
+        "--repo",
+        repo,
+        ref[0],
+        str(ref[1]),
+        "--body-file",
+        str(path),
+    ]
     try:
-        p = subprocess.run(["gh", *ncmd], capture_output=True, text=True, timeout=60)
+        p = subprocess.run(ncmd, capture_output=True, text=True, timeout=60)
         return p.returncode == 0, (
             None if p.returncode == 0 else p.stderr.strip()[:300]
         )
@@ -409,7 +553,8 @@ def post_agent_note(row, ref, repo, sid):
 
 def collect_sink_claim(queue_name, task_id, model_provider=None, model_id=None):
     """Claim THIS sink row (status 'handed_off') by id, as the
-    claimant. Returns (claimed_row, None) or (None, error). The
+    claimant. Returns (claimed_row, None) or (None, error), where
+    error is sink_claim_error's category/action/detail record. The
     claim output is the claimed row itself, a {"task": row}
     wrapper, or {"task": null} when the broker would not hand it
     over; only a row whose id is the requested task counts.
@@ -431,19 +576,42 @@ def collect_sink_claim(queue_name, task_id, model_provider=None, model_id=None):
         argv += ["--model-provider", model_provider, "--model-id", model_id]
     try:
         rc, out, err = queue(*argv)
+    except subprocess.TimeoutExpired:
+        return None, sink_claim_error("timeout", task_id, "")
+    except OSError as e:
+        return None, sink_claim_error("spawn_error", task_id, str(e))
     except Exception as e:
-        return None, str(e)[:300]
+        return None, sink_claim_error("unexpected_error", task_id, str(e))
     data = None
+    category = None
     if out.strip():
         try:
             data = json.loads(out)
         except ValueError:
-            data = None
-    row = data.get("task") if isinstance(data, dict) and "task" in data else data
-    if rc != 0 or not isinstance(row, dict) or row.get("id") != task_id:
-        detail = (err.strip() or out.strip())[:300]
-        return None, f"by-id claim did not return task {task_id}: {detail}"
-    return row, None
+            category = "invalid_json" if rc == 0 else "cli_nonzero"
+    if category is None:
+        row, category = claimant._classify_claim_body(data, rc)
+        if row is not None and row.get("id") != task_id:
+            row, category = None, "different_row"
+        if row is not None and rc != 0:
+            row, category = None, "cli_nonzero"
+        if row is not None:
+            return row, None
+    return None, sink_claim_error(category, task_id, err.strip() or out.strip())
+
+
+def sink_claim_error(category, task_id, detail):
+    """A by-id sink claim failure a coordinator can act on (#6533): a
+    fixed category, the action that category calls for, and the CLI's
+    own words (this trigger runs by hand, so its stderr is the
+    evidence; the scheduled fire log keeps the category only)."""
+    return {
+        "category": category,
+        "action": claimant.SINK_CLAIM_ACTIONS.get(
+            category, claimant.SINK_CLAIM_ACTIONS["unexpected_error"]
+        ),
+        "detail": f"by-id claim did not return task {task_id}: {detail[:300]}",
+    }
 
 
 def launch(queue_name, task_id):
@@ -484,6 +652,10 @@ def launch(queue_name, task_id):
 
     cap_room = claimant.cap_step()
     if cap_room == -1:
+        claimant.fire_opencode_working_hook(
+            "lane-launch",
+            f"launch_one {queue_name}:{task_id} could not read OpenCode sessions",
+        )
         return {
             "task": task_id,
             "queue": queue_name,
@@ -520,7 +692,7 @@ def launch(queue_name, task_id):
                 "queue": queue_name,
                 "ok": False,
                 "reason": "sink_claim_failed",
-                "detail": claim_err,
+                **claim_err,
             }
         worker_id = CLAIMANT_WORKER
     else:
@@ -537,6 +709,32 @@ def launch(queue_name, task_id):
             }
         row = row2
 
+    # RESUME (claimant step 4b, #16939 gap 2): resolve the task's
+    # resume hint before creating anything. Fail-closed verdicts
+    # (unknown state, unknown activity, busy) launch nothing — a
+    # substitution under those reads is exactly the silent swap
+    # #9178 §1 prohibits; recorded fallbacks (missing, wrong
+    # worktree) create fresh below and carry their reason onto the
+    # launch record.
+    resume_sid, requested_sid, resume_fallback = _resume_session_for(row, directory)
+    if resume_fallback in (
+        "session_state_unknown",
+        "session_activity_unknown",
+        "busy_session",
+    ):
+        rec = {
+            "kind": "launch_one",
+            "task": task_id,
+            "queue": queue_name,
+            "ok": False,
+            "phase": "resume",
+            "reason": resume_fallback,
+            "requested_session_id": requested_sid,
+            "resume_fallback": resume_fallback,
+        }
+        log(rec)
+        return {"task": task_id, "queue": queue_name, **rec}
+
     prov, mdl = route_for(row)
     title = (
         f"queue task {task_id}"
@@ -550,77 +748,98 @@ def launch(queue_name, task_id):
         "agent": "build",
     }
 
-    # CREATE — through claimant.py's verified transport.
-    status_code, payload = claimant._server_request(
-        "POST", "/api/session", body=body, timeout=15
-    )
-    if not claimant._is_2xx(status_code):
-        rec = {
-            "kind": "launch_one",
-            "task": task_id,
-            "ok": False,
-            "phase": "create",
-            "error": f"session creation failed: http status "
-            f"{status_code if status_code is not None else 'unknown'}",
-        }
-        log(rec)
-        return {"task": task_id, "queue": queue_name, **rec}
-    sess = claimant._unwrap_envelope(payload)
-    sid = sess.get("id") if isinstance(sess, dict) else None
-    if not sid:
-        rec = {
-            "kind": "launch_one",
-            "task": task_id,
-            "ok": False,
-            "phase": "create",
-            "error": "no session id in create response",
-        }
-        log(rec)
-        return {"task": task_id, "queue": queue_name, **rec}
-    journal(
-        {"task": task_id, "queue": queue_name, "session_id": sid, "phase": "created"}
-    )
+    if resume_sid is not None:
+        # RESUMED — the requested session predates this launch: no
+        # create, no location re-verification (the resolver already
+        # judged its worktree against this queue's primary), and it
+        # is never deleted by this trigger (claimant step 4b's rule).
+        sid = resume_sid
+        journal(
+            {
+                "task": task_id,
+                "queue": queue_name,
+                "session_id": sid,
+                "phase": "resumed",
+                "requested_session_id": requested_sid,
+            }
+        )
+    else:
+        # CREATE — through claimant.py's verified transport.
+        status_code, payload = claimant._server_request(
+            "POST", "/api/session", body=body, timeout=15
+        )
+        if not claimant._is_2xx(status_code):
+            rec = {
+                "kind": "launch_one",
+                "task": task_id,
+                "ok": False,
+                "phase": "create",
+                "error": f"session creation failed: http status "
+                f"{status_code if status_code is not None else 'unknown'}",
+            }
+            log(rec)
+            return {"task": task_id, "queue": queue_name, **rec}
+        sess = claimant._unwrap_envelope(payload)
+        sid = sess.get("id") if isinstance(sess, dict) else None
+        if not sid:
+            rec = {
+                "kind": "launch_one",
+                "task": task_id,
+                "ok": False,
+                "phase": "create",
+                "error": "no session id in create response",
+            }
+            log(rec)
+            return {"task": task_id, "queue": queue_name, **rec}
+        journal(
+            {
+                "task": task_id,
+                "queue": queue_name,
+                "session_id": sid,
+                "phase": "created",
+            }
+        )
 
-    # VERIFY LOCATION before binding.
-    loc = (sess or {}).get("location") or {}
-    got = loc.get("directory")
-    if not got or os.path.realpath(got) != os.path.realpath(directory):
-        deleted = claimant._delete_session(sid)
-        args = [
-            "checkpoint",
-            str(task_id),
-            "--worker",
-            worker_id,
-            "--stage",
-            "launch_failed",
-            "--progress",
-            json.dumps(
-                {
-                    "lane": "opencode",
-                    "launched_by": "opencode-claimant",
-                    "launch_failed": "location_mismatch",
-                    "requested_directory": directory,
-                    "created_directory": got,
-                    "session_id": None,
-                    "launch_failed_session_id": sid,
-                }
-            ),
-        ]
-        rc, _out, err = queue(*args)
-        rec = {
-            "kind": "launch_one",
-            "task": task_id,
-            "session": sid,
-            "ok": False,
-            "phase": "location",
-            "requested": directory,
-            "got": got,
-            "session_cleanup": "deleted" if deleted else "delete_unverified",
-            "checkpoint_rc": rc,
-            "checkpoint_err": err.strip()[:200],
-        }
-        log(rec)
-        return {"task": task_id, "queue": queue_name, **rec}
+        # VERIFY LOCATION before binding.
+        loc = (sess or {}).get("location") or {}
+        got = loc.get("directory")
+        if not got or os.path.realpath(got) != os.path.realpath(directory):
+            deleted = claimant._delete_session(sid)
+            args = [
+                "checkpoint",
+                str(task_id),
+                "--worker",
+                worker_id,
+                "--stage",
+                "launch_failed",
+                "--progress",
+                json.dumps(
+                    {
+                        "lane": "opencode",
+                        "launched_by": "opencode-claimant",
+                        "launch_failed": "location_mismatch",
+                        "requested_directory": directory,
+                        "created_directory": got,
+                        "session_id": None,
+                        "launch_failed_session_id": sid,
+                    }
+                ),
+            ]
+            rc, _out, err = queue(*args)
+            rec = {
+                "kind": "launch_one",
+                "task": task_id,
+                "session": sid,
+                "ok": False,
+                "phase": "location",
+                "requested": directory,
+                "got": got,
+                "session_cleanup": "deleted" if deleted else "delete_unverified",
+                "checkpoint_rc": rc,
+                "checkpoint_err": err.strip()[:200],
+            }
+            log(rec)
+            return {"task": task_id, "queue": queue_name, **rec}
 
     # BIND — a failure deletes the created session: no orphan.
     rc, _out, err = queue(
@@ -634,7 +853,10 @@ def launch(queue_name, task_id):
         CLAIMANT_WORKER,
     )
     if rc != 0:
-        deleted = claimant._delete_session(sid)
+        # A session created here is deleted on a bind refusal: no
+        # orphan. A resumed session predates this bind attempt and
+        # is user data; never delete it (claimant step 4b's rule).
+        deleted = claimant._delete_session(sid) if resume_sid is None else False
         rec = {
             "kind": "launch_one",
             "task": task_id,
@@ -642,7 +864,13 @@ def launch(queue_name, task_id):
             "ok": False,
             "phase": "bind",
             "error": err.strip()[:300],
-            "session_cleanup": "deleted" if deleted else "delete_unverified",
+            "session_cleanup": (
+                "resumed_session_kept"
+                if resume_sid is not None
+                else "deleted"
+                if deleted
+                else "delete_unverified"
+            ),
         }
         log(rec)
         return {"task": task_id, "queue": queue_name, **rec}
@@ -658,7 +886,21 @@ def launch(queue_name, task_id):
         "launched",
         "--progress",
         json.dumps(
-            {"lane": "opencode", "session_id": sid, "launched_by": "opencode-claimant"}
+            {
+                "lane": "opencode",
+                "session_id": sid,
+                "launched_by": "opencode-claimant",
+                **(
+                    {"requested_session_id": requested_sid}
+                    if requested_sid is not None
+                    else {}
+                ),
+                **(
+                    {"resume_fallback": resume_fallback}
+                    if resume_fallback is not None
+                    else {}
+                ),
+            }
         ),
     )
 
@@ -666,7 +908,18 @@ def launch(queue_name, task_id):
     # claimant._send_prompt. A bound session that cannot be prompted
     # stays bound (supervision owns it); the launch reports failure.
     prompt = build_prompt(row, ref, repo, directory, sid, worker_id)
-    prompt_ok = claimant._send_prompt(sid, prompt)
+    prompt_send_ok = claimant._send_prompt(sid, prompt)
+    # VERIFY DELIVERY against a server read-back (#16939 gap 2): a
+    # 2xx prompt POST is not proof the prompt landed — the live
+    # evidence run recorded prompt_ok while three server read-backs
+    # of the fresh session returned an empty message list. The
+    # record's prompt_ok is the verified verdict: the send reported
+    # ok AND a read-back shows the landed prompt. An unreadable
+    # read-back confirms nothing (claimant's unknown-is-not-empty
+    # rule, applied to success claims too).
+    readback = claimant._get_messages(sid) if prompt_send_ok else None
+    prompt_readback_messages = len(readback) if readback is not None else None
+    prompt_ok = bool(prompt_send_ok and prompt_readback_messages)
 
     # AGENT NOTE (non-fatal).
     note_ok, note_err = (None, None)
@@ -682,17 +935,24 @@ def launch(queue_name, task_id):
         "repo": repo,
         "directory": directory,
         "route": f"{prov}/{mdl}",
+        "routing": routing_decision(row),
         "worker_id": worker_id,
         "source_status": status,
         "ok": prompt_ok,
         "checkpoint_rc": rc2,
         "checkpoint_err": err2.strip()[:200] if rc2 != 0 else None,
         "prompt_ok": prompt_ok,
+        "prompt_send_ok": prompt_send_ok,
+        "prompt_readback_messages": prompt_readback_messages,
         "note_ok": note_ok,
         "note_error": note_err,
         "ref": ref,
         "title": row.get("title"),
     }
+    if requested_sid is not None:
+        rec["requested_session_id"] = requested_sid
+    if resume_fallback is not None:
+        rec["resume_fallback"] = resume_fallback
     log(rec)
     journal(
         {
@@ -704,11 +964,15 @@ def launch(queue_name, task_id):
         }
     )
     if not prompt_ok:
-        rec = {
-            **rec,
-            "reason": "prompt_failed: binding stands; "
-            "supervision owns the bound session",
-        }
+        if not prompt_send_ok:
+            reason = "prompt_failed: binding stands; supervision owns the bound session"
+        else:
+            reason = (
+                "prompt_unverified: the send reported ok but the "
+                "server read-back does not confirm a landed prompt; "
+                "binding stands; supervision owns the bound session"
+            )
+        rec = {**rec, "reason": reason}
     return rec
 
 
@@ -724,6 +988,15 @@ def would_steps(queue_name, row, status, worker_id):
             f"collect the sink row's claim by id: repo-queue claim "
             f"--queue {queue_name} --worker {CLAIMANT_WORKER} "
             f"--platform openchamber --task {row.get('id')}"
+        )
+    hint = resume_hint_for(row)
+    if hint:
+        steps.append(
+            f"resume: continue requested session {hint} if it is present "
+            f"in {directory} and idle (claimant step 4b); a missing or "
+            f"wrong-worktree session records its FDR-0001 fallback and a "
+            f"fresh session is created; an unknown-state or busy session "
+            f"launches nothing"
         )
     steps += [
         f"create an OpenCode session in {directory} (route {prov}/{mdl}, agent build)",
@@ -787,10 +1060,12 @@ def preflight(queue_name, task_id):
         "attempts": f"{row.get('attempts')}/{row.get('max_attempts')}",
         "exhausted": exh,
         "ref": ref,
+        "resume_session_id": resume_hint_for(row),
         "hard_stop": hs,
         "repo": repo,
         "directory": REPOS[queue_name][1],
         "route": route_for(row),
+        "routing": routing_decision(row),
         "cap_room": cap_room if cap_room != -1 else None,
         "mode": mode,
         "blockers": blockers,
@@ -812,6 +1087,9 @@ def parse_spec(spec):
 
 
 def main(argv):
+    # #6533: every repo-queue child, including the claimant helpers
+    # this trigger reuses, acts as the claimant, not an inherited lane.
+    claimant._drop_inherited_lane()
     if len(argv) >= 2 and argv[1] in ("--help", "-h", "help"):
         print(__doc__)
         return 0

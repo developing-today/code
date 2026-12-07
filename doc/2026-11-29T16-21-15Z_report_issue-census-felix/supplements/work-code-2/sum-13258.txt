@@ -1,0 +1,21 @@
+=== ISSUE 13258 ===
+TITLE: C4.2 — Reset-duration predictions as ranges in Drew's formats
+STATE: open  ID: 6559473997
+LABELS: status:in-review, kind/feature, priority/normal, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Component of #9572 (C4 quota forecasting), per its design record (doc/2026-11-13T15-12-00Z_design_reporting-architecture-event-driven/c4-forecasting-design.md).
+
+Scope: per-pool reset-duration predictions (S2.13): how long a wall/downtime lasts until reset reopens the pool, expressed as a RANGE and rendered in Drew's formats — "between X and Y hours from now", "2.5 to 3.7 days", "2 days 4 hours to up to 3 days 16 hours", "likely runs out between tomorrow afternoon and Sunday 2 am" (natural-language windows in America/Chicago). Basis: observed reset cadence/interv​al history per pool from the snapshot store + the current window's resetsAt; each record names its basis (S2.14).
+
+Acceptance:
+- [ ] Prediction records of kind `reset_duration` logged per walled/near-wall pool on gatherer ticks.
+- [ ] Range rendering implements the design's format rules, including the natural-language window form.
+- [ ] Scored on range coverage + width per the design; first scored outcomes published to the accuracy record.
+
+--- COMMENTS (last 4) ---
+2026-11-27T13:56:15Z developing-today-fleet[bot]: Re-verification, lane oc-code-04 (queue task 25108), checked 2026-11-27 ~13:50 UTC: criterion 3 remainder is still data-gated, no code changed.  - Ran the merged scorer (PR #15824, on origin/main) against live laptop dat
+2026-11-27T18:17:24Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=openchamber lane=any-n state=parked-data-gated at=2026-11-27T18:25Z -->  **Scoring slice 3 — still data-gated (lane any-n, Fleet task 25108).** Fresh premise check on origin/main 6f5adfe0f73: iss
+2026-11-28T06:23:06Z developing-today-fleet[bot]: Re-verification, lane oc-code-01 (queue task 25108), checked 2026-11-28 ~06:20Z: criterion 3 remainder is still data-gated, no code changed.  - Ran the merged scorer (PR #15824) from fresh origin/main (343c5264081) again
+2026-11-29T11:49:14Z developing-today-fleet[bot]: agent-note:v1 state: premise-rechecked — lane 0537-D (alpha DRIVE QUEUE-DRAW + AUTHOR, 2026-11-29; queue task 25108 served again by fleet agent next)  Premise re-verified from the sandbox seat (gh CLI only): the reset_du
+--- BLOCKED_BY ---

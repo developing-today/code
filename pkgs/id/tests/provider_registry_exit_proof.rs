@@ -16,9 +16,10 @@
 use std::collections::BTreeSet;
 
 use id::world_caps::{
-    CATALOG, CATALOG_ENTRIES, CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_NAME, CapLedger, Decision,
-    DefaultCeiling, PROVIDER_REGISTRY, ProviderSide, TEST_PROVIDER_NAME, catalog_names,
-    default_ceiling_names,
+    CATALOG, CATALOG_ENTRIES, CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME,
+    CapError, CapLedger, Decision, DefaultCeiling, ImpurityKind, PROVIDER_REGISTRY, ProviderKind,
+    ProviderSide, PurityClass, TEST_PROVIDER_NAME, catalog_names, default_ceiling_names,
+    is_sensor_cap,
 };
 use id::world_compile::{CompileSpec, check_imports};
 
@@ -116,7 +117,7 @@ fn the_client_segment_is_exactly_the_declared_client_providers() {
     // Every client-side entry in the assembled registry comes from the
     // declared client segment (its position is asserted in
     // the_probe_is_visible_in_the_capability_catalog); here, its
-    // contents: the one F13.7 client provider, by name, client-side,
+    // contents: the two F13.7 client providers, by name, client-side,
     // excluded from every default ceiling, and absent from the legacy
     // host CATALOG view.
     let client_side: Vec<_> = CATALOG_ENTRIES
@@ -150,18 +151,29 @@ fn the_client_segment_is_exactly_the_declared_client_providers() {
 
     assert_eq!(
         CLIENT_CATALOG_ENTRIES.len(),
-        1,
-        "F13.7 declares exactly one client provider so far"
+        2,
+        "F13.7 declares exactly two client providers so far"
     );
-    let declared = CLIENT_CATALOG_ENTRIES
-        .first()
-        .expect("the client segment is non-empty");
-    assert_eq!(declared.name, CLIENT_FILE_READ_NAME);
-    let manifest = PROVIDER_REGISTRY
-        .get(CLIENT_FILE_READ_NAME)
-        .expect("the registry resolves the client provider by name");
-    assert_eq!(manifest, declared);
-    assert_eq!(manifest.version, 1);
+    let declared_names: Vec<&str> = CLIENT_CATALOG_ENTRIES
+        .iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(
+        declared_names,
+        [CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME],
+        "the declared client segment is client.file.read then client.notify, in order"
+    );
+    for name in [CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME] {
+        let declared = CLIENT_CATALOG_ENTRIES
+            .iter()
+            .find(|entry| entry.name == name)
+            .expect("the client segment declares the provider");
+        let manifest = PROVIDER_REGISTRY
+            .get(name)
+            .expect("the registry resolves the client provider by name");
+        assert_eq!(manifest, declared);
+        assert_eq!(manifest.version, 1);
+    }
 }
 
 #[test]
@@ -211,4 +223,130 @@ fn the_compile_gate_knows_the_probe_and_refuses_it_until_granted() {
         check_imports(&spec, &modules, &granted).is_ok(),
         "a ceiling-granted import of the registered probe must pass the gate"
     );
+}
+
+#[test]
+#[allow(clippy::expect_used)]
+fn multiplatform_and_layout_providers_register_with_expected_ceilings_and_purity() {
+    let pure_included = [
+        "Term",
+        "Ui",
+        "Line",
+        "LayoutPure",
+        "Qr",
+        "Pdf",
+        "layout.self",
+        "embed.slot",
+    ];
+    let impure_excluded = [
+        ("layout.inspect.page", ImpurityKind::AmbientRead),
+        ("layout.inspect.pages", ImpurityKind::AmbientRead),
+        ("layout.inspect.background", ImpurityKind::AmbientRead),
+        ("net.connect", ImpurityKind::ExternalIo),
+        ("exec.python", ImpurityKind::ExternalIo),
+        ("ipc.call", ImpurityKind::CrossAppBridge),
+        ("ipc.subscribe", ImpurityKind::CrossAppBridge),
+        ("layout.integrate", ImpurityKind::CrossAppBridge),
+        ("portal.send", ImpurityKind::CrossAppBridge),
+        ("stream.post", ImpurityKind::StateWrite),
+        ("clipboard.read", ImpurityKind::AmbientRead),
+        ("clipboard.write", ImpurityKind::StateWrite),
+        ("fs.sandbox.read", ImpurityKind::AmbientRead),
+        ("fs.sandbox.write", ImpurityKind::StateWrite),
+    ];
+
+    let defaults = default_ceiling_names();
+    for name in pure_included {
+        let manifest = PROVIDER_REGISTRY.get(name).expect(name);
+        assert_eq!(manifest.side, ProviderSide::Host, "{name}");
+        assert_eq!(manifest.default_ceiling, DefaultCeiling::Included, "{name}");
+        assert_eq!(manifest.purity(), PurityClass::Pure, "{name}");
+        assert!(
+            defaults.contains(name),
+            "{name} should join default ceiling"
+        );
+    }
+    for (name, expected_kind) in impure_excluded {
+        let manifest = PROVIDER_REGISTRY.get(name).expect(name);
+        assert_eq!(manifest.side, ProviderSide::Host, "{name}");
+        assert_eq!(manifest.default_ceiling, DefaultCeiling::Excluded, "{name}");
+        assert_eq!(
+            manifest.purity(),
+            PurityClass::Impure(expected_kind),
+            "{name}"
+        );
+        assert!(
+            !defaults.contains(name),
+            "{name} must stay out of every default ceiling"
+        );
+    }
+
+    // Unregistered names, wildcard, and the test probe fail closed as Impure(Unknown).
+    for fail_closed in ["*", "<unknown>", "no.such.provider", TEST_PROVIDER_NAME] {
+        assert_eq!(
+            PROVIDER_REGISTRY.purity_for_name(fail_closed),
+            PurityClass::Impure(ImpurityKind::Unknown),
+            "{fail_closed} must fail closed as Impure(Unknown)"
+        );
+    }
+}
+
+#[test]
+fn layout_inspect_background_is_excluded_from_default_ceiling_and_wildcard() {
+    assert!(is_sensor_cap("layout.inspect.background"));
+    assert!(!default_ceiling_names().contains("layout.inspect.background"));
+
+    let mut ceiling = default_ceiling_names();
+    ceiling.insert("layout.inspect.background".to_owned());
+
+    // Even when inside an explicit ceiling, wildcard `*` and grant-on-use refuse it.
+    let mut star_ledger = CapLedger::new(BTreeSet::from(["*".to_owned()]), true);
+    star_ledger.set_allowed(ceiling.clone());
+    assert!(!star_ledger.is_granted("layout.inspect.background"));
+    assert!(
+        !star_ledger
+            .effective()
+            .contains("layout.inspect.background")
+    );
+    assert_eq!(
+        star_ledger.decide("layout.inspect.background"),
+        Decision::Deny(CapError::consent_required())
+    );
+
+    // Explicit grant + explicit ceiling permits it.
+    let mut explicit_ledger = CapLedger::new(
+        BTreeSet::from(["layout.inspect.background".to_owned()]),
+        false,
+    );
+    explicit_ledger.set_allowed(ceiling);
+    assert_eq!(
+        explicit_ledger.decide("layout.inspect.background"),
+        Decision::Allow
+    );
+}
+
+#[test]
+#[allow(clippy::expect_used)]
+fn the_compile_gate_controls_all_six_new_pure_platform_modules() {
+    let new_modules = ["Term", "Ui", "Line", "LayoutPure", "Qr", "Pdf"];
+    let module_list: Vec<String> = new_modules.iter().map(|m| (*m).to_owned()).collect();
+    let defaults = default_ceiling_names();
+    let granted_all: Vec<String> = defaults.iter().cloned().collect();
+
+    for module in new_modules {
+        let manifest = PROVIDER_REGISTRY.get(module).expect(module);
+        assert_eq!(manifest.kind, ProviderKind::PlatformModule, "{module}");
+        let spec = spec_importing(module);
+
+        // Ungranted: compile gate refuses the import.
+        assert!(
+            check_imports(&spec, &module_list, &[]).is_err(),
+            "ungranted import of {module} must be refused"
+        );
+        // Granted in default ceiling: compile gate admits it.
+        assert!(
+            check_imports(&spec, &module_list, &granted_all).is_ok(),
+            "granted import of {module} must pass the compile gate"
+        );
+    }
 }

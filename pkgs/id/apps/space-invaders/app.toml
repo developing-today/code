@@ -1,0 +1,21 @@
+[app]
+id = "space-invaders"
+name = "Space Invaders"
+version = "0.1.0"
+description = "A single-player Roc world arcade game."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/space-invaders"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = false
+wasm_bundle = "web/space-invaders-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

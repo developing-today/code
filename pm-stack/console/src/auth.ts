@@ -15,6 +15,7 @@
 // no edge headers) is a process on this machine and is the owner: such
 // a process already has the owner's shell.
 import type { Config, Issuer } from "./config.ts";
+import { timed, unread } from "./timed.ts";
 
 export interface Identity {
   /** Issuer name, or "loopback". */
@@ -43,6 +44,11 @@ const JWKS_TTL_MS = 10 * 60_000;
 const JWKS_REFRESH_COOLDOWN_MS = 30_000;
 const JWKS_FETCH_TIMEOUT_MS = 5_000;
 const SKEW_MS = 60_000;
+/** The issuers' key sets. Module memory only, by decision: each object
+ * starting asks its issuer again (one public request, cached ten
+ * minutes while the object lasts), and sharing keys across objects
+ * would need storage reads on every request to save one cacheable
+ * fetch per object lifetime. */
 const jwksCache = new Map<string, { at: number; keys: Jwk[] }>();
 const jwksInFlight = new Map<string, Promise<Jwk[]>>();
 
@@ -62,15 +68,18 @@ async function jwks(uri: string, fetchImpl: FetchLike, now: number, force = fals
   if (hit && now - hit.at < (force ? JWKS_REFRESH_COOLDOWN_MS : JWKS_TTL_MS)) return hit.keys;
   const pending = jwksInFlight.get(uri);
   if (pending) return pending;
-  const request = (async () => {
-    const res = await fetchImpl(uri, { signal: AbortSignal.timeout(JWKS_FETCH_TIMEOUT_MS) });
-    if (!res.ok) throw new Error(`key set fetch failed: http ${res.status}`);
+  const request = timed(JWKS_FETCH_TIMEOUT_MS, async (signal) => {
+    const res = await fetchImpl(uri, { signal });
+    if (!res.ok) {
+      unread(res);
+      throw new Error(`key set fetch failed: http ${res.status}`);
+    }
     const body = (await res.json()) as { keys?: unknown };
     if (!Array.isArray(body.keys)) throw new Error("key set has no keys");
     const keys = body.keys as Jwk[];
     jwksCache.set(uri, { at: now, keys });
     return keys;
-  })();
+  });
   jwksInFlight.set(uri, request);
   try {
     return await request;
@@ -79,7 +88,7 @@ async function jwks(uri: string, fetchImpl: FetchLike, now: number, force = fals
   }
 }
 
-function b64url(text: string): Uint8Array {
+function b64url(text: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]*$/.test(text)) throw new Error("not base64url");
   const pad = text.length % 4 === 0 ? "" : "=".repeat(4 - (text.length % 4));
   const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/") + pad);
@@ -172,6 +181,16 @@ export function cameThroughEdge(req: Request): boolean {
   return !isLoopbackHost(req.headers.get("host")) || EDGE_HEADERS.some((h) => req.headers.has(h));
 }
 
+/** Tailscale Serve is the only remote path to this loopback listener that
+ * may supply a Tailscale identity. Serve strips incoming values of these
+ * identity headers and writes the authenticated user's login itself. */
+export function isTailscaleServeRequest(req: Request, peer: string | null | undefined): boolean {
+  const host = (req.headers.get("host") ?? "").toLowerCase().replace(/:\d+$/, "");
+  return (
+    isLoopbackAddress(peer) && host.endsWith(".ts.net") && Boolean(req.headers.get("Tailscale-User-Login")?.trim())
+  );
+}
+
 function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
     const i = part.indexOf("=");
@@ -237,6 +256,11 @@ export async function identify(
     return authorize(claims, issuer.name, cfg);
   }
   if (sawToken) throw new AuthError(401, "the presented token was not accepted");
+  if (isTailscaleServeRequest(req, opts.peer)) {
+    const email = req.headers.get("Tailscale-User-Login")!.trim().toLowerCase();
+    if (!cfg.owners.includes(email)) throw new AuthError(403, "this Tailscale identity is not the owner");
+    return { via: "tailscale-serve", email };
+  }
   // Local means the connection itself came from this machine. The Host
   // and forwarding headers are the caller's to write, so they can only
   // take the local identity away, never grant it.

@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Closure watchdog (code#10105) — reopen issues automation wrongly closes.
+
+The developing-today[bot] status automation (Kaneo's GitHub sync) has
+closed issues seconds after a PR merge that merely *referenced* them —
+no closing keyword, work deliberately left open (defect #7610, fixed at
+the source 2026-11-14 by moving Kaneo's onPRMerge transition to
+in-review, and asserted continuously by pm-stack/kaneo-sync-guard.py).
+This watchdog is the outer safety net for every close path the guard
+cannot see (a re-connect restoring the upstream default, a task moved
+to Done inside Kaneo, a future regression): it polls recent issue-close
+events in the app-covered repos and reopens an automation close when
+
+  (a) the issue still has OPEN native sub-issues, or
+  (b) the closing PR referenced the issue WITHOUT a closing keyword
+      (Closes/Fixes/Resolves #n) in its title/body — a Refs-only merge.
+
+On a wrongful close it reopens the issue, removes the status:done
+label, and posts a short evidence comment naming the closing actor,
+the close time, the closing PR, and which rule fired.
+
+Legitimate closes are left untouched: a closing keyword in the closing
+PR makes the close legitimate, and a human close (including a human
+close within HUMAN_GUARD_SECONDS before a bot echo close) is never
+reopened.
+
+State is a JSON watermark file: per repo, the newest close-event time
+processed. Each close event is processed once; the watermark advances
+past skipped events too.
+
+The original 2026-11-14 implementation lived only in the Muse sandbox
+(~/workspace/closure-watchdog/) and was lost in the 2026-11-21 sandbox
+recovery — the live cron job and the script both vanished while
+doc/fleet-schedule-registry.md kept listing the job as enabled. This
+repo-owned copy is the durable replacement; the sandbox cron job runs
+it from a checkout of this repo.
+
+Run (gh CLI only, on the Muse sandbox):
+  python3 pm-stack/closure-watchdog.py [--dry-run] [--state PATH]
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+REPOS = [
+    "developing-today/code",
+    "developing-today-forks/opencode",
+    "developing-today-forks/openchamber",
+]
+
+# Actors whose closes this watchdog polices. Human closes are never
+# reopened; other bots are left alone unless listed here.
+AUTOMATION_ACTORS = {"developing-today[bot]"}
+
+DONE_LABEL = "status:done"
+
+# A human close this many seconds before a bot close marks the bot
+# close as an echo of the human's action, not an automation decision.
+HUMAN_GUARD_SECONDS = 120
+
+# A merged PR counts as the closing PR when it merged within this
+# window before the close (the observed bot closes land seconds after
+# the merge; the window is generous to timeline read lag).
+PR_MERGE_WINDOW_SECONDS = 900
+
+# Re-scan overlap behind the watermark so a close whose timeline read
+# lagged a run is still seen exactly once (the watermark comparison,
+# not the scan window, decides what is new).
+SCAN_OVERLAP_SECONDS = 3600
+
+# Hard bound on every gh subprocess call (#18151). The fleet gh cache
+# daemon has an accepts-but-never-answers failure mode; with no
+# timeout one wedged call hung the whole watchdog run silently until
+# the cron job's own timeout killed it, and because state was saved
+# only at the very end, every later run restarted from the same
+# watermarks — a livelock. A bounded call surfaces as a named error.
+GH_TIMEOUT_SECONDS = 30
+
+CLOSING_KEYWORD = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.IGNORECASE
+)
+
+
+def parse_iso(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def has_closing_keyword(text, issue_number):
+    """True when text carries a closing keyword for this issue."""
+    if not text:
+        return False
+    return any(int(m.group(1)) == issue_number for m in CLOSING_KEYWORD.finditer(text))
+
+
+def find_closing_pr(events, close_time):
+    """The merged PR whose merge most plausibly triggered this close.
+
+    Timeline cross-referenced events carry the source issue; a source
+    that is a pull request merged inside the window before the close
+    qualifies. The latest such merge wins.
+    """
+    best = None
+    for ev in events:
+        if ev.get("event") != "cross-referenced":
+            continue
+        src = (ev.get("source") or {}).get("issue") or {}
+        pr = src.get("pull_request") or {}
+        merged_at = pr.get("merged_at")
+        if not merged_at:
+            continue
+        delta = (close_time - parse_iso(merged_at)).total_seconds()
+        if 0 <= delta <= PR_MERGE_WINDOW_SECONDS:
+            if best is None or merged_at > best["merged_at"]:
+                best = {
+                    "number": src.get("number"),
+                    "title": src.get("title") or "",
+                    "body": src.get("body") or "",
+                    "merged_at": merged_at,
+                }
+    return best
+
+
+def decide_close(
+    *, actor, human_close_before, open_sub_issues, closing_pr, issue_number
+):
+    """Verdict for one close event.
+
+    Returns (rules_fired, reason). A non-empty rules_fired means the
+    close is wrongful and the issue must be reopened; an empty list
+    with a reason means the close is left untouched.
+    """
+    if actor not in AUTOMATION_ACTORS:
+        return [], f"close actor {actor!r} is not a policed automation"
+    if human_close_before:
+        return [], "human close inside the guard window before this bot close"
+    rules = []
+    if open_sub_issues > 0:
+        rules.append("open-sub-issues")
+    if closing_pr is not None and not has_closing_keyword(
+        f"{closing_pr['title']}\n{closing_pr['body']}", issue_number
+    ):
+        rules.append("refs-only-merge")
+    if rules:
+        return rules, "wrongful automation close"
+    if closing_pr is not None:
+        return [], "closing PR carries a closing keyword for this issue"
+    return [], "no open sub-issues and no linked merged PR"
+
+
+def evidence_comment(*, actor, closed_at, closing_pr, rules):
+    lines = [
+        "Closure watchdog (#10105): reopening this issue — it was closed "
+        f"by {actor} at {closed_at} and the close matches the wrongful-close "
+        "rule(s): " + ", ".join(rules) + ".",
+    ]
+    if closing_pr is not None:
+        lines.append(
+            f"Closing PR: #{closing_pr['number']} (merged {closing_pr['merged_at']})."
+        )
+    if "open-sub-issues" in rules:
+        lines.append("The issue still has open sub-issues.")
+    if "refs-only-merge" in rules:
+        lines.append(
+            "The closing PR referenced this issue without a closing keyword "
+            "(Closes/Fixes/Resolves) — a Refs-only merge must not close it."
+        )
+    return "\n".join(lines)
+
+
+class GhClient:
+    """The gh boundary. Tests replace this with an in-memory fake."""
+
+    def run(self, args, check=True):
+        try:
+            out = subprocess.run(
+                ["gh"] + args,
+                capture_output=True,
+                text=True,
+                timeout=GH_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                f"gh {' '.join(args[:3])} timed out after "
+                f"{GH_TIMEOUT_SECONDS}s (wedged gh call, #18151)"
+            ) from None
+        if check and out.returncode != 0:
+            raise RuntimeError(
+                f"gh {' '.join(args[:3])} failed: {out.stderr.strip()[:300]}"
+            )
+        return out
+
+    def api(self, path):
+        out = self.run(["api", path])
+        return json.loads(out.stdout) if out.stdout.strip() else None
+
+    def recently_closed_issues(self, repo, since_iso):
+        # Percent-encode the query: since_iso carries a "+00:00" UTC
+        # offset, and a raw "+" in a query string decodes as a space,
+        # which makes GitHub silently return an empty list (found
+        # live 2026-11-25 during the #10105 fixture verification --
+        # the watchdog saw no closes at all).
+        # Paginate through every page (#18190): the list is sorted by
+        # updated_at ascending and `since` filters on updated_at, not
+        # closed_at, so a busy repo has more than one page of closed
+        # issues updated since the watermark — old closes re-touched
+        # by later activity fill the early pages. Reading only page 1
+        # pinned the developing-today/code watermark at 2026-11-25:
+        # current closes sit on later pages and were never examined,
+        # so the watermark never advanced. The fork repos have few
+        # enough closed issues that one page sufficed, which is why
+        # only the code watermark was stuck.
+        issues = []
+        page = 1
+        while True:
+            query = urllib.parse.urlencode(
+                {
+                    "state": "closed",
+                    "since": since_iso,
+                    "sort": "updated",
+                    "direction": "asc",
+                    "per_page": 100,
+                    "page": page,
+                }
+            )
+            batch = self.api(f"repos/{repo}/issues?{query}") or []
+            issues.extend(i for i in batch if "pull_request" not in i)
+            if len(batch) < 100:
+                return issues
+            page += 1
+
+    def timeline(self, repo, number):
+        return self.api(f"repos/{repo}/issues/{number}/timeline?per_page=100") or []
+
+    def open_sub_issue_count(self, repo, number):
+        subs = self.api(f"repos/{repo}/issues/{number}/sub_issues?per_page=100") or []
+        return sum(1 for s in subs if s.get("state") == "open")
+
+    def reopen(self, repo, number):
+        self.run(
+            ["api", "-X", "PATCH", f"repos/{repo}/issues/{number}", "-f", "state=open"]
+        )
+
+    def remove_label(self, repo, number, label):
+        self.run(
+            ["api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{label}"],
+            check=False,
+        )
+
+    def comment(self, repo, number, body):
+        self.run(
+            [
+                "api",
+                "-X",
+                "POST",
+                f"repos/{repo}/issues/{number}/comments",
+                "-f",
+                f"body={body}",
+            ]
+        )
+
+
+def latest_close(events):
+    """(closed_at_iso, actor, human_close_before) of the newest close."""
+    closes = [e for e in events if e.get("event") == "closed"]
+    if not closes:
+        return None
+    last = max(closes, key=lambda e: e["created_at"])
+    close_time = parse_iso(last["created_at"])
+    human_before = any(
+        e is not last
+        and (e.get("actor") or {}).get("login") not in AUTOMATION_ACTORS
+        and 0
+        <= (close_time - parse_iso(e["created_at"])).total_seconds()
+        <= HUMAN_GUARD_SECONDS
+        for e in closes
+    )
+    return last["created_at"], (last.get("actor") or {}).get("login"), human_before
+
+
+def _read_with_retry(read, repo, number):
+    """One retry for a per-issue gh read (#18190): a single wedged
+    call is often transient, and the retry is what lets the caller
+    distinguish a blip from a genuinely stuck call before skipping."""
+    try:
+        return read(repo, number)
+    except RuntimeError:
+        return read(repo, number)
+
+
+def process_repo(client, repo, watermark_iso, dry_run=False):
+    """Process every close newer than the watermark.
+
+    Returns (actions, new_watermark_iso). actions is a list of dicts
+    describing each reopen performed (or, in dry-run, that would be
+    performed). The watermark advances past every close examined,
+    fired or skipped, so each close is processed once.
+
+    A per-issue gh failure (e.g. a timeline call timing out, #18190)
+    is NOT fatal: the read is retried once, then the issue is logged
+    and skipped and the run continues with the remaining issues. A
+    skipped close is not "examined", so the watermark never advances
+    past it — it is re-examined on the next run.
+    """
+    if watermark_iso:
+        since = parse_iso(watermark_iso) - timedelta(seconds=SCAN_OVERLAP_SECONDS)
+    else:
+        since = datetime.now(timezone.utc) - timedelta(hours=1)
+    actions = []
+    examined = []
+    skip_floor = None
+    issues = client.recently_closed_issues(repo, since.isoformat())
+    print(
+        f"closure-watchdog: {repo}: {len(issues)} recently closed "
+        f"issue(s) since {since.isoformat()} (watermark {watermark_iso})",
+        flush=True,
+    )
+    for issue in issues:
+        number = issue["number"]
+        closed_at = None
+        try:
+            events = _read_with_retry(client.timeline, repo, number)
+            close = latest_close(events)
+            if close is None:
+                continue
+            closed_at, actor, human_before = close
+            if watermark_iso and closed_at <= watermark_iso:
+                continue
+            # Progress as each close is examined (#18151): if the run is
+            # killed later, the output shows exactly where it stalled.
+            print(
+                f"closure-watchdog: {repo}#{number} closed by {actor} at {closed_at}",
+                flush=True,
+            )
+            closing_pr = find_closing_pr(events, parse_iso(closed_at))
+            # Cheapest-first (#18151): the sub_issues call is a per-issue
+            # gh request, and decide_close can only fire for a policed
+            # automation actor with no human close in the guard window —
+            # every other close is left untouched regardless of its open
+            # sub-issues, so only fetch the count when it can matter.
+            if actor in AUTOMATION_ACTORS and not human_before:
+                open_subs = _read_with_retry(client.open_sub_issue_count, repo, number)
+            else:
+                open_subs = 0
+        except RuntimeError as exc:
+            # Non-fatal (#18190): log, skip, and cap the watermark at
+            # this close so it is re-examined next run. The close time
+            # comes from the timeline when it was read, else from the
+            # issue list entry itself.
+            skipped_at = closed_at or issue.get("closed_at")
+            print(
+                f"closure-watchdog: {repo}#{number} SKIPPED — {exc}",
+                flush=True,
+            )
+            if skipped_at and (skip_floor is None or skipped_at < skip_floor):
+                skip_floor = skipped_at
+            continue
+        examined.append(closed_at)
+        rules, _reason = decide_close(
+            actor=actor,
+            human_close_before=human_before,
+            open_sub_issues=open_subs,
+            closing_pr=closing_pr,
+            issue_number=number,
+        )
+        if not rules:
+            continue
+        action = {
+            "repo": repo,
+            "issue": number,
+            "actor": actor,
+            "closed_at": closed_at,
+            "closing_pr": closing_pr["number"] if closing_pr else None,
+            "rules": rules,
+            "dry_run": dry_run,
+        }
+        if not dry_run:
+            client.reopen(repo, number)
+            client.remove_label(repo, number, DONE_LABEL)
+            client.comment(
+                repo,
+                number,
+                evidence_comment(
+                    actor=actor,
+                    closed_at=closed_at,
+                    closing_pr=closing_pr,
+                    rules=rules,
+                ),
+            )
+        actions.append(action)
+    if skip_floor is not None:
+        before_skip = [c for c in examined if c < skip_floor]
+        new_watermark = max(before_skip) if before_skip else watermark_iso
+    elif examined:
+        new_watermark = max(examined)
+    else:
+        new_watermark = watermark_iso
+    return actions, new_watermark
+
+
+def load_state(path):
+    if path and Path(path).exists():
+        return json.loads(Path(path).read_text())
+    return {}
+
+
+def save_state(path, state):
+    if path:
+        # Atomic write (#19279): write a sibling temp file, fsync,
+        # then rename over the target — the same temp-file + rename
+        # pattern as host-health-collector / invariant-sweeper. A
+        # truncate-in-place write here could leave the watermark
+        # file empty or half-written if the run is killed mid-save,
+        # and load_state would then raise on the unparsable file,
+        # defeating the per-repo crash-resume design (#18151). A
+        # leftover .tmp from a crashed save is ignored by load_state
+        # (it reads only the target path) and overwritten next save.
+        target = Path(path)
+        tmp = target.with_name(target.name + ".tmp")
+        with tmp.open("w") as fh:
+            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(target)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report wrongful closes without reopening",
+    )
+    ap.add_argument(
+        "--state",
+        default=str(Path(__file__).with_name("state.json")),
+        help="watermark state file (default: state.json beside the script)",
+    )
+    ap.add_argument(
+        "--repo",
+        action="append",
+        dest="repos",
+        help="repo to police (repeatable; default: the app-covered set)",
+    )
+    args = ap.parse_args(argv)
+
+    state = load_state(args.state)
+    client = GhClient()
+    total = 0
+    for repo in args.repos or REPOS:
+        actions, new_watermark = process_repo(
+            client, repo, state.get(repo), dry_run=args.dry_run
+        )
+        state[repo] = new_watermark
+        # Save per repo, as each repo finishes (#18151): a run killed
+        # mid-way (timeout, restart) keeps the progress it made
+        # instead of restarting every repo from the same watermarks.
+        if not args.dry_run:
+            save_state(args.state, state)
+        total += len(actions)
+        for a in actions:
+            verb = "WOULD REOPEN" if a["dry_run"] else "REOPENED"
+            print(
+                f"{verb} {a['repo']}#{a['issue']} closed by {a['actor']} "
+                f"at {a['closed_at']} rules={','.join(a['rules'])} "
+                f"closing_pr={a['closing_pr']}"
+            )
+    if not args.dry_run:
+        save_state(args.state, state)
+    print(f"closure-watchdog: {total} wrongful close(s) handled")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

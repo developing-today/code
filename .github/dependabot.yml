@@ -18,17 +18,144 @@ updates:
       github-actions:
         patterns: ["*"]
   - package-ecosystem: "npm"
-    directory: "/"
+    directories:
+      - "/infra/github-backup/rehost/worker"
+      - "/infra/github-backup/worker"
+      - "/nixos/services/id-mail/worker"
+      - "/.opencode"
+      - "/.opencode/plugin/shell-strategy"
+      - "/pkgs/bedside-and-away"
+      - "/pkgs/cf-container-hello"
+      - "/pkgs/cold-store-reaper/worker"
+      - "/pkgs/d1-gateway/worker"
+      - "/pkgs/desktop-commander/worker"
+      - "/pkgs/dot-bridge/site"
+      - "/pkgs/fleet/hosted-worker"
+      - "/pkgs/github-ci/worker"
+      - "/pkgs/hosted-primitives"
+      - "/pkgs/id/browser"
+      - "/pkgs/identity/web"
+      - "/pkgs/id/hosted-worker"
+      - "/pkgs/id/tests/e2e_multiplatform"
+      - "/pkgs/id/worker-poc"
+      - "/pkgs/lab-ops-hub"
+      - "/pkgs/mcpx/worker"
+      - "/pkgs/message-bridge/worker"
+      - "/pkgs/pkarr-worker"
+      - "/pkgs/pkarr-worker/gha-toolchain"
+      - "/pkgs/web-gen-api-axum/end2end"
+      - "/pkgs/web-gen-api/end2end"
+      - "/pm-stack/console"
+      - "/pm-stack/console/edge"
+      - "/pm-stack/decision-events-worker"
+      - "/pm-stack/notify-relay"
+      - "/pm-stack/private-laptop-bridge"
+      - "/scripts/muse/handoff/worker"
     schedule:
       interval: "weekly"
+    # Tarball-built npm packages (#14164): the Nix build pins a fixed
+    # registry tarball `src` plus a vendored lockfile, so a Dependabot
+    # lockfile-only bump cannot build (tarball-pin skew, stale
+    # npmDepsHash). These dirs stay excluded; bump them manually per
+    # each default.nix header (version + hash, regenerate lock,
+    # refresh npmDepsHash). Keep these tarball-built paths out of the
+    # scheduled npm directories even when a security-update manifest
+    # mirror exists. command-code has a stripped package.json mirror so
+    # its lock-only security job can read the dependency file; it is not
+    # a scheduled version-update target because the Nix hash must move
+    # with its lock. Every lock-only directory in the class now carries
+    # the matching package.json mirror (pkgs/wrangler was the last,
+    # #18265); a future lock-only directory needs one before security
+    # updates can read it.
+    # Tarball-built paths: pkgs/wrangler, pkgs/command-code,
+    # pkgs/desktop-commander (same tarball + vendored-lock shape). Keep the
+    # explicitly enumerated npm directories below limited to tracked manifests;
+    # do not add "/" here.
+    # Audit 2026-11-29 (#14195, lane 0415-F): the full tarball + vendored-lock
+    # + npmDepsHash class is exactly the six dirs in exclude-paths below
+    # (pkgs/cf, pkgs/grok-cli, pkgs/supergateway, pkgs/wrangler,
+    # pkgs/command-code, pkgs/desktop-commander) — no others exist. Checked
+    # and cleared: tarball-only dirs with no package.json/lockfile for
+    # Dependabot to bump (pkgs/claude-code, pkgs/pi-coding-agent,
+    # pkgs/ready-for-agent, pkgs/vercel-cli); first-party src=./. packages
+    # whose lockfile is a real source artifact (pkgs/cf-container-hello,
+    # pkgs/cold-store-reaper/worker, pkgs/lab-ops-hub) — those bumps are
+    # legitimate and rely on the #14496 gate + same-PR hash refresh, not
+    # exclusion; bun2nix-generated dep sets (pkgs/id/*/bun.nix), which are
+    # regenerated from bun.lock by tooling.
+    # because Dependabot's security-update discovery can still select a
+    # lock-only directory and then fail if its package.json is absent.
     exclude-paths:
+      - "pkgs/cf/**"
       - "pkgs/grok-cli/**"
+      - "pkgs/supergateway/**"
+      - "pkgs/wrangler/**"
+      - "pkgs/command-code/**"
+      - "pkgs/desktop-commander/package.json"
+      - "pkgs/desktop-commander/package-lock.json"
       - "pm-stack/voice-line-worker/**"
     groups:
       npm:
         patterns: ["*"]
+  # pkgs/grok-cli needs its own entry for one ignore (#15492): it is
+  # exclude-paths'd out of the shared npm entry above (tarball-built), so
+  # no entry's ignore reaches its security-update jobs, and Dependabot
+  # keeps failing security_update_not_possible for decode-uri-component
+  # there. The shipped tree is not vulnerable: pkgs/grok-cli/package.json
+  # overrides decode-uri-component to ^0.5.1 and its package-lock.json
+  # resolves node_modules/decode-uri-component to 0.5.1 (the advisory
+  # covers <=0.2.2, pulled in at ^0.2.2 by query-string via
+  # @coinbase/agentkit); the security updater does not credit the
+  # override-pinned resolution. open-pull-requests-limit: 0 keeps this
+  # entry from opening version-update PRs for the tarball-built
+  # directory — it exists only to carry the ignore to security updates.
+  - package-ecosystem: "npm"
+    directory: "/pkgs/grok-cli"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "decode-uri-component"
+  # atlas-search/worker is split out of the shared npm entry: its test
+  # pool (@cloudflare/vitest-pool-workers 0.23, the latest release)
+  # requires vitest ^4.1.0, and the grouped bump has twice proposed
+  # vitest 5 there, silently breaking the worker suite (#16880).
+  # vitest in this directory moves deliberately, with the pool.
+  - package-ecosystem: "npm"
+    directory: "/pkgs/atlas-search/worker"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "vitest"
+        versions: ["5.x"]
+    groups:
+      npm-atlas-search-worker:
+        patterns: ["*"]
+  # The id e2e suite runs Playwright against nixpkgs' playwright-driver
+  # browsers, so @playwright/test must stay on the nixpkgs driver version
+  # (1.63.0 today). A bump past it looks for browser revisions the Nix
+  # link farm doesn't have and fails every e2e spec (#13843). Move it
+  # with the flake's nixpkgs, not on its own.
   - package-ecosystem: "bun"
-    directory: "/pm-stack/voice-line-worker"
+    directory: "/pkgs/id/e2e"
+    schedule:
+      interval: "weekly"
+    groups:
+      bun:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "@playwright/test"
+  - package-ecosystem: "bun"
+    directories:
+      - "/pkgs/fleet/conductor-hosted"
+      - "/pkgs/id/web"
+      - "/pkgs/mcpx/plugin/opencode"
+      - "/pm-stack/aggregator"
+      - "/pm-stack/dispatch"
+      - "/pm-stack/dispatch-hosted"
+      - "/pm-stack/pm-service"
+      - "/pm-stack/projector"
+      - "/pm-stack/voice-line-worker"
     schedule:
       interval: "weekly"
     groups:
@@ -53,6 +180,43 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    ignore:
+      # bevy and bevy_ecs must move together: id-bevy-bridge pins bevy_ecs
+      # while the presenter and native shell take it through bevy. A grouped
+      # bump that moves one and not the other splits bevy_ecs in the lock and
+      # breaks the presenter (#13843). Bevy 0.x minors are breaking, so they
+      # are bumped by hand, together, behind `just test-bevy-bridge`.
+      - dependency-name: "bevy"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "bevy_*"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # jni 0.x minors change the JNIEnv API that id-android-remote's
+      # android_jni.rs calls, and nothing in PR CI compiles that file for an
+      # Android target. Bump it by hand and check it with the id shell
+      # release's Android leg (id-shell-release.yml, platform android).
+      - dependency-name: "jni"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # iroh-blobs and iroh-gossip must move with iroh-docs, which pins
+      # them: a grouped bump that moves them alone puts two iroh-blobs
+      # versions in the lock and id-store stops compiling (#18039, #19398).
+      # They are bumped by hand, together, once iroh-docs moves.
+      - dependency-name: "iroh-blobs"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "iroh-gossip"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # n0-mainline must move with iroh-mainline-address-lookup, which pins
+      # it for tests/dht_testnet.rs. The same grouped bump (#19398) moved the
+      # plain dev-dependency to 0.8, the version the renamed n0-mainline-08
+      # already names, and cargo metadata refused the workspace ("depends on
+      # crate n0-mainline v0.8.0 multiple times with different names").
+      - dependency-name: "n0-mainline"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
@@ -75,6 +239,12 @@ updates:
       - "/pkgs/tea"
     schedule:
       interval: "weekly"
+    # charmbracelet/ssh v0.4.x+ declares itself as charm.land/ssh, so
+    # Dependabot's gomod update fails the module-path check in chat,
+    # identity, launcher and tea (run 45347745147). Ignored until the
+    # imports move to charm.land/ssh deliberately.
+    ignore:
+      - dependency-name: "github.com/charmbracelet/ssh"
     groups:
       gomod:
         patterns: ["*"]

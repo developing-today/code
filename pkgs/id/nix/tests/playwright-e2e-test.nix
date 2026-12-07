@@ -17,8 +17,21 @@
   idPackage,
   e2eTestRunner,
   playwrightBrowsers,
+  signedWorldFixture,
 }:
 let
+  # Additional disposable signed worlds: never replace the existing file/iroh
+  # lobby services. Browser consent/matrix wiring is a separate slice (#19744).
+  signedFixtureService = port: host: {
+    description = "Disposable signed world test fixture";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStart = "${signedWorldFixture}/bin/signed_world_e2e ${toString port} screen --bind 0.0.0.0 --allowed-host ${host}";
+      DynamicUser = true;
+      PrivateTmp = true;
+    };
+  };
+
   # World E2E (#1322): the world-surface spec joins the lobby world, so every
   # server instance hosts it with the roc-screen fixture program and the same
   # guest-invite admin token the spec expects by default
@@ -42,6 +55,12 @@ in
       imports = [ ../id-module.nix ];
 
       environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+      systemd.services.signed-world-primary = signedFixtureService 4183 "chromium_server";
+      systemd.services.signed-world-secondary = signedFixtureService 4185 "chromium_server";
+      networking.firewall.allowedTCPPorts = [
+        4183
+        4185
+      ];
 
       services.id = {
         package = idPackage;
@@ -76,6 +95,12 @@ in
       imports = [ ../id-module.nix ];
 
       environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+      systemd.services.signed-world-primary = signedFixtureService 4184 "firefox_server";
+      systemd.services.signed-world-secondary = signedFixtureService 4186 "firefox_server";
+      networking.firewall.allowedTCPPorts = [
+        4184
+        4186
+      ];
 
       services.id = {
         package = idPackage;
@@ -156,10 +181,103 @@ in
     # (nightly 40457980141: curl exit code 7 ~53s after VM start).
     # wait_until_succeeds retries until success or its timeout, covering
     # virtual-network/firewall bring-up skew.
-    chromium_client.wait_until_succeeds("curl -sf http://chromium_server:4173/")
-    chromium_client.wait_until_succeeds("curl -sf http://chromium_server:4175/")
-    firefox_client.wait_until_succeeds("curl -sf http://firefox_server:4174/")
-    firefox_client.wait_until_succeeds("curl -sf http://firefox_server:4176/")
+    #
+    # Each probe is a named, bounded wait (#1374; the #4913 legibility
+    # pattern from integration-test.nix): the target and deadline are
+    # logged before waiting, and a timeout fails with the server unit's
+    # status and journal tail attached, instead of the driver's bare
+    # "action timed out after N seconds" — the 40457980141 failure could
+    # only be diagnosed from pkarr/DNS noise in the same window, because
+    # the failure itself carried none of the server's state.
+    # The deadline is 120 s: the server-side unit/port waits above have
+    # already passed, so a probe only covers cross-VM network/firewall
+    # bring-up skew (the observed refusal fired ~53 s after VM start).
+    # A failed probe aborts the test, so one dead probe costs one
+    # deadline — not the driver's implicit 900 s default, which would
+    # eat most of this test's 1200 s globalTimeout before any
+    # Playwright suite ran.
+    READINESS_PROBE_DEADLINE_SECONDS = 120
+
+    def wait_for_cross_vm_server(client, server, target, unit):
+        print(
+            f"[id-playwright-e2e] waiting on {target} "
+            f"(probe from {client.name}, unit {unit} on {server.name}); "
+            f"deadline {READINESS_PROBE_DEADLINE_SECONDS}s",
+            flush=True,
+        )
+        try:
+            client.wait_until_succeeds(
+                f"curl -sf {target}",
+                timeout=READINESS_PROBE_DEADLINE_SECONDS,
+            )
+        except Exception:
+            unit_status = server.execute(
+                f"systemctl status {unit} --no-pager", check_return=False
+            )[1]
+            unit_journal = server.execute(
+                f"journalctl -u {unit} --no-pager -n 50", check_return=False
+            )[1]
+            raise AssertionError(
+                f"[id-playwright-e2e] {target} not reachable from "
+                f"{client.name} after {READINESS_PROBE_DEADLINE_SECONDS}s\n"
+                f"--- systemctl status {unit} (on {server.name}) ---\n"
+                f"{unit_status}\n"
+                f"--- journalctl -u {unit} -n 50 (on {server.name}) ---\n"
+                f"{unit_journal}"
+            )
+
+    wait_for_cross_vm_server(
+        chromium_client,
+        chromium_server,
+        "http://chromium_server:4173/",
+        "id-primary.service",
+    )
+    wait_for_cross_vm_server(
+        chromium_client,
+        chromium_server,
+        "http://chromium_server:4175/",
+        "id-secondary.service",
+    )
+    wait_for_cross_vm_server(
+        firefox_client,
+        firefox_server,
+        "http://firefox_server:4174/",
+        "id-primary.service",
+    )
+    wait_for_cross_vm_server(
+        firefox_client,
+        firefox_server,
+        "http://firefox_server:4176/",
+        "id-secondary.service",
+    )
+
+    # Signed fixture startup is checked from the separate browser VMs, not
+    # inside the build sandbox. Each process installs its own freshly signed
+    # bundle/trust key before serving. This is HTTP smoke, not consent proof.
+    for client, server, host, ports in [
+        (chromium_client, chromium_server, "chromium_server", [4183, 4185]),
+        (firefox_client, firefox_server, "firefox_server", [4184, 4186]),
+    ]:
+        for suffix, port in zip(["primary", "secondary"], ports):
+            unit = f"signed-world-{suffix}.service"
+            server.wait_for_unit(unit)
+            server.wait_for_open_port(port)
+            wait_for_cross_vm_server(client, server, f"http://{host}:{port}/world", unit)
+            # Verify an actual manifest-referenced JS asset, not just HTML: the
+            # fixture binary must embed the web build for store-only execution.
+            html = client.succeed(f"curl -fsS http://{host}:{port}/world")
+            import re
+            scripts = re.findall("<script[^>]+src=\"([^\"]+\\.js)\"", html)
+            assert scripts, f"{unit} served no manifest-referenced JS asset"
+            asset = scripts[0]
+            assert not asset.startswith("/"), f"unexpected non-relative asset path: {asset}"
+            client.succeed(f"curl -fsS http://{host}:{port}/{asset}")
+            # Oracle: the normal Host middleware rejects an unlisted host.
+            status = client.succeed(
+                f"curl -s -o /dev/null -w '%{{http_code}}' "
+                f"-H 'Host: untrusted.invalid' http://{host}:{port}/world"
+            ).strip()
+            assert status == "421", f"{unit} on {host} accepted unexpected Host: {status}"
 
     # ── Helper: copy test runner to writable dir and run Playwright ────────
     # The e2eTestRunner is a read-only nix store path; Playwright needs to

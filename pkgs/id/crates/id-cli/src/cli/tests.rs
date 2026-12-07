@@ -135,6 +135,48 @@ fn test_cli_parse_no_args() {
     assert!(cli.log_level.is_none());
 }
 
+/// Oracle: the CLI contract maps retention and store flags without accepting
+/// values outside the store's unsigned 32-bit retention window.
+#[test]
+fn test_cli_parse_compact_retention() {
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            let cli = Cli::try_parse_from(["id", "compact"]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Some(Command::Compact { json: false, retain_recent })
+                    if retain_recent == crate::commands::compact::DEFAULT_RETAIN_RECENT
+            ));
+            let cli = Cli::try_parse_from([
+                "id",
+                "--event-store",
+                "events",
+                "compact",
+                "--retain-recent",
+                "0",
+                "--json",
+            ])
+            .unwrap();
+            assert_eq!(cli.event_store, Some(std::path::PathBuf::from("events")));
+            assert!(matches!(
+                cli.command,
+                Some(Command::Compact {
+                    json: true,
+                    retain_recent: 0
+                })
+            ));
+            for invalid in ["-1", "not-a-number", "4294967296"] {
+                assert!(
+                    Cli::try_parse_from(["id", "compact", "--retain-recent", invalid]).is_err()
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// Parse via `normalize_args` on a big-stack thread: building this
 /// CLI's clap tree is deep enough to overflow the default test
 /// thread stack (the #3059 parse tests below spawn a thread for the
@@ -299,6 +341,15 @@ fn test_cli_parse_serve() {
                 world_native,
                 allow_node,
                 open_writes,
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
                 ..
             } = args;
             assert!(!ephemeral);
@@ -306,7 +357,7 @@ fn test_cli_parse_serve() {
             assert!(!no_gossip);
             assert!(!web);
             assert_eq!(port, 3000);
-            assert!(bootstrap.is_empty());
+            assert_eq!(bootstrap, [] as [String; 0]);
             assert!(topic.is_none());
             assert!(topic_secret.is_none());
             assert!(!no_default_bootstrap);
@@ -324,15 +375,65 @@ fn test_cli_parse_serve() {
             assert_eq!(world_checkpoint_every, 1000);
             assert_eq!(world_max_open, 256);
             assert_eq!(world_max_sessions, 1024);
-            assert_eq!(world_idle_secs, 600);
+            assert_eq!(world_idle_secs, None);
             assert_eq!(world_boot_window_secs, 600);
-            assert!(world_caps.is_empty());
+            assert_eq!(world_caps, [] as [String; 0]);
             assert_eq!(world_cap_policy, "deny");
             assert!(roc_bin.is_none());
             assert!(roc_platform.is_none());
             assert!(!world_native);
-            assert!(allow_node.is_empty());
+            assert_eq!(allow_node, [] as [String; 0]);
             assert!(!open_writes);
+            assert!(apps_dir.is_none());
+            assert!(html_port.is_none());
+            assert!(gopher_port.is_none());
+            assert!(gemini_port.is_none());
+            assert!(telnet_port.is_none());
+            assert!(telnet_bind.is_none());
+            assert!(!telnet_allow_encrypted_overlay);
+            assert!(!telnet_line_mode);
+            assert!(telnet_app.is_none());
+        }
+        _ => panic!("Expected Serve command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_serve_protocol_listener_flags() {
+    let cli = Cli::parse_from([
+        "id",
+        "serve",
+        "--apps-dir",
+        "/tmp/custom-apps",
+        "--html-port",
+        "8081",
+        "--gopher-port",
+        "7070",
+        "--gemini-port",
+        "1965",
+        "--telnet-port",
+        "2323",
+        "--telnet-bind",
+        "127.0.0.1",
+        "--telnet-allow-encrypted-overlay",
+        "--telnet-line-mode",
+        "--telnet-app",
+        "tic-tac-toe",
+    ]);
+    match cli.command {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.apps_dir, Some(PathBuf::from("/tmp/custom-apps")));
+            assert_eq!(args.html_port, Some(8081));
+            assert_eq!(args.gopher_port, Some(7070));
+            assert_eq!(args.gemini_port, Some(1965));
+            assert_eq!(args.telnet_port, Some(2323));
+            assert_eq!(
+                args.telnet_bind,
+                Some("127.0.0.1".parse::<std::net::IpAddr>().unwrap())
+            );
+            assert!(args.telnet_allow_encrypted_overlay);
+            assert!(args.telnet_line_mode);
+            assert_eq!(args.telnet_app.as_deref(), Some("tic-tac-toe"));
         }
         _ => panic!("Expected Serve command"),
     }
@@ -363,7 +464,7 @@ fn test_cli_parse_serve_with_flags() {
             assert!(!no_gossip);
             assert!(!web);
             assert_eq!(port, 3000);
-            assert!(bootstrap.is_empty());
+            assert_eq!(bootstrap, [] as [String; 0]);
             assert!(topic.is_none());
             assert!(topic_secret.is_none());
             assert!(!no_default_bootstrap);
@@ -822,7 +923,7 @@ fn test_cli_parse_peers_default() {
             assert_eq!(depth, 1);
             assert_eq!(max_peers, 1000);
             assert_eq!(timeout, 30);
-            assert!(bootstrap.is_empty());
+            assert_eq!(bootstrap, [] as [String; 0]);
             assert!(topic.is_none());
             assert!(topic_secret.is_none());
             assert!(!no_default_bootstrap);
@@ -894,26 +995,73 @@ fn test_cli_parse_peers_rpc_with_depth() {
 }
 
 #[test]
-fn test_cli_peers_depth_rejects_negative_and_preserves_non_negative_values() {
-    for argv in [
-        vec!["id", "peers", "--depth=-1"],
-        vec!["id", "peers", "--depth", "-1"],
-    ] {
-        let err = Cli::try_parse_from(argv).unwrap_err();
-        assert!(
-            err.to_string().contains("depth"),
-            "error should name depth: {err}"
-        );
-    }
+fn test_cli_peers_depth_rejects_negative_inline_value() {
+    let err = Cli::try_parse_from(["id", "peers", "--depth=-1"]).unwrap_err();
+    assert!(
+        err.to_string().contains("depth"),
+        "error should name depth: {err}"
+    );
+}
 
-    for depth in ["0", "1", "2"] {
-        let cli = Cli::try_parse_from(["id", "peers", "--depth", depth]).unwrap();
-        match cli.command {
-            Some(Command::Peers { depth: parsed, .. }) => {
-                assert_eq!(parsed, depth.parse::<i32>().unwrap());
+#[test]
+fn test_cli_peers_depth_rejects_negative_separate_value() {
+    let err = Cli::try_parse_from(["id", "peers", "--depth", "-1"]).unwrap_err();
+    assert!(
+        err.to_string().contains("depth"),
+        "error should name depth: {err}"
+    );
+}
+
+#[test]
+fn test_cli_peers_depth_repeated_parse_sequence() {
+    // A sequence of derived Clap command parses overflows libtest's small
+    // default test-thread stack, although each invocation passes alone. Run
+    // the repeated sequence with an 8 MiB CLI-sized stack so it checks the
+    // parser inputs without failing on the test harness's stack limit.
+    std::thread::Builder::new()
+        .name("id-cli-peers-depth".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            for argv in [
+                vec!["id", "peers", "--depth=-1"],
+                vec!["id", "peers", "--depth", "-1"],
+            ] {
+                let err = Cli::try_parse_from(argv).unwrap_err();
+                assert!(
+                    err.to_string().contains("depth"),
+                    "error should name depth: {err}"
+                );
             }
-            _ => panic!("Expected Peers command"),
-        }
+
+            assert_peers_depth("0", 0);
+            assert_peers_depth("1", 1);
+            assert_peers_depth("2", 2);
+        })
+        .expect("start CLI-sized parser test thread")
+        .join()
+        .expect("CLI depth parser sequence should not overflow its stack");
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_zero() {
+    assert_peers_depth("0", 0);
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_one() {
+    assert_peers_depth("1", 1);
+}
+
+#[test]
+fn test_cli_peers_depth_accepts_two() {
+    assert_peers_depth("2", 2);
+}
+
+fn assert_peers_depth(input: &str, expected: i32) {
+    let cli = Cli::try_parse_from(["id", "peers", "--depth", input]).unwrap();
+    match cli.command {
+        Some(Command::Peers { depth, .. }) => assert_eq!(depth, expected),
+        _ => panic!("Expected Peers command"),
     }
 }
 
@@ -987,6 +1135,173 @@ fn test_cli_parse_doc_content() {
             assert_eq!(output, "out.txt");
         }
         _ => panic!("Expected Doc::Content command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_talk_post_and_list() {
+    let cli = Cli::parse_from([
+        "id",
+        "talk",
+        "post",
+        "abc123",
+        "needs a source",
+        "--supersedes",
+        "content/raw-blake3-256.00",
+    ]);
+    match cli.command {
+        Some(Command::Talk {
+            json,
+            command:
+                TalkCommand::Post {
+                    object,
+                    body,
+                    reply_to,
+                    supersedes,
+                },
+        }) => {
+            assert!(!json);
+            assert_eq!(object, "abc123");
+            assert_eq!(body, "needs a source");
+            assert_eq!(reply_to, None);
+            assert_eq!(supersedes.as_deref(), Some("content/raw-blake3-256.00"));
+        }
+        _ => panic!("Expected Talk::Post command"),
+    }
+
+    // `--json` is global to `talk`: it may follow the subcommand.
+    let cli = Cli::parse_from(["id", "talk", "list", "abc123", "--json"]);
+    match cli.command {
+        Some(Command::Talk {
+            json,
+            command: TalkCommand::List { object },
+        }) => {
+            assert!(json);
+            assert_eq!(object, "abc123");
+        }
+        _ => panic!("Expected Talk::List command"),
+    }
+
+    // A post needs its body.
+    assert!(Cli::try_parse_from(["id", "talk", "post", "abc123"]).is_err());
+}
+
+#[test]
+fn test_cli_parse_talk_thread_steps() {
+    let cli = Cli::parse_from([
+        "id",
+        "talk",
+        "propose",
+        "group1",
+        "object1/key1",
+        "--base",
+        "rev1",
+        "--content",
+        "blob1/key1",
+        "--thread",
+        "thread1",
+    ]);
+    match cli.command {
+        Some(Command::Talk {
+            command:
+                TalkCommand::Propose {
+                    group,
+                    object,
+                    base,
+                    content,
+                    thread,
+                    supersedes,
+                },
+            ..
+        }) => {
+            assert_eq!(group, "group1");
+            assert_eq!(object, "object1/key1");
+            assert_eq!(base, "rev1");
+            assert_eq!(content, "blob1/key1");
+            assert_eq!(thread, "thread1");
+            assert_eq!(supersedes, None);
+        }
+        _ => panic!("Expected Talk::Propose command"),
+    }
+
+    let cli = Cli::parse_from(["id", "talk", "resolve", "group1", "thread1", "--no-action"]);
+    match cli.command {
+        Some(Command::Talk {
+            command:
+                TalkCommand::Resolve {
+                    edit,
+                    object,
+                    decision,
+                    no_action,
+                    ..
+                },
+            ..
+        }) => {
+            assert!(no_action);
+            assert_eq!((edit, object, decision), (None, None, None));
+        }
+        _ => panic!("Expected Talk::Resolve command"),
+    }
+    // An edit names its object, and the outcomes exclude each other.
+    assert!(Cli::try_parse_from(["id", "talk", "resolve", "g", "t", "--edit", "e"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "talk",
+            "resolve",
+            "g",
+            "t",
+            "--decision",
+            "b",
+            "--no-action"
+        ])
+        .is_err()
+    );
+
+    let cli = Cli::parse_from([
+        "id",
+        "talk",
+        "accept",
+        "group1",
+        "proposal1",
+        "edit.md",
+        "--media-type",
+        "text/markdown",
+        "--parent",
+        "rev1",
+        "--parent",
+        "rev2",
+    ]);
+    match cli.command {
+        Some(Command::Talk {
+            command:
+                TalkCommand::Accept {
+                    proposal,
+                    file,
+                    media_type,
+                    parents,
+                    ..
+                },
+            ..
+        }) => {
+            assert_eq!(proposal, "proposal1");
+            assert_eq!(file, std::path::PathBuf::from("edit.md"));
+            assert_eq!(media_type, "text/markdown");
+            assert_eq!(parents, vec!["rev1".to_owned(), "rev2".to_owned()]);
+        }
+        _ => panic!("Expected Talk::Accept command"),
+    }
+
+    let cli = Cli::parse_from(["id", "talk", "threads", "group1", "--json"]);
+    match cli.command {
+        Some(Command::Talk {
+            json,
+            command: TalkCommand::Threads { group },
+        }) => {
+            assert!(json);
+            assert_eq!(group, "group1");
+        }
+        _ => panic!("Expected Talk::Threads command"),
     }
 }
 
@@ -1073,7 +1388,7 @@ fn test_cli_parse_show() {
             assert!(output.is_none());
             assert!(first.is_none());
             assert!(last.is_none());
-            assert!(exclude.is_empty());
+            assert_eq!(exclude, [] as [String; 0]);
         }
         _ => panic!("Expected Show command"),
     }
@@ -1487,6 +1802,26 @@ fn test_cli_parse_serve_no_default_topic() {
 #[test]
 fn test_cli_rejects_serve_replace_defaults() {
     assert!(Cli::try_parse_from(["id", "serve", "--replace-defaults"]).is_err());
+}
+
+#[test]
+fn test_cli_rejects_top_level_ls() {
+    // CLI-1 (#13363): top-level `list` has no `ls` alias in the clap
+    // parser; `ls` exists only in the REPL and on `tag list`.
+    assert!(Cli::try_parse_from(["id", "ls"]).is_err());
+}
+
+#[test]
+fn test_cli_parses_match_audit() {
+    // CLI-10 (#13363): `match-audit` parses in every build, like
+    // `world`; a build without the `sandbox` feature rejects it at
+    // dispatch time instead of at parse time.
+    let cli = Cli::try_parse_from(["id", "match-audit", "verify", "log.bin"])
+        .expect("match-audit verify should parse");
+    assert!(matches!(
+        cli.command,
+        Some(Command::MatchAudit(MatchAuditCommand::Verify { .. }))
+    ));
 }
 
 #[test]
@@ -2080,6 +2415,37 @@ fn test_cli_parse_gallery_dir_and_publish() {
 }
 
 #[test]
+fn test_cli_parse_serve_registry_lists() {
+    match Cli::parse_from([
+        "id",
+        "serve",
+        "--web",
+        "--registry-list",
+        "/lists",
+        "--registry-list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+    ])
+    .command
+    {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.registry_lists.len(), 2);
+            assert_eq!(args.registry_keys, ["ab"]);
+        }
+        _ => panic!("Expected Serve command"),
+    }
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--registry-list", "/lists"]).is_err(),
+        "the registry endpoint is a web surface"
+    );
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--web", "--registry-key", "ab"]).is_err(),
+        "a registry key needs a list to filter"
+    );
+}
+
+#[test]
 fn test_cli_parse_world_boot_window() {
     let cli = Cli::parse_from([
         "id",
@@ -2094,6 +2460,141 @@ fn test_cli_parse_world_boot_window() {
         Some(Command::Serve(args)) => assert_eq!(args.world_boot_window_secs, 0),
         _ => panic!("Expected Serve command"),
     }
+}
+
+#[test]
+fn test_cli_parse_world_max_per_account() {
+    // #1067 F12.10: opt-in per-account world quota, `0` keeps the
+    // unconfigured hub's behaviour.
+    let cli = Cli::parse_from(["id", "serve", "--world", "--world-admin-token", "x"]);
+    match cli.command {
+        Some(Command::Serve(args)) => assert_eq!(args.world_max_per_account, 0),
+        _ => panic!("Expected Serve command"),
+    }
+    let cli = Cli::parse_from([
+        "id",
+        "serve",
+        "--world",
+        "--world-admin-token",
+        "x",
+        "--world-max-per-account",
+        "3",
+    ]);
+    match cli.command {
+        Some(Command::Serve(args)) => assert_eq!(args.world_max_per_account, 3),
+        _ => panic!("Expected Serve command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_world_storage_max_per_account() {
+    // #1067 F12.10: opt-in per-account storage quota, `0` keeps the
+    // unconfigured hub's behaviour.
+    let cli = Cli::parse_from(["id", "serve", "--world", "--world-admin-token", "x"]);
+    match cli.command {
+        Some(Command::Serve(args)) => assert_eq!(args.world_storage_max_per_account, 0),
+        _ => panic!("Expected Serve command"),
+    }
+    let cli = Cli::parse_from([
+        "id",
+        "serve",
+        "--world",
+        "--world-admin-token",
+        "x",
+        "--world-storage-max-per-account",
+        "1073741824",
+    ]);
+    match cli.command {
+        Some(Command::Serve(args)) => assert_eq!(args.world_storage_max_per_account, 1_073_741_824),
+        _ => panic!("Expected Serve command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_world_partition() {
+    let cli = Cli::parse_from([
+        "id",
+        "serve",
+        "--world",
+        "--world-admin-token",
+        "x",
+        "--world-partition",
+        "eu-west",
+    ]);
+    match cli.command {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.world_partition.as_deref(), Some("eu-west"));
+        }
+        _ => panic!("Expected Serve command"),
+    }
+    let cli = Cli::parse_from(["id", "serve", "--world", "--world-admin-token", "x"]);
+    match cli.command {
+        Some(Command::Serve(args)) => assert!(args.world_partition.is_none()),
+        _ => panic!("Expected Serve command"),
+    }
+    for bad in ["", "EU", "eu/us", "../eu", &"a".repeat(64)] {
+        assert!(
+            Cli::try_parse_from(["id", "serve", "--world", "--world-partition", bad]).is_err(),
+            "{bad:?}"
+        );
+    }
+    assert!(Cli::try_parse_from(["id", "serve", "--world-partition", "eu"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "serve",
+            "--world",
+            "--world-host",
+            "--world-partition",
+            "eu"
+        ])
+        .is_err()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "serve",
+            "--world",
+            "--ephemeral",
+            "--world-partition",
+            "eu"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn test_cli_parse_world_host() {
+    let cli = Cli::parse_from([
+        "id",
+        "serve",
+        "--world",
+        "--world-admin-token",
+        "x",
+        "--world-host",
+    ]);
+    match cli.command {
+        Some(Command::Serve(args)) => assert!(args.world_host),
+        _ => panic!("Expected Serve command"),
+    }
+    let cli = Cli::parse_from(["id", "serve", "--world", "--world-admin-token", "x"]);
+    match cli.command {
+        Some(Command::Serve(args)) => assert!(!args.world_host),
+        _ => panic!("Expected Serve command"),
+    }
+    assert!(Cli::try_parse_from(["id", "serve", "--world-host"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "serve",
+            "--world",
+            "--world-admin-token",
+            "x",
+            "--world-host",
+            "--ephemeral",
+        ])
+        .is_err()
+    );
 }
 
 #[test]
@@ -2460,7 +2961,7 @@ fn test_cli_parse_world_new_and_stats() {
         },
         other => panic!("unexpected: {other:?}"),
     }
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     {
         let cli = Cli::parse_from([
             "id", "world", "measure", "--module", "a.wasm", "--input", "ff", "--input", "00",
@@ -2605,7 +3106,7 @@ fn test_cli_parse_world_record() {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn test_cli_parse_world_replay() {
     let cli = Cli::parse_from([
@@ -2654,7 +3155,7 @@ fn test_cli_parse_world_replay() {
     );
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn test_cli_parse_world_verify() {
     let cli = Cli::parse_from([
@@ -2824,6 +3325,43 @@ fn test_cli_parse_world_profile() {
 }
 
 #[test]
+fn test_cli_parse_world_presentation() {
+    let node = "a".repeat(64);
+    let cli = Cli::parse_from(["id", "world", "presentation", &node]);
+    match cli.command {
+        Some(Command::World(cmd)) => match *cmd {
+            WorldCommand::Presentation(args) => {
+                assert!(args.set.is_none());
+                assert!(args.admin_token.is_none());
+            }
+            other => panic!("unexpected: {other:?}"),
+        },
+        other => panic!("unexpected: {other:?}"),
+    }
+
+    let cli = Cli::parse_from([
+        "id",
+        "world",
+        "presentation",
+        &node,
+        "--set",
+        "policy.json",
+        "--admin-token",
+        "adm",
+    ]);
+    match cli.command {
+        Some(Command::World(cmd)) => match *cmd {
+            WorldCommand::Presentation(args) => {
+                assert_eq!(args.set, Some(std::path::PathBuf::from("policy.json")));
+                assert_eq!(args.admin_token, Some("adm".to_owned()));
+            }
+            other => panic!("unexpected: {other:?}"),
+        },
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[test]
 fn test_cli_parse_world_dev_fuzz() {
     let cli = Cli::parse_from([
         "id",
@@ -2941,6 +3479,69 @@ fn world_journal_subcommands_parse() {
         },
         other => panic!("unexpected: {other:?}"),
     }
+}
+
+/// #8546: `id world program updates|update|policy` parse through the CLI
+/// surface, with `update` changing nothing unless `--approve` is given.
+#[cfg(feature = "sandbox-exec")]
+#[test]
+fn world_program_subcommands_parse() {
+    let program = |argv: &[&str]| {
+        let mut full = vec!["id", "world", "program"];
+        full.extend_from_slice(argv);
+        match Cli::parse_from(full).command {
+            Some(Command::World(cmd)) => match *cmd {
+                WorldCommand::Program(args) => args.action,
+                other => panic!("unexpected: {other:?}"),
+            },
+            other => panic!("unexpected: {other:?}"),
+        }
+    };
+    match program(&[
+        "updates", "/tmp/w", "--bundle", "a.bundle", "--bundle", "b.bundle",
+    ]) {
+        ProgramCommand::Updates { dir, bundles, json } => {
+            assert_eq!(dir, std::path::PathBuf::from("/tmp/w"));
+            assert_eq!(bundles.len(), 2);
+            assert!(!json);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["update", "/tmp/w", "--bundle", "v2.bundle"]) {
+        ProgramCommand::Update {
+            bundle,
+            trust_keys,
+            seed,
+            approve,
+            ..
+        } => {
+            assert_eq!(bundle, std::path::PathBuf::from("v2.bundle"));
+            assert!(trust_keys.is_empty());
+            assert_eq!(seed, 1);
+            assert!(!approve, "an update is not approved unless asked");
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["update", "/tmp/w", "--bundle", "v2.bundle", "--approve"]) {
+        ProgramCommand::Update { approve, .. } => assert!(approve),
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["policy", "/tmp/w", "tracking", "--json"]) {
+        ProgramCommand::Policy { policy, json, .. } => {
+            assert_eq!(policy, ProgramPolicyArg::Tracking);
+            assert!(json);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    match program(&["history", "/tmp/w"]) {
+        ProgramCommand::History { dir, json } => {
+            assert_eq!(dir, std::path::PathBuf::from("/tmp/w"));
+            assert!(!json);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert!(Cli::try_parse_from(["id", "world", "program", "policy", "/tmp/w", "loose"]).is_err());
+    assert!(Cli::try_parse_from(["id", "world", "program", "update", "/tmp/w"]).is_err());
 }
 
 /// #8341 (proving #796 item 9-8): full verb coverage. The existing
@@ -3100,6 +3701,72 @@ fn test_cli_parse_gallery_admin() {
 }
 
 #[test]
+fn test_cli_parse_registry_commands() {
+    match Cli::parse_from([
+        "id",
+        "registry",
+        "--list",
+        "/lists",
+        "--list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+        "search",
+        "harbor",
+        "--tag",
+        "sailing",
+        "--occupancy",
+        "near-full",
+        "--json",
+    ])
+    .command
+    {
+        Some(Command::Registry(RegistryArgs {
+            lists,
+            registry_keys,
+            json,
+            command: RegistryCommand::Search { q, tag, occupancy },
+        })) => {
+            assert_eq!(lists.len(), 2);
+            assert_eq!(registry_keys, ["ab"]);
+            assert!(json);
+            assert_eq!(q, "harbor");
+            assert_eq!(tag.as_deref(), Some("sailing"));
+            assert_eq!(occupancy, Some(id_sync::announcement::Occupancy::NearFull));
+        }
+        _ => panic!("Expected registry search"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "browse"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Browse { occupancy: None },
+            json: false,
+            ..
+        })) => {}
+        _ => panic!("Expected registry browse"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "detail", "1a2b"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Detail { world },
+            ..
+        })) => assert_eq!(world, "1a2b"),
+        _ => panic!("Expected registry detail"),
+    }
+    assert!(Cli::try_parse_from(["id", "registry", "browse"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "registry",
+            "--list",
+            "/l",
+            "browse",
+            "--occupancy",
+            "busy"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn test_cli_parse_keyset_commands() {
     let show = Cli::parse_from(["id", "keyset", "show", "--client"]);
     assert!(matches!(
@@ -3205,4 +3872,243 @@ fn test_cli_parse_keyset_recovery_commands() {
             }
         })
     ));
+}
+
+#[test]
+fn test_cli_parse_host_pin_and_wake_mode() {
+    let cli = Cli::parse_from(["id", "host", "pin", "/data", "w", "--off"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Pin { world, off, .. })) => {
+            assert_eq!(world, "w");
+            assert!(off);
+        }
+        _ => panic!("Expected host pin"),
+    }
+    let cli = Cli::parse_from(["id", "host", "wake-mode", "/data", "w", "operator"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::WakeMode { mode, .. })) => assert_eq!(mode, "operator"),
+        _ => panic!("Expected host wake-mode"),
+    }
+    assert!(Cli::try_parse_from(["id", "host", "wake-mode", "/data", "w", "never"]).is_err());
+    let cli = Cli::parse_from(["id", "host", "disk-limit", "/data", "w", "off"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::DiskLimit { world, limit, .. })) => {
+            assert_eq!(world, "w");
+            assert_eq!(limit, "off");
+        }
+        _ => panic!("Expected host disk-limit"),
+    }
+    let cli = Cli::parse_from(["id", "host", "jurisdiction", "/data", "w", "eu"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Jurisdiction {
+            world,
+            jurisdiction,
+            json,
+            ..
+        })) => {
+            assert_eq!(world, "w");
+            assert_eq!(jurisdiction, "eu");
+            assert!(!json);
+        }
+        _ => panic!("Expected host jurisdiction"),
+    }
+    let cli = Cli::parse_from([
+        "id", "host", "region", "/data", "w", "north", "s1", "--json",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Region {
+            world,
+            region,
+            shard,
+            json,
+            ..
+        })) => {
+            assert_eq!(
+                (world.as_str(), region.as_str(), shard.as_str()),
+                ("w", "north", "s1")
+            );
+            assert!(json);
+        }
+        _ => panic!("Expected host region"),
+    }
+    let cli = Cli::parse_from(["id", "host", "propose-archive", "/data", "1000"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::ProposeArchive {
+            asleep_bytes, json, ..
+        })) => {
+            assert_eq!(asleep_bytes, 1000);
+            assert!(!json);
+        }
+        _ => panic!("Expected host propose-archive"),
+    }
+}
+
+#[test]
+fn test_cli_parse_host_adopt() {
+    let cli = Cli::parse_from(["id", "host", "adopt", "/data", "arrived"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Adopt { world, actor, .. })) => {
+            assert_eq!(world, "arrived");
+            assert_eq!(actor, "operator");
+        }
+        _ => panic!("Expected host adopt"),
+    }
+    let cli = Cli::parse_from([
+        "id", "host", "adopt", "/data", "arrived", "--actor", "alice", "--json",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Adopt { actor, json, .. })) => {
+            assert_eq!(actor, "alice");
+            assert!(json);
+        }
+        _ => panic!("Expected host adopt"),
+    }
+}
+
+#[test]
+fn test_cli_parse_host_snapshots() {
+    let cli = Cli::parse_from([
+        "id",
+        "host",
+        "snapshots",
+        "/data",
+        "--every",
+        "6h",
+        "--keep",
+        "7",
+        "--max-age",
+        "30d",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Snapshots {
+            world,
+            every,
+            keep,
+            max_age,
+            off,
+            inherit,
+            ..
+        })) => {
+            assert_eq!(world, None);
+            assert_eq!(every.as_deref(), Some("6h"));
+            assert_eq!(keep, Some(7));
+            assert_eq!(max_age.as_deref(), Some("30d"));
+            assert!(!off && !inherit);
+        }
+        _ => panic!("Expected host snapshots"),
+    }
+    let cli = Cli::parse_from([
+        "id",
+        "host",
+        "snapshots",
+        "/data",
+        "--world",
+        "w",
+        "--inherit",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Host(HostCommand::Snapshots { inherit: true, .. }))
+    ));
+    // A cadence needs a keep count, and inherit needs a world.
+    assert!(Cli::try_parse_from(["id", "host", "snapshots", "/data", "--every", "6h"]).is_err());
+    assert!(Cli::try_parse_from(["id", "host", "snapshots", "/data", "--inherit"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "host",
+            "snapshots",
+            "/data",
+            "--off",
+            "--every",
+            "6h",
+            "--keep",
+            "1"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn test_cli_parse_host_key_export_import() {
+    let cli = Cli::parse_from(["id", "host", "key", "/data"]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::Host(HostCommand::Key { .. }))
+    ));
+    let cli = Cli::parse_from(["id", "host", "export", "/data", "w", "w.export"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Export { world, file, .. })) => {
+            assert_eq!(world, "w");
+            assert_eq!(file, std::path::PathBuf::from("w.export"));
+        }
+        _ => panic!("Expected host export"),
+    }
+    let cli = Cli::parse_from([
+        "id", "host", "import", "/data", "w.export", "--source", "ab",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Import { source, actor, .. })) => {
+            assert_eq!(source, "ab");
+            assert_eq!(actor, "operator");
+        }
+        _ => panic!("Expected host import"),
+    }
+    assert!(Cli::try_parse_from(["id", "host", "import", "/data", "w.export"]).is_err());
+}
+
+const HOSTED_BINDING: &str = "0123456789abcdef0123456789abcdef";
+
+fn parse_hosted(args: &[&str]) -> Result<(bool, HostedCommand), clap::Error> {
+    let cli = Cli::try_parse_from(args)?;
+    match cli.command {
+        Some(Command::Hosted { json, command }) => Ok((json, command)),
+        other => panic!("expected `hosted`, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_cli_parse_hosted_actions() {
+    for (action, expect) in [("heads", 0), ("push", 1), ("pull", 2)] {
+        let (json, command) = parse_hosted(&[
+            "id",
+            "hosted",
+            action,
+            "--url",
+            "https://id.example/",
+            "--binding",
+            HOSTED_BINDING,
+            "--key-file",
+            "k.key",
+            "--json",
+        ])
+        .expect("hosted parses");
+        assert!(json);
+        let index = match command {
+            HostedCommand::Heads { .. } => 0,
+            HostedCommand::Push { .. } => 1,
+            HostedCommand::Pull { .. } => 2,
+        };
+        assert_eq!(index, expect, "{action}");
+        let target = command.target();
+        assert_eq!(target.url, "https://id.example");
+        assert_eq!(target.binding, HOSTED_BINDING);
+        assert_eq!(target.key_file, Some(std::path::PathBuf::from("k.key")));
+    }
+}
+
+#[test]
+fn test_cli_parse_hosted_rejects_bad_targets() {
+    let parse = |url: &str, binding: &str| {
+        parse_hosted(&["id", "hosted", "push", "--url", url, "--binding", binding])
+    };
+    assert!(parse("https://id.example", HOSTED_BINDING).is_ok());
+    assert!(parse("http://localhost:8787", HOSTED_BINDING).is_ok());
+    assert!(parse("http://127.0.0.1", HOSTED_BINDING).is_ok());
+    assert!(parse("http://id.example", HOSTED_BINDING).is_err());
+    assert!(parse("http://localhost.evil.example", HOSTED_BINDING).is_err());
+    assert!(parse("ftp://id.example", HOSTED_BINDING).is_err());
+    assert!(parse("https://", HOSTED_BINDING).is_err());
+    assert!(parse("https://id.example", "0123456789ABCDEF0123456789ABCDEF").is_err());
+    assert!(parse("https://id.example", "abc").is_err());
 }

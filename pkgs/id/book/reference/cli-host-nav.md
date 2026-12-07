@@ -1,0 +1,201 @@
+# Host mode and graph navigation: `id host` and `id nav`
+
+Source: `pkgs/id/crates/id-cli/src/cli/host.rs`, `pkgs/id/crates/id-cli/src/cli/nav.rs`, and the `Host`/`Nav` variants in `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
+
+Two top-level families sit outside the file/world/group families: `host`, which operates a data root of world directories, and `nav`, which walks a typed graph: a snapshot file, or the note graph of this node's event store. The global flags from [The id command line](cli.md) apply as usual.
+
+## `id host` — host mode over a data root
+
+Host mode (#10693) runs and operates a **data root**: a directory holding one subdirectory per world (each with `journal.jsonl` and `modules/`, the same layout a laptop host uses) plus the host file `host.json`, which records each world's lifecycle state — **live**, **asleep**, or **archived** — and its recorded transitions. Exports are signed with `host.key` in the data root, created on first run.
+
+The lifecycle verbs fall into three groups:
+
+- **Read-only** — `list`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
+- **Host-file editors** — `pin`, `wake-mode`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
+- **Adoption** — `adopt` records a world directory copied into the data root as an asleep world. It reaches the running host when one answers; otherwise it records the world in the host file directly.
+- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, and `export` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Offline verbs** — `drill` works on the data root directly, without the running host, so it can drill only a world no host holds live.
+
+Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
+
+### `id host run`
+
+```
+id host run <ROOT> [--start <WORLD>]... [--actor <ACTOR>]
+```
+
+Run host mode over a data root until Ctrl-C. Startup replays every world the host file records live, then starts each `--start` world. While it runs, the operator verbs above reach it over `host.sock`. Ctrl-C drains every live world and leaves the host file as it stands, so the next run replays the same worlds back to live. A data root without a host file gets one rebuilt from its directories, with every world asleep.
+
+### `id host list`
+
+```
+id host list <ROOT> [--json]
+```
+
+List every world under a data root with its lifecycle state, storage bytes, and last state change — without opening any world and without writing the host file. This is the read-only census of a root; `id serve --world-host` refers operators to it for world states.
+
+### `id host start` / `stop` / `archive` / `restore`
+
+```
+id host start   <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+id host stop    <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+id host archive <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+id host restore <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+```
+
+The four lifecycle transitions, all on the running host:
+
+- `start` — asleep → live, by replay. An archived world is refused until it is restored.
+- `stop` — live → asleep: the world is drained, then recorded asleep.
+- `archive` — asleep → archived: the world no longer wakes on its own, and an operator must restore it first.
+- `restore` — archived → asleep.
+
+### `id host adopt`
+
+```
+id host adopt <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+```
+
+Adopt a world directory copied into the data root while the world was asleep (#10697): the host file records it as an asleep world, so it appears in `host list` and can be started. `<WORLD>` is the directory's name under the root; the directory must hold a `journal.jsonl`. A world the host already records, a missing directory, and a directory without a journal are all refused, and nothing is recorded then. This is the copy-in step of the deployment pack: stop the world at its source, copy its directory in, adopt it here.
+
+### `id host pin`
+
+```
+id host pin <ROOT> <WORLD> [--off] [--json]
+```
+
+Pin a world always-live, or unpin it with `--off`. A serving process never closes a pinned world for idleness or to make room for another; this is also the mechanism `id serve --world-host` points to instead of an idle timeout of `0`.
+
+### `id host wake-mode`
+
+```
+id host wake-mode <ROOT> <WORLD> <connect|operator> [--json]
+```
+
+Set how an asleep world wakes: `connect` (a client's connection wakes it — the default) or `operator` (only `id host start` wakes it).
+
+### `id host key`
+
+```
+id host key <ROOT>
+```
+
+Print the host's export signing key (64 hex digits), creating `host.key` in the data root — readable by its owner alone — when it is missing. Give this key to whoever restores this host's exports: `id host import` pins it with `--source`.
+
+### `id host export` / `import`
+
+```
+id host export <ROOT> <WORLD> <FILE> [--json]
+id host import <ROOT> <FILE> --source <KEY> [--actor <ACTOR>] [--json]
+```
+
+- `export` — export a live world on the running host to a new file: its journal, directory facts, and active module as signed replication frames. The world keeps serving, and the file must not already exist. Start an asleep world first.
+- `import` — restore an export file as a new asleep world in a data root, verifying every frame against the signing key pinned with `--source` (the exporting host's `id host key` output). Goes through the running host when one answers; otherwise writes the world directory and the host file itself. A tampered, cut, or wrongly signed file restores nothing.
+
+### `id host drill`
+
+```
+id host drill <ROOT> <WORLD> [--json]
+```
+
+Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root, and a failed drill exits non-zero after recording it. The drill opens the world itself rather than asking a running host, so drill an asleep or archived world: a live world's journal is locked by its host and the drill fails at its `open-source` stage. Scheduling is a follow-up, not part of this verb; `drill-status` is the missing-success alarm.
+
+### `id host drill-all`
+
+```
+id host drill-all <ROOT> [--json]
+```
+
+The host-wide restore-drill entrypoint for a timer (#13744): run a restore drill for every world the host file records in `<ROOT>`, in name order. Each attempt is appended to `.drills.jsonl` exactly as `drill` records it, and one line per world is printed in the `drill` format (or, with `--json`, the records as one JSON array). A world's failure never stops the later worlds; the command exits non-zero at the end naming every world whose drill failed, so a host timer can invoke this single command and alert on its exit code. Installing the timer and choosing its cadence are a separate slice; pair it with `drill-status` as the missing-success alarm.
+
+### `id host drill-status`
+
+```
+id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
+```
+
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale|deleted> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included) plus every world a deletion tombstone names. A world is fresh when its newest _passing_ drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. A deleted world reads `deleted` and never fails the alarm. It only reads and never runs a drill.
+
+### `id host delete-world`
+
+```
+id host delete-world <ROOT> <WORLD> [--json]
+```
+
+Delete a world everywhere the host holds it (#18856, world-archive contract §3): the one operation allowed to reach further than pruning. It first exports the live journal, signed by the host key, and appends the deletion tombstone (the world's identity, journal head and journal digest from that export's manifest) to `.drills.jsonl` — a deletion that cannot record its tombstone does not proceed. It then removes every snapshot set under the host's snapshot root, the world's live directory, and the host file's record of it, and prints `deleted <world> head=<n> sets-removed=<k> live-removed=<bool>` (or the report as JSON). Like the drills, it opens the data root itself rather than asking a running host: stop the host first.
+
+### `id host snapshots`
+
+```
+id host snapshots <ROOT> [--world <WORLD>] [--every <DURATION> --keep <N> [--max-age <DURATION>] | --off | --inherit] [--json]
+```
+
+Show or set scheduled snapshots (#13739): how often a running host takes a signed export of each live world, and how many sets it keeps. With no `--world` this addresses the host-wide default; with one, that world's own policy and its sets on disk. `--every` (a duration such as `90m`, `6h`, or `1d`, at least 60s) and `--keep` (newest sets kept) set a policy together; `--max-age` additionally prunes older sets, and the newest set is always kept. `--off` turns scheduled snapshots off (sets already taken stay); `--inherit` drops a world's own policy so it follows the host default. With none of the setting flags, the verb only shows.
+
+### `id host inspect`
+
+```
+id host inspect <ROOT> <WORLD> [--json]
+```
+
+Show one world's record without opening it: lifecycle state and every recorded transition, journal entries, version and torn tail, module count, storage bytes, and what the last restart replay found. Writes nothing.
+
+Worked example (toy data):
+
+```
+$ id host list /srv/id-root
+demo   asleep  1.2 MB  2026-11-20T09:14:02Z
+$ id host run /srv/id-root --start demo
+$ id host pin /srv/id-root demo
+$ id host stop /srv/id-root demo
+```
+
+The census shows `demo` asleep; `run` brings the host up and starts it; `pin` keeps it from being closed for idleness while the host serves; `stop` drains it back to asleep.
+
+## `id nav` — native graph navigation
+
+```
+id nav <OP> <TARGET> [--graph <FILE>] [--edge <KIND>]... [--direction <DIR>]
+       [--cursor <CURSOR>] [--page-size <N>] [--to <NODE>] [--max-depth <N>] [--json]
+```
+
+`nav` is the CLI surface of the native graph navigation API (#7612; API v1 as landed in #15469). It walks one of two graphs:
+
+- **A graph snapshot**, given with `--graph`: a JSON file of `nodes`, `edges`, and the viewer's `hidden` ids.
+- **This node's note graph**, when `--graph` is absent: the event store named by the global `--event-store` (or the default store) projected by `LocalEvents::note_navigation` (#7612 slice 3). It holds the notes this node's key may read under the #5678 read order (a note's recorded policy, else public; a group grant admits roster members), each note's versions and authors, and the `references` edges asserted by current head revisions, each link pinned to a version when it pins one. A node or edge is ordered by the first receipt time of the event that made it; events stored before receipt times were recorded sort after every timestamped one, by event ID. Note node IDs are the note's stable ID in hex; versions are `version:<revision hex>` and authors `actor:<key hex>`. A note the node may not read leaves no node, edge or link behind.
+
+The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs. The agent surface is the read-only `id_nav` tool of `id mcp serve --nav` (see [MCP](mcp.md)): its arguments are the wire request (`op` takes the wire names `threads-for-object` and `history-for-object` for `threads` and `history`), and its result text is the JSON `id nav --json` prints over the same store.
+
+The five operations:
+
+| Op          | Meaning                                            |
+| ----------- | -------------------------------------------------- |
+| `neighbors` | The edges at a node and the node at each far end.  |
+| `backlinks` | The content that points at a node.                 |
+| `threads`   | The discussion threads a node takes part in.       |
+| `history`   | A node's edit states and forks.                    |
+| `path`      | The shortest path to `--to`, within a depth bound. |
+
+Flags:
+
+| Flag          | Argument | Default          | Meaning                                                                                     |
+| ------------- | -------- | ---------------- | ------------------------------------------------------------------------------------------- |
+| `--graph`     | `FILE`   | the event store  | The graph snapshot JSON file. Without it, the note graph of this node's event store.        |
+| `--edge`      | `KIND`   | all kinds        | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable. |
+| `--direction` | `DIR`    | `both`           | `out`, `in`, or `both`.                                                                     |
+| `--cursor`    | `CURSOR` | none             | Resume after this cursor, from the `next:` line of an earlier page.                         |
+| `--page-size` | `N`      | executor default | Items per page.                                                                             |
+| `--to`        | `NODE`   | none             | For `path`: the node the path should reach.                                                 |
+| `--max-depth` | `N`      | none             | For `path`: the deepest walk to try.                                                        |
+| `--json`      | none     | off              | Print the answer as JSON, exactly as the API returns it.                                    |
+
+Paging is explicit: a page ends with a `next:` cursor line to pass back with `--cursor`, and a bound that cut a result is named in the output, never silent.
+
+Worked example (toy data):
+
+```
+$ id nav neighbors NOTE --graph graph.json
+$ id nav backlinks NOTE --graph graph.json --edge references
+$ id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
+$ id nav backlinks NOTE_ID_HEX
+```

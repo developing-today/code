@@ -9,9 +9,11 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use p2panda_core::{Hash, SigningKey as IdSigningKey};
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "sandbox")]
+pub mod attestation;
+
+#[cfg(feature = "sandbox-exec")]
 use id_worlds::sandbox::{Sandbox, SandboxLimits};
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 use id_worlds::world::signed::MoveChain;
 
 const HEADER_DOMAIN: &[u8] = b"id.match-audit.v0/header\0";
@@ -542,7 +544,7 @@ impl MatchLogV0 {
 
         let mut previous = header_digest;
         let mut previous_tick = self.header.start_tick;
-        #[cfg(feature = "world")]
+        #[cfg(feature = "world-state")]
         let mut move_chains = vec![MoveChain::new(); self.header.players.len()];
         for entry in &self.entries {
             if entry.previous_hash != previous {
@@ -564,12 +566,12 @@ impl MatchLogV0 {
                     let Some(player) = self.header.players.get(slot) else {
                         return Err(AuditErrorV0::PlayerSlot);
                     };
-                    #[cfg(not(feature = "world"))]
+                    #[cfg(not(feature = "world-state"))]
                     {
                         let _ = player;
                         return Err(AuditErrorV0::Integrity(IntegrityFailureV0::SignedInput));
                     }
-                    #[cfg(feature = "world")]
+                    #[cfg(feature = "world-state")]
                     move_chains[slot]
                         .verify_and_accept(
                             &input.signed_move,
@@ -619,7 +621,7 @@ impl MatchLogV0 {
 ///
 /// Returns an encoding or signing error, or a reference-runtime error if the
 /// bundled Wasm cannot run or does not expose the expected snapshot/records.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub fn export_tic_tac_toe_reference(
     player_keys: [&IdSigningKey; 2],
     match_id: impl Into<String>,
@@ -759,7 +761,7 @@ pub fn export_tic_tac_toe_reference(
 /// `Inconclusive`. Successful L2 results are always scoped to the pinned
 /// runtime. The independent `actual` field remains inconclusive unless a
 /// separate L3 screening implementation is added.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub fn verify_tic_tac_toe_v0(bytes: &[u8]) -> AuditReportV0 {
     let log = match MatchLogV0::decode(bytes) {
         Ok(log) => log,
@@ -785,7 +787,7 @@ pub fn verify_tic_tac_toe_v0(bytes: &[u8]) -> AuditReportV0 {
     AuditReportV0 { technical, actual }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn replay_tic_tac_toe(log: &MatchLogV0) -> TechnicalVerdictV0 {
     let inconclusive = |reason| TechnicalVerdictV0::Inconclusive { reason };
     if log.header.program_id != TIC_TAC_TOE_REFERENCE_ID
@@ -874,12 +876,12 @@ fn replay_tic_tac_toe(log: &MatchLogV0) -> TechnicalVerdictV0 {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn snapshot(world: &mut id_worlds::sandbox::WorldInstance) -> Option<Vec<u8>> {
     world.snapshot().ok().flatten()
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn diverges(start_tick: u64, end_tick: u64) -> TechnicalVerdictV0 {
     TechnicalVerdictV0::ReplayDiverges {
         first_mismatching_interval: CheckpointIntervalV0 {
@@ -889,7 +891,7 @@ fn diverges(start_tick: u64, end_tick: u64) -> TechnicalVerdictV0 {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn report(technical: TechnicalVerdictV0, metadata: Option<&MetadataV0>) -> AuditReportV0 {
     AuditReportV0 {
         technical,
@@ -900,7 +902,7 @@ fn report(technical: TechnicalVerdictV0, metadata: Option<&MetadataV0>) -> Audit
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn actual_validity(_metadata: &MetadataV0) -> ActualValidityV0 {
     // V0 records provenance labels but has no observer countersignature yet.
     // Treating a participant-signed label as an independent observation would
@@ -908,7 +910,7 @@ fn actual_validity(_metadata: &MetadataV0) -> ActualValidityV0 {
     ActualValidityV0::InconclusiveNoObservedMetadata
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn integrity_reason(error: &AuditErrorV0) -> IntegrityFailureV0 {
     match error {
         AuditErrorV0::Wire(_) | AuditErrorV0::TrailingBytes(_) => {
@@ -1017,11 +1019,12 @@ fn footer_message(
     .concat())
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
     use super::*;
+    use proptest::prelude::*;
 
     fn key(seed: u8) -> IdSigningKey {
         IdSigningKey::from_bytes(&[seed; 32])
@@ -1291,7 +1294,7 @@ mod tests {
         assert_eq!(MatchLogV0::decode(&bytes).unwrap(), log);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn suffixed_reference_log_is_an_invalid_record() {
         let players = [key(1), key(2)];
@@ -1373,7 +1376,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn reference_export_replays_and_keeps_actual_validity_inconclusive() {
         let players = [key(1), key(2)];
@@ -1403,7 +1406,7 @@ mod tests {
         )));
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn replayed_checkpoint_tampering_uses_the_divergence_verdict() {
         let players = [key(1), key(2)];
@@ -1494,5 +1497,205 @@ mod tests {
             actual_validity(&metadata),
             ActualValidityV0::InconclusiveNoObservedMetadata
         );
+    }
+
+    /// Roster seeds, with an optional repeat of the first seat so duplicate
+    /// rosters are in the generated domain.
+    fn roster_strategy() -> impl Strategy<Value = Vec<[u8; 32]>> {
+        (
+            proptest::collection::vec(any::<[u8; 32]>(), 0..4),
+            any::<bool>(),
+        )
+            .prop_map(|(mut seeds, repeat_first)| {
+                if repeat_first && let Some(first) = seeds.first().copied() {
+                    seeds.push(first);
+                }
+                seeds
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Sign-time refusal and verify-time acceptance agree: a header or
+        /// footer signature the signers hand out is one `verify_integrity`
+        /// accepts once every roster seat has signed, and a refusal is exactly
+        /// one of the header- or footer-local rules the verifier applies.
+        #[test]
+        fn signed_headers_and_footers_are_logs_the_verifier_accepts(
+            version in prop_oneof![Just(FORMAT_VERSION_V0), any::<u8>()],
+            seeds in roster_strategy(),
+            outsider in any::<[u8; 32]>(),
+            seed_reveal in proptest::collection::vec(any::<u8>(), 0..16),
+            commit_to_reveal in any::<bool>(),
+            start_tick in 0u64..1_000,
+            checkpoint_gaps in proptest::collection::vec(0u64..5, 0..4),
+            with_move in any::<bool>(),
+        ) {
+            let keys: Vec<IdSigningKey> = seeds.iter().map(IdSigningKey::from_bytes).collect();
+            let seed_commitment = if commit_to_reveal {
+                Hash::digest(&seed_reveal)
+            } else {
+                Hash::digest(b"some other seed")
+            };
+            let header = HeaderV0 {
+                version,
+                match_id: "prop-match".to_owned(),
+                world_id: "prop-world".to_owned(),
+                program_id: "prop-program".to_owned(),
+                program_hash: Hash::digest(b"program"),
+                rules_hash: Hash::digest(b"rules"),
+                tick_rate: 1,
+                rng_algorithm: "none/v1".to_owned(),
+                seed_commitment,
+                initial_state_hash: Hash::digest(b"initial"),
+                players: keys
+                    .iter()
+                    .map(|key| PlayerV0 {
+                        id: *key.verifying_key().as_bytes(),
+                        role: "seat".to_owned(),
+                    })
+                    .collect(),
+                start_tick,
+            };
+            let roster_ok = validate_roster(&header.players).is_ok();
+            let header_domain = version == FORMAT_VERSION_V0 && roster_ok;
+
+            let outsider_key = IdSigningKey::from_bytes(&outsider);
+            let outsider_in_roster = header
+                .players
+                .iter()
+                .any(|player| player.id == *outsider_key.verifying_key().as_bytes());
+            match sign_header(&outsider_key, &header) {
+                Ok(_) => prop_assert!(header_domain && outsider_in_roster),
+                Err(AuditErrorV0::UnsupportedVersion(found)) => {
+                    prop_assert_eq!(found, version);
+                    prop_assert!(version != FORMAT_VERSION_V0);
+                }
+                Err(AuditErrorV0::Roster) => {
+                    prop_assert!(version == FORMAT_VERSION_V0 && !roster_ok);
+                }
+                Err(AuditErrorV0::SignerNotInRoster) => {
+                    prop_assert!(header_domain && !outsider_in_roster);
+                }
+                Err(other) => {
+                    return Err(TestCaseError::fail(format!(
+                        "unexpected header refusal {other:?}"
+                    )));
+                }
+            }
+
+            let mut header_signatures = Vec::with_capacity(keys.len());
+            for key in &keys {
+                match sign_header(key, &header) {
+                    Ok(signature) => {
+                        prop_assert!(header_domain, "signed a header outside the domain");
+                        header_signatures.push(signature);
+                    }
+                    Err(err) => {
+                        prop_assert!(!header_domain, "refused an in-domain header: {err:?}");
+                        prop_assert!(matches!(
+                            err,
+                            AuditErrorV0::UnsupportedVersion(_) | AuditErrorV0::Roster
+                        ));
+                    }
+                }
+            }
+
+            let mut entries = Vec::new();
+            let mut previous = header_hash(&header).map_err(|err| {
+                TestCaseError::fail(format!("header hash: {err:?}"))
+            })?;
+            let mut tick = start_tick;
+            if with_move && header_domain {
+                let payload = b"move".to_vec();
+                let signed_move = id_worlds::world::signed::sign_move(
+                    &keys[0],
+                    &header.world_id,
+                    0,
+                    None,
+                    &payload,
+                )
+                .map_err(|err| TestCaseError::fail(format!("sign_move: {err:?}")))?
+                .bytes;
+                let entry = chain_entry(
+                    previous,
+                    EntryBodyV0::InputBlock(InputBlockV0 {
+                        first_tick: tick,
+                        records: vec![InputRecordV0 {
+                            tick_delta: 0,
+                            player_slot: 0,
+                            payload,
+                            signed_move,
+                        }],
+                    }),
+                )
+                .map_err(|err| TestCaseError::fail(format!("chain input: {err:?}")))?;
+                previous = entry.hash;
+                entries.push(entry);
+            }
+            for gap in &checkpoint_gaps {
+                tick += gap;
+                let entry = chain_entry(
+                    previous,
+                    EntryBodyV0::Checkpoint(CheckpointV0 {
+                        tick,
+                        state_hash: Hash::digest(tick.to_le_bytes()),
+                        snapshot: None,
+                    }),
+                )
+                .map_err(|err| TestCaseError::fail(format!("chain checkpoint: {err:?}")))?;
+                previous = entry.hash;
+                entries.push(entry);
+            }
+
+            let metadata = MetadataV0::default();
+            let mut footer = FooterV0 {
+                final_tick: tick,
+                final_state_hash: Hash::digest(b"final"),
+                result_claim: b"draw".to_vec(),
+                seed_reveal,
+                signatures: vec![],
+            };
+            let reveal_ok = Hash::digest(&footer.seed_reveal) == header.seed_commitment;
+            let footer_domain = header_domain && reveal_ok;
+            for key in &keys {
+                match sign_footer(key, &header, previous, &metadata, &footer) {
+                    Ok(signature) => {
+                        prop_assert!(footer_domain, "signed a footer outside the domain");
+                        footer.signatures.push(signature);
+                    }
+                    Err(AuditErrorV0::SeedCommitmentMismatch) => {
+                        prop_assert!(header_domain && !reveal_ok);
+                    }
+                    Err(err) => {
+                        prop_assert!(!header_domain, "refused an in-domain footer: {err:?}");
+                        prop_assert!(matches!(
+                            err,
+                            AuditErrorV0::UnsupportedVersion(_) | AuditErrorV0::Roster
+                        ));
+                    }
+                }
+            }
+
+            if footer_domain {
+                let log = MatchLogV0 {
+                    header,
+                    header_signatures,
+                    entries,
+                    metadata,
+                    footer,
+                };
+                let final_hash = log.verify_integrity().map_err(|err| {
+                    TestCaseError::fail(format!("verifier refused a fully signed log: {err:?}"))
+                })?;
+                prop_assert_eq!(final_hash, previous);
+                let decoded = MatchLogV0::decode(&log.encode().map_err(|err| {
+                    TestCaseError::fail(format!("encode: {err:?}"))
+                })?)
+                .map_err(|err| TestCaseError::fail(format!("decode: {err:?}")))?;
+                prop_assert_eq!(decoded.verify_integrity().ok(), Some(previous));
+            }
+        }
     }
 }

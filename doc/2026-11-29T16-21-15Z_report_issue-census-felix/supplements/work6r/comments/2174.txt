@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete pilot record with the go/no-go gate stated (48h pilot evidence) and an honest no-go disposition.
+GAPS: none material.
+FIXES I APPLIED: none needed — status/parked + status/triaged accurately reflect a tracker parked on its pilot gate.
+REMAINS: revisit only if the refusal-failover pilot is re-run; the related pilot decision lives on #3150 (Drewry's).

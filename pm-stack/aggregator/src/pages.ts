@@ -105,6 +105,45 @@ export const PAGES: PageDef[] = [
     nav: "primary",
   },
   {
+    id: "needs-user",
+    title: "Needs user",
+    route: "/needs-user",
+    api: "/api/needs-user",
+    blurb:
+      "Open questions waiting on you (#14084), by the priority you set, then how many issues wait on each answer, then age.",
+    group: "overview",
+    nav: "dropdown",
+  },
+  {
+    id: "reports",
+    title: "Reports",
+    route: "/reports",
+    api: "/api/reports.json",
+    blurb: "Review report versions and resolve prose conflicts without overwriting stored text.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "spaces",
+    title: "Project spaces",
+    route: "/spaces",
+    api: "/api/spaces.json",
+    blurb:
+      "The four stable project landings — Fleet, PM stack, Atlas, ID — with missing source sections visibly unavailable, never invented (#12351).",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "timeline",
+    title: "Timeline",
+    route: "/timeline",
+    api: "/api/timeline.json",
+    blurb:
+      "The reports timeline over the stored C7 records: quarter, then month, week, day — the current quarter first and always discoverable (#12351).",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
     id: "board",
     title: "Board",
     route: "/board",
@@ -187,12 +226,42 @@ export const PAGES: PageDef[] = [
     nav: "dropdown",
   },
   {
+    id: "outcomes",
+    title: "Outcomes",
+    route: "/outcomes",
+    api: "/api/outcomes.json",
+    blurb:
+      "Outcome facts rolled up by job, model and session, with quality links and drill-through to the exact facts.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
     id: "comments-queue",
     title: "Comments queue",
     route: "/comments",
     api: "/api/comments/queue.json",
     blurb:
       "Dashboard comments still waiting on a loop (#1210): messages awaiting triage and GitHub comments pending or failed to post, with kind/state counts and each failed item's last error.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "chat",
+    title: "Chat",
+    route: "/chat",
+    api: "/api/prompt/threads",
+    blurb:
+      "The prompt chat/session surface (#10035): every prompt submission in its thread — reply, cross-references, archive — plus the unread count behind the nav badge.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "ask",
+    title: "Ask",
+    route: "/ask",
+    api: "/api/ask.json",
+    blurb:
+      "The grounded conversational surface (#1255 v1 slice 1, #18557): read-only answers from registered aggregator sources only, every factual item carrying its canonical citation plus observedAt/freshness; no action can be submitted from here.",
     group: "work",
     nav: "dropdown",
   },
@@ -293,6 +362,14 @@ export const SUBROUTE_PARENTS: { name: string; prefix: string; parent: string }[
   // #1497: Projects merged into Program — /projects redirects to the
   // pool section of /program, which is its manifest parent.
   { name: "projects-merge", prefix: "/projects", parent: "/program" },
+  // #15019: C6 incident pages are reached from the incident cards
+  // on /alerts (threshold-meeting health-hook incidents link there);
+  // the pages also cross-link each other from Related incidents.
+  { name: "reports-incident", prefix: "/reports/incident/", parent: "/alerts" },
+  // #17449 (book gap D8): each decision set's own page is reached
+  // from the /decisions index rows. Without this entry its renders
+  // sat outside the #1147 render registry /api/health reports.
+  { name: "decisions-detail", prefix: "/decisions/", parent: "/decisions" },
 ];
 
 /**

@@ -484,7 +484,7 @@ Tested 2026-08-21 while researching the Espressif ESP32-U4WDH.
 
 ### Scholarly / preprint / archival
 
-Probed across 2026-09-01 → 2026-09-11 while building [`doc/hardware/research/preprint-repositories/`](doc/hardware/research/preprint-repositories/README.md) (~120 hosts). Full detail and per-host evidence in that directory's [`retrieval-notes.md`](doc/hardware/research/preprint-repositories/retrieval-notes.md).
+Probed across 2026-09-01 → 2026-09-11 while building [`research/preprint-repositories/` in hardware-doc](https://github.com/developing-today/hardware-doc/blob/main/research/preprint-repositories/README.md) (~120 hosts). Full detail and per-host evidence in that directory's [`retrieval-notes.md`](https://github.com/developing-today/hardware-doc/blob/main/research/preprint-repositories/retrieval-notes.md).
 
 **Block fingerprints — identify the product by body size, then decide whether to retry or reroute:**
 

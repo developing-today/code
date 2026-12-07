@@ -94,9 +94,18 @@ def main():
     provenance = doc.get("provenance") or {}
     tiers = doc.get("tiers") or {}
     items = []
-    for tier in ("needsDrew", "needsOrchestrator"):
-        for item in tiers.get(tier) or []:
-            items.append((tier, item))
+    # Dual-key window (#13507 slice A10): the document may carry the
+    # user tier under its old key 'needsDrew' or its new key
+    # 'needsUser'; both are accepted and stored under the new tier
+    # value 'needsUser'. The duplicate-id check in document_problem
+    # spans both keys, so an item listed under each is refused.
+    for doc_key, stored_tier in (
+        ("needsDrew", "needsUser"),
+        ("needsUser", "needsUser"),
+        ("needsOrchestrator", "needsOrchestrator"),
+    ):
+        for item in tiers.get(doc_key) or []:
+            items.append((stored_tier, item))
     item_count = len(items)
     problem = document_problem(doc, items)
     if problem:
@@ -125,10 +134,37 @@ def main():
         )
     ]
     # Upsert before removing stale rows; preserve first_seen atomically.
+    # Avoid rewriting an identical materialized row on a replay, even for
+    # nullable fields. Both the assignment and predicate use the same
+    # columns so a future SET field cannot be missed by the no-op guard.
+    update_fields = (
+        "tier",
+        "kind",
+        "title",
+        "source",
+        "state",
+        "reason",
+        "ref",
+        "since",
+        "last_seen_at",
+        "item",
+        "last_seen_run_id",
+    )
+    assignments = ",".join(f"{field}=excluded.{field}" for field in update_fields)
+    differs = " OR ".join(
+        f"orch_items.{field} IS NOT excluded.{field}" for field in update_fields
+    )
+    upsert_item = (
+        "INSERT INTO orch_items "
+        "(id,tier,kind,title,source,state,reason,ref,since,"
+        "last_seen_at,item,first_seen_run_id,last_seen_run_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        f"ON CONFLICT(id) DO UPDATE SET {assignments} WHERE {differs}"
+    )
     for tier, item in items:
         stmts.append(
             (
-                "INSERT INTO orch_items (id,tier,kind,title,source,state,reason,ref,since,last_seen_at,item,first_seen_run_id,last_seen_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET tier=excluded.tier,kind=excluded.kind,title=excluded.title,source=excluded.source,state=excluded.state,reason=excluded.reason,ref=excluded.ref,since=excluded.since,last_seen_at=excluded.last_seen_at,item=excluded.item,last_seen_run_id=excluded.last_seen_run_id",
+                upsert_item,
                 [
                     item["id"],
                     tier,

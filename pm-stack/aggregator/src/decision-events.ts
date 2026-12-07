@@ -28,8 +28,8 @@
 // (events with ts after it), or absent (all events for the set).
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { requireHome } from "./home.ts";
 
 export const DECISION_EVENT_TYPES = [
   "set.created",
@@ -88,7 +88,7 @@ export function defaultDecisionEventsFile(
   const v = env.PM_AGG_DECISION_EVENTS_FILE?.trim();
   if (v) return v;
   if (decisionsFile) return join(dirname(decisionsFile), "decision-events.jsonl");
-  return join(homedir(), ".local", "state", "pm-aggregator", "decision-events.jsonl");
+  return join(requireHome("PM_AGG_DECISION_EVENTS_FILE"), ".local", "state", "pm-aggregator", "decision-events.jsonl");
 }
 
 /** Default outbox file: env override, else next to the decisions store. */
@@ -99,7 +99,13 @@ export function defaultDecisionOutboxFile(
   const v = env.PM_AGG_DECISION_OUTBOX_FILE?.trim();
   if (v) return v;
   if (decisionsFile) return join(dirname(decisionsFile), "decision-events-outbox.jsonl");
-  return join(homedir(), ".local", "state", "pm-aggregator", "decision-events-outbox.jsonl");
+  return join(
+    requireHome("PM_AGG_DECISION_OUTBOX_FILE"),
+    ".local",
+    "state",
+    "pm-aggregator",
+    "decision-events-outbox.jsonl",
+  );
 }
 
 const PAYLOAD_MAX_BYTES = 16384;
@@ -184,6 +190,28 @@ export async function appendDecisionEvent(
   return event!;
 }
 
+/**
+ * Append events that already exist — minted elsewhere, with their
+ * eventIds and timestamps — to the log ONLY, never the outbox
+ * (#17084): the decision-events Worker hands back answer events the
+ * edge recorded, and the local log takes them in as the set's
+ * history so the pull that applies them is idempotent (an event
+ * whose id is already in the log is not pulled again). They are
+ * not re-shipped: the Worker is where they came from, and both
+ * sinks dedupe on eventId besides. The batch lands as one
+ * appendFile, the same whole-batch write the log half of
+ * appendDecisionEvents makes.
+ */
+export async function appendDecisionEventsVerbatim(eventsFile: string, events: DecisionEvent[]): Promise<void> {
+  if (events.length === 0) return;
+  await serializeAppend(eventsFile, async () => {
+    await mkdir(dirname(eventsFile), { recursive: true });
+    const lines =
+      events.map((e) => JSON.stringify({ ...e, payload: sanitizePayload(e.payload ?? {}) })).join("\n") + "\n";
+    await appendFile(eventsFile, lines, "utf8");
+  });
+}
+
 function parseEventLine(line: string): DecisionEvent | null {
   try {
     const v: unknown = JSON.parse(line);
@@ -260,9 +288,7 @@ export async function readDecisionEvents(
 }
 
 /** Validate one client-reported event (POST /api/decisions/<id>/events). */
-export function validateDecisionEventInput(
-  value: unknown,
-):
+export function validateDecisionEventInput(value: unknown):
   | {
       ok: true;
       value: { type: DecisionEventType; questionRef?: DecisionEventQuestionRef; payload: Record<string, unknown> };

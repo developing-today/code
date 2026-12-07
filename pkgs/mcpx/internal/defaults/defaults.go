@@ -66,6 +66,7 @@ type Defaults struct {
 		DaemonConnectTimeout string `json:"daemonConnectTimeout"`
 		DaemonPollInterval   string `json:"daemonPollInterval"`
 		DaemonRestartSettle  string `json:"daemonRestartSettle"`
+		SupervisorReapRetry  string `json:"supervisorReapRetry"`
 		HTTPIdleTimeout      string `json:"httpIdleTimeout"`
 		HTTPRequestTimeout   string `json:"httpRequestTimeout"`
 		FollowPollInterval   string `json:"followPollInterval"`
@@ -203,14 +204,17 @@ type Defaults struct {
 		// build of a large flake can legitimately take minutes.
 		ResolveTimeout   string `json:"resolveTimeout"`
 		ResolveWaitDelay string `json:"resolveWaitDelay"`
-		WorkDirs         int    `json:"workDirs"`
-		Programs         int    `json:"programs"`
-		Entries          int    `json:"entries"`
-		StderrLimit      int    `json:"stderrLimit"`
-		StdoutLimit      int    `json:"stdoutLimit"`
-		Output           string `json:"output"`
-		RemoteOutput     string `json:"remoteOutput"`
-		Delivery         string `json:"delivery"`
+		// CallHistoryTTL is how long a finished run's call history stays
+		// fetchable from execsvc after the run ends.
+		CallHistoryTTL string `json:"callHistoryTtl"`
+		WorkDirs       int    `json:"workDirs"`
+		Programs       int    `json:"programs"`
+		Entries        int    `json:"entries"`
+		StderrLimit    int    `json:"stderrLimit"`
+		StdoutLimit    int    `json:"stdoutLimit"`
+		Output         string `json:"output"`
+		RemoteOutput   string `json:"remoteOutput"`
+		Delivery       string `json:"delivery"`
 	} `json:"exec"`
 	// Cache governs the one content-addressed cache mechanism (#1908):
 	// the byte and age bounds every kind is evicted against, and how old
@@ -283,6 +287,7 @@ type Defaults struct {
 		ExecHashMax          string `json:"execHashMax"`
 		ExecCheckInterval    string `json:"execCheckInterval"`
 		ExecDrainTimeout     string `json:"execDrainTimeout"`
+		ExecDrainGrace       string `json:"execDrainGrace"`
 		WarmTimeout          string `json:"warmTimeout"`
 		RefreshTimeout       string `json:"refreshTimeout"`
 		InlineStartTimeout   string `json:"inlineStartTimeout"`
@@ -329,6 +334,7 @@ type Defaults struct {
 		Remember       string   `json:"remember"`
 		Annotate       bool     `json:"annotate"`
 		Tools          bool     `json:"tools"`
+		PinnedEndpoint bool     `json:"pinnedEndpoint"`
 		// Headless and DaemonTools are "auto" rather than a boolean: the
 		// plugin decides them at boot from where it is running and what it
 		// found, and a fixed true or false here would be right in only one
@@ -599,6 +605,7 @@ var (
 	DaemonConnectTimeout = mustDur(builtin.Plumbing.DaemonConnectTimeout, "plumbing.daemonConnectTimeout")
 	DaemonPollInterval   = mustDur(builtin.Plumbing.DaemonPollInterval, "plumbing.daemonPollInterval")
 	DaemonRestartSettle  = mustDur(builtin.Plumbing.DaemonRestartSettle, "plumbing.daemonRestartSettle")
+	SupervisorReapRetry  = mustDur(builtin.Plumbing.SupervisorReapRetry, "plumbing.supervisorReapRetry")
 	HTTPIdleTimeout      = mustDur(builtin.Plumbing.HTTPIdleTimeout, "plumbing.httpIdleTimeout")
 	HTTPRequestTimeout   = mustDur(builtin.Plumbing.HTTPRequestTimeout, "plumbing.httpRequestTimeout")
 	FollowPollInterval   = mustDur(builtin.Plumbing.FollowPollInterval, "plumbing.followPollInterval")
@@ -797,7 +804,9 @@ var (
 	// ExecResolveWaitDelay bounds how long a timed-out resolution's Run
 	// waits for the child's output pipes to close (progspec cmd.WaitDelay).
 	ExecResolveWaitDelay = mustDur(builtin.Exec.ResolveWaitDelay, "exec.resolveWaitDelay")
-	ExecOutput           = builtin.Exec.Output
+	// ExecCallHistoryTTL is how long execsvc keeps a finished run's calls.
+	ExecCallHistoryTTL = mustDur(builtin.Exec.CallHistoryTTL, "exec.callHistoryTtl")
+	ExecOutput         = builtin.Exec.Output
 	// ExecStderrLimit bounds how much of a failed script's stderr is kept to
 	// explain the failure. Unbounded, a script looping on stderr would be
 	// held in memory in full, by the daemon, on someone else's behalf.
@@ -898,8 +907,13 @@ var (
 	// ExecCheckInterval is how often a pool with a live child re-stats the
 	// executable behind it. ExecDrainTimeout bounds how long a child being
 	// replaced waits for calls already running on it.
-	ExecCheckInterval  = mustDur(builtin.Limits.ExecCheckInterval, "limits.execCheckInterval")
-	ExecDrainTimeout   = mustDur(builtin.Limits.ExecDrainTimeout, "limits.execDrainTimeout")
+	ExecCheckInterval = mustDur(builtin.Limits.ExecCheckInterval, "limits.execCheckInterval")
+	ExecDrainTimeout  = mustDur(builtin.Limits.ExecDrainTimeout, "limits.execDrainTimeout")
+	// ExecDrainGrace is the extra settle past ExecDrainTimeout the CLI's
+	// supervisor reap allows: a stopped daemon's detach lands only once its
+	// pools finish draining, and the stop already returned when the HTTP
+	// listener closed first.
+	ExecDrainGrace     = mustDur(builtin.Limits.ExecDrainGrace, "limits.execDrainGrace")
 	WarmTimeout        = mustDur(builtin.Limits.WarmTimeout, "limits.warmTimeout")
 	RefreshTimeout     = mustDur(builtin.Limits.RefreshTimeout, "limits.refreshTimeout")
 	InlineStartTimeout = mustDur(builtin.Limits.InlineStartTimeout, "limits.inlineStartTimeout")
@@ -922,12 +936,11 @@ var (
 	PluginBackend        = builtin.Plugin.Backend
 	PluginDiscoveryRetry = mustDur(builtin.Plugin.DiscoveryRetry, "plugin.discoveryRetry")
 	PluginToolTiming     = builtin.Plugin.ToolTiming
-	PluginEnv            = builtin.Plugin.Env
 	PluginInstructions   = builtin.Plugin.Instructions
 	PluginTools          = builtin.Plugin.Tools
+	PluginPinnedEndpoint = builtin.Plugin.PinnedEndpoint
 	PluginRemember       = builtin.Plugin.Remember
 	PluginAnnotate       = builtin.Plugin.Annotate
-	PluginHeadless       = builtin.Plugin.Headless
 	PluginDaemonTools    = builtin.Plugin.DaemonTools
 )
 
