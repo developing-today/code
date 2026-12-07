@@ -1,4 +1,3 @@
-#![allow(unreachable_code, unused_variables, unused_mut)]
 //! Recovery codes and their slot commitments (#5888 §3, #20411).
 //!
 //! The code model of the #5888 decision record
@@ -138,7 +137,6 @@ impl RecoverySeed {
 
     /// The seed a code carries: the same 13 bytes the code was made from.
     pub fn from_code(code: &RecoveryCode) -> Self {
-        unimplemented!("#20411 red: behaviour not implemented yet");
         let mut value = Zeroizing::new(0u128);
         for &symbol in code.0.as_bytes() {
             // A RecoveryCode holds only alphabet symbols.
@@ -156,7 +154,6 @@ impl RecoverySeed {
 
     /// The code that carries this seed.
     pub fn to_code(&self) -> RecoveryCode {
-        unimplemented!("#20411 red: behaviour not implemented yet");
         let mut wide = Zeroizing::new([0u8; 16]);
         wide[16 - RECOVERY_SEED_LEN..].copy_from_slice(&self.0[..]);
         let value = Zeroizing::new(u128::from_be_bytes(*wide));
@@ -178,7 +175,6 @@ impl RecoverySeed {
     /// 32-byte identifier is `identity_id_raw` (#5888 §3.2). The 32-byte
     /// HKDF output is the RFC 8032 private seed, passed unchanged.
     pub fn signing_key(&self, identity_id_raw: &[u8; 32], slot: RecoverySlot) -> SigningKey {
-        unimplemented!("#20411 red: behaviour not implemented yet");
         let hkdf = Hkdf::<Sha256>::new(Some(&identity_id_raw[..]), &self.0[..]);
         let mut info = Vec::with_capacity(RECOVERY_KEY_INFO.len() + 1);
         info.extend_from_slice(RECOVERY_KEY_INFO);
@@ -217,7 +213,6 @@ impl RecoveryCode {
     /// strip ASCII spaces and `-`, fold `I`/`L` to `1` and `O` to `0`,
     /// and refuse every other character rather than guess.
     pub fn parse(input: &str) -> Result<Self, RecoveryCodeError> {
-        unimplemented!("#20411 red: behaviour not implemented yet");
         let mut text = Zeroizing::new(String::with_capacity(RECOVERY_CODE_LEN));
         for (index, ch) in input.chars().enumerate() {
             if ch == ' ' || ch == '-' {
@@ -301,7 +296,6 @@ pub struct RecoveryCommitment(pub [u8; 32]);
 impl RecoveryCommitment {
     /// The commitment to a recovery public key: SHA-256 of its 32 raw bytes.
     pub fn of_public_key(public_key: &VerifyingKey) -> Self {
-        unimplemented!("#20411 red: behaviour not implemented yet");
         Self(Sha256::digest(public_key.as_bytes()).into())
     }
 }
