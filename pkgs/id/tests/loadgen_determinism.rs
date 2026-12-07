@@ -12,7 +12,7 @@ use std::time::Duration;
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
     OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target, Workload,
-    healthy_within, no_wedge, pad_json_to,
+    healthy_within, no_wedge, pad_json_to, state_bounded,
 };
 
 #[test]
@@ -258,4 +258,15 @@ fn no_wedge_wants_the_queues_drained_and_then_held_empty() {
         },
     );
     assert!(late.unwrap_err().contains("drained only after"));
+}
+
+#[test]
+fn state_bounded_counts_growth_only_and_names_it_over_the_bound() {
+    assert_eq!(state_bounded(1_000, 1_000, 0), Ok(0));
+    assert_eq!(state_bounded(1_000, 1_512, 512), Ok(512));
+    // State that shrank, as when sessions closed, is no growth.
+    assert_eq!(state_bounded(1_000, 400, 0), Ok(0));
+    let over = state_bounded(1_000, 1_513, 512).unwrap_err();
+    assert!(over.contains("grew 513 bytes"), "{over}");
+    assert!(over.contains("1000 -> 1513"), "{over}");
 }
