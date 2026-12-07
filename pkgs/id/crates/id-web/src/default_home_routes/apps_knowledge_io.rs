@@ -3,7 +3,7 @@
 //! checks plus the pre-flight batch writer. Extracted from
 //! `apps_knowledge` so that module stays under the production-line
 //! guard limit (#1411, #19013); every call site is an Interchange
-//! handler in `apps_knowledge`.
+//! handler in `apps_interchange`.
 
 use std::path::Path as FsPath;
 
@@ -29,9 +29,10 @@ pub(crate) fn sanitize_interchange_body(body: &str) -> String {
 pub(crate) fn is_safe_single_filename(name: &str) -> bool {
     !name.is_empty()
         && !name.contains("..")
+        && name != "."
         && !name.contains('/')
         && !name.contains('\\')
-        && !name.contains('\0')
+        && !name.chars().any(char::is_control)
         && !FsPath::new(name).is_absolute()
 }
 

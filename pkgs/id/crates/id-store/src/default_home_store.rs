@@ -68,6 +68,10 @@ const DH_TOFU_PINS: TableDefinition<'static, &'static str, &'static str> =
     TableDefinition::new("dh_tofu_pins_v1");
 const DH_REVOKED_CAPS: TableDefinition<'static, &'static str, ()> =
     TableDefinition::new("dh_revoked_caps_v1");
+const DH_RECO_EDGES: TableDefinition<'static, u64, &'static [u8]> =
+    TableDefinition::new("dh_reco_edges_v1");
+const DH_ROUTE_STATE: TableDefinition<'static, &'static str, &'static [u8]> =
+    TableDefinition::new("dh_route_state_v1");
 
 const META_SCHEMA_VERSION: &str = "schema_version";
 const META_INITIALIZED: &str = "initialized";
@@ -79,6 +83,7 @@ const META_JOURNAL_HEAD_HASH: &str = "journal_head_hash";
 const META_QOTD_SEQ: &str = "qotd_seq";
 const META_STREAM_SEQ: &str = "stream_seq";
 const META_SESSION_SEQ: &str = "session_seq";
+const META_RECO_SEQ: &str = "reco_seq";
 
 /// Quote of the Day corpus entry.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -130,6 +135,49 @@ pub struct ScopedHashRecord {
     pub content: String,
 }
 
+/// Persisted recommendation edge stored in `dh_reco_edges_v1`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecommendationEdge {
+    /// Monotonic 1-based version assigned atomically by [`DefaultHomeStore`].
+    pub version: u64,
+    /// Optional subject object ID anchoring this recommendation (`None` = workspace-wide).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_id: Option<String>,
+    /// Recommended target object identifier.
+    pub object_id: String,
+    /// Human-readable title displayed in recommendation envelopes and sidebars.
+    pub title: String,
+    /// Explanation describing why this candidate was recommended.
+    pub reason: String,
+    /// Identifier of the recommendation rule that produced this edge.
+    pub rule_id: String,
+    /// Candidate signal family (`cooccur`, `similar-user`, `content`, `graph-neighbor`, etc.).
+    pub signal: String,
+    /// Optional author handle allowed to read private edges they created.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Explicit allowlist of reader handles (overrides `is_public` when present).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readable_by: Option<Vec<String>>,
+    /// Whether the target is publicly readable when `readable_by` is absent.
+    pub is_public: bool,
+    /// RFC 3339 capture timestamp.
+    pub captured_at: String,
+    /// Provenance reference identifying inputs used to compute this edge.
+    pub inputs_ref: String,
+    /// Edge age in hours enforced against the 48-hour recommendation TTL.
+    pub age_hours: u32,
+    /// Optional absolute expiration timestamp in Unix epoch milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
+    /// k-anonymity cohort size for `similar-user` edges.
+    pub cohort_k: usize,
+    /// Whether the target belongs to the top-1% popularity tier.
+    pub top1_pct: bool,
+    /// Deterministic ranking score scaled to `[0..=1000]`.
+    pub score_millis: u32,
+}
+
 /// Complete hydrated snapshot of durable Default `id` Layout View state.
 #[derive(Clone, PartialEq, Eq)]
 pub struct DefaultHomeSnapshot {
@@ -151,6 +199,10 @@ pub struct DefaultHomeSnapshot {
     pub tofu_pins: BTreeMap<String, String>,
     /// Revoked capability references checked on carrier dispatch receipt.
     pub revoked_caps: BTreeSet<String>,
+    /// Ordered dynamically ingested recommendation edges.
+    pub recommendation_edges: Vec<RecommendationEdge>,
+    /// Persisted serialized route-state snapshots keyed by namespace (`dh_route_state_v1`).
+    pub route_states: BTreeMap<String, Vec<u8>>,
     /// Current 1-based journal sequence number (`0` before seeding).
     pub journal_seq: u64,
     /// BLAKE3 head hash of the journal chain (`[0; 32]` before seeding).
@@ -176,6 +228,8 @@ impl fmt::Debug for DefaultHomeSnapshot {
             .field("carrier_signing_key_bytes", &"<redacted>")
             .field("tofu_pins", &self.tofu_pins.len())
             .field("revoked_caps", &self.revoked_caps.len())
+            .field("recommendation_edges", &self.recommendation_edges.len())
+            .field("route_states", &self.route_states.len())
             .field("journal_seq", &self.journal_seq)
             .field("journal_head_hash", &hex::encode(self.journal_head_hash))
             .finish()
@@ -200,6 +254,12 @@ pub enum JournalOp {
     PinTofu,
     /// Capability revocation.
     RevokeCap,
+    /// Dynamic recommendation edge ingestion.
+    PutRecoEdge,
+    /// Modular route-state namespace upsert (`dh_route_state_v1`).
+    SaveRouteState,
+    /// Modular route-state namespace removal (`dh_route_state_v1`).
+    DeleteRouteState,
 }
 
 impl JournalOp {
@@ -213,6 +273,9 @@ impl JournalOp {
             Self::PutScopedHash => "put_scoped_hash",
             Self::PinTofu => "pin_tofu",
             Self::RevokeCap => "revoke_cap",
+            Self::PutRecoEdge => "put_reco_edge",
+            Self::SaveRouteState => "save_route_state",
+            Self::DeleteRouteState => "delete_route_state",
         }
     }
 }
@@ -857,6 +920,187 @@ impl DefaultHomeStore {
         Ok(())
     }
 
+    /// Persist a dynamically ingested [`RecommendationEdge`], assigning its
+    /// monotonic 1-based `version` atomically inside the `redb` write
+    /// transaction and appending a [`JournalOp::PutRecoEdge`] record.
+    pub fn add_recommendation_edge(
+        &self,
+        make_edge: impl FnOnce(u64) -> RecommendationEdge,
+    ) -> Result<RecommendationEdge, DefaultHomeStoreError> {
+        let wtxn = self.db.begin_write().map_err(redb_err)?;
+        let edge = {
+            let mut meta = wtxn.open_table(DH_META).map_err(redb_err)?;
+            require_initialized_mut(&meta)?;
+            let mut blobs = wtxn.open_table(DH_BLOBS).map_err(redb_err)?;
+            let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
+            let mut reco_edges = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+
+            let meta_reco_seq = read_meta_u64_mut(&meta, META_RECO_SEQ)?
+                .ok_or(DefaultHomeStoreError::CorruptMeta("missing reco_seq"))?;
+            let mut max_reco_key = 0u64;
+            let mut max_reco_ver = 0u64;
+            {
+                let iter = reco_edges.iter().map_err(redb_err)?;
+                for row in iter {
+                    let (key, val) = row.map_err(redb_err)?;
+                    max_reco_key = max_reco_key.max(key.value());
+                    let stored: RecommendationEdge = serde_json::from_slice(val.value())?;
+                    max_reco_ver = max_reco_ver.max(stored.version);
+                }
+            }
+            if meta_reco_seq < max_reco_key || meta_reco_seq < max_reco_ver {
+                return Err(DefaultHomeStoreError::CorruptMeta(
+                    "reco_seq below existing recommendation edge",
+                ));
+            }
+
+            let next_seq = meta_reco_seq
+                .max(max_reco_key)
+                .max(max_reco_ver)
+                .checked_add(1)
+                .ok_or(DefaultHomeStoreError::CorruptMeta("reco_seq overflow"))?;
+            let mut edge = make_edge(next_seq);
+            edge.version = next_seq;
+            let edge_bytes = serde_json::to_vec(&edge)?;
+            reco_edges
+                .insert(next_seq, edge_bytes.as_slice())
+                .map_err(redb_err)?;
+            write_meta_u64(&mut meta, META_RECO_SEQ, next_seq)?;
+            append_journal_entry(
+                &mut meta,
+                &mut blobs,
+                &mut journal,
+                JournalOp::PutRecoEdge,
+                &edge_bytes,
+            )?;
+            edge
+        };
+        wtxn.commit().map_err(redb_err)?;
+        Ok(edge)
+    }
+
+    /// Atomically persist a BLAKE3-verified route-state snapshot under `namespace`
+    /// in `dh_route_state_v1` and append a compact hash-chained journal summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if `namespace` is empty or the
+    /// store is uninitialized, or database/serialization errors on commit failure.
+    pub fn save_route_state(
+        &self,
+        namespace: &str,
+        payload: &[u8],
+    ) -> Result<(), DefaultHomeStoreError> {
+        if namespace.trim().is_empty() {
+            return Err(DefaultHomeStoreError::CorruptMeta(
+                "empty route state namespace",
+            ));
+        }
+        let (digest, encoded) = encode_route_state_envelope(payload);
+        let summary = serde_json::to_vec(&json!({
+            "namespace": namespace,
+            "payload_blake3": hex::encode(digest),
+            "byte_len": payload.len(),
+        }))?;
+        let wtxn = self.db.begin_write().map_err(redb_err)?;
+        {
+            let mut meta = wtxn.open_table(DH_META).map_err(redb_err)?;
+            require_initialized_mut(&meta)?;
+            let mut blobs = wtxn.open_table(DH_BLOBS).map_err(redb_err)?;
+            let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
+            let mut route_states = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+
+            route_states
+                .insert(namespace, encoded.as_slice())
+                .map_err(redb_err)?;
+            append_journal_entry(
+                &mut meta,
+                &mut blobs,
+                &mut journal,
+                JournalOp::SaveRouteState,
+                &summary,
+            )?;
+        }
+        wtxn.commit().map_err(redb_err)?;
+        Ok(())
+    }
+
+    /// Load and BLAKE3-verify a single persisted route-state snapshot from `dh_route_state_v1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if stored bytes are
+    /// truncated (`< 32` bytes), [`DefaultHomeStoreError::CorruptBlob`] if
+    /// BLAKE3 verification fails, or a database error on read failure.
+    pub fn load_route_state(
+        &self,
+        namespace: &str,
+    ) -> Result<Option<Vec<u8>>, DefaultHomeStoreError> {
+        let rtxn = self.db.begin_read().map_err(redb_err)?;
+        let table = rtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+        match table.get(namespace).map_err(redb_err)? {
+            Some(val) => Ok(Some(decode_verified_route_state_envelope(val.value())?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Load and BLAKE3-verify all persisted route-state snapshots from `dh_route_state_v1`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if any stored entry is
+    /// truncated (`< 32` bytes), [`DefaultHomeStoreError::CorruptBlob`] if any
+    /// namespace blob fails BLAKE3 verification, or a database error on read failure.
+    pub fn load_all_route_states(&self) -> Result<BTreeMap<String, Vec<u8>>, DefaultHomeStoreError> {
+        let rtxn = self.db.begin_read().map_err(redb_err)?;
+        read_all_verified_route_states(&rtxn)
+    }
+
+    /// Delete a persisted route-state namespace from `dh_route_state_v1`.
+    ///
+    /// Returns `Ok(true)` and appends a [`JournalOp::DeleteRouteState`] entry if the
+    /// namespace existed; returns `Ok(false)` without mutating the journal if absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DefaultHomeStoreError::CorruptMeta`] if `namespace` is empty or the
+    /// store is uninitialized, or database/serialization errors on commit failure.
+    pub fn delete_route_state(&self, namespace: &str) -> Result<bool, DefaultHomeStoreError> {
+        if namespace.trim().is_empty() {
+            return Err(DefaultHomeStoreError::CorruptMeta(
+                "empty route state namespace",
+            ));
+        }
+        let wtxn = self.db.begin_write().map_err(redb_err)?;
+        let removed = {
+            let mut meta = wtxn.open_table(DH_META).map_err(redb_err)?;
+            require_initialized_mut(&meta)?;
+            let mut blobs = wtxn.open_table(DH_BLOBS).map_err(redb_err)?;
+            let mut journal = wtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
+            let mut route_states = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+
+            let existed = route_states
+                .remove(namespace)
+                .map_err(redb_err)?
+                .is_some();
+            if existed {
+                let summary = serde_json::to_vec(&json!({ "namespace": namespace }))?;
+                append_journal_entry(
+                    &mut meta,
+                    &mut blobs,
+                    &mut journal,
+                    JournalOp::DeleteRouteState,
+                    &summary,
+                )?;
+            }
+            existed
+        };
+        if removed {
+            wtxn.commit().map_err(redb_err)?;
+        }
+        Ok(removed)
+    }
+
     /// Verify the entire contiguous BLAKE3 hash chain in `dh_journal_v1`,
     /// verifying every referenced payload blob in `dh_blobs_v1` and exact
     /// agreement with `dh_meta_v1` head pointers.
@@ -990,6 +1234,8 @@ fn init_new_schema(db: &Database) -> Result<(), DefaultHomeStoreError> {
         let _ = wtxn.open_table(DH_SCOPED_HASHES).map_err(redb_err)?;
         let _ = wtxn.open_table(DH_TOFU_PINS).map_err(redb_err)?;
         let _ = wtxn.open_table(DH_REVOKED_CAPS).map_err(redb_err)?;
+        let _ = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+        let _ = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
 
         write_meta_u64(&mut meta, META_SCHEMA_VERSION, DEFAULT_HOME_SCHEMA_VERSION)?;
         write_meta_u64(&mut meta, META_JOURNAL_SEQ, 0)?;
@@ -1001,40 +1247,64 @@ fn init_new_schema(db: &Database) -> Result<(), DefaultHomeStoreError> {
 }
 
 fn validate_existing_schema(db: &Database) -> Result<(), DefaultHomeStoreError> {
-    let rtxn = db.begin_read().map_err(redb_err)?;
-    let meta = rtxn
-        .open_table(DH_META)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_meta_v1 table"))?;
-    let version = read_meta_u64(&meta, META_SCHEMA_VERSION)?
-        .ok_or(DefaultHomeStoreError::CorruptMeta("missing schema_version"))?;
-    if version != DEFAULT_HOME_SCHEMA_VERSION {
-        return Err(DefaultHomeStoreError::UnsupportedSchema(version));
+    let needs_route_state_table = {
+        let rtxn = db.begin_read().map_err(redb_err)?;
+        let meta = rtxn
+            .open_table(DH_META)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_meta_v1 table"))?;
+        let version = read_meta_u64(&meta, META_SCHEMA_VERSION)?
+            .ok_or(DefaultHomeStoreError::CorruptMeta("missing schema_version"))?;
+        if version != DEFAULT_HOME_SCHEMA_VERSION {
+            return Err(DefaultHomeStoreError::UnsupportedSchema(version));
+        }
+
+        let _ = rtxn
+            .open_table(DH_BLOBS)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_blobs_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_JOURNAL)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_journal_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_QOTD)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_qotd_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_STREAM)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_stream_v1 table"))?;
+        let _ = rtxn
+            .open_table(DH_SESSIONS)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_sessions_v1 table"))?;
+        let _ = rtxn.open_table(DH_SCOPED_HASHES).map_err(|_err| {
+            DefaultHomeStoreError::CorruptMeta("missing dh_scoped_hashes_v1 table")
+        })?;
+        let _ = rtxn
+            .open_table(DH_TOFU_PINS)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_tofu_pins_v1 table"))?;
+        let _ = rtxn.open_table(DH_REVOKED_CAPS).map_err(|_err| {
+            DefaultHomeStoreError::CorruptMeta("missing dh_revoked_caps_v1 table")
+        })?;
+        let _ = rtxn
+            .open_table(DH_RECO_EDGES)
+            .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_reco_edges_v1 table"))?;
+
+        match rtxn.open_table(DH_ROUTE_STATE) {
+            Ok(_) => false,
+            Err(redb::TableError::TableDoesNotExist(_)) => true,
+            Err(err) => return Err(redb_err(err)),
+        }
+    };
+
+    if needs_route_state_table {
+        // Additive schema-v1 upgrade: pre-C5-R2 databases contain the 10 core
+        // v1 tables (`dh_meta_v1..dh_reco_edges_v1`) without `dh_route_state_v1`.
+        // Create the empty additive table in a single atomic transaction
+        // without mutating `dh_journal_v1` so existing hash chains stay intact.
+        let wtxn = db.begin_write().map_err(redb_err)?;
+        {
+            let _ = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+        }
+        wtxn.commit().map_err(redb_err)?;
     }
 
-    let _ = rtxn
-        .open_table(DH_BLOBS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_blobs_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_JOURNAL)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_journal_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_QOTD)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_qotd_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_STREAM)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_stream_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_SESSIONS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_sessions_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_SCOPED_HASHES)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_scoped_hashes_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_TOFU_PINS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_tofu_pins_v1 table"))?;
-    let _ = rtxn
-        .open_table(DH_REVOKED_CAPS)
-        .map_err(|_err| DefaultHomeStoreError::CorruptMeta("missing dh_revoked_caps_v1 table"))?;
     Ok(())
 }
 
@@ -1051,6 +1321,8 @@ fn seed_in_txn(
     let mut scoped = wtxn.open_table(DH_SCOPED_HASHES).map_err(redb_err)?;
     let mut pins = wtxn.open_table(DH_TOFU_PINS).map_err(redb_err)?;
     let mut revoked = wtxn.open_table(DH_REVOKED_CAPS).map_err(redb_err)?;
+    let mut reco_edges = wtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+    let mut route_states = wtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
 
     if read_initialized_marker_mut(&meta)? {
         return Err(DefaultHomeStoreError::CorruptMeta(
@@ -1069,6 +1341,7 @@ fn seed_in_txn(
         && meta.get(META_QOTD_SEQ).map_err(redb_err)?.is_none()
         && meta.get(META_STREAM_SEQ).map_err(redb_err)?.is_none()
         && meta.get(META_SESSION_SEQ).map_err(redb_err)?.is_none()
+        && meta.get(META_RECO_SEQ).map_err(redb_err)?.is_none()
         && journal.is_empty().map_err(redb_err)?
         && blobs.is_empty().map_err(redb_err)?
         && qotd.is_empty().map_err(redb_err)?
@@ -1076,7 +1349,9 @@ fn seed_in_txn(
         && sessions.is_empty().map_err(redb_err)?
         && scoped.is_empty().map_err(redb_err)?
         && pins.is_empty().map_err(redb_err)?
-        && revoked.is_empty().map_err(redb_err)?;
+        && revoked.is_empty().map_err(redb_err)?
+        && reco_edges.is_empty().map_err(redb_err)?
+        && route_states.is_empty().map_err(redb_err)?;
     if !is_pristine {
         return Err(DefaultHomeStoreError::CorruptMeta(
             "initialized marker missing on non-empty store",
@@ -1186,6 +1461,34 @@ fn seed_in_txn(
         revoked.insert(cap.as_str(), ()).map_err(redb_err)?;
     }
 
+    let mut reco_seq = 0u64;
+    for (idx, edge) in seed.recommendation_edges.iter_mut().enumerate() {
+        let seq = u64::try_from(idx)
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or(DefaultHomeStoreError::CorruptMeta("reco index overflow"))?;
+        if edge.version == 0 {
+            edge.version = seq;
+        }
+        let bytes = serde_json::to_vec(edge)?;
+        reco_edges
+            .insert(seq, bytes.as_slice())
+            .map_err(redb_err)?;
+        reco_seq = reco_seq.max(seq).max(edge.version);
+    }
+
+    for (ns, payload) in &seed.route_states {
+        if ns.trim().is_empty() {
+            return Err(DefaultHomeStoreError::CorruptMeta(
+                "empty route state namespace in seed",
+            ));
+        }
+        let (_digest, encoded) = encode_route_state_envelope(payload);
+        route_states
+            .insert(ns.as_str(), encoded.as_slice())
+            .map_err(redb_err)?;
+    }
+
     meta.insert(
         META_CARRIER_SIGNING_KEY,
         seed.carrier_signing_key_bytes.as_slice(),
@@ -1196,6 +1499,7 @@ fn seed_in_txn(
     write_meta_u64(&mut meta, META_NEXT_STREAM_ID, next_stream_id)?;
     write_meta_u64(&mut meta, META_SESSION_SEQ, session_seq)?;
     write_meta_u64(&mut meta, META_NEXT_SESSION_NUM, next_session_num)?;
+    write_meta_u64(&mut meta, META_RECO_SEQ, reco_seq)?;
     meta.insert(META_INITIALIZED, [1u8].as_slice())
         .map_err(redb_err)?;
 
@@ -1207,6 +1511,8 @@ fn seed_in_txn(
         "scoped_count": scoped_count,
         "tofu_count": seed.tofu_pins.len(),
         "revoked_count": seed.revoked_caps.len(),
+        "reco_count": seed.recommendation_edges.len(),
+        "route_state_count": seed.route_states.len(),
         "carrier_pub_hex": carrier_pub_hex,
     }))?;
     let rec = append_journal_entry(
@@ -1326,6 +1632,20 @@ fn load_snapshot_in_txn(
         revoked_caps.insert(k.value().to_owned());
     }
 
+    let reco_table = rtxn.open_table(DH_RECO_EDGES).map_err(redb_err)?;
+    let mut recommendation_edges = Vec::new();
+    let mut max_reco_key = 0u64;
+    let mut max_reco_ver = 0u64;
+    for row in reco_table.iter().map_err(redb_err)? {
+        let (seq, val) = row.map_err(redb_err)?;
+        max_reco_key = max_reco_key.max(seq.value());
+        let edge: RecommendationEdge = serde_json::from_slice(val.value())?;
+        max_reco_ver = max_reco_ver.max(edge.version);
+        recommendation_edges.push(edge);
+    }
+
+    let route_states = read_all_verified_route_states(rtxn)?;
+
     let carrier_signing_key_bytes = read_meta_bytes32(&meta, META_CARRIER_SIGNING_KEY)?.ok_or(
         DefaultHomeStoreError::CorruptMeta("missing carrier_signing_key"),
     )?;
@@ -1365,6 +1685,13 @@ fn load_snapshot_in_txn(
             "next_session_num below existing session id",
         ));
     }
+    let reco_seq = read_meta_u64(&meta, META_RECO_SEQ)?
+        .ok_or(DefaultHomeStoreError::CorruptMeta("missing reco_seq"))?;
+    if reco_seq < max_reco_key || reco_seq < max_reco_ver {
+        return Err(DefaultHomeStoreError::CorruptMeta(
+            "reco_seq below existing recommendation edge",
+        ));
+    }
 
     Ok(DefaultHomeSnapshot {
         qotd_quotes,
@@ -1376,9 +1703,48 @@ fn load_snapshot_in_txn(
         carrier_signing_key_bytes,
         tofu_pins,
         revoked_caps,
+        recommendation_edges,
+        route_states,
         journal_seq,
         journal_head_hash,
     })
+}
+
+fn encode_route_state_envelope(payload: &[u8]) -> ([u8; 32], Vec<u8>) {
+    let digest = *blake3::hash(payload).as_bytes();
+    let mut encoded = Vec::with_capacity(32 + payload.len());
+    encoded.extend_from_slice(&digest);
+    encoded.extend_from_slice(payload);
+    (digest, encoded)
+}
+
+fn decode_verified_route_state_envelope(raw: &[u8]) -> Result<Vec<u8>, DefaultHomeStoreError> {
+    let (expected, payload) = raw
+        .split_at_checked(32)
+        .ok_or(DefaultHomeStoreError::CorruptMeta(
+            "truncated route state envelope",
+        ))?;
+    let actual = *blake3::hash(payload).as_bytes();
+    if actual.as_slice() != expected {
+        return Err(DefaultHomeStoreError::CorruptBlob {
+            expected: hex::encode(expected),
+            actual: hex::encode(actual),
+        });
+    }
+    Ok(payload.to_vec())
+}
+
+fn read_all_verified_route_states(
+    rtxn: &ReadTransaction,
+) -> Result<BTreeMap<String, Vec<u8>>, DefaultHomeStoreError> {
+    let table = rtxn.open_table(DH_ROUTE_STATE).map_err(redb_err)?;
+    let mut out = BTreeMap::new();
+    for row in table.iter().map_err(redb_err)? {
+        let (k, v) = row.map_err(redb_err)?;
+        let payload = decode_verified_route_state_envelope(v.value())?;
+        out.insert(k.value().to_owned(), payload);
+    }
+    Ok(out)
 }
 
 fn verify_all_blobs_in_table(
@@ -1732,9 +2098,6 @@ mod tests {
     use iroh_blobs::store::mem::MemStore;
 
     fn sample_seed() -> DefaultHomeSnapshot {
-        let mut revoked_caps = BTreeSet::new();
-        revoked_caps.insert("cap-revoked-after-send".to_owned());
-
         DefaultHomeSnapshot {
             qotd_quotes: vec![
                 QotdQuote {
@@ -1823,7 +2186,9 @@ mod tests {
             scoped_hashes: BTreeMap::new(),
             carrier_signing_key_bytes: [42u8; 32],
             tofu_pins: BTreeMap::new(),
-            revoked_caps,
+            revoked_caps: BTreeSet::new(),
+            recommendation_edges: Vec::new(),
+            route_states: BTreeMap::new(),
             journal_seq: 0,
             journal_head_hash: [0u8; 32],
         }
@@ -2068,7 +2433,7 @@ mod tests {
                 .map(String::as_str),
             Some("SHA256:pinned-cert-1")
         );
-        assert!(snap.revoked_caps.contains("cap-revoked-after-send"));
+        assert!(!snap.revoked_caps.contains("cap-revoked-after-send"));
         assert!(snap.revoked_caps.contains("cap-custom-revoked"));
         assert_eq!(snap.carrier_signing_key_bytes, expected_key_bytes);
         assert_eq!(snap.carrier_signing_key().to_bytes(), expected_key_bytes);
@@ -3294,5 +3659,263 @@ mod tests {
         let keep = &snap.scoped_hashes["scope-keep"];
         assert_eq!(keep[&h_v1].alias, "same.txt");
         assert_eq!(keep[&h_v1].content, "version-one");
+    }
+
+    #[test]
+    fn recommendation_edges_persist_across_reopen_and_verify_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let initial = store.load_or_seed(sample_seed()).unwrap();
+            assert_eq!(initial.recommendation_edges, Vec::new());
+
+            let e1 = store
+                .add_recommendation_edge(|version| RecommendationEdge {
+                    version,
+                    subject_id: Some("doc-root".to_owned()),
+                    object_id: "doc-neighbor-1".to_owned(),
+                    title: "Neighbor Note".to_owned(),
+                    reason: "Co-edited with doc-root".to_owned(),
+                    rule_id: "cooccur-v1".to_owned(),
+                    signal: "cooccur".to_owned(),
+                    author: Some("alice".to_owned()),
+                    readable_by: Some(vec!["alice".to_owned(), "bob".to_owned()]),
+                    is_public: false,
+                    captured_at: "2026-12-02T12:00:00Z".to_owned(),
+                    inputs_ref: "inputs:blake3:0123456789abcdef".to_owned(),
+                    age_hours: 1,
+                    expires_at_ms: None,
+                    cohort_k: 12,
+                    top1_pct: false,
+                    score_millis: 850,
+                })
+                .unwrap();
+            assert_eq!(e1.version, 1);
+
+            let e2 = store
+                .add_recommendation_edge(|version| RecommendationEdge {
+                    version,
+                    subject_id: None,
+                    object_id: "doc-public-2".to_owned(),
+                    title: "Public Guide".to_owned(),
+                    reason: "Referenced in stream".to_owned(),
+                    rule_id: "content-v1".to_owned(),
+                    signal: "content".to_owned(),
+                    author: None,
+                    readable_by: None,
+                    is_public: true,
+                    captured_at: "2026-12-02T12:05:00Z".to_owned(),
+                    inputs_ref: "inputs:blake3:fedcba9876543210".to_owned(),
+                    age_hours: 0,
+                    expires_at_ms: None,
+                    cohort_k: 20,
+                    top1_pct: false,
+                    score_millis: 720,
+                })
+                .unwrap();
+            assert_eq!(e2.version, 2);
+        }
+
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        assert_eq!(reopened.verify_journal().unwrap(), 3);
+        let snap = reopened.load_or_seed(sample_seed()).unwrap();
+        assert_eq!(snap.recommendation_edges.len(), 2);
+        assert_eq!(snap.recommendation_edges[0].version, 1);
+        assert_eq!(snap.recommendation_edges[0].object_id, "doc-neighbor-1");
+        assert_eq!(snap.recommendation_edges[1].version, 2);
+        assert_eq!(snap.recommendation_edges[1].object_id, "doc-public-2");
+    }
+
+    #[test]
+    fn route_state_save_load_delete_persists_across_reopen_and_verifies_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let initial = store.load_or_seed(sample_seed()).unwrap();
+            assert!(initial.route_states.is_empty());
+
+            store
+                .save_route_state("knowledge", br#"{"v":1}"#)
+                .unwrap();
+            store
+                .save_route_state("knowledge", br#"{"v":2}"#)
+                .unwrap();
+            store
+                .save_route_state("layout_caps", br#"{"presets":{"a":"b"}}"#)
+                .unwrap();
+            assert!(store.delete_route_state("layout_caps").unwrap());
+            // Deleting a missing namespace must be a no-op without mutating the journal.
+            assert!(!store.delete_route_state("missing_ns").unwrap());
+            assert_eq!(store.verify_journal().unwrap(), 5);
+        }
+
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        assert_eq!(
+            reopened.load_route_state("knowledge").unwrap(),
+            Some(br#"{"v":2}"#.to_vec())
+        );
+        assert_eq!(reopened.load_route_state("layout_caps").unwrap(), None);
+        let all = reopened.load_all_route_states().unwrap();
+        let snap = reopened.load_or_seed(sample_seed()).unwrap();
+        assert_eq!(all, snap.route_states);
+        assert_eq!(snap.route_states.len(), 1);
+        assert_eq!(reopened.verify_journal().unwrap(), 5);
+    }
+
+    #[test]
+    fn route_state_tampered_bytes_fail_closed_with_corrupt_blob() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let _ = store.load_or_seed(sample_seed()).unwrap();
+            store
+                .save_route_state("talk_collab", br#"{"ok":true}"#)
+                .unwrap();
+        }
+
+        // Tamper 1 payload byte directly via raw redb.
+        {
+            let raw_db = Database::open(&db_path).unwrap();
+            let wtxn = raw_db.begin_write().unwrap();
+            {
+                let mut table = wtxn.open_table(DH_ROUTE_STATE).unwrap();
+                let mut tampered = table.get("talk_collab").unwrap().unwrap().value().to_vec();
+                let last = tampered.len() - 1;
+                tampered[last] ^= 0xFF;
+                table.insert("talk_collab", tampered.as_slice()).unwrap();
+            }
+            wtxn.commit().unwrap();
+        }
+
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        let load_err = reopened.load_route_state("talk_collab").unwrap_err();
+        assert!(
+            matches!(load_err, DefaultHomeStoreError::CorruptBlob { .. }),
+            "expected CorruptBlob from load_route_state, got {load_err:?}"
+        );
+        let snap_err = reopened.load_or_seed(sample_seed()).unwrap_err();
+        assert!(
+            matches!(snap_err, DefaultHomeStoreError::CorruptBlob { .. }),
+            "expected CorruptBlob from load_or_seed, got {snap_err:?}"
+        );
+    }
+
+    #[test]
+    fn route_state_in_memory_and_empty_namespace_rejection() {
+        let store = DefaultHomeStore::in_memory(None).unwrap();
+        let _ = store.load_or_seed(sample_seed()).unwrap();
+        let err = store.save_route_state("   ", b"{}").unwrap_err();
+        assert!(matches!(err, DefaultHomeStoreError::CorruptMeta(_)));
+        let del_err = store.delete_route_state("").unwrap_err();
+        assert!(matches!(del_err, DefaultHomeStoreError::CorruptMeta(_)));
+
+        store.save_route_state("d5_graph", br#"{"objects":[]}"#).unwrap();
+        assert_eq!(
+            store.load_route_state("d5_graph").unwrap(),
+            Some(br#"{"objects":[]}"#.to_vec())
+        );
+        assert!(store.delete_route_state("d5_graph").unwrap());
+        assert_eq!(store.load_route_state("d5_graph").unwrap(), None);
+        assert_eq!(store.verify_journal().unwrap(), 3);
+    }
+
+    #[test]
+    fn route_state_legacy_db_upgrades_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DEFAULT_HOME_STORE_FILE_NAME);
+
+        // 1. Create a real schema-v1 database with seeded QOTD, stream, and journal rows.
+        let expected_qotd_len;
+        let expected_stream_len;
+        let expected_journal_seq;
+        {
+            let store = DefaultHomeStore::open(&db_path, None).unwrap();
+            let initial = store.load_or_seed(sample_seed()).unwrap();
+            let q = store
+                .add_qotd(
+                    "Legacy Author".to_owned(),
+                    "Pre-C5-R2 persisted quote.".to_owned(),
+                )
+                .unwrap();
+            assert_eq!(q.author, "Legacy Author");
+            let entry = store
+                .append_stream_entry(|id| StreamEntry {
+                    id,
+                    kind: "chat".to_owned(),
+                    author: "legacy-user".to_owned(),
+                    body: "Pre-C5-R2 stream entry".to_owned(),
+                    reply_to: None,
+                    app_id: None,
+                    result_kind: None,
+                    outcome: None,
+                    app_result: None,
+                })
+                .unwrap();
+            assert_eq!(entry.author, "legacy-user");
+            expected_qotd_len = initial.qotd_quotes.len() + 1;
+            expected_stream_len = initial.stream_entries.len() + 1;
+            expected_journal_seq = store.verify_journal().unwrap();
+            assert_eq!(expected_journal_seq, 3);
+        }
+
+        // 2. Remove `dh_route_state_v1` via raw redb so the file on disk matches a genuine
+        //    pre-C5-R2 schema-v1 `.default-home.redb` containing ONLY the 10 prior v1 tables.
+        {
+            let raw_db = Database::open(&db_path).unwrap();
+            let wtxn = raw_db.begin_write().unwrap();
+            assert!(wtxn.delete_table(DH_ROUTE_STATE).unwrap());
+            wtxn.commit().unwrap();
+
+            let rtxn = raw_db.begin_read().unwrap();
+            assert!(matches!(
+                rtxn.open_table(DH_ROUTE_STATE),
+                Err(redb::TableError::TableDoesNotExist(_))
+            ));
+            assert!(rtxn.open_table(DH_META).is_ok());
+            assert!(rtxn.open_table(DH_RECO_EDGES).is_ok());
+        }
+
+        // 3. Open the legacy DB with `DefaultHomeStore::open`: must perform additive upgrade
+        //    without mutating `dh_journal_v1`, preserve all prior rows, and accept route-state writes.
+        {
+            let upgraded = DefaultHomeStore::open(&db_path, None).unwrap();
+            assert_eq!(upgraded.verify_journal().unwrap(), expected_journal_seq);
+            let snap = upgraded.load_or_seed(sample_seed()).unwrap();
+            assert_eq!(snap.qotd_quotes.len(), expected_qotd_len);
+            assert_eq!(
+                snap.qotd_quotes.last().map(|q| q.author.as_str()),
+                Some("Legacy Author")
+            );
+            assert_eq!(snap.stream_entries.len(), expected_stream_len);
+            assert_eq!(
+                snap.stream_entries.last().map(|e| e.body.as_str()),
+                Some("Pre-C5-R2 stream entry")
+            );
+            assert!(snap.route_states.is_empty());
+            assert!(upgraded.load_all_route_states().unwrap().is_empty());
+
+            upgraded
+                .save_route_state("knowledge", br#"{"upgraded":true,"count":42}"#)
+                .unwrap();
+            assert_eq!(upgraded.verify_journal().unwrap(), expected_journal_seq + 1);
+        }
+
+        // 4. Reopen and confirm upgraded route-state + pre-existing rows + journal all verify cleanly.
+        let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+        assert_eq!(reopened.verify_journal().unwrap(), expected_journal_seq + 1);
+        assert_eq!(
+            reopened.load_route_state("knowledge").unwrap(),
+            Some(br#"{"upgraded":true,"count":42}"#.to_vec())
+        );
+        let snap = reopened.load_or_seed(sample_seed()).unwrap();
+        assert_eq!(snap.qotd_quotes.len(), expected_qotd_len);
+        assert_eq!(snap.stream_entries.len(), expected_stream_len);
+        assert_eq!(snap.route_states.len(), 1);
     }
 }
