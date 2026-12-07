@@ -446,10 +446,10 @@ func handCommands() []Command {
 		},
 		{
 			Name: "uninstall", Group: "configuration",
-			Local:   "Edits the current project's OpenCode host configuration.",
-			Usage:   "opencode",
-			Summary: "remove mcpx's recognized OpenCode local MCP server",
-			Detail: "Run this from the OpenCode project root. It selects the first " +
+			Local:   "Edits the current project's host configuration.",
+			Usage:   "opencode|claude",
+			Summary: "remove mcpx's recognized local MCP server from a project",
+			Detail: "Run this from the project root. For `opencode` it selects the first " +
 				"mcpx definition using install's project config precedence: " +
 				".opencode JSONC, .opencode JSON, root JSONC, then root JSON. " +
 				"Only the exact local server definition written by install is removed; " +
@@ -457,8 +457,14 @@ func handCommands() []Command {
 				"JSONC comments, unrelated settings, permissions and empty parent " +
 				"objects are preserved. Only one file is edited: lower-precedence " +
 				"definitions can become effective afterward and are left untouched. " +
+				"For `claude` it removes only the exact `mcpServers.mcpx` entry " +
+				"written by `mcpx install claude` from the project `.mcp.json` " +
+				"(strict JSON, no HuJSON): a customized entry is refused, an " +
+				"absent entry or file is a no-op that creates nothing, and " +
+				"unrelated servers, other top-level keys, the emptied " +
+				"`mcpServers` object and the file itself are preserved. " +
 				"No binaries, plugins, sessions or config files are deleted.",
-			Examples: []string{"mcpx uninstall opencode"},
+			Examples: []string{"mcpx uninstall opencode", "mcpx uninstall claude"},
 		},
 		{
 			Name: "schema", Group: "discovery",

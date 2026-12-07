@@ -145,5 +145,20 @@ and never overwritten. When the file does change, it is rewritten in one
 canonical form — two-space indent, `encoding/json` key order, trailing
 newline — with all unrelated content (other servers, other top-level keys)
 preserved. It installs the MCP tool surface only; plugin files and session
-identity setup remain separate. There is no `mcpx uninstall claude` yet; that
-inverse is a follow-on slice.
+identity setup remain separate.
+
+### Unregister the Claude Code tool surface
+
+```sh
+mcpx uninstall claude
+```
+
+From the same project root, this removes only the exact `mcpServers.mcpx`
+entry written by `mcpx install claude` (`type: "stdio"`, `command: "mcpx"`,
+`args: ["serve", "--transport", "stdio"]`). A customized entry is refused
+without editing the file; an absent entry — or an absent `.mcp.json` — is a
+no-op and creates nothing. Other servers, other top-level keys, the emptied
+`mcpServers` object and the file itself are preserved; a changed file is
+rewritten in the same canonical form install uses. This does not delete the
+binary, plugins, sessions, instructions or services, or stop a running
+process.
