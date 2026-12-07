@@ -432,3 +432,106 @@ async fn a_human_session_gets_no_agent_profile_frames() {
     );
     peer.assert_conforms();
 }
+
+#[cfg(feature = "sandbox-exec")]
+#[tokio::test]
+async fn apply_update_transcript_conforms_to_the_shell_contract() {
+    use ed25519_dalek::SigningKey;
+    use iroh_blobs::store::mem::MemStore;
+
+    let author = SigningKey::from_bytes(&[73; 32]);
+    let v1_wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+    let mut v2_wasm = v1_wasm.clone();
+    v2_wasm.extend_from_slice(b"\x00\x05\x04test");
+
+    let v1 = crate::program_bundle::export(
+        v1_wasm,
+        crate::program_bundle::ProgramSpec {
+            name: "counter",
+            version: 1,
+            licence: Some("MIT"),
+            description: None,
+            categories: &[],
+            http_fetch_sources: &[],
+            level: None,
+        },
+        &author,
+    )
+    .unwrap();
+    let v2 = crate::program_bundle::export_with_changelog(
+        v2_wasm,
+        crate::program_bundle::ProgramSpec {
+            name: "counter",
+            version: 2,
+            licence: Some("MIT"),
+            description: None,
+            categories: &[],
+            http_fetch_sources: &[],
+            level: None,
+        },
+        Some("v2 changelog"),
+        &author,
+    )
+    .unwrap();
+
+    let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+    let svc = WorldService::new(world, Some("admin".to_owned()))
+        .with_blob_store(MemStore::new().into())
+        .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+    svc.install_bundle_with_policy(
+        Some("admin"),
+        &v1.to_bytes(),
+        5,
+        crate::world::InstallPolicy::Pinned,
+    )
+    .await
+    .unwrap();
+
+    let v2_hex = crate::world_session::encode_hex(&v2.to_bytes());
+
+    // 1. Pinned install without approval -> update_approval_required.
+    let mut peer = CheckedPeer::connect(svc.clone());
+    peer.say(json!({
+        "type": "apply_update",
+        "admin_token": "admin",
+        "bundle_hex": v2_hex,
+        "seed": 5,
+        "approved": false
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "update_approval_required");
+    assert_eq!(frames[0]["summary"]["changelog"], "v2 changelog");
+    peer.assert_conforms();
+
+    // 2. With explicit approval -> update_applied.
+    let mut peer = CheckedPeer::connect(svc.clone());
+    peer.say(json!({
+        "type": "apply_update",
+        "admin_token": "admin",
+        "bundle_hex": v2_hex,
+        "seed": 5,
+        "approved": true
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "update_applied");
+    assert_eq!(frames[0]["summary"]["changelog"], "v2 changelog");
+    peer.assert_conforms();
+
+    // 3. Unauthorized caller -> error.
+    let mut peer = CheckedPeer::connect(svc);
+    peer.say(json!({
+        "type": "apply_update",
+        "admin_token": "wrong",
+        "bundle_hex": v2_hex
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "error");
+    assert_eq!(frames[0]["message"], "admin denied");
+    peer.assert_conforms();
+}
