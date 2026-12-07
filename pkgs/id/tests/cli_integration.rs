@@ -1905,6 +1905,14 @@ mod serve_tests {
     /// Lock file name (must match `SERVE_LOCK` in lib.rs)
     const SERVE_LOCK: &str = ".iroh-serve.lock";
 
+    /// The module hash a join names for the raw module at `path`. A
+    /// host with an active module admits only joins that name it
+    /// (#19253), and a raw module has no signed release for
+    /// `id world join` to verify, so the tests pass `--module-hash`.
+    fn module_hash_of(path: impl AsRef<std::path::Path>) -> String {
+        id::world_session::module_hash(&fs::read(path).unwrap())
+    }
+
     /// Timeout for waiting for server to start
     const SERVER_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -2487,6 +2495,10 @@ mod serve_tests {
             "module install failed: {}",
             String::from_utf8_lossy(&installed.stderr)
         );
+        let module_hash = String::from_utf8(installed.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
 
         // Program installation changes the world state; mint the join
         // capability after that transition so this test exercises the
@@ -2510,7 +2522,14 @@ mod serve_tests {
             .to_owned();
 
         let mut joined = world
-            .command(&["join", &world.node, "--capability", &capability])
+            .command(&[
+                "join",
+                &world.node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &module_hash,
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2539,6 +2558,8 @@ mod serve_tests {
             &capability,
             "--seconds",
             "1",
+            "--module-hash",
+            &module_hash,
         ]);
         assert!(
             logs.status.success(),
@@ -2641,6 +2662,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("roc-counter/counter.wasm");
+        let module_hash = module_hash_of(&module);
         let mut server = ServerHandle::spawn_persistent(
             server_dir.path(),
             &[
@@ -2683,13 +2705,22 @@ mod serve_tests {
 
         // Tail the world's events with `logs` while another guest
         // commits one: the tailed event frame is the verb's output.
-        let mut logs = world(&["logs", &node, "--capability", &tail, "--seconds", "5"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut logs = world(&[
+            "logs",
+            &node,
+            "--capability",
+            &tail,
+            "--seconds",
+            "5",
+            "--module-hash",
+            &module_hash,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let logs_stdout = logs.stdout.take().unwrap();
         let (logs_tx, logs_rx) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
@@ -2701,13 +2732,20 @@ mod serve_tests {
         });
 
         // One committed event for `logs` to tail.
-        let mut joined = world(&["join", &node, "--capability", &ann])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &ann,
+            "--module-hash",
+            &module_hash,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -2797,6 +2835,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("roc-counter/counter.wasm");
+        let module_hash = module_hash_of(&module);
         let mut server = ServerHandle::spawn_persistent(
             server_dir.path(),
             &[
@@ -2835,13 +2874,20 @@ mod serve_tests {
         let ann = ann.trim().to_owned();
 
         // One committed event, so stats has a non-zero sequence to report.
-        let mut joined = world(&["join", &node, "--capability", &ann])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &ann,
+            "--module-hash",
+            &module_hash,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -3037,13 +3083,20 @@ mod serve_tests {
         assert_eq!(installed_hash.len(), 64);
 
         // Joining yields a snapshot and a view from the authoritative Roc guest.
-        let mut joined = world(&["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &capability,
+            "--module-hash",
+            &installed_hash,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let first = lines.next().expect("snapshot line").unwrap();
@@ -3071,12 +3124,19 @@ mod serve_tests {
         drop(stdin);
         assert!(joined.wait().unwrap().success());
 
-        // A forged capability is told "join denied".
+        // A forged capability is told "join denied": by the release
+        // check's module query, before any join is sent.
         let forged = world(&["join", &node, "--capability", &"0".repeat(64)])
             .stdin(Stdio::null())
             .output_within(PROCESS_TIMEOUT)
             .unwrap();
-        assert!(String::from_utf8_lossy(&forged.stdout).contains("join denied"));
+        assert!(!forged.status.success());
+        let refusal = format!(
+            "{}{}",
+            String::from_utf8_lossy(&forged.stdout),
+            String::from_utf8_lossy(&forged.stderr)
+        );
+        assert!(refusal.contains("join denied"), "{refusal}");
 
         server.stop();
     }
@@ -3383,13 +3443,20 @@ mod serve_tests {
         );
 
         // X plays 0, O 3, X 1, O 4, X 2: X wins the top row.
-        let mut joined = world(&["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(&[
+            "join",
+            &node,
+            "--capability",
+            &capability,
+            "--module-hash",
+            &module_hash_of(module),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let first = lines.next().expect("snapshot line").unwrap();
@@ -3433,6 +3500,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = apps_dir().join("tic-tac-toe/program/tic-tac-toe.wasm");
+        let module_hash = module_hash_of(&module);
         let module = module.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -3455,13 +3523,23 @@ mod serve_tests {
         };
         // Join, play each hex-encoded cell, return the last view line.
         let play = |node: &str, addr: &str, capability: &str, cells: &[&str]| {
-            let mut joined = world(addr, &["join", node, "--capability", capability])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map(KillOnDrop)
-                .unwrap();
+            let mut joined = world(
+                addr,
+                &[
+                    "join",
+                    node,
+                    "--capability",
+                    capability,
+                    "--module-hash",
+                    &module_hash,
+                ],
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(KillOnDrop)
+            .unwrap();
             let mut stdin = joined.stdin.take().unwrap();
             let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
             let _snapshot = lines.next().unwrap().unwrap();
@@ -3544,8 +3622,10 @@ mod serve_tests {
         let client_dir = TempDir::new().unwrap();
         let examples = examples_dir();
         let counter = examples.join("roc-counter/counter.wasm");
+        let counter_hash = module_hash_of(&counter);
         let counter = counter.to_str().unwrap();
         let tictactoe = apps_dir().join("tic-tac-toe/program/tic-tac-toe.wasm");
+        let tictactoe_hash = module_hash_of(&tictactoe);
         let tictactoe = tictactoe.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -3579,7 +3659,20 @@ mod serve_tests {
         // Join `world_name`, send each hex input, and return the last view.
         let play =
             |node: &str, addr: &str, world_name: Option<&str>, cap: &str, inputs: &[&str]| {
-                let mut args = vec!["join", node, "--capability", cap];
+                // The default world runs the counter, "arena" tic-tac-toe.
+                let module_hash = if world_name.is_some() {
+                    &tictactoe_hash
+                } else {
+                    &counter_hash
+                };
+                let mut args = vec![
+                    "join",
+                    node,
+                    "--capability",
+                    cap,
+                    "--module-hash",
+                    module_hash,
+                ];
                 if let Some(name) = world_name {
                     args.extend(["--world", name]);
                 }
@@ -3816,13 +3909,23 @@ mod serve_tests {
         assert_eq!(hash.len(), 64, "{hash}");
 
         // The compiled program runs: the same counter, from source text.
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -3930,14 +4033,28 @@ mod serve_tests {
             "{}",
             String::from_utf8_lossy(&compiled.stderr)
         );
+        let hash = String::from_utf8(compiled.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
 
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -4013,13 +4130,23 @@ mod serve_tests {
             .trim()
             .to_owned();
         assert_eq!(hash.len(), 64);
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut stdin = joined.stdin.take().unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
@@ -4038,13 +4165,23 @@ mod serve_tests {
         let mut server = ServerHandle::spawn_persistent(server_dir.path(), &serve_args);
         let node = server.wait_ready();
         let addr = lock_ipv4_addr(&server.lock_file_path());
-        let mut joined = world(&addr, &["join", &node, "--capability", &capability])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map(KillOnDrop)
-            .unwrap();
+        let mut joined = world(
+            &addr,
+            &[
+                "join",
+                &node,
+                "--capability",
+                &capability,
+                "--module-hash",
+                &hash,
+            ],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(KillOnDrop)
+        .unwrap();
         let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
         let _snapshot = lines.next().unwrap().unwrap();
         let view = lines.next().unwrap().unwrap();
@@ -4075,6 +4212,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("lounge/lounge.wasm");
+        let module_hash = module_hash_of(&module);
         let module = module.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -4112,13 +4250,23 @@ mod serve_tests {
         // (views, events) texts. The reader runs on its own thread so a
         // quiet world cannot block the collection.
         let join_and_collect = |node: &str, addr: &str, cap: &str| {
-            let mut joined = world(addr, &["join", node, "--capability", cap])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map(KillOnDrop)
-                .unwrap();
+            let mut joined = world(
+                addr,
+                &[
+                    "join",
+                    node,
+                    "--capability",
+                    cap,
+                    "--module-hash",
+                    &module_hash,
+                ],
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(KillOnDrop)
+            .unwrap();
             let mut stdin = joined.stdin.take().unwrap();
             let stdout = joined.stdout.take().unwrap();
             let (sender, receiver) = std::sync::mpsc::channel::<String>();
@@ -4298,6 +4446,7 @@ mod serve_tests {
         let server_dir = TempDir::new().unwrap();
         let client_dir = TempDir::new().unwrap();
         let module = examples_dir().join("roc-counter/counter.wasm");
+        let module_hash = module_hash_of(&module);
         let module = module.to_str().unwrap();
         let serve_args = [
             "--world",
@@ -4320,13 +4469,24 @@ mod serve_tests {
         };
         // Join, send `inputs` increments, and return every printed line.
         let session = |node: &str, addr: &str, capability: &str, inputs: usize, expect: usize| {
-            let mut joined = world(node, addr, &["join", node, "--capability", capability])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map(KillOnDrop)
-                .unwrap();
+            let mut joined = world(
+                node,
+                addr,
+                &[
+                    "join",
+                    node,
+                    "--capability",
+                    capability,
+                    "--module-hash",
+                    &module_hash,
+                ],
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map(KillOnDrop)
+            .unwrap();
             let mut stdin = joined.stdin.take().unwrap();
             let mut lines = BufReader::new(joined.stdout.take().unwrap()).lines();
             let mut seen = Vec::new();

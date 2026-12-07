@@ -179,8 +179,8 @@ for spec in 'Today 2026-12-03' 'Week 2026-12-10' 'Month 2027-01-02' 'Quarter 202
   fi
 done
 if [[ $(project4_date_proposal Todo Today 2026-12-01 '' 2026-12-03) == $'SKIP\tprotected_dates' &&
-      $(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
-      $(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
+$(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
+$(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
   pass 'real helper: either explicit date protects the pair; Done is skipped'
 else
   fail 'real helper: date protection'
@@ -216,6 +216,7 @@ run_reconcile() { # $1 = case name; lease env prepared by the caller
   : >"$TMP/$name.calls"
   FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/$name.calls" \
     PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-12-03" \
+    PROJECT_RECONCILE_STATE_FILE="${RECONCILE_TEST_STATE_PATH:-}" \
     RECONCILE_TEST_ADD="${RECONCILE_TEST_ADD:-0}" \
     RECONCILE_TEST_EPIC="${RECONCILE_TEST_EPIC:-none}" \
     "$BASH_BIN" "$APP/project-reconcile.sh" "$mode" \
@@ -245,6 +246,28 @@ if [[ "$(cat "$TMP/base.rc")" == 0 && "$(syncs_of "$TMP/base.calls")" == 1 && "$
   pass 'baseline: no lease source -> hosted sync applies the Status drift'
 else
   fail "baseline: no lease source -> hosted sync applies Status (rc=$(cat "$TMP/base.rc"), syncs=$(syncs_of "$TMP/base.calls"), raw=$(raw_project_writes_of "$TMP/base.calls"); err: $(head -c 200 "$TMP/base.err"))"
+fi
+
+# State-path migration oracle: moving the scheduled caller must preserve
+# its incremental state at the old, explicitly configured location.
+STATE_OVERRIDE="$TMP/preserved-project-state.json"
+RECONCILE_TEST_STATE_PATH="$STATE_OVERRIDE" run_reconcile state-override
+if [[ "$(cat "$TMP/state-override.rc")" == 0 && -s "$STATE_OVERRIDE" &&
+  ! -e "$APP/project-reconcile-state.json" ]]; then
+  pass 'configured state path preserves reconciliation state outside the script directory'
+else
+  fail "configured state path (rc=$(cat "$TMP/state-override.rc"), override_exists=$(test -s "$STATE_OVERRIDE" && echo yes || echo no), default_exists=$(test -e "$APP/project-reconcile-state.json" && echo yes || echo no))"
+fi
+
+# An explicit state path must be absolute so the schedule runner cannot
+# silently move the cache when its working directory changes.
+RECONCILE_TEST_STATE_PATH="relative-state.json" run_reconcile relative-state-path
+if [[ "$(cat "$TMP/relative-state-path.rc")" == 2 &&
+  ! -s "$TMP/relative-state-path.calls" ]] &&
+  grep -q 'PROJECT_RECONCILE_STATE_FILE must be an absolute path' "$TMP/relative-state-path.err"; then
+  pass 'relative state override is refused before Project reads'
+else
+  fail "relative state override (rc=$(cat "$TMP/relative-state-path.rc"), calls=$(write_calls_of "$TMP/relative-state-path.calls"))"
 fi
 
 # ------------------------------------------- 1. hosted lease -> verifier
@@ -377,7 +400,7 @@ for failure in kind lost; do
   else
     fail "two-pass $failure: dry-run wrote or omitted Kind proposal"
   fi
-  jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" > "$FIX/items.tmp"
+  jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" >"$FIX/items.tmp"
   mv "$FIX/items.tmp" "$FIX/items.json"
   RECONCILE_TEST_ADD=1 run_reconcile "explicit-$failure"
   if ! grep -q 'PVTI_NEW' "$TMP/explicit-$failure.calls"; then

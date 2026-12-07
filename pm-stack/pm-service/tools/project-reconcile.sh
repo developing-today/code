@@ -151,7 +151,6 @@ ITEM_LIMIT="${ITEM_LIMIT:-0}"
 # Discovery scope = the four fleet repos (matches the #910 backfill scope).
 DISCOVERY_REPOS=("developing-today/code" "developing-today-forks/opencode" "developing-today-forks/openchamber" "dezren39/darwin-nix")
 GATE_LABELS=("now" "next" "epic")
-STATE_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/project-reconcile-state.json"
 
 MODE="apply"
 MODE_SEEN=0
@@ -183,6 +182,11 @@ for arg in "$@"; do
 done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_FILE="${PROJECT_RECONCILE_STATE_FILE:-$SCRIPT_DIR/project-reconcile-state.json}"
+if [[ $STATE_FILE != /* ]]; then
+  echo "usage: PROJECT_RECONCILE_STATE_FILE must be an absolute path" >&2
+  exit 2
+fi
 # shellcheck source=project4-date-proposals.sh
 source "$SCRIPT_DIR/project4-date-proposals.sh"
 # shellcheck source=project4-area-proposals.sh
@@ -707,7 +711,7 @@ jq -Rn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   '{version: 1, updatedAt: $ts, items: ([inputs | split("\t") | {key: .[0], value: {state: .[1], updatedAt: .[2], repoSig: .[3], proposed: .[4]}}] | from_entries)}' \
   "$NEW_STATE_TSV" >"$TMPD/state.json"
 if jq -e '.items | type == "object"' "$TMPD/state.json" >/dev/null 2>&1; then
-  cp "$TMPD/state.json" "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
+  cp "$TMPD/state.json" "${STATE_FILE}.tmp" && mv "${STATE_FILE}.tmp" "$STATE_FILE"
 else
   log "WARNING: new state failed validation — previous state file left in place"
 fi

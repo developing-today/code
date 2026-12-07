@@ -78,6 +78,7 @@
 - [App development: start with a portable guest](development/app-development.md)
 - [Add a command](development/add-a-verb.md)
 - [Add a Roc guest app](development/add-a-guest.md)
+- [Add a client capability provider](development/add-a-provider.md)
 - [Release and rollout](development/release-and-rollout.md)
 - [Keeping this book current](development/keeping-this-book-current.md)
 
@@ -133,4 +134,6 @@
   - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
   - [Platforms: declarations, translatability, and pre-flight](research/research-platforms.md)
   - [Platforms: components, specializations, and capability composition](research/research-platform-composition.md)
+  - [The research fan-out records: what the nine dated track records add](research/research-fanout-records.md)
+  - [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research/research-reflection-memo.md)
   - [Maintaining and publishing the ID book](research/landing.md)

@@ -28,8 +28,9 @@
 //!   memory and recount from zero after a restart. Here they are
 //!   rebuilt at [`GatewayService::open`] from the durable intent
 //!   log (posted issues re-sum supply; posted grants re-form the
-//!   minter set), the registry records are rebuilt from the
-//!   register intents' recorded parameters, and currency key
+//!   minter set), while the supplied registry store is replayed
+//!   when empty or checked against the intent-derived snapshot
+//!   before reuse. Currency key
 //!   bindings recorded through
 //!   [`GatewayService::record_definition`] are persisted too.
 //!   Posted grant intents are replayed into the rebuilt registry,
@@ -111,9 +112,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use id_currency_registry::{
-    AccountKind, CurrencyStatus, Factory, FactoryError, InMemoryStore, RegisterAccount,
-    RegisterCurrency as RegistryRegister, Registry, RegistryError, Store as _, StoreError,
-    SupplyPolicy,
+    AccountKind, CurrencyRegistrySnapshot, CurrencyStatus, Factory, FactoryError, InMemoryStore,
+    IssuerGrant, RegisterAccount, RegisterCurrency as RegistryRegister, Registry, RegistryError,
+    Store, StoreError, SupplyPolicy,
 };
 use serde::{Deserialize, Serialize};
 
@@ -144,6 +145,11 @@ use crate::currency_poc::ledger::{LedgerBackend, Transfer as LedgerTransfer, Tra
 use crate::directory_auth::{ReplayGuard, Signed};
 use crate::hosted_binding::hex_encode;
 
+/// Postgres-backed registry store, enabled by the explicit
+/// `currency-registry-postgres` feature on `id`.
+#[cfg(feature = "currency-registry-postgres")]
+pub use id_currency_registry::PostgresStore;
+
 /// Everything that can refuse a gateway-service request or one of
 /// its store operations, typed so a caller can tell a forged
 /// envelope from a registry refusal from the cluster's verdict
@@ -158,6 +164,11 @@ pub enum ServiceError {
     /// currency, non-issuer grant).
     #[error(transparent)]
     Registry(#[from] RegistryError),
+    /// The durable registry rows do not match the gateway's posted
+    /// register/grant/status intents. Startup refuses rather than
+    /// overwriting either source or serving divergent state.
+    #[error("durable registry and gateway intent log disagree: {0}")]
+    RegistryMismatch(String),
     /// The F2 factory could not reach the cluster.
     #[error(transparent)]
     Factory(#[from] FactoryError),
@@ -951,6 +962,159 @@ fn append_findings_with_parent_sync(
 /// the F4 job ([`super::reconcile`]) is the unbounded auditor.
 const ORPHAN_SCAN_LIMIT: usize = 1_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RegistryStartupMode {
+    ReplayIntents,
+    AlreadyReplayed,
+}
+
+fn normalize_registry_snapshot(mut snapshot: CurrencyRegistrySnapshot) -> CurrencyRegistrySnapshot {
+    snapshot
+        .allocations
+        .sort_by_key(|allocation| allocation.ledger_id);
+    snapshot.currencies.sort_by(|left, right| {
+        (&left.currency_id, left.ledger_id).cmp(&(&right.currency_id, right.ledger_id))
+    });
+    snapshot.grants.sort_by(|left, right| {
+        (
+            left.ledger_id,
+            left.role.as_str(),
+            &left.account_id,
+            &left.granted_by,
+        )
+            .cmp(&(
+                right.ledger_id,
+                right.role.as_str(),
+                &right.account_id,
+                &right.granted_by,
+            ))
+    });
+    snapshot
+}
+
+fn registry_startup_mode<S: Store>(
+    store: &S,
+    expected: &CurrencyRegistrySnapshot,
+) -> Result<RegistryStartupMode, ServiceError> {
+    let expected = normalize_registry_snapshot(expected.clone());
+    if let Some(actual) = store.currency_registry_snapshot() {
+        let actual = normalize_registry_snapshot(actual);
+        if actual == expected {
+            return Ok(RegistryStartupMode::AlreadyReplayed);
+        }
+        if actual == CurrencyRegistrySnapshot::default() {
+            return Ok(RegistryStartupMode::ReplayIntents);
+        }
+        return Err(ServiceError::RegistryMismatch(format!(
+            "store snapshot differs from posted intents ({} allocations, {} currencies, {} grants expected; {} allocations, {} currencies, {} grants found)",
+            expected.allocations.len(),
+            expected.currencies.len(),
+            expected.grants.len(),
+            actual.allocations.len(),
+            actual.currencies.len(),
+            actual.grants.len(),
+        )));
+    }
+
+    // A Store that cannot expose a complete snapshot can only be replayed
+    // when it is demonstrably empty. If it already owns any allocation,
+    // comparing just the rows named by the intent log cannot prove there
+    // are no unlogged currencies elsewhere in the store.
+    let has_allocations = [
+        id_currency_registry::LedgerKind::Currency,
+        id_currency_registry::LedgerKind::System,
+        id_currency_registry::LedgerKind::Tenancy,
+    ]
+    .into_iter()
+    .any(|kind| store.highest_in_range(kind).is_some());
+    if !has_allocations {
+        return Ok(RegistryStartupMode::ReplayIntents);
+    }
+    Err(ServiceError::RegistryMismatch(
+        "store contains allocated rows but does not expose a complete registry snapshot; refusing startup because unlogged rows cannot be ruled out".to_owned(),
+    ))
+}
+
+fn replay_registry<S: Store>(
+    store: S,
+    registrations: &[&GatewayIntent],
+    grants: &[&GatewayIntent],
+    all: &[GatewayIntent],
+) -> Result<(Registry<S>, Vec<IntentFinding>, BTreeSet<String>), ServiceError> {
+    let mut registry = Registry::new(store);
+    let mut ordered_registrations = registrations.to_vec();
+    ordered_registrations.sort_by_key(|intent| intent.ledger_id.unwrap_or(u32::MAX));
+    for intent in ordered_registrations {
+        let (Some(currency_id), Some(params)) = (&intent.currency_id, &intent.registration) else {
+            continue;
+        };
+        let record = registry
+            .register_currency(RegistryRegister {
+                currency_id: currency_id.clone(),
+                name: params.name.clone(),
+                symbol: params.symbol.clone(),
+                scale: params.scale,
+                issuer_id: intent.account.clone(),
+                supply_policy: SupplyPolicy {
+                    mintable: true,
+                    cap: Some(params.cap),
+                    policy_uri: None,
+                },
+                graph_object_id: None,
+            })
+            .map_err(ServiceError::Registry)?;
+        if Some(record.ledger_id) != intent.ledger_id {
+            return Err(ServiceError::RegistryMismatch(format!(
+                "currency {currency_id} was assigned ledger {}, but its intent records {:?}",
+                record.ledger_id, intent.ledger_id
+            )));
+        }
+    }
+
+    let mut refused = Vec::new();
+    let mut granted_currencies = BTreeSet::new();
+    for intent in grants {
+        let (Some(currency_id), Some(minter)) = (&intent.currency_id, &intent.minter) else {
+            continue;
+        };
+        match registry.grant_minter(currency_id, minter.clone(), intent.account.clone()) {
+            Ok(()) | Err(RegistryError::Store(StoreError::DuplicateGrant)) => {
+                granted_currencies.insert(currency_id.clone());
+            }
+            Err(error) => refused.push(IntentFinding::GrantReplayRefused {
+                idempotency: intent.idempotency,
+                currency_id: currency_id.clone(),
+                minter: minter.clone(),
+                reason: error.to_string(),
+            }),
+        }
+    }
+    for target_op in ["freeze", "sunset"] {
+        for intent in all {
+            if intent.state != IntentState::Posted || intent.op != target_op {
+                continue;
+            }
+            let Some(currency_id) = &intent.currency_id else {
+                continue;
+            };
+            let moved = if target_op == "freeze" {
+                registry.freeze_currency(currency_id, intent.account.clone())
+            } else {
+                registry.sunset_currency(currency_id, intent.account.clone())
+            };
+            if let Err(error) = moved {
+                refused.push(IntentFinding::LifecycleReplayRefused {
+                    idempotency: intent.idempotency,
+                    op: target_op.to_owned(),
+                    currency_id: currency_id.clone(),
+                    reason: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok((registry, refused, granted_currencies))
+}
+
 /// The production currency gateway: the single logical writer
 /// (design §4.5) running the §4.3 pipeline over the landed F1
 /// registry, F2 factory, and F3 envelope, with durable
@@ -958,8 +1122,8 @@ const ORPHAN_SCAN_LIMIT: usize = 1_000;
 /// and ledger submission. Generic over the ledger backend (the
 /// #2289 seam: in-memory in tests, TigerBeetle in production)
 /// and the intent store ([`FileIntentStore`] in production).
-pub struct GatewayService<B: LedgerBackend, I: IntentStore> {
-    registry: Registry<InMemoryStore>,
+pub struct GatewayService<B: LedgerBackend, I: IntentStore, R: Store = InMemoryStore> {
+    registry: Registry<R>,
     backend: B,
     devices: FixedDevices,
     replays: ReplayGuard,
@@ -973,7 +1137,20 @@ pub struct GatewayService<B: LedgerBackend, I: IntentStore> {
     intents: I,
 }
 
-impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
+impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I, InMemoryStore> {
+    /// Preserve the original in-memory open path for tests and
+    /// prototypes. Production callers can pass their durable registry
+    /// implementation to [`GatewayService::open_with_registry_store`].
+    pub fn open(
+        backend: B,
+        gateway_key: ed25519_dalek::SigningKey,
+        intents: I,
+    ) -> Result<Self, ServiceError> {
+        Self::open_with_registry_store(backend, gateway_key, intents, InMemoryStore::new())
+    }
+}
+
+impl<B: LedgerBackend, I: IntentStore, R: Store> GatewayService<B, I, R> {
     /// Open the service over `backend`, signing receipts with
     /// `gateway_key`, with durable state in `intents`.
     ///
@@ -983,12 +1160,12 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
     /// carry their registration parameters), issued supply per
     /// currency (posted issue intents), and the minter set
     /// (posted grant intents, replayed into the registry and read
-    /// back from its store). The registry still runs over its
-    /// in-memory store — the registry crate's durable store
-    /// adapter is that crate's own seam (its `Store` trait) —
-    /// but the intent log is the source of truth for what this
-    /// service registered, so a restart serves every known
-    /// currency without callers re-registering.
+    /// back from its store). The registry runs over the caller-supplied
+    /// `Store` implementation. An empty store is
+    /// replayed from the intent log; an already populated store must
+    /// match that replay exactly before the service is allowed to
+    /// serve. The in-memory [`GatewayService::open`] path remains
+    /// source-compatible.
     ///
     /// # Errors
     ///
@@ -1006,10 +1183,11 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
     /// [`IntentFinding::GrantReplayRefused`] — failing to append that finding is
     /// a store failure and does fail the open, so a refusal is
     /// never silently dropped.
-    pub fn open(
+    pub fn open_with_registry_store(
         backend: B,
         gateway_key: ed25519_dalek::SigningKey,
         mut intents: I,
+        registry_store: R,
     ) -> Result<Self, ServiceError> {
         let mut currency_ids = BTreeMap::new();
         for (key, currency_id) in intents.bindings().map_err(ServiceError::IntentStore)? {
@@ -1057,108 +1235,37 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
                 _ => {}
             }
         }
-        // Rebuild the registry records in ascending ledger
-        // order, which reproduces the allocator's original
-        // assignment order.
+        // Reconstruct the exact registry projection from the intent log
+        // in memory first. This is side-effect free and lets startup
+        // compare a durable store before replay can write into it.
         registrations.sort_by_key(|intent| intent.ledger_id.unwrap_or(u32::MAX));
-        let mut registry = Registry::new(InMemoryStore::new());
-        for intent in registrations {
-            let (Some(currency_id), Some(params)) = (&intent.currency_id, &intent.registration)
-            else {
-                continue;
-            };
-            let record = registry
-                .register_currency(RegistryRegister {
-                    currency_id: currency_id.clone(),
-                    name: params.name.clone(),
-                    symbol: params.symbol.clone(),
-                    scale: params.scale,
-                    issuer_id: intent.account.clone(),
-                    supply_policy: SupplyPolicy {
-                        mintable: true,
-                        cap: Some(params.cap),
-                        policy_uri: None,
-                    },
-                    graph_object_id: None,
-                })
-                .map_err(ServiceError::Registry)?;
-            if Some(record.ledger_id) != intent.ledger_id {
-                return Err(ServiceError::IntentStore(format!(
-                    "registry rebuild diverged for {currency_id}: the intent log \
-                     names ledger {:?}, the allocator assigned {}",
-                    intent.ledger_id, record.ledger_id
-                )));
+        let (expected_registry, expected_refused, expected_granted_currencies) =
+            replay_registry(InMemoryStore::new(), &registrations, &grants, &all)?;
+        let expected_snapshot = expected_registry
+            .store()
+            .currency_registry_snapshot()
+            .ok_or_else(|| {
+                ServiceError::RegistryMismatch(
+                    "the in-memory registry cannot expose its startup snapshot".to_owned(),
+                )
+            })?;
+        let startup_mode = registry_startup_mode(&registry_store, &expected_snapshot)?;
+        let (registry, refused, granted_currencies) = match startup_mode {
+            RegistryStartupMode::ReplayIntents => {
+                replay_registry(registry_store, &registrations, &grants, &all)?
             }
-        }
-        // Replay posted lifecycle transitions over the rebuilt
-        // records (#13342). Transitions are monotone (Active ->
-        // Frozen -> Sunset, sunset terminal), so applying every
-        // posted freeze before every posted sunset reproduces
-        // the pre-restart status whatever order they posted in.
-        //
-        // A transition the rebuilt registry refuses — the intent
-        // names a currency no register intent rebuilt, its
-        // account is not the rebuilt record's issuer, or the
-        // move is no longer legal — does not abort the boot
-        // (#13620): the refusal is collected and appended to the
-        // durable findings log below, and replay continues, so
-        // one dangling intent cannot brick restart for every
-        // healthy currency. The intent stays in the log; nothing
-        // is silently dropped.
-        let mut refused: Vec<IntentFinding> = Vec::new();
-        // Replay posted minter grants into the rebuilt registry
-        // (#10070 item 1). The intent's account is the issuer that
-        // made the grant. A grant whose currency the rebuild does
-        // not know, or whose granter is not that currency's issuer,
-        // is refused the same way a lifecycle replay is: recorded
-        // as a finding, boot continues. A duplicate is the same
-        // grant posted twice, so it is already in place.
-        let mut granted_currencies: BTreeSet<String> = BTreeSet::new();
-        for intent in grants {
-            let (Some(currency_id), Some(minter)) = (&intent.currency_id, &intent.minter) else {
-                continue;
-            };
-            match registry.grant_minter(currency_id, minter.clone(), intent.account.clone()) {
-                Ok(()) | Err(RegistryError::Store(StoreError::DuplicateGrant)) => {
-                    granted_currencies.insert(currency_id.clone());
-                }
-                Err(error) => refused.push(IntentFinding::GrantReplayRefused {
-                    idempotency: intent.idempotency,
-                    currency_id: currency_id.clone(),
-                    minter: minter.clone(),
-                    reason: error.to_string(),
-                }),
-            }
-        }
-        // The minter set is read back from the registry's store,
-        // which now holds every grant the intent log posted.
+            RegistryStartupMode::AlreadyReplayed => (
+                Registry::new(registry_store),
+                expected_refused,
+                expected_granted_currencies,
+            ),
+        };
+        // The minter set is read back from the registry store, whether
+        // it was just replayed or was already an exact durable match.
         let mut minters: BTreeMap<String, HashSet<String>> = BTreeMap::new();
         for currency_id in granted_currencies {
             let granted: HashSet<String> = registry.minters(&currency_id).into_iter().collect();
             minters.insert(currency_id, granted);
-        }
-        for target_op in ["freeze", "sunset"] {
-            for intent in &all {
-                if intent.state != IntentState::Posted || intent.op != target_op {
-                    continue;
-                }
-                let Some(currency_id) = &intent.currency_id else {
-                    continue;
-                };
-                let moved = if target_op == "freeze" {
-                    registry.freeze_currency(currency_id, intent.account.clone())
-                } else {
-                    registry.sunset_currency(currency_id, intent.account.clone())
-                };
-                if let Err(error) = moved {
-                    refused.push(IntentFinding::LifecycleReplayRefused {
-                        idempotency: intent.idempotency,
-                        op: target_op.to_owned(),
-                        currency_id: currency_id.clone(),
-                        reason: error.to_string(),
-                    });
-                }
-            }
         }
         if !refused.is_empty() {
             // `open` takes no caller clock (the service never
@@ -2143,6 +2250,121 @@ mod tests {
             bob,
             mallory,
             nonce: 0,
+        }
+    }
+
+    fn posted_registry_fixture(
+        tag: &str,
+    ) -> (
+        PathBuf,
+        InMemoryLedger,
+        FileIntentStore,
+        InMemoryStore,
+        [u8; 32],
+        String,
+        id_currency_registry::CurrencyRecord,
+    ) {
+        let dir = temp_store_dir(tag);
+        let mut fx = fixture_with(
+            InMemoryLedger::default(),
+            FileIntentStore::open(dir.clone()).expect("intent store opens"),
+        );
+        let (_register, currency, _definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+
+        let grant = CurrencyRequest {
+            client_request_id: 7,
+            op: CurrencyOp::GrantMinter(GwGrantMinter {
+                currency: key,
+                minter: fx.alice.account.clone(),
+            }),
+        };
+        let device_key = fx.issuer.device_key.clone();
+        send(&mut fx, &device_key, &grant, None).expect("grant posts");
+
+        let freeze = CurrencyRequest {
+            client_request_id: 8,
+            op: CurrencyOp::Freeze(GwFreeze { currency: key }),
+        };
+        let device_key = fx.issuer.device_key.clone();
+        send(&mut fx, &device_key, &freeze, None).expect("freeze posts");
+
+        let persisted = fx.svc.registry.store().clone();
+        let record = fx.svc.registry_record(&key).expect("currency record");
+        let minter = fx.alice.account.clone();
+        let backend = fx.svc.into_backend();
+        let intents = FileIntentStore::open(dir.clone()).expect("intent store reopens");
+        (dir, backend, intents, persisted, key, minter, record)
+    }
+
+    #[derive(Clone, Debug)]
+    struct SnapshotlessStore(InMemoryStore);
+
+    impl Store for SnapshotlessStore {
+        fn insert_allocation(
+            &mut self,
+            allocation: id_currency_registry::store::Allocation,
+        ) -> Result<(), StoreError> {
+            self.0.insert_allocation(allocation)
+        }
+
+        fn allocation(&self, ledger_id: u32) -> Option<&id_currency_registry::store::Allocation> {
+            self.0.allocation(ledger_id)
+        }
+
+        fn highest_in_range(&self, kind: id_currency_registry::LedgerKind) -> Option<u32> {
+            self.0.highest_in_range(kind)
+        }
+
+        fn insert_currency(
+            &mut self,
+            record: id_currency_registry::CurrencyRecord,
+        ) -> Result<(), StoreError> {
+            self.0.insert_currency(record)
+        }
+
+        fn set_currency_status(
+            &mut self,
+            ledger_id: u32,
+            status: id_currency_registry::CurrencyStatus,
+        ) -> Result<(), StoreError> {
+            self.0.set_currency_status(ledger_id, status)
+        }
+
+        fn currency_by_id(
+            &self,
+            currency_id: &str,
+        ) -> Option<&id_currency_registry::CurrencyRecord> {
+            self.0.currency_by_id(currency_id)
+        }
+
+        fn currency_by_ledger(
+            &self,
+            ledger_id: u32,
+        ) -> Option<&id_currency_registry::CurrencyRecord> {
+            self.0.currency_by_ledger(ledger_id)
+        }
+
+        fn symbol_taken(&self, issuer_id: &str, symbol: &str) -> bool {
+            self.0.symbol_taken(issuer_id, symbol)
+        }
+
+        fn insert_grant(
+            &mut self,
+            grant: id_currency_registry::IssuerGrant,
+        ) -> Result<(), StoreError> {
+            self.0.insert_grant(grant)
+        }
+
+        fn grants_for_ledger(&self, ledger_id: u32) -> Vec<id_currency_registry::IssuerGrant> {
+            self.0.grants_for_ledger(ledger_id)
+        }
+
+        fn insert_account(
+            &mut self,
+            account: id_currency_registry::AccountRecord,
+        ) -> Result<(), StoreError> {
+            self.0.insert_account(account)
         }
     }
 
@@ -3632,6 +3854,162 @@ mod tests {
             "{:?}",
             opened.err()
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: the registry snapshot after replay into an empty store is
+    /// identical to the snapshot recorded by the original service. Posted
+    /// register, grant, and status intents all survive the restart.
+    #[test]
+    fn open_with_registry_store_replays_into_an_empty_store() {
+        let (dir, backend, intents, persisted, key, minter, expected_record) =
+            posted_registry_fixture("registry-empty-replay");
+        let expected_snapshot = persisted
+            .currency_registry_snapshot()
+            .expect("in-memory store has a snapshot");
+
+        let opened = GatewayService::open_with_registry_store(
+            backend,
+            ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+            intents,
+            InMemoryStore::new(),
+        )
+        .expect("empty registry store replays the intent log");
+
+        assert_eq!(opened.registry_record(&key), Some(expected_record));
+        assert_eq!(opened.registry_minters(&key), vec![minter]);
+        assert_eq!(
+            opened.registry.store().currency_registry_snapshot(),
+            Some(expected_snapshot),
+            "the replayed snapshot is the oracle for registration, grant, and status",
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: reopening against a snapshot identical to the posted
+    /// register/grant/status intents is idempotent and does not alter any
+    /// registry row.
+    #[test]
+    fn open_with_matching_registry_store_is_idempotent() {
+        let (dir, backend, intents, persisted, key, minter, expected_record) =
+            posted_registry_fixture("registry-matching-reopen");
+        let expected_snapshot = persisted
+            .currency_registry_snapshot()
+            .expect("in-memory store has a snapshot");
+
+        let opened = GatewayService::open_with_registry_store(
+            backend,
+            ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+            intents,
+            persisted,
+        )
+        .expect("matching durable registry reopens");
+
+        assert_eq!(opened.registry_record(&key), Some(expected_record));
+        assert_eq!(opened.registry_minters(&key), vec![minter]);
+        assert_eq!(
+            opened.registry.store().currency_registry_snapshot(),
+            Some(expected_snapshot),
+            "matching state is read back byte-for-byte without a duplicate allocation",
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: a persisted currency row that differs from the registered
+    /// intent is a typed mismatch, and the supplied store remains unchanged.
+    #[test]
+    fn open_with_conflicting_registry_store_fails_closed() {
+        let (dir, backend, intents, _persisted, _key, _minter, expected_record) =
+            posted_registry_fixture("registry-conflicting-reopen");
+        let mut conflict_registry = Registry::new(InMemoryStore::new());
+        conflict_registry
+            .register_currency(RegistryRegister {
+                currency_id: expected_record.currency_id.clone(),
+                name: "conflicting name".to_owned(),
+                symbol: expected_record.symbol.clone(),
+                scale: expected_record.scale,
+                issuer_id: expected_record.issuer_id.clone(),
+                supply_policy: expected_record.supply_policy.clone(),
+                graph_object_id: expected_record.graph_object_id.clone(),
+            })
+            .expect("conflicting registry fixture is valid in isolation");
+        let conflict_store = conflict_registry.store().clone();
+        let before = conflict_store
+            .currency_registry_snapshot()
+            .expect("in-memory store has a snapshot");
+
+        let opened = GatewayService::open_with_registry_store(
+            backend,
+            ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+            intents,
+            conflict_store.clone(),
+        );
+
+        assert!(
+            matches!(&opened, Err(ServiceError::RegistryMismatch(_))),
+            "conflicting durable state must refuse startup, got {:?}",
+            opened.as_ref().err()
+        );
+        assert_eq!(
+            conflict_store.currency_registry_snapshot(),
+            Some(before),
+            "a refusal never changes the durable registry snapshot",
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: a store without a complete snapshot cannot prove that
+    /// unreferenced rows are absent, so startup refuses before changing it.
+    #[test]
+    fn open_with_snapshotless_store_refuses_unreferenced_currency() {
+        let (dir, backend, intents, persisted, _key, _minter, _expected_record) =
+            posted_registry_fixture("registry-snapshotless-extra-row");
+        let ledger_id = persisted
+            .highest_in_range(id_currency_registry::LedgerKind::Currency)
+            .expect("registered fixture has a currency ledger")
+            + 1;
+        let mut store = SnapshotlessStore(persisted);
+        store
+            .insert_allocation(id_currency_registry::store::Allocation {
+                ledger_id,
+                kind: id_currency_registry::LedgerKind::Currency,
+                owner_ref: "unlogged-currency".to_owned(),
+            })
+            .expect("extra allocation is valid in isolation");
+        store
+            .insert_currency(id_currency_registry::CurrencyRecord {
+                ledger_id,
+                currency_id: "unlogged-currency".to_owned(),
+                name: "Unlogged currency".to_owned(),
+                symbol: "UNLOGGED".to_owned(),
+                scale: 2,
+                issuer_id: "unlogged-issuer".to_owned(),
+                supply_policy: SupplyPolicy {
+                    mintable: true,
+                    cap: Some(100),
+                    policy_uri: None,
+                },
+                status: CurrencyStatus::Active,
+                graph_object_id: None,
+            })
+            .expect("extra currency is valid in isolation");
+        let before = store
+            .0
+            .currency_registry_snapshot()
+            .expect("inner in-memory store can provide the full oracle snapshot");
+
+        let opened = GatewayService::open_with_registry_store(
+            backend,
+            ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+            intents,
+            store.clone(),
+        );
+
+        assert!(
+            matches!(opened, Err(ServiceError::RegistryMismatch(_))),
+            "a snapshotless store with an unlogged currency must fail closed"
+        );
+        assert_eq!(store.0.currency_registry_snapshot(), Some(before));
         let _ = fs::remove_dir_all(&dir);
     }
 }

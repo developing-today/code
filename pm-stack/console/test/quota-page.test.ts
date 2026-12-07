@@ -119,6 +119,7 @@ describe("quota page (#15018)", () => {
       "Basis: C4",
       "Reset now?",
       "I confirm this reset",
+      '<html lang="en">',
       "width=device-width",
       "overflow-x:hidden",
       "box-sizing:border-box",

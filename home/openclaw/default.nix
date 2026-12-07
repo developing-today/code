@@ -3,6 +3,7 @@
   inputs,
   pkgs,
   system,
+  hostName ? null,
   ...
 }:
 # OpenClaw (https://github.com/openclaw/openclaw) on this laptop, packaged
@@ -25,13 +26,18 @@ let
   homeDir = "/home/user";
   acpxPlugin = inputs.nix-openclaw.packages.${system}.openclaw-runtime-plugin-acpx;
   mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ../common/mcpx-atlas-surfaces.json);
-  atlasSurfaceIsolationEnabled = mcpxAtlasSurfaceBindings.enabled;
+  atlasSurfaceIsolationEnabled = import ../common/atlas-surface-isolation-enabled.nix {
+    inherit (mcpxAtlasSurfaceBindings) enabled;
+    inherit hostName;
+  };
   mcpx = pkgs.callPackage ../../pkgs/mcpx/package.nix { doCheck = false; };
   mcpxAtlasOpenClawConfig = pkgs.writeText "mcpx-atlas-openclaw-config.json" (
-    builtins.toJSON (import ../common/mcpx-atlas-surface-settings.nix {
-      baseSettings = import ../common/mcpx-settings.nix;
-      binding = mcpxAtlasSurfaceBindings.openclaw;
-    })
+    builtins.toJSON (
+      import ../common/mcpx-atlas-surface-settings.nix {
+        baseSettings = import ../common/mcpx-settings.nix;
+        binding = mcpxAtlasSurfaceBindings.openclaw;
+      }
+    )
   );
   # Local service ports, repeated here because OpenClaw's config is
   # rendered as data, not shell env. (The provider-proxy ports that
@@ -169,7 +175,8 @@ in
         "openclaw-embedding.service"
         "mcpx.service"
         "opencode.service"
-      ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
+      ]
+      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
       Wants = [
         "mcpx.service"
       ];
@@ -185,7 +192,8 @@ in
       # (#18289): dropping the Requires or the gate fails CI.
       Requires = [
         "openclaw-embedding.service"
-      ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
+      ]
+      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-openclaw.service" ];
       # The 2026-11-04 death: a restart raced the OpenCode server's
       # service record, ExecStartPre failed five times inside the
       # default 10s start-limit window, and systemd parked the unit as
@@ -811,7 +819,8 @@ in
             "@wonderwhy-er/desktop-commander"
           ];
         };
-      } // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+      }
+      // lib.optionalAttrs atlasSurfaceIsolationEnabled {
         mcpx-atlas = {
           command = "${mcpx}/bin/mcpx";
           args = [ "serve" ];

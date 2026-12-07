@@ -45,7 +45,7 @@ use crate::registry::{
     AccountKind, AccountRecord, CurrencyRecord, CurrencyStatus, IssuerGrant, IssuerRole,
     SupplyPolicy,
 };
-use crate::store::{Allocation, InMemoryStore, Store, StoreError};
+use crate::store::{Allocation, CurrencyRegistrySnapshot, InMemoryStore, Store, StoreError};
 
 /// A registry [`Store`] backed by Postgres (the tables of migration
 /// `0001`), read through an in-memory view. See the module docs.
@@ -247,6 +247,10 @@ impl PostgresStore {
 }
 
 impl Store for PostgresStore {
+    fn currency_registry_snapshot(&self) -> Option<CurrencyRegistrySnapshot> {
+        self.view.currency_registry_snapshot()
+    }
+
     fn insert_allocation(&mut self, allocation: Allocation) -> Result<(), StoreError> {
         self.view.check_allocation(&allocation)?;
         let ledger = i64::from(allocation.ledger_id);

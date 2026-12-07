@@ -21,7 +21,7 @@
   "muse": {
     "port": 34009,
     "endpoint": "http://127.0.0.1:34009",
-    "token_env": "ATLAS_SEARCH_MUSE_TOKEN",
-    "secret_name": "atlas.mcp.muse-token"
+    "token_env": "ATLAS_SEARCH_MUSE_LANE_TOKEN",
+    "secret_name": "atlas.mcp.muse-lane-token"
   }
 }

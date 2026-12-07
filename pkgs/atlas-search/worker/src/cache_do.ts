@@ -16,6 +16,16 @@
  * the next request retries the search without re-embedding.
  * Nothing is ever deleted; a `complete` entry is served verbatim
  * forever.
+ *
+ * Control-record producer (#20619): the DO also durably holds the
+ * bounded cache's control record (watermark, policy epoch, event
+ * sequence, lease) in its own table. Internal callers push events
+ * to POST /control, applied via `cache_contract.applyEvent` (a
+ * skipped sequence sets the record's gap and fails it closed until
+ * a resync), and each filled entry stores the stamp the record
+ * justified at fill time. Serving is NOT gated on the record here:
+ * serve-gating, key binding, and bounded eviction are #10166,
+ * which consumes this record.
  */
 import { embedQuery, searchService, type ServiceEnv } from "./service";
 import {
@@ -30,6 +40,8 @@ import {
   type DisclosureContext,
 } from "./space";
 import { MAX_K } from "./search";
+import { stampFor, type ControlRecord } from "./cache_contract";
+import { applyControlEvent, initialControlRecord, parseControlEvent } from "./control_record";
 
 function badQueryBody(message: string): Response {
   return Response.json({ error: { code: "bad_request", message } }, { status: 400 });
@@ -46,6 +58,17 @@ interface EntryRow {
   embed_ms: number | null;
   search_ms: number | null;
   hit_count: number;
+  stamp_policy_epoch: number | null;
+  stamp_watermark: number | null;
+}
+
+interface ControlRow {
+  [key: string]: SqlStorageValue;
+  sequence: number;
+  gap: number;
+  watermark: number | null;
+  policy_epoch: number | null;
+  lease_until: number;
 }
 
 export interface QueryOutcome {
@@ -80,8 +103,58 @@ export class QueryCache {
          searched_at TEXT,
          embed_ms INTEGER,
          search_ms INTEGER,
-         hit_count INTEGER NOT NULL DEFAULT 0
+         hit_count INTEGER NOT NULL DEFAULT 0,
+         stamp_policy_epoch INTEGER,
+         stamp_watermark INTEGER
        )`,
+    );
+    // Existing DOs predate the stamp columns (#20619); add them
+    // where missing. A duplicate-column error just means they are
+    // already there.
+    for (const column of ["stamp_policy_epoch", "stamp_watermark"]) {
+      try {
+        state.storage.sql.exec(`ALTER TABLE entry ADD COLUMN ${column} INTEGER`);
+      } catch {
+        // Column already present.
+      }
+    }
+    state.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS control_record (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         sequence INTEGER NOT NULL,
+         gap INTEGER NOT NULL DEFAULT 0,
+         watermark INTEGER,
+         policy_epoch INTEGER,
+         lease_until INTEGER NOT NULL DEFAULT 0
+       )`,
+    );
+  }
+
+  private controlRecord(): ControlRecord | null {
+    const rows = [...this.state.storage.sql.exec<ControlRow>("SELECT * FROM control_record WHERE id = 1")];
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      sequence: row.sequence,
+      gap: row.gap !== 0,
+      watermark: row.watermark,
+      policyEpoch: row.policy_epoch,
+      leaseUntil: row.lease_until,
+    };
+  }
+
+  private storeControlRecord(record: ControlRecord): void {
+    this.state.storage.sql.exec(
+      `INSERT INTO control_record (id, sequence, gap, watermark, policy_epoch, lease_until)
+       VALUES (1, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET sequence = excluded.sequence, gap = excluded.gap,
+         watermark = excluded.watermark, policy_epoch = excluded.policy_epoch,
+         lease_until = excluded.lease_until`,
+      record.sequence,
+      record.gap ? 1 : 0,
+      record.watermark,
+      record.policyEpoch,
+      record.leaseUntil,
     );
   }
 
@@ -106,7 +179,7 @@ export class QueryCache {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return badQueryBody("body must be a JSON object");
         }
-        const { query, k, ceiling, context, corpora, no_cache, realtime } = body as {
+        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch } = body as {
           query?: unknown;
           k?: unknown;
           ceiling?: unknown;
@@ -114,7 +187,24 @@ export class QueryCache {
           corpora?: unknown;
           no_cache?: unknown;
           realtime?: unknown;
+          tenant?: unknown;
+          authorized_epoch?: unknown;
         };
+        // Tenant/epoch threading (#20619): the pair is optional for
+        // pre-threading callers, but when either half is present
+        // both must be well-formed — a stated tenant without a
+        // valid authorized epoch (or vice versa) is refused before
+        // anything is stored, never resolved to a permissive
+        // default. The DO records the pair nowhere on the entry:
+        // it rides the request only, as the ceiling/context do.
+        if (tenant !== undefined || authorized_epoch !== undefined) {
+          if (typeof tenant !== "string" || tenant.length === 0) {
+            return badQueryBody("tenant must be a non-empty string when threading is present");
+          }
+          if (typeof authorized_epoch !== "number" || !Number.isSafeInteger(authorized_epoch) || authorized_epoch < 0) {
+            return badQueryBody("authorized_epoch must be a non-negative integer when threading is present");
+          }
+        }
         // Cache flags (#9092 A3, issue #18629): absent = false;
         // present must be a boolean, refused before anything is
         // stored, in the same fail-closed style as ceiling /
@@ -174,6 +264,31 @@ export class QueryCache {
             realtime: realtime === true,
           }),
         );
+      }
+      if (url.pathname === "/control") {
+        if (req.method === "GET") {
+          return Response.json({ record: this.controlRecord() });
+        }
+        if (req.method === "POST") {
+          let body: unknown;
+          try {
+            body = await req.json();
+          } catch {
+            return badQueryBody("body must be JSON");
+          }
+          const rawEvent =
+            typeof body === "object" && body !== null && !Array.isArray(body) && "event" in body
+              ? (body as { event: unknown }).event
+              : body;
+          const event = parseControlEvent(rawEvent);
+          if (event === null) {
+            return badQueryBody("event must be a watermark, policy, or lease control event with a positive integer sequence");
+          }
+          const next = applyControlEvent(this.controlRecord() ?? initialControlRecord(), event);
+          this.storeControlRecord(next);
+          return Response.json({ record: next });
+        }
+        return Response.json({ error: { code: "method_not_allowed", message: "use GET or POST for /control" } }, { status: 405 });
       }
       if (req.method === "GET" && url.pathname === "/inspect") {
         return Response.json(this.inspect());
@@ -242,11 +357,18 @@ export class QueryCache {
 
     const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora);
     const searchedAt = new Date().toISOString();
+    // Stamp the fill with what the control record justifies now
+    // (#20619): no record, a gap, or an unknown epoch/watermark
+    // stamps null, so a later serve-gate (#10166) fails this entry
+    // closed instead of guessing.
+    const stamp = stampFor(this.controlRecord() ?? initialControlRecord());
     this.state.storage.sql.exec(
-      "UPDATE entry SET result_json = ?, searched_at = ?, search_ms = ? WHERE id = 1",
+      "UPDATE entry SET result_json = ?, searched_at = ?, search_ms = ?, stamp_policy_epoch = ?, stamp_watermark = ? WHERE id = 1",
       JSON.stringify(result),
       searchedAt,
       ms,
+      stamp?.policyEpoch ?? null,
+      stamp?.watermark ?? null,
     );
     row = this.row()!;
     return { outcome: "miss", result, meta: this.meta(row) };
@@ -267,7 +389,7 @@ export class QueryCache {
   /** Readback surface for proofs/audits: metadata only, no result body. */
   private inspect(): Record<string, unknown> {
     const row = this.row();
-    if (!row) return { exists: false };
+    if (!row) return { exists: false, control_record: this.controlRecord() };
     let embeddingOk = false;
     let embeddingDims = 0;
     if (row.embedding_json) {
@@ -293,6 +415,9 @@ export class QueryCache {
       embed_ms: row.embed_ms,
       search_ms: row.search_ms,
       hit_count: row.hit_count,
+      stamp_policy_epoch: row.stamp_policy_epoch,
+      stamp_watermark: row.stamp_watermark,
+      control_record: this.controlRecord(),
     };
   }
 }

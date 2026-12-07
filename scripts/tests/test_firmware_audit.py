@@ -42,8 +42,9 @@ class FirmwareAuditTests(unittest.TestCase):
         self.assertTrue(report["compliant"])
         self.assertEqual(set(self.statuses().values()), {"match"})
         self.assertEqual(len(report["findings"]), 6)
-        self.assertTrue(all(f["machine"] == "SYNTHETIC-core-01"
-                            for f in report["findings"]))
+        self.assertTrue(
+            all(f["machine"] == "SYNTHETIC-core-01" for f in report["findings"])
+        )
 
     def test_decision_table_generated_matrix(self):
         # Oracle: independent four-way decision table; removing evidence can
@@ -58,16 +59,20 @@ class FirmwareAuditTests(unittest.TestCase):
                     baseline["machines"][0]["exceptions"] = []
                 captures["machines"][0]["settings"]["boot_delay"] = observed
                 expected = (
-                    "missing-evidence" if observed is None or observed == ""
-                    else "match" if type(observed) is int and observed == 0
-                    else "named-exception" if exception and type(observed) is int
-                    and observed == 5 else "drift"
+                    "missing-evidence"
+                    if observed is None or observed == ""
+                    else "match"
+                    if type(observed) is int and observed == 0
+                    else "named-exception"
+                    if exception and type(observed) is int and observed == 5
+                    else "drift"
                 )
                 report = audit.compare(baseline, captures)
                 findings = {f["field"]: f for f in report["findings"]}
                 self.assertEqual(findings["settings.boot_delay"]["status"], expected)
-                self.assertEqual(report["compliant"], expected in
-                                 ("match", "named-exception"))
+                self.assertEqual(
+                    report["compliant"], expected in ("match", "named-exception")
+                )
                 if expected == "named-exception":
                     self.assertTrue(findings["settings.boot_delay"]["reason"])
 
@@ -80,10 +85,14 @@ class FirmwareAuditTests(unittest.TestCase):
         for value in (None, [], [""], ["  "]):
             captures = copy.deepcopy(self.captures)
             captures["machines"][0]["screenshots"] = value
-            self.assertEqual(self.statuses(captures=captures)["screenshots"],
-                             "missing-evidence")
-        self.assertFalse(audit.compare(self.baseline,
-                                      {"schema_version": 1, "machines": []})["compliant"])
+            self.assertEqual(
+                self.statuses(captures=captures)["screenshots"], "missing-evidence"
+            )
+        self.assertFalse(
+            audit.compare(self.baseline, {"schema_version": 1, "machines": []})[
+                "compliant"
+            ]
+        )
 
     def test_generated_order_and_unrelated_setting_invariants(self):
         # Oracle: ordering inputs and adding unselected settings cannot affect
@@ -141,7 +150,10 @@ class FirmwareAuditTests(unittest.TestCase):
         # missing values, or stray positionals, even with nonexistent paths.
         args = ["--baseline", "missing", "--captures", "missing"]
         for extra in (["--typo"], ["stray"], ["--base", "x"], ["--captures"]):
-            with self.subTest(extra=extra), mock.patch.object(audit, "load_json") as load:
+            with (
+                self.subTest(extra=extra),
+                mock.patch.object(audit, "load_json") as load,
+            ):
                 with self.assertRaises(SystemExit) as error:
                     audit.main(args + extra)
                 self.assertEqual(error.exception.code, 2)
@@ -158,17 +170,38 @@ class FirmwareAuditTests(unittest.TestCase):
                 c["machines"][0]["settings"]["boot_delay"] = value
                 captures.write_text(json.dumps(c))
                 result = subprocess.run(
-                    [sys.executable, "-I", str(SCRIPT), f"--baseline={baseline}",
-                     "--captures", str(captures)], capture_output=True, text=True,
+                    [
+                        sys.executable,
+                        "-I",
+                        str(SCRIPT),
+                        f"--baseline={baseline}",
+                        "--captures",
+                        str(captures),
+                    ],
+                    capture_output=True,
+                    text=True,
                 )
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["compliant"], code == 0)
-            for raw in ('{"schema_version":1,"schema_version":1}',
-                        '{"machines": NaN}', '{', '[]'):
+            for raw in (
+                '{"schema_version":1,"schema_version":1}',
+                '{"machines": NaN}',
+                "{",
+                "[]",
+            ):
                 baseline.write_text(raw)
                 result = subprocess.run(
-                    [sys.executable, "-I", str(SCRIPT), "--baseline", str(baseline),
-                     "--captures", str(captures)], capture_output=True, text=True,
+                    [
+                        sys.executable,
+                        "-I",
+                        str(SCRIPT),
+                        "--baseline",
+                        str(baseline),
+                        "--captures",
+                        str(captures),
+                    ],
+                    capture_output=True,
+                    text=True,
                 )
                 self.assertEqual(result.returncode, 2, result.stdout)
                 self.assertEqual(result.stdout, "")

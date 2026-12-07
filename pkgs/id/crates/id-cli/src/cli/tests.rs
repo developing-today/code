@@ -2844,6 +2844,37 @@ fn test_cli_parse_world_commands() {
         Cli::try_parse_from(["id", "world", "join", &node, "--capability", "c", "--json",])
             .is_err()
     );
+    let cli = Cli::parse_from([
+        "id",
+        "world",
+        "join",
+        &node,
+        "--capability",
+        "c",
+        "--module-hash",
+        "m1",
+        "--release-identity",
+        "r1",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::World(cmd)) if matches!(*cmd, WorldCommand::Join(ref a)
+            if a.module_hash.as_deref() == Some("m1") && a.release_identity.as_deref() == Some("r1"))
+    ));
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "world",
+            "join",
+            &node,
+            "--capability",
+            "c",
+            "--release-identity",
+            "r1",
+        ])
+        .is_err(),
+        "a release identity needs the module hash it belongs to"
+    );
 }
 
 #[test]
@@ -3897,6 +3928,39 @@ fn test_cli_parse_host_pin_and_wake_mode() {
             assert_eq!(limit, "off");
         }
         _ => panic!("Expected host disk-limit"),
+    }
+    let cli = Cli::parse_from(["id", "host", "jurisdiction", "/data", "w", "eu"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Jurisdiction {
+            world,
+            jurisdiction,
+            json,
+            ..
+        })) => {
+            assert_eq!(world, "w");
+            assert_eq!(jurisdiction, "eu");
+            assert!(!json);
+        }
+        _ => panic!("Expected host jurisdiction"),
+    }
+    let cli = Cli::parse_from([
+        "id", "host", "region", "/data", "w", "north", "s1", "--json",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Region {
+            world,
+            region,
+            shard,
+            json,
+            ..
+        })) => {
+            assert_eq!(
+                (world.as_str(), region.as_str(), shard.as_str()),
+                ("w", "north", "s1")
+            );
+            assert!(json);
+        }
+        _ => panic!("Expected host region"),
     }
     let cli = Cli::parse_from(["id", "host", "propose-archive", "/data", "1000"]);
     match cli.command {

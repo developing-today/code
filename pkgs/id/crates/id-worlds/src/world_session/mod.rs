@@ -1466,8 +1466,7 @@ async fn handle_client_frame<I: SessionIo>(
         if world.authorize(token.clone(), required).await.is_err() {
             return send_error(service.frame_meter(), io, "join denied").await;
         }
-        let _ = hub.capacity_metrics();
-        if hub.overload_report().actions.refuse_new_guest_work {
+        if hub.refresh_overload().actions.refuse_new_guest_work {
             return send_json(
                 service.frame_meter(),
                 io,
@@ -1684,7 +1683,16 @@ async fn handle_client_frame<I: SessionIo>(
                 }
             }
         }
-        ClientFrame::Chat { text, .. } => world.chat(token.clone(), text).await,
+        ClientFrame::Chat { text, .. } => match world.chat(token.clone(), text).await {
+            // The participant's own chat bucket refused the message
+            // (#20616): answer with the structured refusal so a client
+            // can tell its own rate limit from a rejected event or a
+            // host-wide overload, and when a retry can succeed.
+            Err(error) if error.is::<crate::abuse::RefusalError>() => {
+                return send_chat_refusal(service.frame_meter(), io, &error).await;
+            }
+            other => other,
+        },
         ClientFrame::Resize { width, height } => {
             if width == 0 || height == 0 || width > 500 || height > 200 {
                 return send_error(
@@ -2421,6 +2429,30 @@ async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<
         }
     }
     sent
+}
+
+/// Answer a chat the participant's abuse bucket refused (#20616) with
+/// code `rate_limited`, the refusal's reason and retry delay in the
+/// message, and `retryable` set when the refusal offers a retry.
+async fn send_chat_refusal<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    error: &anyhow::Error,
+) -> bool {
+    let retryable = error
+        .downcast_ref::<crate::abuse::RefusalError>()
+        .map(|refusal| refusal.0.retry_after_ms.is_some());
+    let message = format!("chat {error}");
+    send_json(
+        meter,
+        io,
+        &ServerFrame::Error {
+            message: &message,
+            code: Some("rate_limited"),
+            retryable,
+        },
+    )
+    .await
 }
 
 async fn send_error<I: SessionIo>(meter: &WorldMetrics, io: &mut I, message: &str) -> bool {

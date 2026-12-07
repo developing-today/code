@@ -1,0 +1,38 @@
+[
+  {
+    "sha": "e947e128c84ca9cda3fd5e180b57719c5a39457c",
+    "filename": "packages/ai/src/quota/types.ts",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 0,
+    "changes": 6,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Ftypes.ts?ref=2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e",
+    "patch": "@@ -55,6 +55,12 @@\n  * through an exported pure function. Known-lossy rows are marked and\n  * linked; their own issues flip them, this inventory does not fix them.\n  *\n+ * Shared converter: `toTimestamp` (utils.ts) returns null for\n+ * non-positive timestamps in both its numeric and string spellings\n+ * (#1845) — #1821's command-code disposition, generalised to every\n+ * provider parsing resets through the shared converter, so no\n+ * consumer can publish a 1969/1970 resetAt or fields derived from one.\n+ *\n  *   antigravity — fetch-only for exported purposes: its transforms\n  *     parseBucket / transformSummary / transformModels are\n  *     module-private. KNOWN-LOSSY: #1768 (substring-derived labels,"
+  },
+  {
+    "sha": "6513e024940fc940c66940d268e2b37f1487125d",
+    "filename": "packages/ai/src/quota/utils.ts",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 2,
+    "changes": 8,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Futils.ts?ref=2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e",
+    "patch": "@@ -39,11 +39,15 @@ export const toTimestamp = (value: JsonValue | undefined): number | null => {\n   if (!value) return null\n   if (typeof value === \"number\") {\n     if (!Number.isFinite(value)) return null\n-    return value < 1_000_000_000_000 ? value * 1000 : value\n+    const ms = value < 1_000_000_000_000 ? value * 1000 : value\n+    // A non-positive reset is null, never a 1969/1970 date (window\n+    // contract rule 3; #1821's disposition for command-code, made\n+    // shared here — #1845).\n+    return ms > 0 ? ms : null\n   }\n   if (typeof value === \"string\") {\n     const parsed = Date.parse(value)\n-    return Number.isNaN(parsed) ? null : parsed\n+    return Number.isNaN(parsed) || parsed <= 0 ? null : parsed\n   }\n   return null\n }"
+  },
+  {
+    "sha": "e395ac11cd06ca668f57c57bfa5b02224cb98e72",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 44,
+    "deletions": 1,
+    "changes": 45,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=2ffce08b0c33ab65bfa832c3bc6b30eba47bca1e",
+    "patch": "@@ -3,7 +3,7 @@ import { parseMistralBudget } from \"../src/quota/providers/mistral.js\"\n import { parseSubscriptionQuota } from \"../src/quota/providers/meta.js\"\n import { tursoWindows } from \"../src/quota/providers/turso.js\"\n import { parseGroqResetSeconds, provider as groqProvider } from \"../src/quota/providers/groq.js\"\n-import { toNumber } from \"../src/quota/utils.js\"\n+import { toNumber, toTimestamp } from \"../src/quota/utils.js\"\n import { parseCommandCodeCredits } from \"../src/quota/providers/command-code.js\"\n import { parseOpenCodeGoUsage } from \"../src/quota/providers/opencode-go.js\"\n import { parseBucket, transformModels, transformSummary } from \"../src/quota/providers/antigravity.js\"\n@@ -323,6 +323,49 @@ describe(\"groq quota header parsing (#1793)\", () => {\n   })\n })\n \n+describe(\"toTimestamp non-positive handling (#1845)\", () => {\n+  test(\"non-positive numeric spellings convert to null, never 1969/1970 dates\", () => {\n+    expect(toTimestamp(-5000)).toBeNull()\n+    expect(toTimestamp(-5_000_000_000_000)).toBeNull()\n+    expect(toTimestamp(0)).toBeNull()\n+  })\n+\n+  test(\"strings parsing to <= 0 ms convert to null, including the epoch spelling\", () => {\n+    expect(toTimestamp(\"1970-01-01T00:00:00.000Z\")).toBeNull()\n+    expect(toTimestamp(\"1969-12-31T23:59:59.000Z\")).toBeNull()\n+  })\n+\n+  test(\"valid positive timestamps convert exactly as before (controls)\", () => {\n+    expect(toTimestamp(1893456000)).toBe(1893456000000)\n+    expect(toTimestamp(1893456000000)).toBe(1893456000000)\n+    expect(toTimestamp(\"2030-01-01T00:00:00.000Z\")).toBe(Date.parse(\"2030-01-01T00:00:00.000Z\"))\n+    expect(toTimestamp(undefined)).toBeNull()\n+    expect(toTimestamp(\"not-a-date\")).toBeNull()\n+  })\n+\n+  test(\"opencode-go: a non-positive reset publishes no window (existing drop-on-null behaviour)\", () => {\n+    // Interaction with #1725, stated not decided: parseOpenCodeGoUsage\n+    // already drops a window whose resetAt is null, so a bogus\n+    // non-positive reset now follows that existing path instead of\n+    // publishing a 1969 reset. #1725 keeps the broader rule-3 call.\n+    expect(parseOpenCodeGoUsage({ usage: { rolling: { percent: 50, resetsAt: -5000 } } })).toEqual({})\n+    expect(parseOpenCodeGoUsage({ usage: { rolling: { percent: 50, resetsAt: \"1970-01-01T00:00:00.000Z\" } } })).toEqual({})\n+    const control = parseOpenCodeGoUsage({ usage: { rolling: { percent: 50, resetsAt: 1893456000 } } })\n+    expect(control[\"5h\"]?.resetAt).toBe(1893456000000)\n+  })\n+\n+  test(\"turso: non-positive period bounds derive neither a reset nor a windowSeconds\", () => {\n+    const mapped = tursoWindows(\n+      { organization: { usage: { rows_read: 250_000_000, rows_written: 1_000_000, storage_bytes: 2_500_000_000, bytes_synced: 0, databases: 44 } } },\n+      { plan: \"scaler\", current_period_start: -10000, current_period_end: -5000 },\n+    )\n+    const window = Object.values(mapped?.windows ?? {})[0]\n+    expect(window).toBeDefined()\n+    expect(window?.resetAt).toBeNull()\n+    expect(window?.windowSeconds).toBeNull()\n+  })\n+})\n+\n describe(\"toNumber blank-string handling (#1741)\", () => {\n   test(\"empty and whitespace-only strings are absent values, not zero\", () => {\n     expect(toNumber(\"\")).toBeNull()"
+  }
+]

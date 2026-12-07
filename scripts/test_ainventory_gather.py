@@ -240,7 +240,9 @@ class Gatherer(unittest.TestCase):
         ):
             before = copy.deepcopy(self.db.query("select * from ainventory_models"))
             self.assertEqual(g.main(), 0)
-            with open(pathlib.Path(d) / f"gather_diff_{g.date.today().isoformat()}.json") as f:
+            with open(
+                pathlib.Path(d) / f"gather_diff_{g.date.today().isoformat()}.json"
+            ) as f:
                 diff = json.load(f)
             after = self.db.query("select * from ainventory_models")
             self.assertEqual(after, before, "diagnostics must not mutate inventory")
@@ -250,18 +252,27 @@ class Gatherer(unittest.TestCase):
     @staticmethod
     def aa_variant(name="Model", effort="high"):
         return {
-            "release_name": name, "release_slug": name.lower(), "effort": effort,
-            "creator_slug": "openai", "release_date": "2026-01-01",
-            "intelligence_index": 10, "cost_per_task_usd": None,
-            "output_tokens_per_task": None, "ttft_seconds": None,
-            "output_tps_short": None, "source_ref": "https://example.invalid",
+            "release_name": name,
+            "release_slug": name.lower(),
+            "effort": effort,
+            "creator_slug": "openai",
+            "release_date": "2026-01-01",
+            "intelligence_index": 10,
+            "cost_per_task_usd": None,
+            "output_tokens_per_task": None,
+            "ttft_seconds": None,
+            "output_tps_short": None,
+            "source_ref": "https://example.invalid",
             "price_input_per_1m": None,
         }
 
     def test_aa_coverage_accounting_oracle_partitions_every_pulled_variant(self):
         # Oracle: pulled = unresolved identity + release-level skipped + processed;
         # diagnostics classify parsed-but-unprocessable separately from empty/healthy.
-        unknown = [self.aa_variant("Unknown", "high"), self.aa_variant("Unknown", "low")]
+        unknown = [
+            self.aa_variant("Unknown", "high"),
+            self.aa_variant("Unknown", "low"),
+        ]
         release = self.aa_variant(effort=None)
         known = self.aa_variant()
         mixed = self.run_aa_accounting_case([*unknown, release, known])
@@ -270,20 +281,40 @@ class Gatherer(unittest.TestCase):
         self.assertEqual(counts["aa_variant_unresolved_identity"], 2)
         self.assertEqual(counts["aa_variant_release_level_skipped"], 1)
         self.assertEqual(counts["aa_variant_processed"], 1)
-        self.assertEqual(counts["aa_variants_pulled"], counts["aa_variant_unresolved_identity"] + counts["aa_variant_release_level_skipped"] + counts["aa_variant_processed"])
+        self.assertEqual(
+            counts["aa_variants_pulled"],
+            counts["aa_variant_unresolved_identity"]
+            + counts["aa_variant_release_level_skipped"]
+            + counts["aa_variant_processed"],
+        )
         self.assertEqual(counts["aa_measurement_unchanged"], 0)
-        self.assertEqual(mixed["health"]["aa_measurement_coverage"], "processable_variants_present")
+        self.assertEqual(
+            mixed["health"]["aa_measurement_coverage"], "processable_variants_present"
+        )
 
         all_skipped = self.run_aa_accounting_case(unknown)
-        self.assertEqual(all_skipped["health"]["aa_measurement_coverage"], "nonempty_response_zero_processable_variants")
-        self.assertEqual(self.run_aa_accounting_case([])["health"]["aa_measurement_coverage"], "empty_response")
+        self.assertEqual(
+            all_skipped["health"]["aa_measurement_coverage"],
+            "nonempty_response_zero_processable_variants",
+        )
+        self.assertEqual(
+            self.run_aa_accounting_case([])["health"]["aa_measurement_coverage"],
+            "empty_response",
+        )
 
     def test_aa_known_unchanged_variant_is_processed_and_healthy(self):
         variant = self.aa_variant()
         # Current row matches AA's value: processed and unchanged, not a skip.
-        current = [{"model_name": "OpenAI | Model", "model_variant_key": None,
-                    "effort": "high", "benchmark": g.II_BENCHMARK,
-                    "benchmark_version": g.II_VERSION, "value_num": 10}]
+        current = [
+            {
+                "model_name": "OpenAI | Model",
+                "model_variant_key": None,
+                "effort": "high",
+                "benchmark": g.II_BENCHMARK,
+                "benchmark_version": g.II_VERSION,
+                "value_num": 10,
+            }
+        ]
         known = [{"id": 23, "name": "OpenAI | Model", "provider": "OpenAI"}]
         with (
             tempfile.TemporaryDirectory() as d,
@@ -296,11 +327,15 @@ class Gatherer(unittest.TestCase):
             redirect_stdout(StringIO()),
         ):
             self.assertEqual(g.main(), 0)
-            with open(pathlib.Path(d) / f"gather_diff_{g.date.today().isoformat()}.json") as f:
+            with open(
+                pathlib.Path(d) / f"gather_diff_{g.date.today().isoformat()}.json"
+            ) as f:
                 diff = json.load(f)
         self.assertEqual(diff["counts"]["aa_variant_processed"], 1)
         self.assertEqual(diff["counts"]["aa_measurement_unchanged"], 1)
-        self.assertEqual(diff["health"]["aa_measurement_coverage"], "processable_variants_present")
+        self.assertEqual(
+            diff["health"]["aa_measurement_coverage"], "processable_variants_present"
+        )
         persist.assert_not_called()
 
     def test_numeric_column_name(self):

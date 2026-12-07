@@ -35,7 +35,7 @@ id-store = { path = "../id-store", default-features = false }
 id-sync = { path = "../id-sync", default-features = false }
 id-web = { path = "../id-web", default-features = false, optional = true }
 axum = { version = "0.8", features = ["ws", "multipart"], optional = true }
-redb = { version = "=5.0.0", optional = true }
+redb = { version = "=5.0.1", optional = true }
 id-worlds = { path = "../id-worlds", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -43,7 +43,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 blake3 = "1"
 clap = { version = "4", features = ["derive", "env"] }
-distributed-topic-tracker = "0.3"
+distributed-topic-tracker = "=0.3.6"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 iroh = "1"
@@ -71,7 +71,11 @@ id-worlds = { path = "../id-worlds", default-features = false, features = [
   "test-utils",
 ] }
 proptest = "1.12"
-redb = "=5.0.0"
+redb = "=5.0.1"
+# The OIDC enrol tests sign ES256 ID Tokens with an in-process provider,
+# as id-store's do; both crates are already in the tree.
+base64 = "0.23"
+ring = "0.17"
 
 [lints.rust]
 unsafe_code = "warn"

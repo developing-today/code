@@ -379,7 +379,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.PM_AGG_QUOTA_BASELINE,
       join(dirname(freeServicesTrackerFile), "evidence-and-interpretation-baseline-2026-10-20.md"),
     ),
-    quotaMasterTrackerFile: s(env.PM_AGG_QUOTA_MASTER_TRACKER, join(dirname(freeServicesTrackerFile), "master-tracker.md")),
+    quotaMasterTrackerFile: s(
+      env.PM_AGG_QUOTA_MASTER_TRACKER,
+      join(dirname(freeServicesTrackerFile), "master-tracker.md"),
+    ),
     cloudflareExportFile: s(
       env.PM_AGG_CLOUDFLARE_EXPORT,
       fromHome("PM_AGG_CLOUDFLARE_EXPORT", "atlas/cloudflare-export/latest.json"),

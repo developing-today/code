@@ -76,3 +76,50 @@ every configured server's command is actually installed, and the
 daemon — and each failed check says what to do about it.
 
 Then: [the quick start](./quick-start.md).
+
+## Connect OpenCode V2
+
+From the root of an OpenCode project, run:
+
+```sh
+mcpx install opencode
+```
+
+This updates the effective project config: an existing
+`.opencode/opencode.jsonc` or `.opencode/opencode.json` first, then a root
+`opencode.jsonc` or `opencode.json`. If neither exists, it creates root
+`opencode.jsonc`. OpenCode then starts `mcpx serve` as a local stdio MCP
+server and exposes mcpx's tools directly. The executable must be available
+on OpenCode's `PATH`.
+See [OpenCode's MCP server configuration](https://opencode.ai/docs/mcp-servers/).
+
+The command preserves existing JSONC comments, reports an unchanged entry as
+already installed, and refuses to replace a different `mcp.servers.mcpx`
+definition. The first mcpx definition in the precedence order above governs,
+including entries inherited from a lower project config: an identical entry
+leaves every file unchanged, and a conflicting entry is refused. An entry in a
+higher project config takes precedence over any lower definition.
+It installs the MCP tool surface only; plugin files and session
+identity setup remain separate.
+
+### Unregister the OpenCode tool surface
+
+```sh
+mcpx uninstall opencode
+```
+
+From the same project root, this removes only the first effective
+`mcp.servers.mcpx` definition in the precedence order above, and only when it
+exactly matches the local definition installed by `mcpx install opencode`
+(`type: "local"`, `command: ["mcpx", "serve"]`, `codemode: false`). Additional
+fields or changed values are customized entries: the command refuses them
+without editing the file. An absent registration is a no-op and does not
+create a config file. Duplicate keys in the edited config path are refused
+rather than guessing which entry belongs to mcpx.
+
+Unrelated settings, other servers, JSONC comments and file permissions remain;
+empty `mcp`/`servers` objects and the config file itself are retained. Only one
+file is edited per invocation. A lower-precedence definition may become
+effective after removal; it is **not** silently removed or disabled. Review
+such layered registrations separately. This does not delete the binary,
+plugins, sessions, instructions or services, or stop a running process.

@@ -32,7 +32,8 @@ use crate::library_gate::{self, GateInputs, GateOutcome, GateVerdict};
 use crate::library_resolution::ResolutionRecord;
 use crate::used_caps::UsedCaps;
 use crate::world_caps::{
-    CapError, CapLedger, ProviderRegistry, PurityClass, UNKNOWN_CAP_USAGE_KEY, is_sensor_cap,
+    CapError, CapLedger, ProviderRegistry, PurityClass, PurityLevel, UNKNOWN_CAP_USAGE_KEY,
+    is_sensor_cap,
 };
 
 /// Wire reason code emitted whenever an app attempts a direct cross-boundary
@@ -445,6 +446,222 @@ pub fn build_ledgers(
             let mut ledger = CapLedger::new(unified_grants, false);
             ledger.set_allowed(ceiling.clone());
             CompositionLedgers::Unified(ledger)
+        }
+    }
+}
+
+/// Non-interference breach detected across an [`CompositionMode::Embed`]
+/// boundary (Track G Theorem 2, `IDEA-0451` / `IDEA-0615`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbedBreach {
+    /// B1: Parent and child share a writable side-channel (explicitly named or
+    /// inferred via overlapping clipboard access), collapsing containment into
+    /// full integration.
+    SharedWritableChannel {
+        /// Identifier of the shared writable channel.
+        channel: String,
+    },
+    /// B2: Parent holds Tier 1–3 ambient layout introspection capabilities
+    /// (`layout.inspect.{page,pages,background}`), observing state outside its
+    /// own slot and raising `self_level` to at least
+    /// [`PurityLevel::L4GraphContained`].
+    LayoutIntrospectionEscalation {
+        /// Introspection capabilities held by the parent.
+        capabilities: BTreeSet<String>,
+    },
+    /// B3: Parent holds cross-slot payload/bridge capabilities (`ipc.call`,
+    /// `ipc.subscribe`, `layout.integrate`, `portal.send`), collapsing
+    /// containment into full integration.
+    CrossSlotPayloadProxy {
+        /// Cross-app bridge capabilities held by the parent.
+        capabilities: BTreeSet<String>,
+    },
+}
+
+/// Dual-vector purity result for a composed world (`IDEA-0451` / `IDEA-0615`).
+///
+/// Always satisfies the lattice invariant `self_level <= envelope_level`:
+/// - `self_level` is the purity level of the host/outer world itself.
+/// - `envelope_level` is the least upper bound across the host and all
+///   contained/integrated children.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldPurityVector {
+    /// Composition mode requested.
+    pub mode: CompositionMode,
+    /// Host/self purity level after breach evaluation.
+    pub self_level: PurityLevel,
+    /// Combined envelope purity level (`>= self_level`).
+    pub envelope_level: PurityLevel,
+    /// Effective capability profile of the host/self side.
+    pub self_profile: CapabilityProfile,
+    /// Combined capability profile across the envelope.
+    pub envelope_profile: CapabilityProfile,
+    /// Ordered list of non-interference breaches detected under `Embed`.
+    pub breaches: Vec<EmbedBreach>,
+    /// True when a B1 or B3 breach escalated an `Embed` into `Integrate`
+    /// semantics (`self_level == envelope_level`).
+    pub escalated_to_integrate: bool,
+}
+
+/// Compute the minimum [`PurityLevel`] of a [`CapabilityProfile`] against
+/// `registry`.
+///
+/// Uncertified profiles fail closed to [`PurityLevel::UnscopedImpure`].
+#[must_use]
+pub fn profile_purity_level(
+    profile: &CapabilityProfile,
+    registry: &ProviderRegistry,
+) -> PurityLevel {
+    if !profile.certified {
+        return PurityLevel::UnscopedImpure;
+    }
+    let mut level = PurityLevel::L1Pure;
+    for cap in profile.pure.iter().chain(profile.impure.iter()) {
+        level = level.join(registry.min_purity_level_for_name(cap));
+    }
+    level
+}
+
+/// Evaluate dual-vector world purity (`self_level`, `envelope_level`) for
+/// `parent` and `child` under `mode`, checking B1/B2/B3 non-interference
+/// breaches when embedding.
+///
+/// - Under [`CompositionMode::Integrate`], `self_level == envelope_level ==
+///   parent_level.join(child_level)` (Theorem 1).
+/// - Under [`CompositionMode::Embed`] with zero breaches, `self_level ==
+///   parent_level` and `envelope_level == parent_level.join(child_level)`
+///   (Theorem 2: e.g. `L1Pure` layout hosting `L5FetchImpure` child yields
+///   `(L1Pure, L5FetchImpure)`).
+/// - B1 (`SharedWritableChannel`) or B3 (`CrossSlotPayloadProxy`) escalates
+///   the embed to full integration (`escalated_to_integrate = true`).
+/// - B2 (`LayoutIntrospectionEscalation`) alone lifts `self_level` to at least
+///   [`PurityLevel::L4GraphContained`].
+#[must_use]
+pub fn evaluate_dual_vector(
+    mode: CompositionMode,
+    parent: &CapabilityProfile,
+    child: &CapabilityProfile,
+    shared_writable_channels: &BTreeSet<String>,
+    registry: &ProviderRegistry,
+) -> WorldPurityVector {
+    let parent_level = profile_purity_level(parent, registry);
+    let child_level = profile_purity_level(child, registry);
+    let envelope_profile = parent.upsert(child);
+
+    match mode {
+        CompositionMode::Integrate => {
+            let joined = parent_level.join(child_level);
+            WorldPurityVector {
+                mode,
+                self_level: joined,
+                envelope_level: joined,
+                self_profile: envelope_profile.clone(),
+                envelope_profile,
+                breaches: Vec::new(),
+                escalated_to_integrate: false,
+            }
+        }
+        CompositionMode::Embed => {
+            let mut breaches = Vec::new();
+            let mut has_b1_or_b3 = false;
+            let mut has_b2 = false;
+
+            // B1: explicit shared writable channels.
+            for channel in shared_writable_channels {
+                if !channel.is_empty() {
+                    has_b1_or_b3 = true;
+                    breaches.push(EmbedBreach::SharedWritableChannel {
+                        channel: channel.clone(),
+                    });
+                }
+            }
+
+            // B1: implicit shared writable clipboard channel across parent & child.
+            let parent_all = parent.all();
+            let child_all = child.all();
+            let clipboard_shared = (parent_all.contains("clipboard.write")
+                && (child_all.contains("clipboard.read") || child_all.contains("clipboard.write")))
+                || (child_all.contains("clipboard.write")
+                    && (parent_all.contains("clipboard.read")
+                        || parent_all.contains("clipboard.write")));
+            if clipboard_shared && !shared_writable_channels.contains("clipboard") {
+                has_b1_or_b3 = true;
+                breaches.push(EmbedBreach::SharedWritableChannel {
+                    channel: "clipboard".to_owned(),
+                });
+            }
+
+            // B2: parent Tier 1-3 layout introspection escalation.
+            let b2_caps: BTreeSet<String> = [
+                "layout.inspect.page",
+                "layout.inspect.pages",
+                "layout.inspect.background",
+            ]
+            .into_iter()
+            .filter(|cap| parent_all.contains(*cap))
+            .map(ToOwned::to_owned)
+            .collect();
+            if !b2_caps.is_empty() {
+                has_b2 = true;
+                breaches.push(EmbedBreach::LayoutIntrospectionEscalation {
+                    capabilities: b2_caps,
+                });
+            }
+
+            // B3: parent cross-slot payload proxy / direct bridge caps.
+            let b3_caps: BTreeSet<String> = [
+                "ipc.call",
+                "ipc.subscribe",
+                "layout.integrate",
+                "portal.send",
+            ]
+            .into_iter()
+            .filter(|cap| parent_all.contains(*cap))
+            .map(ToOwned::to_owned)
+            .collect();
+            if !b3_caps.is_empty() {
+                has_b1_or_b3 = true;
+                breaches.push(EmbedBreach::CrossSlotPayloadProxy {
+                    capabilities: b3_caps,
+                });
+            }
+
+            if has_b1_or_b3 {
+                let joined = parent_level.join(child_level);
+                WorldPurityVector {
+                    mode,
+                    self_level: joined,
+                    envelope_level: joined,
+                    self_profile: envelope_profile.clone(),
+                    envelope_profile,
+                    breaches,
+                    escalated_to_integrate: true,
+                }
+            } else if has_b2 {
+                let self_level = parent_level.join(PurityLevel::L4GraphContained);
+                let envelope_level = self_level.join(child_level);
+                WorldPurityVector {
+                    mode,
+                    self_level,
+                    envelope_level,
+                    self_profile: parent.clone(),
+                    envelope_profile,
+                    breaches,
+                    escalated_to_integrate: false,
+                }
+            } else {
+                let envelope_level = parent_level.join(child_level);
+                WorldPurityVector {
+                    mode,
+                    self_level: parent_level,
+                    envelope_level,
+                    self_profile: parent.clone(),
+                    envelope_profile,
+                    breaches,
+                    escalated_to_integrate: false,
+                }
+            }
         }
     }
 }

@@ -2634,8 +2634,8 @@ mod tests {
     /// per `CHAT_RATE_WINDOW` = 10s in id-worlds' world core, enforced
     /// by the abuse evaluator in `prepare_chat`). The first 50 chats of
     /// a burst are admitted as events; the rest are refused, and each
-    /// refusal is answered directly with a `world event rejected` error
-    /// frame (accepted events reach the sender through the broadcast
+    /// refusal is answered directly with a `rate_limited` error frame
+    /// (#20616; accepted events reach the sender through the broadcast
     /// branch, so exactly one reply per chat lands in the log either
     /// way). Lane 1811-B-DW's run-level evidence — exactly 51 of 100
     /// chats appearing as events, deterministically, across two runs —
@@ -2714,8 +2714,8 @@ mod tests {
             "the held session must still be alive after the burst: {last_answered}"
         );
         // Drain the replay until every chat has its one reply: an event
-        // for each admitted chat, a `world event rejected` error frame
-        // for each rate-limited one.
+        // for each admitted chat, a `rate_limited` error frame for each
+        // refused one (#20616).
         let response = get_stream(&router, "bulk.test", None).await;
         assert_eq!(response.status(), StatusCode::OK);
         let mut stream = response.into_body().into_data_stream();
@@ -2724,7 +2724,7 @@ mod tests {
             let events = (0..100)
                 .filter(|index| text.contains(&format!("bulk-{index}\"")))
                 .count();
-            let refusals = text.matches("world event rejected").count();
+            let refusals = text.matches("rate_limited").count();
             (events, refusals)
         };
         loop {

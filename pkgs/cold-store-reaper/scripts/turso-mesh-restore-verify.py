@@ -76,7 +76,9 @@ def _latest_snapshot(db, repo, restic_bin, child_env, runner):
             or any(not isinstance(path, str) for path in snapshot["paths"])
             or not isinstance(snapshot.get("time"), str)
         ):
-            raise VerificationError(f"database {db}: restic returned a malformed snapshot record")
+            raise VerificationError(
+                f"database {db}: restic returned a malformed snapshot record"
+            )
         try:
             timestamp = datetime.fromisoformat(snapshot["time"].replace("Z", "+00:00"))
         except ValueError as exc:
@@ -150,7 +152,6 @@ def _restore_one(
             or any(
                 not isinstance(table, dict)
                 or not isinstance(table.get("name"), str)
-                or not isinstance(table.get("rows"), int)
                 or not isinstance(table.get("sha256"), str)
                 for table in tables
             )
@@ -158,9 +159,22 @@ def _restore_one(
             raise ValueError(
                 "manifest identifies another database or has no export time"
             )
+        table_names = set()
+        for table in tables:
+            name = table["name"]
+            # JSON booleans are Python ints, and True == 1. Reject them before
+            # comparing evidence so a malformed manifest cannot verify as ok.
+            rows = table.get("rows")
+            if type(rows) is not int or rows < 0:
+                raise ValueError(
+                    f"table {name} row count must be a nonnegative integer"
+                )
+            if name in table_names:
+                raise ValueError(f"duplicate table entry {name}")
+            table_names.add(name)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         raise VerificationError(
-            f"database {db}: restored manifest is unreadable"
+            f"database {db}: restored manifest is unreadable ({exc})"
         ) from exc
 
     dump = scratch / f"{db}.sql"

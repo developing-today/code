@@ -4,6 +4,7 @@
 CLI contract: --settings PATH --server-json PATH --mode {enable,disable};
 unknown or missing arguments are usage errors before any file access.
 """
+
 import argparse
 import json
 import os
@@ -28,7 +29,9 @@ def load_json(path, description):
     try:
         return json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"atlas-mcp-settings: cannot read {description}: {exc}") from exc
+        raise SystemExit(
+            f"atlas-mcp-settings: cannot read {description}: {exc}"
+        ) from exc
 
 
 def managed_entry(value):
@@ -61,7 +64,9 @@ def write_atomic(path, document):
 def apply(settings_path, server_path, mode):
     server = load_json(server_path, "server definition")
     if not isinstance(server, dict) or not managed_entry(server):
-        raise SystemExit("atlas-mcp-settings: server definition lacks the Muse ownership marker")
+        raise SystemExit(
+            "atlas-mcp-settings: server definition lacks the Muse ownership marker"
+        )
 
     if settings_path.is_symlink():
         raise SystemExit("atlas-mcp-settings: refusing symlinked Muse settings")
@@ -79,13 +84,17 @@ def apply(settings_path, server_path, mode):
     current = servers.get(SERVER_KEY)
     if mode == "enable":
         if current is not None and not managed_entry(current):
-            raise SystemExit("atlas-mcp-settings: refusing to replace an unmanaged mcpx-atlas server")
+            raise SystemExit(
+                "atlas-mcp-settings: refusing to replace an unmanaged mcpx-atlas server"
+            )
         servers[SERVER_KEY] = server
         settings["mcpServers"] = servers
         write_atomic(settings_path, settings)
     elif current is not None:
         if not managed_entry(current):
-            raise SystemExit("atlas-mcp-settings: refusing to remove an unmanaged mcpx-atlas server")
+            raise SystemExit(
+                "atlas-mcp-settings: refusing to remove an unmanaged mcpx-atlas server"
+            )
         del servers[SERVER_KEY]
         if servers:
             settings["mcpServers"] = servers

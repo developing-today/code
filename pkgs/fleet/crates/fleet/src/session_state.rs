@@ -218,7 +218,10 @@ fn resolve_marker(
         marker.as_deref(),
         marker_is_live,
     )?;
-    if persist_identity && supplied_identity && let Resolution::Session(id) = &resolved {
+    if persist_identity
+        && supplied_identity
+        && let Resolution::Session(id) = &resolved
+    {
         std::fs::write(path, format!("{id}\n"))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
@@ -539,21 +542,31 @@ mod tests {
             Ok(Resolution::Session("ses_explicit".into()))
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "ses_explicit\n");
-        std::fs::write(&path, "ses_foreignended20224\n").unwrap();
-        assert_eq!(
-            resolve_marker(&path, None, Some("ses_lane_a"), None, |_| false, false),
-            Ok(Resolution::Session("ses_lane_a".into()))
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ses_foreignended20224\n");
-        assert_eq!(
-            resolve_marker(&path, None, None, None, |id| id == "ses_foreignended20224", false),
-            Ok(Resolution::Session("ses_foreignended20224".into()))
-        );
         assert_eq!(
             resolve_marker(&path, None, None, None, |id| id == "ses_explicit", true),
             Ok(Resolution::Session("ses_explicit".into()))
         );
 
+        std::fs::write(&path, "ses_foreignended20224\n").unwrap();
+        assert_eq!(
+            resolve_marker(&path, None, Some("ses_lanea"), None, |_| false, false),
+            Ok(Resolution::Session("ses_lanea".into()))
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "ses_foreignended20224\n"
+        );
+        assert_eq!(
+            resolve_marker(
+                &path,
+                None,
+                None,
+                None,
+                |id| id == "ses_foreignended20224",
+                false
+            ),
+            Ok(Resolution::Session("ses_foreignended20224".into()))
+        );
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(root).unwrap();
     }
@@ -585,11 +598,31 @@ mod tests {
 
     #[test]
     fn ephemeral_write_suppression_requires_opt_in_and_valid_identity() {
-        assert!(ephemeral_identity_mode(None, Some("ses_laneA"), None, Some("1")));
-        assert!(!ephemeral_identity_mode(None, Some("bad-id"), None, Some("1")));
+        assert!(ephemeral_identity_mode(
+            None,
+            Some("ses_laneA"),
+            None,
+            Some("1")
+        ));
+        assert!(!ephemeral_identity_mode(
+            None,
+            Some("bad-id"),
+            None,
+            Some("1")
+        ));
         assert!(!ephemeral_identity_mode(None, None, None, Some("1")));
-        assert!(!ephemeral_identity_mode(None, Some("ses_laneA"), None, None));
-        assert!(!ephemeral_identity_mode(None, Some("ses_laneA"), None, Some("true")));
+        assert!(!ephemeral_identity_mode(
+            None,
+            Some("ses_laneA"),
+            None,
+            None
+        ));
+        assert!(!ephemeral_identity_mode(
+            None,
+            Some("ses_laneA"),
+            None,
+            Some("true")
+        ));
     }
 
     #[test]

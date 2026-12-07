@@ -194,17 +194,18 @@ Failures: omitting either credential is refused, exit `1`. A plan that fails the
 Prints the versioned shell contract — the frame protocol every shell speaks — or checks a recorded session against it. It takes no `<NODE>`.
 
 ```
-id world contract [--check <FILE> | --check-suite <FILE>]
+id world contract [--check <FILE> | --check-suite <FILE> [--json]]
 ```
 
-| Flag            | Argument  | Default  | Meaning                                                                                                                                                         |
-| --------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--check`       | file path | — (none) | Transcript to check. `-` reads stdin. Without `--check` or `--check-suite`, the command prints the shell contract itself. Conflicts with `--check-suite`.       |
-| `--check-suite` | file path | — (none) | Suite manifest to run (`contract/shell-suite.v1.json`): every shell's capability statement and recorded session, checked in one pass. Conflicts with `--check`. |
+| Flag            | Argument  | Default  | Meaning                                                                                                                                                                                                                                                              |
+| --------------- | --------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--check`       | file path | — (none) | Transcript to check. `-` reads stdin. Without `--check` or `--check-suite`, the command prints the shell contract itself. Conflicts with `--check-suite`.                                                                                                            |
+| `--check-suite` | file path | — (none) | Suite manifest to run: every shell's capability statement and recorded session, checked in one pass. `shell-suite` is the compatible first-party format; `id-shell-conformance-suite` opts into the strict external-author profile. Conflicts with `--check`.        |
+| `--json`        | —         | off      | With `--check-suite`, emit a versioned `id-shell-conformance-report` JSON object. It binds the manifest bytes, embedded contract bytes and revision, each shell's declared artifact, target, capability statement and exclusions, and each recorded session's bytes. |
 
 Behaviour: a transcript has one JSON object per line, of the form `{"from": "client"|"server", "frame": {...}}`. The check prints each violation.
 
-Exit behaviour: the command fails, exit `1`, if there is any violation under `--check`, or if any shell fails under `--check-suite`. Printing the contract with no flags exits `0`.
+Exit behaviour: the command fails, exit `1`, if there is any violation under `--check`, or if any shell fails under `--check-suite`. With `--json`, an unrecorded session also makes the run fail after the JSON report is written to stdout. Printing the contract with no flags exits `0`.
 
 Example — check a toy recorded session from stdin:
 
@@ -213,6 +214,100 @@ $ cat ./toy-session.jsonl | id world contract --check -
 ```
 
 Failures: `--check` together with `--check-suite` is a clap error, exit `2`. A malformed transcript fails the check, exit `1`.
+
+The JSON report follows [`shell-conformance-report.v1.schema.json`](../../contract/shell-conformance-report.v1.schema.json), schema version 1. Its `kit.source_digest` identifies the
+checker and contract-validation source, and `contract.digest`, `manifest.digest`
+and each recorded-session `evidence.blake3` are BLAKE3 hashes of the exact bytes
+read. Each shell entry has one `checks` item with `outcome`, `recorded`, frame
+count and failures. The outcome is `unrecorded` when a shell has no session.
+Artifact, target, statement and exclusions are copied from
+that shell's manifest entry; the manifest digest binds those declarations. An
+unrecorded session has `evidence: null` and is reported as unrecorded by the
+check result. This transcript report does not claim that rendering or an entire
+live workflow was exercised.
+
+Example — emit the evidence-bound report:
+
+```
+$ id world contract --check-suite ./suite.json --json > report.json
+```
+
+External authors should use `suite: "id-shell-conformance-suite"`, version `1`,
+as described by [`shell-conformance-suite.v1.schema.json`](../../contract/shell-conformance-suite.v1.schema.json).
+The manifest pins the runner's embedded contract with its exact `version`,
+`revision` and `digest` (`blake3:<64 lowercase hex digits>`). Each shell entry
+requires an artifact name, version and BLAKE3 digest plus a target triple;
+unknown fields in the profile and capability statement are errors. Relative
+`session` and `workflow_evidence` paths resolve from the manifest's directory.
+The workflow evidence document follows
+[`workflow-evidence.v1.schema.json`](../../contract/workflow-evidence.v1.schema.json).
+The JSON report records its digest and one `unverified` outcome per behavioral
+case. A transcript PASS does not execute or certify those behaviors; use the
+independent test references in the evidence document. The copyable example is
+[`contract/examples/public-shell/`](../../contract/examples/public-shell/README.md).
+This profile reuses the shipped checker; it does not add wire frames or change
+the rule that shells ignore unknown server frames.
+The permissive first-party `shell-suite` format reports `profile: "legacy"` and
+is not public certification evidence.
+
+### Listing a shell
+
+A shell author lists a shell by publishing a
+[`shell-listing.v1.schema.json`](../../contract/shell-listing.v1.schema.json)
+document as the payload of a signed program bundle with the
+`id-shell-listing-v1` category, on any program registry. The bundle's author
+key is the publisher, and the listing names the artifact and its digest, the
+source and licence, the targets, the exact contract pin, the capability
+statement and exclusions, and the digests of the strict-profile reports behind
+it. `id_worlds::shell_listing::inspect` is the reader's check. It shows a
+listing as currently compatible only when the reader trusts the publisher, the
+pin matches the reader's own contract, every cited report was fetched, matches
+the listing's artifact, target and statement and passed, and a registry was
+seen listing it within the reader's freshness window. A report carried in a
+listing is the publisher's self-report. A listing is discovery metadata: it is
+never downloaded and run, it grants no world or device authority, and
+delisting on one registry does not remove an installed shell. The example is
+[`contract/examples/public-shell/listing/`](../../contract/examples/public-shell/listing/listing.json).
+
+Three subcommands of one top-level command work these listings from files on
+this machine:
+
+```
+id shell-listing publish <LISTING> --key-file <FILE> --version <N> --out <BUNDLE> [--gallery <DIR>]
+id shell-listing inspect <BUNDLE> [--trust-key <HEX>]... [--report <FILE>]... [--verifier-key <HEX>]... [--verification <FILE>]... [--gallery <DIR>] [--max-age <DURATION>] [--json]
+id shell-listing attest <BUNDLE> --report <FILE> --key-file <FILE> --version <N> --out <BUNDLE> [--gallery <DIR>]
+```
+
+`publish` checks the listing document against the profile, signs it with the
+key in `--key-file` (created on first use; its public half is the publisher),
+writes the bundle to `--out`, and with `--gallery` also publishes it into that
+gallery directory. It prints one JSON object: the publisher, the bundle's name,
+version and content hash, and whether the gallery lists it. A listing that
+breaks the profile is refused and nothing is written.
+
+`inspect` verifies the bundle and prints the reader's conclusion: the
+publisher's standing against the `--trust-key` keys, the contract pin against
+this binary's contract, the cited reports among the `--report` files, and, with
+`--gallery`, whether that gallery lists the bundle now. The last line says
+whether the listing may be shown as currently compatible, which needs all four
+and an observation no older than `--max-age` (default `1h`). Without
+`--gallery` the bundle is only a local file, so it is never shown as current.
+`--json` prints the same as one object. Neither command contacts a host, and
+`inspect` changes nothing.
+
+`attest` is the verifier's side. A verifier that ran the conformance suite
+itself signs, with its own key, a verification
+([`shell-verification.v1.schema.json`](../../contract/shell-verification.v1.schema.json))
+naming the listed artifact, the contract pin and the digest of the report its
+run produced. Reports carry no time or machine fields, so a faithful
+reproduction has the publisher's digest. The report must be one the listing
+cites, about the listed artifact, and passing, or nothing is signed. The
+verification is a program bundle with the `id-shell-verification-v1` category
+and travels on any registry as a listing does. `inspect` reports the evidence as
+`reproduced`, naming the verifiers, only when a `--verifier-key` verifier other
+than the listing's own publisher verified every cited report. Otherwise passing
+evidence stays `self-reported`, and a verification never turns failing or
+missing evidence into passing.
 
 ## `measure`
 
