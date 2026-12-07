@@ -789,6 +789,54 @@ fn the_priority_rung_skips_holds_and_keeps_owner_parks() {
 }
 
 #[test]
+fn the_priority_rung_never_serves_a_standing_hard_stop_issue() {
+    // Oracle (#20592): the epic containers and owner-held issues on the
+    // standing hard-stop list stay out of the priority rung even when
+    // they carry the rung's label and sort first.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(1233, &["now"]),
+                issue(16842, &["now"]),
+                issue(19999, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3", "--no-shortlist"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "priority");
+    assert_eq!(out["task"]["issue"], 19999);
+}
+
+#[test]
+fn refill_candidates_never_include_a_standing_hard_stop_issue() {
+    // Oracle (#20592): the refill rung hands the filler its candidates
+    // through the same `candidates` rule, so a hard-stop issue is not
+    // offered as refill material either.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(1234, &["now"]),
+                issue(557, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    fake.seed(vec![entry(900, 5, 10), entry(901, 5, 11)]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "refill");
+    let candidates = out["task"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["issue"], 557);
+}
+
+#[test]
 fn nothing_on_any_rung_is_exit_five_with_every_rung_accounted_for() {
     let fake = Fake::new();
     fake.on(INBOX, vec![empty_inbox()])
