@@ -22,7 +22,7 @@
     "review:quota-weekly": "bun run scripts/quota-weekly-review.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/cli": "^4.3.5",
     "@types/bun": "latest",
     "daisyui": "^5.8.3",
