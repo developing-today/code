@@ -89,6 +89,24 @@ impl App {
         }
     }
 
+    /// Bind the next joins to `module`, or to none. The binary sets
+    /// this from the release preflight before each connection's join.
+    pub fn set_module_identity(&mut self, module: Option<frames::ModuleIdentity>) {
+        self.module = module;
+    }
+
+    /// The capability every join and query presents.
+    #[must_use]
+    pub fn capability(&self) -> &str {
+        &self.capability
+    }
+
+    /// The module identity the next join names, if any.
+    #[must_use]
+    pub const fn module_identity(&self) -> Option<&frames::ModuleIdentity> {
+        self.module.as_ref()
+    }
+
     /// The folded session.
     #[must_use]
     pub const fn session(&self) -> &Session {

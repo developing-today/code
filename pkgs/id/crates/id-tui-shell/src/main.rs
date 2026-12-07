@@ -8,8 +8,11 @@
 //! ```
 //!
 //! A host with an active module admits only joins that name that
-//! module (#19253): pass the module hash (and, for a signed bundle,
-//! the release identity) you verified with `--module-hash`.
+//! module (#19253). Before each join the shell asks the world for its
+//! active module and verifies it as the browser shell does: a signed
+//! release whose publisher the host's trust list accepted. A world
+//! running anything else is refused unless `--module-hash` (and, for
+//! a signed bundle, `--release-identity`) pins the module explicitly.
 //!
 //! Dials the world host the way `id world join` does, joins with the
 //! capability, and runs [`App`] in the terminal: host frames and keys
@@ -25,7 +28,8 @@ use anyhow::{Context, Result, bail};
 use id::frames::{read_frame, write_frame};
 use id::world_net::{WorldClient, route_frame};
 use id_tui_shell::app::{App, Input, Step};
-use id_tui_shell::frames::ModuleIdentity;
+use id_tui_shell::frames::{self, ModuleIdentity};
+use id_tui_shell::release::{self, VerifiedRelease};
 use id_tui_shell::term;
 use iroh::endpoint::{RecvStream, RelayMode, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
@@ -43,6 +47,8 @@ const USAGE: &str = "usage: id-tui-shell --node <node-id> --capability <cap> \
 /// up, and the longest wait between tries.
 const REDIAL_TRIES: u32 = 6;
 const REDIAL_MAX_WAIT: Duration = Duration::from_secs(30);
+/// How long the release preflight waits for the host's `module_info`.
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where and how to join.
 #[derive(Debug, Default)]
@@ -168,13 +174,40 @@ impl Connection {
     }
 }
 
+/// The release preflight (#19253): ask the world for its active module
+/// on the session stream, verify the reply, and bind the app's join to
+/// the verified release, or to none when no module is active. The join
+/// that follows on the same stream is rechecked by the host.
+async fn preflight_release(
+    send: &mut SendStream,
+    recv: &mut RecvStream,
+    world: Option<&str>,
+    app: &mut App,
+) -> Result<Option<VerifiedRelease>> {
+    let query = frames::info(app.capability())?;
+    write_frame(send, route_frame(&query, world).as_bytes())
+        .await
+        .context("send release preflight query")?;
+    let body = tokio::time::timeout(PREFLIGHT_TIMEOUT, read_frame(recv))
+        .await
+        .context("release preflight timed out")?
+        .context("read release preflight reply")?
+        .context("the host closed the stream before answering the release preflight")?;
+    let reply: Value = serde_json::from_slice(&body).context("decode release preflight reply")?;
+    let release = release::verify_module_info(&reply)?;
+    app.set_module_identity(release.as_ref().map(|release| release.identity.clone()));
+    Ok(release)
+}
+
 /// Dial, open a session stream, start its reader, and send the opening
-/// frames.
+/// frames: after the release preflight, unless the module identity was
+/// pinned on the command line.
 async fn open(
     endpoint: &Endpoint,
     addr: &EndpointAddr,
     world: Option<&str>,
     app: &mut App,
+    preflight: bool,
     size: (u16, u16),
     generation: u64,
     messages: &mpsc::UnboundedSender<Message>,
@@ -182,7 +215,18 @@ async fn open(
     let client = WorldClient::connect(endpoint, addr.clone())
         .await
         .context("connect to world host")?;
-    let (client, mut send, recv) = client.into_parts();
+    let (client, mut send, mut recv) = client.into_parts();
+    if preflight {
+        let release = preflight_release(&mut send, &mut recv, world, app).await?;
+        // The first connection names the publisher it verified; a
+        // redial keeps the reconnect status the loop shows.
+        if let (0, Some(release)) = (generation, release) {
+            app.set_status(Some(format!(
+                "verified release from publisher {}",
+                release.publisher.get(..12).unwrap_or(&release.publisher)
+            )));
+        }
+    }
     for frame in app.opening_frames(size.0, size.1)? {
         write_frame(&mut send, route_frame(&frame, world).as_bytes())
             .await
@@ -215,6 +259,9 @@ async fn run(
         ),
         None => App::new(&args.capability),
     };
+    // A pinned module skips the preflight; otherwise every connection
+    // verifies the world's current release before it joins.
+    let preflight = args.module_hash.is_none();
     let size = terminal.size()?;
     let mut generation = 0;
     let mut connection = open(
@@ -222,6 +269,7 @@ async fn run(
         addr,
         world,
         &mut app,
+        preflight,
         (size.width, size.height),
         generation,
         messages_tx,
@@ -269,6 +317,7 @@ async fn run(
                         addr,
                         world,
                         &mut app,
+                        preflight,
                         (size.width, size.height),
                         generation,
                         messages_tx,

@@ -151,6 +151,26 @@ pub fn join_verified(
     checked(frame, Phase::Opening)
 }
 
+/// Build the opening `info` query: the world's `module_info` reply is
+/// what the release preflight ([`crate::release`]) verifies before the
+/// join on the same stream names the module.
+///
+/// # Errors
+///
+/// [`FrameError::OutOfContract`] when the capability exceeds its bound
+/// or the contract refuses the frame.
+pub fn info(capability: &str) -> Result<Value, FrameError> {
+    if capability.len() > MAX_CAPABILITY_BYTES {
+        return Err(FrameError::OutOfContract(format!(
+            "capability exceeds {MAX_CAPABILITY_BYTES} bytes"
+        )));
+    }
+    checked(
+        json!({"type": "info", "capability": capability}),
+        Phase::Opening,
+    )
+}
+
 /// Build a `records` query for the joined session.
 ///
 /// # Errors

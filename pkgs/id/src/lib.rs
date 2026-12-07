@@ -301,6 +301,8 @@ pub use id_store::store;
 pub use id_store::turso;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::guest_burn;
+#[cfg(feature = "world-state")]
+pub use id_worlds::program_bundle;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::sandbox;
 #[cfg(feature = "world-state")]
