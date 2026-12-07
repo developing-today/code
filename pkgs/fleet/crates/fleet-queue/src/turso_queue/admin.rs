@@ -1846,12 +1846,28 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                 .to_string();
             match follow_on_key(&triage_key) {
                 Some(fix_key) => {
+                    // #20632: a dispatch-suffixed key
+                    // (`<fix key>:dispatch:<suffix>`) is the same
+                    // (repo, issue, kind) work identity as its base
+                    // key — the #13879 recurrence (tasks 27201 ->
+                    // 27762 -> 27770) escaped this exact-key lookup
+                    // because the live reconciliation task carried
+                    // the suffixed form, so the follow-on looped.
+                    // Match both key forms; dedupe_partition keeps
+                    // the live/terminal semantics identical.
+                    let dispatch_prefix = format!("{fix_key}:dispatch:");
                     let existing = t.query_objs(
                         &format!(
                             "SELECT {TASK_COLS} FROM tasks \
-                             WHERE queue = ? AND dedupe_key = ? ORDER BY id ASC"
+                             WHERE queue = ? AND (dedupe_key = ? \
+                               OR substr(dedupe_key, 1, ?) = ?) ORDER BY id ASC"
                         ),
-                        &[Arg::Text(queue.clone()), Arg::Text(fix_key.clone())],
+                        &[
+                            Arg::Text(queue.clone()),
+                            Arg::Text(fix_key.clone()),
+                            Arg::Int(dispatch_prefix.len() as i64),
+                            Arg::Text(dispatch_prefix),
+                        ],
                         &TASK_JSON_COLS,
                     )?;
                     let (live, terminal) = dedupe_partition(&existing);
