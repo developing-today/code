@@ -37,7 +37,14 @@ let
   # guest-invite admin token the spec expects by default
   # (ID_E2E_WORLD_ADMIN_TOKEN, see pkgs/id/e2e/playwright.config.ts).
   worldModule = ../../examples/roc-screen/roc-screen.wasm;
+  #
+  # `id serve` binds the web UI to loopback by default, and a loopback bind
+  # also refuses any Host header but localhost. The clients reach each
+  # server across the VM network by its host name, so every instance binds
+  # all interfaces. The test network is private to the VMs.
   worldExtraArgs = [
+    "--bind"
+    "0.0.0.0"
     "--world"
     "--world-admin-token"
     "e2e-world-admin-token"
