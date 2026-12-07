@@ -923,22 +923,40 @@ pub fn no_wedge(
     sample_gap: Duration,
     mut depth: impl FnMut() -> Result<u64, OpError>,
 ) -> Result<Duration, String> {
+    let mut sample = || depth().map_err(|error| format!("sampling queue depth: {error:?}"));
     let start = std::time::Instant::now();
-    loop {
-        let queued = depth().map_err(|error| format!("sampling queue depth: {error:?}"))?;
+    let deadline = start + drain_within;
+    let drained = loop {
+        let queued = sample()?;
+        // A sample counts at the moment it returned: an empty answer
+        // that arrives after the window is a late drain, not a pass.
+        let at = start.elapsed();
         if queued == 0 {
-            break;
+            if at > drain_within {
+                return Err(format!(
+                    "queues drained only after {at:?}, past {drain_within:?}"
+                ));
+            }
+            break at;
         }
-        if start.elapsed() + sample_gap > drain_within {
+        let now = std::time::Instant::now();
+        if now >= deadline {
             return Err(format!("queues still held {queued} after {drain_within:?}"));
         }
-        std::thread::sleep(sample_gap);
-    }
-    let drained = start.elapsed();
+        // Spend the rest of the window, not past it.
+        std::thread::sleep(sample_gap.min(deadline - now));
+    };
+    let probe_end = std::time::Instant::now() + probe_interval;
     let probe_start = std::time::Instant::now();
-    while probe_start.elapsed() < probe_interval {
-        std::thread::sleep(sample_gap);
-        let queued = depth().map_err(|error| format!("sampling queue depth: {error:?}"))?;
+    loop {
+        let now = std::time::Instant::now();
+        if now >= probe_end {
+            return Ok(drained);
+        }
+        // Every probe sample falls inside the interval, the last at
+        // its end.
+        std::thread::sleep(sample_gap.min(probe_end - now));
+        let queued = sample()?;
         if queued != 0 {
             return Err(format!(
                 "queues refilled to {queued} {:?} into the probe interval",
@@ -946,7 +964,6 @@ pub fn no_wedge(
             ));
         }
     }
-    Ok(drained)
 }
 
 /// The record §5 `healthy_within(<duration>)` assertion: retry the

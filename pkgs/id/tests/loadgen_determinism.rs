@@ -245,4 +245,17 @@ fn no_wedge_wants_the_queues_drained_and_then_held_empty() {
         Ok(refill.next().unwrap_or(5))
     });
     assert!(refilled.unwrap_err().contains("refilled to 5"));
+
+    // An empty answer that only arrives after the window is a late
+    // drain, not a pass.
+    let late = no_wedge(
+        Duration::from_millis(10),
+        Duration::from_millis(10),
+        gap,
+        || {
+            std::thread::sleep(Duration::from_millis(30));
+            Ok(0)
+        },
+    );
+    assert!(late.unwrap_err().contains("drained only after"));
 }
