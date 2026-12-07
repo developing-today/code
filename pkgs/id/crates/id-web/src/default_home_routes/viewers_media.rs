@@ -1,8 +1,7 @@
-//! Viewers, media streams, binary D4 `#13889` `IDBUNDLE` v1, HTML viewer,
-//! D1 URI parse, store-and-forward transport receipt, and Web ABI v1 WASM routes.
+//! Media streams, captions, binary D4 `#13889` `IDBUNDLE` v1, D1 URI parse,
+//! store-and-forward transport receipt, and Web ABI v1 `.wasm` delivery routes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
@@ -16,28 +15,24 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use id_store::media::{MAX_MEDIA_BYTES, MAX_STREAM_FRAME_BYTES, MediaRef, MediaSort, MediaStream};
-use serde::Deserialize;
+use id_store::media::{MAX_MEDIA_BYTES, MAX_STREAM_FRAME_BYTES, MediaSort, MediaStream};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
-use crate::default_home::is_safe_viewer_url;
-use crate::templates::html_escape;
 
+use super::NS_VIEWERS_MEDIA;
 use super::apps_common::{
-    blake3_bytes, blake3_hex, detect_image_magic, evaluate_read_authority, hex_encode,
-    html_nosniff, image_magic_matches, json_nosniff, parse_png_ihdr_dims, unix_now_ms,
+    blake3_bytes, blake3_hex, evaluate_read_authority, hex_encode, image_magic_matches,
+    json_nosniff, unix_now_ms,
 };
 
-mod pdf;
-
-use pdf::*;
-
-const MAX_IMAGE_PIXELS: u64 = 67_108_864;
 const MAX_BUNDLE_MANIFEST_BYTES: usize = 1_048_576;
 const MAX_BUNDLE_ENTRIES: usize = 4096;
 const MAX_BUNDLE_OBJECT_BYTES: u64 = 16 * 1024 * 1024;
 const BUNDLE_SIGNING_PREFIX: &[u8] = b"id-bundle/1\0manifest\0";
+const MAX_CAPTION_ID_CHARS: usize = 128;
+const MAX_CAPTION_WEBVTT_BYTES: usize = 256 * 1024;
 
 /// In-progress media stream tracked per [`AppState`].
 #[derive(Debug)]
@@ -50,8 +45,79 @@ struct MediaStreamRec {
     raw_matches_buffered: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MediaStreamSnap {
+    ceiling: u64,
+    credit: usize,
+    buffered_bytes: u64,
+    ended: bool,
+    raw_matches_buffered: bool,
+    #[serde(default)]
+    raw_b64: Option<String>,
+}
+
+impl MediaStreamRec {
+    fn to_snap(&self) -> MediaStreamSnap {
+        let raw_b64 = (!self.ended
+            && self.raw_matches_buffered
+            && !self.inner.buffered_bytes().is_empty())
+        .then(|| BASE64_STD.encode(self.inner.buffered_bytes()));
+        MediaStreamSnap {
+            ceiling: self.ceiling,
+            credit: self.credit,
+            buffered_bytes: self.buffered_bytes,
+            ended: self.ended,
+            raw_matches_buffered: self.raw_matches_buffered,
+            raw_b64,
+        }
+    }
+
+    fn from_snap(snap: &MediaStreamSnap) -> Self {
+        let decoded = snap
+            .raw_b64
+            .as_deref()
+            .and_then(|b64| BASE64_STD.decode(b64.as_bytes()).ok());
+        let chunks: Vec<&[u8]> = decoded
+            .as_deref()
+            .map(|bytes| bytes.chunks(MAX_STREAM_FRAME_BYTES).collect())
+            .unwrap_or_default();
+        let initial_credit = snap.credit.saturating_add(chunks.len());
+        let mut inner = MediaStream::new(
+            MediaSort::Video,
+            "video/webm",
+            Some(640),
+            Some(360),
+            Some(4000),
+            0,
+            initial_credit,
+        )
+        .with_ceiling(snap.ceiling);
+        let mut raw_matches_buffered =
+            snap.raw_matches_buffered && !(snap.raw_b64.is_some() && decoded.is_none());
+        if !snap.ended && raw_matches_buffered {
+            for chunk in chunks {
+                if inner.push_frame(chunk).is_err() {
+                    raw_matches_buffered = false;
+                    break;
+                }
+            }
+        }
+        if snap.ended {
+            let _ = inner.finish_discarded("persisted");
+        }
+        Self {
+            ceiling: snap.ceiling,
+            credit: snap.credit,
+            buffered_bytes: snap.buffered_bytes,
+            ended: snap.ended,
+            inner,
+            raw_matches_buffered,
+        }
+    }
+}
+
 /// Stored store-and-forward transport envelope awaiting receipt.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct TransportEnvelopeRec {
     /// Envelope identifier (`env-{n}`).
     pub id: String,
@@ -68,15 +134,36 @@ pub(crate) struct TransportEnvelopeRec {
 }
 
 /// Caption track stored in [`ViewersMediaState`] with `#5678` read authority.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CaptionTrack {
     owner: String,
+    #[serde(default)]
     object_policy: Option<Value>,
     webvtt: String,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ViewersMediaStateSnap {
+    #[serde(default)]
+    media_streams: BTreeMap<String, MediaStreamSnap>,
+    #[serde(default)]
+    next_stream_seq: u64,
+    #[serde(default)]
+    completed_artifacts: Vec<Value>,
+    #[serde(default)]
+    captions: BTreeMap<String, CaptionTrack>,
+    #[serde(default)]
+    bundle_stores: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    peer_stores: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    transport_envelopes: BTreeMap<String, TransportEnvelopeRec>,
+    #[serde(default)]
+    next_env_seq: u64,
+}
+
 /// Per-`AppState` mutable state for viewers, media streams, captions, bundles, and transport envelopes.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct ViewersMediaState {
     media_streams: RwLock<BTreeMap<String, MediaStreamRec>>,
     next_stream_seq: AtomicU64,
@@ -88,36 +175,75 @@ pub(crate) struct ViewersMediaState {
     next_env_seq: AtomicU64,
 }
 
-impl Default for ViewersMediaState {
-    fn default() -> Self {
-        let mut captions = BTreeMap::new();
-        captions.insert(
-            "clip-1".to_owned(),
-            CaptionTrack {
-                owner: "alice".to_owned(),
-                object_policy: Some(json!(["alice", "bob"])),
-                webvtt: "WEBVTT\n\n\
-00:00:00.000 --> 00:00:02.000\n\
-ID Media Caption Track\n\n\
-00:00:02.000 --> 00:00:04.000\n\
-Graceful degradation when audio device is unavailable.\n"
-                    .to_owned(),
-            },
-        );
-        Self {
-            media_streams: RwLock::new(BTreeMap::new()),
-            next_stream_seq: AtomicU64::new(0),
-            completed_artifacts: RwLock::new(Vec::new()),
-            captions: RwLock::new(captions),
-            bundle_stores: RwLock::new(BTreeMap::new()),
-            peer_stores: RwLock::new(BTreeMap::new()),
-            transport_envelopes: RwLock::new(BTreeMap::new()),
-            next_env_seq: AtomicU64::new(0),
-        }
-    }
-}
-
 impl ViewersMediaState {
+    /// Snapshot this state namespace as JSON bytes for ACID persistence.
+    pub(crate) fn snapshot_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let media_streams: BTreeMap<String, MediaStreamSnap> = self
+            .media_streams
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_snap()))
+            .collect();
+        let next_stream_seq = self.next_stream_seq.load(Ordering::Acquire);
+        let completed_artifacts = self
+            .completed_artifacts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let captions = self
+            .captions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let bundle_stores = self
+            .bundle_stores
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let peer_stores = self
+            .peer_stores
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let transport_envelopes = self
+            .transport_envelopes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let next_env_seq = self.next_env_seq.load(Ordering::Acquire);
+        serde_json::to_vec(&ViewersMediaStateSnap {
+            media_streams,
+            next_stream_seq,
+            completed_artifacts,
+            captions,
+            bundle_stores,
+            peer_stores,
+            transport_envelopes,
+            next_env_seq,
+        })
+    }
+
+    /// Hydrate this state namespace from persisted JSON bytes.
+    pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let snap: ViewersMediaStateSnap = serde_json::from_slice(bytes)?;
+        let media_streams: BTreeMap<String, MediaStreamRec> = snap
+            .media_streams
+            .into_iter()
+            .map(|(k, v)| (k, MediaStreamRec::from_snap(&v)))
+            .collect();
+        Ok(Self {
+            media_streams: RwLock::new(media_streams),
+            next_stream_seq: AtomicU64::new(snap.next_stream_seq),
+            completed_artifacts: RwLock::new(snap.completed_artifacts),
+            captions: RwLock::new(snap.captions),
+            bundle_stores: RwLock::new(snap.bundle_stores),
+            peer_stores: RwLock::new(snap.peer_stores),
+            transport_envelopes: RwLock::new(snap.transport_envelopes),
+            next_env_seq: AtomicU64::new(snap.next_env_seq),
+        })
+    }
+
     /// Store a store-and-forward transport envelope and return its generated ID.
     pub(crate) fn store_transport_envelope(
         &self,
@@ -145,20 +271,10 @@ impl ViewersMediaState {
     }
 }
 
-/// Build the viewers, media, IDBUNDLE, HTML viewer, D1 parse, transport, and WASM router.
+/// Build the media streams, IDBUNDLE, D1 parse, transport, and WASM router.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        // Docs / PDF / EPUB Viewer
-        .route("/apps/docs-viewer", get(docs_viewer_page))
-        .route("/api/docs/pdf", post(api_docs_pdf))
-        .route("/api/docs/parse", post(api_docs_parse))
-        // Decks Slide Viewer
-        .route("/apps/decks", get(decks_viewer_page))
-        .route("/api/decks/slide", get(api_decks_slide))
-        // Image Viewer
-        .route("/apps/image-viewer", get(image_viewer_page))
-        .route("/api/image/inspect", post(api_image_inspect))
-        // Media Streams, Artifacts, Uploads, Captions & Terminal Ladder
+        // Media Streams, Artifacts, Uploads & Captions
         .route("/api/media/item", get(api_media_item))
         .route("/api/media/stream/open", post(api_media_stream_open))
         .route("/api/media/stream/push", post(api_media_stream_push))
@@ -166,10 +282,9 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/media/stream/abort", post(api_media_stream_abort))
         .route("/api/media/artifacts", get(api_media_artifacts))
         .route("/api/media/upload", post(api_media_upload))
-        .route("/api/media/captions/{id}", get(api_media_captions))
         .route(
-            "/api/media/terminal-ladder",
-            get(api_media_terminal_ladder_get).post(api_media_terminal_ladder_post),
+            "/api/media/captions/{id}",
+            get(api_media_captions).post(api_media_captions_post),
         )
         // Binary D4 #13889 IDBUNDLE v1 (both /api/bundle/* and /api/idbundle/*)
         .route("/api/bundle/store", get(api_bundle_store))
@@ -177,9 +292,6 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/idbundle/pack", post(api_idbundle_pack))
         .route("/api/idbundle/import", post(api_idbundle_import))
         .route("/api/idbundle/peer-store", get(api_idbundle_peer_store))
-        // HTML Viewer & Embedded WASM
-        .route("/apps/html-viewer", get(html_viewer_page))
-        .route("/apps/html-viewer/embed", get(html_viewer_embed_page))
         // Strict D1 URI parser (Tier 3/4)
         .route("/api/d1/parse", post(api_d1_parse))
         // Store-and-forward transport revoke/receive
@@ -191,295 +303,7 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 // =============================================================================
-// Docs / Books / PDF Viewer & Deterministic PDF 1.4 Generator
-// =============================================================================
-
-async fn docs_viewer_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID Docs &amp; Books Viewer</title>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID Docs &amp; Books Viewer</h1></header>\n\
-  <nav aria-label=\"Table of Contents\">\n\
-    <h2>Table of Contents</h2>\n\
-    <ul>\n\
-      <li><a href=\"#chapter-1\">1. Multiplatform Architecture</a></li>\n\
-      <li><a href=\"#chapter-2\">2. Deterministic PDF 1.4 Export</a></li>\n\
-      <li><a href=\"#chapter-3\">3. Offline Content Addressing</a></li>\n\
-    </ul>\n\
-  </nav>\n\
-  <main>\n\
-    <article id=\"chapter-1\">\n\
-      <h2>1. Multiplatform Architecture</h2>\n\
-      <p>Semantic documents lower natively to HTML5, Gopher, Gemini, and terminal screens without requiring WASM.</p>\n\
-    </article>\n\
-    <article id=\"chapter-2\">\n\
-      <h2>2. Deterministic PDF 1.4 Export</h2>\n\
-      <p>Pure PDF 1.4 generation produces byte-for-byte identical output with strict 20-byte xref records.</p>\n\
-    </article>\n\
-    <article id=\"chapter-3\">\n\
-      <h2>3. Offline Content Addressing</h2>\n\
-      <p>Documents and chapters resolve through BLAKE3 content hashes and portable D1 URIs.</p>\n\
-    </article>\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
-    html_nosniff(StatusCode::OK, html)
-}
-
-// =============================================================================
-// Decks Slide Viewer (`GET /apps/decks`, `GET /api/decks/slide`)
-// =============================================================================
-
-struct DeckSlide {
-    title: &'static str,
-    body: &'static str,
-    speaker_notes: &'static str,
-}
-
-const DECK_SLIDES: [DeckSlide; 3] = [
-    DeckSlide {
-        title: "Welcome to ID Multiplatform",
-        body: "Write once in pure Roc and run natively on web, terminal, Gopher, Gemini, Telnet, and SSH.",
-        speaker_notes: "Introduce the shared pure core package and zero-import WASM ABI v1.",
-    },
-    DeckSlide {
-        title: "Purity & Capability Algebra",
-        body: "Distinguish Embed containment isolation from Integrate upsert permission unions.",
-        speaker_notes: "Highlight Tier 0-3 layout introspection and client two-key gates.",
-    },
-    DeckSlide {
-        title: "Offline-First Sync & Sneakernet",
-        body: "Verify-before-merge binary IDBUNDLE v1 archives with Ed25519 signatures and BLAKE3 digests.",
-        speaker_notes: "Conclude with deterministic replay and Q&A.",
-    },
-];
-
-fn clamp_slide_index(raw: Option<&str>) -> (i64, usize) {
-    let requested = raw.and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
-    let max_idx = i64::try_from(DECK_SLIDES.len().saturating_sub(1)).unwrap_or(0);
-    let clamped_i64 = requested.clamp(0, max_idx);
-    let clamped_usize = usize::try_from(clamped_i64).unwrap_or(0);
-    (requested, clamped_usize)
-}
-
-#[derive(Debug, Deserialize)]
-struct DecksPageQuery {
-    slide: Option<String>,
-}
-
-async fn decks_viewer_page(Query(query): Query<DecksPageQuery>) -> Response {
-    let (_req, idx) = clamp_slide_index(query.slide.as_deref());
-    let total = DECK_SLIDES.len();
-    let slide = &DECK_SLIDES[idx];
-    let prev = idx.saturating_sub(1);
-    let next = (idx + 1).min(total - 1);
-    let mut overview_html = String::new();
-    for (i, s) in DECK_SLIDES.iter().enumerate() {
-        let _ = writeln!(
-            overview_html,
-            "      <li><a href=\"/apps/decks?slide={i}\">Slide {}: {}</a></li>",
-            i + 1,
-            html_escape(s.title),
-        );
-    }
-    let html = format!(
-        "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID Decks — {}</title>\n\
-</head>\n\
-<body>\n\
-  <nav aria-label=\"Slide Controls\">\n\
-    <a href=\"/apps/decks?slide={prev}\">Prev</a>\n\
-    <a href=\"/apps/decks?slide={next}\">Next</a>\n\
-  </nav>\n\
-  <main data-slide-index=\"{idx}\" data-total-slides=\"{total}\">\n\
-    <h1>{}</h1>\n\
-    <p>{}</p>\n\
-    <aside data-role=\"speaker-notes\">\n\
-      <h2>Speaker Notes</h2>\n\
-      <p>{}</p>\n\
-    </aside>\n\
-    <section data-role=\"overview-grid\">\n\
-      <h2>Slide Overview</h2>\n\
-      <ul>\n\
-{overview_html}      </ul>\n\
-    </section>\n\
-  </main>\n\
-</body>\n\
-</html>\n",
-        html_escape(slide.title),
-        html_escape(slide.title),
-        html_escape(slide.body),
-        html_escape(slide.speaker_notes),
-    );
-    html_nosniff(StatusCode::OK, html)
-}
-
-#[derive(Debug, Deserialize)]
-struct DecksApiQuery {
-    index: Option<String>,
-}
-
-async fn api_decks_slide(Query(query): Query<DecksApiQuery>) -> Response {
-    let (requested, clamped) = clamp_slide_index(query.index.as_deref());
-    let slide = &DECK_SLIDES[clamped];
-    let overview: Vec<Value> = DECK_SLIDES
-        .iter()
-        .enumerate()
-        .map(|(i, s)| json!({ "index": i, "title": s.title }))
-        .collect();
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "requestedIndex": requested,
-            "clampedIndex": clamped,
-            "totalSlides": DECK_SLIDES.len(),
-            "slide": {
-                "index": clamped,
-                "title": slide.title,
-                "body": slide.body,
-                "speakerNotes": slide.speaker_notes,
-            },
-            "overview": overview,
-        }),
-    )
-}
-
-// =============================================================================
-// Image Viewer (`GET /apps/image-viewer`, `POST /api/image/inspect`)
-// =============================================================================
-
-async fn image_viewer_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID Image Viewer</title>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID Image Viewer</h1></header>\n\
-  <main>\n\
-    <section aria-label=\"Viewport Controls\">\n\
-      <button type=\"button\" data-control=\"pan\">Pan</button>\n\
-      <button type=\"button\" data-control=\"zoom\">Zoom</button>\n\
-    </section>\n\
-    <aside data-role=\"exif-bar\">\n\
-      <p>Color Space: sRGB | Orientation: 1 | Integrity: BLAKE3 verified</p>\n\
-    </aside>\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
-    html_nosniff(StatusCode::OK, html)
-}
-
-#[derive(Debug, Deserialize)]
-struct ImageInspectRequest {
-    #[serde(rename = "declaredMime", alias = "declared_mime")]
-    declared_mime: Option<String>,
-    #[serde(rename = "bytesBase64", alias = "bytes_b64")]
-    bytes_base64: Option<String>,
-    width: Option<u64>,
-    height: Option<u64>,
-}
-
-async fn api_image_inspect(Json(req): Json<ImageInspectRequest>) -> Response {
-    let declared = req
-        .declared_mime
-        .as_deref()
-        .unwrap_or("image/png")
-        .trim()
-        .to_ascii_lowercase();
-    let Some(Ok(raw)) = req
-        .bytes_base64
-        .as_deref()
-        .map(|s| BASE64_STD.decode(s.as_bytes()))
-    else {
-        return json_nosniff(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            json!({
-                "ok": false,
-                "error": "mime_magic_mismatch",
-                "declaredMime": declared,
-            }),
-        );
-    };
-
-    if !image_magic_matches(&declared, &raw) {
-        return json_nosniff(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            json!({
-                "ok": false,
-                "error": "mime_magic_mismatch",
-                "declaredMime": declared,
-                "detectedMime": detect_image_magic(&raw),
-            }),
-        );
-    }
-
-    let (ihdr_w, ihdr_h) =
-        parse_png_ihdr_dims(&raw).map_or((1u64, 1u64), |(w, h)| (u64::from(w), u64::from(h)));
-    let width = req.width.unwrap_or(ihdr_w);
-    let height = req.height.unwrap_or(ihdr_h);
-
-    if width.saturating_mul(height) > MAX_IMAGE_PIXELS
-        || ihdr_w.saturating_mul(ihdr_h) > MAX_IMAGE_PIXELS
-    {
-        return json_nosniff(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({
-                "ok": false,
-                "error": "pixel_ceiling_exceeded",
-                "maxPixels": MAX_IMAGE_PIXELS,
-            }),
-        );
-    }
-
-    let w_u32 = u32::try_from(width.max(1)).ok();
-    let h_u32 = u32::try_from(height.max(1)).ok();
-    if let Err(err) = MediaRef::for_bytes(
-        MediaSort::Image,
-        &declared,
-        &raw,
-        w_u32,
-        h_u32,
-        None,
-        unix_now_ms(),
-    ) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": err.to_string() }),
-        );
-    }
-
-    let digest = blake3_hex(&raw);
-    json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "mime": declared,
-            "width": width,
-            "height": height,
-            "blake3": digest,
-            "exif": { "colorSpace": "sRGB", "orientation": 1 },
-            "controls": { "pan": true, "zoom": true },
-        }),
-    )
-}
-
-// =============================================================================
-// Media Streams, Artifacts, Upload, WebVTT Captions & Terminal Ladder
+// Media Streams, Artifacts, Upload & WebVTT Captions
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
@@ -563,20 +387,29 @@ async fn api_media_stream_open(
     )
     .with_ceiling(ceiling);
 
-    vm.media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(
-            stream_id.clone(),
-            MediaStreamRec {
-                ceiling,
-                credit,
-                buffered_bytes: 0,
-                ended: false,
-                inner,
-                raw_matches_buffered: true,
-            },
-        );
+    {
+        vm.media_streams
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                stream_id.clone(),
+                MediaStreamRec {
+                    ceiling,
+                    credit,
+                    buffered_bytes: 0,
+                    ended: false,
+                    inner,
+                    raw_matches_buffered: true,
+                },
+            );
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::CREATED,
@@ -633,124 +466,134 @@ async fn api_media_stream_push(
     };
     let repeat = req.repeat.unwrap_or(1).clamp(1, 100_000);
 
-    let mut streams = vm
-        .media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
+    let (buffered_bytes, credit) = {
+        let mut streams = vm
+            .media_streams
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
 
-    if let Some(init_bytes) = req.initial_bytes {
-        streams.entry(stream_id.clone()).or_insert_with(|| {
-            let ceiling = MAX_MEDIA_BYTES;
-            let inner = MediaStream::new(
-                MediaSort::Video,
-                "video/webm",
-                Some(640),
-                Some(360),
-                Some(4000),
-                unix_now_ms(),
-                100_000,
-            )
-            .with_ceiling(ceiling);
-            MediaStreamRec {
-                ceiling,
-                credit: 100_000,
-                buffered_bytes: init_bytes.min(ceiling),
-                ended: false,
-                inner,
-                raw_matches_buffered: false,
+        if let Some(init_bytes) = req.initial_bytes {
+            streams.entry(stream_id.clone()).or_insert_with(|| {
+                let ceiling = MAX_MEDIA_BYTES;
+                let inner = MediaStream::new(
+                    MediaSort::Video,
+                    "video/webm",
+                    Some(640),
+                    Some(360),
+                    Some(4000),
+                    unix_now_ms(),
+                    100_000,
+                )
+                .with_ceiling(ceiling);
+                MediaStreamRec {
+                    ceiling,
+                    credit: 100_000,
+                    buffered_bytes: init_bytes.min(ceiling),
+                    ended: false,
+                    inner,
+                    raw_matches_buffered: false,
+                }
+            });
+        }
+
+        let Some(stream) = streams.get_mut(&stream_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "stream_not_found" }),
+            );
+        };
+
+        if stream.ended {
+            return json_nosniff(
+                StatusCode::CONFLICT,
+                json!({
+                    "ok": false,
+                    "error": "AlreadyEnded",
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        let max_frame_u64 = u64::try_from(MAX_STREAM_FRAME_BYTES).unwrap_or(65_536);
+        if single_frame_len > max_frame_u64 {
+            return json_nosniff(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({
+                    "ok": false,
+                    "error": "FrameTooLarge",
+                    "size": single_frame_len,
+                    "max": MAX_STREAM_FRAME_BYTES,
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        let repeat_u64 = u64::try_from(repeat).unwrap_or(1);
+        let total_add = single_frame_len.saturating_mul(repeat_u64);
+        let proposed = stream.buffered_bytes.saturating_add(total_add);
+        if proposed > stream.ceiling {
+            return json_nosniff(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({
+                    "ok": false,
+                    "error": "Oversize",
+                    "named": proposed,
+                    "max": stream.ceiling,
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        if stream.credit < repeat {
+            return json_nosniff(
+                StatusCode::TOO_MANY_REQUESTS,
+                json!({
+                    "ok": false,
+                    "error": "Backpressure",
+                    "bufferedBytes": stream.buffered_bytes,
+                    "buffered_bytes": stream.buffered_bytes,
+                    "credit": stream.credit,
+                }),
+            );
+        }
+
+        if let Some(ref frame_bytes) = decoded_frame
+            && repeat == 1
+            && stream.raw_matches_buffered
+            && proposed <= 8 * 1024 * 1024
+        {
+            if stream.inner.push_frame(frame_bytes).is_err() {
+                stream.raw_matches_buffered = false;
             }
-        });
-    }
-
-    let Some(stream) = streams.get_mut(&stream_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "stream_not_found" }),
-        );
-    };
-
-    if stream.ended {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({
-                "ok": false,
-                "error": "AlreadyEnded",
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    let max_frame_u64 = u64::try_from(MAX_STREAM_FRAME_BYTES).unwrap_or(65_536);
-    if single_frame_len > max_frame_u64 {
-        return json_nosniff(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({
-                "ok": false,
-                "error": "FrameTooLarge",
-                "size": single_frame_len,
-                "max": MAX_STREAM_FRAME_BYTES,
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    let repeat_u64 = u64::try_from(repeat).unwrap_or(1);
-    let total_add = single_frame_len.saturating_mul(repeat_u64);
-    let proposed = stream.buffered_bytes.saturating_add(total_add);
-    if proposed > stream.ceiling {
-        return json_nosniff(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({
-                "ok": false,
-                "error": "Oversize",
-                "named": proposed,
-                "max": stream.ceiling,
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    if stream.credit < repeat {
-        return json_nosniff(
-            StatusCode::TOO_MANY_REQUESTS,
-            json!({
-                "ok": false,
-                "error": "Backpressure",
-                "bufferedBytes": stream.buffered_bytes,
-                "buffered_bytes": stream.buffered_bytes,
-                "credit": stream.credit,
-            }),
-        );
-    }
-
-    if let Some(ref frame_bytes) = decoded_frame
-        && repeat == 1
-        && stream.raw_matches_buffered
-        && proposed <= 8 * 1024 * 1024
-    {
-        if stream.inner.push_frame(frame_bytes).is_err() {
+        } else {
             stream.raw_matches_buffered = false;
         }
-    } else {
-        stream.raw_matches_buffered = false;
-    }
 
-    stream.buffered_bytes = proposed;
-    stream.credit = stream.credit.saturating_sub(repeat);
+        stream.buffered_bytes = proposed;
+        stream.credit = stream.credit.saturating_sub(repeat);
+        (stream.buffered_bytes, stream.credit)
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
         json!({
             "ok": true,
-            "bufferedBytes": stream.buffered_bytes,
-            "buffered_bytes": stream.buffered_bytes,
-            "credit": stream.credit,
+            "bufferedBytes": buffered_bytes,
+            "buffered_bytes": buffered_bytes,
+            "credit": credit,
         }),
     )
 }
@@ -766,42 +609,54 @@ async fn api_media_stream_finish(
     State(state): State<AppState>,
     Json(req): Json<MediaStreamIdRequest>,
 ) -> Response {
-    let vm = &state.default_home.routes_state().viewers_media;
-    let mut streams = vm
-        .media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(stream) = streams.get_mut(&req.stream_id) else {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "AlreadyEnded" }),
-        );
+    let artifact = {
+        let vm = &state.default_home.routes_state().viewers_media;
+        let artifact = {
+            let mut streams = vm
+                .media_streams
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(stream) = streams.get_mut(&req.stream_id) else {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "AlreadyEnded" }),
+                );
+            };
+            if stream.ended {
+                return json_nosniff(
+                    StatusCode::CONFLICT,
+                    json!({ "ok": false, "error": "AlreadyEnded" }),
+                );
+            }
+            stream.ended = true;
+            let size = stream.buffered_bytes;
+            let hash = if stream.raw_matches_buffered {
+                match stream.inner.finish_artifact() {
+                    Ok(media_ref) => media_ref.blob_hash().to_string(),
+                    Err(_err) => blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes()),
+                }
+            } else {
+                blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes())
+            };
+            json!({
+                "streamId": req.stream_id,
+                "size": size,
+                "hash": hash,
+            })
+        };
+        vm.completed_artifacts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(artifact.clone());
+        artifact
     };
-    if stream.ended {
-        return json_nosniff(
-            StatusCode::CONFLICT,
-            json!({ "ok": false, "error": "AlreadyEnded" }),
-        );
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
     }
-    stream.ended = true;
-    let size = stream.buffered_bytes;
-    let hash = if stream.raw_matches_buffered {
-        match stream.inner.finish_artifact() {
-            Ok(media_ref) => media_ref.blob_hash().to_string(),
-            Err(_err) => blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes()),
-        }
-    } else {
-        blake3_hex(format!("stream:{}:{size}", req.stream_id).as_bytes())
-    };
-    let artifact = json!({
-        "streamId": req.stream_id,
-        "size": size,
-        "hash": hash,
-    });
-    vm.completed_artifacts
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(artifact.clone());
 
     json_nosniff(StatusCode::OK, json!({ "ok": true, "artifact": artifact }))
 }
@@ -810,21 +665,30 @@ async fn api_media_stream_abort(
     State(state): State<AppState>,
     Json(req): Json<MediaStreamIdRequest>,
 ) -> Response {
-    let vm = &state.default_home.routes_state().viewers_media;
-    let mut streams = vm
-        .media_streams
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let Some(stream) = streams.get_mut(&req.stream_id) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "stream_not_found" }),
-        );
-    };
-    let reason = req.reason.as_deref().unwrap_or("aborted");
-    let _ = stream.inner.finish_discarded(reason);
-    stream.ended = true;
-    stream.buffered_bytes = 0;
+    {
+        let vm = &state.default_home.routes_state().viewers_media;
+        let mut streams = vm
+            .media_streams
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(stream) = streams.get_mut(&req.stream_id) else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "stream_not_found" }),
+            );
+        };
+        let reason = req.reason.as_deref().unwrap_or("aborted");
+        let _ = stream.inner.finish_discarded(reason);
+        stream.ended = true;
+        stream.buffered_bytes = 0;
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({
@@ -843,10 +707,7 @@ async fn api_media_artifacts(State(state): State<AppState>) -> Response {
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    json_nosniff(
-        StatusCode::OK,
-        json!({ "ok": true, "artifacts": artifacts }),
-    )
+    json_nosniff(StatusCode::OK, json!({ "ok": true, "artifacts": artifacts }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -911,7 +772,12 @@ async fn api_media_captions(
             json!({ "ok": false, "error": "transcript_unavailable" }),
         );
     };
-    let actor = query.viewer.as_deref().map_or("alice", str::trim);
+    let actor = query
+        .viewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("anon");
     let server_deny = Value::String("deny".to_owned());
     let decision = evaluate_read_authority(
         &track.owner,
@@ -937,112 +803,82 @@ async fn api_media_captions(
         .into_response()
 }
 
-fn skip_csi(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
-    while let Some(&c) = chars.peek() {
-        let code = c as u32;
-        if (0x20..=0x3F).contains(&code) {
-            let _ = chars.next();
-            continue;
-        }
-        if (0x40..=0x7E).contains(&code) {
-            let _ = chars.next();
-        }
-        break;
-    }
-}
-
-fn skip_control_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, allow_bel: bool) {
-    while let Some(c) = chars.next() {
-        if allow_bel && c == '\x07' {
-            break;
-        }
-        if c == '\u{009C}' {
-            break;
-        }
-        if c == '\x1b' && chars.peek() == Some(&'\\') {
-            let _ = chars.next();
-            break;
-        }
-    }
-}
-
-/// Strip 7-bit ESC and 8-bit Unicode C1 control sequences (CSI, OSC, DCS, SOS,
-/// PM, APC, nF/Fp/Fe/Fs, stray C1/ESC) while preserving all valid multi-byte UTF-8.
-fn sanitize_terminal_caption(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\x1b' => match chars.peek().copied() {
-                Some('[') => {
-                    let _ = chars.next();
-                    skip_csi(&mut chars);
-                }
-                Some(']') => {
-                    let _ = chars.next();
-                    skip_control_string(&mut chars, true);
-                }
-                Some('P' | 'X' | '^' | '_') => {
-                    let _ = chars.next();
-                    skip_control_string(&mut chars, false);
-                }
-                Some(next) if (' '..='/').contains(&next) => {
-                    while let Some(&ic) = chars.peek() {
-                        if (' '..='/').contains(&ic) {
-                            let _ = chars.next();
-                        } else {
-                            break;
-                        }
-                    }
-                    if let Some(&fc) = chars.peek()
-                        && ('0'..='~').contains(&fc)
-                    {
-                        let _ = chars.next();
-                    }
-                }
-                Some(next) if ('0'..='~').contains(&next) => {
-                    let _ = chars.next();
-                }
-                _ => {}
-            },
-            '\u{009B}' => skip_csi(&mut chars),
-            '\u{009D}' => skip_control_string(&mut chars, true),
-            '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
-                skip_control_string(&mut chars, false);
-            }
-            '\u{0080}'..='\u{009F}' | '\x7f' => {}
-            c if c.is_control() && !c.is_whitespace() => {}
-            _ => out.push(c),
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 #[derive(Debug, Deserialize)]
-struct TerminalLadderInput {
-    guest_caption: Option<String>,
+struct CaptionsPostReq {
+    owner: Option<String>,
+    actor: Option<String>,
+    object_policy: Option<Value>,
+    webvtt: String,
 }
 
-fn render_terminal_ladder_response(caption: Option<&str>) -> Response {
-    let rendered_text = sanitize_terminal_caption(caption.unwrap_or(""));
+async fn api_media_captions_post(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CaptionsPostReq>,
+) -> Response {
+    let trimmed_id = id.trim();
+    if trimmed_id.is_empty()
+        || trimmed_id.chars().count() > MAX_CAPTION_ID_CHARS
+        || trimmed_id.chars().any(char::is_control)
+    {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_caption_id" }),
+        );
+    }
+    if req.webvtt.len() > MAX_CAPTION_WEBVTT_BYTES || !req.webvtt.trim_start().starts_with("WEBVTT")
+    {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_webvtt" }),
+        );
+    }
+    let owner = req
+        .owner
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("alice")
+        .to_owned();
+    let object_policy = Some(
+        req.object_policy
+            .unwrap_or_else(|| Value::String("private".to_owned())),
+    );
+    {
+        let vm = &state.default_home.routes_state().viewers_media;
+        let mut captions = vm
+            .captions
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = captions.get(trimmed_id) {
+            let caller = req.actor.as_deref().unwrap_or("anon");
+            if caller != existing.owner {
+                return json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({ "ok": false, "error": "access_denied" }),
+                );
+            }
+        }
+        captions.insert(
+            trimmed_id.to_owned(),
+            CaptionTrack {
+                owner: owner.clone(),
+                object_policy,
+                webvtt: req.webvtt,
+            },
+        );
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_VIEWERS_MEDIA)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "ladder": ["kitty", "sixel", "halfblock", "ascii"],
-            "halfblock_preview": "▀▄█▀▄█\n▄▀█▄▀█",
-            "ascii_preview": "##..##\n..##..",
-            "rendered_text": rendered_text,
-        }),
+        StatusCode::CREATED,
+        json!({ "ok": true, "id": trimmed_id, "owner": owner }),
     )
-}
-
-async fn api_media_terminal_ladder_get(Query(q): Query<TerminalLadderInput>) -> Response {
-    render_terminal_ladder_response(q.guest_caption.as_deref())
-}
-
-async fn api_media_terminal_ladder_post(Json(req): Json<TerminalLadderInput>) -> Response {
-    render_terminal_ladder_response(req.guest_caption.as_deref())
 }
 
 // =============================================================================
@@ -1090,9 +926,7 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
     if manifest_len > MAX_BUNDLE_MANIFEST_BYTES {
         return Err("manifest_too_large");
     }
-    let manifest_end = 14usize
-        .checked_add(manifest_len)
-        .ok_or("truncated_manifest")?;
+    let manifest_end = 14usize.checked_add(manifest_len).ok_or("truncated_manifest")?;
     if manifest_end > buf.len() {
         return Err("truncated_manifest");
     }
@@ -1297,8 +1131,7 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
 
     // Step 5: Object payloads verified by BLAKE3-256
     let mut obj_pos = sig_end;
-    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> =
-        Vec::with_capacity(entries.len());
+    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> = Vec::with_capacity(entries.len());
     let mut present_digests = BTreeSet::new();
     let mut imported_digests = Vec::with_capacity(entries.len());
 
@@ -1337,7 +1170,10 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
             && val.get("verb").and_then(Value::as_str) == Some("mention")
             && let Some(target) = val.get("target").and_then(Value::as_str)
         {
-            let bare = target.rsplit("raw-blake3-256.").next().unwrap_or(target);
+            let bare = target
+                .rsplit("raw-blake3-256.")
+                .next()
+                .unwrap_or(target);
             if !present_digests.contains(target) && !present_digests.contains(bare) {
                 dangling_mentions.push(json!({
                     "target": target,
@@ -1495,15 +1331,24 @@ async fn api_bundle_import(
     let vm = &state.default_home.routes_state().viewers_media;
     match verify_idbundle_v1(&raw) {
         Ok(verified) => {
-            let mut stores = vm
-                .bundle_stores
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let entry = stores.entry(scope).or_default();
-            for dig in &verified.imported_digests {
-                entry.insert(dig.clone());
+            let store_count = {
+                let mut stores = vm
+                    .bundle_stores
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let entry = stores.entry(scope).or_default();
+                for dig in &verified.imported_digests {
+                    entry.insert(dig.clone());
+                }
+                entry.len()
+            };
+            if let Err(resp) = state
+                .default_home
+                .persist_route_namespace(NS_VIEWERS_MEDIA)
+                .await
+            {
+                return resp;
             }
-            let store_count = entry.len();
             json_nosniff(
                 StatusCode::OK,
                 json!({
@@ -1663,15 +1508,25 @@ async fn api_idbundle_import(State(state): State<AppState>, raw: Bytes) -> Respo
     match verify_idbundle_v1(&bundle_bytes) {
         Ok(verified) => {
             let peer_total = if let Some(ref peer_id) = peer_store_id {
-                let mut stores = vm
-                    .peer_stores
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let set = stores.entry(peer_id.clone()).or_default();
-                for dig in &verified.imported_digests {
-                    set.insert(dig.clone());
+                let total = {
+                    let mut stores = vm
+                        .peer_stores
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let set = stores.entry(peer_id.clone()).or_default();
+                    for dig in &verified.imported_digests {
+                        set.insert(dig.clone());
+                    }
+                    set.len()
+                };
+                if let Err(resp) = state
+                    .default_home
+                    .persist_route_namespace(NS_VIEWERS_MEDIA)
+                    .await
+                {
+                    return resp;
                 }
-                Some(set.len())
+                Some(total)
             } else {
                 None
             };
@@ -1735,108 +1590,6 @@ async fn api_idbundle_peer_store(
 }
 
 // =============================================================================
-// HTML Viewer (`GET /apps/html-viewer`, `GET /apps/html-viewer/embed`)
-// =============================================================================
-
-#[derive(Debug, Deserialize)]
-struct HtmlViewerQuery {
-    doc: Option<String>,
-}
-
-fn sanitize_viewer_href(raw: &str) -> (String, bool) {
-    if is_safe_viewer_url(raw) {
-        (raw.to_owned(), false)
-    } else {
-        ("#blocked-unsafe-url".to_owned(), true)
-    }
-}
-
-async fn html_viewer_page(Query(query): Query<HtmlViewerQuery>) -> Response {
-    let body_html = if query.doc.as_deref() == Some("xss") {
-        let hostile_links = [
-            ("JS Scheme Link", "javascript:window.__xss=1"),
-            ("VBScript Link", "vbscript:msgbox(1)"),
-            (
-                "Data HTML Link",
-                "data:text/html,<script>window.__xss=2</script>",
-            ),
-            ("Protocol Relative Link", "//evil.invalid/phish"),
-            ("Backslash Relative Link", "/\\evil.invalid/phish"),
-        ];
-        let mut links_html = String::new();
-        for (label, raw_href) in hostile_links {
-            let (safe_href, sanitized) = sanitize_viewer_href(raw_href);
-            let san_attr = if sanitized {
-                " data-sanitized-url=\"true\""
-            } else {
-                ""
-            };
-            let _ = writeln!(
-                links_html,
-                "      <li><a href=\"{}\"{san_attr}>{}</a></li>",
-                html_escape(&safe_href),
-                html_escape(label),
-            );
-        }
-        format!(
-            "<article>\n\
-      <h2>Sanitized Untrusted Document</h2>\n\
-      <ul>\n\
-{links_html}      </ul>\n\
-      <button id=\"bad-btn\" type=\"button\">Sanitized Button</button>\n\
-    </article>"
-        )
-    } else {
-        "<article>\n\
-      <h2>Clean Article</h2>\n\
-      <p>Semantic sanitized web content with safe navigation to <a href=\"/apps/docs-viewer\">Docs</a>.</p>\n\
-    </article>"
-            .to_owned()
-    };
-
-    let html = format!(
-        "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID HTML Viewer</title>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID HTML Viewer</h1></header>\n\
-  <nav aria-label=\"HTML Viewer Navigation\">\n\
-    <a href=\"/apps/html-viewer?doc=clean\">Clean</a>\n\
-    <a href=\"/apps/docs-viewer\">Docs</a>\n\
-  </nav>\n\
-  <main id=\"viewer-root\">\n\
-    {body_html}\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-    );
-    html_nosniff(StatusCode::OK, html)
-}
-
-async fn html_viewer_embed_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID HTML Viewer — Embedded WASM</title>\n\
-</head>\n\
-<body>\n\
-  <header><h1>ID HTML Viewer (Embedded WASM)</h1></header>\n\
-  <main>\n\
-    <roc-wasm-app app=\"html-viewer\" src=\"/static/html-viewer-web.wasm\" mode=\"embed\"><noscript>Semantic fallback for embedded HTML viewer widget.</noscript></roc-wasm-app>\n\
-  </main>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
-    html_nosniff(StatusCode::OK, html)
-}
-
-// =============================================================================
 // Strict D1 URI Parser (`POST /api/d1/parse`)
 // =============================================================================
 
@@ -1848,9 +1601,7 @@ struct D1ParseRequest {
 }
 
 fn is_lower_hex64(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 async fn api_d1_parse(Json(req): Json<D1ParseRequest>) -> Response {
@@ -1930,6 +1681,7 @@ async fn api_d1_parse(Json(req): Json<D1ParseRequest>) -> Response {
 
 #[derive(Debug, Deserialize)]
 struct TransportRevokeRequest {
+    #[serde(alias = "capability_ref")]
     cap_token: String,
 }
 
@@ -2000,7 +1752,8 @@ async fn api_transport_receive(
 // Real Disk-Compiled Web ABI v1 `.wasm` Asset Delivery
 // =============================================================================
 
-fn is_valid_wasm_app_slug(slug: &str) -> bool {
+/// Return whether `slug` is a safe Web ABI v1 app identifier (`[a-zA-Z0-9_-]`, `<= 64` bytes).
+pub(crate) fn is_valid_wasm_app_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.len() <= 64
         && !slug.contains("..")
@@ -2016,17 +1769,15 @@ fn read_valid_wasm_file(path: &std::path::Path) -> Option<Vec<u8>> {
         .then_some(bytes)
 }
 
-fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
+/// Locate a compiled `<app>-web.wasm` binary on disk (confined to `ID_APPS_DIR` when set).
+pub(crate) fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
     // If `ID_APPS_DIR` is explicitly set (non-empty), search ONLY inside it
     // (canonicalized confinement) and fail closed with 404 when missing.
     if let Some(dir) = std::env::var_os("ID_APPS_DIR").filter(|v| !v.is_empty()) {
         let base = PathBuf::from(dir);
         let base_real = std::fs::canonicalize(&base).ok()?;
         let scoped = [
-            base_real
-                .join(app)
-                .join("web")
-                .join(format!("{app}-web.wasm")),
+            base_real.join(app).join("web").join(format!("{app}-web.wasm")),
             base_real.join(format!("{app}-web.wasm")),
         ];
         for cand in scoped {

@@ -17,10 +17,10 @@
 //! The oracle throughout is samael's XML-DSig verifier plus the
 //! published-certificate contents of the metadata document itself.
 
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use idp_provider::cert_thumbprint_sha256;
 use idp_provider::saml::MetadataSigner;
-use rsa::{pkcs1::DecodeRsaPrivateKey, RsaPrivateKey};
+use rsa::{RsaPrivateKey, pkcs1::DecodeRsaPrivateKey};
 use samael::{
     crypto::{CertificateDer, Crypto, CryptoProvider},
     idp::{IdentityProvider, KeyType, Rsa},

@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawnIdServe } from './probes/rust.mjs';
 
 // ---------------------------------------------------------------------------
@@ -175,35 +176,97 @@ function pngChunk(type, data) {
   return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
 }
 
-export function buildValidPngBytes(width = 2, height = 2) {
+export function buildTiffExif({ littleEndian = true, orientation = 1, colorSpace = 1 } = {}) {
+  const w16 = (buf, off, v) => (littleEndian ? buf.writeUInt16LE(v, off) : buf.writeUInt16BE(v, off));
+  const w32 = (buf, off, v) => (littleEndian ? buf.writeUInt32LE(v, off) : buf.writeUInt32BE(v, off));
+  const hasOrient = orientation !== null && orientation !== undefined;
+  const hasCs = colorSpace !== null && colorSpace !== undefined;
+  const ifd0Entries = (hasOrient ? 1 : 0) + (hasCs ? 1 : 0);
+  const subIfdOff = 8 + 2 + ifd0Entries * 12 + 4;
+  const totalLen = subIfdOff + (hasCs ? 2 + 12 + 4 : 0);
+  const buf = Buffer.alloc(totalLen);
+  buf.write(littleEndian ? 'II' : 'MM', 0, 'ascii');
+  w16(buf, 2, 0x002a);
+  w32(buf, 4, 8);
+  let pos = 8;
+  w16(buf, pos, ifd0Entries);
+  pos += 2;
+  if (hasOrient) {
+    w16(buf, pos, 0x0112);
+    w16(buf, pos + 2, 3);
+    w32(buf, pos + 4, 1);
+    w16(buf, pos + 8, orientation);
+    pos += 12;
+  }
+  if (hasCs) {
+    w16(buf, pos, 0x8769);
+    w16(buf, pos + 2, 4);
+    w32(buf, pos + 4, 1);
+    w32(buf, pos + 8, subIfdOff);
+    pos += 12;
+  }
+  w32(buf, pos, 0);
+  if (hasCs) {
+    pos = subIfdOff;
+    w16(buf, pos, 1);
+    pos += 2;
+    w16(buf, pos, 0xa001);
+    w16(buf, pos + 2, 3);
+    w32(buf, pos + 4, 1);
+    w16(buf, pos + 8, colorSpace);
+    pos += 12;
+    w32(buf, pos, 0);
+  }
+  return buf;
+}
+
+export function buildValidPngBytes(width = 2, height = 2, opts = {}) {
+  const {
+    srgb = false,
+    exifOrientation = null,
+    exifColorSpace = null,
+    pixelFn = null,
+  } = opts;
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 2; // RGB
-  const rawRows = Buffer.alloc(height * (1 + width * 3), 0x40);
-  for (let y = 0; y < height; y++) rawRows[y * (1 + width * 3)] = 0;
-  const zlibHeader = Buffer.from([0x78, 0x01]);
-  const blockHdr = Buffer.alloc(5);
-  blockHdr[0] = 0x01;
-  blockHdr.writeUInt16LE(rawRows.length, 1);
-  blockHdr.writeUInt16LE((~rawRows.length) & 0xffff, 3);
-  let s1 = 1;
-  let s2 = 0;
-  for (let i = 0; i < rawRows.length; i++) {
-    s1 = (s1 + rawRows[i]) % 65521;
-    s2 = (s2 + s1) % 65521;
+  const rowStride = 1 + width * 3;
+  const rawRows = Buffer.alloc(height * rowStride, 0x40);
+  for (let y = 0; y < height; y++) {
+    rawRows[y * rowStride] = 0;
+    if (typeof pixelFn === 'function') {
+      for (let x = 0; x < width; x++) {
+        const [r, g, b] = pixelFn(x, y);
+        const off = y * rowStride + 1 + x * 3;
+        rawRows[off] = r & 0xff;
+        rawRows[off + 1] = g & 0xff;
+        rawRows[off + 2] = b & 0xff;
+      }
+    }
   }
-  const adler = Buffer.alloc(4);
-  adler.writeUInt32BE(((s2 << 16) | s1) >>> 0, 0);
-  const idatData = Buffer.concat([zlibHeader, blockHdr, rawRows, adler]);
-  return new Uint8Array(Buffer.concat([
-    sig,
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', idatData),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]));
+  const idatData = zlib.deflateSync(rawRows);
+  const chunks = [sig, pngChunk('IHDR', ihdr)];
+  if (srgb) {
+    chunks.push(pngChunk('sRGB', Buffer.from([0])));
+  }
+  if (exifOrientation !== null || exifColorSpace !== null) {
+    chunks.push(
+      pngChunk(
+        'eXIf',
+        buildTiffExif({
+          littleEndian: true,
+          orientation: exifOrientation,
+          colorSpace: exifColorSpace,
+        }),
+      ),
+    );
+  }
+  chunks.push(pngChunk('IDAT', idatData));
+  chunks.push(pngChunk('IEND', Buffer.alloc(0)));
+  return new Uint8Array(Buffer.concat(chunks));
 }
 
 const IDBUNDLE_MAGIC = Buffer.from('IDBUNDLE', 'ascii');
@@ -411,7 +474,7 @@ export function buildLiveTestInputArtifacts({ targets, workDir, geminiAlt = null
     overrides.viewersSuite = {
       packages: { idPdfDir, idQrDir },
       pdfSampleTitle: 'ID Multiplatform Architecture Guide',
-      samplePngBytes: buildValidPngBytes(2, 2),
+      samplePngBytes: buildValidPngBytes(2, 2, { srgb: true, exifOrientation: 1, exifColorSpace: 1 }),
       sampleD1ObjUri,
       sampleD1HeadUri,
       bundlePublicKeyHex,
@@ -541,6 +604,11 @@ export async function bootstrapLiveIdServers({
   fs.writeFileSync(path.join(scopedFsDir, 'notes.md'), '# Scoped Local Note\nSafe inside granted root.\n', 'utf8');
   fs.writeFileSync(path.join(scopedFsDir, 'hello.txt'), 'hello scoped fs\n', 'utf8');
   fs.symlinkSync(outsideSecret, path.join(scopedFsDir, 'escape-link'));
+  fs.symlinkSync(outsideSecret, path.join(scopedFsDir, 'arbitrary-escape-symlink'));
+  fs.symlinkSync(
+    path.join(workRoot, 'nonexistent-outside-target.txt'),
+    path.join(scopedFsDir, 'dangling-escape-symlink'),
+  );
 
   const absAppsDir = targets.appsDir ? path.resolve(targets.appsDir) : null;
   const handles = [];

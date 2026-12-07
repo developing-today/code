@@ -61,6 +61,8 @@ pub fn only_rejection(only: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
+
     use super::{BENCHMARKS, UNKNOWN_ONLY_EXIT_CODE, only_rejection};
 
     #[test]
