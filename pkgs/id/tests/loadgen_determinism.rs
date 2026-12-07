@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
-    Modifier, OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target,
-    TargetLocation, Throughput, Workload, guard_target, healthy_within, honest_throughput_at_least,
-    no_wedge, pad_json_to, state_bounded,
+    Modifier, OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RampSchedule, RunSpec,
+    Surface, Target, TargetLocation, Throughput, Workload, guard_target, healthy_within,
+    honest_throughput_at_least, no_wedge, pad_json_to, state_bounded,
 };
 
 #[test]
@@ -167,6 +167,77 @@ fn the_open_loop_schedule_offers_at_the_rate_regardless_of_outcomes() {
     assert!(schedule.due_at(schedule.offers() - 1) < schedule.duration);
     let idle = OpenLoopSchedule {
         rate_per_sec: 0.0,
+        duration: Duration::from_secs(30),
+    };
+    assert_eq!(idle.offers(), 0);
+}
+
+#[test]
+fn the_ramp_schedule_climbs_from_half_to_full_rate_over_the_phase() {
+    // Row 7's profile: C_rate/2 to C_rate (32 to 64 offers/s) over 30 s.
+    let ramp = RampSchedule {
+        from_per_sec: 32.0,
+        to_per_sec: 64.0,
+        duration: Duration::from_secs(30),
+    };
+    // The ramp's area: (32 + 64) / 2 * 30.
+    assert_eq!(ramp.offers(), 1_440);
+    assert_eq!(ramp.due_at(0), Duration::ZERO);
+    // The offer one past the last is due exactly at the end.
+    assert_eq!(ramp.due_at(ramp.offers()), ramp.duration);
+    assert!(ramp.due_at(ramp.offers() - 1) < ramp.duration);
+    // Offers come strictly in order, closer together as the rate climbs.
+    let dues: Vec<Duration> = (0..ramp.offers()).map(|n| ramp.due_at(n)).collect();
+    assert!(dues.windows(2).all(|pair| pair[0] < pair[1]));
+    let first_gap = dues[1] - dues[0];
+    let last_gap = dues[dues.len() - 1] - dues[dues.len() - 2];
+    assert!(last_gap < first_gap, "{first_gap:?} then {last_gap:?}");
+    // About half the rate in the first second, the full rate in the last.
+    let in_first = dues
+        .iter()
+        .filter(|due| **due < Duration::from_secs(1))
+        .count();
+    let in_last = dues
+        .iter()
+        .filter(|due| **due >= Duration::from_secs(29))
+        .count();
+    assert_eq!(in_first, 33);
+    assert_eq!(in_last, 63);
+    assert!((ramp.rate_at(Duration::ZERO) - 32.0).abs() < 1e-9);
+    assert!((ramp.rate_at(ramp.duration) - 64.0).abs() < 1e-9);
+    assert!((ramp.rate_at(Duration::from_secs(60)) - 64.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_flat_ramp_is_the_open_loop_schedule() {
+    let flat = RampSchedule {
+        from_per_sec: 128.0,
+        to_per_sec: 128.0,
+        duration: Duration::from_secs(30),
+    };
+    let open = OpenLoopSchedule {
+        rate_per_sec: 128.0,
+        duration: Duration::from_secs(30),
+    };
+    assert_eq!(flat.offers(), open.offers());
+    for index in [0, 1, 127, 128, 3_839] {
+        assert_eq!(flat.due_at(index), open.due_at(index), "offer {index}");
+    }
+    let from_zero = RampSchedule {
+        from_per_sec: 0.0,
+        to_per_sec: 2.0,
+        duration: Duration::from_secs(10),
+    };
+    assert_eq!(from_zero.offers(), 10);
+    // Cumulative offers t^2 / 10 reach 10 at t = 10.
+    let tenth = from_zero.due_at(10);
+    assert!(
+        tenth.abs_diff(Duration::from_secs(10)) < Duration::from_micros(1),
+        "{tenth:?}"
+    );
+    let idle = RampSchedule {
+        from_per_sec: 0.0,
+        to_per_sec: 0.0,
         duration: Duration::from_secs(30),
     };
     assert_eq!(idle.offers(), 0);

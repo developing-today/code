@@ -876,6 +876,69 @@ impl OpenLoopSchedule {
     }
 }
 
+/// A linearly ramped open-loop schedule (#5892 scenario row 7,
+/// legitimate surge: "ramp valid, representative operations from
+/// `C_rate/2` to `C_rate` over 30 s"). The offered rate climbs from
+/// `from_per_sec` at the start to `to_per_sec` at the end; offer `n`
+/// is due when the ramp's cumulative offers reach `n`, whatever
+/// happened to the offers before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RampSchedule {
+    pub from_per_sec: f64,
+    pub to_per_sec: f64,
+    pub duration: Duration,
+}
+
+impl RampSchedule {
+    /// The rate's slope, in offers per second per second.
+    fn slope(&self) -> f64 {
+        let secs = self.duration.as_secs_f64();
+        if secs <= 0.0 {
+            return 0.0;
+        }
+        (self.to_per_sec - self.from_per_sec) / secs
+    }
+
+    /// Offers in the phase: every offer due strictly before its end,
+    /// the ramp's area rounded up as [`OpenLoopSchedule::offers`] does.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn offers(&self) -> u64 {
+        if self.from_per_sec < 0.0 || self.to_per_sec < 0.0 {
+            return 0;
+        }
+        let area = (self.from_per_sec + self.to_per_sec) / 2.0 * self.duration.as_secs_f64();
+        if area <= 0.0 {
+            return 0;
+        }
+        area.ceil() as u64
+    }
+
+    /// When offer `index` is due: the root of
+    /// `from·t + slope·t²/2 = index`, in the form that stays exact
+    /// for a flat ramp (`slope` zero) and a ramp from zero.
+    pub fn due_at(&self, index: u64) -> Duration {
+        if index == 0 {
+            return Duration::ZERO;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let n = index as f64;
+        let from = self.from_per_sec;
+        let root = from.mul_add(from, 2.0 * self.slope() * n).max(0.0).sqrt();
+        let denominator = from + root;
+        if denominator <= 0.0 {
+            // An idle ramp offers nothing; no offer is ever due.
+            return self.duration;
+        }
+        Duration::from_secs_f64(2.0 * n / denominator)
+    }
+
+    /// The offered rate `at` into the phase, for reporting.
+    pub fn rate_at(&self, at: Duration) -> f64 {
+        let at = at.min(self.duration).as_secs_f64();
+        self.slope().mul_add(at, self.from_per_sec)
+    }
+}
+
 /// What an open-loop phase did with its offers (#5892: "records
 /// offered/admitted/rejected/completed counts"), split so a scenario
 /// can tell a correct refusal from a wrong answer.
