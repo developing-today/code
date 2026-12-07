@@ -55,12 +55,12 @@ Use this exact policy JSON for the first rollout; it contains no secrets:
 
 Create four independent random bearer tokens, each at least 32 bytes from a cryptographically secure generator. Store them in the Fleet secrets vault under these names, and configure only the matching surface to resolve its own name:
 
-| Surface | Authenticated Worker id | Fleet secret name |
-| --- | --- | --- |
-| OpenClaw | `openclaw` | `atlas.mcp.openclaw-token` |
-| OpenCode | `opencode` | `atlas.mcp.opencode-token` |
-| OpenChamber | `openchamber` | `atlas.mcp.openchamber-token` |
-| Muse lane | `muse-lane` | `atlas.mcp.muse-lane-token` |
+| Surface     | Authenticated Worker id | Fleet secret name             |
+| ----------- | ----------------------- | ----------------------------- |
+| OpenClaw    | `openclaw`              | `atlas.mcp.openclaw-token`    |
+| OpenCode    | `opencode`              | `atlas.mcp.opencode-token`    |
+| OpenChamber | `openchamber`           | `atlas.mcp.openchamber-token` |
+| Muse lane   | `muse-lane`             | `atlas.mcp.muse-lane-token`   |
 
 Use the documented `fleet secrets put NAME` stdin path to save each token to both stores. Do not put values in shell arguments, shell history, a file in the checkout, a Nix expression/store, or a command transcript. Configure the selected client-generation secret expansion using the existing secret-to-environment pattern for that specific surface. OpenCode and OpenChamber are separate identities even if they share a daemon or host. Do not put one surface's credential in another surface's environment.
 
@@ -78,12 +78,12 @@ A failed write is not a partial success. Re-read the deployed secret-name list a
 
 Run each row from the named real caller, using its normal selected mcpx/harness config and the identity in the table above. Do not use a direct curl with copied bearer credentials as a substitute for the calling surface. Capture the query/tool-call id, timestamp, config generation, returned `cache` status, corpus and `source_ref` for a positive hit, and the Worker audit event's `agent_id`, status, and cache outcome. Do not capture raw query text if it contains personal or sensitive material.
 
-| Caller | Required ceiling | Required allowlist |
-| --- | --- | --- |
-| OpenClaw | `shareable` | `agent-memory` |
-| OpenCode | `personal` | `repo-docs` |
-| OpenChamber | `personal` | `repo-docs` |
-| Muse lane | `personal` | `fleet-memory`, `zettelkasten` |
+| Caller      | Required ceiling | Required allowlist             |
+| ----------- | ---------------- | ------------------------------ |
+| OpenClaw    | `shareable`      | `agent-memory`                 |
+| OpenCode    | `personal`       | `repo-docs`                    |
+| OpenChamber | `personal`       | `repo-docs`                    |
+| Muse lane   | `personal`       | `fleet-memory`, `zettelkasten` |
 
 For each surface:
 

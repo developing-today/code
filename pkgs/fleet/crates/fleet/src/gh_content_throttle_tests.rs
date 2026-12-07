@@ -433,8 +433,7 @@ fn five_rate_limited_outcomes_open_the_circuit_and_alert() {
     assert_eq!(lines[0]["event"], "circuit_open");
     assert_eq!(lines[0]["failures"], BREAKER_FAILURES);
     // And the open circuit now refuses a gated create in warn mode.
-    let refusal = run_gated(&s, &mut clock, &comment(), || (0, None))
-        .expect_err("circuit open");
+    let refusal = run_gated(&s, &mut clock, &comment(), || (0, None)).expect_err("circuit open");
     assert_eq!(refusal.exit_code(), EXIT_CIRCUIT_OPEN);
 }
 
@@ -445,21 +444,12 @@ fn a_created_outcome_resets_the_failure_count() {
     for _ in 0..3 {
         record_outcome(&s, "rate_limited", clock.now).expect("record");
     }
-    assert_eq!(
-        meta_value(&s, "consecutive_failures").as_deref(),
-        Some("3")
-    );
+    assert_eq!(meta_value(&s, "consecutive_failures").as_deref(), Some("3"));
     record_outcome(&s, "created", clock.now).expect("record");
-    assert_eq!(
-        meta_value(&s, "consecutive_failures").as_deref(),
-        Some("0")
-    );
+    assert_eq!(meta_value(&s, "consecutive_failures").as_deref(), Some("0"));
     // A plain failure records nothing in the breaker.
     record_outcome(&s, "failed", clock.now).expect("record");
-    assert_eq!(
-        meta_value(&s, "consecutive_failures").as_deref(),
-        Some("0")
-    );
+    assert_eq!(meta_value(&s, "consecutive_failures").as_deref(), Some("0"));
     assert!(!s.alerts_log_path().exists());
 }
 

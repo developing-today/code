@@ -74,12 +74,23 @@ class SeedTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             path = Path(home) / "userdata" / "settings.json"
             path.parent.mkdir()
-            path.write_text(json.dumps({
-                "providerInstances": {"muse": {"driver": "muse", "environment": {"CUSTOM": "kept"}}}
-            }))
+            path.write_text(
+                json.dumps(
+                    {
+                        "providerInstances": {
+                            "muse": {
+                                "driver": "muse",
+                                "environment": {"CUSTOM": "kept"},
+                            }
+                        }
+                    }
+                )
+            )
             env = self.seed_env(home)
             env["MUSE_MCPX_BINDING_ENABLED"] = "1"
-            result = subprocess.run(["bash", str(SEED)], env=env, capture_output=True, text=True)
+            result = subprocess.run(
+                ["bash", str(SEED)], env=env, capture_output=True, text=True
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
             instances = json.loads(path.read_text())["providerInstances"]
             self.assertEqual(
@@ -96,18 +107,22 @@ class SeedTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             path = Path(home) / "userdata" / "settings.json"
             path.parent.mkdir()
-            path.write_text(json.dumps({
-                "providerInstances": {
-                    "muse": {
-                        "driver": "muse",
-                        "environment": {
-                            "CUSTOM": "kept",
-                            "MCPX_DAEMON_ENDPOINT": "http://127.0.0.1:34009",
-                            "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
-                        },
+            path.write_text(
+                json.dumps(
+                    {
+                        "providerInstances": {
+                            "muse": {
+                                "driver": "muse",
+                                "environment": {
+                                    "CUSTOM": "kept",
+                                    "MCPX_DAEMON_ENDPOINT": "http://127.0.0.1:34009",
+                                    "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
+                                },
+                            }
+                        }
                     }
-                }
-            }))
+                )
+            )
             result = self.run_script(home)
             self.assertEqual(result.returncode, 0, result.stderr)
             instance = json.loads(path.read_text())["providerInstances"]["muse"]

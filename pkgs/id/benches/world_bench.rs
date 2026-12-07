@@ -37,6 +37,17 @@
 //!   line records the phases, the counting-guest total, and the replay
 //!   digest oracle (`hash_equal`). Sizes are parameterizable via
 //!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
+//! - `namespace_resolution` — cliff 5 of #18847: search plus layer
+//!   arbitration over a synthetic namespace in three registry layers,
+//!   all up and with the first layer failed; one `profile` line per size.
+//! - `graph_query_fanout` — cliff 2 of #18847: point, two-hop, path and
+//!   hot-object queries through `id_core::graph::query::run` over a
+//!   generated graph at growing sizes, under the deployment step budget
+//!   and without it; one `profile` line per size, shape and profile.
+//! - `blob_gc_partition` — cliff 4 of #18847: the real reference-generation
+//!   collector on two hosts plus the backstop, one host offline for half
+//!   the run, a GC pass mid-partition; one `profile` line per grace setting
+//!   counts referenced blobs that lost their last copy.
 //! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
 //!   one hot world with N subscribed members under a sustained chat
 //!   input stream at a stated rate for a stated duration. Inputs rotate
@@ -221,6 +232,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode, parse_journal_ack_mode};
+use id::bench_only_filter::{UNKNOWN_ONLY_EXIT_CODE, only_rejection};
 use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
@@ -2071,6 +2083,18 @@ use roundtrip::bench_session_roundtrip_ssh;
 use roundtrip::bench_session_roundtrip_ws;
 use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan};
 
+/// Cliff 5 of #18847: namespace resolution across registry layers.
+#[path = "world_bench/namespace_resolution.rs"]
+mod namespace_resolution;
+
+/// Cliff 2 of #18847: graph query cost by graph size and query shape.
+#[path = "world_bench/graph_query_fanout.rs"]
+mod graph_query_fanout;
+
+/// Cliff 4 of #18847: blob GC safety under partition.
+#[path = "world_bench/blob_gc_partition.rs"]
+mod blob_gc_partition;
+
 /// Loadgen-core workloads (split from this file, #19013 S5).
 #[path = "world_bench/load_workloads.rs"]
 mod load_workloads;
@@ -2098,33 +2122,9 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 19] = [
-        "journal_append_fsync",
-        "checkpoint_compaction",
-        "guest_replay",
-        "journal_replay_long",
-        "session_fanout",
-        "hot_world_sustained",
-        "capacity_profile",
-        "capacity_transport_iroh",
-        "session_roundtrip",
-        "session_roundtrip_wan_host",
-        "session_roundtrip_wan_client",
-        "many_worlds",
-        "fuel_spin_isolation",
-        "fuel_spin_persistent",
-        "stress_gen",
-        "stress_selfcheck",
-        "stress_mem",
-        "stress_join",
-        "frame_cost",
-    ];
-    if let Some(name) = only
-        && !BENCHMARKS.contains(&name)
-    {
-        eprintln!("error: unknown benchmark '{name}' in --only");
-        eprintln!("valid benchmark names: {}", BENCHMARKS.join(", "));
-        std::process::exit(2);
+    if let Some(message) = only_rejection(only) {
+        eprintln!("{message}");
+        std::process::exit(UNKNOWN_ONLY_EXIT_CODE);
     }
 
     let run = |name: &str| only.is_none() || only == Some(name);
@@ -2159,6 +2159,15 @@ fn main() -> Result<()> {
     }
     if run("journal_replay_long") {
         bench_journal_replay_long(quick)?;
+    }
+    if run("namespace_resolution") {
+        namespace_resolution::bench_namespace_resolution(quick)?;
+    }
+    if run("graph_query_fanout") {
+        graph_query_fanout::bench_graph_query_fanout(quick)?;
+    }
+    if run("blob_gc_partition") {
+        blob_gc_partition::bench_blob_gc_partition(quick)?;
     }
     if run("session_fanout") {
         report(

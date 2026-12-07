@@ -828,6 +828,48 @@ def run(args: argparse.Namespace) -> dict:
         "completion_wrong_operation_receipt_no_finalize",
         not wrong.readback("op-B") and not wrong.finalize("op-A"),
     )
+    wrong_identity = CompletionModel()
+    wrong_identity.prepare(
+        "worker-A", 1, authorized=True, deps_clear=True, operation="op-A"
+    )
+    wrong_identity.send("worker-A", 1)
+    wrong_identity.apply_remote("op-A")
+    wrong_identity.readback("op-A")
+    for restart in (False, True):
+        if restart:
+            wrong_identity = CompletionModel.reload(wrong_identity.serialize())
+        before_wrong_identity_finalize = wrong_identity.serialize()
+        checks.ok(
+            "completion_wrong_finalize_operation_prevents_completion",
+            not wrong_identity.finalize("op-B")
+            and wrong_identity.serialize() == before_wrong_identity_finalize,
+        )
+    checks.ok(
+        "completion_correct_finalize_operation_allows_completion",
+        wrong_identity.finalize("op-A") and wrong_identity.state == "completed",
+    )
+    wrong_state = CompletionModel()
+    wrong_state.prepare(
+        "worker-A", 1, authorized=True, deps_clear=True, operation="wrong-state-op"
+    )
+    wrong_state.send("worker-A", 1)
+    wrong_state.apply_remote("wrong-state-op")
+    wrong_state.readback("wrong-state-op")
+    wrong_state.state = "claimed"
+    for restart in (False, True):
+        if restart:
+            wrong_state = CompletionModel.reload(wrong_state.serialize())
+        before_wrong_state_finalize = wrong_state.serialize()
+        checks.ok(
+            "completion_wrong_state_prevents_finalize",
+            not wrong_state.finalize("wrong-state-op")
+            and wrong_state.serialize() == before_wrong_state_finalize,
+        )
+    wrong_state.state = "completing"
+    checks.ok(
+        "completion_completing_state_allows_verified_finalize",
+        wrong_state.finalize("wrong-state-op") and wrong_state.state == "completed",
+    )
     dup = CompletionModel()
     dup.prepare("worker-A", 1, authorized=True, deps_clear=True, operation="hook-op")
     dup.send("worker-A", 1)

@@ -1,4 +1,5 @@
 """Oracle-backed tests for the managed Muse Atlas MCP settings merge."""
+
 import json
 from pathlib import Path
 import subprocess
@@ -39,9 +40,12 @@ class AtlasSettingsTest(unittest.TestCase):
 
     def invoke(self, mode, *extra, expected=0):
         return self.run_script(
-            "--settings", str(self.settings),
-            "--server-json", str(self.server),
-            "--mode", mode,
+            "--settings",
+            str(self.settings),
+            "--server-json",
+            str(self.server),
+            "--mode",
+            mode,
             *extra,
             expected=expected,
         )
@@ -60,19 +64,26 @@ class AtlasSettingsTest(unittest.TestCase):
         self.assertNotIn("token", self.settings.read_text().lower())
 
     def test_disable_removes_only_managed_entry(self):
-        self.settings.write_text(json.dumps({
-            "theme": "dark",
-            "mcpServers": {
-                "other": {"command": "other-server"},
-                "mcpx-atlas": self.managed,
-            },
-        }))
+        self.settings.write_text(
+            json.dumps(
+                {
+                    "theme": "dark",
+                    "mcpServers": {
+                        "other": {"command": "other-server"},
+                        "mcpx-atlas": self.managed,
+                    },
+                }
+            )
+        )
         self.invoke("disable")
         saved = json.loads(self.settings.read_text())
-        self.assertEqual(saved, {
-            "theme": "dark",
-            "mcpServers": {"other": {"command": "other-server"}},
-        })
+        self.assertEqual(
+            saved,
+            {
+                "theme": "dark",
+                "mcpServers": {"other": {"command": "other-server"}},
+            },
+        )
 
     def test_refuses_to_replace_unmanaged_entry(self):
         original = {"mcpServers": {"mcpx-atlas": {"command": "user-server"}}}

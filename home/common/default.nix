@@ -4,6 +4,7 @@
   stateVersion,
   pkgs,
   system,
+  hostName ? null,
   ...
 }:
 let
@@ -13,7 +14,10 @@ let
   # policy entries are ready on the Worker. The shared manifest owns this
   # switch so every caller and daemon changes generation together. Activation
   # and rollback order: doc/agents/atlas-mcp-surface-isolation.md.
-  atlasSurfaceIsolationEnabled = mcpxAtlasSurfaceBindings.enabled;
+  atlasSurfaceIsolationEnabled = import ./atlas-surface-isolation-enabled.nix {
+    inherit (mcpxAtlasSurfaceBindings) enabled;
+    inherit hostName;
+  };
   # Local proxy ports, each defined ONCE. Each value flows to the systemd
   # user service that binds it, to the shell session (<NAME>_PROXY_PORT),
   # and — for the proxies opencode talks to — into opencode.jsonc's
@@ -321,21 +325,28 @@ let
   # writeText results are the same store path.)
   mcpxSettings = import ./mcpx-settings.nix;
   mcpxConfigRendered = pkgs.writeText "mcpx-config.json" (builtins.toJSON mcpxSettings);
-  mcpxAtlasSurfaceSettings = surface:
+  mcpxAtlasSurfaceSettings =
+    surface:
     import ./mcpx-atlas-surface-settings.nix {
       baseSettings = mcpxSettings;
       binding = mcpxAtlasSurfaceBindings.${surface};
     };
-  mcpxAtlasMuseServer = pkgs.writeText "mcpx-atlas-muse-server.json" (builtins.toJSON (
-    import ./mcpx-atlas-muse-server.nix {
-      command = "${mcpx}/bin/mcpx";
-      config = "${mcpxAtlasSurfaceConfig "muse"}";
-    }
-  ));
-  mcpxAtlasSurfaceConfig = surface:
-    pkgs.writeText "mcpx-atlas-${surface}-config.json" (builtins.toJSON (mcpxAtlasSurfaceSettings surface));
+  mcpxAtlasMuseServer = pkgs.writeText "mcpx-atlas-muse-server.json" (
+    builtins.toJSON (
+      import ./mcpx-atlas-muse-server.nix {
+        command = "${mcpx}/bin/mcpx";
+        config = "${mcpxAtlasSurfaceConfig "muse"}";
+      }
+    )
+  );
+  mcpxAtlasSurfaceConfig =
+    surface:
+    pkgs.writeText "mcpx-atlas-${surface}-config.json" (
+      builtins.toJSON (mcpxAtlasSurfaceSettings surface)
+    );
   mcpxAtlasSurfaceEnvFile = surface: "/home/user/.config/mcpx/atlas-${surface}.env";
-  mcpxAtlasSurfaceMaterializer = surface:
+  mcpxAtlasSurfaceMaterializer =
+    surface:
     let
       binding = mcpxAtlasSurfaceBindings.${surface};
       envFile = mcpxAtlasSurfaceEnvFile surface;
@@ -357,25 +368,24 @@ let
       mv "$temporary" "$env_file"
       trap - EXIT
     '';
-  mcpxAtlasSurfaceService = surface:
-    {
-      Unit = {
-        Description = "mcpx Atlas ${surface} identity daemon";
-        After = [ "network-online.target" ];
-        Wants = [ "network-online.target" ];
-      };
-      Service = {
-        Type = "notify";
-        NotifyAccess = "all";
-        ExecStartPre = "${mcpxAtlasSurfaceMaterializer surface}";
-        ExecStart = "${mcpx}/bin/mcpx daemon --config ${mcpxAtlasSurfaceConfig surface}";
-        Environment = lib.mapAttrsToList (name: value: "${name}=${value}") mcpxEnvironment;
-        EnvironmentFile = "-%h/.config/mcpx/atlas-${surface}.env";
-        Restart = "always";
-        RestartSec = 3;
-      };
-      Install.WantedBy = [ "default.target" ];
+  mcpxAtlasSurfaceService = surface: {
+    Unit = {
+      Description = "mcpx Atlas ${surface} identity daemon";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
     };
+    Service = {
+      Type = "notify";
+      NotifyAccess = "all";
+      ExecStartPre = "${mcpxAtlasSurfaceMaterializer surface}";
+      ExecStart = "${mcpx}/bin/mcpx daemon --config ${mcpxAtlasSurfaceConfig surface}";
+      Environment = lib.mapAttrsToList (name: value: "${name}=${value}") mcpxEnvironment;
+      EnvironmentFile = "-%h/.config/mcpx/atlas-${surface}.env";
+      Restart = "always";
+      RestartSec = 3;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
   # The deploy key for the handover in home.activation.mcpxDeploy
   # below: a switch that changes the daemon, its configuration or its
   # environment hands the running daemon over, so the key covers
@@ -1242,7 +1252,8 @@ in
       # intel source to the nix build until the fork iterates
       # candidates; remove then.
       AGY_BIN = "/run/current-system/sw/bin/agy";
-    } // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+    }
+    // lib.optionalAttrs atlasSurfaceIsolationEnabled {
       MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.opencode.endpoint;
       MCPX_PLUGIN_PINNED_ENDPOINT = "1";
     };
@@ -1290,7 +1301,8 @@ in
   # changes explicitly, using only the serving package's store path as key.
   systemd.user.services.opencode.Unit = {
     "X-RestartIfChanged" = false;
-  } // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+  }
+  // lib.optionalAttrs atlasSurfaceIsolationEnabled {
     After = [ "mcpx-atlas-opencode.service" ];
     Wants = [ "mcpx-atlas-opencode.service" ];
   };
@@ -1324,11 +1336,16 @@ in
         set -eu
         umask 077
         mkdir -p "$HOME/.local/state/opencode"
-        printf 'DEEPSEEK_API_KEY=%s\n' "$(cat /run/secrets/agent-auth/deepseek-api-key)" >> "$HOME/.local/state/opencode/mistral-api-key.env"
+        env_file="$HOME/.local/state/opencode/mistral-api-key.env"
+        tmp_file="$(mktemp "$HOME/.local/state/opencode/.mistral-api-key.env.XXXXXX")"
+        trap 'rm -f "$tmp_file"' EXIT
+        printf 'DEEPSEEK_API_KEY=%s\n' "$(cat /run/secrets/agent-auth/deepseek-api-key)" > "$tmp_file"
         agy_client_secret="$("${fleetPkgs.fleet}/bin/fleet" secrets get google.antigravity-oauth-client-secret 2>/dev/null || true)"
         if [ -n "$agy_client_secret" ]; then
-          printf 'ANTIGRAVITY_OAUTH_CLIENT_SECRET=%s\n' "$agy_client_secret" >> "$HOME/.local/state/opencode/mistral-api-key.env"
+          printf 'ANTIGRAVITY_OAUTH_CLIENT_SECRET=%s\n' "$agy_client_secret" >> "$tmp_file"
         fi
+        mv -f "$tmp_file" "$env_file"
+        trap - EXIT
       ''
     );
     # Let ExecStartPre run when the file is absent; systemd reads it again
@@ -1403,14 +1420,18 @@ in
   # callers. Each config inherits the general server catalog but replaces the
   # Atlas bearer expansion and listener port; each process receives only its
   # matching token from the Fleet secret broker.
-  systemd.user.services.mcpx-atlas-opencode = lib.mkIf atlasSurfaceIsolationEnabled
-    (mcpxAtlasSurfaceService "opencode");
-  systemd.user.services.mcpx-atlas-openchamber = lib.mkIf atlasSurfaceIsolationEnabled
-    (mcpxAtlasSurfaceService "openchamber");
-  systemd.user.services.mcpx-atlas-openclaw = lib.mkIf atlasSurfaceIsolationEnabled
-    (mcpxAtlasSurfaceService "openclaw");
-  systemd.user.services.mcpx-atlas-muse = lib.mkIf atlasSurfaceIsolationEnabled
-    (mcpxAtlasSurfaceService "muse");
+  systemd.user.services.mcpx-atlas-opencode = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "opencode"
+  );
+  systemd.user.services.mcpx-atlas-openchamber = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "openchamber"
+  );
+  systemd.user.services.mcpx-atlas-openclaw = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "openclaw"
+  );
+  systemd.user.services.mcpx-atlas-muse = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "muse"
+  );
 
   systemd.user.services.openchamber.Unit = lib.mkIf atlasSurfaceIsolationEnabled {
     After = [ "mcpx-atlas-openchamber.service" ];
@@ -1504,8 +1525,14 @@ in
       Description = "T3 Code headless server (Tailscale Serve)";
       Documentation = "https://t3.codes";
       # Tailscale runs as a system service; this only needs the network up.
-      After = [ "network-online.target" ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
-      Wants = [ "network-online.target" ] ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
+      After = [
+        "network-online.target"
+      ]
+      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
+      Wants = [
+        "network-online.target"
+      ]
+      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
       Requires = lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
     };
     Service = {
@@ -1515,7 +1542,12 @@ in
         "${pkgs.writeShellScript "t3code-seed-atlas-muse" ''
           export MUSE_MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.muse.endpoint}
           export MUSE_MCPX_BINDING_ENABLED=${if atlasSurfaceIsolationEnabled then "1" else "0"}
-          export PATH=${lib.makeBinPath [ pkgs.python3 pkgs.coreutils ]}
+          export PATH=${
+            lib.makeBinPath [
+              pkgs.python3
+              pkgs.coreutils
+            ]
+          }
           ${pkgs.writeShellScript "t3code-seed-providers-atlas" (
             builtins.readFile ../../pkgs/t3code-seed-providers/seed.sh
           )}

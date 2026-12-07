@@ -169,8 +169,17 @@ fn every_row_is_complete_and_anchored_to_source() {
                 source_path.display()
             )
         });
+        // A `Type::method` symbol names a method: the file must hold both
+        // the type and `fn method`, since the qualified path itself never
+        // appears literally in the source.
+        let anchored = match symbol.rsplit_once("::") {
+            Some((owner, method)) => {
+                source.contains(owner.trim()) && source.contains(&format!("fn {}", method.trim()))
+            }
+            None => source.contains(symbol),
+        };
         assert!(
-            source.contains(symbol),
+            anchored,
             "{}: entry point symbol `{symbol}` not found in {file}",
             row.id
         );

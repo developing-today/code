@@ -349,9 +349,7 @@ class CheckTests(unittest.TestCase):
                         {
                             "line": 3,
                             "change": "PR #13838",
-                            "before_snapshot": {
-                                "markdown": "workhorse weekly 62%"
-                            },
+                            "before_snapshot": {"markdown": "workhorse weekly 62%"},
                         }
                     ],
                 }

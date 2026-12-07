@@ -79,6 +79,31 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.rust.id-import-atproto.integration",
+      "paths": ["pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs"],
+      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.nix.signed-world-services-contract",
+      "paths": ["pkgs/id/nix/tests/signed-world-services-contract.nix"],
+      "invocation": "nix build ./pkgs/id#checks.x86_64-linux.signed-world-services-contract",
+      "venue": {
+        "workflow": ".github/workflows/id-e2e-nightly.yml",
+        "job_step": "Run nix flake check (watchdog, log capture)",
+        "state": "not yet audited",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pure Nix topology oracle for four additional disposable signed fixture services, exact Host/bind, and preserved lobby instances. Not runtime/browser/VM evidence. The existing nixos-playwright-e2e check separately probes the services over the VM network."
+    },
+    {
       "id": "id.signed-world.fixture-args",
       "paths": ["pkgs/id/crates/id-web/examples/support/signed_world_args.rs"],
       "invocation": "rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o $TMPDIR/signed-world-args-tests && $TMPDIR/signed-world-args-tests (test-e2e flake check)",
@@ -106,7 +131,13 @@
     },
     {
       "id": "id.rust.unit",
-      "paths": ["pkgs/id/src/**", "pkgs/id/crates/id-core/src/**", "pkgs/id/crates/id-store/src/**", "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"],
+      "paths": [
+        "pkgs/id/src/**",
+        "pkgs/id/crates/id-core/src/**",
+        "pkgs/id/crates/id-store/src/**",
+        "pkgs/id/crates/id-cli/src/**",
+        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
+      ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -1488,6 +1519,20 @@
       "status": "mapped",
       "related_issues": [17911, 17729],
       "reason": "Wired suite registered by #17911: laptop-agent-tests.yml (active; workflow_dispatch + push to main + pull_request on pkgs/laptop-agent/**) asserts all 7 suite files exist, then runs python3 -m unittest discover with a non-vacuous guard; latest main run completed/success 2026-11-30T22:12:06Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+    },
+    {
+      "id": "pm-service.project-reconcile",
+      "paths": ["pm-stack/pm-service/tools/project-reconcile.test.sh"],
+      "invocation": "bash pm-stack/pm-service/tools/project-reconcile.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test Project reconcile shell suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [10972, 19441],
+      "reason": "Hermetic PATH-stub fixtures cover lease fencing, hosted sync, partial-add convergence, and epic discovery Kind; the workflow asserts the suite file exists before running it."
     },
     {
       "id": "pm-service.tenant-store",
@@ -3376,6 +3421,7 @@
         "pkgs/id/crates/id-core/tests/social_graph_traversal.rs",
         "pkgs/id/crates/id-core/tests/succeeds_dag.rs",
         "pkgs/id/crates/id-core/tests/swarm_bench.rs",
+        "pkgs/id/crates/id-core/tests/swarm_live.rs",
         "pkgs/id/crates/id-core/tests/typed_value.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
@@ -3403,6 +3449,19 @@
       },
       "status": "mapped",
       "notes": "Model-based append-admission state-machine oracle for A-GRAPH-9127-02 (#10237); deletion_state_machine is the model oracle for A-GRAPH-9130-01 (requests, moderation, projection hide and server-local true deletion stay distinct; batches idempotent; retained evidence verifiable)."
+    },
+    {
+      "id": "id.rust.id-events.chat-anchor-navigation.unit",
+      "paths": ["pkgs/id/crates/id-events/src/local_events/chat_anchor_navigation_tests.rs"],
+      "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-events --lib chat_anchor_navigation_tests",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Independent typed-graph oracle for the #19702 chat-anchor amendment: canonical relations, disputed part selectors and talk candidates, roster visibility, and cursor-resume revalidation."
     },
     {
       "id": "id.rust.e6-persistence.unit",
@@ -3835,6 +3894,20 @@
       "status": "mapped",
       "related_issues": [6369, 18033],
       "notes": "Registered by #18033: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "fleet.jobs-live-parity",
+      "paths": ["pkgs/fleet/tests/test_live_jobs_parity.py"],
+      "invocation": "python3 -I pkgs/fleet/tests/test_live_jobs_parity.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-python-tests.yml",
+        "job_step": "test / pkgs/fleet Python suites (#17753)",
+        "state": "active",
+        "dispatchable": false
+      },
+      "status": "mapped",
+      "related_issues": [16088],
+      "notes": "Hermetic tests of the opt-in jobs parity evidence harness; the main-push venue enumerates test_*.py. Does not run the live harness or authorize cutover."
     },
     {
       "id": "fleet.python-client",

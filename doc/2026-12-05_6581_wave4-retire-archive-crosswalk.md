@@ -12,10 +12,10 @@ archive is the complete `muse-dev2` recovery from 2026-11-17. The archive
 receipt reports 130 tables and 623,584 records, with these whole-artifact
 SHA-256 values:
 
-| Artifact | SHA-256 |
-| --- | --- |
+| Artifact                   | SHA-256                                                            |
+| -------------------------- | ------------------------------------------------------------------ |
 | Original compressed backup | `e1ce4339a316f6402de27f8e0373558216afe52bbd570b81e52be155ebfd2634` |
-| Verified SQLite archive | `7473d9b37dc4361b720afdca19e792ce9ed04368a667ffad925ff279b5f1f632` |
+| Verified SQLite archive    | `7473d9b37dc4361b720afdca19e792ce9ed04368a667ffad925ff279b5f1f632` |
 
 The coverage matrix marks each of the 49 corresponding table entries
 `archive_exact: true`. Its verification note says the local decoded COPY
@@ -31,19 +31,19 @@ shell tables (2,440 live rows estimated at audit time) and 41 Supabase
 platform tables (253 live rows at audit time). The archive matrix gives the
 following snapshot-specific coverage:
 
-| Original RETIRE group | Archive table | Archive rows | Archive disposition |
-| --- | --- | ---: | --- |
-| Mirror history | `agent.mirror_history_agent_agents` | 941 | Restored and verified in `fleet-mirror` as `agent_mirror_history_agent_agents`. |
-| Mirror history | `agent.mirror_history_goals_goals` | 299 | Restored and verified in `fleet-mirror` as `agent_mirror_history_goals_goals`. |
-| Mirror history | `agent.mirror_history_goals_updates` | 1 | Restored and verified in `fleet-mirror` as `agent_mirror_history_goals_updates`. |
-| Mirror history | `agent.mirror_history_scheduler_jobs` | 2,354 | Restored and verified in `fleet-mirror` as `agent_mirror_history_scheduler_jobs`. |
-| Mirror history | `agent.mirror_history_agent_sessions` | 0 | Archive only; no backup records and no application-functionality replacement claimed. |
-| Empty mirror shell | `agent.mirror_agent_sessions` | 0 | Archive only; no backup records and no application-functionality replacement claimed. |
-| Empty mirror shell | `agent.mirror_scheduler_job_definitions` | 0 | Archive only; no backup records and no application-functionality replacement claimed. |
-| Empty mirror shell | `agent.mirror_tool_stats_daily` | 0 | Archive only; no backup records and no application-functionality replacement claimed. |
-| Provider migration metadata | `auth.schema_migrations` | 84 | Archive only as Supabase-specific system state. |
-| Provider migration metadata | `storage.migrations` | 80 | Archive only as Supabase-specific system state. |
-| Provider migration metadata | `realtime.schema_migrations` | 91 | Archive only as Supabase-specific system state. |
+| Original RETIRE group       | Archive table                            | Archive rows | Archive disposition                                                                   |
+| --------------------------- | ---------------------------------------- | -----------: | ------------------------------------------------------------------------------------- |
+| Mirror history              | `agent.mirror_history_agent_agents`      |          941 | Restored and verified in `fleet-mirror` as `agent_mirror_history_agent_agents`.       |
+| Mirror history              | `agent.mirror_history_goals_goals`       |          299 | Restored and verified in `fleet-mirror` as `agent_mirror_history_goals_goals`.        |
+| Mirror history              | `agent.mirror_history_goals_updates`     |            1 | Restored and verified in `fleet-mirror` as `agent_mirror_history_goals_updates`.      |
+| Mirror history              | `agent.mirror_history_scheduler_jobs`    |        2,354 | Restored and verified in `fleet-mirror` as `agent_mirror_history_scheduler_jobs`.     |
+| Mirror history              | `agent.mirror_history_agent_sessions`    |            0 | Archive only; no backup records and no application-functionality replacement claimed. |
+| Empty mirror shell          | `agent.mirror_agent_sessions`            |            0 | Archive only; no backup records and no application-functionality replacement claimed. |
+| Empty mirror shell          | `agent.mirror_scheduler_job_definitions` |            0 | Archive only; no backup records and no application-functionality replacement claimed. |
+| Empty mirror shell          | `agent.mirror_tool_stats_daily`          |            0 | Archive only; no backup records and no application-functionality replacement claimed. |
+| Provider migration metadata | `auth.schema_migrations`                 |           84 | Archive only as Supabase-specific system state.                                       |
+| Provider migration metadata | `storage.migrations`                     |           80 | Archive only as Supabase-specific system state.                                       |
+| Provider migration metadata | `realtime.schema_migrations`             |           91 | Archive only as Supabase-specific system state.                                       |
 
 The remaining **38** platform-schema tables are archive-exact with zero
 records and status `archive-only-empty`:

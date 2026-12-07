@@ -74,7 +74,7 @@
 //! Changing the account bound wakes all waiters because it can make
 //! several previously ineligible accounts grantable.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -105,7 +105,7 @@ enum CallClass {
 }
 
 impl CallClass {
-    fn priority(self) -> u8 {
+    const fn priority(self) -> u8 {
         match self {
             Self::Short => 0,
             Self::Unknown => 1,
@@ -207,17 +207,111 @@ impl KeyCharge {
         self.attained_at = Some(now);
         self.settled_fuel = self.settled_fuel.saturating_add(fuel);
     }
+
+    /// This charge's place in grant order, which does not move with
+    /// time (#19350). Every charge decays by the same factor between
+    /// two instants, so comparing decayed attained service at any
+    /// `now` is comparing `log2(attained) + at / half_life`: the
+    /// order changes only when a charge settles, and the queue can
+    /// be kept sorted instead of re-ranked on every grant. No
+    /// attained service sorts first, as zero did.
+    fn score(&self) -> Score {
+        let Some(at) = self.attained_at else {
+            return Score::NONE;
+        };
+        if self.attained <= 0.0 {
+            return Score::NONE;
+        }
+        let since_epoch = at.saturating_duration_since(score_epoch()).as_secs_f64();
+        Score(self.attained.log2() + since_epoch / ATTAINED_HALF_LIFE.as_secs_f64())
+    }
+}
+
+/// A grant-order score ([`KeyCharge::score`]), totally ordered.
+#[derive(Clone, Copy, Debug)]
+struct Score(f64);
+
+impl Score {
+    /// No attained service: ahead of every charge that has some.
+    const NONE: Self = Self(f64::NEG_INFINITY);
+}
+
+impl PartialEq for Score {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Score {}
+
+impl PartialOrd for Score {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Score {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+/// The instant grant-order scores are measured from; any fixed
+/// instant before the first settle serves.
+fn score_epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
 }
 
 struct Waiter {
-    ticket: u64,
     key: String,
     account: String,
+    /// The call class priority and key score this waiter is filed
+    /// under in its account's queue, kept so the entry can be found
+    /// when the key settles or is reclassified.
+    class: u8,
+    key_score: Score,
     /// This waiter's own signal, so a grant wakes only the selected
     /// waiter rather than waking the whole contended queue (#19336).
     wake: Arc<Condvar>,
     enqueued_at: Instant,
 }
+
+/// One account's queued calls of one call class, named by
+/// (class priority, account).
+type QueueId = (u8, String);
+
+/// Where a queue sorts in grant order: its class, its account's
+/// score, then its first call's key score and ticket, so queues that
+/// tie on attained service go in the order of their best waiting
+/// call, as one flat ranking of every waiter would put them. The
+/// account name keeps entries unique.
+type QueueRank = (u8, Score, Score, u64, String);
+
+/// One account's queued calls of one class, in key order then arrival.
+struct AccountQueue {
+    /// The rank this queue is filed under in the queue order.
+    filed: QueueRank,
+    waiters: BTreeSet<(Score, u64)>,
+}
+
+impl AccountQueue {
+    const fn unfiled() -> Self {
+        // Filed under a rank no live entry has; the caller's refile
+        // replaces it with the real one.
+        Self {
+            filed: (u8::MAX, Score::NONE, Score::NONE, u64::MAX, String::new()),
+            waiters: BTreeSet::new(),
+        }
+    }
+}
+
+/// Call class priorities, in grant order.
+const CLASS_PRIORITIES: [u8; 3] = [
+    CallClass::Short.priority(),
+    CallClass::Unknown.priority(),
+    CallClass::Long.priority(),
+];
 
 #[derive(Default)]
 struct BudgetState {
@@ -227,7 +321,23 @@ struct BudgetState {
     max_concurrent_per_account: Option<usize>,
     keys: BTreeMap<String, KeyCharge>,
     accounts: BTreeMap<String, KeyCharge>,
-    waiters: VecDeque<Waiter>,
+    /// Every queued call by ticket. Tickets are issued under the
+    /// lock in arrival order, so ticket order is age order.
+    waiters: BTreeMap<u64, Waiter>,
+    /// Queues with a waiting call, in grant order. Finding the next
+    /// grant is a walk to the first queue whose account has room
+    /// rather than a scan of every waiter (#19350): the scan ran
+    /// under this lock on every release and every wake, so its cost
+    /// grew with the queue exactly when the queue was long.
+    queue_order: BTreeSet<QueueRank>,
+    queues: BTreeMap<QueueId, AccountQueue>,
+    /// Each account's oldest waiting ticket, in age order, for the
+    /// aged-call rule; and every ticket waiting per account.
+    account_heads: BTreeSet<(u64, String)>,
+    account_tickets: BTreeMap<String, BTreeSet<u64>>,
+    /// The tickets queued under each key, to refile when it settles
+    /// or is reclassified.
+    key_tickets: BTreeMap<String, Vec<u64>>,
 }
 
 impl BudgetState {
@@ -237,6 +347,165 @@ impl BudgetState {
 
     fn account_mut(&mut self, account: &str) -> &mut KeyCharge {
         self.accounts.entry(account.to_owned()).or_default()
+    }
+
+    fn key_class(&self, key: &str) -> u8 {
+        self.keys
+            .get(key)
+            .map_or(CallClass::Unknown, |charge| charge.call_class)
+            .priority()
+    }
+
+    fn key_score(&self, key: &str) -> Score {
+        self.keys.get(key).map_or(Score::NONE, KeyCharge::score)
+    }
+
+    fn account_score(&self, account: &str) -> Score {
+        self.accounts
+            .get(account)
+            .map_or(Score::NONE, KeyCharge::score)
+    }
+
+    /// Refile the queued calls of `key` and `account` after either
+    /// was charged or the key was reclassified.
+    fn refile(&mut self, key: &str, account: &str) {
+        self.refile_key(key);
+        self.refile_account(account);
+    }
+
+    /// Refile the calls queued under `key` at its current class and
+    /// score.
+    fn refile_key(&mut self, key: &str) {
+        let class = self.key_class(key);
+        let score = self.key_score(key);
+        let Some(tickets) = self.key_tickets.get(key) else {
+            return;
+        };
+        let mut touched = Vec::new();
+        for ticket in tickets {
+            let Some(waiter) = self.waiters.get_mut(ticket) else {
+                continue;
+            };
+            if waiter.class == class && waiter.key_score == score {
+                continue;
+            }
+            let old = (waiter.class, waiter.account.clone());
+            if let Some(queue) = self.queues.get_mut(&old) {
+                queue.waiters.remove(&(waiter.key_score, *ticket));
+            }
+            let new = (class, waiter.account.clone());
+            self.queues
+                .entry(new.clone())
+                .or_insert_with(AccountQueue::unfiled)
+                .waiters
+                .insert((score, *ticket));
+            waiter.class = class;
+            waiter.key_score = score;
+            touched.push(old);
+            touched.push(new);
+        }
+        for id in touched {
+            self.refile_queue(&id);
+        }
+    }
+
+    /// Refile every queue of `account` at its current score.
+    fn refile_account(&mut self, account: &str) {
+        for class in CLASS_PRIORITIES {
+            self.refile_queue(&(class, account.to_owned()));
+        }
+    }
+
+    /// Refile one queue in the queue order at its account's current
+    /// score and its first call; drop it if it has no calls left.
+    fn refile_queue(&mut self, id: &QueueId) {
+        let score = self.account_score(&id.1);
+        let Some(queue) = self.queues.get_mut(id) else {
+            return;
+        };
+        let Some(&(key_score, ticket)) = queue.waiters.first() else {
+            self.queue_order.remove(&queue.filed);
+            self.queues.remove(id);
+            return;
+        };
+        let rank = (id.0, score, key_score, ticket, id.1.clone());
+        if queue.filed != rank {
+            self.queue_order.remove(&queue.filed);
+            self.queue_order.insert(rank.clone());
+            queue.filed = rank;
+        }
+    }
+
+    /// File a new queued call that arrived at `now`, the latest
+    /// arrival so far; returns its ticket and wake signal.
+    fn push_waiter(&mut self, key: &str, account: &str, now: Instant) -> (u64, Arc<Condvar>) {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        let class = self.key_class(key);
+        let key_score = self.key_score(key);
+        let wake = Arc::new(Condvar::new());
+        let id = (class, account.to_owned());
+        self.queues
+            .entry(id.clone())
+            .or_insert_with(AccountQueue::unfiled)
+            .waiters
+            .insert((key_score, ticket));
+        let tickets = self.account_tickets.entry(account.to_owned()).or_default();
+        if tickets.is_empty() {
+            self.account_heads.insert((ticket, account.to_owned()));
+        }
+        tickets.insert(ticket);
+        self.key_tickets
+            .entry(key.to_owned())
+            .or_default()
+            .push(ticket);
+        self.waiters.insert(
+            ticket,
+            Waiter {
+                key: key.to_owned(),
+                account: account.to_owned(),
+                class,
+                key_score,
+                wake: Arc::clone(&wake),
+                enqueued_at: now,
+            },
+        );
+        self.refile_queue(&id);
+        (ticket, wake)
+    }
+
+    /// Take a granted call off the queue.
+    fn remove_waiter(&mut self, ticket: u64) {
+        let Some(waiter) = self.waiters.remove(&ticket) else {
+            return;
+        };
+        let id = (waiter.class, waiter.account);
+        if let Some(queue) = self.queues.get_mut(&id) {
+            queue.waiters.remove(&(waiter.key_score, ticket));
+        }
+        self.refile_queue(&id);
+        let account = id.1;
+        if let Some(tickets) = self.account_tickets.get_mut(&account) {
+            let head = tickets.first().copied();
+            tickets.remove(&ticket);
+            if head == Some(ticket) {
+                self.account_heads.remove(&(ticket, account.clone()));
+                match tickets.first() {
+                    Some(&next) => {
+                        self.account_heads.insert((next, account));
+                    }
+                    None => {
+                        self.account_tickets.remove(&account);
+                    }
+                }
+            }
+        }
+        if let Some(tickets) = self.key_tickets.get_mut(&waiter.key) {
+            tickets.retain(|queued| *queued != ticket);
+            if tickets.is_empty() {
+                self.key_tickets.remove(&waiter.key);
+            }
+        }
     }
 
     /// Whether one more call charged to `account` fits the
@@ -250,70 +519,37 @@ impl BudgetState {
         })
     }
 
-    /// The ticket entitled to the next permit: eligible short calls
-    /// precede long calls; within a class, least attained service wins
-    /// by account and then key. A waiter aged past the bound is promoted
-    /// oldest first. Accounts at their concurrency bound are skipped.
+    /// The ticket entitled to the next permit. A waiter aged past
+    /// the bound is promoted, oldest first (arrival order). Otherwise
+    /// eligible short calls precede long calls; within a class, least
+    /// attained service wins by account and then key, then arrival.
+    /// Accounts at their concurrency bound are skipped, never granted
+    /// and never blocking the others.
     fn next_grant(&self, now: Instant) -> Option<u64> {
-        self.next_waiter(now).map(|waiter| waiter.ticket)
-    }
-
-    fn next_waiter(&self, now: Instant) -> Option<&Waiter> {
-        // Compute each waiter's score once while this state lock is held.
-        // The comparator previously recomputed decayed service (including a
-        // powf) for both sides of every pairwise comparison, extending the
-        // critical section as the queue grew.
-        type Order = (bool, Duration, u8, f64, f64, u64);
-        let order = |waiter: &Waiter| {
-            let age = now.saturating_duration_since(waiter.enqueued_at);
-            let call_class = self
-                .keys
-                .get(&waiter.key)
-                .map_or(CallClass::Unknown, |charge| charge.call_class);
-            let account_attained = self
-                .accounts
-                .get(&waiter.account)
-                .map_or(0.0, |charge| charge.attained_at(now));
-            let key_attained = self
-                .keys
-                .get(&waiter.key)
-                .map_or(0.0, |charge| charge.attained_at(now));
-            (
-                age >= MAX_FAIR_WAIT_AGE,
-                age,
-                call_class.priority(),
-                account_attained,
-                key_attained,
-                waiter.ticket,
-            )
-        };
-        let compare = |a: &Order, b: &Order| {
-            let priority = match (a.0, b.0) {
-                (true, false) => std::cmp::Ordering::Less,
-                (false, true) => std::cmp::Ordering::Greater,
-                (true, true) => b.1.cmp(&a.1),
-                (false, false) => a.2.cmp(&b.2),
-            };
-            priority
-                .then(a.3.total_cmp(&b.3))
-                .then(a.4.total_cmp(&b.4))
-                .then(a.5.cmp(&b.5))
-        };
-
-        let mut best: Option<(&Waiter, Order)> = None;
-        for waiter in &self.waiters {
-            if !self.account_has_room(&waiter.account) {
-                continue;
-            }
-            let candidate = order(waiter);
-            if best
-                .as_ref()
-                .map_or(true, |(_, current)| compare(&candidate, current).is_lt())
-            {
-                best = Some((waiter, candidate));
+        // Each account's oldest call, oldest first: the first one whose
+        // account has room is the oldest call that could run now.
+        if let Some((ticket, _)) = self
+            .account_heads
+            .iter()
+            .find(|(_, account)| self.account_has_room(account))
+        {
+            let aged = self.waiters.get(ticket).is_some_and(|waiter| {
+                now.saturating_duration_since(waiter.enqueued_at) >= MAX_FAIR_WAIT_AGE
+            });
+            if aged {
+                return Some(*ticket);
             }
         }
-        best.map(|(waiter, _)| waiter)
+        self.queue_order
+            .iter()
+            .find(|(_, _, _, _, account)| self.account_has_room(account))
+            .map(|(_, _, _, ticket, _)| *ticket)
+    }
+
+    /// The waiter [`Self::next_grant`] names.
+    fn next_waiter(&self, now: Instant) -> Option<&Waiter> {
+        self.next_grant(now)
+            .and_then(|ticket| self.waiters.get(&ticket))
     }
 }
 
@@ -370,7 +606,7 @@ impl GuestBurnBudget {
         state.max_concurrent_per_account = max_concurrent_per_account.map(|bound| bound.max(1));
         // Eligibility can change for any queued account, so wake every
         // waiter to re-evaluate the updated per-account bound.
-        for waiter in &state.waiters {
+        for waiter in state.waiters.values() {
             waiter.wake.notify_one();
         }
     }
@@ -464,7 +700,7 @@ impl GuestBurnBudget {
         } else {
             state.key_mut(key).waits += 1;
             state.account_mut(account).waits += 1;
-            let (ticket, wake) = Self::enqueue(&mut state, key, account);
+            let (ticket, wake) = state.push_waiter(key, account, Instant::now());
             state = self.wait_for_grant(state, account, ticket, &wake);
             Self::admit(&mut state, key, account);
             self.wake_next(&state);
@@ -488,22 +724,6 @@ impl GuestBurnBudget {
         }
     }
 
-    /// Queue a waiter for `key` and `account`, returning its ticket
-    /// and one-waiter wake signal.
-    fn enqueue(state: &mut BudgetState, key: &str, account: &str) -> (u64, Arc<Condvar>) {
-        let ticket = state.next_ticket;
-        state.next_ticket += 1;
-        let wake = Arc::new(Condvar::new());
-        state.waiters.push_back(Waiter {
-            ticket,
-            key: key.to_owned(),
-            account: account.to_owned(),
-            wake: Arc::clone(&wake),
-            enqueued_at: Instant::now(),
-        });
-        (ticket, wake)
-    }
-
     /// Block until the queued `ticket` is entitled to a permit, then
     /// take it off the queue. The caller admits it.
     fn wait_for_grant<'a>(
@@ -519,7 +739,7 @@ impl GuestBurnBudget {
                 && state.account_has_room(account)
                 && state.next_grant(Instant::now()) == Some(ticket)
             {
-                state.waiters.retain(|waiter| waiter.ticket != ticket);
+                state.remove_waiter(ticket);
                 return state;
             }
             if woken {
@@ -565,12 +785,13 @@ impl GuestBurnBudget {
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
         if let Some(call_class) = call_class {
-            state.key_mut(key).call_class = call_class;
+            charge.call_class = call_class;
         }
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
-        let (ticket, wake) = Self::enqueue(&mut state, key, account);
+        state.refile(key, account);
+        let (ticket, wake) = state.push_waiter(key, account, now);
         let yielded = state.next_grant(now) != Some(ticket);
         if yielded {
             state.key_mut(key).yields += 1;
@@ -623,6 +844,7 @@ impl GuestBurnBudget {
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
+        state.refile(key, account);
         self.wake_next(&state);
     }
 
@@ -832,28 +1054,151 @@ mod tests {
                 ..KeyCharge::default()
             },
         );
-        state.waiters.push_back(Waiter {
-            ticket: 1,
-            key: "long".to_owned(),
-            account: "account-long".to_owned(),
-            wake: Arc::new(Condvar::new()),
-            enqueued_at: now,
-        });
-        state.waiters.push_back(Waiter {
-            ticket: 2,
-            key: "short".to_owned(),
-            account: "account-short".to_owned(),
-            wake: Arc::new(Condvar::new()),
-            enqueued_at: now,
-        });
+        let (long, _) = state.push_waiter("long", "account-long", now);
+        let (short, _) = state.push_waiter("short", "account-short", now);
 
         assert_eq!(
             state.next_grant(now),
-            Some(2),
+            Some(short),
             "short call outranks attained debt"
         );
-        state.waiters[0].enqueued_at = now - MAX_FAIR_WAIT_AGE;
-        assert_eq!(state.next_grant(now), Some(1), "aged long call gets a turn");
+        state.waiters.get_mut(&long).unwrap().enqueued_at = now - MAX_FAIR_WAIT_AGE;
+        assert_eq!(
+            state.next_grant(now),
+            Some(long),
+            "aged long call gets a turn"
+        );
+    }
+
+    /// Grants per second through a two-permit budget with `waiters`
+    /// threads each looping short calls, to show whether the grant
+    /// path's cost grows with the queue (#19350). A budget whose
+    /// grant path costs O(waiters) under its lock loses rate as
+    /// waiters are added; one that does not holds near
+    /// `bound / work`. Measurement only: run with
+    /// `--ignored --nocapture` on a quiet machine.
+    #[test]
+    #[ignore = "measurement; prints grant rates"]
+    fn grant_rate_by_waiter_count() {
+        let work = Duration::from_micros(100);
+        let window = Duration::from_secs(2);
+        for shared_account in [false, true] {
+            for waiters in [8_usize, 50, 100, 200, 400, 800] {
+                let budget = Arc::new(GuestBurnBudget::new(2));
+                let grants = Arc::new(AtomicUsize::new(0));
+                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let mut threads = Vec::new();
+                for n in 0..waiters {
+                    let budget = Arc::clone(&budget);
+                    let grants = Arc::clone(&grants);
+                    let stop = Arc::clone(&stop);
+                    threads.push(thread::spawn(move || {
+                        let key = format!("world-{n}");
+                        let account = if shared_account {
+                            "account".to_owned()
+                        } else {
+                            key.clone()
+                        };
+                        while !stop.load(Ordering::Relaxed) {
+                            let permit = budget.acquire_charged(&key, &account, 1_000);
+                            let started = Instant::now();
+                            while started.elapsed() < work {
+                                std::hint::spin_loop();
+                            }
+                            permit.settle(1_000);
+                            grants.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }));
+                }
+                thread::sleep(Duration::from_millis(200));
+                let before = grants.load(Ordering::Relaxed);
+                thread::sleep(window);
+                let after = grants.load(Ordering::Relaxed);
+                stop.store(true, Ordering::Relaxed);
+                for thread in threads {
+                    thread.join().unwrap();
+                }
+                let counted = u32::try_from(after - before).unwrap_or(u32::MAX);
+                let rate = f64::from(counted) / window.as_secs_f64();
+                println!(
+                    "burn_grant_rate shared_account={shared_account} waiters={waiters} grants_per_sec={rate:.0}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_accounts_tied_on_attained_service_go_in_arrival_order() {
+        // Kept order (#19350): accounts with no attained service tie,
+        // and the tie goes to the earlier call, not to the account
+        // whose name sorts first.
+        let now = Instant::now();
+        let mut state = BudgetState::default();
+        let (first, _) = state.push_waiter("world-z", "acct-z", now);
+        let (second, _) = state.push_waiter("world-a", "acct-a", now);
+        assert_eq!(state.next_grant(now), Some(first));
+        state.remove_waiter(first);
+        assert_eq!(state.next_grant(now), Some(second));
+        state.remove_waiter(second);
+        assert_eq!(state.next_grant(now), None);
+        assert!(state.queues.is_empty() && state.queue_order.is_empty());
+        assert!(state.account_heads.is_empty() && state.account_tickets.is_empty());
+        assert!(state.key_tickets.is_empty());
+    }
+
+    #[test]
+    fn a_queued_call_moves_back_when_its_account_settles_while_it_waits() {
+        // Refiling (#19350): the queue is kept in grant order, so a
+        // settle by an account with a call already queued must move
+        // that call behind a lighter account's.
+        let now = Instant::now();
+        let mut state = BudgetState::default();
+        let (x, _) = state.push_waiter("world-x", "acct-x", now);
+        let (y, _) = state.push_waiter("world-y", "acct-y", now);
+        assert_eq!(state.next_grant(now), Some(x));
+
+        // Another of acct-x's calls settles heavily while x waits.
+        state.key_mut("world-x-holder").settle(20_000_000, now);
+        state.account_mut("acct-x").settle(20_000_000, now);
+        state.refile("world-x-holder", "acct-x");
+        assert_eq!(state.next_grant(now), Some(y));
+    }
+
+    #[test]
+    fn a_queued_call_changes_class_when_its_key_is_reclassified() {
+        let now = Instant::now();
+        let mut state = BudgetState::default();
+        let (first, _) = state.push_waiter("world-1", "acct-1", now);
+        let (second, _) = state.push_waiter("world-2", "acct-2", now);
+        assert_eq!(state.next_grant(now), Some(first), "unknown calls tie");
+
+        state.key_mut("world-1").call_class = CallClass::Long;
+        state.refile("world-1", "acct-1");
+        assert_eq!(state.next_grant(now), Some(second), "a long call goes last");
+
+        state.key_mut("world-2").call_class = CallClass::Long;
+        state.refile("world-2", "acct-2");
+        assert_eq!(state.next_grant(now), Some(first), "both long: arrival");
+    }
+
+    #[test]
+    fn an_aged_call_whose_account_is_full_does_not_block_the_next_oldest() {
+        let now = Instant::now();
+        let mut state = BudgetState {
+            max_concurrent_per_account: Some(1),
+            ..BudgetState::default()
+        };
+        let (full, _) = state.push_waiter("world-1", "acct-full", now);
+        let (open, _) = state.push_waiter("world-2", "acct-open", now);
+        state.key_mut("world-2").call_class = CallClass::Long;
+        state.refile("world-2", "acct-open");
+        assert_eq!(state.next_grant(now), Some(full));
+
+        state.account_mut("acct-full").in_flight = 1;
+        let aged = now + MAX_FAIR_WAIT_AGE;
+        assert_eq!(state.next_grant(aged), Some(open));
+        state.remove_waiter(open);
+        assert_eq!(state.next_grant(aged), None, "the full account waits");
     }
 
     #[test]

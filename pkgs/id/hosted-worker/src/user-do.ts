@@ -40,6 +40,9 @@ import {
 } from "./bridge-auth.ts";
 import {
   admitHostedBridgeBatch,
+  B02_SNAPSHOT_MAX_BYTES,
+  BridgeRevocationRegistry,
+  parseB02SnapshotWire,
   type BridgeOutboxHook,
   type BridgePrepareHook,
 } from "./bridge-admission.ts";
@@ -1481,7 +1484,11 @@ export class UserDO {
       },
       beforeBatchCommit: () => this.commitPoint(),
       afterBatchCommit: (outcomes) => {
-        if (outcomes.some((outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork")) {
+        if (
+          outcomes.some(
+            (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+          )
+        ) {
           this.commit();
         }
       },
@@ -1772,6 +1779,26 @@ export class UserDO {
         this.requireIroh(req);
         const { nonce, expiresAt } = issueNonce(this.bridgeStore(), Date.now());
         return json({ nonce, expires_at: new Date(expiresAt).toISOString() });
+      }
+      // B02 revocation policy (#19800): the tenant's bound root ID
+      // key is the only publisher. It signs the exact snapshot body
+      // under the distinct `b02-snapshot` proof context; the snapshot
+      // names this binding, a monotonic sequence and a validity
+      // window, and replaces the tenant's projection in one write.
+      if (url.pathname === "/v1/bridge/b02-snapshot" && req.method === "POST") {
+        const irohHex = this.requireIroh(req);
+        const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
+        if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
+        await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
+        const snapshot = parseB02SnapshotWire(body);
+        this.commitPoint();
+        const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
+        return json({
+          installed: result.installed,
+          sequence: result.sequence,
+          records: snapshot.records.length,
+          expires_at_ms: snapshot.expiresAtMs,
+        });
       }
       if (url.pathname === "/v1/bridge/heads" && req.method === "GET") {
         const irohHex = this.requireIroh(req);

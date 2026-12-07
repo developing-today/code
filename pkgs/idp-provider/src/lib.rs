@@ -387,6 +387,7 @@ pub fn build_app_with_saml_metadata(
             "/saml/sso",
             get(saml::sso::get_sso).post(saml::sso::post_sso),
         )
+        .route("/saml/door/{name}/start", get(doors::saml_door_start))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
