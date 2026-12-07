@@ -2967,12 +2967,18 @@ mod tests {
         assert_eq!(replayed_grant, first_grant);
         assert_eq!(svc.store().grant_count(), 1);
         assert_eq!(svc.store().registry().len(), 1);
+        // Phase 3 issues a native pending transfer: the replay leaves
+        // that one transfer pending and posts nothing to the hold.
         assert_eq!(
             svc.ledger()
+                .try_pending_transfer_state(transfer_id_for_grant("grant-replay"))
+                .unwrap(),
+            Some(crate::currency_poc::ledger::PendingTransferState::Pending)
+        );
+        assert!(
+            svc.ledger()
                 .account_balance(hold_account_for(LEDGER_ID))
-                .unwrap()
-                .credits_posted,
-            AMOUNT
+                .map_or(true, |balance| balance.credits_posted == 0)
         );
     }
 
