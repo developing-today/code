@@ -6,8 +6,9 @@
 //! against the profile and signs it; `inspect` verifies a bundle and
 //! prints [`id_worlds::shell_listing::inspect`]'s conclusion for the
 //! reader's trust list, fetched reports and, when a gallery directory is
-//! named, what that gallery lists now. Neither contacts a host: a
-//! gallery is a directory on this machine.
+//! named, what that gallery lists now. `attest` signs a verifier's
+//! independent verification of one cited report. None contacts a host:
+//! a gallery is a directory on this machine.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -21,8 +22,9 @@ use id_worlds::program_registry::AdmitAll;
 use id_worlds::shell_contract::ShellContract;
 use id_worlds::shell_listing::{
     Compatibility, EvidenceBasis, EvidenceStanding, Freshness, InspectContext, ListingInspection,
-    PublisherStanding, RegistryObservation, ShellListing, SignedListing, inspect, publish_listing,
-    read_listing,
+    PublisherStanding, RegistryObservation, ShellListing, ShellVerification, SignedListing,
+    SignedVerification, inspect, publish_listing, publish_verification, read_listing,
+    read_verification,
 };
 
 use crate::cli::{ShellListingArgs, ShellListingCommand};
@@ -53,15 +55,21 @@ pub async fn cmd_shell_listing(args: ShellListingArgs) -> Result<()> {
             bundle,
             trust_keys,
             reports,
+            verifier_keys,
+            verifications,
             gallery,
             max_age,
             json,
         } => {
             let inspection = inspect_files(
                 &bundle,
-                &trust_keys,
-                &reports,
-                gallery.as_deref(),
+                &Reader {
+                    trust_keys: &trust_keys,
+                    reports: &reports,
+                    verifier_keys: &verifier_keys,
+                    verifications: &verifications,
+                    gallery: gallery.as_deref(),
+                },
                 now(),
                 max_age,
             )?;
@@ -75,7 +83,87 @@ pub async fn cmd_shell_listing(args: ShellListingArgs) -> Result<()> {
             }
             Ok(())
         }
+        ShellListingCommand::Attest {
+            bundle,
+            report,
+            key_file,
+            version,
+            out,
+            gallery,
+        } => {
+            let secret = id_store::store::load_or_create_keypair(&key_file).await?;
+            let key = SigningKey::from_bytes(&secret.to_bytes());
+            let attested = attest(&bundle, &report, &key, version, &out, gallery.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&attested)?);
+            Ok(())
+        }
     }
+}
+
+/// What the reader brings to `inspect`: its trust lists and the files it
+/// fetched.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reader<'a> {
+    /// Publisher keys the reader trusts.
+    pub trust_keys: &'a [String],
+    /// Conformance report files.
+    pub reports: &'a [PathBuf],
+    /// Verifier keys the reader trusts.
+    pub verifier_keys: &'a [String],
+    /// Signed verification bundle files.
+    pub verifications: &'a [PathBuf],
+    /// A gallery directory to observe now.
+    pub gallery: Option<&'a Path>,
+}
+
+/// Sign a verification of the listing in `bundle` from the verifier's
+/// own `report`, write it to `out`, and publish it into `gallery` when
+/// one is named. Returns what was published, as printed.
+///
+/// # Errors
+///
+/// A file does not read, the bundle is not a listing, the report is not
+/// one the listing cites or does not match it, or the gallery does not
+/// open or refuses the bundle.
+pub fn attest(
+    bundle: &Path,
+    report: &Path,
+    key: &SigningKey,
+    version: u64,
+    out: &Path,
+    gallery: Option<&Path>,
+) -> Result<Value> {
+    let bytes = std::fs::read(bundle).with_context(|| format!("reading {}", bundle.display()))?;
+    let listing = read_listing(&bytes)
+        .with_context(|| format!("{} is not a signed shell listing", bundle.display()))?;
+    let report_bytes =
+        std::fs::read(report).with_context(|| format!("reading {}", report.display()))?;
+    let verification = ShellVerification::of_report(&listing.listing, &report_bytes)
+        .with_context(|| format!("{} does not verify this listing", report.display()))?;
+    let sealed = publish_verification(&verification, version, key)
+        .context("signing the verification")?
+        .to_bytes();
+    std::fs::write(out, &sealed).with_context(|| format!("writing {}", out.display()))?;
+    let signed = read_verification(&sealed).context("reading back the signed verification")?;
+    let gallery_listed = match gallery {
+        Some(dir) => {
+            let mut gallery = open_gallery(dir)?;
+            gallery
+                .publish(&sealed)
+                .with_context(|| format!("publishing into the gallery in {}", dir.display()))?;
+            Some(gallery.lists(&signed.content_hash))
+        }
+        None => None,
+    };
+    Ok(json!({
+        "verifier": signed.verifier,
+        "listing": listing.content_hash,
+        "report": signed.verification.report,
+        "content_hash": signed.content_hash,
+        "out": out.display().to_string(),
+        "gallery": gallery.map(|dir| dir.display().to_string()),
+        "gallery_lists": gallery_listed,
+    }))
 }
 
 /// Sign the listing in `listing` as `version` with `key`, write the
@@ -132,21 +220,31 @@ pub fn publish(
 /// not open.
 pub fn inspect_files(
     bundle: &Path,
-    trust_keys: &[String],
-    reports: &[PathBuf],
-    gallery: Option<&Path>,
+    reader: &Reader<'_>,
     now: u64,
     max_age_secs: u64,
 ) -> Result<(SignedListing, ListingInspection)> {
     let bytes = std::fs::read(bundle).with_context(|| format!("reading {}", bundle.display()))?;
     let signed = read_listing(&bytes)
         .with_context(|| format!("{} is not a signed shell listing", bundle.display()))?;
-    let trusted = trust_set(trust_keys)?;
-    let reports = reports
+    let trusted = trust_set("--trust-key", reader.trust_keys)?;
+    let trusted_verifiers = trust_set("--verifier-key", reader.verifier_keys)?;
+    let reports = reader
+        .reports
         .iter()
         .map(|path| std::fs::read(path).with_context(|| format!("reading {}", path.display())))
         .collect::<Result<Vec<_>>>()?;
-    let observation = match gallery {
+    let verifications = reader
+        .verifications
+        .iter()
+        .map(|path| {
+            let bytes =
+                std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+            read_verification(&bytes)
+                .with_context(|| format!("{} is not a signed shell verification", path.display()))
+        })
+        .collect::<Result<Vec<SignedVerification>>>()?;
+    let observation = match reader.gallery {
         Some(dir) => Some(RegistryObservation {
             registry: dir.display().to_string(),
             observed_at: now,
@@ -161,6 +259,8 @@ pub fn inspect_files(
             contract,
             trusted_publishers: &trusted,
             reports: &reports,
+            trusted_verifiers: &trusted_verifiers,
+            verifications: &verifications,
             observation,
             now,
             max_age_secs,
@@ -169,14 +269,14 @@ pub fn inspect_files(
     Ok((signed, inspection))
 }
 
-fn trust_set(keys: &[String]) -> Result<BTreeSet<String>> {
+fn trust_set(flag: &str, keys: &[String]) -> Result<BTreeSet<String>> {
     keys.iter()
         .map(|key| {
             let key = key.trim().to_ascii_lowercase();
             if key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 Ok(key)
             } else {
-                bail!("--trust-key {key:?} is not 64 hex characters")
+                bail!("{flag} {key:?} is not 64 hex characters")
             }
         })
         .collect()
@@ -200,6 +300,7 @@ const fn standing_name(standing: PublisherStanding) -> &'static str {
 const fn basis_name(basis: EvidenceBasis) -> &'static str {
     match basis {
         EvidenceBasis::SelfReported => "self-reported",
+        EvidenceBasis::Reproduced => "reproduced",
     }
 }
 
@@ -252,6 +353,7 @@ pub fn inspection_json((signed, inspection): &(SignedListing, ListingInspection)
         "freshness": freshness_json(inspection.freshness),
         "listed": inspection.listed,
         "registry": inspection.observed.as_ref().map(|(registry, _)| registry),
+        "verified_by": inspection.verified_by,
         "shows_current_compatibility": inspection.shows_current_compatibility(),
     })
 }
@@ -280,6 +382,15 @@ pub fn render((signed, inspection): &(SignedListing, ListingInspection)) -> Stri
         Compatibility::Incompatible(reason) => format!("contract: incompatible ({reason})"),
     });
     line(match &inspection.evidence {
+        EvidenceStanding::Passed(EvidenceBasis::Reproduced) => format!(
+            "evidence: passed (reproduced by {})",
+            inspection
+                .verified_by
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         EvidenceStanding::Passed(basis) => {
             format!("evidence: passed ({})", basis_name(*basis))
         }
@@ -300,7 +411,12 @@ pub fn render((signed, inspection): &(SignedListing, ListingInspection)) -> Stri
         (_, _) => format!("registry: not listed by {registry}"),
     });
     line(if inspection.shows_current_compatibility() {
-        "verdict: currently compatible, on the publisher's own evidence".to_owned()
+        match inspection.evidence {
+            EvidenceStanding::Passed(EvidenceBasis::Reproduced) => {
+                "verdict: currently compatible, reproduced independently".to_owned()
+            }
+            _ => "verdict: currently compatible, on the publisher's own evidence".to_owned(),
+        }
     } else {
         "verdict: not shown as currently compatible".to_owned()
     });

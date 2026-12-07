@@ -269,11 +269,13 @@ never downloaded and run, it grants no world or device authority, and
 delisting on one registry does not remove an installed shell. The example is
 [`contract/examples/public-shell/listing/`](../../contract/examples/public-shell/listing/listing.json).
 
-Two top-level commands work these listings from files on this machine:
+Three subcommands of one top-level command work these listings from files on
+this machine:
 
 ```
 id shell-listing publish <LISTING> --key-file <FILE> --version <N> --out <BUNDLE> [--gallery <DIR>]
-id shell-listing inspect <BUNDLE> [--trust-key <HEX>]... [--report <FILE>]... [--gallery <DIR>] [--max-age <DURATION>] [--json]
+id shell-listing inspect <BUNDLE> [--trust-key <HEX>]... [--report <FILE>]... [--verifier-key <HEX>]... [--verification <FILE>]... [--gallery <DIR>] [--max-age <DURATION>] [--json]
+id shell-listing attest <BUNDLE> --report <FILE> --key-file <FILE> --version <N> --out <BUNDLE> [--gallery <DIR>]
 ```
 
 `publish` checks the listing document against the profile, signs it with the
@@ -292,6 +294,20 @@ and an observation no older than `--max-age` (default `1h`). Without
 `--gallery` the bundle is only a local file, so it is never shown as current.
 `--json` prints the same as one object. Neither command contacts a host, and
 `inspect` changes nothing.
+
+`attest` is the verifier's side. A verifier that ran the conformance suite
+itself signs, with its own key, a verification
+([`shell-verification.v1.schema.json`](../../contract/shell-verification.v1.schema.json))
+naming the listed artifact, the contract pin and the digest of the report its
+run produced. Reports carry no time or machine fields, so a faithful
+reproduction has the publisher's digest. The report must be one the listing
+cites, about the listed artifact, and passing, or nothing is signed. The
+verification is a program bundle with the `id-shell-verification-v1` category
+and travels on any registry as a listing does. `inspect` reports the evidence as
+`reproduced`, naming the verifiers, only when a `--verifier-key` verifier other
+than the listing's own publisher verified every cited report. Otherwise passing
+evidence stays `self-reported`, and a verification never turns failing or
+missing evidence into passing.
 
 ## `measure`
 

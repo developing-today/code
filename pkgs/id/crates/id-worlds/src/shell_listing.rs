@@ -29,9 +29,11 @@
 //! reports the reader fetched, the reader's own embedded contract, its
 //! own publisher trust list, and what one registry was observed to hold
 //! and when. Every listing-carried report is the publisher's
-//! self-report ([`EvidenceBasis::SelfReported`]); a verifier's
-//! independently reproduced result is a separate statement this profile
-//! does not upgrade a self-report into. A passing report is neither a
+//! self-report ([`EvidenceBasis::SelfReported`]). A verifier's
+//! independently reproduced result is a separate signed statement
+//! ([`verification`]); only a verifier on the reader's own verifier trust
+//! list, other than the publisher, that reproduced every cited report
+//! makes the evidence [`EvidenceBasis::Reproduced`]. A passing report is neither a
 //! safety certification nor a grant, and nothing here downloads,
 //! installs or runs the shell. Delisting affects one registry's
 //! discovery; it does not revoke a local installation, and an offline
@@ -157,6 +159,14 @@ pub struct ListingEvidence {
     pub digest: String,
 }
 
+mod verification;
+
+pub use verification::{
+    REPRODUCED_OUTCOME, SHELL_VERIFICATION_CATEGORY, SHELL_VERIFICATION_PROFILE,
+    SHELL_VERIFICATION_PROFILE_VERSION, ShellVerification, SignedVerification,
+    publish_verification, read_verification,
+};
+
 /// Why a listing was refused before inspection.
 #[derive(Debug, thiserror::Error)]
 pub enum ListingError {
@@ -166,6 +176,9 @@ pub enum ListingError {
     /// The bundle is a program, not a shell listing.
     #[error("the bundle is not a shell listing (no {SHELL_LISTING_CATEGORY} category)")]
     NotAListing,
+    /// The bundle is not a shell verification.
+    #[error("the bundle is not a shell verification (no {SHELL_VERIFICATION_CATEGORY} category)")]
+    NotAVerification,
     /// The listing document is malformed or breaks the profile.
     #[error("the shell listing is malformed: {0}")]
     Malformed(String),
@@ -345,6 +358,12 @@ pub struct InspectContext<'a> {
     /// Report documents the reader fetched; each is matched to the
     /// listing's evidence by its BLAKE3 digest.
     pub reports: &'a [Vec<u8>],
+    /// Verifier keys (lower-case hex) the reader accepts for independent
+    /// verifications. The listing's own publisher never counts as one.
+    pub trusted_verifiers: &'a BTreeSet<String>,
+    /// Verifications the reader fetched, already read from their
+    /// bundles; those from untrusted verifiers are ignored.
+    pub verifications: &'a [SignedVerification],
     /// What a registry was observed to hold, or `None` for a listing
     /// read only from a local file.
     pub observation: Option<RegistryObservation>,
@@ -375,9 +394,13 @@ pub enum Compatibility {
 /// Who stands behind the evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceBasis {
-    /// The publisher's own report, carried in its listing. Never
-    /// upgraded to an independent verification by this profile.
+    /// The publisher's own report, carried in its listing, with no
+    /// trusted independent verification of every cited report.
     SelfReported,
+    /// Every cited report was also reproduced by a verifier the reader
+    /// trusts, other than the publisher; see
+    /// [`ListingInspection::verified_by`].
+    Reproduced,
 }
 
 /// What the cited reports show.
@@ -427,6 +450,9 @@ pub struct ListingInspection {
     pub listed: Option<bool>,
     /// The registry and time the view rests on, for display.
     pub observed: Option<(String, u64)>,
+    /// The trusted verifiers that reproduced every cited report; empty
+    /// unless the evidence passed.
+    pub verified_by: BTreeSet<String>,
 }
 
 impl ListingInspection {
@@ -474,14 +500,29 @@ pub fn inspect(signed: &SignedListing, context: &InspectContext<'_>) -> ListingI
         }
         None => (Freshness::Unobserved, None, None),
     };
+    let mut evidence = evidence_standing(listing, context.reports);
+    let verified_by = if matches!(evidence, EvidenceStanding::Passed(_)) {
+        verification::reproduced_by(
+            listing,
+            &signed.publisher,
+            context.trusted_verifiers,
+            context.verifications,
+        )
+    } else {
+        BTreeSet::new()
+    };
+    if !verified_by.is_empty() {
+        evidence = EvidenceStanding::Passed(EvidenceBasis::Reproduced);
+    }
     ListingInspection {
         publisher: signed.publisher.clone(),
         standing,
         compatibility: compatibility(listing, context.contract),
-        evidence: evidence_standing(listing, context.reports),
+        evidence,
         freshness,
         listed,
         observed,
+        verified_by,
     }
 }
 

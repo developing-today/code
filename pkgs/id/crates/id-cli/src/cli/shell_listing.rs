@@ -55,6 +55,14 @@ pub enum ShellListingCommand {
         /// listing cites reports by digest, so only matching files count.
         #[arg(long = "report", value_name = "FILE")]
         reports: Vec<PathBuf>,
+        /// A verifier key (64 hex characters) whose independent
+        /// verifications this reader accepts (repeatable). The listing's
+        /// own publisher never counts as one.
+        #[arg(long = "verifier-key", value_name = "HEX")]
+        verifier_keys: Vec<String>,
+        /// A signed verification bundle the reader fetched (repeatable).
+        #[arg(long = "verification", value_name = "FILE")]
+        verifications: Vec<PathBuf>,
         /// A gallery directory to observe now: whether it lists the
         /// bundle is the freshness the reader shows.
         #[arg(long)]
@@ -65,5 +73,29 @@ pub enum ShellListingCommand {
         /// Print one JSON object instead of text lines.
         #[arg(long)]
         json: bool,
+    },
+    /// Sign an independent verification of a listing: the verifier ran
+    /// the conformance suite itself and its run produced `--report`. The
+    /// report must be one the listing cites, about the listed artifact,
+    /// and passing, or nothing is signed. Local only, like `publish`.
+    Attest {
+        /// The signed listing bundle being verified.
+        bundle: PathBuf,
+        /// The report the verifier's own run produced.
+        #[arg(long, value_name = "FILE")]
+        report: PathBuf,
+        /// File holding the verifier's signing key (created on first
+        /// use). Its public half is the verifier.
+        #[arg(long)]
+        key_file: String,
+        /// The verification's own version on its (verifier, name) line.
+        #[arg(long)]
+        version: u64,
+        /// Write the signed verification bundle here.
+        #[arg(long)]
+        out: PathBuf,
+        /// Also publish it into this gallery directory.
+        #[arg(long)]
+        gallery: Option<PathBuf>,
     },
 }

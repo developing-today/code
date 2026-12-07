@@ -35,7 +35,18 @@ fn inspect_with(
     reports: &[PathBuf],
     gallery: Option<&Path>,
 ) -> (SignedListing, ListingInspection) {
-    inspect_files(bundle, trust, reports, gallery, NOW, 3_600).unwrap()
+    inspect_files(
+        bundle,
+        &Reader {
+            trust_keys: trust,
+            reports,
+            gallery,
+            ..Reader::default()
+        },
+        NOW,
+        3_600,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -144,17 +155,117 @@ fn a_listing_that_breaks_the_profile_is_never_signed() {
 fn bad_inputs_are_refused_before_anything_is_read_as_a_listing() {
     let work = tempfile::tempdir().unwrap();
     let (bundle, _) = publish_to(work.path(), None);
-    let short = inspect_files(&bundle, &["abc".to_owned()], &[], None, NOW, 60);
-    assert!(short.is_err());
-    let not_a_bundle = inspect_files(&fixture("listing.json"), &[], &[], None, NOW, 60);
-    assert!(not_a_bundle.is_err());
-    let no_gallery = inspect_files(
+    let short_key = ["abc".to_owned()];
+    let short = Reader {
+        trust_keys: &short_key,
+        ..Reader::default()
+    };
+    assert!(inspect_files(&bundle, &short, NOW, 60).is_err());
+    let short_verifier = Reader {
+        verifier_keys: &short_key,
+        ..Reader::default()
+    };
+    assert!(inspect_files(&bundle, &short_verifier, NOW, 60).is_err());
+    assert!(inspect_files(&fixture("listing.json"), &Reader::default(), NOW, 60).is_err());
+    let absent = work.path().join("absent");
+    let no_gallery = Reader {
+        gallery: Some(&absent),
+        ..Reader::default()
+    };
+    assert!(inspect_files(&bundle, &no_gallery, NOW, 60).is_err());
+    let not_a_verification = [bundle.clone()];
+    let listing_as_verification = Reader {
+        verifications: &not_a_verification,
+        ..Reader::default()
+    };
+    assert!(inspect_files(&bundle, &listing_as_verification, NOW, 60).is_err());
+}
+
+fn verifier() -> SigningKey {
+    SigningKey::from_bytes(&[11; 32])
+}
+
+#[test]
+fn an_independent_verifier_attests_and_the_reader_sees_it_reproduced() {
+    let work = tempfile::tempdir().unwrap();
+    let gallery = work.path().join("gallery");
+    std::fs::create_dir(&gallery).unwrap();
+    let (bundle, _) = publish_to(work.path(), Some(&gallery));
+    let attestation = work.path().join("verification.bundle");
+    let attested = attest(
         &bundle,
-        &[],
-        &[],
-        Some(&work.path().join("absent")),
+        &fixture("report.json"),
+        &verifier(),
+        1,
+        &attestation,
+        Some(&gallery),
+    )
+    .unwrap();
+    let verifier_hex = id_core::hex::hex_encode(&verifier().verifying_key().to_bytes());
+    assert_eq!(attested["verifier"], verifier_hex);
+    assert_eq!(attested["gallery_lists"], true);
+
+    let trust = [publisher_hex()];
+    let reports = [fixture("report.json")];
+    let verifier_keys = [verifier_hex.clone()];
+    let verifications = [attestation.clone()];
+    let viewed = inspect_files(
+        &bundle,
+        &Reader {
+            trust_keys: &trust,
+            reports: &reports,
+            verifier_keys: &verifier_keys,
+            verifications: &verifications,
+            gallery: Some(&gallery),
+        },
         NOW,
-        60,
+        3_600,
+    )
+    .unwrap();
+    assert_eq!(
+        viewed.1.evidence,
+        EvidenceStanding::Passed(EvidenceBasis::Reproduced)
     );
-    assert!(no_gallery.is_err());
+    let shown = inspection_json(&viewed);
+    assert_eq!(shown["evidence"]["basis"], "reproduced");
+    assert_eq!(shown["verified_by"][0], verifier_hex);
+    let text = render(&viewed);
+    assert!(text.contains("evidence: passed (reproduced by "), "{text}");
+    assert!(
+        text.contains("verdict: currently compatible, reproduced independently"),
+        "{text}"
+    );
+
+    // Without trusting the verifier, the same files read as self-reported.
+    let untrusted = inspect_files(
+        &bundle,
+        &Reader {
+            trust_keys: &trust,
+            reports: &reports,
+            verifications: &verifications,
+            gallery: Some(&gallery),
+            ..Reader::default()
+        },
+        NOW,
+        3_600,
+    )
+    .unwrap();
+    assert_eq!(
+        untrusted.1.evidence,
+        EvidenceStanding::Passed(EvidenceBasis::SelfReported)
+    );
+}
+
+#[test]
+fn a_verifier_cannot_attest_a_report_the_listing_does_not_cite() {
+    let work = tempfile::tempdir().unwrap();
+    let (bundle, _) = publish_to(work.path(), None);
+    let mut report: Value =
+        serde_json::from_slice(&std::fs::read(fixture("report.json")).unwrap()).unwrap();
+    report["passed"] = Value::Bool(false);
+    let other = work.path().join("other-report.json");
+    std::fs::write(&other, serde_json::to_vec(&report).unwrap()).unwrap();
+    let out = work.path().join("verification.bundle");
+    assert!(attest(&bundle, &other, &verifier(), 1, &out, None).is_err());
+    assert!(!out.exists());
 }

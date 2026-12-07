@@ -60,11 +60,16 @@ fn reader<'a>(
         contract,
         trusted_publishers: trusted,
         reports,
+        trusted_verifiers: &NO_VERIFIERS,
+        verifications: &[],
         observation,
         now: NOW,
         max_age_secs: MAX_AGE,
     }
 }
+
+/// A reader that trusts no verifier.
+static NO_VERIFIERS: BTreeSet<String> = BTreeSet::new();
 
 fn trusted() -> BTreeSet<String> {
     BTreeSet::from([publisher_hex()])
@@ -469,3 +474,5 @@ fn the_schema_names_exactly_the_profile_fields() {
         SHELL_LISTING_PROFILE_VERSION
     );
 }
+
+mod verification;
