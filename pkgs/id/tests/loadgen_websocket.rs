@@ -1497,7 +1497,7 @@ enum SurgeOp {
 
 impl SurgeOp {
     const fn at(offer: u64, sessions: u64) -> Self {
-        if (offer / sessions) % 2 == 0 {
+        if (offer / sessions).is_multiple_of(2) {
             Self::Chat
         } else {
             Self::Info

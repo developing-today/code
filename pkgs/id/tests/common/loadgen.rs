@@ -906,7 +906,7 @@ impl RampSchedule {
         if self.from_per_sec < 0.0 || self.to_per_sec < 0.0 {
             return 0;
         }
-        let area = (self.from_per_sec + self.to_per_sec) / 2.0 * self.duration.as_secs_f64();
+        let area = f64::midpoint(self.from_per_sec, self.to_per_sec) * self.duration.as_secs_f64();
         if area <= 0.0 {
             return 0;
         }

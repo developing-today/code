@@ -189,8 +189,10 @@ fn the_ramp_schedule_climbs_from_half_to_full_rate_over_the_phase() {
     // Offers come strictly in order, closer together as the rate climbs.
     let dues: Vec<Duration> = (0..ramp.offers()).map(|n| ramp.due_at(n)).collect();
     assert!(dues.windows(2).all(|pair| pair[0] < pair[1]));
-    let first_gap = dues[1] - dues[0];
-    let last_gap = dues[dues.len() - 1] - dues[dues.len() - 2];
+    let first_gap = dues[1].checked_sub(dues[0]).unwrap();
+    let last_gap = dues[dues.len() - 1]
+        .checked_sub(dues[dues.len() - 2])
+        .unwrap();
     assert!(last_gap < first_gap, "{first_gap:?} then {last_gap:?}");
     // About half the rate in the first second, the full rate in the last.
     let in_first = dues
