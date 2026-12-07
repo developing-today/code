@@ -8,7 +8,8 @@
  * and the cache keying can never drift between surfaces.
  */
 import { queryKey } from "./key";
-import { observeCorpusWatermark } from "./watermark";
+import { extractCorpusWatermark, observeCorpusWatermark } from "./watermark";
+import { forwardWatermarkToQueryCache, resolveCacheAuthorization, type ControlRecordSink } from "./control_record";
 import { CEILING, CONTEXT, type Ceiling, type DisclosureContext } from "./space";
 import { tryServeFromHotCache, type HotCacheReader, type SkipLog } from "./read_path";
 import { ContentMiss, fetchContentByHash, type ServiceEnv } from "./service";
@@ -103,6 +104,12 @@ export async function executeSearch(
      * entry carries no watermark yet (A4/A5), so at the DO the
      * flag fails closed and the request runs (design s5.2 rule 4). */
     realtime?: boolean;
+    /** Tenant identity for the bounded cache (#20619). Threaded
+     * to the DO only together with `authorizedEpoch`. */
+    tenant?: string;
+    /** The policy epoch this request's authorization ran at
+     * (#20619, #9083 authority). Threaded only with `tenant`. */
+    authorizedEpoch?: number;
   },
 ): Promise<SearchOutcome> {
   const ceiling = opts?.ceiling ?? CEILING;
@@ -128,6 +135,16 @@ export async function executeSearch(
       return { status: 200, payload: { cache: "hot", key, query, ...body } };
     }
   }
+  // Tenant/epoch threading (#20619): both halves must resolve to
+  // a cache authorization before either is threaded to the DO.
+  // When the caller supplied either half but the pair does not
+  // resolve, the request is unauthorized-for-cache: the DO read is
+  // bypassed (no_cache) and no permissive default is invented.
+  // When neither half was supplied the pre-threading path runs
+  // exactly as before.
+  const threadingSupplied = opts?.tenant !== undefined || opts?.authorizedEpoch !== undefined;
+  const authorization = resolveCacheAuthorization({ tenant: opts?.tenant, authorizedEpoch: opts?.authorizedEpoch });
+  const unauthorizedForCache = threadingSupplied && authorization === null;
   const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
   const resp = await stub.fetch("https://do/query", {
     method: "POST",
@@ -138,8 +155,11 @@ export async function executeSearch(
       ceiling,
       context,
       ...(corpora === undefined ? {} : { corpora }),
-      ...(opts?.noCache ? { no_cache: true } : {}),
+      ...(opts?.noCache || unauthorizedForCache ? { no_cache: true } : {}),
       ...(opts?.realtime ? { realtime: true } : {}),
+      ...(authorization !== null
+        ? { tenant: authorization.tenant, authorized_epoch: authorization.authorizedEpoch }
+        : {}),
     }),
   });
   const payload = await doJsonObject(resp);
@@ -152,6 +172,13 @@ export async function executeSearch(
   // each answer; the Worker keeps the highest value seen in its
   // coordinating DO. Best-effort — observation never fails a search.
   if (env.WATERMARK) await observeCorpusWatermark(env.WATERMARK, answer);
+  // Control-record forwarding (#20619): for a cache-authorized
+  // request, deliver the watermark this answer carried into the
+  // per-query DO's control record. Best-effort, like observation.
+  if (authorization !== null) {
+    const watermark = extractCorpusWatermark(answer);
+    if (watermark !== null) await forwardWatermarkToQueryCache(stub as unknown as ControlRecordSink, watermark);
+  }
   return { status: 200, payload: answer };
 }
 
