@@ -26,12 +26,14 @@
 //!   copy age, and a list older than the lifetime it contains is
 //!   refused with the reason rather than served.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::announcement::Occupancy;
+use crate::discovery_resolver::{contains_ignoring_case, equals_ignoring_case};
 use crate::hex::hex_encode;
 use crate::registry::{RegistryEntry, SignedRegistryList};
 use crate::registry_query::{AttributedRow, Standing, search_where, split_fresh};
@@ -71,14 +73,14 @@ impl RegistryFilter {
             && !announcement
                 .tags
                 .iter()
-                .any(|held| held.to_lowercase() == tag)
+                .any(|held| equals_ignoring_case(held, &tag))
         {
             return false;
         }
         let q = self.q.trim().to_lowercase();
         q.is_empty()
-            || announcement.name.to_lowercase().contains(&q)
-            || announcement.description.to_lowercase().contains(&q)
+            || contains_ignoring_case(&announcement.name, &q)
+            || contains_ignoring_case(&announcement.description, &q)
     }
 
     fn wanted_tag(&self) -> Option<String> {
@@ -368,16 +370,18 @@ fn view_where(
     let (_, _, served) = split_fresh(registries, now);
     // Lookalikes are judged over every live world served, so a filter
     // never hides the other half of a collision.
-    let everyone: Vec<(String, String)> = search_where(&served, |_| true, now)
-        .iter()
-        .map(|row| {
-            let announcement = &row.shown.announcement.announcement;
-            (
-                hex_encode(&announcement.world_id),
-                normalized_name(&announcement.name),
-            )
-        })
-        .collect();
+    // Grouped by normalized name once, so each row finds its
+    // lookalikes in its own group rather than by a scan of every world
+    // served (which made a browse quadratic in the namespace). Within a
+    // group, worlds keep the served order: by name, then `world_id`.
+    let mut everyone: HashMap<String, Vec<String>> = HashMap::new();
+    for row in search_where(&served, |_| true, now) {
+        let announcement = &row.shown.announcement.announcement;
+        everyone
+            .entry(normalized_name(&announcement.name))
+            .or_default()
+            .push(hex_encode(&announcement.world_id));
+    }
     let tag_hint = filter.wanted_tag();
     let rows = search_where(&served, |entry| filter.keeps(entry) && also(entry), now)
         .iter()
@@ -394,7 +398,7 @@ fn view_where(
 
 fn row_view(
     row: &AttributedRow<'_>,
-    everyone: &[(String, String)],
+    everyone: &HashMap<String, Vec<String>>,
     tag_hint: Option<&String>,
     now: u64,
 ) -> RowView {
@@ -405,9 +409,11 @@ fn row_view(
     RowView {
         world_id_short: world_id.chars().take(SHORT_ID_CHARS).collect(),
         lookalikes: everyone
-            .iter()
-            .filter(|(other, other_name)| *other != world_id && *other_name == name)
-            .map(|(other, _)| other.clone())
+            .get(&name)
+            .into_iter()
+            .flatten()
+            .filter(|other| **other != world_id)
+            .cloned()
             .collect(),
         world_id,
         name: announcement.name.clone(),

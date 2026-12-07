@@ -314,7 +314,7 @@ pub(crate) fn text_matches(announcement: &Announcement, query: &str) -> bool {
 }
 
 /// `field.to_lowercase().contains(query)` for a lowercased `query`.
-fn contains_ignoring_case(field: &str, query: &str) -> bool {
+pub(crate) fn contains_ignoring_case(field: &str, query: &str) -> bool {
     if field.is_ascii() && query.is_ascii() {
         let (field, query) = (field.as_bytes(), query.as_bytes());
         return query.is_empty()
@@ -327,7 +327,7 @@ fn contains_ignoring_case(field: &str, query: &str) -> bool {
 }
 
 /// `field.to_lowercase() == query` for a lowercased `query`.
-fn equals_ignoring_case(field: &str, query: &str) -> bool {
+pub(crate) fn equals_ignoring_case(field: &str, query: &str) -> bool {
     if field.is_ascii() && query.is_ascii() {
         return field.eq_ignore_ascii_case(query);
     }
