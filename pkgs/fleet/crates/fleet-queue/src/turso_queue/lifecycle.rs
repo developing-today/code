@@ -5269,6 +5269,42 @@ mod task_resolution_tests {
     }
 
     #[test]
+    fn triage_completion_follow_on_matches_same_queue_dispatch_suffixed_key_20632() {
+        // #20632 oracle (the #13879 pattern): the live work for the
+        // issue sits in the SAME queue under a dispatch-suffixed
+        // dedupe key, so the base-key follow-on must route to it
+        // instead of inserting a duplicate follow-on row.
+        let (t, _) = fake_backend();
+        let issue = 27632;
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        let holder = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": fix}));
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+    }
+
+    #[test]
     fn triage_completion_follow_on_creates_row_without_identity_holder_10627() {
         // Oracle: without a live holder, completion increases the
         // task count by one and links the new small_fix row.
