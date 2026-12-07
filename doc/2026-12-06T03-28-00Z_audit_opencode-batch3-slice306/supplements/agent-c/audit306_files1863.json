@@ -1,1 +1,14 @@
-[{"sha":"967d66985a17a287e2075514a5520bdcfc60bc15","filename":"packages/ai/test/quota.test.ts","status":"modified","additions":0,"deletions":1,"changes":1,"blob_url":"https://github.com/developing-today-forks/opencode/blob/5c8323d37de58be2647eb36ee3e5296cdce284fd/packages%2Fai%2Ftest%2Fquota.test.ts","raw_url":"https://github.com/developing-today-forks/opencode/raw/5c8323d37de58be2647eb36ee3e5296cdce284fd/packages%2Fai%2Ftest%2Fquota.test.ts","contents_url":"https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=5c8323d37de58be2647eb36ee3e5296cdce284fd","patch":"@@ -11,7 +11,6 @@ import { provider as codexProvider } from \"../src/quota/providers/codex.js\"\n import { provider as clinePassProvider } from \"../src/quota/providers/cline-pass.js\"\n import { provider as deepseekProvider } from \"../src/quota/providers/deepseek.js\"\n import { provider as openrouterProvider } from \"../src/quota/providers/openrouter.js\"\n-import { provider as deepseekProvider } from \"../src/quota/providers/deepseek.js\"\n import { provider as mistralProvider } from \"../src/quota/providers/mistral.js\"\n import { parseBillingBanner } from \"../src/quota/providers/meta.js\"\n import { toClaudeUsage } from \"../src/quota/providers/claude.js\""}]
+[
+  {
+    "sha": "967d66985a17a287e2075514a5520bdcfc60bc15",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 0,
+    "deletions": 1,
+    "changes": 1,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/5c8323d37de58be2647eb36ee3e5296cdce284fd/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/5c8323d37de58be2647eb36ee3e5296cdce284fd/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=5c8323d37de58be2647eb36ee3e5296cdce284fd",
+    "patch": "@@ -11,7 +11,6 @@ import { provider as codexProvider } from \"../src/quota/providers/codex.js\"\n import { provider as clinePassProvider } from \"../src/quota/providers/cline-pass.js\"\n import { provider as deepseekProvider } from \"../src/quota/providers/deepseek.js\"\n import { provider as openrouterProvider } from \"../src/quota/providers/openrouter.js\"\n-import { provider as deepseekProvider } from \"../src/quota/providers/deepseek.js\"\n import { provider as mistralProvider } from \"../src/quota/providers/mistral.js\"\n import { parseBillingBanner } from \"../src/quota/providers/meta.js\"\n import { toClaudeUsage } from \"../src/quota/providers/claude.js\""
+  }
+]

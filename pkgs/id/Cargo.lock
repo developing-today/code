@@ -5261,6 +5261,7 @@ name = "id-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "axum",
  "blake3",
  "clap",
@@ -5291,6 +5292,7 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "redb 5.0.0",
+ "ring",
  "rpassword",
  "rustyline",
  "serde",

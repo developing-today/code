@@ -712,6 +712,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/core-graph/backlinks", get(api_core_graph_backlinks))
         .route("/api/core-graph/changes", get(api_core_graph_changes))
         .route("/api/core-graph/direct", get(api_core_graph_direct))
+        .route("/api/core-graph/compose", get(api_core_graph_compose))
         .route(
             "/api/core-graph/transclude",
             post(api_core_graph_transclude),
@@ -1890,6 +1891,92 @@ async fn api_core_graph_direct(
                 "uri": format!("id://{}", obj.id),
             },
         }),
+    )
+}
+
+/// The members of `col` that `viewer` may read, as id, title and body.
+fn readable_cg_members(cg: &CoreGraphState, col: &CoreGraphCollection, viewer: &str) -> Vec<Value> {
+    col.members
+        .iter()
+        .filter_map(|mid| cg.objects.get(mid))
+        .filter(|mobj| can_read_cg_object(mobj, viewer))
+        .map(|mobj| json!({ "id": mobj.id, "title": mobj.title, "body": mobj.body }))
+        .collect()
+}
+
+/// One object, composed live for one viewer: its own words, then each of
+/// its inner embeds one level deep. An embed shows only what the viewer may
+/// read with their own rights; anything else is a bare unavailable slot that
+/// says nothing about the target (A1, A8, A10). A snapshot embed shows the
+/// target's pinned snapshot, a live embed its current body, and an embedded
+/// collection its members the viewer may read.
+fn compose_cg_object(cg: &CoreGraphState, obj: &CoreGraphObject, viewer: &str) -> Value {
+    let embeds: Vec<Value> = obj
+        .inner_embeds
+        .iter()
+        .map(|inner| match cg.objects.get(&inner.target_id) {
+            Some(target) if can_read_cg_object(target, viewer) => {
+                let snapshot = inner.kind == "snapshot";
+                json!({
+                    "link_id": inner.link_id,
+                    "status": "shown",
+                    "kind": if snapshot { "snapshot" } else { "live" },
+                    "id": target.id,
+                    "title": target.title,
+                    "body": if snapshot { &target.pinned_snapshot_body } else { &target.body },
+                })
+            }
+            None => match cg.collections.get(&inner.target_id) {
+                // A collection is always visible as a container; its slot
+                // draws in, live, only the members this viewer may read.
+                Some(col) => json!({
+                    "link_id": inner.link_id,
+                    "status": "shown",
+                    "kind": "live",
+                    "id": col.id,
+                    "collection": true,
+                    "members": readable_cg_members(cg, col, viewer),
+                }),
+                None => json!({ "link_id": inner.link_id, "status": "unavailable" }),
+            },
+            Some(_) => json!({ "link_id": inner.link_id, "status": "unavailable" }),
+        })
+        .collect();
+    json!({
+        "ok": true,
+        "kind": "object",
+        "id": obj.id,
+        "title": obj.title,
+        "body": obj.body,
+        "version": obj.version,
+        "embeds": embeds,
+    })
+}
+
+/// The composed view behind the graph page (#14037): an object with its
+/// embeds drawn in, or a collection with the members the viewer may read.
+/// A missing or unreadable object answers exactly as a missing one does.
+async fn api_core_graph_compose(
+    State(state): State<AppState>,
+    Query(query): Query<CoreGraphDirectQuery>,
+) -> Response {
+    let viewer = query.viewer.as_deref().unwrap_or("outsider");
+    let kn = &state.default_home.routes_state().knowledge;
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(obj) = cg.objects.get(&query.id) {
+        if can_read_cg_object(obj, viewer) {
+            return json_nosniff(StatusCode::OK, compose_cg_object(&cg, obj, viewer));
+        }
+    } else if let Some(col) = cg.collections.get(&query.id) {
+        let members = readable_cg_members(&cg, col, viewer);
+        return json_nosniff(
+            StatusCode::OK,
+            json!({ "ok": true, "kind": "collection", "id": col.id, "members": members }),
+        );
+    }
+    json_nosniff(
+        StatusCode::FORBIDDEN,
+        json!({ "ok": false, "status": "unavailable" }),
     )
 }
 

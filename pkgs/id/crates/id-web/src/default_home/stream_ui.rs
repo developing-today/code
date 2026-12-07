@@ -735,6 +735,7 @@ window.__idWasmHost = Object.freeze({
     .workspace-grid {{ display: grid; grid-template-columns: minmax(200px, 1fr) minmax(460px, 2.4fr) minmax(200px, 1fr); gap: 12px; padding: 12px; flex: 1; width: 100%; }}
     #region-stream, #region-center, #region-discover {{ border: 1px solid #cbd5e1; padding: 10px; background: #fff; }}
     #region-apps {{ border-top: 1px solid #cbd5e1; padding: 8px 12px; background: #f8fafc; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }}
+    #apps-launcher {{ display: flex; flex-wrap: wrap; gap: 8px; }}
     #open-tabs-list {{ display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }}
     .app-tab {{ padding: 4px 8px; border: 1px solid #64748b; background: #fff; font-size: 13px; }}
     roc-wasm-app {{ display: block; max-width: 100%; max-height: 180px; overflow: auto; }}
@@ -876,6 +877,14 @@ window.__idWasmHost = Object.freeze({
     </div>
 
     <footer id="region-apps" class="region-pane" data-region="tabs-bar" data-page="apps" aria-label="Open Apps and Background Sessions">
+      <nav id="apps-launcher" aria-label="Apps">
+        <a href="/apps/graph">Core graph</a>
+        <a href="/apps/docs-viewer">Docs</a>
+        <a href="/apps/image-viewer">Images</a>
+        <a href="/apps/decks">Decks</a>
+        <a href="/obsidian/editor">Notes</a>
+        <a href="/phpbb/board/general">Forum</a>
+      </nav>
       <ul id="open-tabs-list">
 {open_tabs_html}      </ul>
       <button type="button" id="btn-launch-app">+ Launch App</button>
