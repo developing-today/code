@@ -277,8 +277,11 @@ in
             scripts = re.findall("<script[^>]+src=\"([^\"]+\\.js)\"", html)
             assert scripts, f"{unit} served no manifest-referenced JS asset"
             asset = scripts[0]
-            assert not asset.startswith("/"), f"unexpected non-relative asset path: {asset}"
-            client.succeed(f"curl -fsS http://{host}:{port}/{asset}")
+            # The web templates emit root-relative bundle paths
+            # (`/assets/main.<hash>.js`); only a cross-origin asset is wrong.
+            assert "://" not in asset and not asset.startswith("//"), f"unexpected cross-origin asset path: {asset}"
+            asset_path = asset if asset.startswith("/") else f"/{asset}"
+            client.succeed(f"curl -fsS http://{host}:{port}{asset_path}")
             # Oracle: the normal Host middleware rejects an unlisted host.
             status = client.succeed(
                 f"curl -s -o /dev/null -w '%{{http_code}}' "
