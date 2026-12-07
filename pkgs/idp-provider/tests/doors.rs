@@ -799,12 +799,13 @@ async fn saml_upstream_error_and_wrong_door_burn_continuation() {
         assert_eq!(h.client.get(bad).send().await.unwrap().status(), 400);
         assert_eq!(h.client.get(callback).send().await.unwrap().status(), 400);
     }
-    assert!(!h
-        .audit
-        .entries()
-        .unwrap()
-        .iter()
-        .any(|e| e.reason == "assertion_issued"));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
 }
 
 #[tokio::test]
@@ -822,12 +823,13 @@ async fn saml_unseen_identity_denied_without_assertion() {
         "not_allowlisted",
         "google:stranger"
     ));
-    assert!(!h
-        .audit
-        .entries()
-        .unwrap()
-        .iter()
-        .any(|e| e.reason == "assertion_issued"));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
 }
 
 #[tokio::test]
@@ -874,12 +876,13 @@ async fn saml_expired_pending_and_disabled_door_deny() {
         400
     );
     assert_eq!(h.client.get(callback).send().await.unwrap().status(), 400);
-    assert!(!h
-        .audit
-        .entries()
-        .unwrap()
-        .iter()
-        .any(|e| e.reason == "assertion_issued"));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
 }
 
 #[tokio::test]
@@ -931,12 +934,13 @@ async fn saml_pending_unlinked_and_factor_policy_deny() {
         "factor_policy_requires_second_factor",
         &format!("github:{GITHUB_ID}")
     ));
-    assert!(!h
-        .audit
-        .entries()
-        .unwrap()
-        .iter()
-        .any(|e| e.reason == "assertion_issued"));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
 }
 
 #[tokio::test]
@@ -966,12 +970,13 @@ async fn saml_expiry_during_upstream_exchange_and_unreadable_policy_deny() {
         &format!("google:{GOOGLE_SUB}")
     ));
     assert_eq!(h.client.get(callback).send().await.unwrap().status(), 400);
-    assert!(!h
-        .audit
-        .entries()
-        .unwrap()
-        .iter()
-        .any(|e| e.reason == "assertion_issued"));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
 
     let h = harness_policy_store(baseline_allowlist(), true, true).await;
     let html = saml_challenge(&h, "_policy_unavailable").await;
@@ -984,12 +989,13 @@ async fn saml_expiry_during_upstream_exchange_and_unreadable_policy_deny() {
         "factor_policy_unavailable",
         &format!("google:{GOOGLE_SUB}")
     ));
-    assert!(!h
-        .audit
-        .entries()
-        .unwrap()
-        .iter()
-        .any(|e| e.reason == "assertion_issued"));
+    assert!(
+        !h.audit
+            .entries()
+            .unwrap()
+            .iter()
+            .any(|e| e.reason == "assertion_issued")
+    );
 }
 
 #[tokio::test]

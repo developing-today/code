@@ -5,9 +5,9 @@ use std::fmt::Write as _;
 
 use axum::{
     Json, Router,
-    extract::Query,
+    extract::{Query, State},
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -15,40 +15,116 @@ use serde_json::{Value, json};
 
 use super::{D5_DRAWN_VERBS, truncate_ellipsis};
 use crate::AppState;
+use crate::default_home_routes::NS_D5_GRAPH;
+use crate::default_home_routes::apps_common::json_nosniff;
+
+const MAX_D5_STORED_OBJECTS: usize = 2048;
+const MAX_D5_STORED_LINKS: usize = 4096;
 
 // =============================================================================
 // D5 Polar Radial Graph Engine (`GET/POST /api/graph*`)
 // =============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct D5Object {
-    id: String,
-    kind: String,
-    label: String,
-    author: String,
+pub(super) struct D5Object {
+    pub(super) id: String,
+    pub(super) kind: String,
+    pub(super) label: String,
+    pub(super) author: String,
     #[serde(default)]
-    created_claim: String,
+    pub(super) created_claim: String,
     #[serde(default)]
-    readable_by: Option<Vec<String>>,
+    pub(super) readable_by: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct D5Link {
-    id: String,
-    verb: String,
-    source: String,
-    target: String,
-    author: String,
+pub(super) struct D5Link {
+    pub(super) id: String,
+    pub(super) verb: String,
+    pub(super) source: String,
+    pub(super) target: String,
+    pub(super) author: String,
     #[serde(default)]
-    created_claim: String,
+    pub(super) created_claim: String,
     #[serde(default)]
-    readable_by: Option<Vec<String>>,
+    pub(super) readable_by: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(super) struct D5Dataset {
-    objects: Vec<D5Object>,
-    links: Vec<D5Link>,
+    #[serde(default)]
+    pub(super) objects: Vec<D5Object>,
+    #[serde(default)]
+    pub(super) links: Vec<D5Link>,
+}
+
+impl D5Dataset {
+    pub(super) fn first_readable_focus(&self, viewer: &str) -> Option<String> {
+        self.objects
+            .iter()
+            .find(|o| is_readable_by(o.readable_by.as_deref(), viewer))
+            .map(|o| o.id.clone())
+    }
+
+    pub(super) fn public_only(&self) -> Self {
+        Self {
+            objects: self
+                .objects
+                .iter()
+                .filter(|o| o.readable_by.is_none())
+                .cloned()
+                .collect(),
+            links: self
+                .links
+                .iter()
+                .filter(|l| l.readable_by.is_none())
+                .cloned()
+                .collect(),
+        }
+    }
+
+    pub(super) fn apply_upsert(
+        &mut self,
+        incoming_objects: Vec<D5Object>,
+        incoming_links: Vec<D5Link>,
+        replace: bool,
+    ) -> Result<(usize, usize), &'static str> {
+        let mut next_objects = if replace {
+            Vec::new()
+        } else {
+            self.objects.clone()
+        };
+        for obj in incoming_objects {
+            if let Some(existing) = next_objects.iter_mut().find(|o| o.id == obj.id) {
+                *existing = obj;
+            } else {
+                next_objects.push(obj);
+            }
+        }
+        if next_objects.len() > MAX_D5_STORED_OBJECTS {
+            return Err("dataset_limit_exceeded");
+        }
+
+        let mut next_links = if replace {
+            Vec::new()
+        } else {
+            self.links.clone()
+        };
+        for lnk in incoming_links {
+            if let Some(existing) = next_links.iter_mut().find(|l| l.id == lnk.id) {
+                *existing = lnk;
+            } else {
+                next_links.push(lnk);
+            }
+        }
+        if next_links.len() > MAX_D5_STORED_LINKS {
+            return Err("dataset_limit_exceeded");
+        }
+
+        self.objects = next_objects;
+        self.links = next_links;
+        Ok((self.objects.len(), self.links.len()))
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -74,182 +150,14 @@ struct D5IntentRequest {
     dataset: Option<D5Dataset>,
 }
 
-pub(super) fn default_d5_dataset() -> D5Dataset {
-    let ab = Some(vec!["alice".to_owned(), "bob".to_owned()]);
-    let abm = Some(vec![
-        "alice".to_owned(),
-        "bob".to_owned(),
-        "mallory".to_owned(),
-    ]);
-    let a_only = Some(vec!["alice".to_owned()]);
-    D5Dataset {
-        objects: vec![
-            D5Object {
-                id: "obj-root".to_owned(),
-                kind: "note".to_owned(),
-                label: "Root Design Note".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-01T10:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Object {
-                id: "obj-root-v2".to_owned(),
-                kind: "note".to_owned(),
-                label: "Root Design Note v2".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-02T10:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Object {
-                id: "obj-hijack".to_owned(),
-                kind: "note".to_owned(),
-                label: "Unauthorized Supersede Attempt".to_owned(),
-                author: "mallory".to_owned(),
-                created_claim: "2026-11-03T10:00:00Z".to_owned(),
-                readable_by: abm.clone(),
-            },
-            D5Object {
-                id: "obj-reply-1".to_owned(),
-                kind: "note".to_owned(),
-                label: "Peer Review Comment".to_owned(),
-                author: "bob".to_owned(),
-                created_claim: "2026-11-04T10:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Object {
-                id: "obj-quote-1".to_owned(),
-                kind: "note".to_owned(),
-                label: "Spec Excerpt".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-05T10:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Object {
-                id: "obj-embed-1".to_owned(),
-                kind: "note".to_owned(),
-                label: "Embedded Diagram".to_owned(),
-                author: "bob".to_owned(),
-                created_claim: "2026-11-06T10:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Object {
-                id: "obj-child-2".to_owned(),
-                kind: "note".to_owned(),
-                label: "Second-Hop Detail".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-07T10:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Object {
-                id: "obj-container".to_owned(),
-                kind: "folder".to_owned(),
-                label: "Workspace Container".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-10-20T10:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Object {
-                id: "obj-private".to_owned(),
-                kind: "note".to_owned(),
-                label: "Top Secret Private Note".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-08T10:00:00Z".to_owned(),
-                readable_by: a_only.clone(),
-            },
-        ],
-        links: vec![
-            D5Link {
-                id: "lnk-sup-valid".to_owned(),
-                verb: "supersede".to_owned(),
-                source: "obj-root-v2".to_owned(),
-                target: "obj-root".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-02T10:01:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Link {
-                id: "lnk-sup-bad".to_owned(),
-                verb: "supersede".to_owned(),
-                source: "obj-hijack".to_owned(),
-                target: "obj-root".to_owned(),
-                author: "mallory".to_owned(),
-                created_claim: "2026-11-03T10:01:00Z".to_owned(),
-                readable_by: abm,
-            },
-            D5Link {
-                id: "lnk-reply".to_owned(),
-                verb: "reply".to_owned(),
-                source: "obj-reply-1".to_owned(),
-                target: "obj-root".to_owned(),
-                author: "bob".to_owned(),
-                created_claim: "2026-11-04T10:01:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Link {
-                id: "lnk-quote".to_owned(),
-                verb: "quote".to_owned(),
-                source: "obj-root".to_owned(),
-                target: "obj-quote-1".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-05T10:01:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Link {
-                id: "lnk-embed".to_owned(),
-                verb: "embed".to_owned(),
-                source: "obj-root".to_owned(),
-                target: "obj-embed-1".to_owned(),
-                author: "bob".to_owned(),
-                created_claim: "2026-11-06T10:01:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Link {
-                id: "lnk-mention-cross".to_owned(),
-                verb: "mention".to_owned(),
-                source: "obj-reply-1".to_owned(),
-                target: "obj-quote-1".to_owned(),
-                author: "bob".to_owned(),
-                created_claim: "2026-11-06T12:00:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Link {
-                id: "lnk-hop2".to_owned(),
-                verb: "reply".to_owned(),
-                source: "obj-child-2".to_owned(),
-                target: "obj-reply-1".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-07T10:01:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Link {
-                id: "lnk-nest".to_owned(),
-                verb: "nest".to_owned(),
-                source: "obj-root".to_owned(),
-                target: "obj-container".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-01T10:05:00Z".to_owned(),
-                readable_by: ab.clone(),
-            },
-            D5Link {
-                id: "lnk-unknown-verb".to_owned(),
-                verb: "teleport_future".to_owned(),
-                source: "obj-reply-1".to_owned(),
-                target: "obj-embed-1".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-07T11:00:00Z".to_owned(),
-                readable_by: ab,
-            },
-            D5Link {
-                id: "lnk-priv".to_owned(),
-                verb: "mention".to_owned(),
-                source: "obj-root".to_owned(),
-                target: "obj-private".to_owned(),
-                author: "alice".to_owned(),
-                created_claim: "2026-11-08T10:01:00Z".to_owned(),
-                readable_by: a_only,
-            },
-        ],
-    }
+#[derive(Debug, Deserialize)]
+struct D5DatasetPostRequest {
+    #[serde(default)]
+    objects: Vec<D5Object>,
+    #[serde(default)]
+    links: Vec<D5Link>,
+    #[serde(default)]
+    replace: bool,
 }
 
 const fn d5_verb_rank(verb: &str) -> u8 {
@@ -423,7 +331,7 @@ fn d5_walk_tree(
 }
 
 pub(super) fn compute_d5_frame(req: &D5FrameRequest, dataset: &D5Dataset) -> Value {
-    let viewer = req.viewer.as_deref().unwrap_or("bob");
+    let viewer = req.viewer.as_deref().unwrap_or("anon");
     let radius_i = req.radius.unwrap_or(2);
     let budget_i = req.budget.unwrap_or(200);
     if !(0..=4).contains(&radius_i) {
@@ -845,12 +753,62 @@ pub(super) fn compute_d5_frame(req: &D5FrameRequest, dataset: &D5Dataset) -> Val
     })
 }
 
-async fn api_graph_get(Query(req): Query<D5FrameRequest>) -> impl IntoResponse {
+async fn api_graph_dataset_post(
+    State(state): State<AppState>,
+    Json(req): Json<D5DatasetPostRequest>,
+) -> Response {
+    if req.objects.iter().any(|o| o.id.trim().is_empty())
+        || req.links.iter().any(|l| l.id.trim().is_empty())
+    {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_id" }),
+        );
+    }
+
+    let (object_count, link_count) =
+        match state
+            .default_home
+            .upsert_d5_graph(req.objects, req.links, req.replace)
+        {
+            Ok(counts) => counts,
+            Err(code) => {
+                return json_nosniff(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "ok": false, "error": code }),
+                );
+            }
+        };
+
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_D5_GRAPH)
+        .await
+    {
+        return resp;
+    }
+
+    json_nosniff(
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "object_count": object_count,
+            "link_count": link_count,
+        }),
+    )
+}
+
+async fn api_graph_get(
+    State(state): State<AppState>,
+    Query(req): Query<D5FrameRequest>,
+) -> impl IntoResponse {
+    let stored = state.default_home.snapshot_d5_graph();
     let mut effective = req;
     if effective.focus.is_none() {
-        effective.focus = Some("obj-root".to_owned());
+        let viewer = effective.viewer.as_deref().unwrap_or("anon");
+        effective.focus = stored.first_readable_focus(viewer);
     }
-    let frame = compute_d5_frame(&effective, &default_d5_dataset());
+    let frame = compute_d5_frame(&effective, &stored);
     let status = if frame.get("ok").and_then(Value::as_bool) == Some(true) {
         StatusCode::OK
     } else {
@@ -859,9 +817,17 @@ async fn api_graph_get(Query(req): Query<D5FrameRequest>) -> impl IntoResponse {
     (status, Json(frame))
 }
 
-async fn api_graph_frame_post(Json(req): Json<D5FrameRequest>) -> impl IntoResponse {
-    let default_ds = default_d5_dataset();
-    let ds = req.dataset.as_ref().unwrap_or(&default_ds);
+async fn api_graph_frame_post(
+    State(state): State<AppState>,
+    Json(req): Json<D5FrameRequest>,
+) -> impl IntoResponse {
+    let stored;
+    let ds = if let Some(ref inline) = req.dataset {
+        inline
+    } else {
+        stored = state.default_home.snapshot_d5_graph();
+        &stored
+    };
     let frame = compute_d5_frame(&req, ds);
     let status = if frame.get("ok").and_then(Value::as_bool) == Some(true) {
         StatusCode::OK
@@ -871,9 +837,17 @@ async fn api_graph_frame_post(Json(req): Json<D5FrameRequest>) -> impl IntoRespo
     (status, Json(frame))
 }
 
-async fn api_graph_intent(Json(req): Json<D5IntentRequest>) -> impl IntoResponse {
-    let default_ds = default_d5_dataset();
-    let ds = req.dataset.as_ref().unwrap_or(&default_ds);
+async fn api_graph_intent(
+    State(state): State<AppState>,
+    Json(req): Json<D5IntentRequest>,
+) -> impl IntoResponse {
+    let stored;
+    let ds = if let Some(ref inline) = req.dataset {
+        inline
+    } else {
+        stored = state.default_home.snapshot_d5_graph();
+        &stored
+    };
     let nodes = req
         .frame
         .get("nodes")
@@ -1032,6 +1006,7 @@ async fn api_graph_intent(Json(req): Json<D5IntentRequest>) -> impl IntoResponse
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/graph", get(api_graph_get))
+        .route("/api/graph/dataset", post(api_graph_dataset_post))
         .route(
             "/api/graph/frame",
             get(api_graph_get).post(api_graph_frame_post),
