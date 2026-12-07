@@ -24,22 +24,37 @@
 //!
 //! The control-only `host.sock` is not a workload target (#5685
 //! decision of 2026-12-05).
+//!
+//! The `garbage` modifier (step 4) runs #5892 scenario row 2 on this
+//! surface with the catalogue's world-session profile: an open-loop
+//! [`GarbageStream`] of `info` frames, one in ten invalid (truncated,
+//! not JSON, unknown type, one byte over `MAX_FRAME_BYTES`) and the
+//! two in-cap boundary sizes, across 64 sessions at 128 frames/s for
+//! 30 seconds. It asserts each frame's documented answer, a 5-second
+//! canary throughout, no session dropped, nothing journaled, and
+//! `healthy_within` the 30-second recovery window.
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::loadgen::{
-    Actor, ErrorClass, MixTable, OpError, OpKind, RunSpec, Scale, Surface, Target, Workload, run,
+    Actor, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable, OfferedInput,
+    OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RunSpec, Scale, Surface, Target,
+    Workload, healthy_within, pad_json_to, run,
 };
+use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
+use id::frames::MAX_FRAME_BYTES;
 use id::web::world_ws::{HeldHttpsSessions, WorldWebState, world_routes};
-use id::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
+use id::world::{JoinCapability, WorldCore, WorldHandle, WorldLimits, WorldScopes};
 use id::world_hub::WorldHub;
 use id::world_session::WorldService;
 use id_caps::abuse_terms::AbuseTerms;
@@ -215,40 +230,50 @@ async fn await_frame(
         })?
 }
 
+/// Issue a guest capability, open `/ws/world`, join, and wait for
+/// the snapshot. Returns the joined socket and the capability text the
+/// session's later frames carry.
+async fn join(
+    world: WorldHandle,
+    addr: SocketAddr,
+    name: String,
+) -> Result<(Socket, String), OpError> {
+    let (_, capability) = world
+        .issue(name, WorldScopes::GUEST)
+        .await
+        .map_err(|error| OpError::Failed(format!("issue capability: {error}")))?;
+    let capability = capability.expose().to_owned();
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("connect: {error}"),
+        })?;
+    let join = serde_json::json!({
+        "type": "join",
+        "capability": capability,
+        "after": null,
+    });
+    socket
+        .send(Message::Text(join.to_string().into()))
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("send join: {error}"),
+        })?;
+    await_frame(&mut socket, "join snapshot", |_, frame| {
+        frame.get("type").and_then(serde_json::Value::as_str) == Some("snapshot")
+    })
+    .await?;
+    Ok((socket, capability))
+}
+
 impl Target<WsSession> for WsFixture {
     fn connect(&mut self, seed: u64, actor: &Actor) -> Result<WsSession, OpError> {
         let world = self.world.clone();
         let addr = self.addr;
         let name = format!("loadgen-{seed:x}-{}", actor.index);
-        let socket = self.runtime.block_on(async move {
-            let (_, capability) = world
-                .issue(name, WorldScopes::GUEST)
-                .await
-                .map_err(|error| OpError::Failed(format!("issue capability: {error}")))?;
-            let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
-                .await
-                .map_err(|error| OpError::Rejected {
-                    class: ErrorClass::Transport,
-                    message: format!("connect: {error}"),
-                })?;
-            let join = serde_json::json!({
-                "type": "join",
-                "capability": capability.expose(),
-                "after": null,
-            });
-            socket
-                .send(Message::Text(join.to_string().into()))
-                .await
-                .map_err(|error| OpError::Rejected {
-                    class: ErrorClass::Transport,
-                    message: format!("send join: {error}"),
-                })?;
-            await_frame(&mut socket, "join snapshot", |_, frame| {
-                frame.get("type").and_then(serde_json::Value::as_str) == Some("snapshot")
-            })
-            .await?;
-            Ok::<_, OpError>(socket)
-        })?;
+        let (socket, _) = self.runtime.block_on(join(world, addr, name))?;
         self.open_sessions += 1;
         Ok(WsSession {
             actor: actor.index,
@@ -438,5 +463,360 @@ fn the_fixture_tears_the_loopback_server_down() {
         "the port refuses connections after teardown"
     );
     // A second shutdown is a no-op.
+    fixture.shutdown();
+}
+
+// ---------------------------------------------------------------------
+// The `garbage` modifier (record §3, implementation order step 4):
+// #5892 scenario row 2 for the world WebSocket.
+// ---------------------------------------------------------------------
+
+/// The catalogue's world-session profile (#5892 "Fixed initial
+/// fixture profiles", world sessions and world WebSocket row): 64
+/// sessions, 128 frames/s offered open-loop, 1 in 10 invalid, frame
+/// sizes `M - 1`, `M`, `M + 1` with `M = MAX_FRAME_BYTES`, a 5-second
+/// canary deadline, a 30-second attack and a 30-second recovery
+/// window. Literal values, recorded here, never inferred per run.
+const GARBAGE_SESSIONS: u32 = 64;
+const GARBAGE_RATE_PER_SEC: f64 = 128.0;
+const GARBAGE_ATTACK: Duration = Duration::from_secs(30);
+const GARBAGE_RECOVERY: Duration = Duration::from_secs(30);
+const CANARY_DEADLINE: Duration = Duration::from_secs(5);
+const CANARY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The `info` frame: a valid read-only RPC answered to its sender
+/// alone (`module_info`), so each session's answers arrive in the
+/// order its frames were sent and nothing is journaled.
+fn info_frame(capability: &str) -> String {
+    serde_json::json!({ "type": "info", "capability": capability }).to_string()
+}
+
+/// Render one offered input in the world WebSocket's framing.
+fn render(
+    input: OfferedInput,
+    capability: &str,
+    corpus: &Corpus,
+    actor: u32,
+    index: u64,
+) -> String {
+    let valid = info_frame(capability);
+    match input {
+        OfferedInput::Valid => valid,
+        OfferedInput::ValidAtSize(len) => pad_json_to(&valid, len).unwrap(),
+        OfferedInput::Invalid(GarbageCase::Truncated) => valid[..valid.len() / 2].to_owned(),
+        OfferedInput::Invalid(GarbageCase::NotEncoded) => {
+            format!("loadgen garbage {}", corpus.text(actor, index, 16))
+        }
+        OfferedInput::Invalid(GarbageCase::UnknownOperation) => {
+            serde_json::json!({ "type": "loadgen_garbage", "capability": capability }).to_string()
+        }
+        OfferedInput::Invalid(GarbageCase::AboveCap) => {
+            pad_json_to(&valid, MAX_FRAME_BYTES + 1).unwrap()
+        }
+    }
+}
+
+/// The refusal the world session documents for each invalid case:
+/// over-cap text is "world frame is too large"; text that is not a
+/// client frame is "invalid world frame". Both keep the session open.
+fn expected_refusal(case: GarbageCase) -> &'static str {
+    match case {
+        GarbageCase::AboveCap => "world frame is too large",
+        GarbageCase::Truncated | GarbageCase::NotEncoded | GarbageCase::UnknownOperation => {
+            "invalid world frame"
+        }
+    }
+}
+
+/// Shared by the attackers' writers and readers: per session, the
+/// inputs sent and not yet answered in send order (a session answers
+/// its own frames in order), plus the run's tallies.
+#[derive(Default)]
+struct Ledger {
+    pending: Vec<VecDeque<OfferedInput>>,
+    counts: OfferedLoadCounts,
+    answered: u64,
+    misjudged_examples: Vec<String>,
+    sessions_closed: u32,
+}
+
+impl Ledger {
+    fn settle(&mut self, slot: usize, answer: Result<(), String>) {
+        let Some(input) = self.pending[slot].pop_front() else {
+            self.misjudged_examples
+                .push(format!("answer with nothing outstanding: {answer:?}"));
+            self.counts.misjudged += 1;
+            return;
+        };
+        self.answered += 1;
+        match (input, answer) {
+            (OfferedInput::Invalid(case), Err(message)) if message == expected_refusal(case) => {
+                self.counts.rejected += 1;
+                *self.counts.rejected_by_case.entry(case).or_default() += 1;
+            }
+            (OfferedInput::Valid | OfferedInput::ValidAtSize(_), Ok(())) => {
+                self.counts.admitted += 1;
+            }
+            (input, answer) => {
+                self.counts.misjudged += 1;
+                if self.misjudged_examples.len() < 8 {
+                    self.misjudged_examples
+                        .push(format!("{input:?} -> {answer:?}"));
+                }
+            }
+        }
+    }
+}
+
+/// Read one attacker's socket: every `module_info` or `error` frame
+/// settles the oldest outstanding input; anything else (pings, the
+/// world's own pushes) is not an answer.
+async fn read_answers(mut stream: SplitStream<Socket>, slot: usize, ledger: Arc<Mutex<Ledger>>) {
+    while let Some(message) = stream.next().await {
+        let text = match message {
+            Ok(Message::Text(text)) => text,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let answer = match frame.get("type").and_then(serde_json::Value::as_str) {
+            Some("module_info") => Ok(()),
+            Some("error") => Err(frame
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned()),
+            _ => continue,
+        };
+        ledger.lock().unwrap().settle(slot, answer);
+    }
+    ledger.lock().unwrap().sessions_closed += 1;
+}
+
+/// The canary of scenario row 2: one valid `info` per second on its
+/// own session for the whole attack, each answered within the
+/// 5-second deadline. Returns the slowest answer.
+async fn run_canary(
+    mut socket: Socket,
+    capability: String,
+    until: Instant,
+) -> Result<Duration, String> {
+    let mut slowest = Duration::ZERO;
+    let mut sent = 0_u32;
+    while Instant::now() < until {
+        let start = Instant::now();
+        socket
+            .send(Message::Text(info_frame(&capability).into()))
+            .await
+            .map_err(|error| format!("canary send {sent}: {error}"))?;
+        let answered = tokio::time::timeout(
+            CANARY_DEADLINE,
+            await_frame(&mut socket, "canary module_info", |_, frame| {
+                frame.get("type").and_then(serde_json::Value::as_str) == Some("module_info")
+            }),
+        )
+        .await;
+        match answered {
+            Ok(Ok(())) => slowest = slowest.max(start.elapsed()),
+            Ok(Err(error)) => return Err(format!("canary {sent}: {error}")),
+            Err(elapsed) => {
+                return Err(format!(
+                    "canary {sent} missed {CANARY_DEADLINE:?}: {elapsed}"
+                ));
+            }
+        }
+        sent += 1;
+        tokio::time::sleep_until((start + CANARY_INTERVAL).into()).await;
+    }
+    if sent == 0 {
+        return Err("the canary never ran".to_owned());
+    }
+    Ok(slowest)
+}
+
+async fn current_sequence(world: &WorldHandle, observer: &JoinCapability) -> u64 {
+    world
+        .snapshot(observer.clone())
+        .await
+        .unwrap()
+        .current_sequence
+}
+
+#[test]
+fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold() {
+    let mut fixture = WsFixture::start();
+    let seed = 0x5892;
+    let corpus = Corpus::new(seed);
+    let stream = GarbageStream {
+        seed,
+        invalid_every: 10,
+        cap: MAX_FRAME_BYTES,
+        // The boundary sizes once each per second of offers.
+        boundary_period: 128,
+    };
+    let schedule = OpenLoopSchedule {
+        rate_per_sec: GARBAGE_RATE_PER_SEC,
+        duration: GARBAGE_ATTACK,
+    };
+    let world = fixture.world.clone();
+    let addr = fixture.addr;
+
+    let (offered, counts, examples, closed, canary, lateness, sequences) =
+        fixture.runtime.block_on(async move {
+            let (_, observer) = world
+                .issue("loadgen-observer".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            let ledger = Arc::new(Mutex::new(Ledger {
+                pending: vec![VecDeque::new(); usize::try_from(GARBAGE_SESSIONS).unwrap()],
+                ..Ledger::default()
+            }));
+            let mut writers = Vec::new();
+            let mut readers = Vec::new();
+            let mut capabilities = Vec::new();
+            for index in 0..GARBAGE_SESSIONS {
+                let actor = Actor::derive(seed, index);
+                let (socket, capability) =
+                    join(world.clone(), addr, format!("loadgen-garbage-{index}"))
+                        .await
+                        .unwrap();
+                let (mut sink, read) = socket.split();
+                let slot = usize::try_from(index).unwrap();
+                readers.push(tokio::spawn(read_answers(read, slot, ledger.clone())));
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                writers.push(tx);
+                capabilities.push((actor.index, capability));
+                tokio::spawn(async move {
+                    while let Some(frame) = rx.recv().await {
+                        if sink.send(Message::Text(frame.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    let _ = sink.close().await;
+                });
+            }
+            let (canary_socket, canary_capability) =
+                join(world.clone(), addr, "loadgen-canary".to_owned())
+                    .await
+                    .unwrap();
+            let before = current_sequence(&world, &observer).await;
+
+            // The attack phase: offers go out on schedule whatever the
+            // answers are; a writer per session keeps one slow socket
+            // from delaying the schedule.
+            let start = Instant::now();
+            let canary = tokio::spawn(run_canary(
+                canary_socket,
+                canary_capability,
+                start + GARBAGE_ATTACK,
+            ));
+            let mut lateness = Duration::ZERO;
+            let sessions = u64::from(GARBAGE_SESSIONS);
+            for offer in 0..schedule.offers() {
+                let due = start + schedule.due_at(offer);
+                tokio::time::sleep_until(due.into()).await;
+                lateness = lateness.max(due.elapsed());
+                let slot = usize::try_from(offer % sessions).unwrap();
+                let (actor, capability) = &capabilities[slot];
+                let input = stream.input_at(offer);
+                let frame = render(input, capability, &corpus, *actor, offer);
+                {
+                    let mut ledger = ledger.lock().unwrap();
+                    ledger.pending[slot].push_back(input);
+                    ledger.counts.offered += 1;
+                }
+                writers[slot].send(frame).unwrap();
+            }
+
+            // Drain: every offer is answered, or the deadline says how
+            // many were not.
+            let drain_until = Instant::now() + FRAME_DEADLINE;
+            while ledger.lock().unwrap().answered < schedule.offers()
+                && Instant::now() < drain_until
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let canary = canary.await.unwrap();
+            let after = current_sequence(&world, &observer).await;
+
+            let (counts, examples, closed) = {
+                let mut ledger = ledger.lock().unwrap();
+                let unanswered = schedule.offers() - ledger.answered;
+                ledger.counts.unanswered = unanswered;
+                (
+                    ledger.counts.clone(),
+                    ledger.misjudged_examples.clone(),
+                    ledger.sessions_closed,
+                )
+            };
+            drop(writers);
+            for reader in readers {
+                reader.abort();
+            }
+            (
+                schedule.offers(),
+                counts,
+                examples,
+                closed,
+                canary,
+                lateness,
+                (before, after),
+            )
+        });
+
+    println!("{}", counts.summary_line());
+    println!(
+        "loadgen-garbage sessions={GARBAGE_SESSIONS} rate_per_sec={GARBAGE_RATE_PER_SEC} attack_secs={} max_offer_lateness_us={} canary_slowest_us={}",
+        GARBAGE_ATTACK.as_secs(),
+        lateness.as_micros(),
+        canary.as_ref().map_or(0, Duration::as_micros),
+    );
+
+    // Every offer went out and was answered, each the right way.
+    assert_eq!(counts.offered, offered);
+    assert_eq!(counts.unanswered, 0, "{counts:?}");
+    assert_eq!(counts.misjudged, 0, "{counts:?} {examples:?}");
+    assert_eq!(counts.admitted + counts.rejected, offered);
+    assert_eq!(counts.rejected, offered / 10, "{counts:?}");
+    for case in GarbageCase::ALL {
+        assert!(
+            counts.rejected_by_case.get(&case).copied().unwrap_or(0) > 0,
+            "{} was never refused: {counts:?}",
+            case.name()
+        );
+    }
+    // Refusal kept the sessions: no attacker was disconnected.
+    assert_eq!(closed, 0, "the server closed attacker sessions");
+    // Nothing the attack sent was journaled.
+    assert_eq!(sequences.0, sequences.1, "garbage mutated the world");
+    // The concurrent canary answered within its deadline throughout.
+    let slowest = canary.unwrap();
+    assert!(slowest < CANARY_DEADLINE, "{slowest:?}");
+
+    // Recovery (record §5 `healthy_within`): a fresh session joins and
+    // its valid frame is answered inside the window.
+    let world = fixture.world.clone();
+    let recovered = healthy_within(GARBAGE_RECOVERY, Duration::from_millis(200), || {
+        fixture.runtime.block_on(async {
+            let (mut socket, capability) =
+                join(world.clone(), addr, "loadgen-recovery".to_owned()).await?;
+            socket
+                .send(Message::Text(info_frame(&capability).into()))
+                .await
+                .map_err(|error| OpError::Rejected {
+                    class: ErrorClass::Transport,
+                    message: format!("send recovery info: {error}"),
+                })?;
+            await_frame(&mut socket, "recovery module_info", |_, frame| {
+                frame.get("type").and_then(serde_json::Value::as_str) == Some("module_info")
+            })
+            .await?;
+            let _ = socket.close(None).await;
+            Ok(())
+        })
+    });
+    assert!(recovered.is_ok(), "{recovered:?}");
     fixture.shutdown();
 }
