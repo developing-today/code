@@ -53,8 +53,9 @@
 //! chat and `info` at `C_rate/10`. The flooder gets its chat bucket's
 //! allowance and a refusal for the rest, keeping its session; the
 //! neighbour completes every operation within `D_time`; afterwards
-//! both chat again. It is ignored until #20616: today the flood drives
-//! the world hot enough that the host refuses the neighbour too.
+//! both chat again. The flooder's refusals carry code `rate_limited`,
+//! and its refused chats do not count as world load (#20616), so the
+//! host never sheds the neighbour's work for it.
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -1799,9 +1800,9 @@ struct NoisyLedger {
     admitted: BTreeMap<u64, Instant>,
     /// When each refusal arrived, in arrival order.
     refusals: Vec<Instant>,
-    /// Refusals by the error frame's message: the session surface does
-    /// not yet say which guard refused (#20616).
-    refused_by_message: BTreeMap<String, u64>,
+    /// Refusals by the error frame's code (its message when it has
+    /// none), so a refusal from any guard but the chat bucket shows.
+    refused_by_code: BTreeMap<String, u64>,
     misjudged: Vec<String>,
     closed: bool,
 }
@@ -1861,13 +1862,14 @@ async fn read_noisy_answers(mut stream: SplitStream<Socket>, ledger: Arc<Mutex<N
                 }
             }
             Some("error") => {
-                let message = frame
-                    .get("message")
+                let code = frame
+                    .get("code")
+                    .or_else(|| frame.get("message"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
                 ledger.refusals.push(now);
-                *ledger.refused_by_message.entry(message).or_default() += 1;
+                *ledger.refused_by_code.entry(code).or_default() += 1;
             }
             _ => {}
         }
@@ -1928,7 +1930,6 @@ fn chat_again_by(
 }
 
 #[test]
-#[ignore = "fails until #20616: the flood trips host-wide capacity_overload, refusing the neighbour"]
 fn a_flooding_participant_is_held_to_its_chat_bucket_while_its_neighbour_keeps_working() {
     let terms = AbuseTerms::default().chat;
     let bucket_per_sec = f64::from(terms.burst) / f64::from(terms.window_secs);
@@ -2068,7 +2069,7 @@ fn a_flooding_participant_is_held_to_its_chat_bucket_while_its_neighbour_keeps_w
     );
     println!(
         "loadgen-noisy-refusals flooder={:?} quiet={:?}",
-        ledger.refused_by_message, quiet_ledger.refusal_examples
+        ledger.refused_by_code, quiet_ledger.refusal_examples
     );
 
     // The flooder is bounded by its bucket and told so: it gets at
@@ -2088,6 +2089,14 @@ fn a_flooding_participant_is_held_to_its_chat_bucket_while_its_neighbour_keeps_w
     assert!(
         admitted <= allowance,
         "the flooder got {admitted} chats past an allowance of {allowance}"
+    );
+    assert!(
+        ledger
+            .refused_by_code
+            .keys()
+            .all(|code| code == "rate_limited"),
+        "the flooder was refused by more than its chat bucket: {:?}",
+        ledger.refused_by_code
     );
     assert!(!ledger.closed, "the server closed the flooder's session");
     assert!(

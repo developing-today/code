@@ -240,6 +240,12 @@ pub(crate) struct WorldActor {
     /// processed. Unlike `device_manifest`, this describes the presenter,
     /// not the hosting device, and is only used for this actor turn.
     pub(crate) acting_device_input: Option<serde_json::Value>,
+    /// Set by a handler whose command the participant's abuse bucket
+    /// refused before any world work (#20616). The loop counts such a
+    /// command as refused, not handled, so one participant's flood of
+    /// refused chats cannot push the world's command rate into the
+    /// overload band and make the host refuse everyone's guest work.
+    pub(crate) command_refused: bool,
     /// The host's current location consent (#2341 slice 2): the seam a
     /// host fills from its permission prompt / OS state. The default
     /// host records no consent, so sensor caps refuse
@@ -473,7 +479,11 @@ impl WorldActor {
                 .instrument(tracing::info_span!("command", name))
                 .await;
             }
-            self.metrics.record_command(started.elapsed());
+            if std::mem::take(&mut self.command_refused) {
+                self.metrics.record_refused_command();
+            } else {
+                self.metrics.record_command(started.elapsed());
+            }
             self.after_change().await;
             self.drain_provider_completions().await;
             self.acting = None;
@@ -865,6 +875,10 @@ impl WorldActor {
                 {
                     tracing::warn!("world chat refusal was not journaled: {error:#}");
                 }
+                self.command_refused = result
+                    .as_ref()
+                    .err()
+                    .is_some_and(|error| error.is::<crate::abuse::RefusalError>());
                 if let Ok(event) = &result {
                     let _ = self.event_sender.send(event.clone());
                 }
@@ -4745,6 +4759,7 @@ impl WorldActor {
             acting_session: None,
             acting_account: None,
             acting_device_input: None,
+            command_refused: false,
             device_manifest: None,
             location_consent: crate::world_caps::LocationConsent::ConsentRequired,
             location_fix: None,
