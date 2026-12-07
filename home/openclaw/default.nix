@@ -27,7 +27,7 @@ let
   acpxPlugin = inputs.nix-openclaw.packages.${system}.openclaw-runtime-plugin-acpx;
   mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ../common/mcpx-atlas-surfaces.json);
   atlasSurfaceIsolationEnabled = import ../common/atlas-surface-isolation-enabled.nix {
-    enabled = mcpxAtlasSurfaceBindings.enabled;
+    inherit (mcpxAtlasSurfaceBindings) enabled;
     inherit hostName;
   };
   mcpx = pkgs.callPackage ../../pkgs/mcpx/package.nix { doCheck = false; };
