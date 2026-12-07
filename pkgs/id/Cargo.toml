@@ -170,7 +170,14 @@ chrono = "0.4"
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
-distributed-topic-tracker = "0.3"
+# Pinned exactly (#20583): distributed-topic-tracker 0.3.8 moved to
+# iroh-gossip 0.103, but the workspace gossip stays on 0.101 until
+# iroh-docs (latest 0.101, whose Docs::spawn takes the 0.101 Gossip type)
+# releases a 0.103-based build — mixing the two gossip versions leaves
+# DTT's AutoDiscoveryGossip trait unimplemented for our Gossip type.
+# 0.3.6 is the last release on iroh-gossip 0.101. Unpin once iroh-docs
+# moves past 0.101.
+distributed-topic-tracker = "=0.3.6"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 futures-util = { version = "0.3", features = ["sink"] }
