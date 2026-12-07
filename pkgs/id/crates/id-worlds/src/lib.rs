@@ -127,6 +127,7 @@ pub mod safety_transparency;
 pub mod sandbox;
 mod session_host;
 pub mod shell_contract;
+pub mod shell_listing;
 pub mod world;
 pub mod world_cache;
 pub mod world_compile;

@@ -197,11 +197,11 @@ Prints the versioned shell contract — the frame protocol every shell speaks �
 id world contract [--check <FILE> | --check-suite <FILE> [--json]]
 ```
 
-| Flag            | Argument  | Default  | Meaning                                                                                                                                                         |
-| --------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--check`       | file path | — (none) | Transcript to check. `-` reads stdin. Without `--check` or `--check-suite`, the command prints the shell contract itself. Conflicts with `--check-suite`.       |
-| `--check-suite` | file path | — (none) | Suite manifest to run: every shell's capability statement and recorded session, checked in one pass. `shell-suite` is the compatible first-party format; `id-shell-conformance-suite` opts into the strict external-author profile. Conflicts with `--check`. |
-| `--json`        | —         | off       | With `--check-suite`, emit a versioned `id-shell-conformance-report` JSON object. It binds the manifest bytes, embedded contract bytes and revision, each shell's declared artifact, target, capability statement and exclusions, and each recorded session's bytes. |
+| Flag            | Argument  | Default  | Meaning                                                                                                                                                                                                                                                              |
+| --------------- | --------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--check`       | file path | — (none) | Transcript to check. `-` reads stdin. Without `--check` or `--check-suite`, the command prints the shell contract itself. Conflicts with `--check-suite`.                                                                                                            |
+| `--check-suite` | file path | — (none) | Suite manifest to run: every shell's capability statement and recorded session, checked in one pass. `shell-suite` is the compatible first-party format; `id-shell-conformance-suite` opts into the strict external-author profile. Conflicts with `--check`.        |
+| `--json`        | —         | off      | With `--check-suite`, emit a versioned `id-shell-conformance-report` JSON object. It binds the manifest bytes, embedded contract bytes and revision, each shell's declared artifact, target, capability statement and exclusions, and each recorded session's bytes. |
 
 Behaviour: a transcript has one JSON object per line, of the form `{"from": "client"|"server", "frame": {...}}`. The check prints each violation.
 
@@ -249,6 +249,25 @@ This profile reuses the shipped checker; it does not add wire frames or change
 the rule that shells ignore unknown server frames.
 The permissive first-party `shell-suite` format reports `profile: "legacy"` and
 is not public certification evidence.
+
+### Listing a shell
+
+A shell author lists a shell by publishing a
+[`shell-listing.v1.schema.json`](../../contract/shell-listing.v1.schema.json)
+document as the payload of a signed program bundle with the
+`id-shell-listing-v1` category, on any program registry. The bundle's author
+key is the publisher, and the listing names the artifact and its digest, the
+source and licence, the targets, the exact contract pin, the capability
+statement and exclusions, and the digests of the strict-profile reports behind
+it. `id_worlds::shell_listing::inspect` is the reader's check. It shows a
+listing as currently compatible only when the reader trusts the publisher, the
+pin matches the reader's own contract, every cited report was fetched, matches
+the listing's artifact, target and statement and passed, and a registry was
+seen listing it within the reader's freshness window. A report carried in a
+listing is the publisher's self-report. A listing is discovery metadata: it is
+never downloaded and run, it grants no world or device authority, and
+delisting on one registry does not remove an installed shell. The example is
+[`contract/examples/public-shell/listing/`](../../contract/examples/public-shell/listing/listing.json).
 
 ## `measure`
 
