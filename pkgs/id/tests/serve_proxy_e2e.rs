@@ -504,7 +504,7 @@ async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail(
     let ack = endpoint.recv_typed_frame().await.unwrap().unwrap();
     assert_eq!(ack.ty, FrameType::ResumeAck);
     assert_eq!(
-        ResumeAck::from_frame(ack).unwrap().replay_through(),
+        ResumeAck::from_frame(&ack).unwrap().replay_through(),
         &[(3, 2), (5, 2)]
     );
     let replayed = [
