@@ -27,6 +27,12 @@
 //!   writer of record §4 is [`report_lines`] (step 2): one header
 //!   line carrying the #5894 harness fields, one summary line per
 //!   operation family, and one run-level line.
+//! - **Adversarial profiles are generator data too** (step 4). The
+//!   `garbage` modifier is a seeded [`GarbageStream`] of offered
+//!   inputs over an [`OpenLoopSchedule`]; the surface renders each
+//!   input in its own framing and reports [`OfferedLoadCounts`]. The
+//!   record §5 assertion vocabulary starts with [`healthy_within`],
+//!   which returns a verdict for the scenario to assert on.
 //!
 //! This module is `std`-only on purpose: integration tests reach it
 //! through `mod common;`, benches through a `#[path]` include, and
@@ -682,6 +688,199 @@ impl Profile {
             modifier,
             target_rate_per_sec: Some(target_rate_per_sec),
         }
+    }
+}
+
+/// The `garbage` modifier's invalid inputs (record §3: "malformed
+/// frames, wrong-version handshakes, truncated messages"; #5892
+/// scenario row 2, "truncated/invalid encodings" and the
+/// `M_bytes + 1` case). The generator picks the case; the surface
+/// renders it in its own framing, so one schedule drives every
+/// surface. Wrong-version handshakes are a connect-time case and
+/// arrive with the churn modifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GarbageCase {
+    /// A valid frame cut short.
+    Truncated,
+    /// Bytes that do not parse as the surface's encoding at all.
+    NotEncoded,
+    /// Well-formed encoding naming an operation the protocol lacks.
+    UnknownOperation,
+    /// A valid frame padded to one byte over the surface's cap.
+    AboveCap,
+}
+
+impl GarbageCase {
+    pub const ALL: [Self; 4] = [
+        Self::Truncated,
+        Self::NotEncoded,
+        Self::UnknownOperation,
+        Self::AboveCap,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Truncated => "truncated",
+            Self::NotEncoded => "not_encoded",
+            Self::UnknownOperation => "unknown_operation",
+            Self::AboveCap => "above_cap",
+        }
+    }
+}
+
+/// One offered input of a `garbage` stream. Valid inputs include
+/// the two in-cap boundary sizes (#5892 row 2: `M_bytes - 1` and
+/// `M_bytes` "follow normal semantics").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferedInput {
+    /// A valid operation at its natural size.
+    Valid,
+    /// A valid operation padded to exactly this many bytes.
+    ValidAtSize(usize),
+    Invalid(GarbageCase),
+}
+
+impl OfferedInput {
+    pub const fn is_valid(self) -> bool {
+        !matches!(self, Self::Invalid(_))
+    }
+}
+
+/// The deterministic input stream of the `garbage` modifier: a pure
+/// function of (seed, offer index), like the corpus. Every
+/// `invalid_every`-th offer is invalid (the catalogue's "1 in 10"),
+/// its case drawn from the seed; two fixed slots per
+/// `boundary_period` carry the in-cap boundary sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GarbageStream {
+    pub seed: u64,
+    pub invalid_every: u64,
+    /// The surface's frame cap in bytes (`M_bytes`).
+    pub cap: usize,
+    /// Offers per boundary cycle: slot 0 is `cap - 1` bytes, the
+    /// middle slot is exactly `cap`.
+    pub boundary_period: u64,
+}
+
+impl GarbageStream {
+    pub fn input_at(&self, index: u64) -> OfferedInput {
+        if self.invalid_every > 0 && index % self.invalid_every == self.invalid_every - 1 {
+            let draw = SplitMix64::new(
+                self.seed ^ 0x6A4B_A6E0_0000_0000 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            )
+            .next_u64();
+            let cases = GarbageCase::ALL;
+            let pick = usize::try_from(draw % u64::try_from(cases.len()).unwrap_or(1)).unwrap_or(0);
+            return OfferedInput::Invalid(cases[pick]);
+        }
+        if self.boundary_period > 1 {
+            let slot = index % self.boundary_period;
+            if slot == 0 {
+                return OfferedInput::ValidAtSize(self.cap.saturating_sub(1));
+            }
+            if slot == self.boundary_period / 2 {
+                return OfferedInput::ValidAtSize(self.cap);
+            }
+        }
+        OfferedInput::Valid
+    }
+}
+
+/// Pad a JSON text with trailing whitespace to exactly `len` bytes.
+/// JSON allows trailing whitespace, so the padded frame keeps its
+/// meaning: the size changes, the operation does not. Returns `None`
+/// when the frame is already longer than `len`.
+pub fn pad_json_to(frame: &str, len: usize) -> Option<String> {
+    let pad = len.checked_sub(frame.len())?;
+    let mut out = String::with_capacity(len);
+    out.push_str(frame);
+    out.extend(std::iter::repeat_n(' ', pad));
+    Some(out)
+}
+
+/// An open-loop offered-load schedule (record §1; #5892: "submits at
+/// the configured rate without slowing down in response to
+/// rejects"). Offer `i` is due `i / rate` seconds after the phase
+/// starts, whatever happened to offer `i - 1`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenLoopSchedule {
+    pub rate_per_sec: f64,
+    pub duration: Duration,
+}
+
+impl OpenLoopSchedule {
+    /// Offers in the phase: every offer due strictly before its end.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn offers(&self) -> u64 {
+        if self.rate_per_sec <= 0.0 {
+            return 0;
+        }
+        // Offers are due at 0, 1/rate, …; one due exactly at the end
+        // belongs to the next phase, hence the ceiling. The product is
+        // a non-negative count bounded by the phase.
+        (self.duration.as_secs_f64() * self.rate_per_sec).ceil() as u64
+    }
+
+    pub fn due_at(&self, index: u64) -> Duration {
+        #[allow(clippy::cast_precision_loss)]
+        let offset = index as f64 / self.rate_per_sec;
+        Duration::from_secs_f64(offset)
+    }
+}
+
+/// What an open-loop phase did with its offers (#5892: "records
+/// offered/admitted/rejected/completed counts"), split so a scenario
+/// can tell a correct refusal from a wrong answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfferedLoadCounts {
+    pub offered: u64,
+    /// Valid inputs answered normally.
+    pub admitted: u64,
+    /// Invalid inputs refused at the boundary, as expected.
+    pub rejected: u64,
+    /// Valid inputs refused, or invalid inputs answered as if valid.
+    pub misjudged: u64,
+    /// Offers with no answer before the drain deadline.
+    pub unanswered: u64,
+    /// Refusals per garbage case.
+    pub rejected_by_case: BTreeMap<GarbageCase, u64>,
+}
+
+impl OfferedLoadCounts {
+    pub fn summary_line(&self) -> String {
+        let mut line = format!(
+            "loadgen-offered offered={} admitted={} rejected={} misjudged={} unanswered={}",
+            self.offered, self.admitted, self.rejected, self.misjudged, self.unanswered,
+        );
+        for (case, count) in &self.rejected_by_case {
+            let _ = write!(line, " rejected_{}={count}", case.name());
+        }
+        line
+    }
+}
+
+/// The record §5 `healthy_within(<duration>)` assertion: retry the
+/// honest probe until it succeeds or the window closes. Returns how
+/// long recovery took, or the last probe failure.
+///
+/// # Errors
+///
+/// The probe's last error when it never succeeded inside `window`.
+pub fn healthy_within(
+    window: Duration,
+    retry_gap: Duration,
+    mut probe: impl FnMut() -> Result<(), OpError>,
+) -> Result<Duration, OpError> {
+    let start = std::time::Instant::now();
+    loop {
+        let last = match probe() {
+            Ok(()) => return Ok(start.elapsed()),
+            Err(error) => error,
+        };
+        if start.elapsed() + retry_gap > window {
+            return Err(last);
+        }
+        std::thread::sleep(retry_gap);
     }
 }
 
