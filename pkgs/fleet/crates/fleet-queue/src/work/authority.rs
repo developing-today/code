@@ -9,6 +9,14 @@
 //! There is deliberately no `Allowed` outcome: passing preflight is never a
 //! permission to write.
 //!
+//! [`decide_field_write`] is the whole AUTH-01 §5 decision. It runs the
+//! preflight, then the grant (the DSP-01 outcome the caller obtained),
+//! the DSP-08 source floor, the single resolved ref, the expected version
+//! or external revision, the reason code's permitted effect, visibility,
+//! and the confirmation for high-impact writes. It is still a pure
+//! function: no adapter calls it yet, nothing is enforced, and the
+//! migration's audit-only stage comes first (design §11).
+//!
 //! AUTH-04: a Fleet-managed section inside a GitHub issue/PR body may be
 //! mirrored only under an honest write guarantee. The GitHub body
 //! update contract documents PATCH with a replacement body, but no
@@ -169,6 +177,250 @@ pub fn check_field_ownership(
         matrix_version: FIELD_AUTHORITY_SCHEMA_VERSION,
         disposition,
     }
+}
+
+/// The provider object a GitHub write targets, after HYD-02 style
+/// resolution. A bare number or a ref that could name either an issue
+/// or a PR is not resolved: the resolver returns zero or several
+/// candidates, and [`decide_field_write`] refuses anything but one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRef {
+    /// Provider name, for example `github`.
+    pub provider: String,
+    /// Provider host, for example `github.com`.
+    pub host: String,
+    /// Stable repository id (not the `owner/repo` name, which can move).
+    pub repository_id: String,
+    /// Issue or pull request; never guessed from the number.
+    pub kind: ResourceKind,
+    /// The provider's id for the object within the repository.
+    pub remote_id: String,
+}
+
+/// The kind of provider object a resolved ref names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceKind {
+    Issue,
+    PullRequest,
+}
+
+/// The single place an allowed write lands. An allowed write has
+/// exactly one target: classes never propagate (AUTH-01 §3), so a queue
+/// title write never also renames the GitHub issue or PR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteTarget {
+    /// The Fleet queue row (descriptive fields, status reason, provenance).
+    FleetRow,
+    /// The Fleet journal, as a private note.
+    PrivateJournal,
+    /// One resolved GitHub object, through `fleet gh`.
+    GitHub(ResolvedRef),
+    /// One GitHub Project item, written by the configured sole writer.
+    Project(ResolvedRef),
+}
+
+/// Refusals for AUTH-01 §5 steps 5–10, after the ownership stage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldWriteRefusal {
+    /// Steps 1–4, as decided by [`check_field_ownership`].
+    Ownership(OwnershipRefusal),
+    /// Step 5: DSP-01 refused; carries its sub-reason.
+    GrantMissing(super::operations::AuthorizationError),
+    /// Step 6: the request's source is below the DSP-08 floor.
+    FloorNotMet,
+    /// Step 7: a GitHub or Project write without exactly one resolved ref.
+    AmbiguousResourceRef,
+    /// Step 8: the Fleet row version differs from the expected one, or
+    /// either is missing. `current` is the row version, never a value.
+    VersionConflict { current: Option<String> },
+    /// Step 8: the external revision moved since the caller read it, or
+    /// either revision is missing. `current` is the revision the adapter read.
+    ExternalRevisionStale { current: Option<String> },
+    /// Step 9: the reason code does not permit the attempted effect.
+    EffectNotPermitted,
+    /// Step 10: a note that is not private, or a status reason that is
+    /// not a registry code (free text, including note text, is refused).
+    VisibilityViolation,
+}
+
+impl FieldWriteRefusal {
+    /// Stable wire code from AUTH-01 §10. Never carries field contents.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Ownership(refusal) => refusal.code(),
+            Self::GrantMissing(_) => "GRANT_MISSING",
+            Self::FloorNotMet => "FLOOR_NOT_MET",
+            Self::AmbiguousResourceRef => "AMBIGUOUS_RESOURCE_REF",
+            Self::VersionConflict { .. } => "VERSION_CONFLICT",
+            Self::ExternalRevisionStale { .. } => "EXTERNAL_REVISION_STALE",
+            Self::EffectNotPermitted => "EFFECT_NOT_PERMITTED",
+            Self::VisibilityViolation => "VISIBILITY_VIOLATION",
+        }
+    }
+}
+
+/// Result of the full AUTH-01 decision. `Routed` and
+/// `ConfirmationRequired` are results, not errors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldWriteDisposition {
+    /// Every check passed; the write may land on exactly this target.
+    Allowed(WriteTarget),
+    /// Another authority owns the field and must run its own checks.
+    Routed(FieldOwner),
+    /// A high-impact write needs a confirmation bound to the same
+    /// operation id and this preview digest.
+    ConfirmationRequired { preview_digest: String },
+    /// The first failed check, most basic first.
+    Refused(FieldWriteRefusal),
+}
+
+/// Every decision records the matrix version it applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldWriteDecision {
+    pub matrix_version: &'static str,
+    pub disposition: FieldWriteDisposition,
+}
+
+/// Trusted policy data (AUTH-01 §9), never request payload.
+pub struct FieldWritePolicy<'a> {
+    pub ownership: FieldOwnershipPolicy<'a>,
+    /// The closed status-code registry a public status reason must use.
+    pub status_reason_registry: &'a [&'a str],
+}
+
+/// A confirmation the principal sent back for a previewed write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldWriteConfirmation<'a> {
+    pub operation_id: &'a str,
+    pub preview_digest: &'a str,
+}
+
+/// The write request after the trusted adapter has evaluated the inputs
+/// it owns. The grant and floor are outcomes the caller obtained from
+/// DSP-01 and DSP-08; this function does not choose a verb or a floor,
+/// so it adds no authorization rule of its own.
+pub struct FieldWriteRequest<'a> {
+    /// Steps 1–4 inputs.
+    pub ownership: FieldOwnershipRequest<'a>,
+    /// Step 5: DSP-01 `authorize(principal, verb, repo)` for the §8 verb.
+    pub grant: Result<(), super::operations::AuthorizationError>,
+    /// Step 6: whether the request's source meets the DSP-08 floor.
+    pub source_floor_met: bool,
+    /// Step 7: every candidate the resolver returned for the target.
+    pub resource_candidates: &'a [ResolvedRef],
+    /// Step 8: the version or external revision the caller read.
+    pub expected_version: Option<&'a str>,
+    /// Step 8: the row version, or the revision the adapter read just
+    /// before the call.
+    pub current_version: Option<&'a str>,
+    /// Step 9: the reason code and the effect it is asked to produce.
+    pub reason: super::contracts::ReasonCode,
+    pub effect: super::contracts::FieldEffectKind,
+    /// Step 10: requested visibility, and the status code for a public
+    /// status reason.
+    pub visibility: super::journal::JournalVisibility,
+    pub status_reason_value: Option<&'a str>,
+    /// Step 11: whether the adapter classed this write as high impact
+    /// (close or reopen, removing an unblocking relation, or owner
+    /// policy), the digest of the preview, and any confirmation received.
+    pub high_impact: bool,
+    pub preview_digest: &'a str,
+    pub confirmation: Option<FieldWriteConfirmation<'a>>,
+}
+
+/// AUTH-01 §5, all eleven steps, stopping at the first failure. Pure:
+/// no store, journal, outbox or remote effect, so a dry run returns the
+/// same result as the real request. Authority must be decided again at
+/// intent write and just before any remote call.
+pub fn decide_field_write(
+    policy: &FieldWritePolicy<'_>,
+    request: &FieldWriteRequest<'_>,
+) -> FieldWriteDecision {
+    let disposition = decide_disposition(policy, request);
+    FieldWriteDecision {
+        matrix_version: FIELD_AUTHORITY_SCHEMA_VERSION,
+        disposition,
+    }
+}
+
+fn decide_disposition(
+    policy: &FieldWritePolicy<'_>,
+    request: &FieldWriteRequest<'_>,
+) -> FieldWriteDisposition {
+    use FieldWriteDisposition::{Allowed, ConfirmationRequired, Refused, Routed};
+    use FieldWriteRefusal::*;
+    let ownership = check_field_ownership(&policy.ownership, &request.ownership);
+    let class = match (ownership.disposition, request.ownership.field_class) {
+        (OwnershipDisposition::Refused(refusal), _) => return Refused(Ownership(refusal)),
+        (OwnershipDisposition::Routed(owner), _) => return Routed(owner),
+        (OwnershipDisposition::RequiresAuthorization, Some(class)) => class,
+        // Ownership only reports RequiresAuthorization for a classified field.
+        (OwnershipDisposition::RequiresAuthorization, None) => {
+            return Refused(Ownership(OwnershipRefusal::FieldUnclassified));
+        }
+    };
+    if let Err(error) = request.grant {
+        return Refused(GrantMissing(error));
+    }
+    if !request.source_floor_met {
+        return Refused(FloorNotMet);
+    }
+    let external = matches!(class, FieldClass::GitHubResource | FieldClass::ProjectField);
+    let target = match class {
+        FieldClass::GitHubResource | FieldClass::ProjectField => {
+            let [resolved] = request.resource_candidates else {
+                return Refused(AmbiguousResourceRef);
+            };
+            if class == FieldClass::GitHubResource {
+                WriteTarget::GitHub(resolved.clone())
+            } else {
+                WriteTarget::Project(resolved.clone())
+            }
+        }
+        FieldClass::FleetNote => WriteTarget::PrivateJournal,
+        _ => WriteTarget::FleetRow,
+    };
+    let current = request.current_version.map(str::to_string);
+    let versions_match = matches!(
+        (request.expected_version, request.current_version),
+        (Some(expected), Some(current)) if !expected.trim().is_empty() && expected == current
+    );
+    if !versions_match {
+        return Refused(if external {
+            ExternalRevisionStale { current }
+        } else {
+            VersionConflict { current }
+        });
+    }
+    if request.reason.check_field_effect(request.effect).is_err() {
+        return Refused(EffectNotPermitted);
+    }
+    let visible = match class {
+        FieldClass::FleetNote => request.visibility == super::journal::JournalVisibility::Private,
+        FieldClass::PublicStatusReason => request
+            .status_reason_value
+            .is_some_and(|value| policy.status_reason_registry.contains(&value)),
+        _ => true,
+    };
+    if !visible {
+        return Refused(VisibilityViolation);
+    }
+    if request.high_impact {
+        let confirmed = request.confirmation.is_some_and(|confirmation| {
+            !request.preview_digest.is_empty()
+                && confirmation.preview_digest == request.preview_digest
+                && request
+                    .ownership
+                    .operation_id
+                    .is_some_and(|id| !id.trim().is_empty() && id == confirmation.operation_id)
+        });
+        if !confirmed {
+            return ConfirmationRequired {
+                preview_digest: request.preview_digest.to_string(),
+            };
+        }
+    }
+    Allowed(target)
 }
 
 /// The exact start marker of a Fleet-managed body section.
@@ -692,6 +944,476 @@ mod tests {
         assert_eq!(
             check_field_ownership(&policy, &req).disposition,
             RequiresAuthorization
+        );
+    }
+
+    // ---- AUTH-01 §5 steps 5–11: decide_field_write ----
+
+    use super::super::contracts::{FieldEffectKind, ReasonCode};
+    use super::super::journal::JournalVisibility;
+    use super::super::operations::AuthorizationError;
+
+    const REGISTRY: &[&str] = &["blocked", "waiting_on_review", "in_progress"];
+
+    fn resolved(kind: ResourceKind, remote_id: &str) -> ResolvedRef {
+        ResolvedRef {
+            provider: "github".into(),
+            host: "github.com".into(),
+            repository_id: "R_1".into(),
+            kind,
+            remote_id: remote_id.into(),
+        }
+    }
+
+    fn write_policy(writer: Option<&str>) -> FieldWritePolicy<'_> {
+        FieldWritePolicy {
+            ownership: FieldOwnershipPolicy {
+                project_writer_principal_ref: writer,
+            },
+            status_reason_registry: REGISTRY,
+        }
+    }
+
+    /// A request that passes every step for a Fleet descriptive field.
+    fn write<'a>(
+        principal: &'a super::super::contracts::AuthenticatedPrincipal,
+        field_class: FieldClass,
+        candidates: &'a [ResolvedRef],
+    ) -> FieldWriteRequest<'a> {
+        FieldWriteRequest {
+            ownership: FieldOwnershipRequest {
+                principal: Some(principal),
+                operation_id: Some("op-1"),
+                field_class: Some(field_class),
+                at_creation: false,
+                dry_run: false,
+            },
+            grant: Ok(()),
+            source_floor_met: true,
+            resource_candidates: candidates,
+            expected_version: Some("v7"),
+            current_version: Some("v7"),
+            reason: ReasonCode::ManualExactUrgency,
+            effect: FieldEffectKind::Base,
+            visibility: JournalVisibility::Private,
+            status_reason_value: None,
+            high_impact: false,
+            preview_digest: "",
+            confirmation: None,
+        }
+    }
+
+    fn disposition(
+        policy: &FieldWritePolicy<'_>,
+        req: &FieldWriteRequest<'_>,
+    ) -> FieldWriteDisposition {
+        let decision = decide_field_write(policy, req);
+        assert_eq!(decision.matrix_version, FIELD_AUTHORITY_SCHEMA_VERSION);
+        decision.disposition
+    }
+
+    fn refused(refusal: FieldWriteRefusal) -> FieldWriteDisposition {
+        FieldWriteDisposition::Refused(refusal)
+    }
+
+    /// Oracle: AUTH-01 §3 consequence 1. An allowed queue title write has
+    /// exactly one target, the queue row, even when the caller also holds a
+    /// resolved ref to the PR the title was seeded from.
+    #[test]
+    fn pmo_auth_queue_title_does_not_mutate_pr_title() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let pr = [resolved(ResourceKind::PullRequest, "42")];
+        for candidates in [&[][..], &pr[..]] {
+            assert_eq!(
+                disposition(
+                    &policy,
+                    &write(&agent, FieldClass::FleetDescriptive, candidates)
+                ),
+                FieldWriteDisposition::Allowed(WriteTarget::FleetRow)
+            );
+        }
+        // Renaming the PR is its own github_resource write, with its own target.
+        assert_eq!(
+            disposition(&policy, &write(&agent, FieldClass::GitHubResource, &pr)),
+            FieldWriteDisposition::Allowed(WriteTarget::GitHub(pr[0].clone()))
+        );
+    }
+
+    /// Oracle: AUTH-01 §6. A bare number resolves to nothing and an
+    /// issue-or-PR ref resolves to two candidates; both fail at step 7,
+    /// before any version is compared.
+    #[test]
+    fn pmo_auth_ambiguous_github_ref_refused() {
+        let agent = agent();
+        let both = [
+            resolved(ResourceKind::Issue, "42"),
+            resolved(ResourceKind::PullRequest, "42"),
+        ];
+        for writer in [None, Some("agent")] {
+            let policy = write_policy(writer);
+            for class in [FieldClass::GitHubResource, FieldClass::ProjectField] {
+                if class == FieldClass::ProjectField && writer.is_none() {
+                    continue;
+                }
+                for candidates in [&[][..], &both[..]] {
+                    let mut req = write(&agent, class, candidates);
+                    req.current_version = Some("moved");
+                    assert_eq!(
+                        disposition(&policy, &req),
+                        refused(FieldWriteRefusal::AmbiguousResourceRef)
+                    );
+                }
+            }
+        }
+        let one = [resolved(ResourceKind::Issue, "42")];
+        assert_eq!(
+            disposition(
+                &write_policy(Some("agent")),
+                &write(&agent, FieldClass::ProjectField, &one)
+            ),
+            FieldWriteDisposition::Allowed(WriteTarget::Project(one[0].clone()))
+        );
+    }
+
+    /// Oracle: AUTH-01 §5 step 8. A missing version is a conflict, never
+    /// "latest wins"; GitHub and Project fields report a stale external
+    /// revision, Fleet fields a row version conflict.
+    #[test]
+    fn pmo_auth_stale_external_revision_refused() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let one = [resolved(ResourceKind::Issue, "42")];
+        for (expected, current) in [
+            (Some("r1"), Some("r2")),
+            (None, Some("r2")),
+            (Some("r1"), None),
+            (None, None),
+            (Some(""), Some("")),
+        ] {
+            let mut req = write(&agent, FieldClass::GitHubResource, &one);
+            req.expected_version = expected;
+            req.current_version = current;
+            assert_eq!(
+                disposition(&policy, &req),
+                refused(FieldWriteRefusal::ExternalRevisionStale {
+                    current: current.map(str::to_string)
+                })
+            );
+            let mut req = write(&agent, FieldClass::FleetDescriptive, &[]);
+            req.expected_version = expected;
+            req.current_version = current;
+            assert_eq!(
+                disposition(&policy, &req),
+                refused(FieldWriteRefusal::VersionConflict {
+                    current: current.map(str::to_string)
+                })
+            );
+        }
+    }
+
+    /// Oracle: AUTH-01 §6 "status reason leaks note". The status reason has
+    /// no text input: note text offered as a status value is refused, and
+    /// neither the decision nor its wire code carries any of the text.
+    #[test]
+    fn pmo_auth_status_reason_never_carries_note_text() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let note = "private: waiting on the landlord's lawyer";
+        for value in [
+            Some(note),
+            None,
+            Some(""),
+            Some("Blocked"),
+            Some("blocked "),
+        ] {
+            let mut req = write(&agent, FieldClass::PublicStatusReason, &[]);
+            req.status_reason_value = value;
+            req.visibility = JournalVisibility::PublicProjection;
+            let decision = decide_field_write(&policy, &req);
+            assert_eq!(
+                decision.disposition,
+                refused(FieldWriteRefusal::VisibilityViolation)
+            );
+            assert!(!format!("{decision:?}").contains("landlord"));
+            assert_eq!(
+                FieldWriteRefusal::VisibilityViolation.code(),
+                "VISIBILITY_VIOLATION"
+            );
+        }
+        let mut req = write(&agent, FieldClass::PublicStatusReason, &[]);
+        req.status_reason_value = Some("blocked");
+        assert_eq!(
+            disposition(&policy, &req),
+            FieldWriteDisposition::Allowed(WriteTarget::FleetRow)
+        );
+        // A note may only be written private.
+        for visibility in [
+            JournalVisibility::Internal,
+            JournalVisibility::PublicProjection,
+        ] {
+            let mut req = write(&agent, FieldClass::FleetNote, &[]);
+            req.visibility = visibility;
+            assert_eq!(
+                disposition(&policy, &req),
+                refused(FieldWriteRefusal::VisibilityViolation)
+            );
+        }
+        assert_eq!(
+            disposition(&policy, &write(&agent, FieldClass::FleetNote, &[])),
+            FieldWriteDisposition::Allowed(WriteTarget::PrivateJournal)
+        );
+    }
+
+    /// Oracle: AUTH-01 §5 step 2 holds through the full decision.
+    #[test]
+    fn pmo_auth_missing_operation_id_refused() {
+        let agent = agent();
+        let policy = write_policy(None);
+        for operation_id in [None, Some(""), Some("  ")] {
+            let mut req = write(&agent, FieldClass::FleetDescriptive, &[]);
+            req.ownership.operation_id = operation_id;
+            assert_eq!(
+                disposition(&policy, &req),
+                refused(FieldWriteRefusal::Ownership(
+                    OwnershipRefusal::OperationIdRequired
+                ))
+            );
+        }
+    }
+
+    /// Oracle: AUTH-01 §3. An unknown field is never a free-form Fleet field.
+    #[test]
+    fn pmo_auth_unclassified_field_refused() {
+        let agent = agent();
+        let mut req = write(&agent, FieldClass::FleetDescriptive, &[]);
+        req.ownership.field_class = None;
+        assert_eq!(
+            disposition(&write_policy(None), &req),
+            refused(FieldWriteRefusal::Ownership(
+                OwnershipRefusal::FieldUnclassified
+            ))
+        );
+    }
+
+    /// Oracle: AUTH-01 §3. Provenance is written once, at creation.
+    #[test]
+    fn pmo_auth_creation_provenance_write_once() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let mut req = write(&agent, FieldClass::CreationProvenance, &[]);
+        assert_eq!(
+            disposition(&policy, &req),
+            refused(FieldWriteRefusal::Ownership(
+                OwnershipRefusal::ProvenanceWriteOnce
+            ))
+        );
+        req.ownership.at_creation = true;
+        assert_eq!(
+            disposition(&policy, &req),
+            FieldWriteDisposition::Allowed(WriteTarget::FleetRow)
+        );
+    }
+
+    /// Oracle: AUTH-01 §3 consequence 2. Routed is not allowed, whatever
+    /// grant the caller holds.
+    #[test]
+    fn pmo_auth_routed_classes_are_never_allowed() {
+        let agent = agent();
+        let policy = write_policy(Some("agent"));
+        for (class, owner) in [
+            (FieldClass::FleetLifecycle, FieldOwner::Lifecycle),
+            (FieldClass::FleetPriority, FieldOwner::Priority),
+            (FieldClass::FleetRelation, FieldOwner::Relations),
+            (FieldClass::GitHubManagedSection, FieldOwner::ManagedSection),
+            (FieldClass::GitHubManagedComment, FieldOwner::ManagedComment),
+        ] {
+            assert_eq!(
+                disposition(&policy, &write(&agent, class, &[])),
+                FieldWriteDisposition::Routed(owner)
+            );
+        }
+    }
+
+    /// Oracle: AUTH-01 §5. Exhaust steps 5–10 over a finite model: the
+    /// refusal is always the earliest failing step, and a request with no
+    /// failure is allowed on exactly one target.
+    #[test]
+    fn pmo_auth_refusal_order_is_most_basic_first() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let one = [resolved(ResourceKind::Issue, "9")];
+        let both = [
+            resolved(ResourceKind::Issue, "9"),
+            resolved(ResourceKind::PullRequest, "9"),
+        ];
+        for grant_ok in [false, true] {
+            for floor in [false, true] {
+                for ref_ok in [false, true] {
+                    for version_ok in [false, true] {
+                        for effect_ok in [false, true] {
+                            let candidates: &[ResolvedRef] = if ref_ok { &one } else { &both };
+                            let mut req = write(&agent, FieldClass::GitHubResource, candidates);
+                            if !grant_ok {
+                                req.grant = Err(AuthorizationError::VerbDenied);
+                            }
+                            req.source_floor_met = floor;
+                            if !version_ok {
+                                req.current_version = Some("v8");
+                            }
+                            if !effect_ok {
+                                req.reason = ReasonCode::ProjectionEcho;
+                            }
+                            let expected = if !grant_ok {
+                                refused(FieldWriteRefusal::GrantMissing(
+                                    AuthorizationError::VerbDenied,
+                                ))
+                            } else if !floor {
+                                refused(FieldWriteRefusal::FloorNotMet)
+                            } else if !ref_ok {
+                                refused(FieldWriteRefusal::AmbiguousResourceRef)
+                            } else if !version_ok {
+                                refused(FieldWriteRefusal::ExternalRevisionStale {
+                                    current: Some("v8".into()),
+                                })
+                            } else if !effect_ok {
+                                refused(FieldWriteRefusal::EffectNotPermitted)
+                            } else {
+                                FieldWriteDisposition::Allowed(WriteTarget::GitHub(one[0].clone()))
+                            };
+                            assert_eq!(disposition(&policy, &req), expected);
+                        }
+                    }
+                }
+            }
+        }
+        // Step 9 before step 10, on a class that has a visibility rule.
+        let mut req = write(&agent, FieldClass::FleetNote, &[]);
+        req.reason = ReasonCode::ProjectionEcho;
+        req.visibility = JournalVisibility::PublicProjection;
+        assert_eq!(
+            disposition(&policy, &req),
+            refused(FieldWriteRefusal::EffectNotPermitted)
+        );
+        // Steps 1–4 come before the grant: an unauthenticated request with
+        // no grant reports UNAUTHENTICATED.
+        let mut req = write(&agent, FieldClass::FleetDescriptive, &[]);
+        req.ownership.principal = None;
+        req.grant = Err(AuthorizationError::NoGrant);
+        req.source_floor_met = false;
+        assert_eq!(
+            disposition(&policy, &req),
+            refused(FieldWriteRefusal::Ownership(
+                OwnershipRefusal::Unauthenticated
+            ))
+        );
+        for (refusal, code) in [
+            (
+                FieldWriteRefusal::GrantMissing(AuthorizationError::ResourceDenied),
+                "GRANT_MISSING",
+            ),
+            (FieldWriteRefusal::FloorNotMet, "FLOOR_NOT_MET"),
+            (
+                FieldWriteRefusal::AmbiguousResourceRef,
+                "AMBIGUOUS_RESOURCE_REF",
+            ),
+            (
+                FieldWriteRefusal::VersionConflict { current: None },
+                "VERSION_CONFLICT",
+            ),
+            (
+                FieldWriteRefusal::ExternalRevisionStale { current: None },
+                "EXTERNAL_REVISION_STALE",
+            ),
+            (
+                FieldWriteRefusal::EffectNotPermitted,
+                "EFFECT_NOT_PERMITTED",
+            ),
+            (
+                FieldWriteRefusal::VisibilityViolation,
+                "VISIBILITY_VIOLATION",
+            ),
+            (
+                FieldWriteRefusal::Ownership(OwnershipRefusal::ProjectSoleWriter),
+                "PROJECT_SOLE_WRITER",
+            ),
+        ] {
+            assert_eq!(refusal.code(), code);
+        }
+    }
+
+    /// Oracle: AUTH-01 §5. A dry run runs every step and returns what the
+    /// real request would; the decision is pure, so repeating it is equal.
+    #[test]
+    fn pmo_auth_dry_run_has_no_effect() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let one = [resolved(ResourceKind::Issue, "42")];
+        for class in [
+            FieldClass::FleetDescriptive,
+            FieldClass::FleetNote,
+            FieldClass::GitHubResource,
+            FieldClass::ProjectField,
+        ] {
+            for stale in [false, true] {
+                let mut real = write(&agent, class, &one);
+                if stale {
+                    real.current_version = Some("other");
+                }
+                let mut dry = write(&agent, class, &one);
+                dry.ownership.dry_run = true;
+                dry.ownership.operation_id = None;
+                dry.current_version = real.current_version;
+                let first = decide_field_write(&policy, &dry);
+                assert_eq!(first, decide_field_write(&policy, &dry));
+                assert_eq!(first, decide_field_write(&policy, &real));
+            }
+        }
+    }
+
+    /// Oracle: AUTH-01 §8. A high-impact write is confirmed only by a
+    /// confirmation bound to the same operation id and preview digest.
+    #[test]
+    fn pmo_auth_high_impact_write_requires_bound_confirmation() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let one = [resolved(ResourceKind::Issue, "42")];
+        let required = FieldWriteDisposition::ConfirmationRequired {
+            preview_digest: "sha256:preview".into(),
+        };
+        for confirmation in [
+            None,
+            Some(FieldWriteConfirmation {
+                operation_id: "op-2",
+                preview_digest: "sha256:preview",
+            }),
+            Some(FieldWriteConfirmation {
+                operation_id: "op-1",
+                preview_digest: "sha256:other",
+            }),
+        ] {
+            let mut req = write(&agent, FieldClass::GitHubResource, &one);
+            req.high_impact = true;
+            req.preview_digest = "sha256:preview";
+            req.confirmation = confirmation;
+            assert_eq!(disposition(&policy, &req), required);
+        }
+        let mut req = write(&agent, FieldClass::GitHubResource, &one);
+        req.high_impact = true;
+        req.preview_digest = "sha256:preview";
+        req.confirmation = Some(FieldWriteConfirmation {
+            operation_id: "op-1",
+            preview_digest: "sha256:preview",
+        });
+        assert_eq!(
+            disposition(&policy, &req),
+            FieldWriteDisposition::Allowed(WriteTarget::GitHub(one[0].clone()))
+        );
+        // A refusal still comes before the confirmation step.
+        req.source_floor_met = false;
+        assert_eq!(
+            disposition(&policy, &req),
+            refused(FieldWriteRefusal::FloorNotMet)
         );
     }
 
