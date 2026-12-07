@@ -182,6 +182,15 @@ in
         };
       }
       {
+        # Twice-weekly ID restore drills (#13744): run as the data owner,
+        # only after the host data root has been initialized.
+        home-manager.users.user = {
+          imports = [ ../home/id-host-drill.nix ];
+          services.id-host-drill.enable = true;
+          services.id-host-drill.package = inputs.self.packages.x86_64-linux.id-web;
+        };
+      }
+      {
         # Codex remote control (code#1685, dezren39/nix#1028): the
         # Codex app-server daemon with remote control enabled, declared
         # in this flake (nixos/home/codex-remote-control.nix) as a
