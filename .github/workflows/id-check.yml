@@ -89,7 +89,7 @@ jobs:
     outputs:
       checks: ${{ steps.list.outputs.checks }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Synthetic Git fixtures only: no Cargo build or live mutation harness.
       - name: Test planted-bug preflight safety refusals
@@ -163,7 +163,7 @@ jobs:
       matrix:
         check: ${{ fromJSON(needs.guard.outputs.checks) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Source-snapshot integrity guard (#1569): manifest the pkgs/id
       # tree at checkout; the verify step below compares the nix store
@@ -227,7 +227,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -254,7 +254,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           extra-conf: |
@@ -307,7 +307,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Source-snapshot integrity guard (#1569): see check_each above.
       - name: Snapshot pkgs/id source at checkout
         run: .github/scripts/check-id-source-snapshot.sh snapshot "$GITHUB_WORKSPACE" "$RUNNER_TEMP/id-source-manifest.txt"
@@ -404,7 +404,7 @@ jobs:
       # or a named failure is attachable to the issue, not scrollback.
       - name: Upload flake check log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: id-check-flake-check-log
           path: flake-check.log
