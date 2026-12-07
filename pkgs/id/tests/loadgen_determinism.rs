@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
-    OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target, Throughput,
-    Workload, healthy_within, honest_throughput_at_least, no_wedge, pad_json_to, state_bounded,
+    Modifier, OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target,
+    TargetLocation, Throughput, Workload, guard_target, healthy_within, honest_throughput_at_least,
+    no_wedge, pad_json_to, state_bounded,
 };
 
 #[test]
@@ -79,6 +80,7 @@ fn spec(seed: u64) -> RunSpec {
         scale: "S0".to_owned(),
         surface: Surface::InProcess,
         actors: 3,
+        operator_allows_remote: false,
     }
 }
 
@@ -311,4 +313,69 @@ fn honest_throughput_compares_rates_not_counts() {
         window: Duration::ZERO,
     };
     assert!(empty.per_sec() <= 0.0);
+}
+
+#[test]
+fn a_target_is_loopback_only_when_every_address_is() {
+    let local: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let local6: std::net::IpAddr = "::1".parse().unwrap();
+    let lan: std::net::IpAddr = "192.168.1.20".parse().unwrap();
+    assert_eq!(
+        TargetLocation::of_addresses([local, local6]),
+        TargetLocation::Loopback
+    );
+    assert_eq!(
+        TargetLocation::of_addresses([local, lan]),
+        TargetLocation::Remote
+    );
+    // No address is no proof of loopback.
+    assert_eq!(TargetLocation::of_addresses([]), TargetLocation::Remote);
+}
+
+#[test]
+fn an_adversarial_profile_refuses_a_remote_target_without_the_operator_flag() {
+    let attack = Profile::adversarial("garbage", Modifier::Garbage, 128.0);
+    let honest = Profile::honest("honest-s0");
+    assert_eq!(
+        guard_target(&attack, TargetLocation::Remote, false),
+        Err(OpError::RemoteTargetRefused)
+    );
+    assert_eq!(guard_target(&attack, TargetLocation::Remote, true), Ok(()));
+    assert_eq!(
+        guard_target(&attack, TargetLocation::Loopback, false),
+        Ok(())
+    );
+    // Honest measurement of a remote server needs no flag.
+    assert_eq!(guard_target(&honest, TargetLocation::Remote, false), Ok(()));
+}
+
+/// A target that reports a remote location and must never be dialed.
+struct RemoteTarget;
+
+impl Target<()> for RemoteTarget {
+    fn connect(&mut self, _seed: u64, _actor: &Actor) -> Result<(), OpError> {
+        panic!("the guard must refuse before any connection");
+    }
+
+    fn location(&self) -> TargetLocation {
+        TargetLocation::Remote
+    }
+
+    fn execute(&mut self, _: &mut (), _: OpKind, _: &[u8]) -> Result<Duration, OpError> {
+        unreachable!()
+    }
+
+    fn disconnect(&mut self, (): ()) -> Result<(), OpError> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn the_scheduler_applies_the_guard_before_connecting() {
+    let mut attack = spec(11);
+    attack.profile.modifier = Modifier::Churn;
+    assert_eq!(
+        common::loadgen::run(&mut RemoteTarget, &attack),
+        Err(OpError::RemoteTargetRefused)
+    );
 }

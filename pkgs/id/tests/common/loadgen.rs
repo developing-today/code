@@ -1061,6 +1061,58 @@ pub fn healthy_within(
     }
 }
 
+/// Where a target's server runs, as invariant 3 judges it: on this
+/// machine's loopback (the run-created fixtures) or anywhere else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetLocation {
+    Loopback,
+    Remote,
+}
+
+impl TargetLocation {
+    /// Loopback only when every address the target is reached at is a
+    /// loopback address; no addresses at all is not proof of loopback.
+    pub fn of_addresses(addresses: impl IntoIterator<Item = std::net::IpAddr>) -> Self {
+        let mut any = false;
+        for address in addresses {
+            if !address.is_loopback() {
+                return Self::Remote;
+            }
+            any = true;
+        }
+        if any { Self::Loopback } else { Self::Remote }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Loopback => "loopback",
+            Self::Remote => "remote",
+        }
+    }
+}
+
+/// Invariant 3: no adversarial profile runs against a target off
+/// loopback unless the run configuration carries the operator's
+/// explicit flag. Honest profiles may measure any target.
+///
+/// # Errors
+///
+/// [`OpError::RemoteTargetRefused`] for an adversarial profile aimed
+/// at a remote target without the flag.
+pub fn guard_target(
+    profile: &Profile,
+    location: TargetLocation,
+    operator_allows_remote: bool,
+) -> Result<(), OpError> {
+    if profile.modifier != Modifier::None
+        && location == TargetLocation::Remote
+        && !operator_allows_remote
+    {
+        return Err(OpError::RemoteTargetRefused);
+    }
+    Ok(())
+}
+
 /// The interface surface a run drives (record §2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
@@ -1106,6 +1158,11 @@ pub struct RunSpec {
     pub scale: String,
     pub surface: Surface,
     pub actors: u32,
+    /// The explicit operator flag of invariant 3: without it an
+    /// adversarial profile refuses a target that is not on loopback.
+    /// Constructors leave it off; only a run configuration that sets
+    /// it on purpose can aim an attack at another host.
+    pub operator_allows_remote: bool,
 }
 
 /// One of the #5894 scales, as data (standard server baseline
@@ -1207,6 +1264,7 @@ impl RunSpec {
             scale: scale.name.to_owned(),
             surface,
             actors: scale.connected_clients,
+            operator_allows_remote: false,
         }
     }
 
@@ -1280,6 +1338,9 @@ pub enum OpError {
     /// open-loop pacing is the DoS consumers' executor work
     /// (record implementation order, step 4).
     UnsupportedPacing,
+    /// Invariant 3: an adversarial profile was aimed at a target off
+    /// loopback without the operator's explicit flag.
+    RemoteTargetRefused,
     /// The operation itself failed; the run records it and
     /// continues (record §4: errors are measurement, not verdicts).
     /// Counted as [`ErrorClass::Unclassified`].
@@ -1302,6 +1363,10 @@ impl fmt::Display for OpError {
             OpError::UnsupportedPacing => {
                 write!(f, "this step's scheduler executes closed-loop runs only")
             }
+            OpError::RemoteTargetRefused => write!(
+                f,
+                "an adversarial profile refuses a remote target without the operator's explicit flag"
+            ),
             OpError::Failed(msg) => write!(f, "operation failed: {msg}"),
             OpError::Rejected { class, message } => {
                 write!(f, "operation failed ({}): {message}", class.name())
@@ -1322,6 +1387,13 @@ pub trait Target<S> {
     ///
     /// Fails when the surface cannot establish the actor's session.
     fn connect(&mut self, seed: u64, actor: &Actor) -> Result<S, OpError>;
+
+    /// Where the target's server runs (invariant 3). The in-process
+    /// and run-created loopback fixtures keep this default; a surface
+    /// that can be pointed at another host reports what it dials.
+    fn location(&self) -> TargetLocation {
+        TargetLocation::Loopback
+    }
 
     /// Execute one operation of the run's stream, returning its
     /// latency. `Err(OpError::Unsupported)` refuses the operation
@@ -1426,6 +1498,8 @@ impl RunSummary {
 ///
 /// # Errors
 ///
+/// - [`OpError::RemoteTargetRefused`] for an adversarial profile
+///   aimed off loopback without the operator's flag (invariant 3).
 /// - [`OpError::UnsupportedPacing`] for an open-loop profile (see
 ///   the variant: this step's executor is closed-loop).
 /// - [`OpError::Unsupported`] the first time the surface refuses an
@@ -1435,6 +1509,11 @@ pub fn run<T, S>(target: &mut T, spec: &RunSpec) -> Result<RunSummary, OpError>
 where
     T: Target<S>,
 {
+    guard_target(
+        &spec.profile,
+        target.location(),
+        spec.operator_allows_remote,
+    )?;
     if spec.profile.pacing == Pacing::OpenLoop {
         return Err(OpError::UnsupportedPacing);
     }
@@ -1915,6 +1994,7 @@ mod tests {
             scale: "S0".to_owned(),
             surface: Surface::InProcess,
             actors: 2,
+            operator_allows_remote: false,
         }
     }
 
