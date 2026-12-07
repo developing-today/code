@@ -168,7 +168,7 @@ impl AdvisoryDay {
 
     /// A published value: refused unless it is already a day start.
     pub const fn from_published(unix_seconds: u64) -> Result<Self, SetupError> {
-        if unix_seconds % SECONDS_PER_DAY == 0 {
+        if unix_seconds.is_multiple_of(SECONDS_PER_DAY) {
             Ok(Self(unix_seconds))
         } else {
             Err(SetupError::NotDayGranular(unix_seconds))
@@ -834,7 +834,7 @@ mod tests {
             verify_setup(&base.setup, &unsigned),
             Err(SetupCheckFailure::BadRecoverySetSignature)
         );
-        let mut set = base.recovery_set.set.clone();
+        let mut set = base.recovery_set.set;
         set.set_generation = 2;
         let second = set.sign(&identity_key).unwrap();
         let statement =
@@ -889,7 +889,7 @@ mod tests {
             Err(SetupError::WrongKey)
         );
         assert_eq!(
-            base.recovery_set.set.clone().sign(&key(2)),
+            base.recovery_set.set.sign(&key(2)),
             Err(SetupError::WrongKey)
         );
     }

@@ -159,7 +159,7 @@ pub enum CeremonyStage {
 #[derive(Debug)]
 pub enum Begin<C, P> {
     /// No key was held: a fresh key was generated and stored.
-    Fresh(SetupCeremony<C, P>),
+    Fresh(Box<SetupCeremony<C, P>>),
     /// A key is held with no published setup: resume it or abort it.
     Incomplete(IncompleteCeremony<C, P>),
     /// The held key's identity is already published: nothing to set up.
@@ -238,10 +238,12 @@ impl<C: KeyCustody, P: GenesisPublisher> SetupCeremony<C, P> {
         }
         let key = SigningKey::from_bytes(&entropy.key_seed());
         custody.create(&key)?;
-        Ok(Begin::Fresh(Self::at_key_held(custody, publisher, key)))
+        Ok(Begin::Fresh(Box::new(Self::at_key_held(
+            custody, publisher, key,
+        ))))
     }
 
-    fn at_key_held(custody: C, publisher: P, key: SigningKey) -> Self {
+    const fn at_key_held(custody: C, publisher: P, key: SigningKey) -> Self {
         Self {
             custody,
             publisher,
@@ -357,13 +359,13 @@ impl<C: KeyCustody, P: GenesisPublisher> SetupCeremony<C, P> {
 
     /// Abandon the ceremony: destroys the key unless the identity is
     /// already published, which is never rolled back.
-    pub fn abort(mut self) -> Result<(C, P), (Self, CeremonyError)> {
+    pub fn abort(mut self) -> Result<(C, P), Box<(Self, CeremonyError)>> {
         if self.stage == CeremonyStage::Published {
-            return Err((self, CeremonyError::AlreadyPublished));
+            return Err(Box::new((self, CeremonyError::AlreadyPublished)));
         }
         match self.custody.destroy() {
             Ok(()) => Ok((self.custody, self.publisher)),
-            Err(err) => Err((self, err.into())),
+            Err(err) => Err(Box::new((self, err.into()))),
         }
     }
 
@@ -505,7 +507,7 @@ mod tests {
 
     fn fresh(custody: &MemCustody, publisher: &MemPublisher, entropy: &mut Counter) -> Ceremony {
         match SetupCeremony::begin(custody.clone(), publisher.clone(), entropy).unwrap() {
-            Begin::Fresh(c) => c,
+            Begin::Fresh(c) => *c,
             other => panic!("expected a fresh ceremony, got {other:?}"),
         }
     }
@@ -535,8 +537,8 @@ mod tests {
         let identity = run_to_published(&mut ceremony, &mut entropy);
         assert_eq!(ceremony.created(), Some(identity));
         assert_eq!(custody.held(), Some(identity));
-        let published = publisher.published(&identity).unwrap().unwrap();
-        assert!(verify_setup(&published.setup, &published.recovery_set).is_ok());
+        let record = publisher.published(&identity).unwrap().unwrap();
+        assert!(verify_setup(&record.setup, &record.recovery_set).is_ok());
         // Setup again over the same key file finds it created (inv. 6).
         assert!(matches!(
             SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy).unwrap(),
@@ -646,7 +648,7 @@ mod tests {
 
         let mut ceremony = fresh(&custody, &publisher, &mut entropy);
         let identity = run_to_published(&mut ceremony, &mut entropy);
-        let (ceremony, err) = ceremony.abort().unwrap_err();
+        let (ceremony, err) = *ceremony.abort().unwrap_err();
         assert_eq!(err, CeremonyError::AlreadyPublished);
         assert_eq!(ceremony.created(), Some(identity));
         assert_eq!(custody.held(), Some(identity));
@@ -728,7 +730,7 @@ mod tests {
                     match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy).unwrap() {
                         Begin::Fresh(c) => {
                             prop_assert_eq!(held_before, None);
-                            live = Some(c);
+                            live = Some(*c);
                         }
                         // Inv. 3: a held, unpublished key resumes as itself.
                         Begin::Incomplete(i) => {
@@ -782,7 +784,8 @@ mod tests {
                                 prop_assert!(publisher.published.borrow().is_empty());
                                 continue;
                             }
-                            Err((c, err)) => {
+                            Err(boxed) => {
+                                let (c, err) = *boxed;
                                 // Inv. 4: published is never rolled back.
                                 prop_assert!(was_published || matches!(err, CeremonyError::Custody(_)));
                                 prop_assert_eq!(custody.held(), identity);
