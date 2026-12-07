@@ -181,24 +181,43 @@ fn acquire_journal_lock(path: &Path) -> Result<File> {
     let lock = options
         .open(&lock_path)
         .with_context(|| format!("open world journal lock {}", lock_path.display()))?;
-    match lock.try_lock() {
-        Ok(()) => Ok(lock),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            bail!(
-                "world journal {} is already open by another handle (lock {})",
-                path.display(),
-                lock_path.display()
-            )
+    // The lock is an flock, which belongs to the open file description,
+    // not to this handle. When any thread of the process spawns a child,
+    // the child holds a copy of every descriptor until it execs, so a
+    // journal dropped just before a spawn can read as held for a moment
+    // after the drop. Only a lock still held after a short grace window
+    // is another live handle.
+    let deadline = std::time::Instant::now() + JOURNAL_LOCK_GRACE;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                bail!(
+                    "world journal {} is already open by another handle (lock {})",
+                    path.display(),
+                    lock_path.display()
+                )
+            }
+            Err(std::fs::TryLockError::Error(error)) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "lock world journal {} via {}",
+                        path.display(),
+                        lock_path.display()
+                    )
+                });
+            }
         }
-        Err(std::fs::TryLockError::Error(error)) => Err(error).with_context(|| {
-            format!(
-                "lock world journal {} via {}",
-                path.display(),
-                lock_path.display()
-            )
-        }),
     }
 }
+
+/// How long [`acquire_journal_lock`] waits out a held journal lock before
+/// it reports another live handle: long enough for a spawned child that
+/// inherited the lock's descriptor to reach exec on a loaded host.
+const JOURNAL_LOCK_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3320,31 +3339,15 @@ mod tests {
             proptest::prop_assume!(home != foreign);
             let dir = TempDir::new().unwrap();
             let path = dir.path().join("journal.jsonl");
-            // The journal lock is an flock on `journal.jsonl.lock`, and
-            // other tests in this binary spawn child processes. A fork
-            // that lands while a handle holds the lock copies the lock's
-            // descriptor into the child until it execs, so an open right
-            // after a drop can briefly find the lock held. That is not
-            // what this oracle checks: wait it out, then judge the open.
             let settled = |jurisdiction: Option<&str>| {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                loop {
-                    let opened = match jurisdiction {
-                        Some(jurisdiction) => {
-                            FileJournal::open_in_partition(&path, "w", jurisdiction, JournalAckMode::Sync)
-                        }
-                        None => FileJournal::open(&path, "w"),
-                    };
-                    match opened {
-                        Err(error)
-                            if format!("{error:#}").contains("already open")
-                                && std::time::Instant::now() < deadline =>
-                        {
-                            std::thread::sleep(std::time::Duration::from_millis(10));
-                        }
-                        other => break other.map(drop).map_err(|error| format!("{error:#}")),
+                match jurisdiction {
+                    Some(jurisdiction) => {
+                        FileJournal::open_in_partition(&path, "w", jurisdiction, JournalAckMode::Sync)
                     }
+                    None => FileJournal::open(&path, "w"),
                 }
+                .map(drop)
+                .map_err(|error| format!("{error:#}"))
             };
             proptest::prop_assert_eq!(settled(Some(&home)), Ok(()));
             let metadata = dir.path().join("journal.jsonl.partition.json");
