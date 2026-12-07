@@ -32,8 +32,9 @@
 //!   ([`GarbageStream`], [`ChurnStream`]) over an
 //!   [`OpenLoopSchedule`]; the surface renders each
 //!   input in its own framing and reports [`OfferedLoadCounts`]. The
-//!   record §5 assertion vocabulary starts with [`healthy_within`],
-//!   which returns a verdict for the scenario to assert on.
+//!   record §5 assertion vocabulary has [`healthy_within`] and
+//!   [`no_wedge`], which return a verdict for the scenario to assert
+//!   on.
 //!
 //! This module is `std`-only on purpose: integration tests reach it
 //! through `mod common;`, benches through a `#[path]` include, and
@@ -904,6 +905,48 @@ impl OfferedLoadCounts {
         }
         line
     }
+}
+
+/// The record §5 `no_wedge` assertion: the server's queues drain to
+/// empty and stay empty for a probe interval. `depth` samples the
+/// queued work the surface can see; the result is how long the drain
+/// took.
+///
+/// # Errors
+///
+/// A message naming the depth when the queues never drained within
+/// `drain_within`, or refilled during the probe interval; a sampling
+/// failure is passed through as its message.
+pub fn no_wedge(
+    drain_within: Duration,
+    probe_interval: Duration,
+    sample_gap: Duration,
+    mut depth: impl FnMut() -> Result<u64, OpError>,
+) -> Result<Duration, String> {
+    let start = std::time::Instant::now();
+    loop {
+        let queued = depth().map_err(|error| format!("sampling queue depth: {error:?}"))?;
+        if queued == 0 {
+            break;
+        }
+        if start.elapsed() + sample_gap > drain_within {
+            return Err(format!("queues still held {queued} after {drain_within:?}"));
+        }
+        std::thread::sleep(sample_gap);
+    }
+    let drained = start.elapsed();
+    let probe_start = std::time::Instant::now();
+    while probe_start.elapsed() < probe_interval {
+        std::thread::sleep(sample_gap);
+        let queued = depth().map_err(|error| format!("sampling queue depth: {error:?}"))?;
+        if queued != 0 {
+            return Err(format!(
+                "queues refilled to {queued} {:?} into the probe interval",
+                probe_start.elapsed()
+            ));
+        }
+    }
+    Ok(drained)
 }
 
 /// The record §5 `healthy_within(<duration>)` assertion: retry the

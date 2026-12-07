@@ -12,7 +12,7 @@ use std::time::Duration;
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
     OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target, Workload,
-    healthy_within, pad_json_to,
+    healthy_within, no_wedge, pad_json_to,
 };
 
 #[test]
@@ -218,4 +218,31 @@ fn the_churn_stream_is_seeded_and_offers_every_lifecycle() {
     for case in ChurnCase::ALL {
         assert!(cases.contains(&case), "{} never offered", case.name());
     }
+}
+
+#[test]
+fn no_wedge_wants_the_queues_drained_and_then_held_empty() {
+    let gap = Duration::from_millis(1);
+    let mut depths = vec![3_u64, 1, 0].into_iter();
+    let drained = no_wedge(
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        gap,
+        || Ok(depths.next().unwrap_or(0)),
+    );
+    assert!(drained.is_ok(), "{drained:?}");
+
+    let stuck = no_wedge(
+        Duration::from_millis(20),
+        Duration::from_millis(10),
+        gap,
+        || Ok(7),
+    );
+    assert!(stuck.unwrap_err().contains("still held 7"));
+
+    let mut refill = vec![0_u64, 0, 5].into_iter();
+    let refilled = no_wedge(Duration::from_secs(5), Duration::from_secs(5), gap, || {
+        Ok(refill.next().unwrap_or(5))
+    });
+    assert!(refilled.unwrap_err().contains("refilled to 5"));
 }
