@@ -137,8 +137,17 @@ hops. The cliff is the deployment step budget of 10⁶. At 10⁶
 assertions every two-hop and path query is refused (40 of 40 each), and
 a point lookup uses the whole budget at 63 ms p50. The brute-force
 oracle matched at 10⁴. Standing subscriptions have no surface on `main`
-and are not measured. A subject index, plus an object index for
-backlinks, would make cost follow the matches instead of the graph.
+and are not measured.
+
+Term indexes moved the cliff (same day,
+[results file](../../benches/results/2026-12-07T16-20Z-graph-query-fanout-indexed.md)).
+A snapshot now indexes subject, predicate and object by graph, and each
+pattern reads the shortest candidate list its known terms name. A point
+lookup takes 8 steps at every size (4 µs p50 at 10⁶), two hops 72 and
+the path 56, and nothing is refused at 10⁶. What still grows is a hot
+object's backlinks: a page evaluates every row before it takes the
+first 100, so its cost is the in-degree (20,422 steps, 19 ms p50 at
+10⁶). Stopping once a page is full would bound that by the page size.
 
 ## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
 

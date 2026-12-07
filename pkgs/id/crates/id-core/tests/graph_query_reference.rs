@@ -214,6 +214,42 @@ fn ref_tuples(
     out
 }
 
+/// How many assertions pattern `p` reads for one partial tuple: for
+/// each position whose term `env` or the pattern fixes, the readable
+/// assertions with that term there (and in the pattern's graph, if it
+/// names one); the fewest of those, or every readable assertion in the
+/// pattern's graph when no term is known.
+fn ref_candidates(p: &TriplePattern, env: &[(String, Term)], readable: &[StoredAssertion]) -> u64 {
+    let in_graph = |a: &&StoredAssertion| p.graph.is_none_or(|g| g == a.graph);
+    let known = |pos: Option<&TermPattern>| match pos {
+        None => None,
+        Some(TermPattern::Exact(term)) => Some(term.clone()),
+        Some(TermPattern::Var(name)) => env
+            .iter()
+            .find(|(n, _)| n == name.name())
+            .map(|(_, term)| term.clone()),
+    };
+    let positions: [(Option<Term>, fn(&StoredAssertion) -> &Term); 3] = [
+        (known(p.subject.as_ref()), |a| &a.triple.subject),
+        (known(p.predicate.as_ref()), |a| &a.triple.predicate),
+        (known(p.object.as_ref()), |a| &a.triple.object),
+    ];
+    positions
+        .into_iter()
+        .filter_map(|(term, at)| {
+            let term = term?;
+            Some(
+                readable
+                    .iter()
+                    .filter(in_graph)
+                    .filter(|a| *at(a) == term)
+                    .count(),
+            )
+        })
+        .min()
+        .unwrap_or_else(|| readable.iter().filter(in_graph).count()) as u64
+}
+
 struct Expected {
     rows: Vec<(Vec<Term>, Vec<(EnvelopeId, u32, Option<EnvelopeId>)>)>,
     steps: u64,
@@ -226,9 +262,13 @@ fn reference(q: &Query, assertions: &[StoredAssertion], policy: &Readable) -> Ex
         .cloned()
         .collect();
     readable.sort_by_key(ref_key);
-    let n = readable.len() as u64;
     let steps = (0..q.patterns.len())
-        .map(|i| ref_tuples(&q.patterns, i, &readable).len() as u64 * n)
+        .map(|i| {
+            ref_tuples(&q.patterns, i, &readable)
+                .iter()
+                .map(|(_, env)| ref_candidates(&q.patterns[i], env, &readable))
+                .sum::<u64>()
+        })
         .sum();
     let mut tuples = ref_tuples(&q.patterns, q.patterns.len(), &readable);
     tuples.sort_by(|a, b| {
@@ -325,7 +365,10 @@ fn two_hop_join_returns_bindings_and_provenance_in_stable_order() {
     assert!(page.complete);
     assert!(page.next_cursor.is_none());
     assert_eq!(page.cost.returned, 3);
-    assert_eq!(page.cost.scanned, 4 + 3 * 4);
+    // The first pattern reads the three "knows" assertions; the second
+    // reads, per row, the assertions whose subject is that row's `b`:
+    // bob 1, carol 1, alice 2.
+    assert_eq!(page.cost.scanned, 3 + (1 + 1 + 2));
     assert_eq!(page.snapshot, snapshot.frontier());
 
     // Provenance: the "likes" row cites its source record.

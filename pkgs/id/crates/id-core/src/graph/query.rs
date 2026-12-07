@@ -23,10 +23,20 @@
 //!   budget fails with [`QueryError::BudgetExceeded`] instead of
 //!   returning rows that look complete.
 //!
+//! Each pattern reads its candidates from the snapshot's indexes. For
+//! every partial row, the subject, object and predicate positions whose
+//! term is already known (exact, or a variable an earlier pattern bound)
+//! each name a candidate list: the assertions with that term in that
+//! position, in the readable graphs. The shortest list is read; with no
+//! known term, every assertion in the readable graphs is. Every
+//! candidate read is one step, so a point lookup costs its answer, not
+//! the snapshot's size, and a query's cost is the same whatever sits in
+//! graphs the caller cannot read.
+//!
 //! A page that is not the last carries a [`Cursor`] bound to the
 //! snapshot frontier and the query (see [`super::cursor`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use super::cursor::{Cursor, CursorError, Frontier};
@@ -178,11 +188,24 @@ fn assertion_key(assertion: &StoredAssertion) -> AssertionKey {
     )
 }
 
+/// Positions in [`Snapshot::assertions`], per graph, ascending.
+type GraphLists = BTreeMap<[u8; 32], Vec<usize>>;
+
+/// Subject, predicate and object position numbers in an [`AssertionKey`].
+const SUBJECT: usize = 0;
+const PREDICATE: usize = 1;
+const OBJECT: usize = 2;
+
 /// A fixed set of verified assertions, read at one frontier.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     frontier: Frontier,
     assertions: Vec<(AssertionKey, StoredAssertion)>,
+    /// Every assertion, by graph.
+    by_graph: GraphLists,
+    /// For subject, predicate and object: term bytes to the assertions
+    /// holding that term there, by graph.
+    by_term: [HashMap<Vec<u8>, GraphLists>; 3],
 }
 
 impl Snapshot {
@@ -206,10 +229,64 @@ impl Snapshot {
             hasher.update(&index.to_be_bytes());
         }
         keyed.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut by_graph = GraphLists::new();
+        let mut by_term: [HashMap<Vec<u8>, GraphLists>; 3] = Default::default();
+        for (at, ((graph, terms, _), _)) in keyed.iter().enumerate() {
+            by_graph.entry(*graph).or_default().push(at);
+            for (index, term) in by_term.iter_mut().zip(terms) {
+                index
+                    .entry(term.clone())
+                    .or_default()
+                    .entry(*graph)
+                    .or_default()
+                    .push(at);
+            }
+        }
         Self {
             frontier: Frontier(*hasher.finalize().as_bytes()),
             assertions: keyed,
+            by_graph,
+            by_term,
         }
+    }
+
+    /// The candidate lists for `pattern` under `bindings`, one per
+    /// graph, in `graphs` order: the shortest of the lists its known
+    /// terms name, or every assertion in those graphs.
+    fn candidates(
+        &self,
+        pattern: &TriplePattern,
+        bindings: &Bindings,
+        graphs: &[[u8; 32]],
+    ) -> Vec<&[usize]> {
+        let named;
+        let graphs = match &pattern.graph {
+            Some(graph) => {
+                named = [*graph.as_bytes()];
+                &named[..]
+            }
+            None => graphs,
+        };
+        let mut best: Option<(Vec<&[usize]>, u64)> = None;
+        for (position, at) in [
+            (SUBJECT, &pattern.subject),
+            (OBJECT, &pattern.object),
+            (PREDICATE, &pattern.predicate),
+        ] {
+            let known = match at {
+                None => None,
+                Some(TermPattern::Exact(term)) => Some(term),
+                Some(TermPattern::Var(var)) => bindings.get(var),
+            };
+            let Some(term) = known else { continue };
+            let bytes = term.to_bytes().unwrap_or_default();
+            let found = graph_lists(self.by_term[position].get(bytes.as_slice()), graphs);
+            if best.as_ref().is_none_or(|(_, count)| found.1 < *count) {
+                best = Some(found);
+            }
+        }
+        best.unwrap_or_else(|| graph_lists(Some(&self.by_graph), graphs))
+            .0
     }
 
     /// The snapshot's frontier.
@@ -229,6 +306,20 @@ impl Snapshot {
     pub const fn is_empty(&self) -> bool {
         self.assertions.is_empty()
     }
+}
+
+/// `source`'s list for each of `graphs`, and their total length.
+fn graph_lists<'a>(source: Option<&'a GraphLists>, graphs: &[[u8; 32]]) -> (Vec<&'a [usize]>, u64) {
+    let lists: Vec<&[usize]> = graphs
+        .iter()
+        .map(|graph| {
+            source
+                .and_then(|by_graph| by_graph.get(graph))
+                .map_or(&[][..], Vec::as_slice)
+        })
+        .collect();
+    let count = lists.iter().map(|list| list.len() as u64).sum();
+    (lists, count)
 }
 
 /// One matched assertion, with its provenance.
@@ -470,23 +561,31 @@ pub fn run(
         None => 0,
     };
 
-    let visible: Vec<&(AssertionKey, StoredAssertion)> = snapshot
-        .assertions
-        .iter()
-        .filter(|(_, a)| policy.may_read(&a.graph))
+    // The readable graphs, ascending. Assertions are sorted by graph
+    // first, so reading each graph's list in this order visits
+    // candidates in assertion-key order.
+    let readable: Vec<[u8; 32]> = snapshot
+        .by_graph
+        .keys()
+        .filter(|graph| policy.may_read(&LogicalGraphId::new(**graph)))
+        .copied()
         .collect();
     let mut scanned = 0_u64;
     let mut partial: Vec<(Vec<usize>, Bindings)> = vec![(Vec::new(), Bindings::new())];
     for pattern in &query.patterns {
         let mut next = Vec::new();
         for (chosen, bindings) in &partial {
-            for (at, (_, assertion)) in visible.iter().enumerate() {
+            for &at in snapshot
+                .candidates(pattern, bindings, &readable)
+                .into_iter()
+                .flatten()
+            {
                 scanned += 1;
                 if scanned > profile.max_steps {
                     return Err(QueryError::BudgetExceeded { scanned });
                 }
                 let mut extended = bindings.clone();
-                if matches(pattern, assertion, &mut extended) {
+                if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
                     let mut path = chosen.clone();
                     path.push(at);
                     next.push((path, extended));
@@ -495,7 +594,7 @@ pub fn run(
         }
         partial = next;
     }
-    // `visible` is in assertion-key order and each pass extends the
+    // Candidates come in assertion-key order and each pass extends the
     // partial rows in order, so `partial` is already in the stable row
     // order: lexicographic over the matched assertions' keys.
 
@@ -515,7 +614,7 @@ pub fn run(
             matched: path
                 .iter()
                 .map(|at| {
-                    let a = &visible[*at].1;
+                    let a = &snapshot.assertions[*at].1;
                     Matched {
                         record: a.record,
                         index: a.index,
