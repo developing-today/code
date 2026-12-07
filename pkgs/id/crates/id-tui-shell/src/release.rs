@@ -155,3 +155,128 @@ pub fn verify_module_info(frame: &Value) -> Result<Option<VerifiedRelease>, Rele
         publisher: verified.author,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use serde_json::{Value, json};
+
+    use super::{ReleaseError, verify_module_info};
+
+    const HASH: &str = "ab";
+
+    /// A `module_info` reply whose bundle provenance stops short of a
+    /// signature check, for the branches before it.
+    fn reply(build: &Value) -> Value {
+        json!({
+            "type": "module_info",
+            "world_id": "w",
+            "current_sequence": 3,
+            "active_module_hash": HASH,
+            "active_module_provenance": {"origin": "bundle", "build": build},
+        })
+    }
+
+    fn build() -> Value {
+        json!({
+            "schema_version": 1,
+            "program": {"author": "aa", "name": "p", "version": 1, "content_hash": HASH},
+            "abi": {"family": "plaza", "version": 1},
+            "lineage": [],
+            "bundle_signature": "00",
+            "release_manifest": "{}",
+            "release_proof_signature": "00",
+            "publisher_trust": {"basis": "signature_verified", "publisher": "aa"},
+        })
+    }
+
+    fn unverified(frame: &Value) -> String {
+        match verify_module_info(frame) {
+            Err(ReleaseError::Unverified(why)) => why,
+            other => panic!("expected an unverified release, got {other:?}"),
+        }
+    }
+
+    fn reply_error(frame: &Value) -> String {
+        match verify_module_info(frame) {
+            Err(ReleaseError::Reply(why)) => why,
+            other => panic!("expected a reply error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_world_with_no_active_module_needs_no_identity() {
+        let absent = json!({"type": "module_info", "world_id": "w", "current_sequence": 0});
+        assert_eq!(verify_module_info(&absent), Ok(None));
+        let null = json!({"type": "module_info", "active_module_hash": null});
+        assert_eq!(verify_module_info(&null), Ok(None));
+    }
+
+    #[test]
+    fn errors_and_other_frames_are_reply_errors() {
+        let refused = reply_error(&json!({"type": "error", "message": "admin denied"}));
+        assert!(refused.contains("admin denied"), "{refused}");
+        let silent = reply_error(&json!({"type": "error"}));
+        assert!(silent.contains("no message"), "{silent}");
+        assert!(reply_error(&json!({"type": "snapshot"})).contains("module_info"));
+        assert!(reply_error(&json!({})).contains("module_info"));
+        let numeric = json!({"type": "module_info", "active_module_hash": 7});
+        assert!(reply_error(&numeric).contains("not a string"));
+    }
+
+    #[test]
+    fn a_module_without_a_recorded_bundle_release_is_unverified() {
+        let mut frame = reply(&build());
+        frame["active_module_provenance"] = Value::Null;
+        assert!(unverified(&frame).contains("no recorded provenance"));
+        frame["active_module_provenance"] = json!({"origin": "bundle", "build": 7});
+        assert!(unverified(&frame).contains("malformed"));
+        frame["active_module_provenance"] = json!({"origin": "artifact"});
+        assert!(unverified(&frame).contains("not a signed program bundle"));
+    }
+
+    #[test]
+    fn a_bundle_the_trust_list_did_not_verify_is_unverified() {
+        let mut missing = build();
+        missing.as_object_mut().unwrap().remove("publisher_trust");
+        assert!(unverified(&reply(&missing)).contains("no publisher trust decision"));
+        for basis in ["no_trust_list", "server_compiled"] {
+            let mut untrusted = build();
+            untrusted["publisher_trust"]["basis"] = json!(basis);
+            assert!(
+                unverified(&reply(&untrusted)).contains("trust list"),
+                "{basis}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bundle_without_a_release_declaration_is_unverified() {
+        for field in ["release_manifest", "release_proof_signature"] {
+            let mut bare = build();
+            bare.as_object_mut().unwrap().remove(field);
+            assert!(
+                unverified(&reply(&bare)).contains("declaration is missing"),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_release_whose_signatures_do_not_verify_is_unverified() {
+        assert!(unverified(&reply(&build())).starts_with("the release does not verify"));
+    }
+
+    #[test]
+    fn the_errors_say_which_step_failed() {
+        assert_eq!(
+            ReleaseError::Reply("x".to_owned()).to_string(),
+            "release preflight failed: x"
+        );
+        assert_eq!(
+            ReleaseError::Unverified("y".to_owned()).to_string(),
+            "release unavailable: y"
+        );
+    }
+}

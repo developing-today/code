@@ -185,3 +185,38 @@ fn a_module_bound_app_presents_its_identity_on_every_join() {
     assert_eq!(resume["expected_module_hash"], json!("m1"));
     assert!(resume["after"].is_u64(), "a reconnect resumes: {resume}");
 }
+
+#[test]
+fn replacing_or_clearing_the_identity_changes_the_next_join() {
+    let (_, server) = recorded("tui.jsonl");
+    let first = ModuleIdentity::module("m1");
+    let second = ModuleIdentity {
+        module_hash: "m2".to_owned(),
+        release_identity: Some("r2".to_owned()),
+    };
+    let mut app = App::with_module_identity(CAPABILITY, first);
+    let fresh = app.opening_frames(80, 24).unwrap();
+    assert_eq!(fresh[0]["expected_module_hash"], json!("m1"));
+    assert!(fresh[0]["expected_release_identity"].is_null());
+    for frame in &server {
+        host(&mut app, frame);
+    }
+
+    app.set_module_identity(Some(second.clone()));
+    assert_eq!(app.module_identity(), Some(&second));
+    assert_eq!(app.handle(Input::HostClosed), Some(Step::Reconnect));
+    let replaced = app.join_frame().unwrap();
+    assert_eq!(replaced["expected_module_hash"], json!("m2"));
+    assert_eq!(replaced["expected_release_identity"], json!("r2"));
+    assert!(
+        replaced["after"].is_u64(),
+        "a reconnect resumes: {replaced}"
+    );
+
+    app.set_module_identity(None);
+    assert_eq!(app.module_identity(), None);
+    let cleared = app.join_frame().unwrap();
+    assert!(cleared["expected_module_hash"].is_null(), "{cleared}");
+    assert!(cleared["expected_release_identity"].is_null(), "{cleared}");
+    assert!(cleared["after"].is_u64(), "a reconnect resumes: {cleared}");
+}
