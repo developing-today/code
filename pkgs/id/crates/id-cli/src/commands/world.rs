@@ -2291,12 +2291,10 @@ mod tests {
     #[cfg(all(feature = "world-state", not(feature = "sandbox-exec")))]
     #[tokio::test]
     async fn template_create_is_visible_and_reports_execution_unavailable() {
-        use clap::Parser;
-
         // Oracle: in a state-only package build, Clap still recognizes the
         // execution command and dispatch returns a capability-unavailable
         // error before reading the template or bundle paths.
-        let parsed = crate::cli::Cli::try_parse_from([
+        let parsed = crate::cli::try_parse_on_big_stack([
             "id",
             "world",
             "template-create",
