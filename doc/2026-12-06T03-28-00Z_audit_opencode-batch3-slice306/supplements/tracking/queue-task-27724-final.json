@@ -92,12 +92,7 @@
         "checked_at": "2026-12-06T03:30:00Z",
         "basis": "Searched open fork issues for claude-code sign-in; no issue tracks wiring beginClaudeCodeSignIn into a production user-facing flow. Issue #3048 tracks live interop but not implementation wiring."
       },
-      "labels": [
-        "effort/s",
-        "kind/feature",
-        "mode/online",
-        "priority/low"
-      ],
+      "labels": ["effort/s", "kind/feature", "mode/online", "priority/low"],
       "max_attempts": 1000
     },
     "park_kind": "relative",
@@ -111,12 +106,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/s",
-      "kind/feature",
-      "mode/online",
-      "priority/low"
-    ],
+    "labels": ["effort/s", "kind/feature", "mode/online", "priority/low"],
     "labels_synced_at": "2026-12-06T03:48:45Z"
   },
   "notes": [],

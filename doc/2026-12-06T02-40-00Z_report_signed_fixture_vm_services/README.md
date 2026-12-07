@@ -44,7 +44,7 @@ records-binding evidence.
 ## Failing-first and verification
 
 - Red commit `185bcb77ae0`: `nix-instantiate --eval --strict
-  pkgs/id/nix/tests/signed-world-services-contract.nix` failed at the assertion
+pkgs/id/nix/tests/signed-world-services-contract.nix` failed at the assertion
   that signed fixture services exist. The module imported successfully; this
   was not an argument/parse/missing-file failure.
 - Green: the same command returned

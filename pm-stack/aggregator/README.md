@@ -603,6 +603,7 @@ of silently showing canned data. `bun run dev` sets the switch for you.
 | `PM_AGG_REGISTRY_FILE`      | `./registry.json`                                            | Durable session identity registry (#906) — merged records persist across restarts                                                                                                                           |
 | `PM_AGG_ACTIVITY_FILE`      | `~/.local/state/pm-aggregator/activity-ingestion.json`       | Activity-ingestion store (#3321) — per-source checkpoints, dedupe seen sets, source status, and gap records for watchdog/Kaneo/GitHub writers                                                               |
 | `PM_AGG_STORE_BACKEND`      | `file`                                                       | Backing store for the #6815 stores plus dashboard comments (#1744): `file` (local JSON, dev/test/rollback) or `turso` (canonical in Turso). Any other value refuses to start; see "Store backend" below     |
+| `PM_AGG_ALERTS_BACKEND`     | `legacy`                                                     | Alert incidents/events/send ledger: `legacy` keeps `alerts.*`; `shared` opts into `public.agg_alerts_*` after a verified slice-3 backfill. Invalid values fail closed.                                      |
 | `PM_AGG_STORE_WRITER`       | `pm-aggregator.service`                                      | Writer identity recorded on remote rows (`agg_store_documents.writer`), so the single writer of a store is visible in the data                                                                              |
 | `PM_PUSH_REGISTRY_BACKEND`  | `turso` (unset)                                              | Push registry backend (CF-5e, #15561): `d1` routes the five `push_*` registry tables to D1 `fleet-platform`; anything else keeps Turso. Rendered as `d1` by `install.sh`; see "Push registry backend" below |
 | `BWS_BIN`                   | first of `/run/current-system/sw/bin/bws`, `~/tools/bin/bws` | Bitwarden Secrets Manager binary used to resolve the Turso store token by NAME only                                                                                                                         |
@@ -733,6 +734,57 @@ then write and verify the replacement with
 `bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE" --apply --replace`.
 This code change adds the backend path but does not claim a live backfill or
 deployment.
+
+### Alert ledger: shared-schema opt-in (#1744 slice 3)
+
+Alert incidents, incident events, and notification-send history have a
+per-store selector because their current source is the existing `alerts.*`
+Turso ledger, not a JSON file. `PM_AGG_ALERTS_BACKEND` defaults to `legacy`;
+`shared` selects `public.agg_alerts_incidents`,
+`public.agg_alerts_incident_events`, and
+`public.agg_alerts_notification_sends`. This selector is independent of
+`PM_AGG_STORE_BACKEND`, so enabling another store cannot cut alerts over
+before this ledger has been copied and verified. Push endpoints, preferences,
+and Web Push key material remain on the push-registry backend.
+
+Before selecting `shared`, pause the aggregator and capture the current
+legacy ledger to a mode-0600 file:
+
+```sh
+bun scripts/export-alerts-from-legacy.ts --output PATH --apply
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH
+```
+
+Review the dry-run report; then apply the backfill while the aggregator is
+paused. The importer verifies a fresh readback and refuses conflicting IDs or
+content. Only after `verified: true` should the operator set
+`PM_AGG_ALERTS_BACKEND=shared`. This PR adds the path and tools but performs no
+live copy or backend switch.
+
+```sh
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH --apply
+```
+
+To roll back after shared writes, pause the aggregator, export the current
+shared rows, and backfill them to the legacy tables before selecting
+`PM_AGG_ALERTS_BACKEND=legacy`:
+
+```sh
+bun scripts/export-alerts-from-turso.ts --output PATH --apply
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH
+```
+
+The restore dry-run reports conflicts without writes. If the shared export is
+the authoritative snapshot and matches the intended rollback point, pause the
+aggregator and apply with `--replace`; that explicitly clears the legacy alert
+tables, reimports incidents before child ledgers, and verifies a fresh
+readback before any backend change. If apply fails, leave the backend on
+`shared` and rerun the restore from the validated export. The source export
+remains mode 0600 for a later retry or comparison.
+
+```sh
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH --apply --replace
+```
 
 Rules the implementation holds to:
 

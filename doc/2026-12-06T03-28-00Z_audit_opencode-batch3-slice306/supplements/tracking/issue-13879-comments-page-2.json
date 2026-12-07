@@ -274,12 +274,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -370,12 +365,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -701,12 +691,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -1079,12 +1064,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -1175,12 +1155,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -1600,12 +1575,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -1743,12 +1713,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -1839,12 +1804,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -1935,12 +1895,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2031,12 +1986,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2127,12 +2077,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2223,12 +2168,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2319,12 +2259,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2415,12 +2350,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2511,12 +2441,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2607,12 +2532,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2703,12 +2623,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2799,12 +2714,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2895,12 +2805,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -2991,12 +2896,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3087,12 +2987,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3183,12 +3078,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3279,12 +3169,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3375,12 +3260,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3471,12 +3351,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3567,12 +3442,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3663,12 +3533,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3759,12 +3624,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3855,12 +3715,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -3951,12 +3806,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4047,12 +3897,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4143,12 +3988,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4239,12 +4079,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4335,12 +4170,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4431,12 +4261,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4527,12 +4352,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4623,12 +4443,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4719,12 +4534,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4815,12 +4625,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -4911,12 +4716,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5007,12 +4807,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5103,12 +4898,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5199,12 +4989,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5295,12 +5080,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5391,12 +5171,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5487,12 +5262,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5583,12 +5353,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5679,12 +5444,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5775,12 +5535,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5871,12 +5626,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -5967,12 +5717,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6063,12 +5808,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6159,12 +5899,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6255,12 +5990,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6351,12 +6081,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6447,12 +6172,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6543,12 +6263,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6639,12 +6354,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6735,12 +6445,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6831,12 +6536,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -6927,12 +6627,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7023,12 +6718,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7119,12 +6809,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7215,12 +6900,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7311,12 +6991,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7407,12 +7082,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7503,12 +7173,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7599,12 +7264,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7695,12 +7355,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7791,12 +7446,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7887,12 +7537,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -7983,12 +7628,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -8079,12 +7719,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -8175,12 +7810,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -8271,12 +7901,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -8367,12 +7992,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   },
@@ -8463,12 +8083,7 @@
         "statuses": "write",
         "workflows": "write"
       },
-      "events": [
-        "issues",
-        "issue_comment",
-        "pull_request",
-        "push"
-      ]
+      "events": ["issues", "issue_comment", "pull_request", "push"]
     },
     "minimized": null
   }
