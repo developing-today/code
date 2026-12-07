@@ -211,7 +211,15 @@ export default {
       if (raw === null) {
         return errorJson(413, "payload_too_large", "body is larger than the 64 KiB limit");
       }
-      let body: { query?: unknown; k?: unknown; session?: unknown; no_cache?: unknown; realtime?: unknown };
+      let body: {
+        query?: unknown;
+        k?: unknown;
+        session?: unknown;
+        no_cache?: unknown;
+        realtime?: unknown;
+        tenant?: unknown;
+        authorized_epoch?: unknown;
+      };
       try {
         body = JSON.parse(raw) as typeof body;
       } catch {
@@ -242,10 +250,24 @@ export default {
       if (body.realtime !== undefined && typeof body.realtime !== "boolean") {
         return errorJson(400, "bad_request", "realtime must be a boolean");
       }
+      // Tenant + authorized epoch (#20619): present must be
+      // well-formed; absent either means the fill is stored
+      // stamp-less (unauthorized-for-cache), never a default.
+      if (body.tenant !== undefined && (typeof body.tenant !== "string" || body.tenant.length === 0 || body.tenant.length > 128)) {
+        return errorJson(400, "bad_request", "tenant must be a non-empty string of at most 128 chars");
+      }
+      if (
+        body.authorized_epoch !== undefined &&
+        (typeof body.authorized_epoch !== "number" || !Number.isSafeInteger(body.authorized_epoch) || body.authorized_epoch < 0)
+      ) {
+        return errorJson(400, "bad_request", "authorized_epoch must be a non-negative integer");
+      }
       const k = clampK(body.k);
       const { status, payload } = await executeSearch(env, query, k, {
         noCache: body.no_cache === true,
         realtime: body.realtime === true,
+        tenantId: typeof body.tenant === "string" ? body.tenant : undefined,
+        authorizedEpoch: typeof body.authorized_epoch === "number" ? body.authorized_epoch : undefined,
       });
       if (status === 200) {
         // Query archive (#9099 §4, slice G3) is best effort and covers

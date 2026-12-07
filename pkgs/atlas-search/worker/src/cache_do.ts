@@ -30,6 +30,8 @@ import {
   type DisclosureContext,
 } from "./space";
 import { MAX_K } from "./search";
+import { applyEvent, stampFor, type ControlRecord } from "./cache_contract";
+import { emptyControlRecord, parseControlEvent, parseResyncRecord } from "./control_feed";
 
 function badQueryBody(message: string): Response {
   return Response.json({ error: { code: "bad_request", message } }, { status: 400 });
@@ -46,6 +48,21 @@ interface EntryRow {
   embed_ms: number | null;
   search_ms: number | null;
   hit_count: number;
+  // #20619 stamp/identity columns; nullable on rows created before
+  // the ALTER in the constructor lands (and on un-stamped fills).
+  stamp_policy_epoch?: number | null;
+  stamp_watermark?: number | null;
+  tenant?: string | null;
+  authorized_epoch?: number | null;
+}
+
+interface ControlRow {
+  [key: string]: SqlStorageValue;
+  sequence: number;
+  gap: number;
+  watermark: number | null;
+  policy_epoch: number | null;
+  lease_until: number;
 }
 
 export interface QueryOutcome {
@@ -83,6 +100,60 @@ export class QueryCache {
          hit_count INTEGER NOT NULL DEFAULT 0
        )`,
     );
+    // #20619: entry stamp + tenant/epoch threading columns. SQLite
+    // has no ADD COLUMN IF NOT EXISTS, so a duplicate-column error
+    // on an already-migrated DO is expected and ignored.
+    for (const col of [
+      "stamp_policy_epoch INTEGER",
+      "stamp_watermark INTEGER",
+      "tenant TEXT",
+      "authorized_epoch INTEGER",
+    ]) {
+      try {
+        state.storage.sql.exec(`ALTER TABLE entry ADD COLUMN ${col}`);
+      } catch {
+        // already present
+      }
+    }
+    state.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS control (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         sequence INTEGER NOT NULL,
+         gap INTEGER NOT NULL DEFAULT 0,
+         watermark INTEGER,
+         policy_epoch INTEGER,
+         lease_until INTEGER NOT NULL DEFAULT 0
+       )`,
+    );
+  }
+
+  /** The durable control record (#20619), or null before any push. */
+  private controlRecord(): ControlRecord | null {
+    const rows = [...this.state.storage.sql.exec<ControlRow>("SELECT * FROM control WHERE id = 1")];
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      sequence: r.sequence,
+      gap: r.gap !== 0,
+      watermark: r.watermark,
+      policyEpoch: r.policy_epoch,
+      leaseUntil: r.lease_until,
+    };
+  }
+
+  private storeControlRecord(record: ControlRecord): void {
+    this.state.storage.sql.exec(
+      `INSERT INTO control (id, sequence, gap, watermark, policy_epoch, lease_until)
+       VALUES (1, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET sequence = excluded.sequence, gap = excluded.gap,
+         watermark = excluded.watermark, policy_epoch = excluded.policy_epoch,
+         lease_until = excluded.lease_until`,
+      record.sequence,
+      record.gap ? 1 : 0,
+      record.watermark,
+      record.policyEpoch,
+      record.leaseUntil,
+    );
   }
 
   private row(): EntryRow | undefined {
@@ -93,6 +164,40 @@ export class QueryCache {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     try {
+      if (url.pathname === "/control") {
+        // #20619 control-record producer route (internal; the Worker
+        // is the only caller). GET reads the record; POST applies one
+        // validated event via cache_contract.applyEvent, or a resync
+        // that is the only way a gapped record clears. Malformed
+        // pushes are refused before anything is stored.
+        if (req.method === "GET") {
+          return Response.json({ record: this.controlRecord() });
+        }
+        if (req.method !== "POST") {
+          return Response.json({ error: { code: "method_not_allowed", message: "use GET or POST for /control" } }, { status: 405 });
+        }
+        let body: unknown;
+        try {
+          body = await req.json();
+        } catch {
+          return badQueryBody("body must be JSON");
+        }
+        if (typeof body !== "object" || body === null || Array.isArray(body)) {
+          return badQueryBody("body must be a JSON object");
+        }
+        const { event, resync } = body as { event?: unknown; resync?: unknown };
+        if (resync !== undefined) {
+          const record = parseResyncRecord(resync);
+          if (record === null) return badQueryBody("resync must carry non-negative integer sequence, watermark, policyEpoch and leaseUntil");
+          this.storeControlRecord(record);
+          return Response.json({ record });
+        }
+        const parsed = parseControlEvent(event);
+        if (parsed === null) return badQueryBody("event must be a watermark/policy/lease event with a positive integer sequence and a non-negative integer value");
+        const next = applyEvent(this.controlRecord() ?? emptyControlRecord(), parsed);
+        this.storeControlRecord(next);
+        return Response.json({ record: next });
+      }
       if (req.method === "POST" && url.pathname === "/query") {
         // #7983 item 5: the Worker is the only caller, but this body is
         // what the entry row is created from, so it is checked before
@@ -106,7 +211,7 @@ export class QueryCache {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return badQueryBody("body must be a JSON object");
         }
-        const { query, k, ceiling, context, corpora, no_cache, realtime } = body as {
+        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch } = body as {
           query?: unknown;
           k?: unknown;
           ceiling?: unknown;
@@ -114,7 +219,24 @@ export class QueryCache {
           corpora?: unknown;
           no_cache?: unknown;
           realtime?: unknown;
+          tenant?: unknown;
+          authorized_epoch?: unknown;
         };
+        // Tenant identity + authorized policy epoch (#20619):
+        // present must be well-formed, refused before storage.
+        // Absent either one is NOT a permissive default: the fill
+        // below stores no stamp, so the entry is
+        // unauthorized-for-cache under the #10154 contract (a null
+        // stamp can never serve once #10166 gates on it).
+        if (tenant !== undefined && (typeof tenant !== "string" || tenant.length === 0 || tenant.length > 128)) {
+          return badQueryBody("tenant must be a non-empty string of at most 128 chars");
+        }
+        if (
+          authorized_epoch !== undefined &&
+          (typeof authorized_epoch !== "number" || !Number.isSafeInteger(authorized_epoch) || authorized_epoch < 0)
+        ) {
+          return badQueryBody("authorized_epoch must be a non-negative integer");
+        }
         // Cache flags (#9092 A3, issue #18629): absent = false;
         // present must be a boolean, refused before anything is
         // stored, in the same fail-closed style as ceiling /
@@ -172,6 +294,8 @@ export class QueryCache {
           await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, {
             noCache: no_cache === true,
             realtime: realtime === true,
+            tenant: typeof tenant === "string" ? tenant : undefined,
+            authorizedEpoch: typeof authorized_epoch === "number" ? authorized_epoch : undefined,
           }),
         );
       }
@@ -196,7 +320,7 @@ export class QueryCache {
     ceiling: Ceiling,
     context: DisclosureContext,
     corpora?: readonly string[],
-    flags?: { noCache?: boolean; realtime?: boolean },
+    flags?: { noCache?: boolean; realtime?: boolean; tenant?: string; authorizedEpoch?: number },
   ): Promise<QueryOutcome> {
     let row = this.row();
     // Cache flags (design #9092 s5.3): `no_cache` never reads the
@@ -242,11 +366,26 @@ export class QueryCache {
 
     const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora);
     const searchedAt = new Date().toISOString();
+    // #20619 stamp: store the contract stamp for this fill only
+    // when the request carried BOTH a tenant and an authorized
+    // epoch AND the control record's epoch matches that
+    // authorization. Anything else stores a null stamp —
+    // unauthorized-for-cache, never a permissive default. This
+    // slice only records the stamp; serve-gating on it is #10166.
+    const record = this.controlRecord();
+    const stamp =
+      flags?.tenant !== undefined && flags?.authorizedEpoch !== undefined && record !== null && record.policyEpoch === flags.authorizedEpoch
+        ? stampFor(record)
+        : null;
     this.state.storage.sql.exec(
-      "UPDATE entry SET result_json = ?, searched_at = ?, search_ms = ? WHERE id = 1",
+      "UPDATE entry SET result_json = ?, searched_at = ?, search_ms = ?, stamp_policy_epoch = ?, stamp_watermark = ?, tenant = ?, authorized_epoch = ? WHERE id = 1",
       JSON.stringify(result),
       searchedAt,
       ms,
+      stamp?.policyEpoch ?? null,
+      stamp?.watermark ?? null,
+      flags?.tenant ?? null,
+      flags?.authorizedEpoch ?? null,
     );
     row = this.row()!;
     return { outcome: "miss", result, meta: this.meta(row) };
@@ -293,6 +432,11 @@ export class QueryCache {
       embed_ms: row.embed_ms,
       search_ms: row.search_ms,
       hit_count: row.hit_count,
+      stamp_policy_epoch: row.stamp_policy_epoch ?? null,
+      stamp_watermark: row.stamp_watermark ?? null,
+      tenant: row.tenant ?? null,
+      authorized_epoch: row.authorized_epoch ?? null,
+      control_record: this.controlRecord(),
     };
   }
 }

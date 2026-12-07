@@ -8,7 +8,8 @@
  * and the cache keying can never drift between surfaces.
  */
 import { queryKey } from "./key";
-import { observeCorpusWatermark } from "./watermark";
+import { extractCorpusWatermark, observeCorpusWatermark } from "./watermark";
+import { forwardWatermarkToQueryCache } from "./control_feed";
 import { CEILING, CONTEXT, type Ceiling, type DisclosureContext } from "./space";
 import { tryServeFromHotCache, type HotCacheReader, type SkipLog } from "./read_path";
 import { ContentMiss, fetchContentByHash, type ServiceEnv } from "./service";
@@ -103,6 +104,12 @@ export async function executeSearch(
      * entry carries no watermark yet (A4/A5), so at the DO the
      * flag fails closed and the request runs (design s5.2 rule 4). */
     realtime?: boolean;
+    /** #20619: tenant identity for this request, threaded to the
+     * DO. Absent (with authorizedEpoch) means the fill is stored
+     * without a stamp — unauthorized-for-cache, fail closed. */
+    tenantId?: string;
+    /** #20619: the policy epoch this request was authorized at. */
+    authorizedEpoch?: number;
   },
 ): Promise<SearchOutcome> {
   const ceiling = opts?.ceiling ?? CEILING;
@@ -140,6 +147,8 @@ export async function executeSearch(
       ...(corpora === undefined ? {} : { corpora }),
       ...(opts?.noCache ? { no_cache: true } : {}),
       ...(opts?.realtime ? { realtime: true } : {}),
+      ...(opts?.tenantId !== undefined ? { tenant: opts.tenantId } : {}),
+      ...(opts?.authorizedEpoch !== undefined ? { authorized_epoch: opts.authorizedEpoch } : {}),
     }),
   });
   const payload = await doJsonObject(resp);
@@ -151,7 +160,18 @@ export async function executeSearch(
   // A4 (#18630): the service reports versions.corpus_watermark on
   // each answer; the Worker keeps the highest value seen in its
   // coordinating DO. Best-effort — observation never fails a search.
-  if (env.WATERMARK) await observeCorpusWatermark(env.WATERMARK, answer);
+  if (env.WATERMARK) {
+    await observeCorpusWatermark(env.WATERMARK, answer);
+    // #20619: deliver the observed watermark to this query's DO as
+    // pushed control events (sequence + lease maintained by the
+    // forwarder). Best-effort, like the observation itself: a failed
+    // forward never fails the search, it only leaves the DO's
+    // record older — which the contract treats as fail-closed.
+    const watermark = extractCorpusWatermark(answer);
+    if (watermark !== null) {
+      await forwardWatermarkToQueryCache(env.QUERY_CACHE, key, watermark);
+    }
+  }
   return { status: 200, payload: answer };
 }
 
