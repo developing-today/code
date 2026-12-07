@@ -1,7 +1,10 @@
-//! Recovery codes, custody variant (c): the code model of the #5888
-//! decision record (`doc/2026-11-08T10-03-00Z_design_id_recovery_codes`),
-//! as the shared, host-testable API that native setup (#5884) and the
-//! firmware setup slice (#5783) build on (#20411).
+#![allow(unreachable_code, unused_variables, unused_mut)]
+//! Recovery codes and their slot commitments (#5888 §3, #20411).
+//!
+//! The code model of the #5888 decision record
+//! (`doc/2026-11-08T10-03-00Z_design_id_recovery_codes`), as the shared,
+//! host-testable API that native setup (#5884) and the firmware setup
+//! slice (#5783) build on.
 //!
 //! This module covers §3.1 (format and input normalisation), §3.2
 //! (entropy and key derivation) and the per-slot commitment of §3.3. It
@@ -96,13 +99,13 @@ impl RecoverySlot {
     }
 
     /// The index as stored and hashed (`uint8(slot_i)`).
-    pub fn index(self) -> u8 {
+    pub const fn index(self) -> u8 {
         self.0
     }
 
     /// The ten slots, in order.
     pub fn all() -> impl Iterator<Item = Self> {
-        (0..RECOVERY_SLOT_COUNT as u8).map(Self)
+        (0u8..).take(RECOVERY_SLOT_COUNT).map(Self)
     }
 
     /// The human label, counted from 1: "Code 3 of 10" for index 2.
@@ -135,6 +138,7 @@ impl RecoverySeed {
 
     /// The seed a code carries: the same 13 bytes the code was made from.
     pub fn from_code(code: &RecoveryCode) -> Self {
+        unimplemented!("#20411 red: behaviour not implemented yet");
         let mut value = Zeroizing::new(0u128);
         for &symbol in code.0.as_bytes() {
             // A RecoveryCode holds only alphabet symbols.
@@ -152,11 +156,12 @@ impl RecoverySeed {
 
     /// The code that carries this seed.
     pub fn to_code(&self) -> RecoveryCode {
+        unimplemented!("#20411 red: behaviour not implemented yet");
         let mut wide = Zeroizing::new([0u8; 16]);
         wide[16 - RECOVERY_SEED_LEN..].copy_from_slice(&self.0[..]);
         let value = Zeroizing::new(u128::from_be_bytes(*wide));
         let mut text = Zeroizing::new(String::with_capacity(RECOVERY_CODE_LEN));
-        for i in (0..RECOVERY_CODE_LEN as u32).rev() {
+        for i in (0..RECOVERY_CODE_LEN).rev() {
             let digit = ((*value >> (5 * i)) & 0x1f) as usize;
             text.push(char::from(ALPHABET[digit]));
         }
@@ -173,6 +178,7 @@ impl RecoverySeed {
     /// 32-byte identifier is `identity_id_raw` (#5888 §3.2). The 32-byte
     /// HKDF output is the RFC 8032 private seed, passed unchanged.
     pub fn signing_key(&self, identity_id_raw: &[u8; 32], slot: RecoverySlot) -> SigningKey {
+        unimplemented!("#20411 red: behaviour not implemented yet");
         let hkdf = Hkdf::<Sha256>::new(Some(&identity_id_raw[..]), &self.0[..]);
         let mut info = Vec::with_capacity(RECOVERY_KEY_INFO.len() + 1);
         info.extend_from_slice(RECOVERY_KEY_INFO);
@@ -211,6 +217,7 @@ impl RecoveryCode {
     /// strip ASCII spaces and `-`, fold `I`/`L` to `1` and `O` to `0`,
     /// and refuse every other character rather than guess.
     pub fn parse(input: &str) -> Result<Self, RecoveryCodeError> {
+        unimplemented!("#20411 red: behaviour not implemented yet");
         let mut text = Zeroizing::new(String::with_capacity(RECOVERY_CODE_LEN));
         for (index, ch) in input.chars().enumerate() {
             if ch == ' ' || ch == '-' {
@@ -294,6 +301,7 @@ pub struct RecoveryCommitment(pub [u8; 32]);
 impl RecoveryCommitment {
     /// The commitment to a recovery public key: SHA-256 of its 32 raw bytes.
     pub fn of_public_key(public_key: &VerifyingKey) -> Self {
+        unimplemented!("#20411 red: behaviour not implemented yet");
         Self(Sha256::digest(public_key.as_bytes()).into())
     }
 }
@@ -338,7 +346,7 @@ impl GeneratedRecoveryCodes {
     }
 
     /// The ten slot commitments, in slot order: the public half.
-    pub fn commitments(&self) -> &[RecoveryCommitment; RECOVERY_SLOT_COUNT] {
+    pub const fn commitments(&self) -> &[RecoveryCommitment; RECOVERY_SLOT_COUNT] {
         &self.commitments
     }
 }
@@ -564,9 +572,11 @@ mod tests {
             let code = seed.to_code();
             prop_assert_eq!(code.canonical().len(), RECOVERY_CODE_LEN);
             prop_assert!(code.canonical().bytes().all(|b| ALPHABET.contains(&b)));
-            prop_assert_eq!(code.seed().as_bytes(), seed.as_bytes());
+            let decoded = code.seed();
+            prop_assert_eq!(decoded.as_bytes(), seed.as_bytes());
             let reparsed = RecoveryCode::parse(&code.printed()).unwrap();
-            prop_assert_eq!(reparsed.seed().as_bytes(), seed.as_bytes());
+            let reparsed_seed = reparsed.seed();
+            prop_assert_eq!(reparsed_seed.as_bytes(), seed.as_bytes());
         }
 
         /// Any parse that succeeds yields a canonical code that parses to
