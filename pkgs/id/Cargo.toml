@@ -201,7 +201,7 @@ p2panda-auth = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e
 # declared there now, with the same features.
 postcard = { version = "1", features = ["alloc"] }
 rand = "0.10"
-redb = "=5.0.0"
+redb = "=5.0.1"
 rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -282,7 +282,7 @@ id-config = { path = "crates/id-config" }
 id-sync = { path = "crates/id-sync", default-features = false, features = [
   "test-utils",
 ] }
-wat = "=1.263.0"
+wat = "=1.264.0"
 # Self-signed broker certificates for the serve-proxy leg TLS tests
 # (#14918 slice 1). Dev only; already in the lock via quinn/iroh.
 rcgen = "0.14"
