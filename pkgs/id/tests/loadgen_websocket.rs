@@ -646,7 +646,11 @@ async fn run_canary(
 /// The honest probe of record §5 `healthy_within`: a fresh session
 /// joins and its valid `info` frame is answered.
 async fn probe_fresh_session(world: WorldHandle, addr: SocketAddr) -> Result<(), OpError> {
-    let (mut socket, capability) = join(world, addr, "loadgen-recovery".to_owned()).await?;
+    // Each probe is a new participant: a retried probe must not reuse
+    // a name the world has already issued.
+    static PROBES: AtomicU64 = AtomicU64::new(0);
+    let probe = PROBES.fetch_add(1, Ordering::Relaxed);
+    let (mut socket, capability) = join(world, addr, format!("loadgen-recovery-{probe}")).await?;
     socket
         .send(Message::Text(info_frame(&capability).into()))
         .await
@@ -854,8 +858,11 @@ const CHURN_ATTACK: Duration = Duration::from_secs(30);
 const CHURN_RECOVERY: Duration = Duration::from_secs(30);
 /// Churn attempts reuse this many guest capabilities, so the attack
 /// is connection churn rather than participant growth (that is the
-/// `exhaust` modifier's pressure).
-const CHURN_CAPABILITY_POOL: usize = 256;
+/// `exhaust` modifier's pressure). With the maintained sessions and
+/// the canary it stays under the world's shipped participant limit
+/// (`WorldLimits::participants`, 256), which this scenario does not
+/// change.
+const CHURN_CAPABILITY_POOL: usize = 128;
 
 fn live_sessions(hub: &WorldHub) -> u64 {
     hub.capacity_metrics().sessions

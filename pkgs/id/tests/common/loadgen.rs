@@ -834,7 +834,7 @@ pub struct ChurnStream {
 }
 
 impl ChurnStream {
-    pub fn case_at(&self, index: u64) -> ChurnCase {
+    pub fn case_at(self, index: u64) -> ChurnCase {
         let draw = SplitMix64::new(
             self.seed ^ 0xC4A2_0000_0000_0000 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15),
         )
