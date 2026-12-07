@@ -160,13 +160,14 @@ fn a_local_file_and_two_independent_registries_give_the_same_reading() {
     let trusted = trusted();
     let reports = report_bytes();
     let semantics = |inspection: ListingInspection| {
+        let current = inspection.shows_current_compatibility();
         (
             inspection.standing,
             inspection.compatibility,
             inspection.evidence,
             inspection.freshness,
             inspection.listed,
-            inspection.shows_current_compatibility(),
+            current,
         )
     };
     let on_open = inspect(

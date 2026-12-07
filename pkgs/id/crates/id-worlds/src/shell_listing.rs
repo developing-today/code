@@ -17,7 +17,7 @@
 //!
 //! **What a listing states.** The shell artifact (name, version, BLAKE3
 //! digest), where its source lives and its licence, the targets it
-//! claims, the exact contract it was tested against (no SemVer ranges,
+//! claims, the exact contract it was tested against (no semver ranges,
 //! D4), its capability statement and exclusions, and the digests of the
 //! conformance reports (`id world contract --check-suite --json`) that
 //! back the claim. Unknown fields are refused; optional metadata goes in

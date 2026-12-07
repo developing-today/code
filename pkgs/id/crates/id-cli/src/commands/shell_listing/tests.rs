@@ -53,7 +53,7 @@ fn inspect_with(
 fn a_published_listing_in_a_gallery_shows_as_currently_compatible() {
     let work = tempfile::tempdir().unwrap();
     let gallery = work.path().join("gallery");
-    std::fs::create_dir(&gallery).unwrap();
+    std::fs::create_dir_all(&gallery).unwrap();
     let (bundle, published) = publish_to(work.path(), Some(&gallery));
     assert_eq!(published["publisher"], publisher_hex());
     assert_eq!(published["name"], "shell-listing:example-shell-fixture");
@@ -98,7 +98,7 @@ fn a_local_file_alone_is_never_shown_as_current() {
 fn removal_from_the_gallery_reads_as_not_listed() {
     let work = tempfile::tempdir().unwrap();
     let gallery = work.path().join("gallery");
-    std::fs::create_dir(&gallery).unwrap();
+    std::fs::create_dir_all(&gallery).unwrap();
     let (bundle, published) = publish_to(work.path(), Some(&gallery));
     let hash = published["content_hash"].as_str().unwrap().to_owned();
     open_gallery(&gallery)
@@ -125,7 +125,7 @@ fn removal_from_the_gallery_reads_as_not_listed() {
 fn an_unknown_publisher_or_a_missing_report_is_said_plainly() {
     let work = tempfile::tempdir().unwrap();
     let gallery = work.path().join("gallery");
-    std::fs::create_dir(&gallery).unwrap();
+    std::fs::create_dir_all(&gallery).unwrap();
     let (bundle, _) = publish_to(work.path(), Some(&gallery));
 
     let unknown = inspect_with(&bundle, &[], &[fixture("report.json")], Some(&gallery));
@@ -189,7 +189,7 @@ fn verifier() -> SigningKey {
 fn an_independent_verifier_attests_and_the_reader_sees_it_reproduced() {
     let work = tempfile::tempdir().unwrap();
     let gallery = work.path().join("gallery");
-    std::fs::create_dir(&gallery).unwrap();
+    std::fs::create_dir_all(&gallery).unwrap();
     let (bundle, _) = publish_to(work.path(), Some(&gallery));
     let attestation = work.path().join("verification.bundle");
     let attested = attest(
@@ -208,7 +208,7 @@ fn an_independent_verifier_attests_and_the_reader_sees_it_reproduced() {
     let trust = [publisher_hex()];
     let reports = [fixture("report.json")];
     let verifier_keys = [verifier_hex.clone()];
-    let verifications = [attestation.clone()];
+    let verifications = [attestation];
     let viewed = inspect_files(
         &bundle,
         &Reader {
