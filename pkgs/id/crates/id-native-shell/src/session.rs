@@ -462,12 +462,46 @@ pub async fn run_session_with_providers(
     provider_requests: mpsc::UnboundedSender<Value>,
     provider_offer: Option<Value>,
 ) -> Result<SessionState> {
-    run_session_inner(
+    run_session_with_providers_and_module_identity(
         client,
         world,
         capability,
         after,
         None,
+        outbound,
+        views,
+        provider_requests,
+        provider_offer,
+    )
+    .await
+}
+
+/// [`run_session_with_providers`] bound to a verified module identity,
+/// as [`run_session_with_module_identity`] binds [`run_session`]: the
+/// join names `module_identity` (the module hash and, for a signed
+/// release, its release identity), and the host rechecks it atomically
+/// with admission. `None` joins a world that runs no module.
+///
+/// # Errors
+///
+/// Same failures as [`run_session_with_providers`].
+pub async fn run_session_with_providers_and_module_identity(
+    client: WorldClient,
+    world: Option<&str>,
+    capability: &str,
+    after: Option<u64>,
+    module_identity: Option<(&str, Option<&str>)>,
+    outbound: mpsc::Receiver<Value>,
+    views: mpsc::UnboundedSender<SessionView>,
+    provider_requests: mpsc::UnboundedSender<Value>,
+    provider_offer: Option<Value>,
+) -> Result<SessionState> {
+    run_session_inner(
+        client,
+        world,
+        capability,
+        after,
+        module_identity,
         outbound,
         views,
         provider_requests,

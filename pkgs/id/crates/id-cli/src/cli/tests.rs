@@ -2844,6 +2844,37 @@ fn test_cli_parse_world_commands() {
         Cli::try_parse_from(["id", "world", "join", &node, "--capability", "c", "--json",])
             .is_err()
     );
+    let cli = Cli::parse_from([
+        "id",
+        "world",
+        "join",
+        &node,
+        "--capability",
+        "c",
+        "--module-hash",
+        "m1",
+        "--release-identity",
+        "r1",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::World(cmd)) if matches!(*cmd, WorldCommand::Join(ref a)
+            if a.module_hash.as_deref() == Some("m1") && a.release_identity.as_deref() == Some("r1"))
+    ));
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "world",
+            "join",
+            &node,
+            "--capability",
+            "c",
+            "--release-identity",
+            "r1",
+        ])
+        .is_err(),
+        "a release identity needs the module hash it belongs to"
+    );
 }
 
 #[test]

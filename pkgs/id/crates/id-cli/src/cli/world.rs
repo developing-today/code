@@ -288,6 +288,15 @@ pub struct WorldJoinArgs {
     /// Disable relay servers (direct connection only).
     #[arg(long)]
     pub no_relay: bool,
+    /// Bind the join to this module hash instead of verifying the
+    /// world's signed release first (#19253): for a module you trust
+    /// some other way, such as a raw module you installed yourself.
+    #[arg(long, value_name = "HASH")]
+    pub module_hash: Option<String>,
+    /// With `--module-hash`: the release identity (the SHA-256 of the
+    /// signed manifest) to bind the join to as well.
+    #[arg(long, value_name = "HASH", requires = "module_hash")]
+    pub release_identity: Option<String>,
 }
 
 /// The arguments of `id world sshtunnel`, extracted into
@@ -663,6 +672,13 @@ pub struct WorldLogsArgs {
     /// Disable relay servers (direct connection only).
     #[arg(long)]
     pub no_relay: bool,
+    /// Bind the tail's join to this module hash instead of verifying
+    /// the world's signed release first (as for `id world join`).
+    #[arg(long, value_name = "HASH")]
+    pub module_hash: Option<String>,
+    /// With `--module-hash`: the release identity to bind as well.
+    #[arg(long, value_name = "HASH", requires = "module_hash")]
+    pub release_identity: Option<String>,
 }
 
 /// The arguments of `id world stats`, extracted into

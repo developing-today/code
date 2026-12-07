@@ -118,6 +118,7 @@ pub mod program_registry_net;
 pub mod program_registry_pkarr;
 pub mod program_update;
 pub mod release_manifest;
+pub mod release_preflight;
 pub mod safety_appeal;
 pub mod safety_report;
 pub mod safety_review_queue;

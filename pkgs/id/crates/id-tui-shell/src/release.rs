@@ -7,15 +7,11 @@
 //! world's `module_info`, and [`verify_module_info`] checks that
 //! reply before the join on the same stream names the identity.
 //!
-//! What is checked, the same rules the browser shell applies:
-//!
-//! - the active module came from a signed program bundle whose
-//!   publisher the host's trust list verified;
-//! - the bundle signature and the release proof signature verify
-//!   under the manifest's author key, and the capability release
-//!   declaration matches its inputs ([`BundleRecord::verify`]);
-//! - the manifest, the program identity, the publisher and the host's
-//!   active module hash all name the same module and the same author.
+//! The checks themselves are shared with the other Rust clients:
+//! [`verify_active_release`] applies the rules the browser shell
+//! applies (a signed bundle whose publisher the host's trust list
+//! verified, signatures that verify, and one module and one author
+//! named throughout). This module reads the reply frame around them.
 //!
 //! The join then carries the module hash and the release identity
 //! (the SHA-256 of the signed manifest), and the host rechecks both
@@ -26,8 +22,8 @@
 //! did not come from a verified signed release is refused here; the
 //! binary's `--module-hash` flag is the explicit way to trust one.
 
-use id::program_bundle::{BundleRecord, release_manifest_identity};
-use id::world::{ModuleProvenance, TrustBasis};
+use id::release_preflight::{UnverifiedRelease, verify_active_release};
+use id::world::ModuleProvenance;
 use serde_json::Value;
 
 use crate::frames::ModuleIdentity;
@@ -94,65 +90,23 @@ pub fn verify_module_info(frame: &Value) -> Result<Option<VerifiedRelease>, Rele
             "active_module_hash is not a string".to_owned(),
         ));
     };
-    let unverified = |why: &str| ReleaseError::Unverified(why.to_owned());
     if frame["active_module_provenance"].is_null() {
-        return Err(unverified("the active module has no recorded provenance"));
+        return Err(ReleaseError::Unverified(
+            "the active module has no recorded provenance".to_owned(),
+        ));
     }
     let provenance: ModuleProvenance =
-        serde_json::from_value(frame["active_module_provenance"].clone())
-            .map_err(|_| unverified("the module provenance is malformed"))?;
-    let ModuleProvenance::Bundle(bundle) = provenance else {
-        return Err(unverified(
-            "the active module is not a signed program bundle",
-        ));
-    };
-    let trust = bundle
-        .publisher_trust
-        .as_ref()
-        .ok_or_else(|| unverified("the host recorded no publisher trust decision"))?;
-    if trust.basis != TrustBasis::SignatureVerified {
-        return Err(unverified(
-            "the publisher is not accepted by the host trust list",
-        ));
-    }
-    let (Some(manifest), Some(release_proof_signature)) = (
-        bundle.release_manifest.as_ref(),
-        bundle.release_proof_signature.as_ref(),
-    ) else {
-        return Err(unverified("the signed release declaration is missing"));
-    };
-    let record = BundleRecord {
-        manifest: manifest.clone(),
-        bundle_signature: bundle.bundle_signature.clone(),
-        release_proof_signature: Some(release_proof_signature.clone()),
-    };
-    let verified = record.verify().map_err(|error| {
-        ReleaseError::Unverified(format!("the release does not verify: {error}"))
-    })?;
-    let Some(declaration) = verified.capability_release.as_ref() else {
-        return Err(unverified("the capability release declaration is missing"));
-    };
-    if verified.content_hash != module_hash
-        || bundle.program.content_hash != module_hash
-        || declaration.release_identity != module_hash
-    {
-        return Err(unverified(
-            "the signed release names a different module than the host runs",
-        ));
-    }
-    if bundle.program.author != verified.author
-        || trust.publisher.as_deref() != Some(verified.author.as_str())
-    {
-        return Err(unverified(
-            "the publisher does not match the signed release",
-        ));
-    }
+        serde_json::from_value(frame["active_module_provenance"].clone()).map_err(|_| {
+            ReleaseError::Unverified("the module provenance is malformed".to_owned())
+        })?;
+    let release = verify_active_release(module_hash, Some(&provenance))
+        .map_err(|UnverifiedRelease(why)| ReleaseError::Unverified(why))?;
     Ok(Some(VerifiedRelease {
         identity: ModuleIdentity {
-            module_hash: module_hash.to_owned(),
-            release_identity: Some(release_manifest_identity(manifest)),
+            module_hash: release.module_hash,
+            release_identity: Some(release.release_identity),
         },
-        publisher: verified.author,
+        publisher: release.publisher,
     }))
 }
 

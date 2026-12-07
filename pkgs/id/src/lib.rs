@@ -303,6 +303,8 @@ pub use id_store::turso;
 pub use id_worlds::guest_burn;
 #[cfg(feature = "world-state")]
 pub use id_worlds::program_bundle;
+#[cfg(feature = "world-state")]
+pub use id_worlds::release_preflight;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::sandbox;
 #[cfg(feature = "world-state")]

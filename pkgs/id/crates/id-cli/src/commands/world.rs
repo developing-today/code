@@ -26,6 +26,7 @@ use crate::{
 };
 
 mod announce;
+mod join;
 mod journal;
 mod manifest_apply;
 mod owner;
@@ -719,15 +720,21 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 world,
                 addrs,
                 no_relay,
-                ..
+                module_hash,
+                release_identity,
             } = args;
             let (endpoint, mut client) = connect(&node, &addrs, no_relay, world.as_deref()).await?;
+            let given = join::given_module(module_hash, release_identity);
+            let module = match join::bound_module(&mut client, &capability, given).await {
+                Ok(module) => module,
+                Err(error) => {
+                    client.close();
+                    endpoint.close().await;
+                    return Err(error);
+                }
+            };
             client
-                .send_json(&serde_json::json!({
-                    "type": "join",
-                    "capability": capability,
-                    "after": 0,
-                }))
+                .send_json(&join::join_frame(&capability, Some(0), module.as_ref()))
                 .await?;
             let deadline =
                 tokio::time::Instant::now() + std::time::Duration::from_secs(seconds.max(1));
@@ -1016,22 +1023,27 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 no_relay,
                 via,
                 ssh_host_key,
-                ..
+                module_hash,
+                release_identity,
             } = args;
-            let join = serde_json::json!({
-                "type": "join",
-                "capability": capability,
-                "after": after,
-            });
-            // The same routed bytes on every transport.
-            let first = id_worlds::world_net::route_frame(&join, world.as_deref());
+            let given = join::given_module(module_hash, release_identity);
             match via {
                 WorldVia::Iroh => {
                     if ssh_host_key.is_some() {
                         bail!("--ssh-host-key needs --via ssh");
                     }
-                    let (endpoint, client) =
+                    let (endpoint, mut client) =
                         connect(&node, &addrs, no_relay, world.as_deref()).await?;
+                    let module = match join::bound_module(&mut client, &capability, given).await {
+                        Ok(module) => module,
+                        Err(error) => {
+                            client.close();
+                            endpoint.close().await;
+                            return Err(error);
+                        }
+                    };
+                    let join = join::join_frame(&capability, after, module.as_ref());
+                    let first = id_worlds::world_net::route_frame(&join, world.as_deref());
                     let (conn, send, recv) = client.into_parts();
                     let (replay, presenter) = terminal_probe(command_mode).await;
                     let presenter = if json { None } else { presenter };
@@ -1054,6 +1066,10 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     if !addrs.is_empty() || no_relay {
                         bail!("--addr and --no-relay apply to --via iroh only");
                     }
+                    // The SSH gateway binds the join to its active
+                    // module itself; a given module is still named.
+                    let join = join::join_frame(&capability, after, given.as_ref());
+                    let first = id_worlds::world_net::route_frame(&join, world.as_deref());
                     join_over_ssh(&node, ssh_host_key, &first, command_mode, json, &capability)
                         .await
                 }
