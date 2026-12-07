@@ -64,8 +64,14 @@ pub const HARD_STOP_ISSUES: [u64; 15] = [
     1149, 1187, 1233, 1234, 1334, 16006, 1657, 1658, 2072, 2179, 3989, 5060, 12229, 16842, 17070,
 ];
 /// Labels on an issue that indexes other work and is not itself a
-/// piece of work to hand out.
-pub const NOT_WORK_LABELS: [&str; 1] = ["kind/tracker"];
+/// piece of work to hand out. `meta/epic` (#20600) marks an
+/// epic/programme container: it coordinates other work, exactly like
+/// a tracker, and its remainder is typically gated on owner design
+/// decisions — serving it as an ordinary candidate wastes a lane.
+/// Epic containers also carry an `epic/*` label; `kept_out` treats
+/// that prefix the same way, so a container labelled only with its
+/// programme label is kept out too.
+pub const NOT_WORK_LABELS: [&str; 2] = ["kind/tracker", "meta/epic"];
 /// How an issue body marks a hands item
 /// (`<!-- hands:v1 kind=... action="..." -->`).
 pub const HANDS_MARKER: &str = "<!-- hands:v1 ";
@@ -225,6 +231,9 @@ fn kept_out(issue: &Value, repo: &str) -> Option<&'static str> {
     }
     if labels.iter().any(|l| NOT_WORK_LABELS.contains(&l.as_str())) {
         return Some("it is a tracker");
+    }
+    if labels.iter().any(|l| l.starts_with("epic/")) {
+        return Some("it is an epic container");
     }
     // A hands item waits on a person's hands (FDR-0013): no agent can
     // do it, so no agent is handed it.
