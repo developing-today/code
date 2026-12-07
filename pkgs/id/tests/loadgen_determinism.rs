@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
-    OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target, Workload,
-    healthy_within, no_wedge, pad_json_to, state_bounded,
+    OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target, Throughput,
+    Workload, healthy_within, honest_throughput_at_least, no_wedge, pad_json_to, state_bounded,
 };
 
 #[test]
@@ -269,4 +269,46 @@ fn state_bounded_counts_growth_only_and_names_it_over_the_bound() {
     let over = state_bounded(1_000, 1_513, 512).unwrap_err();
     assert!(over.contains("grew 513 bytes"), "{over}");
     assert!(over.contains("1000 -> 1513"), "{over}");
+}
+
+#[test]
+fn honest_throughput_compares_rates_not_counts() {
+    let secs = Duration::from_secs;
+    let solo = Throughput {
+        ops: 1_000,
+        window: secs(5),
+    };
+    // Same rate over a longer window keeps everything.
+    let kept = honest_throughput_at_least(
+        solo,
+        Throughput {
+            ops: 6_000,
+            window: secs(30),
+        },
+        0.5,
+    );
+    assert!((kept.unwrap() - 1.0).abs() < 1e-9);
+    // Half the rate passes at one half and fails above it.
+    let half = Throughput {
+        ops: 3_000,
+        window: secs(30),
+    };
+    assert!(honest_throughput_at_least(solo, half, 0.5).is_ok());
+    let low = honest_throughput_at_least(solo, half, 0.6).unwrap_err();
+    assert!(low.contains("fell to 0.500"), "{low}");
+    // A solo run that did nothing gives no baseline to compare with.
+    let none = Throughput {
+        ops: 0,
+        window: secs(5),
+    };
+    assert!(
+        honest_throughput_at_least(none, half, 0.5)
+            .unwrap_err()
+            .contains("solo run completed nothing")
+    );
+    let empty = Throughput {
+        ops: 10,
+        window: Duration::ZERO,
+    };
+    assert!(empty.per_sec() <= 0.0);
 }

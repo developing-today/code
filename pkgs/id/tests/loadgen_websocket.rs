@@ -56,7 +56,8 @@ use std::time::{Duration, Instant};
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
     OfferedInput, OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RunSpec, Scale, Surface,
-    Target, Workload, healthy_within, no_wedge, pad_json_to, run, state_bounded,
+    Target, Throughput, Workload, healthy_within, honest_throughput_at_least, no_wedge,
+    pad_json_to, run, state_bounded,
 };
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
@@ -650,6 +651,77 @@ async fn run_canary(
     Ok(slowest)
 }
 
+/// The honest co-tenant of record §5 `honest_throughput_at_least`:
+/// valid `info` frames on its own session, closed-loop (each sent once
+/// the last was answered), until `until`. Hands the socket back so the
+/// caller decides when it closes.
+async fn run_cotenant(
+    mut socket: Socket,
+    capability: String,
+    until: Instant,
+) -> (Socket, Result<Throughput, OpError>) {
+    let start = Instant::now();
+    let mut ops = 0_u64;
+    while Instant::now() < until {
+        if let Err(error) = socket
+            .send(Message::Text(info_frame(&capability).into()))
+            .await
+        {
+            let error = OpError::Rejected {
+                class: ErrorClass::Transport,
+                message: format!("co-tenant send {ops}: {error}"),
+            };
+            return (socket, Err(error));
+        }
+        let answered = tokio::time::timeout(
+            CANARY_DEADLINE,
+            await_frame(&mut socket, "co-tenant module_info", |_, frame| {
+                frame.get("type").and_then(serde_json::Value::as_str) == Some("module_info")
+            }),
+        )
+        .await;
+        match answered {
+            Ok(Ok(())) => ops += 1,
+            Ok(Err(error)) => return (socket, Err(error)),
+            Err(elapsed) => {
+                let error = OpError::Rejected {
+                    class: ErrorClass::Timeout,
+                    message: format!("co-tenant {ops} missed {CANARY_DEADLINE:?}: {elapsed}"),
+                };
+                return (socket, Err(error));
+            }
+        }
+    }
+    let window = start.elapsed();
+    (socket, Ok(Throughput { ops, window }))
+}
+
+/// How long the co-tenant runs alone to set its solo rate.
+const COTENANT_SOLO: Duration = Duration::from_secs(5);
+
+/// Record §5 `honest_throughput_at_least` for both scenarios: the
+/// co-tenant keeps at least half its solo rate under attack (the
+/// initial budget; #5897 tunes it).
+const HONEST_FRACTION: f64 = 0.5;
+
+/// Assert record §5 `honest_throughput_at_least` and print both rates.
+fn assert_honest_throughput(
+    solo: Result<Throughput, OpError>,
+    under_attack: Result<Throughput, OpError>,
+) {
+    let solo = solo.expect("the co-tenant's solo run failed");
+    let under_attack = under_attack.expect("the co-tenant failed under attack");
+    let kept = honest_throughput_at_least(solo, under_attack, HONEST_FRACTION);
+    println!(
+        "loadgen-honest-throughput solo_ops={} solo_per_sec={:.1} attack_ops={} attack_per_sec={:.1} kept={kept:?}",
+        solo.ops,
+        solo.per_sec(),
+        under_attack.ops,
+        under_attack.per_sec(),
+    );
+    assert!(kept.is_ok(), "{kept:?}");
+}
+
 /// The honest probe of record §5 `healthy_within`: a fresh session
 /// joins and its valid `info` frame is answered.
 async fn probe_fresh_session(world: WorldHandle, addr: SocketAddr) -> Result<(), OpError> {
@@ -761,7 +833,7 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
     let world = fixture.world.clone();
     let addr = fixture.addr;
 
-    let (offered, counts, examples, closed, canary, lateness, sequences, footprint) =
+    let (offered, counts, examples, closed, canary, lateness, sequences, footprint, honest) =
         fixture.runtime.block_on(async move {
             let (_, observer) = world
                 .issue("loadgen-observer".to_owned(), WorldScopes::GUEST)
@@ -799,6 +871,17 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
                 join(world.clone(), addr, "loadgen-canary".to_owned())
                     .await
                     .unwrap();
+            // The honest co-tenant sets its solo rate before the attack.
+            let (cotenant_socket, cotenant_capability) =
+                join(world.clone(), addr, "loadgen-cotenant".to_owned())
+                    .await
+                    .unwrap();
+            let (cotenant_socket, solo) = run_cotenant(
+                cotenant_socket,
+                cotenant_capability.clone(),
+                Instant::now() + COTENANT_SOLO,
+            )
+            .await;
             let before = current_sequence(&world, &observer).await;
             let footprint = state_footprint(world.clone()).await;
 
@@ -806,6 +889,11 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
             // answers are; a writer per session keeps one slow socket
             // from delaying the schedule.
             let start = Instant::now();
+            let cotenant = tokio::spawn(run_cotenant(
+                cotenant_socket,
+                cotenant_capability,
+                start + GARBAGE_ATTACK,
+            ));
             let canary = tokio::spawn(run_canary(
                 canary_socket,
                 canary_capability,
@@ -838,6 +926,8 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             let canary = canary.await.unwrap();
+            let (cotenant_socket, under_attack) = cotenant.await.unwrap();
+            drop(cotenant_socket);
             let after = current_sequence(&world, &observer).await;
 
             let (counts, examples, closed) = {
@@ -863,6 +953,7 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
                 lateness,
                 (before, after),
                 footprint,
+                (solo, under_attack),
             )
         });
 
@@ -899,6 +990,8 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
     // The concurrent canary answered within its deadline throughout.
     let slowest = canary.unwrap();
     assert!(slowest < CANARY_DEADLINE, "{slowest:?}");
+    // And the honest co-tenant kept its share of its solo rate.
+    assert_honest_throughput(honest.0, honest.1);
 
     // Recovery (record §5 `healthy_within`): a fresh session joins and
     // its valid frame is answered inside the window.
@@ -1055,6 +1148,19 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
             join(world.clone(), addr, "loadgen-canary".to_owned())
                 .await
                 .unwrap();
+        // The honest co-tenant sets its solo rate before the attack
+        // and stays connected through recovery, so the live-session
+        // baseline counts it throughout.
+        let (cotenant_socket, cotenant_capability) =
+            join(world.clone(), addr, "loadgen-cotenant".to_owned())
+                .await
+                .unwrap();
+        let (cotenant_socket, solo) = run_cotenant(
+            cotenant_socket,
+            cotenant_capability.clone(),
+            Instant::now() + COTENANT_SOLO,
+        )
+        .await;
         let mut pool = Vec::with_capacity(CHURN_CAPABILITY_POOL);
         for index in 0..CHURN_CAPABILITY_POOL {
             let (_, capability) = world
@@ -1072,6 +1178,11 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
         let canary = tokio::spawn(run_canary(
             canary_socket,
             canary_capability,
+            start + CHURN_ATTACK,
+        ));
+        let cotenant = tokio::spawn(run_cotenant(
+            cotenant_socket,
+            cotenant_capability,
             start + CHURN_ATTACK,
         ));
         let mut attempts = Vec::new();
@@ -1120,6 +1231,8 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
             }
         }
         let canary = canary.await.unwrap();
+        // Held open until the block ends: the baseline counts it.
+        let (_cotenant_socket, under_attack) = cotenant.await.unwrap();
 
         // Recovery: the transient sessions are released.
         let recovery_start = Instant::now();
@@ -1174,6 +1287,7 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
             unusable,
             dropped,
             footprint,
+            honest: (solo, under_attack),
         }
     });
 
@@ -1203,6 +1317,8 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
     // The canary held its deadline throughout.
     let slowest = outcome.canary.unwrap();
     assert!(slowest < CANARY_DEADLINE, "{slowest:?}");
+    // And the honest co-tenant kept its share of its solo rate.
+    assert_honest_throughput(outcome.honest.0, outcome.honest.1);
     // Transient session resources returned to the pre-attack baseline.
     assert_eq!(
         outcome.settled, outcome.baseline,
@@ -1242,6 +1358,8 @@ struct ChurnOutcome {
     /// The record §5 `state_bounded` measure at the baseline and once
     /// the transient sessions settled.
     footprint: (u64, u64),
+    /// The co-tenant's solo and attack-phase throughput.
+    honest: (Result<Throughput, OpError>, Result<Throughput, OpError>),
 }
 
 // ---------------------------------------------------------------------
