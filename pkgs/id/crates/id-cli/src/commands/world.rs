@@ -3015,8 +3015,19 @@ mod tests {
             .unwrap()
             .push(serde_json::json!("pixels"));
         std::fs::write(&manifest, overclaim.to_string()).unwrap();
-        let error = check_suite_file(&manifest, true).unwrap_err().to_string();
-        assert!(error.contains("contract v1.22 does not name"), "{error}");
+        // JSON mode reports the failure in the report itself; the CLI caller
+        // is what bails on `passed != true`, so assert on the report.
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "fail");
+        assert!(
+            report["checks"][0]["checks"][0]["failures"][0]
+                .as_str()
+                .unwrap()
+                .contains("contract v1.22 does not name"),
+            "{report}"
+        );
 
         // Missing recording: JSON mode emits a failed report, never a pass.
         let mut missing = original.clone();
