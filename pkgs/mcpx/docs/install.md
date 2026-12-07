@@ -123,3 +123,42 @@ file is edited per invocation. A lower-precedence definition may become
 effective after removal; it is **not** silently removed or disabled. Review
 such layered registrations separately. This does not delete the binary,
 plugins, sessions, instructions or services, or stop a running process.
+
+## Connect Claude Code
+
+From the root of a project, run:
+
+```sh
+mcpx install claude
+```
+
+This updates the project `.mcp.json` (creating it if absent), adding
+`mcpServers.mcpx` as a local stdio server: `command: "mcpx"` with
+`args: ["serve", "--transport", "stdio"]`, so Claude Code starts
+`mcpx serve --transport stdio` and exposes mcpx's tools directly. The
+executable must be available on Claude Code's `PATH`.
+
+`.mcp.json` is strict JSON (not JSONC): comments and trailing commas are
+rejected as malformed. An identical existing entry is a no-op and leaves the
+file byte-for-byte unchanged; a different `mcpServers.mcpx` entry is refused
+and never overwritten. When the file does change, it is rewritten in one
+canonical form — two-space indent, `encoding/json` key order, trailing
+newline — with all unrelated content (other servers, other top-level keys)
+preserved. It installs the MCP tool surface only; plugin files and session
+identity setup remain separate.
+
+### Unregister the Claude Code tool surface
+
+```sh
+mcpx uninstall claude
+```
+
+From the same project root, this removes only the exact `mcpServers.mcpx`
+entry written by `mcpx install claude` (`type: "stdio"`, `command: "mcpx"`,
+`args: ["serve", "--transport", "stdio"]`). A customized entry is refused
+without editing the file; an absent entry — or an absent `.mcp.json` — is a
+no-op and creates nothing. Other servers, other top-level keys, the emptied
+`mcpServers` object and the file itself are preserved; a changed file is
+rewritten in the same canonical form install uses. This does not delete the
+binary, plugins, sessions, instructions or services, or stop a running
+process.

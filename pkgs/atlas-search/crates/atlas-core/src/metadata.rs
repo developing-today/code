@@ -843,9 +843,10 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    const FIXTURES: &str = include_str!(
-        "../../../../../doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/atlas-metadata-v1.json"
-    );
+    // In-package copy of the design-doc fixture at
+    // doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/atlas-metadata-v1.json
+    // (byte-identical; the doc/ path escapes the Nix package source tree — #20631).
+    const FIXTURES: &str = include_str!("../../../fixtures/atlas-metadata-v1.json");
 
     fn reference_id(bytes: &[u8]) -> String {
         let digest = Sha256::digest(bytes);
