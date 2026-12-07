@@ -98,52 +98,52 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2026-12-07T15:24:04Z'
+      last_seen: "2026-12-07T15:24:04Z"
       status: unknown
       checks:
-        reported_at: '2026-12-07T15:54:09Z'
+        reported_at: "2026-12-07T15:54:09Z"
         reachable:
           state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
             Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+
+
+            For the full domain registry, run: fleet --help"
         load_headroom:
           state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
             Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+
+
+            For the full domain registry, run: fleet --help"
         disk_headroom:
           state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
             Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+
+
+            For the full domain registry, run: fleet --help"
         sessions:
           state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
             Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+
+
+            For the full domain registry, run: fleet --help"
         last_queue_job:
           state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
             Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+
+
+            For the full domain registry, run: fleet --help"

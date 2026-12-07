@@ -80,7 +80,7 @@ Verified via the GitHub API on 2026-12-07:
 | n0-computer/iroh-blobs  | v0.104.1       | 2026-11-04 |
 | n0-computer/iroh-gossip | v0.103.0       | 2026-11-16 |
 | n0-computer/irpc        | v1.0.0         | 2026-11-09 |
-| n0-computer/sendme      | v0.37.2         | 2026-12-03 |
+| n0-computer/sendme      | v0.37.2        | 2026-12-03 |
 | n0-computer/dumbpipe    | v0.40.3        | 2026-12-03 |
 | n0-computer/iroh-docs   | v0.100.0       | 2026-05-27 |
 

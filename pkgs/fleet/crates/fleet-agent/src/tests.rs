@@ -821,10 +821,7 @@ fn refill_candidates_never_include_a_standing_hard_stop_issue() {
         .on(CLAIM, vec![no_claim()])
         .on(
             "labels=now",
-            vec![ok(json!([
-                issue(1234, &["now"]),
-                issue(557, &["now"]),
-            ]))],
+            vec![ok(json!([issue(1234, &["now"]), issue(557, &["now"]),]))],
         )
         .on("gh api", vec![ok(json!([]))]);
     fake.seed(vec![entry(900, 5, 10), entry(901, 5, 11)]);
@@ -893,7 +890,10 @@ fn a_listed_issue_that_became_an_epic_container_is_dropped_at_recheck() {
     let fake = Fake::new();
     fake.on(INBOX, vec![empty_inbox()])
         .on(CLAIM, vec![no_claim()])
-        .on("issues/900", vec![ok(open_issue(900, &["now", "meta/epic"]))])
+        .on(
+            "issues/900",
+            vec![ok(open_issue(900, &["now", "meta/epic"]))],
+        )
         .on("issues/901", vec![ok(open_issue(901, &["now"]))]);
     fake.seed(vec![
         entry(900, 2, 10),

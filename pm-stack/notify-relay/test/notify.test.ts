@@ -307,7 +307,10 @@ describe("POST /notify (Durable Object wiring)", () => {
       new Request("https://pm-notify.example.workers.dev/mirror/subscriptions", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${TEST_SECRET}` },
-        body: JSON.stringify({ snapshotSeq: 1, subscriptions: [sub({ quiet: { start: "22:00", end: "06:00", tz: "UTC", enabled: false } })] }),
+        body: JSON.stringify({
+          snapshotSeq: 1,
+          subscriptions: [sub({ quiet: { start: "22:00", end: "06:00", tz: "UTC", enabled: false } })],
+        }),
       }),
       env,
     );

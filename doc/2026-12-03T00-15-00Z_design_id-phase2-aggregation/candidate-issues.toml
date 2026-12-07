@@ -48,7 +48,14 @@ additional_idea_ids = ["IDEA-0558"]
 related_idea_ids = ["IDEA-0005", "IDEA-0006", "IDEA-0008", "IDEA-0450"]
 provisional_sources = ["TB-NEW-03", "IDEA-TB-04", "TH-NEW-05", "IDEA-TH-03"]
 title = "feat(id-store): graph-native app journals (id.journal/v1), weak-key-guarded Ed25519 batch verify, and signed checkpoints"
-labels = ["app/id", "kind/feature", "kind/performance", "kind/security", "priority/high", "effort/l"]
+labels = [
+  "app/id",
+  "kind/feature",
+  "kind/performance",
+  "kind/security",
+  "priority/high",
+  "effort/l",
+]
 priority = "high"
 size = "L"
 depends_on = ["IDEA-0005", "IDEA-0006", "IDEA-0008", "IDEA-0450"]
@@ -93,7 +100,14 @@ title = "feat(graph,web): optional feature-gated id-graphql read/subscription se
 labels = ["app/id", "kind/feature", "priority/normal"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0003", "IDEA-0015", "IDEA-0458", "IDEA-0590", "IDEA-0591", "IDEA-0592"]
+depends_on = [
+  "IDEA-0003",
+  "IDEA-0015",
+  "IDEA-0458",
+  "IDEA-0590",
+  "IDEA-0591",
+  "IDEA-0592",
+]
 related_open_issues = [7612, 10236]
 source_tracks = ["E"]
 body_summary = "[IDEA-0467] Files the missing tracking issue for upstream PR #18625 IDEA-0467 (GraphQL read surface over the graph, currently recorded with no issue) plus Track E's pre-execution static AST DoS caps, capability-filtered resolvers, and pure-Roc id-graphql-client package (IDEA-0593). Core specification: A GraphQL read surface over records, documents and graph queries, with subscriptions over graphql-transport-ws on the held session and results filtered by the querier's capability; evaluate against Track C before building. Sources: doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md. Refs #18437, #7612, #10236."
@@ -101,13 +115,29 @@ body_summary = "[IDEA-0467] Files the missing tracking issue for upstream PR #18
 [[candidate_issue]]
 placeholder_id = "IDEA-0475"
 additional_idea_ids = []
-related_idea_ids = ["IDEA-0016", "IDEA-0449", "IDEA-0450", "IDEA-0451", "IDEA-0615", "IDEA-0616"]
+related_idea_ids = [
+  "IDEA-0016",
+  "IDEA-0449",
+  "IDEA-0450",
+  "IDEA-0451",
+  "IDEA-0615",
+  "IDEA-0616",
+]
 provisional_sources = ["TG-NEW-03", "IDEA-TG-01", "IDEA-TG-02", "IDEA-TG-03"]
 title = "id-worlds: specify and implement ID-PCAP-v1 Phase Capture and Offline Replay Verifier for L6 Gatherer Pipelines"
 labels = ["app/id", "kind/feature", "effort/l"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0006", "IDEA-0016", "IDEA-0449", "IDEA-0450", "IDEA-0468", "IDEA-0615", "IDEA-0616", "IDEA-0620"]
+depends_on = [
+  "IDEA-0006",
+  "IDEA-0016",
+  "IDEA-0449",
+  "IDEA-0450",
+  "IDEA-0468",
+  "IDEA-0615",
+  "IDEA-0616",
+  "IDEA-0620",
+]
 related_open_issues = []
 source_tracks = ["G"]
 body_summary = "[IDEA-0475] Specify and implement ID-PCAP-v1 (both graph-native objects and portable *.idpcap archives) with BLAKE3 Merkle input/dep/output commitments, chained prev_phase_receipt_cid, B19/Ed25519 Gatherer Witness vs Compute Verifier receipts, pre-capture credential stripping, B18 scoped-replayable encryption, and zero-network offline replay verification. Sources: doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md. Refs #18437."
@@ -130,12 +160,35 @@ body_summary = "[IDEA-0485] Ship the hidden-information game conformance suite (
 placeholder_id = "IDEA-0486"
 additional_idea_ids = ["IDEA-0597", "IDEA-0599", "IDEA-0600"]
 related_idea_ids = ["IDEA-0487"]
-provisional_sources = ["TF-NEW-15", "IDEA-TF-01", "IDEA-TF-02", "IDEA-TF-03", "IDEA-TF-04", "IDEA-TF-05", "IDEA-TF-06"]
+provisional_sources = [
+  "TF-NEW-15",
+  "IDEA-TF-01",
+  "IDEA-TF-02",
+  "IDEA-TF-03",
+  "IDEA-TF-04",
+  "IDEA-TF-05",
+  "IDEA-TF-06",
+]
 title = "feat(id-apps): new graph-manipulating app kinds (Live Dashboard, External Creator, Namespace Curator, External Bridge, L6 Tournament Gatherer)"
 labels = ["app/id", "kind/feature", "priority/normal", "effort/l"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0003", "IDEA-0009", "IDEA-0015", "IDEA-0019", "IDEA-0029", "IDEA-0049", "IDEA-0125", "IDEA-0222", "IDEA-0223", "IDEA-0449", "IDEA-0450", "IDEA-0451", "IDEA-0608", "IDEA-0610"]
+depends_on = [
+  "IDEA-0003",
+  "IDEA-0009",
+  "IDEA-0015",
+  "IDEA-0019",
+  "IDEA-0029",
+  "IDEA-0049",
+  "IDEA-0125",
+  "IDEA-0222",
+  "IDEA-0223",
+  "IDEA-0449",
+  "IDEA-0450",
+  "IDEA-0451",
+  "IDEA-0608",
+  "IDEA-0610",
+]
 related_open_issues = [13880, 14037, 18845]
 source_tracks = ["F"]
 body_summary = "[IDEA-0486] Covers 5 graph-manipulating Roc app kinds (IDEA-0486..0529, IDEA-0599..0532); composable moderation labeler apps (IDEA-0598) are tracked together with the id.label/1 protocol in TI-NEW-10 to prevent duplication. Core specification: Build Level 4 graph-contained apps that subscribe to capability-filtered Track C live graph deltas (initial bounded page plus Added/Updated/Removed updates) rather than operating on static session snapshots. Sources: doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md. Refs #18437, #13880, #14037. Re-scoped after the 2026-12-03 rebase: IDEA-0487 is already tracked by live OPEN issue #18845 and is cross-referenced, not re-filed."
@@ -143,13 +196,42 @@ body_summary = "[IDEA-0486] Covers 5 graph-manipulating Roc app kinds (IDEA-0486
 [[candidate_issue]]
 placeholder_id = "IDEA-0505"
 additional_idea_ids = ["IDEA-0567"]
-related_idea_ids = ["IDEA-0003", "IDEA-0014", "IDEA-0226", "IDEA-0566", "IDEA-0568"]
-provisional_sources = ["TC-NEW-02", "IDEA-TC-02", "IDEA-TC-03", "IDEA-TC-01", "IDEA-TC-04", "TH-NEW-04", "IDEA-TH-01"]
+related_idea_ids = [
+  "IDEA-0003",
+  "IDEA-0014",
+  "IDEA-0226",
+  "IDEA-0566",
+  "IDEA-0568",
+]
+provisional_sources = [
+  "TC-NEW-02",
+  "IDEA-TC-02",
+  "IDEA-TC-03",
+  "IDEA-TC-01",
+  "IDEA-TC-04",
+  "TH-NEW-04",
+  "IDEA-TH-01",
+]
 title = "feat(graph): GraphSub v1 live subscriptions with causal watermarks, credit backpressure, and capability-cohort coalesced fan-out"
-labels = ["app/id", "kind/feature", "kind/performance", "priority/high", "effort/l"]
+labels = [
+  "app/id",
+  "kind/feature",
+  "kind/performance",
+  "priority/high",
+  "effort/l",
+]
 priority = "high"
 size = "L"
-depends_on = ["IDEA-0003", "IDEA-0005", "IDEA-0008", "IDEA-0014", "IDEA-0226", "IDEA-0500", "IDEA-0566", "IDEA-0568"]
+depends_on = [
+  "IDEA-0003",
+  "IDEA-0005",
+  "IDEA-0008",
+  "IDEA-0014",
+  "IDEA-0226",
+  "IDEA-0500",
+  "IDEA-0566",
+  "IDEA-0568",
+]
 related_open_issues = []
 source_tracks = ["C", "H"]
 body_summary = "[IDEA-0505] Consolidates Track C GraphSub v1 + VisKey-partitioned predicate router / DBSP shared IVM (IDEA-0505, IDEA-0567) with Track H capability-cohort coalescing, 50-100 ms adaptive tick batching, and #805 delta resume tokens across local rings and NATS spines. Core specification: Add reactive graph query subscriptions that stream an initial snapshot with a causal watermark followed by incremental +Insert/-Retract/~Update deltas with attributed provenance, anti-equivocation sequence+digest resume cursors, credit-based flow control, and explicit GapReset/PolicyEpochBump signaling. Sources: doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md. Refs #18437."
@@ -163,7 +245,15 @@ title = "id(caps): honest platform specialization declarations (id.specializatio
 labels = ["app/id", "kind/feature", "effort/l"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0016", "IDEA-0155", "IDEA-0446", "IDEA-0447", "IDEA-0471", "IDEA-0473", "IDEA-0479"]
+depends_on = [
+  "IDEA-0016",
+  "IDEA-0155",
+  "IDEA-0446",
+  "IDEA-0447",
+  "IDEA-0471",
+  "IDEA-0473",
+  "IDEA-0479",
+]
 related_open_issues = [12921, 14050]
 source_tracks = ["D"]
 body_summary = "[IDEA-0533] Extend app.toml and signed graph release records with machine-verifiable runtime specialization declarations tagged cosmetic-only, ergonomic-enhanced, feature-extended, or rules-divergent, enforcing host-side rejection of undeclared raw HTTP headers/cookies, raw CSS, Kitty graphics, Gemini client certs, or local FS access. Sources: doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md. Refs #18437, #12921, #14050."
@@ -171,13 +261,38 @@ body_summary = "[IDEA-0533] Extend app.toml and signed graph release records wit
 [[candidate_issue]]
 placeholder_id = "IDEA-0539"
 additional_idea_ids = ["IDEA-0634"]
-related_idea_ids = ["IDEA-0358", "IDEA-0446", "IDEA-0447", "IDEA-0452", "IDEA-0533", "IDEA-0577", "IDEA-0583"]
-provisional_sources = ["TD-NEW-08", "IDEA-TD-15", "IDEA-TD-01", "IDEA-TD-03", "IDEA-TD-09", "TI-NEW-01", "IDEA-TI-01"]
+related_idea_ids = [
+  "IDEA-0358",
+  "IDEA-0446",
+  "IDEA-0447",
+  "IDEA-0452",
+  "IDEA-0533",
+  "IDEA-0577",
+  "IDEA-0583",
+]
+provisional_sources = [
+  "TD-NEW-08",
+  "IDEA-TD-15",
+  "IDEA-TD-01",
+  "IDEA-TD-03",
+  "IDEA-TD-09",
+  "TI-NEW-01",
+  "IDEA-TI-01",
+]
 title = "id(conformance): 6-suite Platform Conformance Test Kit (id-platform-conformance) and id world test-matrix app shortfall runner"
 labels = ["app/id", "kind/test", "kind/feature", "effort/l"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0033", "IDEA-0358", "IDEA-0446", "IDEA-0447", "IDEA-0532", "IDEA-0534", "IDEA-0577", "IDEA-0583"]
+depends_on = [
+  "IDEA-0033",
+  "IDEA-0358",
+  "IDEA-0446",
+  "IDEA-0447",
+  "IDEA-0532",
+  "IDEA-0534",
+  "IDEA-0577",
+  "IDEA-0583",
+]
 related_open_issues = [6279, 6297, 12819]
 source_tracks = ["D", "I"]
 body_summary = "[IDEA-0539] Consolidates Track D 6-suite id-platform-conformance kit and preflight diff CLI (IDEA-0539) with Track I id world test-matrix cross-platform app harness and capability-shortfall matrix runner (IDEA-0634). Core specification: Build id-platform-conformance (extending shell-suite.v1.json, #5855, and #12821) covering capability honesty & CWE-22/SSRF negative probes, 51-component ARIA/degradation parity, specialization disclosure honesty, pre-flight & #12921 change-notice oracles, three-clock replay parity, and client dry-run/cross-platform diff CLI (id world preflight --diff-platforms). Sources: doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md. Refs #18437, #6279, #6297, #12819."
@@ -185,7 +300,13 @@ body_summary = "[IDEA-0539] Consolidates Track D 6-suite id-platform-conformance
 [[candidate_issue]]
 placeholder_id = "IDEA-0542"
 additional_idea_ids = []
-related_idea_ids = ["IDEA-0001", "IDEA-0009", "IDEA-0017", "IDEA-0174", "IDEA-0247"]
+related_idea_ids = [
+  "IDEA-0001",
+  "IDEA-0009",
+  "IDEA-0017",
+  "IDEA-0174",
+  "IDEA-0247",
+]
 provisional_sources = ["TA-NEW-01", "IDEA-TA-01"]
 title = "id: design & implement unified Jini-style distributed leasing (id-lease) across capabilities, grants, sessions, and namespaces"
 labels = ["app/id", "kind/design", "priority/high", "effort/l"]
@@ -199,7 +320,13 @@ body_summary = "[IDEA-0542] Standardize a signed, clock-skew-immune distributed 
 [[candidate_issue]]
 placeholder_id = "IDEA-0543"
 additional_idea_ids = []
-related_idea_ids = ["IDEA-0012", "IDEA-0014", "IDEA-0296", "IDEA-0446", "IDEA-0447"]
+related_idea_ids = [
+  "IDEA-0012",
+  "IDEA-0014",
+  "IDEA-0296",
+  "IDEA-0446",
+  "IDEA-0447",
+]
 provisional_sources = ["TA-NEW-02", "IDEA-TA-02"]
 title = "id: design Plan 9-style per-session private namespace mount tables unifying Track D capability composition and Track B storage abstraction"
 labels = ["app/id", "kind/design", "priority/high", "effort/l"]
@@ -284,12 +411,34 @@ body_summary = "[IDEA-0548] Focused strictly on declarative boolean admission lo
 placeholder_id = "IDEA-0551"
 additional_idea_ids = ["IDEA-0481", "IDEA-0550", "IDEA-0552", "IDEA-0553"]
 related_idea_ids = []
-provisional_sources = ["TA-NEW-09", "IDEA-TA-11", "IDEA-TA-12", "IDEA-TA-06", "IDEA-TA-10", "IDEA-TA-13"]
+provisional_sources = [
+  "TA-NEW-09",
+  "IDEA-TA-11",
+  "IDEA-TA-12",
+  "IDEA-TA-06",
+  "IDEA-TA-10",
+  "IDEA-TA-13",
+]
 title = "id: add PARC Smalltalk/Masterscope live read-only inspector and Inform/Glk gestalt semantic I/O + Quetzal snapshot profile"
 labels = ["app/id", "kind/enhancement", "priority/low", "effort/m"]
 priority = "low"
 size = "M"
-depends_on = ["IDEA-0001", "IDEA-0003", "IDEA-0010", "IDEA-0013", "IDEA-0017", "IDEA-0031", "IDEA-0043", "IDEA-0267", "IDEA-0357", "IDEA-0447", "IDEA-0449", "IDEA-0450", "IDEA-0451", "IDEA-0456"]
+depends_on = [
+  "IDEA-0001",
+  "IDEA-0003",
+  "IDEA-0010",
+  "IDEA-0013",
+  "IDEA-0017",
+  "IDEA-0031",
+  "IDEA-0043",
+  "IDEA-0267",
+  "IDEA-0357",
+  "IDEA-0447",
+  "IDEA-0449",
+  "IDEA-0450",
+  "IDEA-0451",
+  "IDEA-0456",
+]
 related_open_issues = []
 source_tracks = ["A"]
 body_summary = "[IDEA-0551] Expose an interactive, capability-filtered read-only Inspector and Masterscope query shell allowing authorized users and authors to inspect any live rendered surface element, its backing graph object and provenance receipt, active session leases, and whole-world static/runtime capability reachability (`who calls capability X?`) without enabling unlogged mutable image drift. Sources: doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md. Refs #18437."
@@ -311,13 +460,42 @@ body_summary = "[IDEA-0554] Index and implement the uninventoried `#6015` land/p
 [[candidate_issue]]
 placeholder_id = "IDEA-0555"
 additional_idea_ids = ["IDEA-0556", "IDEA-0581", "IDEA-0582"]
-related_idea_ids = ["IDEA-0012", "IDEA-0014", "IDEA-0021", "IDEA-0022", "IDEA-0446", "IDEA-0447"]
-provisional_sources = ["TB-NEW-05", "IDEA-TB-01", "IDEA-TB-02", "TD-NEW-05", "IDEA-TD-06", "IDEA-TD-07", "IDEA-TD-08"]
+related_idea_ids = [
+  "IDEA-0012",
+  "IDEA-0014",
+  "IDEA-0021",
+  "IDEA-0022",
+  "IDEA-0446",
+  "IDEA-0447",
+]
+provisional_sources = [
+  "TB-NEW-05",
+  "IDEA-TB-01",
+  "IDEA-TB-02",
+  "TD-NEW-05",
+  "IDEA-TD-06",
+  "IDEA-TD-07",
+  "IDEA-TD-08",
+]
 title = "feat(id-caps): operator-chosen [storage.needs], isolated fs.scoped (cap-std/openat2), fs.host.explicit, and compound FS+HTTP disclosure"
 labels = ["app/id", "kind/feature", "priority/high", "effort/l"]
 priority = "high"
 size = "L"
-depends_on = ["IDEA-0001", "IDEA-0004", "IDEA-0011", "IDEA-0012", "IDEA-0014", "IDEA-0022", "IDEA-0060", "IDEA-0296", "IDEA-0446", "IDEA-0447", "IDEA-0449", "IDEA-0450", "IDEA-0492"]
+depends_on = [
+  "IDEA-0001",
+  "IDEA-0004",
+  "IDEA-0011",
+  "IDEA-0012",
+  "IDEA-0014",
+  "IDEA-0022",
+  "IDEA-0060",
+  "IDEA-0296",
+  "IDEA-0446",
+  "IDEA-0447",
+  "IDEA-0449",
+  "IDEA-0450",
+  "IDEA-0492",
+]
 related_open_issues = [14056]
 source_tracks = ["B", "D"]
 body_summary = "[IDEA-0555] Consolidates Track B [storage.needs] (IDEA-0555) and fs.host.explicit with Track D Plan 9/openat2/cap-std 3-scope fs.scoped provider (IDEA-0556, resolving fs.path.scoped -> fs.scoped), id-term-http-scoped@1 (IDEA-0581), and compound fs.scoped+http.fetch exfiltration disclosure (IDEA-0582). Core specification: Apps declare semantic storage needs (durable_journal, blob_quota, kv_scoped, ephemeral_session_scratch) in app.toml and capability manifests rather than filesystem paths; operators bind those needs via id-config planes to local redb/iroh, IndexedDB, SQLite+Litestream, D1, Postgres, NATS, or R2/Parquet without app code changes. Sources: doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md, doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md. Refs #18437, #14056."
@@ -367,13 +545,44 @@ body_summary = "[IDEA-0560] Enforce distinct blob deduplication scopes — full 
 [[candidate_issue]]
 placeholder_id = "IDEA-0561"
 additional_idea_ids = ["IDEA-0562"]
-related_idea_ids = ["IDEA-0009", "IDEA-0060", "IDEA-0146", "IDEA-0230", "IDEA-0253"]
-provisional_sources = ["TB-NEW-09", "IDEA-TB-07", "IDEA-TB-08", "TI-NEW-06", "IDEA-TI-06", "TI-NEW-07", "IDEA-TI-07"]
+related_idea_ids = [
+  "IDEA-0009",
+  "IDEA-0060",
+  "IDEA-0146",
+  "IDEA-0230",
+  "IDEA-0253",
+]
+provisional_sources = [
+  "TB-NEW-09",
+  "IDEA-TB-07",
+  "IDEA-TB-08",
+  "TI-NEW-06",
+  "IDEA-TI-06",
+  "TI-NEW-07",
+  "IDEA-TI-07",
+]
 title = "feat(id-store): generalized petnames, multi-upstream namespace resolver chains, Jini-leased bindings, UTS #39 confusables, and anti-hijack diffing"
-labels = ["app/id", "kind/feature", "kind/security", "priority/high", "effort/l"]
+labels = [
+  "app/id",
+  "kind/feature",
+  "kind/security",
+  "priority/high",
+  "effort/l",
+]
 priority = "high"
 size = "L"
-depends_on = ["IDEA-0009", "IDEA-0019", "IDEA-0040", "IDEA-0060", "IDEA-0146", "IDEA-0230", "IDEA-0253", "IDEA-0381", "IDEA-0476", "IDEA-0542"]
+depends_on = [
+  "IDEA-0009",
+  "IDEA-0019",
+  "IDEA-0040",
+  "IDEA-0060",
+  "IDEA-0146",
+  "IDEA-0230",
+  "IDEA-0253",
+  "IDEA-0381",
+  "IDEA-0476",
+  "IDEA-0542",
+]
 related_open_issues = [12921]
 source_tracks = ["B", "I"]
 body_summary = "[IDEA-0561] Consolidates Track B generalized Stiegler/Spritely petnames + 6-step resolution + leased id.ns.binding/v1 (IDEA-0561, IDEA-0562) with Track I multi-upstream priority/k-of-n quorum chains, UTS #39 skeletons, forkable NamespaceAct dispute trails, and #12921 target-flip anti-hijack diffing. Core specification: Generalize id-core/src/petname.rs with UTS #39 confusable skeletons to worlds, apps, namespaces, and upstreams; implement the 6-step resolution pipeline ('enter the chess world') supporting ordered multi-upstream priority chains and optional k-of-n quorum rules while pinning (query_name, upstream_id, world_id, publisher_key) locally so any upstream target flip halts auto-entry with an explicit target-flip and #12921 capability-delta diff. Sources: doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md. Refs #18437, #12921."
@@ -471,7 +680,15 @@ title = "feat(caps): unify IdCapChain v2 and id-willow/v1 profile (Meadowcap 3D 
 labels = ["app/id", "kind/feature", "priority/high", "effort/l"]
 priority = "high"
 size = "L"
-depends_on = ["IDEA-0013", "IDEA-0037", "IDEA-0054", "IDEA-0057", "IDEA-0542", "IDEA-0568", "IDEA-0569"]
+depends_on = [
+  "IDEA-0013",
+  "IDEA-0037",
+  "IDEA-0054",
+  "IDEA-0057",
+  "IDEA-0542",
+  "IDEA-0568",
+  "IDEA-0569",
+]
 related_open_issues = []
 source_tracks = ["C"]
 body_summary = "[IDEA-0572] Define the id-willow/v1 parameter instantiation (Ed25519 verify_strict + BLAKE3/Bao over iroh 1.x) and IdCapChain v2 unifying Meadowcap communal/owned 3D Area capabilities with id-core/src/graph/delegation.rs typed scopes, id-caps ceilings, and dual append-only vs prefix-prunable Willow path conventions. Sources: doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md. Refs #18437."
@@ -479,7 +696,14 @@ body_summary = "[IDEA-0572] Define the id-willow/v1 parameter instantiation (Ed2
 [[candidate_issue]]
 placeholder_id = "IDEA-0573"
 additional_idea_ids = []
-related_idea_ids = ["IDEA-0013", "IDEA-0064", "IDEA-0112", "IDEA-0206", "IDEA-0313", "IDEA-0572"]
+related_idea_ids = [
+  "IDEA-0013",
+  "IDEA-0064",
+  "IDEA-0112",
+  "IDEA-0206",
+  "IDEA-0313",
+  "IDEA-0572",
+]
 provisional_sources = ["TC-NEW-07", "IDEA-TC-09", "IDEA-TC-08"]
 title = "feat(sync): implement WGPS Confidential Sync (PIO + 3D-RBSR) on /id-sync/1 and CapTP promise-pipelining stream (/id-captp/1)"
 labels = ["app/id", "kind/feature", "priority/normal", "effort/l"]
@@ -494,12 +718,26 @@ body_summary = "[IDEA-0573] Implement Willow Confidential Sync Private Interest 
 placeholder_id = "IDEA-0575"
 additional_idea_ids = ["IDEA-0576"]
 related_idea_ids = ["IDEA-0454", "IDEA-0505", "IDEA-0569", "IDEA-0572"]
-provisional_sources = ["TC-NEW-08", "IDEA-TC-11", "IDEA-TC-12", "IDEA-TC-02", "IDEA-TC-05", "IDEA-TC-08"]
+provisional_sources = [
+  "TC-NEW-08",
+  "IDEA-TC-11",
+  "IDEA-TC-12",
+  "IDEA-TC-02",
+  "IDEA-TC-05",
+  "IDEA-TC-08",
+]
 title = "feat(web,sync): sender-constrained REST/WS capability gateway (RFC 9421/DPoP), ActivityPub bridge, and plain-web fragment-to-DPoP gateway"
 labels = ["app/id", "kind/feature", "priority/normal", "effort/l"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0005", "IDEA-0454", "IDEA-0505", "IDEA-0569", "IDEA-0572", "IDEA-0588"]
+depends_on = [
+  "IDEA-0005",
+  "IDEA-0454",
+  "IDEA-0505",
+  "IDEA-0569",
+  "IDEA-0572",
+  "IDEA-0588",
+]
 related_open_issues = []
 source_tracks = ["C"]
 body_summary = "[IDEA-0575] Bind IdCapChain v2 capabilities over HTTP/REST and WebSocket via RFC 9421 HTTP Message Signatures or RFC 9449 DPoP (unifying with bridge_http.rs x-id-proof), exposing /v1/graph/{query,deltas,subscribe,records} for REST-only agents under depth-1 RoleBindings, PolicySession budgets, and hash-chained graph audit records. Sources: doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md. Refs #18437."
@@ -578,12 +816,29 @@ body_summary = "[IDEA-0584] Extend id-worlds::kitty_graphics and world_ssh::kitt
 placeholder_id = "IDEA-0586"
 additional_idea_ids = ["IDEA-0549", "IDEA-0587"]
 related_idea_ids = ["IDEA-0449", "IDEA-0450", "IDEA-0457"]
-provisional_sources = ["TD-NEW-07", "IDEA-TD-12", "IDEA-TD-13", "IDEA-TD-14", "TA-NEW-07 (spatial leg)"]
+provisional_sources = [
+  "TD-NEW-07",
+  "IDEA-TD-12",
+  "IDEA-TD-13",
+  "IDEA-TD-14",
+  "TA-NEW-07 (spatial leg)",
+]
 title = "id(worlds): two-plane ECS execution, hybrid spatial+graph interest management, zone/instance handoff, and multi-bot scale harness"
 labels = ["app/id", "kind/feature", "kind/performance", "effort/l"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0031", "IDEA-0034", "IDEA-0035", "IDEA-0053", "IDEA-0055", "IDEA-0361", "IDEA-0449", "IDEA-0450", "IDEA-0457", "IDEA-0542"]
+depends_on = [
+  "IDEA-0031",
+  "IDEA-0034",
+  "IDEA-0035",
+  "IDEA-0053",
+  "IDEA-0055",
+  "IDEA-0361",
+  "IDEA-0449",
+  "IDEA-0450",
+  "IDEA-0457",
+  "IDEA-0542",
+]
 related_open_issues = [6304, 15056, 15577]
 source_tracks = ["A", "D"]
 body_summary = "[IDEA-0586] Consolidates Track A Anvil-style spatial chunks, cross-zone session/cap handoff, and ephemeral instances (IDEA-0549) with Track D two-plane bevy_ecs ticks (IDEA-0586), 60/10/1 Hz QUIC delta replication, and multi-bot harness (IDEA-0587). Core specification: Decouple microsecond 20-60 Hz authoritative bevy_ecs (Table + SparseSet) fixed-timestep simulation from synchronous disk/graph triple writes (replacing EmbeddedHost's synchronous per-intent fsync in id-bevy-presenter/src/world_host.rs) by persisting only batched causal boundary events via #8239 group-commit plus asynchronous copy-on-write dirty-chunk snapshot blobs linked into the Track B graph journal. Sources: doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md. Refs #18437, #6304, #15056, #15577."
@@ -636,7 +891,13 @@ additional_idea_ids = []
 related_idea_ids = ["IDEA-0218", "IDEA-0454"]
 provisional_sources = ["TE-NEW-05", "IDEA-TE-05"]
 title = "fix(web): harden all WebSocket routes (frame caps, /ws/stream auth & lag) and add binary #5808 postcard + Sec-WebSocket-Protocol routing"
-labels = ["app/id", "kind/security", "kind/feature", "meta/protocol-gap", "priority/high"]
+labels = [
+  "app/id",
+  "kind/security",
+  "kind/feature",
+  "meta/protocol-gap",
+  "priority/high",
+]
 priority = "high"
 size = "L"
 depends_on = ["IDEA-0218", "IDEA-0454", "IDEA-0462"]
@@ -661,7 +922,13 @@ body_summary = "[IDEA-0592] Implement a capability-gated outbound WebSocket clie
 [[candidate_issue]]
 placeholder_id = "IDEA-0594"
 additional_idea_ids = []
-related_idea_ids = ["IDEA-0006", "IDEA-0016", "IDEA-0211", "IDEA-0218", "IDEA-0449"]
+related_idea_ids = [
+  "IDEA-0006",
+  "IDEA-0016",
+  "IDEA-0211",
+  "IDEA-0218",
+  "IDEA-0449",
+]
 provisional_sources = ["TE-NEW-08", "IDEA-TE-09"]
 title = "feat(sync,worlds): canonical wire-invariant envelope (ID-ENV/1) over #5808 postcard schema with signed asymmetric reply_route"
 labels = ["app/id", "kind/feature", "meta/protocol-gap", "priority/high"]
@@ -695,7 +962,17 @@ title = "feat(id): define id.label/1 moderation labeler protocol and composable 
 labels = ["app/id", "kind/feature"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0005", "IDEA-0008", "IDEA-0113", "IDEA-0195", "IDEA-0366", "IDEA-0401", "IDEA-0414", "IDEA-0486", "IDEA-0488"]
+depends_on = [
+  "IDEA-0005",
+  "IDEA-0008",
+  "IDEA-0113",
+  "IDEA-0195",
+  "IDEA-0366",
+  "IDEA-0401",
+  "IDEA-0414",
+  "IDEA-0486",
+  "IDEA-0488",
+]
 related_open_issues = []
 source_tracks = ["F", "I"]
 body_summary = "[IDEA-0598] Consolidates Track I Ozone-style signed id.label/1 record protocol and local subscriptions with Track F Level 4 Roc moderation apps (review queues, shared mute lists, delist-transparency appeals, IDEA-0598) coexisting with landed #2091 federated deletes. Core specification: Unbundle moderation into replaceable Level 4 Roc apps (review queues, shared mute/blocklists, delist-transparency appeal feeds) and an ATProto Ozone-style signed id.label/1 labeler protocol (src, target_uri, target_hash, val, neg, exp, sig) that users subscribe to locally (hide|blur|warn|collapse|allow) alongside ID's accept-all ingest, writer-set trust filters, and #2091 federated-delete rules. Sources: doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md. Refs #18437."
@@ -751,7 +1028,14 @@ title = "feat(id-apps): everyday utility gap suite (checklists, iroh file drop, 
 labels = ["app/id", "kind/feature", "priority/low", "effort/l"]
 priority = "low"
 size = "L"
-depends_on = ["IDEA-0009", "IDEA-0449", "IDEA-0450", "IDEA-0487", "IDEA-0599", "IDEA-0600"]
+depends_on = [
+  "IDEA-0009",
+  "IDEA-0449",
+  "IDEA-0450",
+  "IDEA-0487",
+  "IDEA-0599",
+  "IDEA-0600",
+]
 related_open_issues = []
 source_tracks = ["F"]
 body_summary = "[IDEA-0604] Close the everyday utility gaps beyond the 42 landed apps: offline CRDT checklists, iroh-ticket leased file drop, real-time collaborative whiteboard (extending sketch), standalone embeddable polls/ranked voting, background-persistent Pomodoro/timers, content-addressed pastebin, RSS/Atom gatherer reader, archiving web-clipper bookmarks, and petname contact book. Sources: doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md. Refs #18437."
@@ -914,12 +1198,27 @@ body_summary = "[IDEA-0616] Implements the StrictV1 half of the Phase 2 Dual-Eng
 placeholder_id = "IDEA-0617"
 additional_idea_ids = ["IDEA-0618"]
 related_idea_ids = ["IDEA-0006", "IDEA-0615", "IDEA-0616"]
-provisional_sources = ["TG-NEW-04", "IDEA-TG-01", "IDEA-TG-03", "IDEA-TG-04", "IDEA-TG-05"]
+provisional_sources = [
+  "TG-NEW-04",
+  "IDEA-TG-01",
+  "IDEA-TG-03",
+  "IDEA-TG-04",
+  "IDEA-TG-05",
+]
 title = "id-worlds: implement RuntimeMemoCache (L1-L6 content-ID memoization) with zero-trust verification and singleflight"
 labels = ["app/id", "kind/feature", "effort/l"]
 priority = "normal"
 size = "L"
-depends_on = ["IDEA-0006", "IDEA-0016", "IDEA-0444", "IDEA-0450", "IDEA-0475", "IDEA-0615", "IDEA-0616", "IDEA-0620"]
+depends_on = [
+  "IDEA-0006",
+  "IDEA-0016",
+  "IDEA-0444",
+  "IDEA-0450",
+  "IDEA-0475",
+  "IDEA-0615",
+  "IDEA-0616",
+  "IDEA-0620",
+]
 related_open_issues = [13583]
 source_tracks = ["G"]
 body_summary = "[IDEA-0617] Extend id-worlds/src/world_cache.rs from compile caching to domain-separated BLAKE3 runtime memoization across L1 pure calls, L2 dep-closure calls (with Nix CA early cutoff), L3 journal checkpoints, L4 B18 viewer-scoped causal cuts, L5 fetch-snapshot compute, and L6 per-phase reuse, using fuel_spent <= caller_fuel_limit sharing and singleflight deduplication. Sources: doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md. Refs #18437, #13583."
@@ -928,12 +1227,29 @@ body_summary = "[IDEA-0617] Extend id-worlds/src/world_cache.rs from compile cac
 placeholder_id = "IDEA-0619"
 additional_idea_ids = ["IDEA-0620", "IDEA-0621", "IDEA-0623"]
 related_idea_ids = ["IDEA-0446", "IDEA-0447", "IDEA-0615"]
-provisional_sources = ["TG-NEW-05", "IDEA-TG-06", "IDEA-TG-07", "IDEA-TG-08", "IDEA-TG-10", "IDEA-TG-01"]
+provisional_sources = [
+  "TG-NEW-05",
+  "IDEA-TG-06",
+  "IDEA-TG-07",
+  "IDEA-TG-08",
+  "IDEA-TG-10",
+  "IDEA-TG-01",
+]
 title = "id-caps / id-cli: declare L5 fetch_allow policy, L2 pinned dep.read closure, and purity_level manifest gate"
 labels = ["app/id", "kind/feature", "effort/m"]
 priority = "normal"
 size = "M"
-depends_on = ["IDEA-0006", "IDEA-0022", "IDEA-0043", "IDEA-0060", "IDEA-0080", "IDEA-0446", "IDEA-0447", "IDEA-0450", "IDEA-0615"]
+depends_on = [
+  "IDEA-0006",
+  "IDEA-0022",
+  "IDEA-0043",
+  "IDEA-0060",
+  "IDEA-0080",
+  "IDEA-0446",
+  "IDEA-0447",
+  "IDEA-0450",
+  "IDEA-0615",
+]
 related_open_issues = [12921]
 source_tracks = ["G"]
 body_summary = "[IDEA-0619] Extend id-caps/src/http_fetch_url.rs and app/world manifests with [[purity.fetch_allow]] rules (exact host[:port], schemes, methods, path prefixes, max bytes, freshness TTL, mandatory credential-header stripping, per-hop redirect and SSRF validation) plus optional content-addressed fetch-response recording for offline audit replay. Sources: doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md. Refs #18437, #12921."
@@ -956,7 +1272,14 @@ body_summary = "[IDEA-0624] Formalize the host-mediated L3 contract recording ti
 placeholder_id = "IDEA-0625"
 additional_idea_ids = []
 related_idea_ids = ["IDEA-0475", "IDEA-0616", "IDEA-0617", "IDEA-0624"]
-provisional_sources = ["TG-NEW-07", "IDEA-TG-12", "IDEA-TG-02", "IDEA-TG-03", "IDEA-TG-04", "IDEA-TG-11"]
+provisional_sources = [
+  "TG-NEW-07",
+  "IDEA-TG-12",
+  "IDEA-TG-02",
+  "IDEA-TG-03",
+  "IDEA-TG-04",
+  "IDEA-TG-11",
+]
 title = "benches(id): add world_bench benchmarks for StrictV1 NaN determinism, L1-L6 memoization, and ID-PCAP-v1"
 labels = ["app/id", "kind/performance", "effort/s"]
 priority = "normal"
@@ -1017,7 +1340,18 @@ title = "feat(id): 4-shape world graduation/evacuation (id world migrate / evacu
 labels = ["app/id", "kind/feature", "priority/high", "effort/l"]
 priority = "high"
 size = "L"
-depends_on = ["IDEA-0014", "IDEA-0021", "IDEA-0050", "IDEA-0052", "IDEA-0215", "IDEA-0444", "IDEA-0450", "IDEA-0493", "IDEA-0520", "IDEA-0647"]
+depends_on = [
+  "IDEA-0014",
+  "IDEA-0021",
+  "IDEA-0050",
+  "IDEA-0052",
+  "IDEA-0215",
+  "IDEA-0444",
+  "IDEA-0450",
+  "IDEA-0493",
+  "IDEA-0520",
+  "IDEA-0647",
+]
 related_open_issues = [3899]
 source_tracks = ["H"]
 body_summary = "[IDEA-0630] Ship id world migrate (graduate Shape 1->3->4) and id world evacuate (hostile-hub exit Shape 4->3->1 from mirror/export) over one signed journal + BLAKE3 blob-closure bundle with signed WorldMoved petname handoff, and add the missing POST /v1/import restore route to hosted-worker. Sources: doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md. Refs #18437, #3899."
@@ -1180,12 +1514,32 @@ body_summary = "[IDEA-0644] Specify sub-150 ms interactive voice and live audio 
 placeholder_id = "IDEA-0647"
 additional_idea_ids = ["IDEA-0185", "IDEA-0628"]
 related_idea_ids = ["IDEA-0118"]
-provisional_sources = ["TH-NEW-07", "IDEA-TH-07", "IDEA-TH-05", "TI-NEW-16", "IDEA-TI-18"]
+provisional_sources = [
+  "TH-NEW-07",
+  "IDEA-TH-07",
+  "IDEA-TH-05",
+  "TI-NEW-16",
+  "IDEA-TI-18",
+]
 title = "feat(id): streaming IDBUNDLE/2 binary archive format, online whole-node id backup/restore CLI, redb compaction, and stale lock/FD hygiene"
-labels = ["app/id", "kind/feature", "kind/infrastructure", "priority/high", "effort/m"]
+labels = [
+  "app/id",
+  "kind/feature",
+  "kind/infrastructure",
+  "priority/high",
+  "effort/m",
+]
 priority = "high"
 size = "M"
-depends_on = ["IDEA-0014", "IDEA-0071", "IDEA-0118", "IDEA-0170", "IDEA-0181", "IDEA-0258", "IDEA-0431"]
+depends_on = [
+  "IDEA-0014",
+  "IDEA-0071",
+  "IDEA-0118",
+  "IDEA-0170",
+  "IDEA-0181",
+  "IDEA-0258",
+  "IDEA-0431",
+]
 related_open_issues = [13744]
 source_tracks = ["H", "I"]
 body_summary = "[IDEA-0647] Consolidates Track I streaming binary IDBUNDLE/2 (CARv2 + trailing BLAKE3 index + BagIt, IDEA-0647) with Track H atomic whole-node id backup/restore CLI, online redb compaction, PID/flock stale .iroh-serve.lock recovery (IDEA-0185), and lazy FD pooling / RLIMIT_NOFILE startup guard (IDEA-0628). Core specification: Supersede in-memory JSON IDBUNDLE/1 with streaming binary IDBUNDLE/2 (CARv2-class format bundling causal-cut graph events, journals, checkpoints, Bao blobs, signed .idpb bundles, and schema lenses with a trailing BLAKE3 offset index and optional BagIt wrapper), serving as the shared archive substrate for whole-node id backup/id restore (IDEA-0185), 4-shape migration & hosted POST /v1/import (IDEA-0630), and 5-year offline replay (IDEA-0633). Sources: doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md. Refs #18437, #13744."
@@ -1193,7 +1547,13 @@ body_summary = "[IDEA-0647] Consolidates Track I streaming binary IDBUNDLE/2 (CA
 [[candidate_issue]]
 placeholder_id = "IDEA-0649"
 additional_idea_ids = []
-related_idea_ids = ["IDEA-0067", "IDEA-0127", "IDEA-0252", "IDEA-0447", "IDEA-0639"]
+related_idea_ids = [
+  "IDEA-0067",
+  "IDEA-0127",
+  "IDEA-0252",
+  "IDEA-0447",
+  "IDEA-0639",
+]
 provisional_sources = ["TI-NEW-17", "IDEA-TI-20", "IDEA-TI-09"]
 title = "feat(id): upgrade OwnerReport to v2 with pre-flight shortfalls, specialization mix, cost attribution, and PPM privacy"
 labels = ["app/id", "kind/feature"]
@@ -1207,13 +1567,45 @@ body_summary = "[IDEA-0649] Extend `world_owner_report.rs` (`Measured<T>`) with 
 [[candidate_issue]]
 placeholder_id = "IDEA-0650"
 additional_idea_ids = ["IDEA-0633"]
-related_idea_ids = ["IDEA-0004", "IDEA-0175", "IDEA-0342", "IDEA-0632", "IDEA-0647", "IDEA-0649"]
-provisional_sources = ["TI-NEW-18", "IDEA-TI-21", "IDEA-TI-22", "IDEA-TI-18", "IDEA-TI-20", "TH-NEW-09", "IDEA-TH-11", "IDEA-TH-12"]
+related_idea_ids = [
+  "IDEA-0004",
+  "IDEA-0175",
+  "IDEA-0342",
+  "IDEA-0632",
+  "IDEA-0647",
+  "IDEA-0649",
+]
+provisional_sources = [
+  "TI-NEW-18",
+  "IDEA-TI-21",
+  "IDEA-TI-22",
+  "IDEA-TI-18",
+  "IDEA-TI-20",
+  "TH-NEW-09",
+  "IDEA-TH-11",
+  "IDEA-TH-12",
+]
 title = "feat(id): five-stage deprecation lifecycle (RFC 9745/8594), 5-year archival compat shims, and automated standing reflection gate"
-labels = ["app/id", "kind/design", "kind/feature", "priority/normal", "effort/m"]
+labels = [
+  "app/id",
+  "kind/design",
+  "kind/feature",
+  "priority/normal",
+  "effort/m",
+]
 priority = "normal"
 size = "M"
-depends_on = ["IDEA-0004", "IDEA-0170", "IDEA-0175", "IDEA-0268", "IDEA-0269", "IDEA-0342", "IDEA-0444", "IDEA-0647", "IDEA-0649"]
+depends_on = [
+  "IDEA-0004",
+  "IDEA-0170",
+  "IDEA-0175",
+  "IDEA-0268",
+  "IDEA-0269",
+  "IDEA-0342",
+  "IDEA-0444",
+  "IDEA-0647",
+  "IDEA-0649",
+]
 related_open_issues = [8546, 13710, 13744]
 source_tracks = ["H", "I"]
 body_summary = "[IDEA-0650] Consolidates Track I 5-stage deprecation lifecycle, RFC 9745/8594 wire signals, id world doctor lints, and Ui.roc fallback tables (IDEA-0650) with Track H versioned plaza_*/web_* compat shims, cold-tier offline IDBUNDLE/2/Parquet replay, and automated 3m/1y/2y/5y reflection checklist gate (IDEA-0633). Core specification: Establish a binding lifecycle (`experimental` -> `stable` -> `deprecated(sunset, replacement)` -> `frozen-compat-shim` -> `retired` for security flaws only) across UI components, capabilities, purity levels, and platforms, surfacing RFC 9745 Deprecation / RFC 8594 Sunset signals, `id world doctor` lints, and UseCounter gates. Sources: doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md. Refs #18437, #8546, #13710, #13744."
@@ -1285,14 +1677,30 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0630) from doc/2
 issue = 5674
 title = "id: design: Wire format & transport adapters — postcard schema, non-UDP carriers, relays/proxies"
 source_tracks = ["A", "C", "E", "F"]
-idea_ids = ["IDEA-0458", "IDEA-0550", "IDEA-0591", "IDEA-0594", "IDEA-0599", "IDEA-0613"]
+idea_ids = [
+  "IDEA-0458",
+  "IDEA-0550",
+  "IDEA-0591",
+  "IDEA-0594",
+  "IDEA-0599",
+  "IDEA-0613",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0458, IDEA-0550, IDEA-0591, IDEA-0594, IDEA-0599, IDEA-0613) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 5685
 title = "design(id): DoS suite & performance benchmark programme — adversarial CI coverage and per-interface regression gates"
 source_tracks = ["C", "D", "E", "G", "H", "I"]
-idea_ids = ["IDEA-0457", "IDEA-0466", "IDEA-0467", "IDEA-0549", "IDEA-0586", "IDEA-0587", "IDEA-0625", "IDEA-0635"]
+idea_ids = [
+  "IDEA-0457",
+  "IDEA-0466",
+  "IDEA-0467",
+  "IDEA-0549",
+  "IDEA-0586",
+  "IDEA-0587",
+  "IDEA-0625",
+  "IDEA-0635",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0457, IDEA-0466, IDEA-0467, IDEA-0549, IDEA-0586, IDEA-0587, IDEA-0625, IDEA-0635) from doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md, doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md, doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
@@ -1306,7 +1714,16 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0635) from doc/2
 issue = 5955
 title = "id: design program: worlds — advanced Roc libraries, capabilities, permissions, dynamic user functions, licensing (2026-11-04 brief)"
 source_tracks = ["A", "F", "G"]
-idea_ids = ["IDEA-0080", "IDEA-0542", "IDEA-0545", "IDEA-0554", "IDEA-0606", "IDEA-0607", "IDEA-0608", "IDEA-0609"]
+idea_ids = [
+  "IDEA-0080",
+  "IDEA-0542",
+  "IDEA-0545",
+  "IDEA-0554",
+  "IDEA-0606",
+  "IDEA-0607",
+  "IDEA-0608",
+  "IDEA-0609",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0080, IDEA-0542, IDEA-0545, IDEA-0554, IDEA-0606, IDEA-0607, IDEA-0608, IDEA-0609) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md, doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
@@ -1334,21 +1751,42 @@ comment_summary = "Tracks A/B/H/I (doc/2026-12-02T19-30-00Z_research_track-a-his
 issue = 6280
 title = "id(phase-14): Agents in worlds (MCP bridge) — core topic (research + design)"
 source_tracks = ["C", "E", "F"]
-idea_ids = ["IDEA-0203", "IDEA-0487", "IDEA-0575", "IDEA-0595", "IDEA-0597", "IDEA-0613"]
+idea_ids = [
+  "IDEA-0203",
+  "IDEA-0487",
+  "IDEA-0575",
+  "IDEA-0595",
+  "IDEA-0597",
+  "IDEA-0613",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0203, IDEA-0575, IDEA-0595, IDEA-0487, IDEA-0597, IDEA-0613) from doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 6281
 title = "id(phase-14): Scale & performance hardening — core topic (research + design)"
 source_tracks = ["A", "D", "E", "H"]
-idea_ids = ["IDEA-0457", "IDEA-0466", "IDEA-0467", "IDEA-0549", "IDEA-0586", "IDEA-0587"]
+idea_ids = [
+  "IDEA-0457",
+  "IDEA-0466",
+  "IDEA-0467",
+  "IDEA-0549",
+  "IDEA-0586",
+  "IDEA-0587",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0457, IDEA-0466, IDEA-0467, IDEA-0549, IDEA-0586, IDEA-0587) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md, doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 6282
 title = "id(phase-14): Creator tooling & insight — core topic (research + design)"
 source_tracks = ["A", "F", "I"]
-idea_ids = ["IDEA-0481", "IDEA-0487", "IDEA-0551", "IDEA-0597", "IDEA-0613", "IDEA-0649"]
+idea_ids = [
+  "IDEA-0481",
+  "IDEA-0487",
+  "IDEA-0551",
+  "IDEA-0597",
+  "IDEA-0613",
+  "IDEA-0649",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0481, IDEA-0551, IDEA-0487, IDEA-0597, IDEA-0613, IDEA-0649) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
@@ -1453,7 +1891,15 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0635, IDEA-0648)
 issue = 7612
 title = "id: implement native graph navigation API v1 (per #5831 decision record)"
 source_tracks = ["B", "C", "E", "F"]
-idea_ids = ["IDEA-0015", "IDEA-0238", "IDEA-0445", "IDEA-0467", "IDEA-0486", "IDEA-0566", "IDEA-0610"]
+idea_ids = [
+  "IDEA-0015",
+  "IDEA-0238",
+  "IDEA-0445",
+  "IDEA-0467",
+  "IDEA-0486",
+  "IDEA-0566",
+  "IDEA-0610",
+]
 comment_summary = "Tracks B/C/E/F (doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md, doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md) empirically closed IDEA-0445 (zero maintained Rust Netflix-Falcor crates exist; clean-room path_set.rs folds here, absorbing provisional TB-NEW-06 with no twin issue filed) and linked indexed GraphQueryIR + KeysetCursorV2 (IDEA-0015, IDEA-0238, IDEA-0445, IDEA-0467, IDEA-0566, IDEA-0486, IDEA-0610). Refs #18437."
 
 [[cross_link_comment]]
@@ -1558,21 +2004,46 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0358, IDEA-0539)
 issue = 12921
 title = "id: implement capability-change notices — client baseline store, connect-stage comparison, notice surface (#5959 design)"
 source_tracks = ["A", "D", "F", "G", "I"]
-idea_ids = ["IDEA-0448", "IDEA-0453", "IDEA-0533", "IDEA-0539", "IDEA-0544", "IDEA-0561", "IDEA-0582", "IDEA-0583", "IDEA-0607", "IDEA-0621"]
+idea_ids = [
+  "IDEA-0448",
+  "IDEA-0453",
+  "IDEA-0533",
+  "IDEA-0539",
+  "IDEA-0544",
+  "IDEA-0561",
+  "IDEA-0582",
+  "IDEA-0583",
+  "IDEA-0607",
+  "IDEA-0621",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0448, IDEA-0453, IDEA-0544, IDEA-0561, IDEA-0533, IDEA-0582, IDEA-0583, IDEA-0539, IDEA-0607, IDEA-0621) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md, doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 13088
 title = "id(phase-14): 100x feasibility run — find and record the wall"
 source_tracks = ["C", "E", "H"]
-idea_ids = ["IDEA-0466", "IDEA-0467", "IDEA-0549", "IDEA-0567", "IDEA-0626", "IDEA-0627"]
+idea_ids = [
+  "IDEA-0466",
+  "IDEA-0467",
+  "IDEA-0549",
+  "IDEA-0567",
+  "IDEA-0626",
+  "IDEA-0627",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0466, IDEA-0467, IDEA-0549, IDEA-0567, IDEA-0626, IDEA-0627) from doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md, doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 13583
 title = "id/atlas: define and verify visibility of derived graph and search results per reader profile"
 source_tracks = ["B", "C", "F", "G", "I"]
-idea_ids = ["IDEA-0467", "IDEA-0486", "IDEA-0557", "IDEA-0571", "IDEA-0618", "IDEA-0646"]
+idea_ids = [
+  "IDEA-0467",
+  "IDEA-0486",
+  "IDEA-0557",
+  "IDEA-0571",
+  "IDEA-0618",
+  "IDEA-0646",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0467, IDEA-0557, IDEA-0571, IDEA-0486, IDEA-0618, IDEA-0646) from doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md, doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md, doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
@@ -1614,7 +2085,14 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0606, IDEA-0607)
 issue = 13880
 title = "epic(id-apps): ID apps on one graph — URIs, transclusion, typed links, sneakernet bundles, graph display"
 source_tracks = ["A", "F"]
-idea_ids = ["IDEA-0486", "IDEA-0487", "IDEA-0547", "IDEA-0550", "IDEA-0569", "IDEA-0610"]
+idea_ids = [
+  "IDEA-0486",
+  "IDEA-0487",
+  "IDEA-0547",
+  "IDEA-0550",
+  "IDEA-0569",
+  "IDEA-0610",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0547, IDEA-0550, IDEA-0569, IDEA-0486, IDEA-0487, IDEA-0610) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
@@ -1635,21 +2113,45 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0594, IDEA-0595)
 issue = 14037
 title = "app(id-apps): the core graph app — Rummager-style organising + Cobweb-style live transclusion over the ID graph"
 source_tracks = ["A", "C", "F"]
-idea_ids = ["IDEA-0486", "IDEA-0487", "IDEA-0505", "IDEA-0547", "IDEA-0566", "IDEA-0569", "IDEA-0610"]
+idea_ids = [
+  "IDEA-0486",
+  "IDEA-0487",
+  "IDEA-0505",
+  "IDEA-0547",
+  "IDEA-0566",
+  "IDEA-0569",
+  "IDEA-0610",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0547, IDEA-0566, IDEA-0505, IDEA-0569, IDEA-0486, IDEA-0487, IDEA-0610) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 14050
 title = "[12921-followup] Grant-page rendering + live connect wiring (remainder after PR #14049)"
 source_tracks = ["A", "D", "F", "G", "I"]
-idea_ids = ["IDEA-0448", "IDEA-0453", "IDEA-0542", "IDEA-0544", "IDEA-0579", "IDEA-0583", "IDEA-0607", "IDEA-0621"]
+idea_ids = [
+  "IDEA-0448",
+  "IDEA-0453",
+  "IDEA-0542",
+  "IDEA-0544",
+  "IDEA-0579",
+  "IDEA-0583",
+  "IDEA-0607",
+  "IDEA-0621",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0448, IDEA-0453, IDEA-0542, IDEA-0544, IDEA-0579, IDEA-0583, IDEA-0607, IDEA-0621) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md, doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 14056
 title = "id: implement the feature-composition plan — cargo-feature catalogue, named build profiles, Roc composer as a feature (succeeds #5788)"
 source_tracks = ["A", "D", "F", "G"]
-idea_ids = ["IDEA-0543", "IDEA-0556", "IDEA-0581", "IDEA-0582", "IDEA-0608", "IDEA-0613"]
+idea_ids = [
+  "IDEA-0543",
+  "IDEA-0556",
+  "IDEA-0581",
+  "IDEA-0582",
+  "IDEA-0608",
+  "IDEA-0613",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0543, IDEA-0556, IDEA-0581, IDEA-0582, IDEA-0608, IDEA-0613) from doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md, doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md, doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
@@ -1670,14 +2172,28 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0466) from doc/2
 issue = 15022
 title = "id: native GUI client — first Bevy application slice"
 source_tracks = ["D", "F"]
-idea_ids = ["IDEA-0039", "IDEA-0448", "IDEA-0453", "IDEA-0585", "IDEA-0586", "IDEA-0607"]
+idea_ids = [
+  "IDEA-0039",
+  "IDEA-0448",
+  "IDEA-0453",
+  "IDEA-0585",
+  "IDEA-0586",
+  "IDEA-0607",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0039, IDEA-0448, IDEA-0453, IDEA-0585, IDEA-0586, IDEA-0607) from doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
 issue = 15056
 title = "id(phase-14): hub open-worlds ceiling (256) makes the 10x stress tier unreachable in the harness — tier-sized hub limits for world_bench, then re-run"
 source_tracks = ["D", "E", "H"]
-idea_ids = ["IDEA-0457", "IDEA-0549", "IDEA-0586", "IDEA-0587", "IDEA-0596", "IDEA-0627"]
+idea_ids = [
+  "IDEA-0457",
+  "IDEA-0549",
+  "IDEA-0586",
+  "IDEA-0587",
+  "IDEA-0596",
+  "IDEA-0627",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0457, IDEA-0549, IDEA-0586, IDEA-0587, IDEA-0596, IDEA-0627) from doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md, doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]
@@ -1705,7 +2221,15 @@ comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0630) from doc/2
 issue = 15577
 title = "perf(id): add a hub-level fair guest scheduler"
 source_tracks = ["D", "G", "H", "I"]
-idea_ids = ["IDEA-0457", "IDEA-0549", "IDEA-0586", "IDEA-0587", "IDEA-0622", "IDEA-0627", "IDEA-0639"]
+idea_ids = [
+  "IDEA-0457",
+  "IDEA-0549",
+  "IDEA-0586",
+  "IDEA-0587",
+  "IDEA-0622",
+  "IDEA-0627",
+  "IDEA-0639",
+]
 comment_summary = "Cross-link Phase 1-2 research findings (IDEA-0457, IDEA-0549, IDEA-0586, IDEA-0587, IDEA-0622, IDEA-0627, IDEA-0639) from doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md, doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md, doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md, doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md and Phase 2 aggregation record doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md. Refs #18437."
 
 [[cross_link_comment]]

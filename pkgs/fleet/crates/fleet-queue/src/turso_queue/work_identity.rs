@@ -201,10 +201,7 @@ pub(crate) fn live_dedupe_key_holder(
         // and its key really is the base key or a dispatch variant
         // of it.
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        let key = row
-            .get("dedupe_key")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let key = row.get("dedupe_key").and_then(|v| v.as_str()).unwrap_or("");
         claim_guard_reason(row).is_none()
             && matches!(
                 status,

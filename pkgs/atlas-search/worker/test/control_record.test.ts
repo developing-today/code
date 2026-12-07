@@ -8,20 +8,52 @@ import { initialControlRecord, parseControlEvent, resolveCacheAuthorization } fr
 
 describe("control event parsing (#20619)", () => {
   it("accepts exactly the three event kinds with valid fields", () => {
-    expect(parseControlEvent({ kind: "watermark", sequence: 1, watermark: 7 })).toEqual({ kind: "watermark", sequence: 1, watermark: 7 });
-    expect(parseControlEvent({ kind: "policy", sequence: 2, epoch: 3 })).toEqual({ kind: "policy", sequence: 2, epoch: 3 });
-    expect(parseControlEvent({ kind: "lease", sequence: 3, until: 1000 })).toEqual({ kind: "lease", sequence: 3, until: 1000 });
+    expect(parseControlEvent({ kind: "watermark", sequence: 1, watermark: 7 })).toEqual({
+      kind: "watermark",
+      sequence: 1,
+      watermark: 7,
+    });
+    expect(parseControlEvent({ kind: "policy", sequence: 2, epoch: 3 })).toEqual({
+      kind: "policy",
+      sequence: 2,
+      epoch: 3,
+    });
+    expect(parseControlEvent({ kind: "lease", sequence: 3, until: 1000 })).toEqual({
+      kind: "lease",
+      sequence: 3,
+      until: 1000,
+    });
   });
   it("refuses malformed events instead of coercing them", () => {
-    for (const bad of [null, [], "x", {}, { kind: "watermark", sequence: 0, watermark: 1 }, { kind: "watermark", sequence: 1.5, watermark: 1 }, { kind: "watermark", sequence: 1, watermark: -1 }, { kind: "policy", sequence: 1, epoch: "3" }, { kind: "lease", sequence: 1 }, { kind: "other", sequence: 1, watermark: 1 }]) {
+    for (const bad of [
+      null,
+      [],
+      "x",
+      {},
+      { kind: "watermark", sequence: 0, watermark: 1 },
+      { kind: "watermark", sequence: 1.5, watermark: 1 },
+      { kind: "watermark", sequence: 1, watermark: -1 },
+      { kind: "policy", sequence: 1, epoch: "3" },
+      { kind: "lease", sequence: 1 },
+      { kind: "other", sequence: 1, watermark: 1 },
+    ]) {
       expect(parseControlEvent(bad)).toBeNull();
     }
   });
   it("the initial record is empty and unknown", () => {
-    expect(initialControlRecord()).toEqual({ sequence: 0, gap: false, watermark: null, policyEpoch: null, leaseUntil: 0 });
+    expect(initialControlRecord()).toEqual({
+      sequence: 0,
+      gap: false,
+      watermark: null,
+      policyEpoch: null,
+      leaseUntil: 0,
+    });
   });
   it("authorization requires both tenant and epoch", () => {
-    expect(resolveCacheAuthorization({ tenant: "t1", authorizedEpoch: 4 })).toEqual({ tenant: "t1", authorizedEpoch: 4 });
+    expect(resolveCacheAuthorization({ tenant: "t1", authorizedEpoch: 4 })).toEqual({
+      tenant: "t1",
+      authorizedEpoch: 4,
+    });
     expect(resolveCacheAuthorization({ tenant: "t1" })).toBeNull();
     expect(resolveCacheAuthorization({ authorizedEpoch: 4 })).toBeNull();
     expect(resolveCacheAuthorization({ tenant: "", authorizedEpoch: 4 })).toBeNull();
@@ -34,7 +66,11 @@ describe("the QueryCache DO holds a pushed control record (#20619)", () => {
   const cache = (env as unknown as { QUERY_CACHE: DurableObjectNamespace }).QUERY_CACHE;
   const stub = (name: string) => cache.get(cache.idFromName(name));
   const postControl = (name: string, body: unknown) =>
-    stub(name).fetch("https://do/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    stub(name).fetch("https://do/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
   const getControl = async (name: string) => {
     const resp = await stub(name).fetch("https://do/control");
     return (await resp.json()) as { record: Record<string, unknown> | null };
@@ -47,7 +83,13 @@ describe("the QueryCache DO holds a pushed control record (#20619)", () => {
     await postControl(name, { event: { kind: "policy", sequence: 2, epoch: 3 } });
     const resp = await postControl(name, { event: { kind: "lease", sequence: 3, until: 9999 } });
     expect(resp.status).toBe(200);
-    expect((await getControl(name)).record).toEqual({ sequence: 3, gap: false, watermark: 7, policyEpoch: 3, leaseUntil: 9999 });
+    expect((await getControl(name)).record).toEqual({
+      sequence: 3,
+      gap: false,
+      watermark: 7,
+      policyEpoch: 3,
+      leaseUntil: 9999,
+    });
   });
 
   it("a skipped sequence sets the gap and stays failed closed", async () => {
@@ -82,7 +124,10 @@ describe("executeSearch tenant/epoch threading (#20619)", () => {
     const stub = {
       fetch: async (_input: string, init?: { body?: string }) => {
         if (init?.body) bodies.push(JSON.parse(init.body) as Record<string, unknown>);
-        return new Response(JSON.stringify({ outcome: "miss", result: [], meta: {} }), { status: 200, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ outcome: "miss", result: [], meta: {} }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       },
     };
     const ns = { idFromName: (name: string) => name, get: () => stub } as unknown as DurableObjectNamespace;

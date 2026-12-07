@@ -5328,10 +5328,7 @@ mod task_resolution_tests {
         let holder_id = holder["row"]["id"].as_i64().expect("holder id");
         let before = task_count(&t);
 
-        let filing = verb_enqueue(
-            &t,
-            &json!({"queue": QUEUE, "packet": packet(issue)}),
-        );
+        let filing = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(issue)}));
         assert_eq!(filing["ok"], true, "{filing}");
         assert_eq!(filing["row"]["id"], json!(holder_id), "{filing}");
         assert_eq!(

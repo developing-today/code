@@ -1,4 +1,5 @@
 # Roc weekly digest — web & GitHub findings
+
 ## Week: Nov 30 – Dec 7, 2026 (researched Dec 7, 2026, America/Chicago)
 
 Method: `browser.search` / `browser.open` (text fetches, not live-browser visits),
@@ -19,6 +20,7 @@ Paraphrased throughout; no long direct quotes.
 ## 1. Official
 
 ### 1.1 Roc 0.1.0 announcement — Richard Feldman, rtfeldman.com, Nov 30, 2026 — VERIFIED
+
 Source: https://rtfeldman.com/roc-0.1.0 (fetched in full, 1,880 lines)
 
 - First numbered release, after design started in 2018, first compiler commit
@@ -120,7 +122,9 @@ Source: https://rtfeldman.com/roc-0.1.0 (fetched in full, 1,880 lines)
   coverage with the architecture that finally got lambda sets right.
 
 ### 1.2 roc-lang.org — VERIFIED, no dated blog there
+
 Source: https://www.roc-lang.org/ (fetched Dec 7)
+
 - Homepage banner: “Roc 0.1.0 is out!” and a note that the full compiler can
   run in the browser with no backend server. No dated news/blog post on the
   site itself for this week — release news lives in the Feldman post above,
@@ -131,8 +135,10 @@ Source: https://www.roc-lang.org/ (fetched Dec 7)
   Foundation (US 501(c)(3)).
 
 ### 1.3 Luke Boswell's blog — NO verified new post in Nov 30–Dec 7
+
 Sources: https://lukewilliamboswell.github.io/roc-native-android/ ,
 https://lukewilliamboswell.github.io/roc-platforms-multi-entrypoint/
+
 - Search-indexed posts are older or undated:
   - “Roc Platforms: Supporting multi-entrypoint hosts” — dated Aug 30, 2025
     in search results. Not this week.
@@ -152,14 +158,14 @@ https://lukewilliamboswell.github.io/roc-platforms-multi-entrypoint/
 
 ### 1.4 Roc GitHub org / tracked releases in the window — VERIFIED via GitHub web + API JSON
 
-| Repo | Latest release seen Dec 7 | Date | In window? |
-|---|---|---|---|
-| roc-lang/roc | **0.1.0** — https://github.com/roc-lang/roc/releases/tag/0.1.0 | **Nov 30, 2026, 02:25 UTC, by rtfeldman, commit ee83568, 13 assets** | **Yes** |
-| roc-lang/roc | 0.1.0-rc2 (built from ee83568) and 0.1.0-rc1 (15177e9), pre-releases listed just below 0.1.0; secondary coverage dates the RCs Nov 25 and Nov 21 | Nov 2026 | No (before window) |
-| roc-lang/basic-cli | 0.28.1 — https://github.com/roc-lang/basic-cli/releases/tag/0.28.1 | **Nov 13, 2026, 22:43 UTC** (API JSON) | No |
-| roc-lang/basic-webserver | 0.22.0 — https://github.com/roc-lang/basic-webserver/releases/tag/0.22.0 | **Nov 16, 2026, 13:53 UTC** (API JSON) | No |
-| lukewilliamboswell/roc-ray | **0.14.0 (RocRay)** — https://github.com/lukewilliamboswell/roc-ray/releases | **Dec 4, 2026, 09:20 UTC** | **Yes** |
-| roc-lang/nightlies | Nightlies are linked from roc-lang/roc releases and from the announcement as automatically published; no individual nightly was separately verified for this week in this lane | — | Not individually verified |
+| Repo                       | Latest release seen Dec 7                                                                                                                                                      | Date                                                                 | In window?                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------- |
+| roc-lang/roc               | **0.1.0** — https://github.com/roc-lang/roc/releases/tag/0.1.0                                                                                                                 | **Nov 30, 2026, 02:25 UTC, by rtfeldman, commit ee83568, 13 assets** | **Yes**                   |
+| roc-lang/roc               | 0.1.0-rc2 (built from ee83568) and 0.1.0-rc1 (15177e9), pre-releases listed just below 0.1.0; secondary coverage dates the RCs Nov 25 and Nov 21                               | Nov 2026                                                             | No (before window)        |
+| roc-lang/basic-cli         | 0.28.1 — https://github.com/roc-lang/basic-cli/releases/tag/0.28.1                                                                                                             | **Nov 13, 2026, 22:43 UTC** (API JSON)                               | No                        |
+| roc-lang/basic-webserver   | 0.22.0 — https://github.com/roc-lang/basic-webserver/releases/tag/0.22.0                                                                                                       | **Nov 16, 2026, 13:53 UTC** (API JSON)                               | No                        |
+| lukewilliamboswell/roc-ray | **0.14.0 (RocRay)** — https://github.com/lukewilliamboswell/roc-ray/releases                                                                                                   | **Dec 4, 2026, 09:20 UTC**                                           | **Yes**                   |
+| roc-lang/nightlies         | Nightlies are linked from roc-lang/roc releases and from the announcement as automatically published; no individual nightly was separately verified for this week in this lane | —                                                                    | Not individually verified |
 
 - roc 0.1.0 release page details: marked Latest, 40 reactions at fetch time,
   body is just the version line; all substance is in the rtfeldman.com post.
@@ -235,6 +241,7 @@ https://lukewilliamboswell.github.io/roc-platforms-multi-entrypoint/
   on 0.1.0-RC2. https://www.goodfirstissue.org/roc-lang/roc/issues/13603
 
 ### 2.2 New Roc repositories created since Nov 30 — VERIFIED via GitHub Search API JSON
+
 Source: `api.github.com/search/repositories?q=language:roc+created:>2026-11-29`
 fetched Dec 7: **total_count = 60** repositories with primary language Roc
 created in the window — too many, and mostly small Advent-of-Code repos, to
@@ -272,8 +279,10 @@ API JSON for the four named repos, plus search, for the others.
 ## 3. Community web
 
 ### 3.1 Hacker News — VERIFIED via Algolia API
+
 Source: `hn.algolia.com/api/v1/search` fetched Dec 7, and
 https://news.ycombinator.com/item?id=50698834 (story id from Algolia)
+
 - Story: “Roc version 0.1.0, eight years in the making” → rtfeldman.com/roc-0.1.0
 - Submitted by **DrDeadCrash, Nov 30, 2026, 12:15:41 UTC**.
 - **486 points, 134 comments** in the Algolia record as updated
@@ -292,6 +301,7 @@ https://news.ycombinator.com/item?id=50698834 (story id from Algolia)
   pre-0.1.0, and that concurrency primitives are a 2027 item.
 
 ### 3.2 Lobsters — submission VERIFIED via mirrors; direct site NOT fetched
+
 - Direct fetch of lobste.rs search returned an Anubis “Access Denied” page
   on Dec 7 — that is a bot-wall on this fetcher, not evidence about the story.
 - Mirrors/aggregators consistently record a Lobsters submission of the same
@@ -302,6 +312,7 @@ https://news.ycombinator.com/item?id=50698834 (story id from Algolia)
 - Comment-count / score on lobste.rs itself: **not verified** in this lane.
 
 ### 3.3 Reddit — NOT FOUND (with a tooling caveat)
+
 - Direct reddit.com fetching is blocked in this browser tool (policy block
   on Dec 7), so r/roc_lang could not be read directly.
 - Web search for r/roc_lang, r/programminglanguages, and general “Reddit Roc
@@ -310,17 +321,21 @@ https://news.ycombinator.com/item?id=50698834 (story id from Algolia)
   search; subreddit not directly checked”, not as “there was no post”.
 
 ### 3.4 Tildes — NOT FOUND
+
 - Search for Tildes + Roc 0.1.0 returned no Tildes post; results were the
   same announcement coverage elsewhere. No Tildes item verified.
 
 ### 3.5 Ziggit (Zig forum) — VERIFIED via search result
+
 - “The Roc Programming Language reached 0.1”, Dec 2, 2026 — an appreciation
   post from a Zig reader who says they have been reading Roc (and Ghostty)
   to learn how large Zig codebases are structured, praising its collections
   code in particular. https://ziggit.dev/t/the-roc-programming-language-reached-0-1/18675
 
 ### 3.6 Blogs and posts about Roc 0.1.0 this week — VERIFIED (dates as published)
+
 Independent / editorial (not pure aggregator rewrites):
+
 - **DEV, Dec 1, 19:00 UTC — Ian Wieds:** “Roc's standard library can't open a
   file. Eight years in, that's the feature.” Paraphrase: a hands-on argument
   that the platform model is the interesting part — Roc's own stdlib has no
