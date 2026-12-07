@@ -126,6 +126,7 @@ pub mod mcp;
 pub mod nav;
 pub mod petname;
 pub mod registry;
+pub mod shell_listing;
 pub mod tag;
 pub mod talk;
 pub mod walk;
@@ -144,6 +145,7 @@ pub use mcp::McpCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
+pub use shell_listing::{ShellListingArgs, ShellListingCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
@@ -1523,6 +1525,10 @@ pub enum Command {
     /// Browse, search and show one world over local copies of registry
     /// lists, with every list's standing on every row.
     Registry(RegistryArgs),
+    /// Publish and inspect signed shell listings: discovery records that
+    /// cite a shell's conformance evidence. A listing grants nothing and
+    /// is never run.
+    ShellListing(ShellListingArgs),
     /// Talk to an authorizer's login routes over HTTP: read the ID key
     /// bound to a login account.
     Login {

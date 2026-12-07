@@ -269,6 +269,30 @@ never downloaded and run, it grants no world or device authority, and
 delisting on one registry does not remove an installed shell. The example is
 [`contract/examples/public-shell/listing/`](../../contract/examples/public-shell/listing/listing.json).
 
+Two top-level commands work these listings from files on this machine:
+
+```
+id shell-listing publish <LISTING> --key-file <FILE> --version <N> --out <BUNDLE> [--gallery <DIR>]
+id shell-listing inspect <BUNDLE> [--trust-key <HEX>]... [--report <FILE>]... [--gallery <DIR>] [--max-age <DURATION>] [--json]
+```
+
+`publish` checks the listing document against the profile, signs it with the
+key in `--key-file` (created on first use; its public half is the publisher),
+writes the bundle to `--out`, and with `--gallery` also publishes it into that
+gallery directory. It prints one JSON object: the publisher, the bundle's name,
+version and content hash, and whether the gallery lists it. A listing that
+breaks the profile is refused and nothing is written.
+
+`inspect` verifies the bundle and prints the reader's conclusion: the
+publisher's standing against the `--trust-key` keys, the contract pin against
+this binary's contract, the cited reports among the `--report` files, and, with
+`--gallery`, whether that gallery lists the bundle now. The last line says
+whether the listing may be shown as currently compatible, which needs all four
+and an observation no older than `--max-age` (default `1h`). Without
+`--gallery` the bundle is only a local file, so it is never shown as current.
+`--json` prints the same as one object. Neither command contacts a host, and
+`inspect` changes nothing.
+
 ## `measure`
 
 Measures a compiled `.wasm` world program's fuel use, offline. No host is contacted. It requires `sandbox-exec`; a state-only build keeps the command visible and reports execution unavailable.
