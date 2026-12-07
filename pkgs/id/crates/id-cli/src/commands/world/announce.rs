@@ -95,9 +95,9 @@ fn platform_declaration(
         other => bail!("unsupported platform declaration {other}"),
     };
     let signed = SignedPlatformDeclaration::sign(declaration, operator_key);
-    signed
-        .verify_and_validate(None)
-        .context("selected platform declaration failed validation")?;
+    signed.verify_and_validate(None).map_err(|err| {
+        anyhow::anyhow!("selected platform declaration failed validation: {err:?}")
+    })?;
     Ok(signed.declaration)
 }
 
@@ -124,7 +124,9 @@ fn signed_world_facts(
     let signed = SignedWorldFacts::sign(facts, operator_key);
     signed
         .verify_and_validate(&declaration, None)
-        .context("pre-join facts do not validate against the selected platform")?;
+        .map_err(|err| {
+            anyhow::anyhow!("pre-join facts do not validate against the selected platform: {err:?}")
+        })?;
     Ok(signed)
 }
 
