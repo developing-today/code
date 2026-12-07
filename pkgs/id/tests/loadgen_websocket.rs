@@ -33,6 +33,13 @@
 //! 30 seconds. It asserts each frame's documented answer, a 5-second
 //! canary throughout, no session dropped, nothing journaled, and
 //! `healthy_within` the 30-second recovery window.
+//!
+//! The `churn` modifier runs scenario row 1 the same way: 64
+//! maintained sessions while fresh sessions are offered at 128
+//! attempts/s for 30 seconds (join then close, open then close, join
+//! then drop). Below the shipped session bound every attempt is
+//! admitted; the maintained sessions and the canary stay usable, and
+//! the hub's live-session count returns to its pre-attack baseline.
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -42,13 +49,14 @@ mod common;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::loadgen::{
-    Actor, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable, OfferedInput,
-    OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RunSpec, Scale, Surface, Target,
-    Workload, healthy_within, pad_json_to, run,
+    Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
+    OfferedInput, OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RunSpec, Scale, Surface,
+    Target, Workload, healthy_within, pad_json_to, run,
 };
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
@@ -94,6 +102,9 @@ struct WsFixture {
     runtime: Runtime,
     addr: SocketAddr,
     world: WorldHandle,
+    /// The served hub, kept for its live-session count (the churn
+    /// scenario's "transient session resources").
+    hub: WorldHub,
     server: Option<tokio::task::JoinHandle<()>>,
     pace: Duration,
     /// Sessions connected and not yet disconnected; the teardown
@@ -108,12 +119,13 @@ impl WsFixture {
             .enable_all()
             .build()
             .unwrap();
-        let (addr, world, server) = runtime.block_on(async {
+        let (addr, world, hub, server) = runtime.block_on(async {
             let world =
                 WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
             let service = WorldService::new(world.clone(), Some("loadgen-admin".to_owned()));
+            let hub = WorldHub::single(service);
             let app = world_routes().with_state(WorldWebState {
-                hub: Some(WorldHub::single(service)),
+                hub: Some(hub.clone()),
                 cookie_secure: false,
                 https_sessions: HeldHttpsSessions::default(),
             });
@@ -122,12 +134,13 @@ impl WsFixture {
             let server = tokio::spawn(async move {
                 let _ = axum::serve(listener, app).await;
             });
-            (addr, world, server)
+            (addr, world, hub, server)
         });
         Self {
             runtime,
             addr,
             world,
+            hub,
             server: Some(server),
             pace: chat_interval(),
             open_sessions: 0,
@@ -546,7 +559,7 @@ impl Ledger {
         match (input, answer) {
             (OfferedInput::Invalid(case), Err(message)) if message == expected_refusal(case) => {
                 self.counts.rejected += 1;
-                *self.counts.rejected_by_case.entry(case).or_default() += 1;
+                *self.counts.rejected_by_case.entry(case.name()).or_default() += 1;
             }
             (OfferedInput::Valid | OfferedInput::ValidAtSize(_), Ok(())) => {
                 self.counts.admitted += 1;
@@ -628,6 +641,29 @@ async fn run_canary(
         return Err("the canary never ran".to_owned());
     }
     Ok(slowest)
+}
+
+/// The honest probe of record §5 `healthy_within`: a fresh session
+/// joins and its valid `info` frame is answered.
+async fn probe_fresh_session(world: WorldHandle, addr: SocketAddr) -> Result<(), OpError> {
+    // Each probe is a new participant: a retried probe must not reuse
+    // a name the world has already issued.
+    static PROBES: AtomicU64 = AtomicU64::new(0);
+    let probe = PROBES.fetch_add(1, Ordering::Relaxed);
+    let (mut socket, capability) = join(world, addr, format!("loadgen-recovery-{probe}")).await?;
+    socket
+        .send(Message::Text(info_frame(&capability).into()))
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("send recovery info: {error}"),
+        })?;
+    await_frame(&mut socket, "recovery module_info", |_, frame| {
+        frame.get("type").and_then(serde_json::Value::as_str) == Some("module_info")
+    })
+    .await?;
+    let _ = socket.close(None).await;
+    Ok(())
 }
 
 async fn current_sequence(world: &WorldHandle, observer: &JoinCapability) -> u64 {
@@ -776,7 +812,12 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
     assert_eq!(counts.rejected, offered / 10, "{counts:?}");
     for case in GarbageCase::ALL {
         assert!(
-            counts.rejected_by_case.get(&case).copied().unwrap_or(0) > 0,
+            counts
+                .rejected_by_case
+                .get(case.name())
+                .copied()
+                .unwrap_or(0)
+                > 0,
             "{} was never refused: {counts:?}",
             case.name()
         );
@@ -791,26 +832,315 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
 
     // Recovery (record §5 `healthy_within`): a fresh session joins and
     // its valid frame is answered inside the window.
-    let world = fixture.world.clone();
     let recovered = healthy_within(GARBAGE_RECOVERY, Duration::from_millis(200), || {
-        fixture.runtime.block_on(async {
-            let (mut socket, capability) =
-                join(world.clone(), addr, "loadgen-recovery".to_owned()).await?;
-            socket
-                .send(Message::Text(info_frame(&capability).into()))
-                .await
-                .map_err(|error| OpError::Rejected {
-                    class: ErrorClass::Transport,
-                    message: format!("send recovery info: {error}"),
-                })?;
-            await_frame(&mut socket, "recovery module_info", |_, frame| {
-                frame.get("type").and_then(serde_json::Value::as_str) == Some("module_info")
-            })
-            .await?;
-            let _ = socket.close(None).await;
-            Ok(())
-        })
+        fixture
+            .runtime
+            .block_on(probe_fresh_session(fixture.world.clone(), addr))
     });
     assert!(recovered.is_ok(), "{recovered:?}");
     fixture.shutdown();
+}
+
+// ---------------------------------------------------------------------
+// The `churn` modifier (record §3, implementation order step 4):
+// #5892 scenario row 1 for the world WebSocket.
+// ---------------------------------------------------------------------
+
+/// The catalogue's world-session profile for row 1: 64 maintained
+/// valid sessions, fresh sessions offered open-loop at 128 attempts/s
+/// for 30 seconds, a 5-second canary and a 30-second recovery window.
+/// The hub's session bound is the shipped default
+/// (`HubLimits::max_sessions`, 1,024); this profile stays below it, so
+/// every attempt must be admitted and every refusal is a failure.
+const CHURN_MAINTAINED: u32 = 64;
+const CHURN_RATE_PER_SEC: f64 = 128.0;
+const CHURN_ATTACK: Duration = Duration::from_secs(30);
+const CHURN_RECOVERY: Duration = Duration::from_secs(30);
+/// Churn attempts reuse this many guest capabilities, so the attack
+/// is connection churn rather than participant growth (that is the
+/// `exhaust` modifier's pressure). With the maintained sessions and
+/// the canary it stays under the world's shipped participant limit
+/// (`WorldLimits::participants`, 256), which this scenario does not
+/// change.
+const CHURN_CAPABILITY_POOL: usize = 128;
+
+fn live_sessions(hub: &WorldHub) -> u64 {
+    hub.capacity_metrics().sessions
+}
+
+/// One short-lived session. A refusal comes back as
+/// [`ErrorClass::Refused`]; anything else that stops the lifecycle is
+/// the failure's own class.
+async fn churn_attempt(
+    addr: SocketAddr,
+    case: ChurnCase,
+    capability: String,
+) -> Result<(), OpError> {
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("connect: {error}"),
+        })?;
+    if case != ChurnCase::OpenThenClose {
+        let join = serde_json::json!({ "type": "join", "capability": capability, "after": null });
+        socket
+            .send(Message::Text(join.to_string().into()))
+            .await
+            .map_err(|error| OpError::Rejected {
+                class: ErrorClass::Transport,
+                message: format!("send join: {error}"),
+            })?;
+        await_frame(&mut socket, "join snapshot", |_, frame| {
+            frame.get("type").and_then(serde_json::Value::as_str) == Some("snapshot")
+        })
+        .await?;
+    }
+    if case == ChurnCase::JoinThenDrop {
+        drop(socket);
+        return Ok(());
+    }
+    socket
+        .close(None)
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("close: {error}"),
+        })?;
+    tokio::time::timeout(FRAME_DEADLINE, async {
+        while let Some(Ok(_)) = socket.next().await {}
+    })
+    .await
+    .map_err(|elapsed| OpError::Rejected {
+        class: ErrorClass::Timeout,
+        message: format!("server did not complete the close handshake: {elapsed}"),
+    })
+}
+
+/// Drain one maintained session, counting the `info` answers it gets
+/// and noting when the server ends it.
+async fn drain_maintained(
+    mut stream: SplitStream<Socket>,
+    answers: Arc<AtomicU64>,
+    closed: Arc<AtomicU64>,
+) {
+    while let Some(message) = stream.next().await {
+        let text = match message {
+            Ok(Message::Text(text)) => text,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        if text.contains("\"module_info\"") {
+            answers.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    closed.fetch_add(1, Ordering::Relaxed);
+}
+
+#[test]
+fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to_baseline() {
+    let mut fixture = WsFixture::start();
+    let seed = 0x5893;
+    let stream = ChurnStream { seed };
+    let schedule = OpenLoopSchedule {
+        rate_per_sec: CHURN_RATE_PER_SEC,
+        duration: CHURN_ATTACK,
+    };
+    let world = fixture.world.clone();
+    let hub = fixture.hub.clone();
+    let addr = fixture.addr;
+
+    let outcome = fixture.runtime.block_on(async move {
+        // The maintained sessions: joined, drained, probed at the end.
+        let closed = Arc::new(AtomicU64::new(0));
+        let mut maintained = Vec::new();
+        for index in 0..CHURN_MAINTAINED {
+            let (socket, capability) =
+                join(world.clone(), addr, format!("loadgen-maintained-{index}"))
+                    .await
+                    .unwrap();
+            let (sink, read) = socket.split();
+            let answers = Arc::new(AtomicU64::new(0));
+            let reader = tokio::spawn(drain_maintained(
+                read,
+                Arc::clone(&answers),
+                Arc::clone(&closed),
+            ));
+            maintained.push((sink, capability, answers, reader));
+        }
+        let (canary_socket, canary_capability) =
+            join(world.clone(), addr, "loadgen-canary".to_owned())
+                .await
+                .unwrap();
+        let mut pool = Vec::with_capacity(CHURN_CAPABILITY_POOL);
+        for index in 0..CHURN_CAPABILITY_POOL {
+            let (_, capability) = world
+                .issue(format!("loadgen-churn-{index}"), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            pool.push(capability.expose().to_owned());
+        }
+        let baseline = live_sessions(&hub);
+
+        // The attack phase: attempts start on schedule, each in its
+        // own task, whatever the earlier ones are doing.
+        let start = Instant::now();
+        let canary = tokio::spawn(run_canary(
+            canary_socket,
+            canary_capability,
+            start + CHURN_ATTACK,
+        ));
+        let mut attempts = Vec::new();
+        let mut lateness = Duration::ZERO;
+        let mut peak = baseline;
+        for offer in 0..schedule.offers() {
+            let due = start + schedule.due_at(offer);
+            tokio::time::sleep_until(due.into()).await;
+            lateness = lateness.max(due.elapsed());
+            peak = peak.max(live_sessions(&hub));
+            let case = stream.case_at(offer);
+            let slot = usize::try_from(offer).unwrap() % CHURN_CAPABILITY_POOL;
+            let capability = pool[slot].clone();
+            attempts.push((case, tokio::spawn(churn_attempt(addr, case, capability))));
+        }
+        let mut counts = OfferedLoadCounts {
+            offered: schedule.offers(),
+            ..OfferedLoadCounts::default()
+        };
+        let mut failures = Vec::new();
+        for (case, attempt) in attempts {
+            match tokio::time::timeout(FRAME_DEADLINE, attempt).await {
+                Ok(Ok(Ok(()))) => counts.admitted += 1,
+                Ok(Ok(Err(error))) => {
+                    if matches!(
+                        error,
+                        OpError::Rejected {
+                            class: ErrorClass::Refused,
+                            ..
+                        }
+                    ) {
+                        counts.rejected += 1;
+                        *counts.rejected_by_case.entry(case.name()).or_default() += 1;
+                    } else {
+                        counts.misjudged += 1;
+                    }
+                    if failures.len() < 8 {
+                        failures.push(format!("{}: {error:?}", case.name()));
+                    }
+                }
+                Ok(Err(join_error)) => {
+                    counts.misjudged += 1;
+                    failures.push(format!("{}: task failed: {join_error}", case.name()));
+                }
+                Err(_) => counts.unanswered += 1,
+            }
+        }
+        let canary = canary.await.unwrap();
+
+        // Recovery: the transient sessions are released.
+        let recovery_start = Instant::now();
+        let mut settled = live_sessions(&hub);
+        while settled != baseline && recovery_start.elapsed() < CHURN_RECOVERY {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            settled = live_sessions(&hub);
+        }
+        let settled_after = recovery_start.elapsed();
+
+        // Every maintained session still answers.
+        let mut unusable = 0_u32;
+        for (sink, capability, _, _) in &mut maintained {
+            if sink
+                .send(Message::Text(info_frame(capability).into()))
+                .await
+                .is_err()
+            {
+                unusable += 1;
+            }
+        }
+        let probe_until = Instant::now() + FRAME_DEADLINE;
+        while maintained
+            .iter()
+            .any(|(_, _, answers, _)| answers.load(Ordering::Relaxed) == 0)
+            && Instant::now() < probe_until
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        unusable += u32::try_from(
+            maintained
+                .iter()
+                .filter(|(_, _, answers, _)| answers.load(Ordering::Relaxed) == 0)
+                .count(),
+        )
+        .unwrap();
+        let dropped = closed.load(Ordering::Relaxed);
+        for (mut sink, _, _, reader) in maintained {
+            let _ = sink.close().await;
+            reader.abort();
+        }
+        ChurnOutcome {
+            counts,
+            failures,
+            canary,
+            lateness,
+            baseline,
+            peak,
+            settled,
+            settled_after,
+            unusable,
+            dropped,
+        }
+    });
+
+    println!("{}", outcome.counts.summary_line());
+    println!(
+        "loadgen-churn maintained={CHURN_MAINTAINED} rate_per_sec={CHURN_RATE_PER_SEC} attack_secs={} baseline_sessions={} peak_sessions={} settled_sessions={} settled_after_ms={} max_offer_lateness_us={} canary_slowest_us={}",
+        CHURN_ATTACK.as_secs(),
+        outcome.baseline,
+        outcome.peak,
+        outcome.settled,
+        outcome.settled_after.as_millis(),
+        outcome.lateness.as_micros(),
+        outcome.canary.as_ref().map_or(0, Duration::as_micros),
+    );
+
+    let counts = &outcome.counts;
+    assert_eq!(counts.offered, schedule.offers());
+    // Below the shipped session bound every attempt is admitted.
+    assert_eq!(
+        counts.admitted, counts.offered,
+        "{counts:?} {:?}",
+        outcome.failures
+    );
+    // The maintained sessions were neither dropped nor starved.
+    assert_eq!(outcome.dropped, 0, "the server ended maintained sessions");
+    assert_eq!(outcome.unusable, 0, "maintained sessions stopped answering");
+    // The canary held its deadline throughout.
+    let slowest = outcome.canary.unwrap();
+    assert!(slowest < CANARY_DEADLINE, "{slowest:?}");
+    // Transient session resources returned to the pre-attack baseline.
+    assert_eq!(
+        outcome.settled, outcome.baseline,
+        "live sessions did not return to baseline within {CHURN_RECOVERY:?}"
+    );
+    // And a fresh session is healthy afterwards.
+    let recovered = healthy_within(CHURN_RECOVERY, Duration::from_millis(200), || {
+        fixture
+            .runtime
+            .block_on(probe_fresh_session(fixture.world.clone(), addr))
+    });
+    assert!(recovered.is_ok(), "{recovered:?}");
+    fixture.shutdown();
+}
+
+struct ChurnOutcome {
+    counts: OfferedLoadCounts,
+    failures: Vec<String>,
+    canary: Result<Duration, String>,
+    lateness: Duration,
+    baseline: u64,
+    peak: u64,
+    settled: u64,
+    settled_after: Duration,
+    unusable: u32,
+    dropped: u64,
 }

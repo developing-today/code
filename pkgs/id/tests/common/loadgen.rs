@@ -28,8 +28,9 @@
 //!   line carrying the #5894 harness fields, one summary line per
 //!   operation family, and one run-level line.
 //! - **Adversarial profiles are generator data too** (step 4). The
-//!   `garbage` modifier is a seeded [`GarbageStream`] of offered
-//!   inputs over an [`OpenLoopSchedule`]; the surface renders each
+//!   `garbage` and `churn` modifiers are seeded streams
+//!   ([`GarbageStream`], [`ChurnStream`]) over an
+//!   [`OpenLoopSchedule`]; the surface renders each
 //!   input in its own framing and reports [`OfferedLoadCounts`]. The
 //!   record §5 assertion vocabulary starts with [`healthy_within`],
 //!   which returns a verdict for the scenario to assert on.
@@ -798,6 +799,52 @@ pub fn pad_json_to(frame: &str, len: usize) -> Option<String> {
     Some(out)
 }
 
+/// The `churn` modifier's session lifecycles (record §3: "connection
+/// open/close floods, short-lived sessions"; #5892 scenario row 1).
+/// Each offered attempt opens a fresh connection and ends it one of
+/// these ways; the surface maps them onto its own handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ChurnCase {
+    /// Complete the surface's join, then close cleanly.
+    JoinThenClose,
+    /// Open the transport, then close before joining.
+    OpenThenClose,
+    /// Complete the join, then drop the connection without a close.
+    JoinThenDrop,
+}
+
+impl ChurnCase {
+    pub const ALL: [Self; 3] = [Self::JoinThenClose, Self::OpenThenClose, Self::JoinThenDrop];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::JoinThenClose => "join_then_close",
+            Self::OpenThenClose => "open_then_close",
+            Self::JoinThenDrop => "join_then_drop",
+        }
+    }
+}
+
+/// The deterministic attempt stream of the `churn` modifier: a pure
+/// function of (seed, attempt index), like the corpus and the garbage
+/// stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChurnStream {
+    pub seed: u64,
+}
+
+impl ChurnStream {
+    pub fn case_at(self, index: u64) -> ChurnCase {
+        let draw = SplitMix64::new(
+            self.seed ^ 0xC4A2_0000_0000_0000 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        )
+        .next_u64();
+        let cases = ChurnCase::ALL;
+        let pick = usize::try_from(draw % u64::try_from(cases.len()).unwrap_or(1)).unwrap_or(0);
+        cases[pick]
+    }
+}
+
 /// An open-loop offered-load schedule (record §1; #5892: "submits at
 /// the configured rate without slowing down in response to
 /// rejects"). Offer `i` is due `i / rate` seconds after the phase
@@ -842,8 +889,8 @@ pub struct OfferedLoadCounts {
     pub misjudged: u64,
     /// Offers with no answer before the drain deadline.
     pub unanswered: u64,
-    /// Refusals per garbage case.
-    pub rejected_by_case: BTreeMap<GarbageCase, u64>,
+    /// Refusals per input case, by the case's recorded name.
+    pub rejected_by_case: BTreeMap<&'static str, u64>,
 }
 
 impl OfferedLoadCounts {
@@ -853,7 +900,7 @@ impl OfferedLoadCounts {
             self.offered, self.admitted, self.rejected, self.misjudged, self.unanswered,
         );
         for (case, count) in &self.rejected_by_case {
-            let _ = write!(line, " rejected_{}={count}", case.name());
+            let _ = write!(line, " rejected_{case}={count}");
         }
         line
     }
