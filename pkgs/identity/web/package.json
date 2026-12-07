@@ -29,7 +29,7 @@
   "devDependencies": {
     "@parcel/transformer-sass": ">=2.16.4",
     "parcel": ">=2.16.4",
-    "prettier": ">=3.10.1"
+    "prettier": ">=3.10.2"
   },
   "overrides": {
     "@tailwindcss/typography": {
