@@ -23,6 +23,26 @@
 //! that lease, behavior here is unchanged: a replica serves whoever its
 //! verified journal already authorizes; it never admits anyone the
 //! journal does not know.
+//!
+//! ## Scope decision for hosted read replicas (#20628)
+//!
+//! Decided (2026-12-07, lane 2312-LH): a read-serving replica of a
+//! *world* IS in scope — replication does not stay backup-only. The
+//! v2 Q3 custody work (#13747) settled replication of world
+//! *segments* as a backup mechanism and explicitly left world-level
+//! read serving open; this module is the answer that landed with
+//! F12.13 phases 4–5 (#806): a replica restores the verified journal
+//! and serves spectator reads over the existing world session
+//! protocol while refusing every mutation, so p2p and hosted
+//! behaviour stay identical (phase-14 principles, #1240). The
+//! promotion question is likewise decided (lane 2312-LN, PR #20651):
+//! a replica is never promoted — recovery after host loss is a new
+//! writer restore. What #20628 still owns after these decisions:
+//! hosted-side placement of replicas, and surfacing a replica's
+//! [`ReplicaCursor`] to members as the staleness contract (the
+//! cursor a replica stands at is exact: a replica restored from a
+//! verified journal prefix stands at that prefix and nothing past
+//! it).
 
 use std::collections::BTreeSet;
 
@@ -837,6 +857,73 @@ mod tests {
         let snapshot = replica.snapshot(ann_token.clone()).await.unwrap();
         assert_eq!(snapshot.current_sequence, writer_sequence);
         assert_eq!(snapshot.events.len(), 2);
+        replica.shutdown().await.unwrap();
+    }
+
+    /// Oracle for the #20628 scope decision: a replica restored from a
+    /// verified prefix of the writer journal stands exactly at that
+    /// prefix — the cursor it advertises is the prefix's sequence, its
+    /// records hold only the prefix's inputs, and it serves reads at
+    /// that sequence while the writer's later inputs stay invisible.
+    #[tokio::test]
+    async fn replica_from_a_verified_prefix_stands_at_the_prefix_cursor() {
+        use crate::world::WorldJournal;
+        use crate::world_store::FileJournal;
+
+        let world_id = "replica-prefix-test";
+        let dir = tempfile::TempDir::new().unwrap();
+        let journal_path = dir.path().join("writer.jsonl");
+        let mut journal = FileJournal::open(&journal_path, world_id).unwrap().0;
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (ann, ann_token) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        journal.append(&core.issued_entry(ann.id).unwrap()).unwrap();
+        let writer = WorldHandle::spawn_durable(
+            core,
+            Box::new(Counter { count: 0 }),
+            Some(Box::new(journal)),
+        );
+        writer
+            .input(ann_token.clone(), b"a".to_vec())
+            .await
+            .unwrap();
+        writer
+            .input(ann_token.clone(), b"b".to_vec())
+            .await
+            .unwrap();
+        let (writer_sequence, _) = writer.records();
+        assert_eq!(writer_sequence, 2);
+        writer.shutdown().await.unwrap();
+
+        let journal_bytes = std::fs::read(&journal_path).unwrap();
+        // Six entries: the header, the issued capability, and each
+        // input's append stamp ahead of its committed event (#13938
+        // item 1). The verified prefix through the first input's event
+        // is the first four lines.
+        let prefix_len: usize = journal_bytes
+            .split_inclusive(|byte| *byte == b'\n')
+            .take(4)
+            .map(|line| line.len())
+            .sum();
+        let restored = restore_replica_journal(
+            world_id,
+            WorldLimits::default(),
+            &journal_bytes[..prefix_len],
+            &crate::directory::Directory::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let (replica, cursor) = serve_replica(restored, Box::new(Counter { count: 0 })).unwrap();
+        assert!(replica.is_read_only());
+        assert_eq!(cursor.entries, 4);
+        assert_eq!(cursor.sequence, 1);
+        let (replica_sequence, replica_records) = replica.records();
+        assert_eq!(replica_sequence, 1);
+        assert_eq!(replica_records["count"], 1);
+        let snapshot = replica.snapshot(ann_token.clone()).await.unwrap();
+        assert_eq!(snapshot.current_sequence, 1);
+        assert_eq!(snapshot.events.len(), 1);
         replica.shutdown().await.unwrap();
     }
 
