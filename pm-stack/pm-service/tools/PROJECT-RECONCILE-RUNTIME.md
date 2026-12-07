@@ -35,9 +35,11 @@ Before changing the Orchestration pass schedule:
    `PROJECT_RECONCILE_WRITER_LEASE_FILE`. No sibling lease file is shipped;
    absence currently permits apply, so deployment must not silently drop the
    existing lease. A configured unreadable/malformed source fails to verifier.
-3. Preserve or explicitly migrate `project-reconcile-state.json`, which is still
-   read/written beside the script. The deployed tools directory must be writable
-   for incremental state persistence; no state-path migration is implemented here.
+3. Preserve or explicitly migrate `project-reconcile-state.json`. By default it
+   is read/written beside the script; `PROJECT_RECONCILE_STATE_FILE` can point
+   at an existing absolute path during a caller move so the incremental cache is
+   reused without copying it into the code checkout. The fixture suite covers
+   the override. The selected path must remain writable for state persistence.
 4. Verify a documented sync-scoped service credential against the deployed sync
    route. Fixture success is not proof of deployed authorization.
 5. Switch the actual scheduled invocation to this canonical checkout and update
