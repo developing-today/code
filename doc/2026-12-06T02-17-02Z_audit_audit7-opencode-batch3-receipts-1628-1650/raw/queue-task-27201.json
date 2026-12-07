@@ -50,10 +50,7 @@
       "duplicate_issue_comment": true,
       "new_batch_slice": false,
       "searches": {
-        "github_open_audit7_trackers": [
-          "developing-today/code#13879",
-          "developing-today/code#13871"
-        ],
+        "github_open_audit7_trackers": ["developing-today/code#13879", "developing-today/code#13871"],
         "repo_health_pilot_queues": [
           "repo-health-code-pilot",
           "repo-health-opencode-pilot",
@@ -93,9 +90,7 @@
       "acceptance": [
         "Triage the issue and route it: confirm it is live, apply/normalize labels, and enqueue the follow-on fix packet or close with evidence."
       ],
-      "context_refs": [
-        "https://github.com/developing-today/code/issues/13879"
-      ],
+      "context_refs": ["https://github.com/developing-today/code/issues/13879"],
       "tests": [
         "Re-read the issue live on GitHub and confirm it is still open, unimplemented, and not held before routing."
       ],
@@ -111,20 +106,10 @@
       "max_attempts": 1000,
       "timebox_minutes": 45,
       "scope": {
-        "include": [
-          "Triage and routing of this issue only"
-        ],
-        "exclude": [
-          "Implementing the fix in this triage task"
-        ]
+        "include": ["Triage and routing of this issue only"],
+        "exclude": ["Implementing the fix in this triage task"]
       },
-      "labels": [
-        "effort/l",
-        "kind/tracker",
-        "priority/low",
-        "queue/queued",
-        "status:in-review"
-      ],
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status:in-review"],
       "triage_follow_on": {
         "from_task": 27172,
         "at": "2026-12-03T10:33:24Z"
@@ -140,13 +125,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/l",
-      "kind/tracker",
-      "priority/low",
-      "queue/parked",
-      "status/in-review"
-    ],
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/parked", "status/in-review"],
     "labels_synced_at": "2026-12-06T02:01:55Z"
   },
   "notes": [],

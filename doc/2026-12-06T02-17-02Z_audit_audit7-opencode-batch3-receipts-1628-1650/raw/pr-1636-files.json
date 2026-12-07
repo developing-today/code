@@ -1,1 +1,14 @@
-[{"sha":"56a5e2b1d7eaa82dd9cadef76d811f1bce779082","filename":"packages/core/test/session-runner-model.test.ts","status":"modified","additions":7,"deletions":0,"changes":7,"blob_url":"https://github.com/developing-today-forks/opencode/blob/16af22a36949b3bd99064c3c89e38c44e0a928e7/packages%2Fcore%2Ftest%2Fsession-runner-model.test.ts","raw_url":"https://github.com/developing-today-forks/opencode/raw/16af22a36949b3bd99064c3c89e38c44e0a928e7/packages%2Fcore%2Ftest%2Fsession-runner-model.test.ts","contents_url":"https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fcore%2Ftest%2Fsession-runner-model.test.ts?ref=16af22a36949b3bd99064c3c89e38c44e0a928e7","patch":"@@ -37,6 +37,13 @@ const resolver = ModelResolver.layer.pipe(\n       Layer.mock(Provider.Service, { get: () => Effect.undefined }),\n       Layer.mock(Model.Service, {\n         get: () => Effect.succeed(catalog),\n+        // #1547 made resolve judge alias precedence against the full\n+        // enabled model list via all() (#230); the mock must implement\n+        // it or Layer.mock throws UnimplementedError before the bare-\n+        // alias tests assert anything (#1584). The catalog entry is in\n+        // the real all() shape (enabled, providerID, id), so the\n+        // resolver's exists check is genuinely exercised.\n+        all: () => Effect.succeed([catalog]),\n         available: () => Effect.succeed([catalog]),\n       }),\n       Layer.mock(Integration.Service, {"}]
+[
+  {
+    "sha": "56a5e2b1d7eaa82dd9cadef76d811f1bce779082",
+    "filename": "packages/core/test/session-runner-model.test.ts",
+    "status": "modified",
+    "additions": 7,
+    "deletions": 0,
+    "changes": 7,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/16af22a36949b3bd99064c3c89e38c44e0a928e7/packages%2Fcore%2Ftest%2Fsession-runner-model.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/16af22a36949b3bd99064c3c89e38c44e0a928e7/packages%2Fcore%2Ftest%2Fsession-runner-model.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fcore%2Ftest%2Fsession-runner-model.test.ts?ref=16af22a36949b3bd99064c3c89e38c44e0a928e7",
+    "patch": "@@ -37,6 +37,13 @@ const resolver = ModelResolver.layer.pipe(\n       Layer.mock(Provider.Service, { get: () => Effect.undefined }),\n       Layer.mock(Model.Service, {\n         get: () => Effect.succeed(catalog),\n+        // #1547 made resolve judge alias precedence against the full\n+        // enabled model list via all() (#230); the mock must implement\n+        // it or Layer.mock throws UnimplementedError before the bare-\n+        // alias tests assert anything (#1584). The catalog entry is in\n+        // the real all() shape (enabled, providerID, id), so the\n+        // resolver's exists check is genuinely exercised.\n+        all: () => Effect.succeed([catalog]),\n         available: () => Effect.succeed([catalog]),\n       }),\n       Layer.mock(Integration.Service, {"
+  }
+]

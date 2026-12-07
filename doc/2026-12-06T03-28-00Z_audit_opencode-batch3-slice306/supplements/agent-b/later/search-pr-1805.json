@@ -1,1 +1,91 @@
-{"total_count":1,"incomplete_results":false,"items":[{"url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1847","repository_url":"https://api.github.com/repos/developing-today-forks/opencode","labels_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1847/labels{/name}","comments_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1847/comments","events_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1847/events","html_url":"https://github.com/developing-today-forks/opencode/pull/1847","id":6243636349,"node_id":"PR_kwDOVB4e4M8AAAABNUSE0w","number":1847,"title":"fix(ai): mistral quota budget label uses payload currency (#1805)","user":{"login":"dezren39","id":11225574,"node_id":"MDQ6VXNlcjExMjI1NTc0","avatar_url":"https://avatars.githubusercontent.com/u/11225574?v=4","gravatar_id":"","url":"https://api.github.com/users/dezren39","html_url":"https://github.com/dezren39","followers_url":"https://api.github.com/users/dezren39/followers","following_url":"https://api.github.com/users/dezren39/following{/other_user}","gists_url":"https://api.github.com/users/dezren39/gists{/gist_id}","starred_url":"https://api.github.com/users/dezren39/starred{/owner}{/repo}","subscriptions_url":"https://api.github.com/users/dezren39/subscriptions","organizations_url":"https://api.github.com/users/dezren39/orgs","repos_url":"https://api.github.com/users/dezren39/repos","events_url":"https://api.github.com/users/dezren39/events{/privacy}","received_events_url":"https://api.github.com/users/dezren39/received_events","type":"User","user_view_type":"public","site_admin":false},"labels":[{"id":13199050018,"node_id":"LA_kwDOVB4e4M8AAAADErmFIg","url":"https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete","name":"audit:complete","color":"0e8a16","default":false,"description":"PR fully implemented spawning issue","archived_at":null,"archived_by":null}],"state":"closed","locked":false,"assignees":[],"milestone":null,"comments":0,"created_at":"2026-11-06T13:36:38Z","updated_at":"2026-11-26T11:08:23Z","closed_at":"2026-11-06T13:37:56Z","assignee":null,"author_association":"NONE","issue_field_values":[],"type":null,"active_lock_reason":null,"draft":false,"pull_request":{"url":"https://api.github.com/repos/developing-today-forks/opencode/pulls/1847","html_url":"https://github.com/developing-today-forks/opencode/pull/1847","diff_url":"https://github.com/developing-today-forks/opencode/pull/1847.diff","patch_url":"https://github.com/developing-today-forks/opencode/pull/1847.patch","merged_at":"2026-11-06T13:37:56Z"},"body":"Fixes #1805 (task 11146).\n\n`parseBudget` already parsed the payload's per-budget `currency`, but `budgetWindow` discarded it and hardcoded `$` in the published `valueLabel`, so a non-USD Mistral budget was silently re-denominated as dollars on the only quota surface pool rotation reads.\n\n## Change\n- `packages/ai/src/quota/providers/mistral.ts`: `budgetWindow` denominates the label by `budget.currency` using the Claude-style prefix precedent (`claude.ts` `formatSpendLabel`): `$` only for USD, `${currency} ` otherwise. `parseBudget` defaults an absent currency to `\"USD\"`, so USD and absent-currency labels stay byte-for-byte identical.\n- Header comment updated to match (label is denominated in the payload currency, not dollars per se).\n- `types.ts` parser inventory: the mistral row's known-lossy list is unchanged (only #1785, which is a distinct excluded fix), so no inventory update was needed.\n\n## Tests (`packages/ai/test/quota.test.ts`)\n- Parsed `currency` field asserted on the captured USD payload; new pin that a payload currency survives parsing and an absent currency defaults to USD.\n- New `mistral budget label currency (#1805)` suite driving the real provider down its console-cookie path against a mocked `billing.budget` response: EUR budget → `EUR 20.00 / EUR 200.00` on both api and vibe windows; USD control → `$20.00 / $200.00`; absent currency → `$20.00 / $200.00`.\n\nVerification on the laptop:\n- `bun test test/quota.test.ts` — 93 pass, 0 fail (incl. the 4 new pins).\n- `bun run typecheck` (packages/ai) — exit 0.\n\n🤖 Queue worker lane A, task 11146.\n","reactions":{"url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1847/reactions","total_count":0,"+1":0,"-1":0,"laugh":0,"hooray":0,"confused":0,"heart":0,"rocket":0,"eyes":0},"timeline_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1847/timeline","performed_via_github_app":null,"state_reason":null,"score":1.0}],"search_type":"lexical"}
+{
+  "total_count": 1,
+  "incomplete_results": false,
+  "items": [
+    {
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1847",
+      "repository_url": "https://api.github.com/repos/developing-today-forks/opencode",
+      "labels_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1847/labels{/name}",
+      "comments_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1847/comments",
+      "events_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1847/events",
+      "html_url": "https://github.com/developing-today-forks/opencode/pull/1847",
+      "id": 6243636349,
+      "node_id": "PR_kwDOVB4e4M8AAAABNUSE0w",
+      "number": 1847,
+      "title": "fix(ai): mistral quota budget label uses payload currency (#1805)",
+      "user": {
+        "login": "dezren39",
+        "id": 11225574,
+        "node_id": "MDQ6VXNlcjExMjI1NTc0",
+        "avatar_url": "https://avatars.githubusercontent.com/u/11225574?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/dezren39",
+        "html_url": "https://github.com/dezren39",
+        "followers_url": "https://api.github.com/users/dezren39/followers",
+        "following_url": "https://api.github.com/users/dezren39/following{/other_user}",
+        "gists_url": "https://api.github.com/users/dezren39/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/dezren39/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/dezren39/subscriptions",
+        "organizations_url": "https://api.github.com/users/dezren39/orgs",
+        "repos_url": "https://api.github.com/users/dezren39/repos",
+        "events_url": "https://api.github.com/users/dezren39/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/dezren39/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "labels": [
+        {
+          "id": 13199050018,
+          "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+          "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+          "name": "audit:complete",
+          "color": "0e8a16",
+          "default": false,
+          "description": "PR fully implemented spawning issue",
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "state": "closed",
+      "locked": false,
+      "assignees": [],
+      "milestone": null,
+      "comments": 0,
+      "created_at": "2026-11-06T13:36:38Z",
+      "updated_at": "2026-11-26T11:08:23Z",
+      "closed_at": "2026-11-06T13:37:56Z",
+      "assignee": null,
+      "author_association": "NONE",
+      "issue_field_values": [],
+      "type": null,
+      "active_lock_reason": null,
+      "draft": false,
+      "pull_request": {
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/pulls/1847",
+        "html_url": "https://github.com/developing-today-forks/opencode/pull/1847",
+        "diff_url": "https://github.com/developing-today-forks/opencode/pull/1847.diff",
+        "patch_url": "https://github.com/developing-today-forks/opencode/pull/1847.patch",
+        "merged_at": "2026-11-06T13:37:56Z"
+      },
+      "body": "Fixes #1805 (task 11146).\n\n`parseBudget` already parsed the payload's per-budget `currency`, but `budgetWindow` discarded it and hardcoded `$` in the published `valueLabel`, so a non-USD Mistral budget was silently re-denominated as dollars on the only quota surface pool rotation reads.\n\n## Change\n- `packages/ai/src/quota/providers/mistral.ts`: `budgetWindow` denominates the label by `budget.currency` using the Claude-style prefix precedent (`claude.ts` `formatSpendLabel`): `$` only for USD, `${currency} ` otherwise. `parseBudget` defaults an absent currency to `\"USD\"`, so USD and absent-currency labels stay byte-for-byte identical.\n- Header comment updated to match (label is denominated in the payload currency, not dollars per se).\n- `types.ts` parser inventory: the mistral row's known-lossy list is unchanged (only #1785, which is a distinct excluded fix), so no inventory update was needed.\n\n## Tests (`packages/ai/test/quota.test.ts`)\n- Parsed `currency` field asserted on the captured USD payload; new pin that a payload currency survives parsing and an absent currency defaults to USD.\n- New `mistral budget label currency (#1805)` suite driving the real provider down its console-cookie path against a mocked `billing.budget` response: EUR budget → `EUR 20.00 / EUR 200.00` on both api and vibe windows; USD control → `$20.00 / $200.00`; absent currency → `$20.00 / $200.00`.\n\nVerification on the laptop:\n- `bun test test/quota.test.ts` — 93 pass, 0 fail (incl. the 4 new pins).\n- `bun run typecheck` (packages/ai) — exit 0.\n\n🤖 Queue worker lane A, task 11146.\n",
+      "reactions": {
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1847/reactions",
+        "total_count": 0,
+        "+1": 0,
+        "-1": 0,
+        "laugh": 0,
+        "hooray": 0,
+        "confused": 0,
+        "heart": 0,
+        "rocket": 0,
+        "eyes": 0
+      },
+      "timeline_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1847/timeline",
+      "performed_via_github_app": null,
+      "state_reason": null,
+      "score": 1.0
+    }
+  ],
+  "search_type": "lexical"
+}

@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::{Component, Path as FsPath};
+use std::io::ErrorKind;
+use std::path::{Component, Path as FsPath, PathBuf};
 use std::sync::PoisonError;
 
 use axum::{
@@ -15,14 +16,16 @@ use axum::{
     routing::{get, post},
 };
 use id_core::layout::{self, Breakpoint, IntrospectionTier, Rect, SessionStatus};
+use id_core::world_presentation::{
+    self, SemanticAction, SemanticNode, SemanticSurface, WorldSurface,
+};
 use id_render::lower_semantic::{
-    GopherLowerOptions, HtmlLowerOptions, SemanticDoc, SemanticDocNode, lower_semantic_gemini,
-    lower_semantic_gopher, lower_semantic_html,
+    GopherLowerOptions, HtmlLowerOptions, SemanticDoc, SemanticDocAction, SemanticDocNode,
+    lower_semantic_gemini, lower_semantic_gopher, lower_semantic_html,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::protocols::is_safe_viewer_url;
 use super::{MAX_CLIENT_SESSION_NUM, blake3_hex, is_hex64, persistence_error_response};
 use crate::{AppState, templates::html_escape};
 
@@ -30,7 +33,7 @@ use crate::{AppState, templates::html_escape};
 // Host SessionPool & Layout Introspection / Solver (`/api/sessions`, `/api/layout/*`)
 // =============================================================================
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct CreateSessionRequest {
     pub(super) session_id: Option<String>,
     pub(super) app_id: Option<String>,
@@ -38,6 +41,12 @@ pub(super) struct CreateSessionRequest {
     pub(super) page_id: Option<String>,
     pub(super) mode: Option<String>,
     pub(super) status: Option<String>,
+    pub(super) x: Option<u32>,
+    pub(super) y: Option<u32>,
+    pub(super) width: Option<u32>,
+    pub(super) height: Option<u32>,
+    pub(super) focused: Option<bool>,
+    pub(super) escalated: Option<bool>,
 }
 
 async fn api_sessions_get(State(state): State<AppState>) -> impl IntoResponse {
@@ -327,109 +336,242 @@ async fn scope_file_get(
 // and Gopher/Gemini Compat Gateways (`/compat/{gopher,gemini}/{app}/...`)
 // =============================================================================
 
-pub(crate) fn sanitize_app_slug(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        .take(64)
-        .collect();
-    if cleaned.is_empty() {
-        "default-view".to_owned()
-    } else {
-        cleaned
+/// Raw view snapshot produced by executing a discovered app guest in Wasmtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeAppView {
+    /// Canonical discovered app identifier from `app.toml`.
+    pub app_id: String,
+    /// Human-readable display name from `app.toml`.
+    pub title: String,
+    /// Raw guest view output (`semantic/1`, `screen/1`, `text/1`, or plain text).
+    pub raw_view: String,
+}
+
+/// Host execution seam backing `/native/{app}`, `/embed/{app}`, and
+/// `/compat/{gopher,gemini}/{app}/*`.
+pub trait NativeAppExecutor: std::fmt::Debug + Send + Sync {
+    /// Returns `true` iff `app_id` is discovered and declares support for
+    /// `platform_id` (`"roc-html"`, `"roc-gopher"`, or `"roc-gemini"`).
+    fn supports_app(&self, app_id: &str, platform_id: &str) -> bool;
+
+    /// Execute `view()` on the app's Wasmtime instance.
+    ///
+    /// Returns `None` if `app_id` is unknown or unsupported on `platform_id`.
+    fn render_view(&self, app_id: &str, platform_id: &str) -> Option<Result<NativeAppView, String>>;
+
+    /// Execute stateful `update(1, input)` + `view()` on the app's Wasmtime instance.
+    fn apply_input(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+        input: &str,
+    ) -> Option<Result<NativeAppView, String>>;
+
+    /// Execute `update(1, input)` + `view()` on a fresh ephemeral `WorldInstance`
+    /// instantiated from the cached compiled `Sandbox` (used for stateless GET
+    /// query/selector navigation without mutating shared app state).
+    fn render_with_transient_input(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+        input: &str,
+    ) -> Option<Result<NativeAppView, String>>;
+}
+
+fn strict_app_slug(raw: &str) -> Option<&str> {
+    if raw.is_empty()
+        || raw.len() > 64
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(raw)
+}
+
+fn not_found_html(app: &str) -> Response {
+    let safe_app = html_escape(app);
+    (
+        StatusCode::NOT_FOUND,
+        Html(format!(
+            "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\
+             <title>Not Found — {safe_app}</title></head>\n<body>\n\
+             <main><h1>404 Not Found</h1><p>Unknown or unsupported app: {safe_app}</p></main>\n\
+             </body>\n</html>\n"
+        )),
+    )
+        .into_response()
+}
+
+fn bad_gateway_html(app: &str, detail: &str) -> Response {
+    let safe_app = html_escape(app);
+    let safe_detail = html_escape(detail);
+    (
+        StatusCode::BAD_GATEWAY,
+        Html(format!(
+            "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\
+             <title>App Execution Error — {safe_app}</title></head>\n<body>\n\
+             <main><h1>502 App Execution Error</h1><p>{safe_detail}</p></main>\n\
+             </body>\n</html>\n"
+        )),
+    )
+        .into_response()
+}
+
+fn value_to_attr_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Null => String::new(),
+        other => other.to_string(),
     }
 }
 
-fn build_app_semantic_doc(app: &str, last_action: Option<&str>) -> SemanticDoc {
-    let mut nav_links = Vec::new();
-    for (idx, (label, route)) in [
-        ("Default View", "/".to_owned()),
-        ("Native View", format!("/native/{app}")),
-        ("Gopher Compat", format!("/compat/gopher/{app}/")),
-        ("Gemini Compat", format!("/compat/gemini/{app}/")),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut attrs = BTreeMap::new();
-        attrs.insert("href".to_owned(), route);
-        nav_links.push(SemanticDocNode::Element {
-            kind: "link".to_owned(),
-            attrs,
-            text: Some(format!("[{}] {label}", idx + 1)),
-            children: Vec::new(),
-        });
-    }
-
-    let make_cell = |header_cell: bool, text: &str| {
-        let mut attrs = BTreeMap::new();
-        if header_cell {
-            attrs.insert("kind".to_owned(), "header".to_owned());
-        }
-        SemanticDocNode::Element {
-            kind: "cell".to_owned(),
-            attrs,
-            text: Some(text.to_owned()),
-            children: Vec::new(),
-        }
-    };
-
-    let status_text = last_action.map_or_else(
-        || format!("READY app={app} surface=semantic-native"),
-        |act| format!("ACTION={act} app={app} surface=semantic-native"),
-    );
-
-    SemanticDoc {
-        title: format!("ID Native — {app}"),
-        root: SemanticDocNode::Element {
-            kind: "page".to_owned(),
-            attrs: BTreeMap::new(),
-            text: None,
-            children: vec![
-                SemanticDocNode::Element {
-                    kind: "nav".to_owned(),
-                    attrs: BTreeMap::from([("title".to_owned(), "App Navigation".to_owned())]),
-                    text: None,
-                    children: nav_links,
-                },
-                SemanticDocNode::Element {
-                    kind: "heading".to_owned(),
-                    attrs: BTreeMap::from([("level".to_owned(), "1".to_owned())]),
-                    text: Some(format!("{app} (Native Semantic HTML5)")),
-                    children: Vec::new(),
-                },
-                SemanticDocNode::Element {
-                    kind: "text".to_owned(),
-                    attrs: BTreeMap::new(),
-                    text: Some(status_text),
-                    children: Vec::new(),
-                },
-                SemanticDocNode::Element {
-                    kind: "table".to_owned(),
-                    attrs: BTreeMap::from([("title".to_owned(), "App Capabilities".to_owned())]),
-                    text: None,
-                    children: vec![
-                        SemanticDocNode::Element {
-                            kind: "row".to_owned(),
-                            attrs: BTreeMap::new(),
-                            text: None,
-                            children: vec![make_cell(true, "Surface"), make_cell(true, "Status")],
-                        },
-                        SemanticDocNode::Element {
-                            kind: "row".to_owned(),
-                            attrs: BTreeMap::new(),
-                            text: None,
-                            children: vec![
-                                make_cell(false, "semantic-html5"),
-                                make_cell(false, "active (zero-wasm)"),
-                            ],
-                        },
-                    ],
-                },
-            ],
+fn convert_semantic_node(node: &SemanticNode) -> SemanticDocNode {
+    match node {
+        SemanticNode::TextFragment(s) => SemanticDocNode::Text(s.clone()),
+        SemanticNode::Element(el) => SemanticDocNode::Element {
+            kind: el.kind.clone(),
+            attrs: el
+                .attrs
+                .iter()
+                .map(|(k, v)| (k.clone(), value_to_attr_string(v)))
+                .collect(),
+            text: el.text.clone(),
+            children: el.children.iter().map(convert_semantic_node).collect(),
         },
-        actions: Vec::new(),
     }
+}
+
+fn convert_semantic_action(action: &SemanticAction) -> SemanticDocAction {
+    SemanticDocAction {
+        id: action.id.clone(),
+        action: action.action.clone(),
+        label: action.label.clone(),
+    }
+}
+
+fn semantic_surface_to_render_doc(surface: &SemanticSurface) -> SemanticDoc {
+    SemanticDoc {
+        title: surface.title.clone(),
+        root: convert_semantic_node(&surface.root),
+        actions: surface
+            .actions
+            .iter()
+            .map(convert_semantic_action)
+            .collect(),
+    }
+}
+
+fn parse_native_form_input(raw: &[u8]) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for pair in trimmed.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            let dk = urlencoding::decode(&k.replace('+', " "))
+                .map_or_else(|_| k.to_owned(), std::borrow::Cow::into_owned);
+            let dv = urlencoding::decode(&v.replace('+', " "))
+                .map_or_else(|_| v.to_owned(), std::borrow::Cow::into_owned);
+            pairs.push((dk, dv));
+        }
+    }
+    if pairs.is_empty() {
+        return urlencoding::decode(&trimmed.replace('+', " "))
+            .map_or_else(|_| trimmed.to_owned(), std::borrow::Cow::into_owned);
+    }
+    if let Some((_, val)) = pairs
+        .iter()
+        .find(|(k, v)| k == "input" && !v.trim().is_empty())
+    {
+        return val.trim().to_owned();
+    }
+    if let Some((_, act)) = pairs
+        .iter()
+        .find(|(k, v)| k == "action" && !v.trim().is_empty())
+    {
+        let extras: Vec<&str> = pairs
+            .iter()
+            .filter(|(k, v)| k != "action" && !v.trim().is_empty())
+            .map(|(_, v)| v.trim())
+            .collect();
+        if extras.is_empty() {
+            return act.trim().to_owned();
+        }
+        return format!("{} {}", act.trim(), extras.join(" "));
+    }
+    if let Some((_, val)) = pairs
+        .iter()
+        .find(|(k, v)| (k == "command" || k == "move") && !v.trim().is_empty())
+    {
+        return val.trim().to_owned();
+    }
+    pairs
+        .iter()
+        .filter_map(|(_, v)| {
+            let t = v.trim();
+            (!t.is_empty()).then_some(t)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn render_native_view_html(view: &NativeAppView) -> String {
+    let safe_app = html_escape(&view.app_id);
+    let safe_title = html_escape(&view.title);
+    let body_html = match world_presentation::parse_surface(&view.raw_view) {
+        Ok(Some(WorldSurface::Semantic(surface))) => {
+            let doc = semantic_surface_to_render_doc(&surface);
+            lower_semantic_html(
+                &doc,
+                &HtmlLowerOptions {
+                    action_route: format!("/native/{}", view.app_id),
+                    full_document: false,
+                    wasm_embed_script: None,
+                },
+            )
+        }
+        Ok(Some(other)) => format!(
+            "<pre class=\"id-text-surface\">{}</pre>\n\
+             <form method=\"post\" action=\"/native/{safe_app}\" aria-label=\"App Input Form\">\n\
+               <label for=\"native-input\">Input</label>\n\
+               <input id=\"native-input\" name=\"input\" type=\"text\" value=\"\" aria-label=\"Input\">\n\
+               <button type=\"submit\">Send</button>\n\
+             </form>",
+            html_escape(&other.text_projection()),
+        ),
+        Ok(None) | Err(_) => format!(
+            "<pre class=\"id-text-surface\">{}</pre>\n\
+             <form method=\"post\" action=\"/native/{safe_app}\" aria-label=\"App Input Form\">\n\
+               <label for=\"native-input\">Input</label>\n\
+               <input id=\"native-input\" name=\"input\" type=\"text\" value=\"\" aria-label=\"Input\">\n\
+               <button type=\"submit\">Send</button>\n\
+             </form>",
+            html_escape(&view.raw_view),
+        ),
+    };
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
+         <title>{safe_title} — Native Semantic HTML5</title>\n\
+         </head>\n<body>\n\
+         <header>\n\
+           <nav aria-label=\"App Navigation\">\n\
+             <a href=\"/\">Home</a>\n\
+             <a href=\"/native/{safe_app}\">Native</a>\n\
+             <a href=\"/compat/gopher/{safe_app}/\">Gopher</a>\n\
+             <a href=\"/compat/gemini/{safe_app}/\">Gemini</a>\n\
+           </nav>\n\
+           <h1>{safe_title}</h1>\n\
+         </header>\n\
+         <main data-id-surface=\"semantic-native\" data-app=\"{safe_app}\">\n{body_html}\n</main>\n\
+         </body>\n</html>\n"
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -437,96 +579,94 @@ struct NativeAppQuery {
     url: Option<String>,
 }
 
-fn render_native_app_page_ext(
-    app: &str,
-    last_action: Option<&str>,
-    submitted_raw: Option<&str>,
-    url_param: Option<&str>,
-) -> String {
-    let doc = build_app_semantic_doc(app, last_action);
-    let lowered_body = lower_semantic_html(
-        &doc,
-        &HtmlLowerOptions {
-            action_route: format!("/native/{app}"),
-            full_document: false,
-            wasm_embed_script: None,
-        },
-    );
-    let safe_app = html_escape(app);
-    let submitted_html = submitted_raw.map_or_else(String::new, |raw| {
-        format!(
-            "\n<p data-submitted=\"true\">Submitted: {}</p>",
-            html_escape(raw)
-        )
-    });
-    let url_link_html = url_param.map_or_else(String::new, |raw| {
-        if is_safe_viewer_url(raw) {
-            format!(
-                "\n<p><a data-sanitized-link=\"true\" href=\"{}\">Submitted Link</a></p>",
-                html_escape(raw.trim())
-            )
-        } else {
-            "\n<p><a data-sanitized-link=\"true\" href=\"#neutralized-unsafe-uri\" data-sanitized-url=\"true\">Blocked Unsafe Link</a></p>".to_owned()
-        }
-    });
-    format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-         <title>{safe_app} — Native Semantic HTML5</title>\n\
-         </head>\n<body>\n<header><h1>{safe_app}</h1></header>\n\
-         <main data-id-surface=\"semantic-native\">\n{lowered_body}{url_link_html}{submitted_html}\n\
-         <form method=\"post\" action=\"/native/{safe_app}\" aria-label=\"App Action Form\">\n\
-           <label for=\"native-action-input\">Action</label>\n\
-           <input id=\"native-action-input\" name=\"action\" type=\"text\" value=\"\" aria-label=\"Action\">\n\
-           <button type=\"submit\">Submit Action</button>\n\
-         </form>\n</main>\n</body>\n</html>\n"
-    )
-}
-
 async fn native_app_get(
+    State(state): State<AppState>,
     Path(app): Path<String>,
     Query(query): Query<NativeAppQuery>,
-) -> impl IntoResponse {
-    let clean = sanitize_app_slug(&app);
-    Html(render_native_app_page_ext(
-        &clean,
-        None,
-        None,
-        query.url.as_deref(),
-    ))
-}
-
-async fn native_app_post(Path(app): Path<String>, raw: Bytes) -> impl IntoResponse {
-    let clean = sanitize_app_slug(&app);
-    let text = String::from_utf8_lossy(&raw);
-    let trimmed = text.trim();
-    let action = trimmed
-        .split('&')
-        .find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == "action"))
-        .map_or_else(
-            || "submit".to_owned(),
-            |(_, v)| {
-                urlencoding::decode(&v.replace('+', " "))
-                    .map_or_else(|_| v.to_owned(), std::borrow::Cow::into_owned)
-            },
-        );
-    Html(render_native_app_page_ext(
-        &clean,
-        Some(&action),
-        if trimmed.is_empty() {
-            None
+) -> Response {
+    let Some(clean) = strict_app_slug(&app) else {
+        return not_found_html(&app);
+    };
+    let Some(executor) = state.default_home.native_app_executor() else {
+        return not_found_html(clean);
+    };
+    let app_slug = clean.to_owned();
+    let url_param = query.url;
+    let exec_result = tokio::task::spawn_blocking(move || {
+        if let Some(raw_url) = url_param {
+            let trimmed = raw_url.trim();
+            if app_slug == "html-viewer" {
+                let attr_safe = html_escape(trimmed);
+                let cmd = format!("sanitize <a href=\"{attr_safe}\">Submitted Link</a>");
+                executor.render_with_transient_input(&app_slug, "roc-html", &cmd)
+            } else {
+                let cmd = format!("open {trimmed}");
+                executor.render_with_transient_input(&app_slug, "roc-html", &cmd)
+            }
         } else {
-            Some(trimmed)
-        },
-        None,
-    ))
+            executor.render_view(&app_slug, "roc-html")
+        }
+    })
+    .await;
+
+    match exec_result {
+        Ok(Some(Ok(view))) => (StatusCode::OK, Html(render_native_view_html(&view))).into_response(),
+        Ok(Some(Err(err))) => {
+            tracing::error!(app = %clean, error = %err, "native app Wasmtime render failed");
+            bad_gateway_html(clean, &err)
+        }
+        Ok(None) => not_found_html(clean),
+        Err(err) => {
+            tracing::error!(app = %clean, error = %err, "native app blocking task failed");
+            bad_gateway_html(clean, "native app task failed")
+        }
+    }
 }
 
-async fn embed_app_get(Path(app): Path<String>) -> impl IntoResponse {
-    let clean = sanitize_app_slug(&app);
+async fn native_app_post(
+    State(state): State<AppState>,
+    Path(app): Path<String>,
+    raw: Bytes,
+) -> Response {
+    let Some(clean) = strict_app_slug(&app) else {
+        return not_found_html(&app);
+    };
+    let Some(executor) = state.default_home.native_app_executor() else {
+        return not_found_html(clean);
+    };
+    let app_slug = clean.to_owned();
+    let guest_input = parse_native_form_input(&raw);
+    let exec_result = tokio::task::spawn_blocking(move || {
+        executor.apply_input(&app_slug, "roc-html", &guest_input)
+    })
+    .await;
+
+    match exec_result {
+        Ok(Some(Ok(view))) => (StatusCode::OK, Html(render_native_view_html(&view))).into_response(),
+        Ok(Some(Err(err))) => {
+            tracing::error!(app = %clean, error = %err, "native app Wasmtime input failed");
+            bad_gateway_html(clean, &err)
+        }
+        Ok(None) => not_found_html(clean),
+        Err(err) => {
+            tracing::error!(app = %clean, error = %err, "native app blocking task failed");
+            bad_gateway_html(clean, "native app task failed")
+        }
+    }
+}
+
+async fn embed_app_get(State(state): State<AppState>, Path(app): Path<String>) -> Response {
+    let Some(clean) = strict_app_slug(&app) else {
+        return not_found_html(&app);
+    };
+    if let Some(executor) = state.default_home.native_app_executor()
+        && !executor.supports_app(clean, "roc-html")
+    {
+        return not_found_html(clean);
+    }
     let mut attrs = BTreeMap::new();
     attrs.insert("kind".to_owned(), "wasm".to_owned());
-    attrs.insert("app".to_owned(), clean.clone());
+    attrs.insert("app".to_owned(), clean.to_owned());
     attrs.insert("slot".to_owned(), "main".to_owned());
     attrs.insert("mode".to_owned(), "embed".to_owned());
     attrs.insert("src".to_owned(), format!("/static/{clean}-web.wasm"));
@@ -553,7 +693,7 @@ async fn embed_app_get(Path(app): Path<String>) -> impl IntoResponse {
             wasm_embed_script: Some("/static/roc-web-wasm/embed.mjs".to_owned()),
         },
     );
-    Html(lowered)
+    (StatusCode::OK, Html(lowered)).into_response()
 }
 
 /// Serve strictly allowlisted `roc-web-wasm` browser host assets embedded at compile time
@@ -603,16 +743,39 @@ pub async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
-fn render_compat_gopher_html(app: &str, selector: &str) -> String {
-    let doc = build_app_semantic_doc(app, Some(selector));
-    let raw_menu = lower_semantic_gopher(
-        &doc,
-        &GopherLowerOptions {
-            host: "127.0.0.1".to_owned(),
-            port: 70,
-            base_selector: format!("/compat/gopher/{app}"),
-        },
-    );
+fn render_compat_gopher_view(view: &NativeAppView) -> String {
+    let app = &view.app_id;
+    let base_prefix = format!("/compat/gopher/{app}");
+    let raw_menu = match world_presentation::parse_surface(&view.raw_view) {
+        Ok(Some(WorldSurface::Semantic(surface))) => {
+            let doc = semantic_surface_to_render_doc(&surface);
+            lower_semantic_gopher(
+                &doc,
+                &GopherLowerOptions {
+                    host: "127.0.0.1".to_owned(),
+                    port: 70,
+                    base_selector: base_prefix.clone(),
+                },
+            )
+        }
+        Ok(Some(other)) => {
+            let mut menu = String::new();
+            for line in other.text_projection().lines() {
+                let _ = write!(menu, "i{line}\tfake\t127.0.0.1\t70\r\n");
+            }
+            menu.push_str(".\r\n");
+            menu
+        }
+        Ok(None) | Err(_) => {
+            let mut menu = String::new();
+            for line in view.raw_view.lines() {
+                let _ = write!(menu, "i{line}\tfake\t127.0.0.1\t70\r\n");
+            }
+            menu.push_str(".\r\n");
+            menu
+        }
+    };
+
     let mut items_html = String::new();
     let mut link_idx = 0usize;
     for line in raw_menu.split("\r\n") {
@@ -629,14 +792,15 @@ fn render_compat_gopher_html(app: &str, selector: &str) -> String {
             let _ = writeln!(items_html, "<li>{}</li>", html_escape(display));
         } else {
             link_idx += 1;
-            let href = format!(
-                "/compat/gopher/{}/{}",
-                html_escape(app),
-                html_escape(sel.trim_start_matches('/'))
-            );
+            let href = if sel.starts_with(&base_prefix) {
+                sel.to_owned()
+            } else {
+                format!("{base_prefix}/{}", sel.trim_start_matches('/'))
+            };
             let _ = writeln!(
                 items_html,
-                "<li><a href=\"{href}\">[{link_idx}] {}</a></li>",
+                "<li><a href=\"{}\">[{link_idx}] {}</a></li>",
+                html_escape(&href),
                 html_escape(display)
             );
         }
@@ -646,7 +810,7 @@ fn render_compat_gopher_html(app: &str, selector: &str) -> String {
             items_html,
             "<li><a href=\"/native/{}\">[1] Open {}</a></li>",
             html_escape(app),
-            html_escape(app)
+            html_escape(&view.title)
         );
     }
     format!(
@@ -654,20 +818,30 @@ fn render_compat_gopher_html(app: &str, selector: &str) -> String {
          <title>Gopher Gateway — {}</title></head>\n<body>\n\
          <header><nav aria-label=\"Gopher Gateway Navigation\">\
          <a href=\"/\">Home</a> <a href=\"/compat/gopher/{}/\">Root</a>\
-         </nav></header>\n<main data-compat=\"gopher\">\n<h1>Gopher: {}</h1>\n\
+         </nav></header>\n<main data-compat=\"gopher\" data-app=\"{}\">\n<h1>Gopher: {}</h1>\n\
          <ul>\n{items_html}</ul>\n</main>\n</body>\n</html>\n",
+        html_escape(&view.title),
         html_escape(app),
         html_escape(app),
-        html_escape(app)
+        html_escape(&view.title)
     )
 }
 
-fn render_compat_gemini_html(app: &str, path: &str) -> String {
-    let doc = build_app_semantic_doc(app, Some(path));
-    let gemini = lower_semantic_gemini(&doc, &format!("/compat/gemini/{app}"));
+fn render_compat_gemini_view(view: &NativeAppView) -> String {
+    let app = &view.app_id;
+    let base_prefix = format!("/compat/gemini/{app}");
+    let gemtext_body = match world_presentation::parse_surface(&view.raw_view) {
+        Ok(Some(WorldSurface::Semantic(surface))) => {
+            let doc = semantic_surface_to_render_doc(&surface);
+            lower_semantic_gemini(&doc, &base_prefix).body
+        }
+        Ok(Some(other)) => format!("# {}\n\n{}\n", view.title, other.text_projection()),
+        Ok(None) | Err(_) => format!("# {}\n\n{}\n", view.title, view.raw_view),
+    };
+
     let mut body_html = String::new();
     let mut link_idx = 0usize;
-    for line in gemini.body.lines() {
+    for line in gemtext_body.lines() {
         if let Some(rest) = line.strip_prefix("=> ") {
             link_idx += 1;
             let mut parts = rest.splitn(2, char::is_whitespace);
@@ -680,7 +854,7 @@ fn render_compat_gemini_html(app: &str, path: &str) -> String {
             let safe_href = if target.starts_with('/') {
                 target.to_owned()
             } else {
-                format!("/compat/gemini/{app}/{}", target.trim_start_matches('/'))
+                format!("{base_prefix}/{}", target.trim_start_matches('/'))
             };
             let _ = writeln!(
                 body_html,
@@ -688,8 +862,14 @@ fn render_compat_gemini_html(app: &str, path: &str) -> String {
                 html_escape(&safe_href),
                 html_escape(label)
             );
+        } else if let Some(h) = line.strip_prefix("### ") {
+            let _ = writeln!(body_html, "<h4>{}</h4>", html_escape(h));
+        } else if let Some(h) = line.strip_prefix("## ") {
+            let _ = writeln!(body_html, "<h3>{}</h3>", html_escape(h));
         } else if let Some(h) = line.strip_prefix("# ") {
             let _ = writeln!(body_html, "<h2>{}</h2>", html_escape(h));
+        } else if let Some(item) = line.strip_prefix("* ") {
+            let _ = writeln!(body_html, "<p>&bull; {}</p>", html_escape(item));
         } else if !line.trim().is_empty() {
             let _ = writeln!(body_html, "<p>{}</p>", html_escape(line));
         }
@@ -699,7 +879,7 @@ fn render_compat_gemini_html(app: &str, path: &str) -> String {
             body_html,
             "<p><a href=\"/native/{}\">[1] Open {}</a></p>",
             html_escape(app),
-            html_escape(app)
+            html_escape(&view.title)
         );
     }
     format!(
@@ -707,35 +887,100 @@ fn render_compat_gemini_html(app: &str, path: &str) -> String {
          <title>Gemini Gateway — {}</title></head>\n<body>\n\
          <header><nav aria-label=\"Gemini Gateway Navigation\">\
          <a href=\"/\">Home</a> <a href=\"/compat/gemini/{}/\">Capsule Root</a>\
-         </nav></header>\n<main data-compat=\"gemini\">\n<h1>Gemini: {}</h1>\n\
+         </nav></header>\n<main data-compat=\"gemini\" data-app=\"{}\">\n<h1>Gemini: {}</h1>\n\
          {body_html}</main>\n</body>\n</html>\n",
+        html_escape(&view.title),
         html_escape(app),
         html_escape(app),
-        html_escape(app)
+        html_escape(&view.title)
     )
 }
 
-async fn compat_gopher_root_handler(Path(app): Path<String>) -> impl IntoResponse {
-    Html(render_compat_gopher_html(&sanitize_app_slug(&app), "/"))
+fn normalize_compat_selector_input(raw: &str) -> String {
+    let trimmed = raw.trim().trim_start_matches('/');
+    let stripped = trimmed
+        .strip_prefix("action/")
+        .unwrap_or(trimmed)
+        .trim();
+    urlencoding::decode(&stripped.replace('+', " "))
+        .map_or_else(|_| stripped.to_owned(), std::borrow::Cow::into_owned)
+}
+
+async fn execute_compat_view(
+    state: &AppState,
+    app: &str,
+    platform_id: &'static str,
+    selector_input: Option<String>,
+) -> Result<NativeAppView, Box<Response>> {
+    let Some(clean) = strict_app_slug(app) else {
+        return Err(Box::new(not_found_html(app)));
+    };
+    let Some(executor) = state.default_home.native_app_executor() else {
+        return Err(Box::new(not_found_html(clean)));
+    };
+    let app_slug = clean.to_owned();
+    let exec_result = tokio::task::spawn_blocking(move || match selector_input {
+        Some(input) if !input.is_empty() => {
+            executor.render_with_transient_input(&app_slug, platform_id, &input)
+        }
+        _ => executor.render_view(&app_slug, platform_id),
+    })
+    .await;
+
+    match exec_result {
+        Ok(Some(Ok(view))) => Ok(view),
+        Ok(Some(Err(err))) => {
+            tracing::error!(app = %clean, platform = platform_id, error = %err, "compat app Wasmtime render failed");
+            Err(Box::new(bad_gateway_html(clean, &err)))
+        }
+        Ok(None) => Err(Box::new(not_found_html(clean))),
+        Err(err) => {
+            tracing::error!(app = %clean, platform = platform_id, error = %err, "compat app blocking task failed");
+            Err(Box::new(bad_gateway_html(clean, "compat app task failed")))
+        }
+    }
+}
+
+async fn compat_gopher_root_handler(
+    State(state): State<AppState>,
+    Path(app): Path<String>,
+) -> Response {
+    match execute_compat_view(&state, &app, "roc-gopher", None).await {
+        Ok(view) => (StatusCode::OK, Html(render_compat_gopher_view(&view))).into_response(),
+        Err(resp) => *resp,
+    }
 }
 
 async fn compat_gopher_selector_handler(
+    State(state): State<AppState>,
     Path((app, selector)): Path<(String, String)>,
-) -> impl IntoResponse {
-    Html(render_compat_gopher_html(
-        &sanitize_app_slug(&app),
-        &selector,
-    ))
+) -> Response {
+    let input = normalize_compat_selector_input(&selector);
+    match execute_compat_view(&state, &app, "roc-gopher", Some(input)).await {
+        Ok(view) => (StatusCode::OK, Html(render_compat_gopher_view(&view))).into_response(),
+        Err(resp) => *resp,
+    }
 }
 
-async fn compat_gemini_root_handler(Path(app): Path<String>) -> impl IntoResponse {
-    Html(render_compat_gemini_html(&sanitize_app_slug(&app), "/"))
+async fn compat_gemini_root_handler(
+    State(state): State<AppState>,
+    Path(app): Path<String>,
+) -> Response {
+    match execute_compat_view(&state, &app, "roc-gemini", None).await {
+        Ok(view) => (StatusCode::OK, Html(render_compat_gemini_view(&view))).into_response(),
+        Err(resp) => *resp,
+    }
 }
 
 async fn compat_gemini_path_handler(
+    State(state): State<AppState>,
     Path((app, path)): Path<(String, String)>,
-) -> impl IntoResponse {
-    Html(render_compat_gemini_html(&sanitize_app_slug(&app), &path))
+) -> Response {
+    let input = normalize_compat_selector_input(&path);
+    match execute_compat_view(&state, &app, "roc-gemini", Some(input)).await {
+        Ok(view) => (StatusCode::OK, Html(render_compat_gemini_view(&view))).into_response(),
+        Err(resp) => *resp,
+    }
 }
 
 // =============================================================================
@@ -793,6 +1038,77 @@ fn is_safe_files_list_path(raw: &str) -> bool {
     true
 }
 
+fn walk_confined_path(
+    root_real: &FsPath,
+    rel: &str,
+) -> Result<PathBuf, (StatusCode, &'static str)> {
+    let mut partial = root_real.to_path_buf();
+    for comp in FsPath::new(rel).components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(seg) => {
+                partial.push(seg);
+                match std::fs::symlink_metadata(&partial) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() {
+                            match std::fs::canonicalize(&partial) {
+                                Ok(resolved) if resolved.starts_with(root_real) => {}
+                                Ok(_) | Err(_) => {
+                                    return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+                                }
+                            }
+                        }
+                    }
+                    Err(err) if err.kind() == ErrorKind::NotFound => {
+                        return Err((StatusCode::NOT_FOUND, "not_found"));
+                    }
+                    Err(_) => {
+                        return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+                    }
+                }
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+            }
+        }
+    }
+    Ok(partial)
+}
+
+fn resolve_confined_file(
+    root_real: &FsPath,
+    rel: &str,
+) -> Result<PathBuf, (StatusCode, &'static str)> {
+    let candidate = walk_confined_path(root_real, rel)?;
+    if candidate == root_real {
+        return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+    }
+    let Ok(cand_real) = std::fs::canonicalize(&candidate) else {
+        return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+    };
+    if !cand_real.starts_with(root_real) {
+        return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+    }
+    if !cand_real.is_file() {
+        return Err((StatusCode::NOT_FOUND, "not_found"));
+    }
+    Ok(cand_real)
+}
+
+fn resolve_confined_dir(
+    root_real: &FsPath,
+    rel: &str,
+) -> Result<PathBuf, (StatusCode, &'static str)> {
+    let candidate = walk_confined_path(root_real, rel)?;
+    let Ok(cand_real) = std::fs::canonicalize(&candidate) else {
+        return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+    };
+    if !cand_real.starts_with(root_real) {
+        return Err((StatusCode::FORBIDDEN, "path_traversal_refused"));
+    }
+    Ok(cand_real)
+}
+
 async fn api_files_list(
     State(state): State<AppState>,
     Query(query): Query<FilesListQuery>,
@@ -831,47 +1147,68 @@ async fn api_files_list(
     ];
 
     let mut local_files = Vec::new();
-    if granted {
-        if let Some(root) = &state.default_home.scoped_fs_root {
-            if let Ok(root_real) = std::fs::canonicalize(root)
-                && let Ok(entries) = std::fs::read_dir(&root_real)
-            {
-                let mut names: Vec<String> = entries
-                    .flatten()
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .collect();
-                names.sort();
-                for name in names {
-                    if is_archive_suffix(&name) {
-                        continue;
-                    }
-                    let full = root_real.join(&name);
-                    let Ok(cand_real) = std::fs::canonicalize(&full) else {
-                        continue;
-                    };
-                    if !cand_real.starts_with(&root_real) || !cand_real.is_file() {
-                        continue;
-                    }
-                    if let Ok(bytes) = std::fs::read(&cand_real) {
-                        local_files.push(json!({
-                            "name": name,
-                            "source": "local-granted",
-                            "blake3": blake3_hex(&bytes),
-                            "tags": ["local"],
-                            "openWith": "docs-viewer"
-                        }));
-                    }
+    let local_granted = granted && state.default_home.scoped_fs_root.is_some();
+    if granted
+        && let Some(root) = &state.default_home.scoped_fs_root
+        && let Ok(root_real) = std::fs::canonicalize(root)
+    {
+        let rel_subpath = query.path.as_deref().and_then(|raw| {
+            let dec = urlencoding::decode(raw).ok()?;
+            let s = dec.as_ref();
+            if s.is_empty() || s == "/workspace" || s == "/workspace/" {
+                None
+            } else {
+                Some(
+                    s.strip_prefix("/workspace/")
+                        .unwrap_or(s)
+                        .to_owned(),
+                )
+            }
+        });
+        let target_dir = if let Some(rel) = rel_subpath {
+            match resolve_confined_dir(&root_real, &rel) {
+                Ok(dir) => Some(dir),
+                Err((StatusCode::FORBIDDEN, err_code)) => {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({ "ok": false, "error": err_code })),
+                    );
                 }
+                Err(_) => None,
             }
         } else {
-            let sample = b"# Scoped Local Note\nSafe inside granted root.\n";
-            local_files.push(json!({
-                "name": "notes.md",
-                "source": "local-granted",
-                "blake3": blake3_hex(sample),
-                "tags": ["local"],
-                "openWith": "docs-viewer"
-            }));
+            Some(root_real.clone())
+        };
+
+        if let Some(dir) = target_dir
+            && let Ok(entries) = std::fs::read_dir(&dir)
+        {
+            let mut names: Vec<String> = entries
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect();
+            names.sort();
+            for name in names {
+                if is_archive_suffix(&name) {
+                    continue;
+                }
+                let full = dir.join(&name);
+                let Ok(cand_real) = std::fs::canonicalize(&full) else {
+                    continue;
+                };
+                if !cand_real.starts_with(&root_real) || !cand_real.is_file() {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(&cand_real) {
+                    local_files.push(json!({
+                        "name": name,
+                        "source": "local-granted",
+                        "blake3": blake3_hex(&bytes),
+                        "tags": ["local"],
+                        "openWith": "docs-viewer"
+                    }));
+                }
+            }
         }
     }
 
@@ -889,7 +1226,7 @@ async fn api_files_list(
             "entries": entries,
             "storeFiles": store_files,
             "localFiles": local_files,
-            "localGranted": granted
+            "localGranted": local_granted
         })),
     )
 }
@@ -927,7 +1264,6 @@ async fn api_files_read(
         || decoded_str.contains('\\')
         || has_bad_component
         || is_archive_suffix(decoded_str)
-        || decoded_str == "escape-link"
     {
         return (
             StatusCode::FORBIDDEN,
@@ -935,63 +1271,38 @@ async fn api_files_read(
         );
     }
 
-    if let Some(root) = &state.default_home.scoped_fs_root {
-        let Ok(root_real) = std::fs::canonicalize(root) else {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "scoped_fs_unconfigured" })),
-            );
-        };
-        let candidate = root.join(decoded_str);
-        if !candidate.exists() {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "not_found" })),
-            );
+    let Some(root) = &state.default_home.scoped_fs_root else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": "scoped_fs_unconfigured" })),
+        );
+    };
+    let Ok(root_real) = std::fs::canonicalize(root) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "scoped_fs_unconfigured" })),
+        );
+    };
+    let cand_real = match resolve_confined_file(&root_real, decoded_str) {
+        Ok(path) => path,
+        Err((status, err_code)) => {
+            return (status, Json(json!({ "ok": false, "error": err_code })));
         }
-        let Ok(cand_real) = std::fs::canonicalize(&candidate) else {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({ "ok": false, "error": "path_traversal_refused" })),
-            );
-        };
-        if !cand_real.starts_with(&root_real) {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({ "ok": false, "error": "path_traversal_refused" })),
-            );
-        }
-        match std::fs::read_to_string(&cand_real) {
-            Ok(data) => (
-                StatusCode::OK,
-                Json(json!({
-                    "ok": true,
-                    "name": decoded_str,
-                    "content": data,
-                    "blake3": blake3_hex(data.as_bytes())
-                })),
-            ),
-            Err(_) => (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "not_found" })),
-            ),
-        }
-    } else if decoded_str == "notes.md" {
-        let content = "# Scoped Local Note\nSafe inside granted root.\n";
-        (
+    };
+    match std::fs::read_to_string(&cand_real) {
+        Ok(data) => (
             StatusCode::OK,
             Json(json!({
                 "ok": true,
-                "name": "notes.md",
-                "content": content,
-                "blake3": blake3_hex(content.as_bytes())
+                "name": decoded_str,
+                "content": data,
+                "blake3": blake3_hex(data.as_bytes())
             })),
-        )
-    } else {
-        (
+        ),
+        Err(_) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "ok": false, "error": "not_found" })),
-        )
+        ),
     }
 }
 

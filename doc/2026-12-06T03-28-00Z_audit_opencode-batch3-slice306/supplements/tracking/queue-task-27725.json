@@ -65,33 +65,13 @@
         "parent_issue": 13879,
         "repo": "developing-today-forks/opencode",
         "pr_numbers": [
-          1864,
-          1865,
-          1869,
-          1870,
-          1872,
-          1873,
-          1874,
-          1875,
-          1878,
-          1880,
-          1894,
-          1896,
-          1905,
-          1906,
-          1908,
-          1910,
-          1911,
-          1914,
-          1916,
-          1918
+          1864, 1865, 1869, 1870, 1872, 1873, 1874, 1875, 1878, 1880, 1894, 1896, 1905, 1906, 1908, 1910, 1911, 1914,
+          1916, 1918
         ],
         "parent_task": 27720,
         "criterion": "The exact 20 PRs each have a source-backed PR-versus-spawning-issue verdict on code#13879, with later-completion and filed-gap links where applicable.",
         "done_check": "Read back the batch ledger on code#13879 and confirm its PR-number set equals payload.slice.pr_numbers with no duplicates; every row has a verdict and evidence source.",
-        "owned_paths": [
-          "audit-7/lane-4/opencode-batch3-receipts-1864-1918"
-        ]
+        "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-1864-1918"]
       },
       "tests": [
         "Read back the posted ledger and assert its PR-number set equals payload.slice.pr_numbers with no duplicates and one verdict/source per row.",
@@ -112,13 +92,7 @@
         "checked_at": "2026-12-06T03:43:00Z",
         "basis": "Exact next 20 entries after slice 306 in task21608's source snapshot. Tracker comments and current code-pilot queue were checked; no receipt or live slice-307 task exists."
       },
-      "labels": [
-        "effort/l",
-        "kind/tracker",
-        "priority/low",
-        "queue/queued",
-        "status/in-review"
-      ],
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
       "max_attempts": 1000
     },
     "park_kind": null,
@@ -128,13 +102,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/l",
-      "kind/tracker",
-      "priority/low",
-      "queue/queued",
-      "status/in-review"
-    ],
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
     "labels_synced_at": "2026-12-06T03:45:36Z"
   },
   "notes": [],

@@ -72,6 +72,10 @@ id-worlds = { path = "../id-worlds", default-features = false, features = [
 ] }
 proptest = "1.12"
 redb = "=5.0.0"
+# The OIDC enrol tests sign ES256 ID Tokens with an in-process provider,
+# as id-store's do; both crates are already in the tree.
+base64 = "0.23"
+ring = "0.17"
 
 [lints.rust]
 unsafe_code = "warn"
