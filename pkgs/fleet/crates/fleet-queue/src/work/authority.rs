@@ -17,6 +17,12 @@
 //! function: no adapter calls it yet, nothing is enforced, and the
 //! migration's audit-only stage comes first (design §11).
 //!
+//! [`decide_field_read`] and [`read_fields`] are the §7 read policy: a
+//! private note is readable only by its author or a note grantee, and
+//! never hydrated; withheld fields are absent, not redacted; a source
+//! the reader cannot read at all is `forbidden / policy`. Also pure, and
+//! not yet called by hydration.
+//!
 //! AUTH-04: a Fleet-managed section inside a GitHub issue/PR body may be
 //! mirrored only under an honest write guarantee. The GitHub body
 //! update contract documents PATCH with a replacement body, but no
@@ -421,6 +427,143 @@ fn decide_disposition(
         }
     }
     Allowed(target)
+}
+
+// ---- AUTH-01 §7: read policy ----
+
+/// Who is reading, as the caller established it. The grants are the
+/// DSP-01 outcomes the caller obtained; this policy adds no rule of its
+/// own about how a grant is earned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldReader<'a> {
+    /// The reader's stable principal ref.
+    pub principal_ref: &'a str,
+    /// Whether the reader holds a grant on the work's repository.
+    pub repository_grant: bool,
+    /// Whether the reader holds an explicit grant on private notes.
+    pub note_grant: bool,
+    /// Whether the reader may read the work item at all.
+    pub can_read_work: bool,
+}
+
+/// Why the field is being read. Hydration builds an agent's context
+/// bundle (HYD-04) and is narrower than a direct read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPurpose {
+    /// A direct read by the reader.
+    Direct,
+    /// A context-bundle hydration.
+    Hydration,
+}
+
+/// The rows of the §7 read table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadField<'a> {
+    /// A `fleet_note` (journal `Private`), with its author.
+    Note {
+        /// The note author's principal ref.
+        author_ref: &'a str,
+    },
+    /// A journal entry that is not a note. A `Private` visibility here is
+    /// read as a note with no author, so only a note grant reads it.
+    Journal(super::journal::JournalVisibility),
+    /// A non-note field of the queue row.
+    QueueRow,
+    /// A `github_resource` or `project_field` value, which its source
+    /// governs: `source_allows` is the source's own answer.
+    Source {
+        /// Whether the source lets this reader read the value.
+        source_allows: bool,
+    },
+}
+
+/// Whether one field may be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldReadDisposition {
+    /// The field may be returned.
+    Readable,
+    /// The field must be absent from the result.
+    Withheld,
+}
+
+/// The §7 decision for one field.
+pub fn decide_field_read(
+    reader: &FieldReader<'_>,
+    purpose: ReadPurpose,
+    field: &ReadField<'_>,
+) -> FieldReadDisposition {
+    use super::journal::JournalVisibility;
+    let readable = match *field {
+        ReadField::Note { author_ref } => {
+            purpose == ReadPurpose::Direct
+                && ((!author_ref.trim().is_empty() && author_ref == reader.principal_ref)
+                    || reader.note_grant)
+        }
+        ReadField::Journal(JournalVisibility::Private) => {
+            purpose == ReadPurpose::Direct && reader.note_grant
+        }
+        ReadField::Journal(JournalVisibility::Internal) | ReadField::QueueRow => {
+            reader.repository_grant
+        }
+        ReadField::Journal(JournalVisibility::PublicProjection) => reader.can_read_work,
+        ReadField::Source { source_allows } => source_allows,
+    };
+    if readable {
+        FieldReadDisposition::Readable
+    } else {
+        FieldReadDisposition::Withheld
+    }
+}
+
+/// A source the reader may not read at all: `forbidden / policy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceWithheld;
+
+impl SourceWithheld {
+    /// The wire code.
+    pub fn code(self) -> &'static str {
+        "forbidden"
+    }
+
+    /// The wire reason.
+    pub fn reason(self) -> &'static str {
+        "policy"
+    }
+}
+
+/// What a policed read returns: the readable fields and the matrix
+/// version applied. It says nothing about what was withheld.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldReadResult<T> {
+    /// The matrix version the decision applied.
+    pub matrix_version: &'static str,
+    /// The readable fields, in input order.
+    pub fields: Vec<T>,
+}
+
+/// Apply the §7 policy to one source's fields. A reader who cannot read
+/// the work is refused the whole source. Otherwise each withheld field
+/// is dropped, not redacted, so the result is the same as if the field
+/// had never existed.
+pub fn read_fields<'f, T>(
+    reader: &FieldReader<'_>,
+    purpose: ReadPurpose,
+    fields: impl IntoIterator<Item = (ReadField<'f>, T)>,
+) -> Result<FieldReadResult<T>, SourceWithheld> {
+    if !reader.can_read_work {
+        return Err(SourceWithheld);
+    }
+    let fields = fields
+        .into_iter()
+        .filter(|(field, _)| {
+            decide_field_read(reader, purpose, field) == FieldReadDisposition::Readable
+        })
+        .map(|(_, value)| value)
+        .collect();
+    Ok(FieldReadResult {
+        matrix_version: FIELD_AUTHORITY_SCHEMA_VERSION,
+        fields,
+    })
 }
 
 /// The exact start marker of a Fleet-managed body section.
@@ -1630,5 +1773,147 @@ mod tests {
             reconcile_after_patch_timeout(&baseline, "\nmanaged v2\n", Some(&diverged)),
             TimeoutResolution::Diverged
         );
+    }
+
+    // ---- AUTH-01 §7: read policy ----
+
+    fn reader(
+        repository_grant: bool,
+        note_grant: bool,
+        can_read_work: bool,
+    ) -> FieldReader<'static> {
+        FieldReader {
+            principal_ref: "agent:reader",
+            repository_grant,
+            note_grant,
+            can_read_work,
+        }
+    }
+
+    #[test]
+    fn pmo_auth_read_policy_withholds_private_notes() {
+        let stranger = reader(true, false, true);
+        let author = FieldReader {
+            principal_ref: "agent:author",
+            ..stranger
+        };
+        let grantee = reader(true, true, true);
+        let fields = || {
+            vec![
+                (ReadField::QueueRow, "title"),
+                (
+                    ReadField::Note {
+                        author_ref: "agent:author",
+                    },
+                    "private note text",
+                ),
+                (
+                    ReadField::Journal(JournalVisibility::Internal),
+                    "internal entry",
+                ),
+            ]
+        };
+        let without_note = || {
+            vec![
+                (ReadField::QueueRow, "title"),
+                (
+                    ReadField::Journal(JournalVisibility::Internal),
+                    "internal entry",
+                ),
+            ]
+        };
+
+        // Withheld from a reader with a repository grant but no note grant,
+        // and absent rather than redacted: the result is the one the
+        // reader would get had the note never existed.
+        let read = read_fields(&stranger, ReadPurpose::Direct, fields()).unwrap();
+        assert_eq!(read.matrix_version, FIELD_AUTHORITY_SCHEMA_VERSION);
+        assert_eq!(read.fields, vec!["title", "internal entry"]);
+        assert_eq!(
+            read,
+            read_fields(&stranger, ReadPurpose::Direct, without_note()).unwrap()
+        );
+
+        // The author and a note grantee read it directly.
+        for who in [&author, &grantee] {
+            let read = read_fields(who, ReadPurpose::Direct, fields()).unwrap();
+            assert!(read.fields.contains(&"private note text"));
+        }
+
+        // Hydration never carries it, whoever is reading.
+        for who in [&stranger, &author, &grantee] {
+            let read = read_fields(who, ReadPurpose::Hydration, fields()).unwrap();
+            assert!(!read.fields.contains(&"private note text"));
+            assert_eq!(
+                read,
+                read_fields(who, ReadPurpose::Hydration, without_note()).unwrap()
+            );
+        }
+
+        // A blank author ref never matches a blank principal ref.
+        let blank = FieldReader {
+            principal_ref: "",
+            ..stranger
+        };
+        assert_eq!(
+            decide_field_read(
+                &blank,
+                ReadPurpose::Direct,
+                &ReadField::Note { author_ref: "" }
+            ),
+            FieldReadDisposition::Withheld
+        );
+    }
+
+    #[test]
+    fn pmo_auth_read_policy_matches_the_table() {
+        use FieldReadDisposition::{Readable, Withheld};
+        let yes = |b: bool| if b { Readable } else { Withheld };
+        for repository_grant in [false, true] {
+            for note_grant in [false, true] {
+                for can_read_work in [false, true] {
+                    let r = reader(repository_grant, note_grant, can_read_work);
+                    for purpose in [ReadPurpose::Direct, ReadPurpose::Hydration] {
+                        let direct = purpose == ReadPurpose::Direct;
+                        let d = |field: ReadField<'_>| decide_field_read(&r, purpose, &field);
+                        assert_eq!(
+                            d(ReadField::Note {
+                                author_ref: "agent:other"
+                            }),
+                            yes(direct && note_grant)
+                        );
+                        assert_eq!(
+                            d(ReadField::Journal(JournalVisibility::Private)),
+                            yes(direct && note_grant)
+                        );
+                        assert_eq!(
+                            d(ReadField::Journal(JournalVisibility::Internal)),
+                            yes(repository_grant)
+                        );
+                        assert_eq!(
+                            d(ReadField::Journal(JournalVisibility::PublicProjection)),
+                            yes(can_read_work)
+                        );
+                        assert_eq!(d(ReadField::QueueRow), yes(repository_grant));
+                        for source_allows in [false, true] {
+                            assert_eq!(d(ReadField::Source { source_allows }), yes(source_allows));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pmo_auth_read_policy_source_withheld_whole_is_forbidden_policy() {
+        let blocked = reader(true, true, false);
+        for purpose in [ReadPurpose::Direct, ReadPurpose::Hydration] {
+            let refused = read_fields(&blocked, purpose, [(ReadField::QueueRow, 1)]).unwrap_err();
+            assert_eq!((refused.code(), refused.reason()), ("forbidden", "policy"));
+        }
+        // An empty but readable source is not a refusal.
+        let open = reader(false, false, true);
+        let read = read_fields::<u8>(&open, ReadPurpose::Direct, []).unwrap();
+        assert!(read.fields.is_empty());
     }
 }
