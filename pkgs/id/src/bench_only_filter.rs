@@ -14,9 +14,10 @@
 /// dispatches them. This is the single source of truth for the `--only`
 /// selector: the bench iterates these names and validation checks
 /// against them.
-pub const BENCHMARKS: [&str; 21] = [
+pub const BENCHMARKS: [&str; 22] = [
     "journal_append_fsync",
     "namespace_resolution",
+    "graph_query_fanout",
     "blob_gc_partition",
     "checkpoint_compaction",
     "guest_replay",
