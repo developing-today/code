@@ -8,8 +8,8 @@
     "check": "biome lint v2/ && tsc --noEmit"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@opencode/plugin": "2.4.3",
+    "@biomejs/biome": "2.6.10",
+    "@opencode/plugin": "2.4.4",
     "@types/bun": "1.4.5",
     "typescript": "7.0.2"
   }
