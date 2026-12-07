@@ -110,7 +110,7 @@
       # Provides pkgs.openclaw + pkgs.openclawPackages for home/openclaw.
       inputs.nix-openclaw.overlays.default
       # antigravity-cli (agy) from the auto-tracking flake: newest upstream
-      # (1.5.20 as of 2026-11-29) in place of the fleet pin's 1.4.8 (code#10772).
+      # (1.5.25 as of 2026-12-07) in place of the fleet pin's 1.4.8 (code#10772).
       # NOTE: this list is the ONLY live overlay path -- nixos/nixpkgs sets
       # nixpkgs.pkgs explicitly, which bypasses the nixpkgs.overlays option,
       # so the same overlay declared in nixos/environment/default.nix is dead.
