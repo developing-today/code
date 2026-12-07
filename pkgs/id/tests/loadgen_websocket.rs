@@ -75,6 +75,21 @@
 //! refused ones left no record (revoking one admitted participant frees
 //! exactly one slot), the canary completes every operation, and the
 //! queues drain and the sessions close.
+//!
+//! Scenario row 3, expensive-operation amplification, installs a world
+//! program whose every `input` costs 12 ms of actor time, so 64
+//! inputs/s (`C_rate`) is most of one core and the offered `2×C_rate`
+//! is over capacity. 16 sessions (`C_active`) offer `input` at 128/s
+//! for 30 seconds while a canary sends chat and `info` at `C_rate/10`.
+//! The session answers each frame before it reads the next, so the
+//! world's queued work stays at most one command per session; every
+//! offer is answered or refused with `capacity_overload`; the canary
+//! completes within `D_time`; and afterwards the program is healthy,
+//! the queues drain and the sessions close. The overload controller
+//! refuses new guest work only while the host also has outbound
+//! backlog, so a CPU-bound world answers the attacker late rather
+//! than refusing it: the test records the attacker's latency and does
+//! not hold it to `D_time` (a contract gap noted on #5685).
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -98,7 +113,10 @@ use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
 use id::frames::MAX_FRAME_BYTES;
 use id::web::world_ws::{HeldHttpsSessions, WorldWebState, world_routes};
-use id::world::{JoinCapability, WorldCore, WorldHandle, WorldLimits, WorldScopes};
+use id::world::{
+    JoinCapability, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldLimits, WorldProgram,
+    WorldScopes,
+};
 use id::world_hub::{HubLimits, WorldHub};
 use id::world_session::WorldService;
 use id_caps::abuse_terms::AbuseTerms;
@@ -156,13 +174,19 @@ impl WsFixture {
     /// [`Self::start`] over a world with `limits`, for a scenario that
     /// needs an explicit fixture quota.
     fn start_with(limits: WorldLimits) -> Self {
+        Self::start_with_world(move || WorldHandle::spawn(WorldCore::new("lobby", limits).unwrap()))
+    }
+
+    /// [`Self::start`] over the world `spawn` makes inside the fixture's
+    /// runtime, for a scenario that needs its own world program.
+    fn start_with_world(spawn: impl FnOnce() -> WorldHandle) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .unwrap();
         let (addr, world, hub, server) = runtime.block_on(async {
-            let world = WorldHandle::spawn(WorldCore::new("lobby", limits).unwrap());
+            let world = spawn();
             let service = WorldService::new(world.clone(), Some("loadgen-admin".to_owned()));
             let hub = WorldHub::single(service);
             let app = world_routes().with_state(WorldWebState {
@@ -2792,5 +2816,408 @@ fn quota_exhaustion_admits_exactly_the_headroom_and_refuses_the_rest_atomically(
 
     assert_no_wedge(&fixture, QUOTA_RECOVERY);
     await_sessions_at_most(&fixture, 0, QUOTA_RECOVERY);
+    fixture.shutdown();
+}
+
+/// Scenario row 3: actor time each `input` costs the world program.
+const AMP_COST: Duration = Duration::from_millis(12);
+/// `C_active`: concurrent attacker sessions.
+const AMP_SESSIONS: u32 = 16;
+/// `2×C_rate` inputs offered for 30 seconds across the sessions.
+const AMP_RATE_PER_SEC: f64 = 2.0 * SURGE_C_RATE;
+const AMP_ATTACK: Duration = Duration::from_secs(30);
+const AMP_RECOVERY: Duration = Duration::from_secs(30);
+
+/// A world program whose every input burns [`AMP_COST`] of actor time:
+/// the expensive operation row 3 amplifies.
+struct BurningProgram;
+
+impl WorldProgram for BurningProgram {
+    fn update(&mut self, event: &WorldEvent) -> anyhow::Result<()> {
+        if matches!(event.kind, WorldEventKind::Input(_)) {
+            let started = Instant::now();
+            while started.elapsed() < AMP_COST {
+                std::hint::spin_loop();
+            }
+        }
+        Ok(())
+    }
+}
+
+fn amp_input(offer: u64) -> Vec<u8> {
+    format!("amp-{offer}").into_bytes()
+}
+
+fn amp_frame(offer: u64) -> String {
+    let data_hex: String = amp_input(offer)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    serde_json::json!({ "type": "input", "data_hex": data_hex }).to_string()
+}
+
+/// The offer an `event` frame answers, when it is one of `participant`'s
+/// own inputs.
+fn amp_offer_in(frame: &serde_json::Value, participant: u64) -> Option<u64> {
+    let event = frame.get("event")?;
+    if event.get("participant_id")?.as_u64()? != participant
+        || event.get("kind")?.as_str()? != "input"
+    {
+        return None;
+    }
+    let bytes = event
+        .get("data")?
+        .as_array()?
+        .iter()
+        .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes)
+        .ok()?
+        .strip_prefix("amp-")?
+        .parse()
+        .ok()
+}
+
+/// Every attacker session's outstanding inputs and how each ended.
+#[derive(Default)]
+struct AmpLedger {
+    due: HashMap<(u32, u64), Instant>,
+    offered: u64,
+    answered: u64,
+    refused_by_code: BTreeMap<String, u64>,
+    /// An answer or refusal with no matching offer outstanding.
+    unmatched: u64,
+    latencies: Vec<Duration>,
+    sessions_closed: u32,
+}
+
+impl AmpLedger {
+    fn settled(&self) -> u64 {
+        self.answered + self.refused_by_code.values().sum::<u64>()
+    }
+}
+
+/// Read one attacker session: its own input's `event` answers that
+/// offer; an `error` refuses its oldest outstanding offer, since the
+/// session answers frames in order.
+async fn read_amp_answers(
+    mut stream: SplitStream<Socket>,
+    session: u32,
+    participant: u64,
+    ledger: Arc<Mutex<AmpLedger>>,
+) {
+    while let Some(message) = stream.next().await {
+        let text = match message {
+            Ok(Message::Text(text)) => text,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let mut ledger = ledger.lock().unwrap();
+        match frame.get("type").and_then(serde_json::Value::as_str) {
+            Some("event") => {
+                let Some(offer) = amp_offer_in(&frame, participant) else {
+                    continue;
+                };
+                match ledger.due.remove(&(session, offer)) {
+                    Some(due) => {
+                        ledger.answered += 1;
+                        ledger.latencies.push(due.elapsed());
+                    }
+                    None => ledger.unmatched += 1,
+                }
+            }
+            Some("error") => {
+                let oldest = ledger
+                    .due
+                    .iter()
+                    .filter(|((owner, _), _)| *owner == session)
+                    .min_by_key(|((_, offer), _)| *offer)
+                    .map(|(key, due)| (*key, *due));
+                match oldest {
+                    Some((key, due)) => {
+                        ledger.due.remove(&key);
+                        ledger.latencies.push(due.elapsed());
+                    }
+                    None => ledger.unmatched += 1,
+                }
+                let code = frame
+                    .get("code")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| frame.get("message").and_then(serde_json::Value::as_str))
+                    .unwrap_or("unspecified")
+                    .to_owned();
+                *ledger.refused_by_code.entry(code).or_default() += 1;
+            }
+            _ => {}
+        }
+    }
+    ledger.lock().unwrap().sessions_closed += 1;
+}
+
+#[test]
+fn an_expensive_input_flood_keeps_queued_work_bounded_and_the_canary_in_time() {
+    let mut fixture = WsFixture::start_with_world(|| {
+        WorldHandle::spawn_with_program(
+            WorldCore::new("lobby", WorldLimits::default()).unwrap(),
+            Box::new(BurningProgram),
+        )
+    });
+    let flood = OpenLoopSchedule {
+        rate_per_sec: AMP_RATE_PER_SEC,
+        duration: AMP_ATTACK,
+    };
+    let canary = OpenLoopSchedule {
+        rate_per_sec: QUIET_RATE_PER_SEC,
+        duration: AMP_ATTACK,
+    };
+    let world = fixture.world.clone();
+    let addr = fixture.addr;
+
+    let (ledger, canary_ledger, lateness, max_queued, flood_end, canary_capability) =
+        fixture.runtime.block_on(async move {
+            let ledger = Arc::new(Mutex::new(AmpLedger::default()));
+            let mut sinks = Vec::new();
+            let mut readers = Vec::new();
+            for session in 0..AMP_SESSIONS {
+                let (participant, capability) = world
+                    .issue(format!("loadgen-amp-{session}"), WorldScopes::GUEST)
+                    .await
+                    .unwrap();
+                let socket = join_with(addr, capability.expose()).await.unwrap();
+                let (sink, read) = socket.split();
+                readers.push(tokio::spawn(read_amp_answers(
+                    read,
+                    session,
+                    participant.id,
+                    Arc::clone(&ledger),
+                )));
+                // One writer per session, so a session the server is
+                // still answering does not hold back the others' offers.
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                let writer = tokio::spawn(async move {
+                    let mut sink = sink;
+                    while let Some(frame) = rx.recv().await {
+                        if sink.send(Message::Text(frame.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    sink
+                });
+                sinks.push((tx, writer));
+            }
+            let (canary_socket, canary_capability) =
+                join(world.clone(), addr, "loadgen-amp-canary".to_owned())
+                    .await
+                    .unwrap();
+            let canary_ledger = Arc::new(Mutex::new(SurgeLedger {
+                slots: vec![SurgeSlot::default()],
+                ..SurgeLedger::default()
+            }));
+            let (mut canary_sink, read) = canary_socket.split();
+            let canary_reader =
+                tokio::spawn(read_surge_answers(read, 0, Arc::clone(&canary_ledger)));
+
+            // The world's queued work, sampled through the attack.
+            let sampling = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let sampler = {
+                let world = world.clone();
+                let sampling = Arc::clone(&sampling);
+                tokio::spawn(async move {
+                    let mut max_queued = 0_u64;
+                    while sampling.load(Ordering::Relaxed) {
+                        if let Ok(metrics) = world.metrics().await {
+                            max_queued = max_queued.max(metrics.actor_queue_depth);
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    max_queued
+                })
+            };
+
+            let start = Instant::now();
+            let canary_writer = {
+                let canary_ledger = Arc::clone(&canary_ledger);
+                let capability = canary_capability.clone();
+                tokio::spawn(async move {
+                    for offer in 0..canary.offers() {
+                        let due = start + canary.due_at(offer);
+                        tokio::time::sleep_until(due.into()).await;
+                        let frame = {
+                            let mut ledger = canary_ledger.lock().unwrap();
+                            ledger.offered += 1;
+                            if offer.is_multiple_of(2) {
+                                ledger.slots[0].chats.insert(offer, due);
+                                serde_json::json!({ "type": "chat", "text": surge_text(offer) })
+                                    .to_string()
+                            } else {
+                                ledger.slots[0].infos.push_back(due);
+                                info_frame(&capability)
+                            }
+                        };
+                        if canary_sink.send(Message::Text(frame.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    canary_sink
+                })
+            };
+            let mut lateness = Duration::ZERO;
+            for offer in 0..flood.offers() {
+                let due = start + flood.due_at(offer);
+                tokio::time::sleep_until(due.into()).await;
+                lateness = lateness.max(due.elapsed());
+                let session = u32::try_from(offer % u64::from(AMP_SESSIONS)).unwrap();
+                {
+                    let mut ledger = ledger.lock().unwrap();
+                    ledger.offered += 1;
+                    ledger.due.insert((session, offer), due);
+                }
+                let (tx, _) = &sinks[usize::try_from(session).unwrap()];
+                let _ = tx.send(amp_frame(offer));
+            }
+            let mut canary_sink = canary_writer.await.unwrap();
+            let flood_end = Instant::now();
+
+            // The backlog the flood built up drains within the recovery
+            // window; the attacker's answers are measured, not bounded.
+            let drain_until = Instant::now() + AMP_RECOVERY;
+            let canary_settled = || {
+                let canary_ledger = canary_ledger.lock().unwrap();
+                canary_ledger.answered() + canary_ledger.refusals
+            };
+            while (ledger.lock().unwrap().settled() < flood.offers()
+                || canary_settled() < canary.offers())
+                && Instant::now() < drain_until
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            sampling.store(false, Ordering::Relaxed);
+            let max_queued = sampler.await.unwrap();
+            let ledger = {
+                let mut ledger = ledger.lock().unwrap();
+                ledger.latencies.sort_unstable();
+                std::mem::take(&mut *ledger)
+            };
+            let canary_ledger = {
+                let mut canary_ledger = canary_ledger.lock().unwrap();
+                canary_ledger.latencies.sort_unstable();
+                std::mem::take(&mut *canary_ledger)
+            };
+            for (tx, writer) in sinks {
+                drop(tx);
+                let mut sink = writer.await.unwrap();
+                let _ = sink.close().await;
+            }
+            let _ = canary_sink.close().await;
+            for reader in readers {
+                reader.abort();
+            }
+            canary_reader.abort();
+            (
+                ledger,
+                canary_ledger,
+                lateness,
+                max_queued,
+                flood_end,
+                canary_capability,
+            )
+        });
+
+    let refused: u64 = ledger.refused_by_code.values().sum();
+    let unsettled = ledger.offered.saturating_sub(ledger.settled());
+    let canary_unsettled = canary_ledger
+        .offered
+        .saturating_sub(canary_ledger.answered() + canary_ledger.refusals);
+    let canary_slowest = canary_ledger.latencies.last().copied().unwrap_or_default();
+    println!(
+        "loadgen-amplification cost_ms={} sessions={AMP_SESSIONS} per_sec={AMP_RATE_PER_SEC} attack_secs={} offered={} answered={} refused={refused} unmatched={} unsettled={unsettled} p50_us={} p99_us={} slowest_us={} max_queued={max_queued} max_offer_lateness_us={} canary_offered={} canary_answered={} canary_refused={} canary_unsettled={canary_unsettled} canary_slowest_us={}",
+        AMP_COST.as_millis(),
+        AMP_ATTACK.as_secs(),
+        ledger.offered,
+        ledger.answered,
+        ledger.unmatched,
+        latency_at(&ledger.latencies, 500).as_micros(),
+        latency_at(&ledger.latencies, 990).as_micros(),
+        ledger
+            .latencies
+            .last()
+            .copied()
+            .unwrap_or_default()
+            .as_micros(),
+        lateness.as_micros(),
+        canary_ledger.offered,
+        canary_ledger.answered(),
+        canary_ledger.refusals,
+        canary_slowest.as_micros(),
+    );
+    println!(
+        "loadgen-amplification-refusals flood={:?} canary={:?}",
+        ledger.refused_by_code, canary_ledger.refusal_examples
+    );
+
+    // Every offer ends, answered or refused with the documented
+    // overload result, and the sessions stay open.
+    assert_eq!(ledger.offered, flood.offers());
+    assert_eq!(
+        ledger.unmatched, 0,
+        "answers arrived with no offer outstanding"
+    );
+    assert_eq!(
+        unsettled, 0,
+        "inputs went unanswered past the recovery window"
+    );
+    assert!(
+        ledger
+            .refused_by_code
+            .keys()
+            .all(|code| code == "capacity_overload"),
+        "inputs were refused other than as overload: {:?}",
+        ledger.refused_by_code
+    );
+    assert_eq!(
+        ledger.sessions_closed, 0,
+        "the server closed an attacker session"
+    );
+    // Work is bounded by C_active: the session answers a frame before
+    // it reads the next, so the world never queues more than a command
+    // per session, plus the canary's and the sampler's own.
+    assert!(
+        max_queued <= u64::from(AMP_SESSIONS) + 2,
+        "the world queued {max_queued} commands for {AMP_SESSIONS} sessions"
+    );
+    // The canary's work continues: each operation is answered within
+    // D_time or refused as overload, and its session stays open.
+    assert_eq!(canary_ledger.offered, canary.offers());
+    assert_eq!(canary_unsettled, 0, "canary operations went unanswered");
+    assert!(
+        canary_ledger
+            .refusal_examples
+            .iter()
+            .all(|example| example.contains("host capacity is temporarily saturated")),
+        "the canary was refused other than as overload: {:?}",
+        canary_ledger.refusal_examples
+    );
+    assert_eq!(
+        canary_ledger.sessions_closed, 0,
+        "the server closed the canary's session"
+    );
+    assert!(
+        canary_slowest < SURGE_DEADLINE,
+        "a canary operation took {canary_slowest:?}, over {SURGE_DEADLINE:?}"
+    );
+
+    // Recovery: the program is healthy, the canary chats again, and
+    // the queues drain and the sessions close.
+    let healthy = fixture.runtime.block_on(fixture.world.program_healthy());
+    assert_eq!(healthy.ok(), Some(true), "the world program is unhealthy");
+    let deadline = flood_end + AMP_RECOVERY;
+    let recovered = chat_again_by(&fixture, "amp-canary", &canary_capability, deadline);
+    println!("loadgen-amplification-recovery canary={recovered:?}");
+    assert!(recovered.is_ok(), "{recovered:?}");
+    assert_no_wedge(&fixture, AMP_RECOVERY);
+    await_sessions_at_most(&fixture, 0, AMP_RECOVERY);
     fixture.shutdown();
 }
