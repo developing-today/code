@@ -185,7 +185,7 @@ describe("census store (#4825)", () => {
     expect(store.closureEntries().map((e) => e.closedChildren)).toEqual([3]);
   });
 
-  test("the seam certifies a complete-window closure count and stays null for an unseen window", () => {
+  test("the seam certifies a complete-window closure count and stays null for an unseen window", async () => {
     const closure: ClosureCensusEntry = {
       scopeKind: "epic",
       scopeId: EPIC,
@@ -202,12 +202,12 @@ describe("census store (#4825)", () => {
       ...week,
       attributionVersion: 1,
     } as unknown as Parameters<NonNullable<typeof seams.closedChildren>>[0];
-    const record = seams.closedChildren!(spend);
+    const record = await seams.closedChildren!(spend);
     expect(record).not.toBeNull();
     expect(record!.count).toBe(3);
     expect(record!.coverage).toBe("complete");
     const empty = costAnomalyCensusSeams(new CostAnomalyCensusStore());
-    expect(empty.closedChildren!(spend)).toBeNull();
+    expect(await empty.closedChildren!(spend)).toBeNull();
   });
 });
 
