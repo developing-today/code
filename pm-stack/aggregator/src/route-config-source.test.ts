@@ -30,7 +30,13 @@ describe("readRouteConfig (oracle: #13591 — proposals branch from origin/<base
   test("an in-repo config is read as committed at origin/<base>, never from a conflicted working tree", async () => {
     const { runner, calls } = fakeGit({ fetch: { code: 0 }, show: { code: 0, stdout: COMMITTED } });
     const read = async () => CONFLICTED;
-    const got = await readRouteConfig({ file: "/r/.opencode/opencode.jsonc", repoRoot: "/r", base: "main", runner, read });
+    const got = await readRouteConfig({
+      file: "/r/.opencode/opencode.jsonc",
+      repoRoot: "/r",
+      base: "main",
+      runner,
+      read,
+    });
     expect(got.text).toBe(COMMITTED);
     expect(got.source).toEqual({ kind: "committed", ref: "origin/main", path: ".opencode/opencode.jsonc" });
     expect(calls).toEqual(["git fetch origin main @/r", "git show origin/main:.opencode/opencode.jsonc @/r"]);
