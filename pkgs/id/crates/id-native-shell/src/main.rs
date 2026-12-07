@@ -68,7 +68,7 @@ use id_native_shell::tag_suggestions::run_interactive as run_tag_suggestions;
 use id_native_shell::widget::WidgetRenderPlugin;
 use id_native_shell::{
     CONTRACT_NAME, CONTRACT_VERSION, LocalBounds, ProviderAdapter, SessionView,
-    run_session_with_providers,
+    run_session_with_providers_and_module_identity,
 };
 use iroh::endpoint::{RelayMode, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
@@ -591,6 +591,20 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
             runtime.block_on(async move {
                 match connect(&node, &addrs, no_relay).await {
                     Ok((endpoint, client)) => {
+                        // #20452: a world that runs a module is joined
+                        // only after its signed release verifies, and
+                        // the join names that release so the host
+                        // rechecks it atomically with admission.
+                        let mut client = client.with_world(world.as_deref());
+                        let module = match verified_module(&mut client, &capability).await {
+                            Ok(module) => module,
+                            Err(error) => {
+                                eprintln!("id-native-shell: not joining: {error:#}");
+                                client.close();
+                                endpoint.close().await;
+                                return;
+                            }
+                        };
                         // F13.7 step 4: the local provider adapter. The
                         // shipped shell registers no executor and holds
                         // no grants, so nothing is offered and any
@@ -661,11 +675,17 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
                                 }
                             }
                         });
-                        let result = run_session_with_providers(
+                        let result = run_session_with_providers_and_module_identity(
                             client,
                             world.as_deref(),
                             &capability,
                             None,
+                            module.as_ref().map(|release| {
+                                (
+                                    release.module_hash.as_str(),
+                                    Some(release.release_identity.as_str()),
+                                )
+                            }),
                             outbound_rx,
                             views_tx,
                             provider_tx,
@@ -690,6 +710,33 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
         outbound: outbound_tx,
         resize: ResizeTracker::default(),
     })
+}
+
+/// Ask the host which module the world runs and verify its signed
+/// release, as the browser, terminal and CLI shells do: `None` for a
+/// world with no active module.
+///
+/// # Errors
+///
+/// The query fails, or the active module has no signed release that
+/// verifies against the host's own trust decision.
+async fn verified_module(
+    client: &mut id::world_net::WorldClient,
+    capability: &str,
+) -> Result<Option<id::release_preflight::VerifiedRelease>> {
+    let info = client
+        .info_details(capability)
+        .await
+        .context("ask the host which module the world runs")?;
+    let Some(module_hash) = info.active_module_hash else {
+        return Ok(None);
+    };
+    id::release_preflight::verify_active_release(
+        &module_hash,
+        info.active_module_provenance.as_ref(),
+    )
+    .map(Some)
+    .with_context(|| format!("cannot verify the world's module {module_hash}"))
 }
 
 /// Dial a world host, mirroring the CLI's `world join` connection:
