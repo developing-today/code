@@ -47,13 +47,20 @@
 //! bucket. Nothing may be refused, every operation completes within
 //! the 5-second `D_time` of when it was due, and afterwards the queues
 //! drain and a fresh session is admitted.
+//!
+//! Scenario row 6, noisy-neighbour fairness, has one participant flood
+//! chat at `2×C_rate` (128/s) for 30 seconds while a second sends
+//! chat and `info` at `C_rate/10`. The flooder gets its chat bucket's
+//! allowance and a refusal for the rest, keeping its session; the
+//! neighbour completes every operation within `D_time`; afterwards
+//! both chat again.
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1512,7 +1519,12 @@ fn surge_text(offer: u64) -> String {
 }
 
 fn surge_offer_in(raw: &str) -> Option<u64> {
-    let (_, rest) = raw.split_once("surge-op")?;
+    marked_offer(raw, "surge-op")
+}
+
+/// The offer number a frame carries between `marker` and `-end`.
+fn marked_offer(raw: &str, marker: &str) -> Option<u64> {
+    let (_, rest) = raw.split_once(marker)?;
     let (digits, _) = rest.split_once("-end")?;
     digits.parse().ok()
 }
@@ -1755,5 +1767,315 @@ fn a_legitimate_surge_to_c_rate_is_served_within_the_deadline_and_leaves_no_resi
             .block_on(probe_fresh_session(fixture.world.clone(), addr))
     });
     assert!(recovered.is_ok(), "{recovered:?}");
+    fixture.shutdown();
+}
+
+// ---------------------------------------------------------------------
+// Noisy neighbour (#5892 scenario row 6): one principal floods while
+// another keeps working in the same world. The world's per-participant
+// chat bucket is the contract that bounds the flood.
+// ---------------------------------------------------------------------
+
+/// The flooding principal's offered chats: `2×C_rate`.
+const NOISY_RATE_PER_SEC: f64 = 128.0;
+/// The quiet principal's offered operations: `C_rate/10`.
+const QUIET_RATE_PER_SEC: f64 = SURGE_C_RATE / 10.0;
+const NOISY_ATTACK: Duration = Duration::from_secs(30);
+const NOISY_RECOVERY: Duration = Duration::from_secs(30);
+
+fn noisy_text(offer: u64) -> String {
+    format!("loadgen noisy-op{offer}-end")
+}
+
+fn quiet_text(offer: u64) -> String {
+    format!("loadgen quiet-op{offer}-end")
+}
+
+/// The flooder's chats in flight and how each was answered.
+#[derive(Default)]
+struct NoisyLedger {
+    outstanding: BTreeMap<u64, Instant>,
+    offered: u64,
+    admitted: u64,
+    refused: u64,
+    misjudged: Vec<String>,
+    /// From each chat's due time to its answer.
+    slowest: Duration,
+    closed: bool,
+}
+
+impl NoisyLedger {
+    fn settled(&self) -> u64 {
+        self.admitted + self.refused + u64::try_from(self.misjudged.len()).unwrap()
+    }
+}
+
+/// Read the flooder's socket: its own chat's `event` admits that chat,
+/// and a rate refusal settles the oldest chat still outstanding (a
+/// session answers its frames in order). Other principals' events are
+/// not answers.
+async fn read_noisy_answers(mut stream: SplitStream<Socket>, ledger: Arc<Mutex<NoisyLedger>>) {
+    while let Some(message) = stream.next().await {
+        let text = match message {
+            Ok(Message::Text(text)) => text,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let mut ledger = ledger.lock().unwrap();
+        match frame.get("type").and_then(serde_json::Value::as_str) {
+            Some("event") => {
+                let Some(offer) = marked_offer(&text, "noisy-op") else {
+                    continue;
+                };
+                let due = ledger.outstanding.remove(&offer);
+                match due {
+                    Some(due) => {
+                        ledger.admitted += 1;
+                        ledger.slowest = ledger.slowest.max(due.elapsed());
+                    }
+                    None => ledger
+                        .misjudged
+                        .push(format!("event for chat {offer}, not outstanding")),
+                }
+            }
+            Some("error") => {
+                let message = frame
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let oldest = ledger.outstanding.pop_first();
+                match oldest {
+                    Some((_, due)) if message.contains("refused") => {
+                        ledger.refused += 1;
+                        ledger.slowest = ledger.slowest.max(due.elapsed());
+                    }
+                    _ => ledger.misjudged.push(message),
+                }
+            }
+            _ => {}
+        }
+    }
+    ledger.lock().unwrap().closed = true;
+}
+
+/// The quiet principal: `C_rate/10` operations on its own session,
+/// alternating a chat and an `info`, each sent when due and answered
+/// within `D_time` of that. Returns how many completed and the slowest.
+async fn run_quiet(
+    mut socket: Socket,
+    capability: String,
+    start: Instant,
+    schedule: OpenLoopSchedule,
+) -> (Socket, Result<(u64, Duration), String>) {
+    let mut slowest = Duration::ZERO;
+    for offer in 0..schedule.offers() {
+        let due = start + schedule.due_at(offer);
+        tokio::time::sleep_until(due.into()).await;
+        let (frame, text) = if offer.is_multiple_of(2) {
+            let text = quiet_text(offer);
+            let frame = serde_json::json!({ "type": "chat", "text": text }).to_string();
+            (frame, Some(text))
+        } else {
+            (info_frame(&capability), None)
+        };
+        if let Err(error) = socket.send(Message::Text(frame.into())).await {
+            return (socket, Err(format!("quiet send {offer}: {error}")));
+        }
+        let answered = await_frame(&mut socket, "quiet answer", |raw, frame| {
+            let kind = frame.get("type").and_then(serde_json::Value::as_str);
+            text.as_ref().map_or(kind == Some("module_info"), |text| {
+                kind == Some("event") && raw.contains(text.as_str())
+            })
+        })
+        .await;
+        if let Err(error) = answered {
+            return (socket, Err(format!("quiet {offer}: {error}")));
+        }
+        let took = due.elapsed();
+        if took >= SURGE_DEADLINE {
+            return (
+                socket,
+                Err(format!(
+                    "quiet {offer} took {took:?}, over {SURGE_DEADLINE:?}"
+                )),
+            );
+        }
+        slowest = slowest.max(took);
+    }
+    (socket, Ok((schedule.offers(), slowest)))
+}
+
+/// One valid chat from `capability` on a fresh session, answered by
+/// its own event: the recovery probe for each principal.
+async fn chat_once(addr: SocketAddr, capability: &str, text: String) -> Result<(), OpError> {
+    let mut socket = join_with(addr, capability).await?;
+    let frame = serde_json::json!({ "type": "chat", "text": text });
+    socket
+        .send(Message::Text(frame.to_string().into()))
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("send probe chat: {error}"),
+        })?;
+    let answered = await_frame(&mut socket, "probe chat event", |raw, frame| {
+        frame.get("type").and_then(serde_json::Value::as_str) == Some("event")
+            && raw.contains(text.as_str())
+    })
+    .await;
+    let _ = socket.close(None).await;
+    answered
+}
+
+#[test]
+fn a_flooding_participant_is_held_to_its_chat_bucket_while_its_neighbour_keeps_working() {
+    let terms = AbuseTerms::default().chat;
+    let bucket_per_sec = f64::from(terms.burst) / f64::from(terms.window_secs);
+    // The quiet principal is in cap: its chats are half its operations.
+    assert!(
+        QUIET_RATE_PER_SEC / 2.0 < bucket_per_sec,
+        "the quiet principal is over its chat bucket"
+    );
+    let mut fixture = WsFixture::start();
+    let noisy = OpenLoopSchedule {
+        rate_per_sec: NOISY_RATE_PER_SEC,
+        duration: NOISY_ATTACK,
+    };
+    let quiet = OpenLoopSchedule {
+        rate_per_sec: QUIET_RATE_PER_SEC,
+        duration: NOISY_ATTACK,
+    };
+    let world = fixture.world.clone();
+    let addr = fixture.addr;
+
+    let (ledger, quiet_result, lateness, capabilities) = fixture.runtime.block_on(async move {
+        let (noisy_socket, noisy_capability) =
+            join(world.clone(), addr, "loadgen-noisy".to_owned())
+                .await
+                .unwrap();
+        let (quiet_socket, quiet_capability) =
+            join(world.clone(), addr, "loadgen-quiet".to_owned())
+                .await
+                .unwrap();
+        let ledger = Arc::new(Mutex::new(NoisyLedger::default()));
+        let (mut sink, read) = noisy_socket.split();
+        let reader = tokio::spawn(read_noisy_answers(read, Arc::clone(&ledger)));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let writer = tokio::spawn(async move {
+            while let Some(frame) = rx.recv().await {
+                if sink.send(Message::Text(frame.into())).await.is_err() {
+                    break;
+                }
+            }
+            sink
+        });
+
+        let start = Instant::now();
+        let quiet_task = tokio::spawn(run_quiet(
+            quiet_socket,
+            quiet_capability.clone(),
+            start,
+            quiet,
+        ));
+        let mut lateness = Duration::ZERO;
+        for offer in 0..noisy.offers() {
+            let due = start + noisy.due_at(offer);
+            tokio::time::sleep_until(due.into()).await;
+            lateness = lateness.max(due.elapsed());
+            {
+                let mut ledger = ledger.lock().unwrap();
+                ledger.offered += 1;
+                ledger.outstanding.insert(offer, due);
+            }
+            let frame = serde_json::json!({ "type": "chat", "text": noisy_text(offer) });
+            tx.send(frame.to_string()).unwrap();
+        }
+        let (quiet_socket, quiet_result) = quiet_task.await.unwrap();
+
+        let drain_until = Instant::now() + FRAME_DEADLINE;
+        while ledger.lock().unwrap().settled() < noisy.offers() && Instant::now() < drain_until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let ledger = std::mem::take(&mut *ledger.lock().unwrap());
+        drop(tx);
+        let mut sink = writer.await.unwrap();
+        let _ = sink.close().await;
+        reader.abort();
+        drop(quiet_socket);
+        (
+            ledger,
+            quiet_result,
+            lateness,
+            (noisy_capability, quiet_capability),
+        )
+    });
+
+    let unanswered = ledger.offered - ledger.settled();
+    // The contract: the bucket's burst, then its refill rate for the
+    // attack and the drain that follows it.
+    let window = NOISY_ATTACK + Duration::from_secs(2);
+    let allowance = u64::from(terms.burst)
+        + window.as_secs() * u64::from(terms.burst) / u64::from(terms.window_secs);
+    println!(
+        "loadgen-noisy-neighbour noisy_per_sec={NOISY_RATE_PER_SEC} quiet_per_sec={QUIET_RATE_PER_SEC} attack_secs={} offered={} admitted={} refused={} misjudged={} unanswered={unanswered} allowance={allowance} noisy_slowest_us={} max_offer_lateness_us={} quiet={quiet_result:?}",
+        NOISY_ATTACK.as_secs(),
+        ledger.offered,
+        ledger.admitted,
+        ledger.refused,
+        ledger.misjudged.len(),
+        ledger.slowest.as_micros(),
+        lateness.as_micros(),
+    );
+
+    // The flooder is bounded by its bucket and told so: it gets at
+    // least its burst, no more than the bucket allows, and every other
+    // chat is refused, each within D_time, without losing its session.
+    assert_eq!(ledger.offered, noisy.offers());
+    assert!(
+        ledger.misjudged.is_empty(),
+        "{:?}",
+        &ledger.misjudged[..ledger.misjudged.len().min(8)]
+    );
+    assert_eq!(unanswered, 0, "flood chats went unanswered");
+    assert!(
+        ledger.admitted >= u64::from(terms.burst),
+        "the flooder got less than its burst: {}",
+        ledger.admitted
+    );
+    assert!(
+        ledger.admitted <= allowance,
+        "the flooder got {} chats past an allowance of {allowance}",
+        ledger.admitted
+    );
+    assert_eq!(ledger.admitted + ledger.refused, ledger.offered);
+    assert!(!ledger.closed, "the server closed the flooder's session");
+    assert!(
+        ledger.slowest < SURGE_DEADLINE,
+        "a flood chat took {:?} to answer",
+        ledger.slowest
+    );
+    // The neighbour never felt it: every operation completed in time
+    // and none was refused for the flooder's spending.
+    let (quiet_done, quiet_slowest) = quiet_result.expect("the quiet principal failed");
+    assert_eq!(quiet_done, quiet.offers());
+    assert!(quiet_slowest < SURGE_DEADLINE, "{quiet_slowest:?}");
+
+    // Recovery: the queues drain, and within the window both
+    // principals chat again on fresh sessions.
+    assert_no_wedge(&fixture, NOISY_RECOVERY);
+    let (noisy_capability, quiet_capability) = capabilities;
+    for (name, capability) in [("noisy", noisy_capability), ("quiet", quiet_capability)] {
+        let mut attempt = 0_u32;
+        let recovered = healthy_within(NOISY_RECOVERY, Duration::from_millis(200), || {
+            attempt += 1;
+            let text = format!("loadgen {name}-recovery-{attempt}-end");
+            fixture.runtime.block_on(chat_once(addr, &capability, text))
+        });
+        assert!(recovered.is_ok(), "{name}: {recovered:?}");
+    }
+    await_sessions_at_most(&fixture, 0, NOISY_RECOVERY);
     fixture.shutdown();
 }
