@@ -124,6 +124,22 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
                 let report = dedupe_match_detail(&row, false);
                 return Ok((row, None, None, Some(report)));
             }
+            // #20632: the base key and its :dispatch:-suffixed
+            // variants are one work identity. A live task holding a
+            // dispatch-suffixed variant of this key absorbs a
+            // base-key filing
+            // exactly like an exact-key live hit — the dispatch row's
+            // packet shape need not yield a work identity for the
+            // suppression to see it.
+            if !dk.contains(":dispatch:") {
+                if let Some(row) = live_dedupe_key_holder(t, dedupe_key_base(dk))? {
+                if let Some(id) = row.get("id").and_then(Value::as_i64) {
+                    seed_task_links(t, id, &row, "enqueue_repo_task")?;
+                }
+                    let report = dedupe_key_variant_detail(&row);
+                    return Ok((row, None, None, Some(report)));
+                }
+            }
             // #13091: a COMPLETED predecessor is terminal for the
             // key. The work was done and dispositioned; a re-filing
             // (a generator re-scanning, a stale snapshot) must not

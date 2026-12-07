@@ -1893,6 +1893,26 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                         } else {
                             None
                         };
+                        // #20632: the identity check above only sees
+                        // holders whose packets yield a work identity.
+                        // A live task holding this fix work under a
+                        // dispatch-suffixed dedupe key (the #13879
+                        // pattern: the real reconciliation task
+                        // 27768) may carry a dispatcher-shaped packet
+                        // with no such identity — match on the key's
+                        // base form as well, in any queue, before
+                        // filing a duplicate follow-on.
+                        let collision = if collision.is_none() && override_reason.is_none() {
+                            super::work_identity::live_dedupe_key_holder(
+                                t,
+                                super::work_identity::dedupe_key_base(&fix_key),
+                            )?
+                            .map(|holder| {
+                                super::work_identity::dedupe_key_variant_detail(&holder)
+                            })
+                        } else {
+                            collision
+                        };
                         let fprogress = match &terminal {
                             Some(pred) => json!({
                                 "triage_source_task": task_id,

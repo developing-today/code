@@ -5269,6 +5269,55 @@ mod task_resolution_tests {
     }
 
     #[test]
+    fn triage_completion_follow_on_routes_to_dispatch_key_holder_20632() {
+        // #20632 oracle (the #13879 pattern): the real work task
+        // carries a dispatch-suffixed dedupe key AND a packet shape
+        // that yields no work identity (a dispatcher-shaped packet:
+        // kind outside the repo-task families). The base-key
+        // follow-on a triage completion files must still be
+        // suppressed and routed onto that holder — key-form match,
+        // not identity match.
+        let (t, _) = fake_backend();
+        let issue = 20632;
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let mut dispatch = packet(issue);
+        dispatch["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        dispatch["payload"]["kind"] = json!("dispatch");
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": dispatch}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(
+            complete["work_identity_collision"]["rule"],
+            json!("dedupe_key_dispatch_variant"),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        let routed = task_events(&t, triage_id, "triage_follow_on_collision");
+        assert_eq!(routed.len(), 1, "{routed:?}");
+    }
+
+    #[test]
     fn triage_completion_follow_on_creates_row_without_identity_holder_10627() {
         // Oracle: without a live holder, completion increases the
         // task count by one and links the new small_fix row.
