@@ -205,11 +205,36 @@ mod tests {
         "hidden": ["secret"]
     }"#;
 
+    /// Parses on a 32 MiB-stack thread. Building and matching the full
+    /// `Cli` tree overflows the 2 MiB stack a test thread gets by
+    /// default (#20645); `cli::tests` uses the same workaround for its
+    /// parse tests.
+    fn parse_cli(full: &[&str]) -> Cli {
+        let owned: Vec<String> = full.iter().map(ToString::to_string).collect();
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || Cli::parse_from(owned.iter().map(String::as_str)))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    /// [`parse_cli`], for argv that must be refused.
+    fn try_parse_cli(full: &[&str]) -> Result<Cli, clap::Error> {
+        let owned: Vec<String> = full.iter().map(ToString::to_string).collect();
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || Cli::try_parse_from(owned.iter().map(String::as_str)))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
     fn parse(argv: &[&str]) -> NavArgs {
         let mut full = vec!["id", "nav"];
         full.extend_from_slice(argv);
         full.extend_from_slice(&["--graph", "fixture.json"]);
-        match Cli::parse_from(full).command {
+        match parse_cli(&full).command {
             Some(Command::Nav(nav)) => nav,
             other => panic!("expected nav, got {other:?}"),
         }
@@ -256,7 +281,7 @@ mod tests {
     fn parse_store(argv: &[&str]) -> NavArgs {
         let mut full = vec!["id", "nav"];
         full.extend_from_slice(argv);
-        match Cli::parse_from(full).command {
+        match parse_cli(&full).command {
             Some(Command::Nav(nav)) => nav,
             other => panic!("expected nav, got {other:?}"),
         }
@@ -434,7 +459,7 @@ mod tests {
         for argv in refused {
             let mut full = vec!["id", "nav"];
             full.extend_from_slice(argv);
-            assert!(Cli::try_parse_from(full).is_err(), "{argv:?}");
+            assert!(try_parse_cli(&full).is_err(), "{argv:?}");
         }
     }
 
