@@ -144,10 +144,11 @@ Term indexes moved the cliff (same day,
 A snapshot now indexes subject, predicate and object by graph, and each
 pattern reads the shortest candidate list its known terms name. A point
 lookup takes 8 steps at every size (4 µs p50 at 10⁶), two hops 72 and
-the path 56, and nothing is refused at 10⁶. What still grows is a hot
-object's backlinks: a page evaluates every row before it takes the
-first 100, so its cost is the in-degree (20,422 steps, 19 ms p50 at
-10⁶). Stopping once a page is full would bound that by the page size.
+the path 56, and nothing is refused at 10⁶. A page now also stops
+once it holds its rows plus one, so the first page of a hot object's
+backlinks takes 101 steps at every size (15 µs p50 at 10⁶, down from
+20,422 steps and 19 ms). A deep page still costs its offset, since a
+resume re-evaluates the rows before it.
 
 ## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
 
