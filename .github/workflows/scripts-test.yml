@@ -68,6 +68,10 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-budget.test.sh
           bash .github/scripts/main-broken-budget.test.sh
+      - name: Run release-gate self-test (#20530)
+        run: |
+          test -f .github/scripts/release-gate.sh
+          bash .github/scripts/release-gate.sh --self-test
       - name: Run main-broken find-existing contract tests (#17756)
         run: |
           test -f .github/scripts/main-broken-find-existing.test.sh
