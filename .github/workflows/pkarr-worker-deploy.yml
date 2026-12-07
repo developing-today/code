@@ -102,17 +102,17 @@ jobs:
           cp -R -- src "$release/"
           cd "$release"
           npm ci --ignore-scripts --no-audit --no-fund
-          test "$(./node_modules/.bin/cf --version)" = 1.0.0-beta.32
-          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.161.0
+          test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.7
+          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.171.0
       - name: Build and dry-run the pinned non-preview upload without credentials
         if: inputs.operation == 'upload'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/pkarr-release"
           ./node_modules/.bin/cf -q build
-          # beta.32 emits Build Output v0, not the current CLI's v1.
-          jq -e '. == {"buildContext":{"isPreview":false}}' .cloudflare/output/v0/config.json > /dev/null
-          jq -e '.name == "pkarr"' .cloudflare/output/v0/workers/default/worker.config.json > /dev/null
+          # cf 1.0.0-rc.x emits Build Output v1, as gated on in pkarr-worker-auto-release.
+          jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null
+          jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null
           ./node_modules/.bin/cf -q workers versions create --worker pkarr --prebuilt --tag "$GITHUB_SHA" --dry-run
       - name: Upload exact candidate and capture unchanged serving baseline
         if: inputs.operation == 'upload'
