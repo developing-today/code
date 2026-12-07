@@ -56,6 +56,15 @@
 //! both chat again. The flooder's refusals carry code `rate_limited`,
 //! and its refused chats do not count as world load (#20616), so the
 //! host never sheds the neighbour's work for it.
+//!
+//! Scenario row 4, slow input, uses the world's one streaming input:
+//! a builder's module upload. Two builders each begin an upload and
+//! send one byte every 5 seconds, inside the 30-second idle window, so
+//! they hold both upload slots. The upload deadline (the idle bound
+//! plus the module's size at the slowest accepted rate) ends both
+//! within `D_time` of it; meanwhile a third builder is refused as busy
+//! and a guest canary keeps working; afterwards the third builder gets
+//! a slot.
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -2133,5 +2142,216 @@ fn a_flooding_participant_is_held_to_its_chat_bucket_while_its_neighbour_keeps_w
     }
     assert_no_wedge(&fixture, NOISY_RECOVERY);
     await_sessions_at_most(&fixture, 0, NOISY_RECOVERY);
+    fixture.shutdown();
+}
+
+/// Scenario row 4: module bytes each slow upload declares.
+const SLOW_UPLOAD_BYTES: usize = 64;
+
+/// Simultaneous module uploads a world accepts (the session layer's
+/// `MAX_CONCURRENT_MODULE_UPLOADS`): one slow holder per slot.
+const SLOW_UPLOAD_HOLDERS: usize = 2;
+
+/// How often a slow holder sends its next byte: well inside the idle
+/// window, so the idle bound alone would never end its upload.
+const SLOW_TRICKLE: Duration = Duration::from_secs(5);
+
+/// The upload's idle bound.
+const SLOW_UPLOAD_IDLE: Duration = Duration::from_secs(30);
+
+/// The whole upload's deadline for [`SLOW_UPLOAD_BYTES`]: the idle
+/// bound plus the module's size at 16 KiB/s, rounded up to a second.
+const SLOW_UPLOAD_DEADLINE: Duration = Duration::from_secs(31);
+
+const SLOW_RECOVERY: Duration = Duration::from_secs(30);
+
+/// Join with a fresh builder capability.
+async fn join_builder(
+    world: WorldHandle,
+    addr: SocketAddr,
+    name: String,
+) -> Result<Socket, OpError> {
+    let (_, capability) = world
+        .issue(name, WorldScopes::from_role("builder").unwrap())
+        .await
+        .map_err(|error| OpError::Failed(format!("issue builder capability: {error}")))?;
+    join_with(addr, capability.expose()).await
+}
+
+/// Begin a [`SLOW_UPLOAD_BYTES`] module upload and wait for the host
+/// to grant it a slot (`upload_ready`); a refusal is the error frame.
+async fn begin_upload(socket: &mut Socket) -> Result<(), OpError> {
+    let begin = serde_json::json!({
+        "type": "install_begin",
+        "total_bytes": SLOW_UPLOAD_BYTES,
+        "module_hash": null,
+        "seed": 0,
+    });
+    socket
+        .send(Message::Text(begin.to_string().into()))
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("send install_begin: {error}"),
+        })?;
+    await_frame(socket, "upload_ready", |_, frame| {
+        frame.get("type").and_then(serde_json::Value::as_str) == Some("upload_ready")
+    })
+    .await
+}
+
+/// How one slow holder's upload ended.
+#[derive(Debug)]
+struct SlowHold {
+    /// From the slot's grant to the host's answer.
+    held: Duration,
+    /// Module bytes sent before the answer.
+    sent: usize,
+    /// The answer's message.
+    message: String,
+}
+
+/// Trickle one byte every [`SLOW_TRICKLE`] into a granted upload until
+/// the host answers, never completing it. Hands the socket back.
+async fn hold_upload(mut socket: Socket) -> (Socket, Result<SlowHold, String>) {
+    let granted = Instant::now();
+    let mut sent = 0;
+    let outcome = loop {
+        if granted.elapsed() > SLOW_UPLOAD_DEADLINE + SLOW_RECOVERY {
+            break Err(format!(
+                "the upload was still open after {:?}",
+                granted.elapsed()
+            ));
+        }
+        match tokio::time::timeout(SLOW_TRICKLE, socket.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                if frame.get("type").and_then(serde_json::Value::as_str) == Some("error") {
+                    let message = frame
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    break Ok(SlowHold {
+                        held: granted.elapsed(),
+                        sent,
+                        message,
+                    });
+                }
+            }
+            Ok(Some(Ok(_))) => {}
+            Ok(_) => break Err("the host closed the session".to_owned()),
+            Err(_) if sent + 1 < SLOW_UPLOAD_BYTES => {
+                let chunk = serde_json::json!({
+                    "type": "install_chunk",
+                    "offset": sent,
+                    "data_hex": "00",
+                });
+                if let Err(error) = socket.send(Message::Text(chunk.to_string().into())).await {
+                    break Err(format!("send chunk {sent}: {error}"));
+                }
+                sent += 1;
+            }
+            Err(_) => {}
+        }
+    };
+    (socket, outcome)
+}
+
+#[test]
+fn slow_module_uploads_end_at_their_deadline_and_cannot_hold_the_install_slots() {
+    let mut fixture = WsFixture::start();
+    let world = fixture.world.clone();
+    let addr = fixture.addr;
+    let (holds, contender, canary, recovered) = fixture.runtime.block_on(async move {
+        let mut holders = Vec::new();
+        for index in 0..SLOW_UPLOAD_HOLDERS {
+            let mut socket = join_builder(world.clone(), addr, format!("loadgen-slow-{index}"))
+                .await
+                .unwrap();
+            begin_upload(&mut socket).await.unwrap();
+            holders.push(tokio::spawn(hold_upload(socket)));
+        }
+        let slots_held = Instant::now();
+        let (canary_socket, canary_capability) =
+            join(world.clone(), addr, "loadgen-slow-canary".to_owned())
+                .await
+                .unwrap();
+        let canary = tokio::spawn(run_canary(
+            canary_socket,
+            canary_capability,
+            slots_held + SLOW_UPLOAD_DEADLINE + CANARY_DEADLINE,
+        ));
+        // While both slots are held, a third builder is refused as busy,
+        // within D_time.
+        let mut third = join_builder(world.clone(), addr, "loadgen-slow-third".to_owned())
+            .await
+            .unwrap();
+        let asked = Instant::now();
+        let contender = tokio::time::timeout(CANARY_DEADLINE, begin_upload(&mut third))
+            .await
+            .map(|refused| (refused, asked.elapsed()));
+        let mut holds = Vec::new();
+        for holder in holders {
+            let (mut socket, outcome) = holder.await.unwrap();
+            holds.push(outcome);
+            let _ = socket.close(None).await;
+        }
+        let ended = Instant::now();
+        // Recovery: the third builder gets a slot within 30 s of the
+        // holders' end. Its own upload is left open only until it closes.
+        let recovered = loop {
+            match begin_upload(&mut third).await {
+                Ok(()) => break Ok(ended.elapsed()),
+                Err(_) if ended.elapsed() < SLOW_RECOVERY => {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Err(error) => break Err(error.to_string()),
+            }
+        };
+        let _ = third.close(None).await;
+        let canary = canary.await.unwrap();
+        (holds, contender, canary, recovered)
+    });
+    println!(
+        "loadgen-slow-input holders={SLOW_UPLOAD_HOLDERS} declared_bytes={SLOW_UPLOAD_BYTES} trickle_secs={} deadline_secs={} holds={holds:?} contender={contender:?} canary={canary:?} recovered={recovered:?}",
+        SLOW_TRICKLE.as_secs(),
+        SLOW_UPLOAD_DEADLINE.as_secs(),
+    );
+
+    // Each held upload stayed open past the idle bound only because it
+    // kept trickling, then the deadline ended it within D_time, still
+    // incomplete.
+    for hold in &holds {
+        let hold = hold.as_ref().unwrap();
+        assert_eq!(
+            hold.message, "module upload exceeded its deadline",
+            "{hold:?}"
+        );
+        assert!(hold.held > SLOW_UPLOAD_IDLE, "{hold:?}");
+        assert!(
+            hold.held <= SLOW_UPLOAD_DEADLINE + CANARY_DEADLINE,
+            "{hold:?}"
+        );
+        assert!(hold.sent < SLOW_UPLOAD_BYTES, "{hold:?}");
+    }
+    // The busy refusal is the documented answer, within D_time.
+    let (refused, took) = contender.expect("the contender was not answered within D_time");
+    let refused = refused.expect_err("the contender got a slot while both were held");
+    assert!(
+        refused
+            .to_string()
+            .contains("world is busy installing another module"),
+        "{refused}"
+    );
+    assert!(took < CANARY_DEADLINE, "{took:?}");
+    // The canary never waited past D_time.
+    let slowest = canary.unwrap();
+    assert!(slowest < CANARY_DEADLINE, "{slowest:?}");
+    assert!(recovered.is_ok(), "{recovered:?}");
+    assert_no_wedge(&fixture, SLOW_RECOVERY);
+    await_sessions_at_most(&fixture, 0, SLOW_RECOVERY);
     fixture.shutdown();
 }
