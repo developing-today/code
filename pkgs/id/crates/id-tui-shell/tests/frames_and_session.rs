@@ -153,6 +153,7 @@ fn built_frame_types_are_exactly_the_statement_sends() {
     values.insert("k".to_owned(), json!(true));
     let built: BTreeSet<String> = [
         frames::join("cap", None, None).unwrap(),
+        frames::info("cap").unwrap(),
         frames::records("cap", None, None).unwrap(),
         frames::chat("t", None).unwrap(),
         frames::input(b"x", None).unwrap(),
