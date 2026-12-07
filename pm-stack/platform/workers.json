@@ -248,7 +248,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "b03609aba8b1796497d531fdbd51f1813e6c012b"
+      "lastDeployedCommit": "0048e88669d279ba8858b81b40d4aa759940514d"
     },
     {
       "name": "id-hosted-worker",
