@@ -58,7 +58,13 @@ pub const GENESIS_SET_GENERATION: u64 = 1;
 /// Seconds in a UTC day, the granularity of `created_at`.
 pub const SECONDS_PER_DAY: u64 = 86_400;
 
-const RECOVERY_SET_FIELDS: &[&str] = &["created_at", "identity", "set_generation", "slots", "version"];
+const RECOVERY_SET_FIELDS: &[&str] = &[
+    "created_at",
+    "identity",
+    "set_generation",
+    "slots",
+    "version",
+];
 const SETUP_FIELDS: &[&str] = &[
     "ceremony",
     "created_at",
@@ -191,7 +197,11 @@ pub struct RecoverySet {
 
 impl RecoverySet {
     /// The generation-1 set for freshly generated codes.
-    pub const fn genesis(identity: [u8; 32], codes: &GeneratedRecoveryCodes, created_at: AdvisoryDay) -> Self {
+    pub const fn genesis(
+        identity: [u8; 32],
+        codes: &GeneratedRecoveryCodes,
+        created_at: AdvisoryDay,
+    ) -> Self {
         Self {
             identity,
             set_generation: GENESIS_SET_GENERATION,
@@ -207,9 +217,17 @@ impl RecoverySet {
             (text("set_generation"), Value::UInt(self.set_generation)),
             (
                 text("slots"),
-                Value::Array(self.slots.iter().map(|slot| Value::Bytes(slot.0.to_vec())).collect()),
+                Value::Array(
+                    self.slots
+                        .iter()
+                        .map(|slot| Value::Bytes(slot.0.to_vec()))
+                        .collect(),
+                ),
             ),
-            (text("created_at"), Value::UInt(self.created_at.unix_seconds())),
+            (
+                text("created_at"),
+                Value::UInt(self.created_at.unix_seconds()),
+            ),
         ])
     }
 
@@ -239,7 +257,10 @@ impl RecoverySet {
             return Err(SetupError::WrongKey);
         }
         let signature = identity_key.sign(&self.signing_bytes()?).to_bytes();
-        Ok(SignedRecoverySet { set: self, signature })
+        Ok(SignedRecoverySet {
+            set: self,
+            signature,
+        })
     }
 
     /// Strictly decode a canonical encoding.
@@ -307,7 +328,11 @@ pub struct SetupStatement {
 
 impl SetupStatement {
     /// The genesis statement for `set`.
-    pub fn genesis(custody_variant: CustodyVariant, set: &RecoverySet, created_at: AdvisoryDay) -> Result<Self, SetupError> {
+    pub fn genesis(
+        custody_variant: CustodyVariant,
+        set: &RecoverySet,
+        created_at: AdvisoryDay,
+    ) -> Result<Self, SetupError> {
         Ok(Self {
             identity: set.identity,
             custody_variant,
@@ -323,12 +348,19 @@ impl SetupStatement {
             (text("identity"), Value::Bytes(self.identity.to_vec())),
             (text("ceremony"), text(SETUP_CEREMONY)),
             (text("custody_variant"), text(self.custody_variant.as_str())),
-            (text("recovery_set"), Value::Bytes(self.recovery_set.to_vec())),
+            (
+                text("recovery_set"),
+                Value::Bytes(self.recovery_set.to_vec()),
+            ),
             (
                 text("prev"),
-                self.prev.map_or(Value::Null, |prev| Value::Bytes(prev.to_vec())),
+                self.prev
+                    .map_or(Value::Null, |prev| Value::Bytes(prev.to_vec())),
             ),
-            (text("created_at"), Value::UInt(self.created_at.unix_seconds())),
+            (
+                text("created_at"),
+                Value::UInt(self.created_at.unix_seconds()),
+            ),
         ])
     }
 
@@ -351,7 +383,9 @@ impl SetupStatement {
             return Err(SetupError::WrongKey);
         }
         let setup_hash = self.setup_hash()?;
-        let signature = identity_key.sign(&setup_signing_bytes(&setup_hash)).to_bytes();
+        let signature = identity_key
+            .sign(&setup_signing_bytes(&setup_hash))
+            .to_bytes();
         Ok(SignedSetupStatement {
             statement: self,
             setup_hash,
@@ -416,9 +450,13 @@ impl GenesisArtefacts {
         created_at: AdvisoryDay,
     ) -> Result<Self, SetupError> {
         let set = RecoverySet::genesis(identity_key.verifying_key().to_bytes(), codes, created_at);
-        let setup = SetupStatement::genesis(custody_variant, &set, created_at)?.sign(identity_key)?;
+        let setup =
+            SetupStatement::genesis(custody_variant, &set, created_at)?.sign(identity_key)?;
         let recovery_set = set.sign(identity_key)?;
-        Ok(Self { setup, recovery_set })
+        Ok(Self {
+            setup,
+            recovery_set,
+        })
     }
 }
 
@@ -463,8 +501,40 @@ pub fn verify_setup(
     setup: &SignedSetupStatement,
     recovery_set: &SignedRecoverySet,
 ) -> Result<VerifiedSetup, SetupCheckFailure> {
-    let _ = (setup, recovery_set);
-    Err(SetupCheckFailure::Encoding)
+    let statement = &setup.statement;
+    let recomputed = statement
+        .setup_hash()
+        .map_err(|_err| SetupCheckFailure::Encoding)?;
+    if recomputed != setup.setup_hash {
+        return Err(SetupCheckFailure::SetupHashMismatch);
+    }
+    if !verify(
+        &statement.identity,
+        &setup_signing_bytes(&recomputed),
+        &setup.signature,
+    ) {
+        return Err(SetupCheckFailure::BadSetupSignature);
+    }
+    if statement.prev.is_some() {
+        return Err(SetupCheckFailure::NotGenesis);
+    }
+    let set_hash = recovery_set
+        .set
+        .hash()
+        .map_err(|_err| SetupCheckFailure::Encoding)?;
+    if set_hash != statement.recovery_set || recovery_set.set.identity != statement.identity {
+        return Err(SetupCheckFailure::RecoverySetMismatch);
+    }
+    if !recovery_set.signature_verifies() {
+        return Err(SetupCheckFailure::BadRecoverySetSignature);
+    }
+    if recovery_set.set.set_generation != GENESIS_SET_GENERATION {
+        return Err(SetupCheckFailure::NotFirstGeneration);
+    }
+    Ok(VerifiedSetup {
+        identity: statement.identity,
+        setup_hash: recomputed,
+    })
 }
 
 /// Why [`GenesisIndex::admit`] refused a setup.
@@ -503,12 +573,15 @@ impl GenesisIndex {
     ) -> Result<VerifiedSetup, GenesisRejection> {
         let verified = verify_setup(setup, recovery_set).map_err(GenesisRejection::Invalid)?;
         match self.by_identity.get(&verified.identity) {
-            Some(existing) if *existing != verified.setup_hash => Err(GenesisRejection::SecondGenesis {
-                existing: *existing,
-            }),
+            Some(existing) if *existing != verified.setup_hash => {
+                Err(GenesisRejection::SecondGenesis {
+                    existing: *existing,
+                })
+            }
             Some(_) => Ok(verified),
             None => {
-                self.by_identity.insert(verified.identity, verified.setup_hash);
+                self.by_identity
+                    .insert(verified.identity, verified.setup_hash);
                 Ok(verified)
             }
         }
@@ -528,8 +601,10 @@ fn setup_signing_bytes(setup_hash: &[u8; 32]) -> Vec<u8> {
 }
 
 fn verify(identity: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
-    VerifyingKey::from_bytes(identity)
-        .is_ok_and(|key| key.verify_strict(message, &Signature::from_bytes(signature)).is_ok())
+    VerifyingKey::from_bytes(identity).is_ok_and(|key| {
+        key.verify_strict(message, &Signature::from_bytes(signature))
+            .is_ok()
+    })
 }
 
 fn text(value: &str) -> Value {
@@ -668,7 +743,10 @@ mod tests {
         assert_eq!(verified.identity, key(7).verifying_key().to_bytes());
         assert_eq!(verified.setup_hash, artefacts.setup.setup_hash);
         assert_eq!(artefacts.recovery_set.set.set_generation, 1);
-        assert_eq!(artefacts.setup.statement.created_at.unix_seconds(), VECTOR_DAY);
+        assert_eq!(
+            artefacts.setup.statement.created_at.unix_seconds(),
+            VECTOR_DAY
+        );
     }
 
     /// Oracle: the set commits to the codes, so a code opens its slot's
@@ -678,8 +756,13 @@ mod tests {
         let identity_key = key(9);
         let identity = identity_key.verifying_key().to_bytes();
         let codes = codes_for(&identity_key, 9);
-        let artefacts =
-            GenesisArtefacts::sign(&identity_key, CustodyVariant::A, &codes, AdvisoryDay::containing(VECTOR_DAY)).unwrap();
+        let artefacts = GenesisArtefacts::sign(
+            &identity_key,
+            CustodyVariant::A,
+            &codes,
+            AdvisoryDay::containing(VECTOR_DAY),
+        )
+        .unwrap();
         for slot in RecoverySlot::all() {
             let commitment = artefacts.recovery_set.set.slots[usize::from(slot.index())];
             assert!(codes.code(slot).matches(&identity, slot, &commitment));
@@ -754,10 +837,11 @@ mod tests {
         let mut set = base.recovery_set.set.clone();
         set.set_generation = 2;
         let second = set.sign(&identity_key).unwrap();
-        let statement = SetupStatement::genesis(CustodyVariant::B, &second.set, second.set.created_at)
-            .unwrap()
-            .sign(&identity_key)
-            .unwrap();
+        let statement =
+            SetupStatement::genesis(CustodyVariant::B, &second.set, second.set.created_at)
+                .unwrap()
+                .sign(&identity_key)
+                .unwrap();
         assert_eq!(
             verify_setup(&statement, &second),
             Err(SetupCheckFailure::NotFirstGeneration)
@@ -781,9 +865,15 @@ mod tests {
             Err(SetupCheckFailure::BadSetupSignature)
         );
         // ...nor the setup signature over the bare hash without its domain.
-        assert!(!verify(&identity, &artefacts.setup.setup_hash, &artefacts.setup.signature));
+        assert!(!verify(
+            &identity,
+            &artefacts.setup.setup_hash,
+            &artefacts.setup.signature
+        ));
         // A signature over the bare statement bytes is not a setup signature.
-        let bare = key(8).sign(&artefacts.setup.statement.canonical_bytes().unwrap()).to_bytes();
+        let bare = key(8)
+            .sign(&artefacts.setup.statement.canonical_bytes().unwrap())
+            .to_bytes();
         swapped_setup.signature = bare;
         assert_eq!(
             verify_setup(&swapped_setup, &artefacts.recovery_set),
@@ -798,7 +888,10 @@ mod tests {
             base.setup.statement.clone().sign(&key(2)),
             Err(SetupError::WrongKey)
         );
-        assert_eq!(base.recovery_set.set.clone().sign(&key(2)), Err(SetupError::WrongKey));
+        assert_eq!(
+            base.recovery_set.set.clone().sign(&key(2)),
+            Err(SetupError::WrongKey)
+        );
     }
 
     /// Oracle: genesis uniqueness (#5884 §7 invariant 6).
@@ -834,7 +927,9 @@ mod tests {
         bad.setup.setup_hash[1] ^= 1;
         assert_eq!(
             index.admit(&bad.setup, &bad.recovery_set),
-            Err(GenesisRejection::Invalid(SetupCheckFailure::SetupHashMismatch))
+            Err(GenesisRejection::Invalid(
+                SetupCheckFailure::SetupHashMismatch
+            ))
         );
         assert_eq!(index.genesis_of(&key(13).verifying_key().to_bytes()), None);
     }
@@ -856,7 +951,9 @@ mod tests {
         // Missing, wrong-version, wrong-ceremony, wrong-variant and
         // non-day timestamps are all refused.
         let edit = |name: &str, replacement: Option<Value>| {
-            let Value::Map(entries) = statement.to_value() else { unreachable!() };
+            let Value::Map(entries) = statement.to_value() else {
+                unreachable!()
+            };
             let entries = entries
                 .into_iter()
                 .filter_map(|(key, value)| match &key {
@@ -867,7 +964,10 @@ mod tests {
             SetupStatement::from_canonical_bytes(&encode_canonical(&Value::Map(entries)).unwrap())
         };
         assert_eq!(edit("prev", None), Err(SetupError::MissingField("prev")));
-        assert_eq!(edit("version", Some(Value::UInt(2))), Err(SetupError::UnsupportedVersion(2)));
+        assert_eq!(
+            edit("version", Some(Value::UInt(2))),
+            Err(SetupError::UnsupportedVersion(2))
+        );
         assert_eq!(
             edit("ceremony", Some(text("other-setup"))),
             Err(SetupError::UnknownCeremony("other-setup".to_owned()))
@@ -885,7 +985,9 @@ mod tests {
             Err(SetupError::MalformedField("identity"))
         );
         // A recovery set must carry exactly ten 32-byte commitments.
-        let Value::Map(mut entries) = set.to_value() else { unreachable!() };
+        let Value::Map(mut entries) = set.to_value() else {
+            unreachable!()
+        };
         for (key, value) in &mut entries {
             if *key == text("slots") {
                 *value = Value::Array(vec![Value::Bytes(vec![0; 32]); RECOVERY_SLOT_COUNT - 1]);
@@ -907,9 +1009,20 @@ mod tests {
 
     #[test]
     fn advisory_day_rounds_down() {
-        assert_eq!(AdvisoryDay::containing(VECTOR_DAY + 86_399).unix_seconds(), VECTOR_DAY);
-        assert_eq!(AdvisoryDay::containing(VECTOR_DAY).unix_seconds(), VECTOR_DAY);
-        for variant in [CustodyVariant::A, CustodyVariant::B, CustodyVariant::C, CustodyVariant::DReady] {
+        assert_eq!(
+            AdvisoryDay::containing(VECTOR_DAY + 86_399).unix_seconds(),
+            VECTOR_DAY
+        );
+        assert_eq!(
+            AdvisoryDay::containing(VECTOR_DAY).unix_seconds(),
+            VECTOR_DAY
+        );
+        for variant in [
+            CustodyVariant::A,
+            CustodyVariant::B,
+            CustodyVariant::C,
+            CustodyVariant::DReady,
+        ] {
             assert_eq!(CustodyVariant::parse(variant.as_str()), Ok(variant));
         }
     }
