@@ -986,6 +986,56 @@ pub fn state_bounded(baseline: u64, settled: u64, bound: u64) -> Result<u64, Str
     Ok(growth)
 }
 
+/// Completed honest operations over a measured window: the input to
+/// record §5 `honest_throughput_at_least`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Throughput {
+    pub ops: u64,
+    pub window: Duration,
+}
+
+impl Throughput {
+    /// Operations per second over the window; none for an empty window.
+    pub fn per_sec(self) -> f64 {
+        let secs = self.window.as_secs_f64();
+        if secs > 0.0 {
+            #[allow(clippy::cast_precision_loss)]
+            let ops = self.ops as f64;
+            ops / secs
+        } else {
+            0.0
+        }
+    }
+}
+
+/// The record §5 `honest_throughput_at_least(<fraction>)` assertion:
+/// during the attack the honest co-tenant sustains at least `fraction`
+/// of its solo rate. The result is the measured fraction.
+///
+/// # Errors
+///
+/// A message naming both rates when the solo run completed nothing
+/// (no rate to compare against) or the attack-phase rate is under the
+/// named fraction of it.
+pub fn honest_throughput_at_least(
+    solo: Throughput,
+    under_attack: Throughput,
+    fraction: f64,
+) -> Result<f64, String> {
+    let solo_rate = solo.per_sec();
+    if solo_rate <= 0.0 {
+        return Err(format!("the solo run completed nothing: {solo:?}"));
+    }
+    let kept = under_attack.per_sec() / solo_rate;
+    if kept < fraction {
+        return Err(format!(
+            "honest throughput fell to {kept:.3} of solo ({:.1}/s under attack vs {solo_rate:.1}/s solo), under {fraction}",
+            under_attack.per_sec()
+        ));
+    }
+    Ok(kept)
+}
+
 /// The record §5 `healthy_within(<duration>)` assertion: retry the
 /// honest probe until it succeeds or the window closes. Returns how
 /// long recovery took, or the last probe failure.
