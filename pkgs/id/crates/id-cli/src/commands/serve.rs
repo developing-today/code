@@ -4313,15 +4313,15 @@ mod tests {
 
     #[test]
     fn serve_server_config_flag_defaults_to_none() {
-        use clap::Parser as _;
-        let cli = crate::cli::Cli::try_parse_from(["id", "serve"]).unwrap();
+        let cli = crate::cli::try_parse_on_big_stack(["id", "serve"]).unwrap();
         let Some(crate::cli::Command::Serve(args)) = cli.command else {
             panic!("expected the serve command");
         };
         let crate::cli::ServeArgs { server_config, .. } = args;
         assert!(server_config.is_none());
-        let cli = crate::cli::Cli::try_parse_from(["id", "serve", "--server-config", "ops.toml"])
-            .unwrap();
+        let cli =
+            crate::cli::try_parse_on_big_stack(["id", "serve", "--server-config", "ops.toml"])
+                .unwrap();
         let Some(crate::cli::Command::Serve(args)) = cli.command else {
             panic!("expected the serve command");
         };
