@@ -156,7 +156,7 @@ in
       virtualisation.cores = 2;
     };
 
-  globalTimeout = 1200; # 20 minutes — doubled: 4 Playwright runs instead of 2
+  globalTimeout = 1800; # 30 minutes: 4 lobby Playwright runs plus 4 signed world-surface runs (#19744)
 
   testScript = ''
     E2E_RUNNER = "${e2eTestRunner}"
@@ -320,6 +320,41 @@ in
         firefox_client, "firefox",
         "FIREFOX_BASE_URL", "http://firefox_server:4176",
         "firefox-secondary"
+    )
+
+    # ── Signed world surface (#19744) ──────────────────────────────────────
+    # The five world-surface cases (screen grid, keypress, paste, records
+    # cursor, resize) run from each browser VM against the signed fixture
+    # services above, through the normal verified-release review and
+    # accept-once step the spec drives. One invocation per fixture service
+    # keeps each signed world fresh, as the signed config requires. The
+    # lobby runs above are unchanged; this is not file/iroh equivalence.
+    def run_signed_playwright(client, project, base_url, run_id):
+        work_dir = f"/tmp/e2e-signed-{run_id}"
+        client.succeed(
+            f"cp -r {E2E_RUNNER} {work_dir} && "
+            f"chmod -R u+w {work_dir} && "
+            f"cd {work_dir} && "
+            f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
+            f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
+            f"PLAYWRIGHT_VM_TEST=1 "
+            f"ID_SIGNED_WORLD_BASE_URL={base_url} "
+            f"node node_modules/@playwright/test/cli.js test "
+            f"--config signed-world.config.ts --project={project} "
+            f"signed-world/world-surface.spec.ts 2>&1"
+        )
+
+    run_signed_playwright(
+        chromium_client, "chromium", "http://chromium_server:4183", "chromium-primary"
+    )
+    run_signed_playwright(
+        chromium_client, "chromium", "http://chromium_server:4185", "chromium-secondary"
+    )
+    run_signed_playwright(
+        firefox_client, "firefox", "http://firefox_server:4184", "firefox-primary"
+    )
+    run_signed_playwright(
+        firefox_client, "firefox", "http://firefox_server:4186", "firefox-secondary"
     )
   '';
 }
