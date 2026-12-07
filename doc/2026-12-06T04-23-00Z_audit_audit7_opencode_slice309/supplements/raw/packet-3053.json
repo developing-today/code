@@ -38,7 +38,7 @@
       "A named test proves an unexpired rejected keyring token is followed by a different refreshed token; oracle: the stub endpoint's observed Authorization headers and returned response sequence.",
       "A named test proves a second 401 is terminal after one retry; oracle: the provider request count is exactly two."
     ],
-    "risk": {"level": "low", "flags": []},
+    "risk": { "level": "low", "flags": [] },
     "priority_reason": "Priority/normal: a bounded auth-recovery edge case in one provider; no current outage or security exposure is established.",
     "timebox_minutes": 90,
     "max_attempts": 1000,

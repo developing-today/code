@@ -1361,10 +1361,7 @@ const LEGACY_ALERTS_TABLES: AlertsRemoteTables = {
   notificationSends: "alerts.notification_sends",
 };
 
-function createAlertsRemoteForTables(
-  getClient: GetClient,
-  tables: AlertsRemoteTables,
-): AlertsRemote {
+function createAlertsRemoteForTables(getClient: GetClient, tables: AlertsRemoteTables): AlertsRemote {
   return {
     async loadAll(): Promise<AlertsExport> {
       const db = await requireClient(getClient);

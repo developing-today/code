@@ -168,6 +168,8 @@ async fn agent_joins_reads_via_semantic_diffs_posts_chat_and_leaves() {
             "world.join",
             json!({
                 "capability": agent_cap.expose(),
+                // The host admits a join to a world with an active program
+                // only when it names the module the client verified (#19253).
                 "expected_module_hash": module_hash(TIC_TAC_TOE),
             }),
         )
@@ -201,8 +203,8 @@ async fn agent_joins_reads_via_semantic_diffs_posts_chat_and_leaves() {
     bo.send_json(&json!({
         "type": "join",
         "capability": bo_cap.expose(),
-        "after": null,
         "expected_module_hash": module_hash(TIC_TAC_TOE),
+        "after": null,
     }))
     .await
     .unwrap();
