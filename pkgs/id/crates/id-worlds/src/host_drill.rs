@@ -1119,6 +1119,71 @@ mod tests {
         assert_eq!(tombstone_refusal(root.path(), "other", 3).unwrap(), None);
     }
 
+    // Oracle (#20627 cross-host import semantics): a world ID the
+    // target root already records is refused — reject is the only
+    // collision outcome (no fork, no overwrite) — and the refusal
+    // changes nothing: the resident world's journal is byte-identical
+    // afterwards and the host file still records exactly one world.
+    #[tokio::test]
+    async fn import_into_root_refuses_a_world_id_collision() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+
+        let archive = tempfile::TempDir::new().unwrap();
+        let export_path = archive.path().join("w.idexport");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        // First import into a fresh root lands, as migration expects.
+        let target = tempfile::TempDir::new().unwrap();
+        import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+        let journal_before = std::fs::read(target.path().join("w").join(JOURNAL_FILE)).unwrap();
+
+        // The same export again — the migration collision — is refused.
+        let error = import_into_root(target.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("already in this data root"),
+            "{error:#}"
+        );
+        assert_eq!(
+            std::fs::read(target.path().join("w").join(JOURNAL_FILE)).unwrap(),
+            journal_before,
+            "the resident world's journal is untouched by the refused import"
+        );
+        let file = HostFile::read_or_rebuild(target.path()).unwrap();
+        assert_eq!(
+            file.worlds.len(),
+            1,
+            "the host file still records one world"
+        );
+    }
+
     // Oracle (#18856 contract §3.4, end to end): an export of a world
     // imports into a fresh root, but the same export is refused
     // loudly — and restores nothing — in a root whose drill record
