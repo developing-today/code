@@ -711,19 +711,19 @@ pub enum GarbageCase {
 }
 
 impl GarbageCase {
-    pub const ALL: [GarbageCase; 4] = [
-        GarbageCase::Truncated,
-        GarbageCase::NotEncoded,
-        GarbageCase::UnknownOperation,
-        GarbageCase::AboveCap,
+    pub const ALL: [Self; 4] = [
+        Self::Truncated,
+        Self::NotEncoded,
+        Self::UnknownOperation,
+        Self::AboveCap,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
-            GarbageCase::Truncated => "truncated",
-            GarbageCase::NotEncoded => "not_encoded",
-            GarbageCase::UnknownOperation => "unknown_operation",
-            GarbageCase::AboveCap => "above_cap",
+            Self::Truncated => "truncated",
+            Self::NotEncoded => "not_encoded",
+            Self::UnknownOperation => "unknown_operation",
+            Self::AboveCap => "above_cap",
         }
     }
 }
@@ -741,8 +741,8 @@ pub enum OfferedInput {
 }
 
 impl OfferedInput {
-    pub fn is_valid(self) -> bool {
-        !matches!(self, OfferedInput::Invalid(_))
+    pub const fn is_valid(self) -> bool {
+        !matches!(self, Self::Invalid(_))
     }
 }
 

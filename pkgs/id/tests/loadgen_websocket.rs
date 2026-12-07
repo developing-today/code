@@ -492,13 +492,7 @@ fn info_frame(capability: &str) -> String {
 }
 
 /// Render one offered input in the world WebSocket's framing.
-fn render(
-    input: OfferedInput,
-    capability: &str,
-    corpus: &Corpus,
-    actor: u32,
-    index: u64,
-) -> String {
+fn render(input: OfferedInput, capability: &str, corpus: Corpus, actor: u32, index: u64) -> String {
     let valid = info_frame(capability);
     match input {
         OfferedInput::Valid => valid,
@@ -519,7 +513,7 @@ fn render(
 /// The refusal the world session documents for each invalid case:
 /// over-cap text is "world frame is too large"; text that is not a
 /// client frame is "invalid world frame". Both keep the session open.
-fn expected_refusal(case: GarbageCase) -> &'static str {
+const fn expected_refusal(case: GarbageCase) -> &'static str {
     match case {
         GarbageCase::AboveCap => "world frame is too large",
         GarbageCase::Truncated | GarbageCase::NotEncoded | GarbageCase::UnknownOperation => {
@@ -684,7 +678,7 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
                         .unwrap();
                 let (mut sink, read) = socket.split();
                 let slot = usize::try_from(index).unwrap();
-                readers.push(tokio::spawn(read_answers(read, slot, ledger.clone())));
+                readers.push(tokio::spawn(read_answers(read, slot, Arc::clone(&ledger))));
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                 writers.push(tx);
                 capabilities.push((actor.index, capability));
@@ -721,7 +715,7 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
                 let slot = usize::try_from(offer % sessions).unwrap();
                 let (actor, capability) = &capabilities[slot];
                 let input = stream.input_at(offer);
-                let frame = render(input, capability, &corpus, *actor, offer);
+                let frame = render(input, capability, corpus, *actor, offer);
                 {
                     let mut ledger = ledger.lock().unwrap();
                     ledger.pending[slot].push_back(input);

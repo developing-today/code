@@ -92,7 +92,7 @@ fn same_seed_produces_the_same_workload_sequence() {
     assert_eq!(summary_a.ops, 3 * 40);
 }
 
-fn garbage_stream(seed: u64) -> GarbageStream {
+const fn garbage_stream(seed: u64) -> GarbageStream {
     GarbageStream {
         seed,
         invalid_every: 10,
