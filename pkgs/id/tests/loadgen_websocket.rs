@@ -80,10 +80,12 @@
 //! program whose every `input` costs 12 ms of actor time, so 64
 //! inputs/s (`C_rate`) is most of one core and the offered `2×C_rate`
 //! is over capacity. 16 sessions (`C_active`) offer `input` at 128/s
-//! for 30 seconds while a canary sends chat and `info` at `C_rate/10`.
+//! for 30 seconds while a canary sends `info` at `C_rate/10` (answered
+//! directly, where a chat's event can give way to a snapshot once the
+//! canary falls behind the flood's events), then chats once it ends.
 //! The session answers each frame before it reads the next, so the
 //! world's queued work stays at most one command per session; every
-//! offer is answered or refused with `capacity_overload`; the canary
+//! offer runs in the program or is refused with `capacity_overload`; the canary
 //! completes within `D_time`; and afterwards the program is healthy,
 //! the queues drain and the sessions close. The overload controller
 //! refuses new guest work only while the host also has outbound
@@ -2032,14 +2034,13 @@ fn a_flooding_participant_is_held_to_its_chat_bucket_while_its_neighbour_keeps_w
                         let frame = {
                             let mut ledger = quiet_ledger.lock().unwrap();
                             ledger.offered += 1;
-                            if offer.is_multiple_of(2) {
-                                ledger.slots[0].chats.insert(offer, due);
-                                serde_json::json!({ "type": "chat", "text": surge_text(offer) })
-                                    .to_string()
-                            } else {
-                                ledger.slots[0].infos.push_back(due);
-                                info_frame(&capability)
-                            }
+                            // Info only: it is answered directly, where a
+                            // chat's event can be replaced by a snapshot
+                            // once the canary falls behind the flood's
+                            // event stream. The canary chats once the
+                            // flood ends.
+                            ledger.slots[0].infos.push_back(due);
+                            info_frame(&capability)
                         };
                         if quiet_sink.send(Message::Text(frame.into())).await.is_err() {
                             break;
@@ -2606,14 +2607,13 @@ fn quota_exhaustion_admits_exactly_the_headroom_and_refuses_the_rest_atomically(
                         let frame = {
                             let mut ledger = canary_ledger.lock().unwrap();
                             ledger.offered += 1;
-                            if offer.is_multiple_of(2) {
-                                ledger.slots[0].chats.insert(offer, due);
-                                serde_json::json!({ "type": "chat", "text": surge_text(offer) })
-                                    .to_string()
-                            } else {
-                                ledger.slots[0].infos.push_back(due);
-                                info_frame(&capability)
-                            }
+                            // Info only: it is answered directly, where a
+                            // chat's event can be replaced by a snapshot
+                            // once the canary falls behind the flood's
+                            // event stream. The canary chats once the
+                            // flood ends.
+                            ledger.slots[0].infos.push_back(due);
+                            info_frame(&capability)
                         };
                         if canary_sink.send(Message::Text(frame.into())).await.is_err() {
                             break;
@@ -2829,15 +2829,28 @@ const AMP_ATTACK: Duration = Duration::from_secs(30);
 const AMP_RECOVERY: Duration = Duration::from_secs(30);
 
 /// A world program whose every input burns [`AMP_COST`] of actor time:
-/// the expensive operation row 3 amplifies.
-struct BurningProgram;
+/// the expensive operation row 3 amplifies. It settles each offer it
+/// runs in the ledger, because a session that falls behind the event
+/// stream is sent a snapshot in place of the events it missed, so the
+/// broadcast cannot show which inputs ran.
+struct BurningProgram {
+    ledger: Arc<Mutex<AmpLedger>>,
+}
 
 impl WorldProgram for BurningProgram {
     fn update(&mut self, event: &WorldEvent) -> anyhow::Result<()> {
-        if matches!(event.kind, WorldEventKind::Input(_)) {
+        if let WorldEventKind::Input(bytes) = &event.kind {
             let started = Instant::now();
             while started.elapsed() < AMP_COST {
                 std::hint::spin_loop();
+            }
+            let mut ledger = self.ledger.lock().unwrap();
+            match amp_offer_of(bytes).and_then(|offer| ledger.due.remove(&offer)) {
+                Some((_, due)) => {
+                    ledger.answered += 1;
+                    ledger.latencies.push(due.elapsed());
+                }
+                None => ledger.unmatched += 1,
             }
         }
         Ok(())
@@ -2849,29 +2862,18 @@ fn amp_input(offer: u64) -> Vec<u8> {
 }
 
 fn amp_frame(offer: u64) -> String {
-    let data_hex: String = amp_input(offer)
+    let data_hex = amp_input(offer)
         .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
     serde_json::json!({ "type": "input", "data_hex": data_hex }).to_string()
 }
 
-/// The offer an `event` frame answers, when it is one of `participant`'s
-/// own inputs.
-fn amp_offer_in(frame: &serde_json::Value, participant: u64) -> Option<u64> {
-    let event = frame.get("event")?;
-    if event.get("participant_id")?.as_u64()? != participant
-        || event.get("kind")?.as_str()? != "input"
-    {
-        return None;
-    }
-    let bytes = event
-        .get("data")?
-        .as_array()?
-        .iter()
-        .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
-        .collect::<Option<Vec<u8>>>()?;
-    String::from_utf8(bytes)
+/// The offer an input's bytes carry.
+fn amp_offer_of(bytes: &[u8]) -> Option<u64> {
+    std::str::from_utf8(bytes)
         .ok()?
         .strip_prefix("amp-")?
         .parse()
@@ -2881,11 +2883,12 @@ fn amp_offer_in(frame: &serde_json::Value, participant: u64) -> Option<u64> {
 /// Every attacker session's outstanding inputs and how each ended.
 #[derive(Default)]
 struct AmpLedger {
-    due: HashMap<(u32, u64), Instant>,
+    /// Outstanding offers, by offer, with the session that sent each.
+    due: HashMap<u64, (u32, Instant)>,
     offered: u64,
     answered: u64,
     refused_by_code: BTreeMap<String, u64>,
-    /// An answer or refusal with no matching offer outstanding.
+    /// A run input or refusal with no matching offer outstanding.
     unmatched: u64,
     latencies: Vec<Duration>,
     sessions_closed: u32,
@@ -2897,13 +2900,12 @@ impl AmpLedger {
     }
 }
 
-/// Read one attacker session: its own input's `event` answers that
-/// offer; an `error` refuses its oldest outstanding offer, since the
-/// session answers frames in order.
+/// Read one attacker session: an `error` refuses its oldest outstanding
+/// offer, since the session answers frames in order. Inputs that ran
+/// are settled by [`BurningProgram`]; everything else is ignored.
 async fn read_amp_answers(
     mut stream: SplitStream<Socket>,
     session: u32,
-    participant: u64,
     ledger: Arc<Mutex<AmpLedger>>,
 ) {
     while let Some(message) = stream.next().await {
@@ -2915,54 +2917,44 @@ async fn read_amp_answers(
         let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
             continue;
         };
-        let mut ledger = ledger.lock().unwrap();
-        match frame.get("type").and_then(serde_json::Value::as_str) {
-            Some("event") => {
-                let Some(offer) = amp_offer_in(&frame, participant) else {
-                    continue;
-                };
-                match ledger.due.remove(&(session, offer)) {
-                    Some(due) => {
-                        ledger.answered += 1;
-                        ledger.latencies.push(due.elapsed());
-                    }
-                    None => ledger.unmatched += 1,
-                }
-            }
-            Some("error") => {
-                let oldest = ledger
-                    .due
-                    .iter()
-                    .filter(|((owner, _), _)| *owner == session)
-                    .min_by_key(|((_, offer), _)| *offer)
-                    .map(|(key, due)| (*key, *due));
-                match oldest {
-                    Some((key, due)) => {
-                        ledger.due.remove(&key);
-                        ledger.latencies.push(due.elapsed());
-                    }
-                    None => ledger.unmatched += 1,
-                }
-                let code = frame
-                    .get("code")
-                    .and_then(serde_json::Value::as_str)
-                    .or_else(|| frame.get("message").and_then(serde_json::Value::as_str))
-                    .unwrap_or("unspecified")
-                    .to_owned();
-                *ledger.refused_by_code.entry(code).or_default() += 1;
-            }
-            _ => {}
+        if frame.get("type").and_then(serde_json::Value::as_str) != Some("error") {
+            continue;
         }
+        let mut ledger = ledger.lock().unwrap();
+        let oldest = ledger
+            .due
+            .iter()
+            .filter(|(_, (owner, _))| *owner == session)
+            .min_by_key(|(offer, _)| **offer)
+            .map(|(offer, (_, due))| (*offer, *due));
+        match oldest {
+            Some((offer, due)) => {
+                ledger.due.remove(&offer);
+                ledger.latencies.push(due.elapsed());
+            }
+            None => ledger.unmatched += 1,
+        }
+        let code = frame
+            .get("code")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| frame.get("message").and_then(serde_json::Value::as_str))
+            .unwrap_or("unspecified")
+            .to_owned();
+        *ledger.refused_by_code.entry(code).or_default() += 1;
     }
     ledger.lock().unwrap().sessions_closed += 1;
 }
 
 #[test]
 fn an_expensive_input_flood_keeps_queued_work_bounded_and_the_canary_in_time() {
-    let mut fixture = WsFixture::start_with_world(|| {
+    let ledger = Arc::new(Mutex::new(AmpLedger::default()));
+    let program = BurningProgram {
+        ledger: Arc::clone(&ledger),
+    };
+    let mut fixture = WsFixture::start_with_world(move || {
         WorldHandle::spawn_with_program(
             WorldCore::new("lobby", WorldLimits::default()).unwrap(),
-            Box::new(BurningProgram),
+            Box::new(program),
         )
     });
     let flood = OpenLoopSchedule {
@@ -2978,11 +2970,10 @@ fn an_expensive_input_flood_keeps_queued_work_bounded_and_the_canary_in_time() {
 
     let (ledger, canary_ledger, lateness, max_queued, flood_end, canary_capability) =
         fixture.runtime.block_on(async move {
-            let ledger = Arc::new(Mutex::new(AmpLedger::default()));
             let mut sinks = Vec::new();
             let mut readers = Vec::new();
             for session in 0..AMP_SESSIONS {
-                let (participant, capability) = world
+                let (_, capability) = world
                     .issue(format!("loadgen-amp-{session}"), WorldScopes::GUEST)
                     .await
                     .unwrap();
@@ -2991,7 +2982,6 @@ fn an_expensive_input_flood_keeps_queued_work_bounded_and_the_canary_in_time() {
                 readers.push(tokio::spawn(read_amp_answers(
                     read,
                     session,
-                    participant.id,
                     Arc::clone(&ledger),
                 )));
                 // One writer per session, so a session the server is
@@ -3048,14 +3038,13 @@ fn an_expensive_input_flood_keeps_queued_work_bounded_and_the_canary_in_time() {
                         let frame = {
                             let mut ledger = canary_ledger.lock().unwrap();
                             ledger.offered += 1;
-                            if offer.is_multiple_of(2) {
-                                ledger.slots[0].chats.insert(offer, due);
-                                serde_json::json!({ "type": "chat", "text": surge_text(offer) })
-                                    .to_string()
-                            } else {
-                                ledger.slots[0].infos.push_back(due);
-                                info_frame(&capability)
-                            }
+                            // Info only: it is answered directly, where a
+                            // chat's event can be replaced by a snapshot
+                            // once the canary falls behind the flood's
+                            // event stream. The canary chats once the
+                            // flood ends.
+                            ledger.slots[0].infos.push_back(due);
+                            info_frame(&capability)
                         };
                         if canary_sink.send(Message::Text(frame.into())).await.is_err() {
                             break;
@@ -3073,7 +3062,7 @@ fn an_expensive_input_flood_keeps_queued_work_bounded_and_the_canary_in_time() {
                 {
                     let mut ledger = ledger.lock().unwrap();
                     ledger.offered += 1;
-                    ledger.due.insert((session, offer), due);
+                    ledger.due.insert(offer, (session, due));
                 }
                 let (tx, _) = &sinks[usize::try_from(session).unwrap()];
                 let _ = tx.send(amp_frame(offer));
