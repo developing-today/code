@@ -757,6 +757,10 @@ fn main() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: Math.min(ctx.timeoutMs, 15000) });
         try {
           const page = await browser.openPage(url, { width: 1280, height: 800 });
+          await page.waitForFunction(
+            'typeof window.__idWorkspace === "object" && window.__idWorkspace !== null && typeof window.__idWorkspace.whenIdle === "function"',
+            { timeoutMs: 5000, label: 'layout __idWorkspace ready' },
+          );
           await page.evaluate('window.__idWorkspace.ready');
 
           const bootInfo = await page.evaluate(`(() => {

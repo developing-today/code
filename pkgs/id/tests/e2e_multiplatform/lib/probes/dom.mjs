@@ -59,6 +59,7 @@ class CdpSession {
     this.activeWaiters = new Set();
     this.pageErrors = [];
     this.consoleErrors = [];
+    this.scriptExecutionDisabled = false;
     this.closed = false;
   }
 
@@ -244,7 +245,13 @@ class CdpSession {
         this.pending.delete(id);
         reject(new TimeoutError(`CDP ${method}`, timeoutMs));
       }, timeoutMs);
-      this.pending.set(id, { method, resolve, reject, timer });
+      const wrappedResolve = (result) => {
+        if (method === 'Emulation.setScriptExecutionDisabled') {
+          this.scriptExecutionDisabled = Boolean(params?.value);
+        }
+        resolve(result);
+      };
+      this.pending.set(id, { method, resolve: wrappedResolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -273,8 +280,33 @@ const NAV_ABORT_MAX_RETRIES = 2;
 const NAV_ABORT_RETRY_DELAY_MS = 75;
 const NAV_FALLBACK_POLL_MS = 50;
 
+const CRITICAL_SUBRESOURCE_TYPES = new Set(['Script', 'Stylesheet']);
+const CRITICAL_ASSET_URL_RE = /\.(?:wasm|m?js|css)(?:$|[?#])/i;
+
 function isHttpLikeUrl(url) {
   return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
+function tryHttpOrigin(url) {
+  if (typeof url !== 'string') return null;
+  try {
+    const parsed = new URL(url);
+    return /^https?:$/i.test(parsed.protocol) ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function isCriticalSubresource(resourceType, reqUrl) {
+  if (CRITICAL_SUBRESOURCE_TYPES.has(resourceType)) return true;
+  if (
+    (resourceType === 'Fetch' || resourceType === 'XHR' || resourceType === 'Other')
+    && typeof reqUrl === 'string'
+    && CRITICAL_ASSET_URL_RE.test(reqUrl)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isChromeErrorUrl(url) {
@@ -427,8 +459,14 @@ class PageController {
       return rem;
     };
 
+    const pageErrorsStartLen = this.cdp.pageErrors.length;
+    const consoleErrorsStartLen = this.cdp.consoleErrors.length;
+
     for (let attempt = 0; attempt <= NAV_ABORT_MAX_RETRIES; attempt += 1) {
       const attemptEvents = [];
+      const requestsById = new Map();
+      const responsesById = new Map();
+      const failedRequests = [];
       let signalResolve = null;
       const notifyEvent = () => {
         if (signalResolve) {
@@ -438,8 +476,64 @@ class PageController {
         }
       };
 
+      const findAbortedCriticalSubresources = (activeLoaderId, currentHref) => {
+        if (!isHttpTarget || !activeLoaderId) return [];
+        const targetOrigin = tryHttpOrigin(currentHref) || tryHttpOrigin(url);
+        if (!targetOrigin) return [];
+        const aborted = [];
+        for (const fail of failedRequests) {
+          if (fail.errorText !== 'net::ERR_ABORTED' || fail.blockedReason) continue;
+          const req = requestsById.get(fail.requestId);
+          if (!req) continue;
+          // Strictly match THIS navigation's loaderId (ignore previous page's canceled requests)
+          if (req.loaderId && req.loaderId !== activeLoaderId) continue;
+          // Exclude the main document itself (already handled via nav.errorText / chrome-error://)
+          if (fail.requestId === activeLoaderId || req.type === 'Document') continue;
+          // CRITICAL: Ignore HTTP 4xx/5xx where a real HTTP response WAS received before Blink canceled body
+          const resp = responsesById.get(fail.requestId);
+          if (resp && resp.status > 0) continue;
+          if (tryHttpOrigin(req.url) !== targetOrigin) continue;
+          const effectiveType = fail.type || req.type;
+          if (this.cdp.scriptExecutionDisabled && (effectiveType === 'Script' || /\.m?js(?:$|[?#])/i.test(req.url))) {
+            continue;
+          }
+          if (!isCriticalSubresource(effectiveType, req.url)) continue;
+          aborted.push({ url: req.url, type: effectiveType, canceled: fail.canceled });
+        }
+        return aborted;
+      };
+
       let targetCrashed = false;
       const unsubs = [
+        this.cdp.on('Network.requestWillBeSent', (params) => {
+          if (params?.requestId) {
+            requestsById.set(params.requestId, {
+              url: params.request?.url || '',
+              type: params.type || '',
+              loaderId: params.loaderId || '',
+              frameId: params.frameId || '',
+            });
+          }
+        }),
+        this.cdp.on('Network.responseReceived', (params) => {
+          if (params?.requestId) {
+            responsesById.set(params.requestId, {
+              status: Number(params.response?.status ?? 0),
+              url: params.response?.url || '',
+            });
+          }
+        }),
+        this.cdp.on('Network.loadingFailed', (params) => {
+          if (params?.requestId) {
+            failedRequests.push({
+              requestId: params.requestId,
+              type: params.type || '',
+              errorText: params.errorText || '',
+              canceled: Boolean(params.canceled),
+              blockedReason: params.blockedReason || '',
+            });
+          }
+        }),
         this.cdp.on('Page.lifecycleEvent', (params) => {
           attemptEvents.push({
             kind: 'lifecycle',
@@ -651,6 +745,17 @@ class PageController {
                   const hrefAcceptable = !requireNonBlankHref
                     || (Boolean(pageState.href) && pageState.href !== 'about:blank');
                   if (pageState.readyState === 'complete' && hrefAcceptable) {
+                    const abortedSubs = findAbortedCriticalSubresources(evState.activeLoaderId, pageState.href);
+                    if (abortedSubs.length > 0) {
+                      if (attempt < NAV_ABORT_MAX_RETRIES) {
+                        shouldRetry = true;
+                        break;
+                      }
+                      throw new E2EAssertionError(
+                        `Navigation to ${url} aborted critical same-origin subresource(s): ${abortedSubs.map((s) => s.url).join(', ')}`,
+                        { code: 'SUBRESOURCE_ABORTED', details: { aborted: abortedSubs } },
+                      );
+                    }
                     return;
                   }
                 }
@@ -726,6 +831,10 @@ class PageController {
         } else {
           await this.cdp.send('Page.stopLoading', {}, Math.min(250, remainingMs())).catch(() => {});
         }
+        // Roll back transient errors emitted solely by the aborted/crashed attempt;
+        // errors from prior navigations (index < *StartLen) and from the clean retry are preserved.
+        this.cdp.pageErrors.length = pageErrorsStartLen;
+        this.cdp.consoleErrors.length = consoleErrorsStartLen;
         continue;
       }
       return;
@@ -1272,7 +1381,6 @@ export async function launchBrowser({ executablePath = null, timeoutMs = 15000 }
     '--disable-extensions',
     '--no-proxy-server',
     '--disk-cache-size=1',
-    '--enable-features=NetworkServiceInProcess',
     '--disable-features=RenderDocument,BackForwardCache,PaintHolding,SpareRendererForSitePerProcess',
     '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,

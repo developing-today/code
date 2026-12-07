@@ -609,6 +609,10 @@ export function getTests() {
           await page.waitForSelector('#editor-container', { visible: true, timeoutMs: opTimeout });
           await page.waitForSelector('#editor-input', { visible: true, timeoutMs: opTimeout });
           await page.waitForSelector('#save-btn', { visible: true, timeoutMs: opTimeout });
+          await page.waitForFunction(
+            "(() => { const s = document.querySelector('#draft-status')?.textContent || ''; const b = document.querySelector('#save-btn'); return s !== 'init' && Boolean(b) && !b.disabled; })()",
+            { timeoutMs: opTimeout, label: 'obsidian editor initial init ready' },
+          );
           await page.fill('#editor-input', draftBody);
 
           // 2. Simulate REAL offline network condition via CDP Network.emulateNetworkConditions

@@ -322,6 +322,10 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view responsive module handlers ready',
+          });
 
           // 1. Full breakpoint sweep with EXPLICIT Edge Case #5 dimensions
           const bpRes = await page.verifyResponsiveBreakpoints(EDGE5_BREAKPOINTS, { tolerancePx: 1 });
