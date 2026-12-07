@@ -63,25 +63,11 @@
         "number": 308,
         "parent_issue": 13879,
         "repo": "developing-today-forks/opencode",
-        "pr_numbers": [
-          1921,
-          1922,
-          1925,
-          1929,
-          1930,
-          1935,
-          1936,
-          1937,
-          1938,
-          1940,
-          1944
-        ],
+        "pr_numbers": [1921, 1922, 1925, 1929, 1930, 1935, 1936, 1937, 1938, 1940, 1944],
         "parent_task": 27725,
         "criterion": "Final 11 snapshot entries have source-backed PR-versus-issue ledger on code#13879.",
         "done_check": "Readback ledger PR-number set equals these 11 without duplicates; verify exact-one audit outcome each.",
-        "owned_paths": [
-          "audit-7/lane-4/opencode-batch3-receipts-1921-1944"
-        ]
+        "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-1921-1944"]
       },
       "tests": [
         "Read back the posted ledger and assert its PR-number set equals payload.slice.pr_numbers with no duplicates and one verdict/source per row.",
@@ -103,13 +89,7 @@
         "checked_at": "2026-12-06T03:52:52.905325+00:00",
         "basis": "Read all 216 tracker comments and current queued/claimed/parked code-pilot listing: no receipt or competing range for final11."
       },
-      "labels": [
-        "effort/l",
-        "kind/tracker",
-        "priority/low",
-        "queue/queued",
-        "status/in-review"
-      ],
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
       "max_attempts": 1000
     },
     "park_kind": null,
@@ -119,13 +99,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/l",
-      "kind/tracker",
-      "priority/low",
-      "queue/queued",
-      "status/in-review"
-    ],
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
     "labels_synced_at": "2026-12-06T03:53:23Z"
   },
   "notes": [],

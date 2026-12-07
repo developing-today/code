@@ -45,33 +45,13 @@
       "parent_issue": 13879,
       "repo": "developing-today-forks/opencode",
       "pr_numbers": [
-        1468,
-        1470,
-        1472,
-        1473,
-        1474,
-        1479,
-        1480,
-        1482,
-        1483,
-        1490,
-        1491,
-        1492,
-        1495,
-        1499,
-        1501,
-        1505,
-        1507,
-        1509,
-        1510,
-        1512
+        1468, 1470, 1472, 1473, 1474, 1479, 1480, 1482, 1483, 1490, 1491, 1492, 1495, 1499, 1501, 1505, 1507, 1509,
+        1510, 1512
       ],
       "parent_task": 27727,
       "criterion": "20 exact earlier snapshot entries have individual source-backed receipt rows.",
       "done_check": "Receipt number set equals payload.slice.pr_numbers once each; exact-one matching audit outcome label per PR read back.",
-      "owned_paths": [
-        "audit-7/lane-4/opencode-batch3-receipts-slice310"
-      ]
+      "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-slice310"]
     },
     "tests": [
       "Read back the posted ledger and assert PR-number set equals payload.slice.pr_numbers, no duplicate/missing rows and one verdict/source per row.",
@@ -92,13 +72,7 @@
       "checked_at": "2026-12-06T04:00:07.152223+00:00",
       "basis": "Compared original snapshot only with all tracker comments and live task27725 range; slices309-311 are distinct earlier gaps, not final11 or preceding20."
     },
-    "labels": [
-      "effort/l",
-      "kind/tracker",
-      "priority/low",
-      "queue/queued",
-      "status/in-review"
-    ],
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
     "max_attempts": 1000
   }
 }
