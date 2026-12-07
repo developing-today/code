@@ -150,7 +150,12 @@ class DocsWorkflowTests(unittest.TestCase):
                 assert isinstance(jobs, dict)
                 build_steps = jobs["build"]["steps"]
                 self.assertGreaterEqual(len(build_steps), 4)
-                self.assertEqual(build_steps[0].get("uses"), "actions/checkout@v7")
+                # #20540: actions are SHA-pinned repo-wide; the docs
+                # workflows' first step is the pinned checkout.
+                self.assertEqual(
+                    build_steps[0].get("uses"),
+                    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                )
 
                 step_1_run = str(build_steps[1].get("run", ""))
                 step_2_run = str(build_steps[2].get("run", ""))
