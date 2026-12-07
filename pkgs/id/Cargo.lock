@@ -5261,6 +5261,7 @@ name = "id-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "axum",
  "blake3",
  "clap",
@@ -5291,6 +5292,7 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "redb 5.0.0",
+ "ring",
  "rpassword",
  "rustyline",
  "serde",
@@ -5724,6 +5726,7 @@ dependencies = [
  "base64 0.23.1",
  "comrak",
  "ed25519-dalek 3.0.0",
+ "flate2",
  "futures",
  "futures-lite",
  "futures-util",
@@ -5738,6 +5741,7 @@ dependencies = [
  "id-store",
  "id-sync",
  "id-worlds",
+ "image",
  "iroh",
  "iroh-base",
  "iroh-blobs",
