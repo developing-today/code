@@ -176,7 +176,7 @@ that reaches none says why: those are decisions, not gaps.
 | `history` | `catalog_history` | Generated from the operation table. |
 | `hook` | – | Reads the resolved `hooks` setting from the configuration chain on this machine. |
 | `init` | – | Writes a file into the current directory. |
-| `install` | – | Edits the current project's OpenCode host configuration. |
+| `install` | – | Edits the current project's host configuration for the named harness. |
 | `interactions` | `interactions_list`, `interactions_get` |  |
 | `log` / `logs` | `log_query`, `log_record` |  |
 | `ls` / `list` / `namespaces` | `namespaces` |  |
