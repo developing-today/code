@@ -46,3 +46,20 @@ unbounded profile).
   page size.
 - Building the indexes is part of `Snapshot::new` (fixture 2.45 s at
   10⁶, including generation).
+
+## Follow-up: the page stops once it knows more rows follow
+
+- run: [47856628788](https://github.com/developing-today/code/actions/runs/47856628788)
+  (branch head `8ad5fabe8`), same command and runner
+- change under test: the last pattern stops extending once it holds the
+  rows through the page's end plus one.
+
+| Assertions | hot_backlinks steps | p50 | p99 |
+|---|---|---|---|
+| 10⁴ | 101 (was 919) | 0.012 ms | 0.022 ms |
+| 10⁵ | 101 (was 4,383) | 0.011 ms | 0.067 ms |
+| 10⁶ | 101 (was 20,422) | 0.015 ms (was 19.2 ms) | 0.086 ms |
+
+Point, two-hop and path steps are unchanged (their results fit one
+page). The oracle again matched every query at 10⁴. A deep page still
+costs its offset, since a resume re-evaluates the rows before it.
