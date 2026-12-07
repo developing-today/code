@@ -281,49 +281,50 @@ it is — a valid world capability, minted by the host's admin with
 
 ## CLI Commands
 
-| Command        | Aliases                        | Description                                             |
-| -------------- | ------------------------------ | ------------------------------------------------------- |
-| `serve`        |                                | Start server for peer requests                          |
-| `publish`      |                                | Publish a program (world) on the running `id serve`     |
-| `unpublish`    |                                | Remove a dynamic publication from the running serve     |
-| `publications` |                                | List the running serve node's dynamic publications      |
-| `repl`         | `shell`                        | Interactive REPL with pipes and subshells               |
-| `put`          | `in`, `add`, `store`, `import` | Store files in blob store                               |
-| `put-hash`     |                                | Store content by hash only (no named tag)               |
-| `send`         |                                | Copy a file from one server to another                  |
-| `get`          |                                | Retrieve files by name or hash                          |
-| `get-hash`     |                                | Retrieve file by hash with explicit output path         |
-| `cat`          | `output`, `out`                | Output file content to stdout                           |
-| `show`         | `view`                         | Find file by pattern and output content                 |
-| `peek`         |                                | Preview with configurable head/tail lines               |
-| `find`         |                                | Find files by query, optionally output content          |
-| `search`       |                                | Search files and list all matches                       |
-| `list`         |                                | List all stored files                                   |
-| `tag`          | `label`, `link`                | Manage metadata tags on files                           |
-| `migrate-tags` | `migrate`                      | Add name/file auto-tags to existing files               |
-| `id`           |                                | Print local node public ID                              |
-| `key`          |                                | Export or import a passphrase-wrapped identity key      |
-| `keyset`       |                                | Show or change the identity's admin and device keys     |
-| `peers`        |                                | Discover and list known peers                           |
-| `world`        |                                | Mint invites for, and join, multiplayer worlds          |
-| `gallery`      |                                | Administer a program gallery directory                  |
-| `registry`     |                                | Browse, search and show worlds in registry lists        |
-| `petname`      |                                | List the petnames one owner gave, read-only             |
-| `login`        |                                | Login bindings, challenge proofs and key unlock         |
-| `match-audit`  |                                | Export and verify signed match-audit v0 logs            |
-| `walk`         |                                | The #9106 walking skeleton, driven by hand              |
-| `host`         |                                | Host mode: run a data root of worlds and operate it     |
-| `mcp`          |                                | Serve ID's general MCP gateway over stdio               |
-| `group`        |                                | Groups: create, policy, add, remove, roles, join        |
-| `delegate`     |                                | Grant a delegate a scope in a group                     |
-| `revoke`       |                                | Revoke a delegation by its grant event ID               |
-| `doc`          |                                | Publish documents; list events/frontier/history         |
-| `claim`        |                                | Tag claims on any subject (set, clear, search)          |
-| `compact`      |                                | Reclaim live-class event bytes (one retention pass)     |
-| `nav`          |                                | Navigate the typed object graph (links, threads, paths) |
-| `talk`         |                                | Talk pages: post on and list an object's discussion     |
-| `hosted`       |                                | Push to and pull from a hosted instance over the bridge |
-| `writer-sets`  |                                | Writer sets in the event store (show, expand, discover) |
+| Command         | Aliases                        | Description                                             |
+| --------------- | ------------------------------ | ------------------------------------------------------- |
+| `serve`         |                                | Start server for peer requests                          |
+| `publish`       |                                | Publish a program (world) on the running `id serve`     |
+| `unpublish`     |                                | Remove a dynamic publication from the running serve     |
+| `publications`  |                                | List the running serve node's dynamic publications      |
+| `repl`          | `shell`                        | Interactive REPL with pipes and subshells               |
+| `put`           | `in`, `add`, `store`, `import` | Store files in blob store                               |
+| `put-hash`      |                                | Store content by hash only (no named tag)               |
+| `send`          |                                | Copy a file from one server to another                  |
+| `get`           |                                | Retrieve files by name or hash                          |
+| `get-hash`      |                                | Retrieve file by hash with explicit output path         |
+| `cat`           | `output`, `out`                | Output file content to stdout                           |
+| `show`          | `view`                         | Find file by pattern and output content                 |
+| `peek`          |                                | Preview with configurable head/tail lines               |
+| `find`          |                                | Find files by query, optionally output content          |
+| `search`        |                                | Search files and list all matches                       |
+| `list`          |                                | List all stored files                                   |
+| `tag`           | `label`, `link`                | Manage metadata tags on files                           |
+| `migrate-tags`  | `migrate`                      | Add name/file auto-tags to existing files               |
+| `id`            |                                | Print local node public ID                              |
+| `key`           |                                | Export or import a passphrase-wrapped identity key      |
+| `keyset`        |                                | Show or change the identity's admin and device keys     |
+| `peers`         |                                | Discover and list known peers                           |
+| `world`         |                                | Mint invites for, and join, multiplayer worlds          |
+| `gallery`       |                                | Administer a program gallery directory                  |
+| `registry`      |                                | Browse, search and show worlds in registry lists        |
+| `shell-listing` |                                | Publish, inspect and attest signed shell listings       |
+| `petname`       |                                | List the petnames one owner gave, read-only             |
+| `login`         |                                | Login bindings, challenge proofs and key unlock         |
+| `match-audit`   |                                | Export and verify signed match-audit v0 logs            |
+| `walk`          |                                | The #9106 walking skeleton, driven by hand              |
+| `host`          |                                | Host mode: run a data root of worlds and operate it     |
+| `mcp`           |                                | Serve ID's general MCP gateway over stdio               |
+| `group`         |                                | Groups: create, policy, add, remove, roles, join        |
+| `delegate`      |                                | Grant a delegate a scope in a group                     |
+| `revoke`        |                                | Revoke a delegation by its grant event ID               |
+| `doc`           |                                | Publish documents; list events/frontier/history         |
+| `claim`         |                                | Tag claims on any subject (set, clear, search)          |
+| `compact`       |                                | Reclaim live-class event bytes (one retention pass)     |
+| `nav`           |                                | Navigate the typed object graph (links, threads, paths) |
+| `talk`          |                                | Talk pages: post on and list an object's discussion     |
+| `hosted`        |                                | Push to and pull from a hosted instance over the bridge |
+| `writer-sets`   |                                | Writer sets in the event store (show, expand, discover) |
 
 ### Tag Subcommands
 

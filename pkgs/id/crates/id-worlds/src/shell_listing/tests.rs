@@ -42,12 +42,12 @@ fn signed(listing: &ShellListing) -> SignedListing {
     .unwrap()
 }
 
-fn observed(registry: &str, listed: bool) -> Option<RegistryObservation> {
-    Some(RegistryObservation {
+fn observed(registry: &str, listed: bool) -> RegistryObservation {
+    RegistryObservation {
         registry: registry.to_owned(),
         observed_at: NOW - 60,
         listed,
-    })
+    }
 }
 
 fn reader<'a>(
@@ -84,7 +84,12 @@ fn inspect_fixture(listing: &ShellListing, reports: &[Vec<u8>]) -> ListingInspec
     let trusted = trusted();
     inspect(
         &signed(listing),
-        &reader(contract, &trusted, reports, observed("registry-a", true)),
+        &reader(
+            contract,
+            &trusted,
+            reports,
+            Some(observed("registry-a", true)),
+        ),
     )
 }
 
@@ -172,11 +177,16 @@ fn a_local_file_and_two_independent_registries_give_the_same_reading() {
     };
     let on_open = inspect(
         &from_open,
-        &reader(contract, &trusted, &reports, observed("open", true)),
+        &reader(contract, &trusted, &reports, Some(observed("open", true))),
     );
     let on_curated = inspect(
         &from_curated,
-        &reader(contract, &trusted, &reports, observed("curated", true)),
+        &reader(
+            contract,
+            &trusted,
+            &reports,
+            Some(observed("curated", true)),
+        ),
     );
     assert_eq!(on_open.observed, Some(("open".to_owned(), NOW - 60)));
     assert_eq!(semantics(on_open.clone()), semantics(on_curated));
@@ -217,7 +227,7 @@ fn delisting_on_one_registry_leaves_the_other_and_the_local_copy() {
             contract,
             &trusted,
             &reports,
-            observed("first", first.get(&content_hash).is_some()),
+            Some(observed("first", first.get(&content_hash).is_some())),
         ),
     );
     let on_second = inspect(
@@ -226,7 +236,7 @@ fn delisting_on_one_registry_leaves_the_other_and_the_local_copy() {
             contract,
             &trusted,
             &reports,
-            observed("second", second.get(&content_hash).is_some()),
+            Some(observed("second", second.get(&content_hash).is_some())),
         ),
     );
     assert_eq!(on_first.listed, Some(false));
@@ -270,7 +280,12 @@ fn an_unknown_publisher_is_attributable_but_not_shown_as_compatible() {
     let reports = report_bytes();
     let inspection = inspect(
         &signed(&listing()),
-        &reader(contract, &nobody, &reports, observed("registry-a", true)),
+        &reader(
+            contract,
+            &nobody,
+            &reports,
+            Some(observed("registry-a", true)),
+        ),
     );
     assert_eq!(inspection.standing, PublisherStanding::Unknown);
     assert_eq!(inspection.publisher, publisher_hex());

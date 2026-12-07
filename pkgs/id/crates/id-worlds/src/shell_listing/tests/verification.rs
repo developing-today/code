@@ -34,7 +34,12 @@ fn inspect_with(
 ) -> ListingInspection {
     let contract = ShellContract::embedded().unwrap();
     let trusted = trusted();
-    let mut context = reader(contract, &trusted, reports, observed("registry-a", true));
+    let mut context = reader(
+        contract,
+        &trusted,
+        reports,
+        Some(observed("registry-a", true)),
+    );
     context.trusted_verifiers = trusted_verifiers;
     context.verifications = verifications;
     inspect(&signed(listing), &context)
