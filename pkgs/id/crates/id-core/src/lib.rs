@@ -71,6 +71,7 @@ pub mod presentation_asset;
 pub mod presentation_fallback;
 pub mod presentation_filter;
 pub mod presentation_policy;
+pub mod recovery_codes;
 pub mod rejection;
 pub mod residency;
 pub mod residency_inventory;
