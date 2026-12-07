@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
     OfferedInput, OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RunSpec, Scale, Surface,
-    Target, Workload, healthy_within, no_wedge, pad_json_to, run,
+    Target, Workload, healthy_within, no_wedge, pad_json_to, run, state_bounded,
 };
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
@@ -673,6 +673,15 @@ async fn probe_fresh_session(world: WorldHandle, addr: SocketAddr) -> Result<(),
     Ok(())
 }
 
+/// Record §5 `state_bounded` for the garbage scenario: refused frames
+/// are not retained, so the world holds no more than before.
+const GARBAGE_STATE_BOUND: u64 = 0;
+
+/// Record §5 `state_bounded` for the churn scenario: sessions joined
+/// with already-issued capabilities and then closed add nothing the
+/// world keeps.
+const CHURN_STATE_BOUND: u64 = 0;
+
 /// The probe interval `no_wedge` holds the queues empty for: one
 /// canary interval.
 const NO_WEDGE_PROBE: Duration = Duration::from_secs(1);
@@ -698,6 +707,31 @@ fn assert_no_wedge(fixture: &WsFixture, drain_within: Duration) {
     );
     println!("loadgen-no-wedge drained={drained:?}");
     assert!(drained.is_ok(), "{drained:?}");
+}
+
+/// The world state record §5 `state_bounded` measures on this
+/// surface: the full host view a joining client's snapshot is cut
+/// from (participants and retained events), serialized, plus the
+/// bytes accepted for sending and not yet delivered.
+async fn state_footprint(world: WorldHandle) -> u64 {
+    let (snapshot, _) = world.host_view().await.unwrap();
+    let held = serde_json::to_vec(&snapshot).unwrap().len();
+    let metrics = world.metrics().await.unwrap();
+    u64::try_from(held).unwrap() + metrics.outbound.queued_bytes
+}
+
+/// Wait until the hub holds at most `sessions` live sessions, so a
+/// measure taken next sees the attack's connections closed.
+fn await_sessions_at_most(fixture: &WsFixture, sessions: u64, within: Duration) {
+    let start = Instant::now();
+    while live_sessions(&fixture.hub) > sessions {
+        assert!(
+            start.elapsed() < within,
+            "{} sessions still live after {within:?}",
+            live_sessions(&fixture.hub)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 async fn current_sequence(world: &WorldHandle, observer: &JoinCapability) -> u64 {
@@ -727,7 +761,7 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
     let world = fixture.world.clone();
     let addr = fixture.addr;
 
-    let (offered, counts, examples, closed, canary, lateness, sequences) =
+    let (offered, counts, examples, closed, canary, lateness, sequences, footprint) =
         fixture.runtime.block_on(async move {
             let (_, observer) = world
                 .issue("loadgen-observer".to_owned(), WorldScopes::GUEST)
@@ -766,6 +800,7 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
                     .await
                     .unwrap();
             let before = current_sequence(&world, &observer).await;
+            let footprint = state_footprint(world.clone()).await;
 
             // The attack phase: offers go out on schedule whatever the
             // answers are; a writer per session keeps one slow socket
@@ -827,6 +862,7 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
                 canary,
                 lateness,
                 (before, after),
+                footprint,
             )
         });
 
@@ -868,6 +904,17 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
     // its valid frame is answered inside the window.
     // The queues the attack filled drain and stay drained.
     assert_no_wedge(&fixture, GARBAGE_RECOVERY);
+    // Once its connections close, the attack left no state behind
+    // (record §5 `state_bounded`).
+    await_sessions_at_most(&fixture, 0, GARBAGE_RECOVERY);
+    let settled = fixture
+        .runtime
+        .block_on(state_footprint(fixture.world.clone()));
+    let grown = state_bounded(footprint, settled, GARBAGE_STATE_BOUND);
+    println!(
+        "loadgen-state-bounded baseline_bytes={footprint} settled_bytes={settled} growth={grown:?}"
+    );
+    assert!(grown.is_ok(), "{grown:?}");
     let recovered = healthy_within(GARBAGE_RECOVERY, Duration::from_millis(200), || {
         fixture
             .runtime
@@ -1017,6 +1064,7 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
             pool.push(capability.expose().to_owned());
         }
         let baseline = live_sessions(&hub);
+        let footprint = state_footprint(world.clone()).await;
 
         // The attack phase: attempts start on schedule, each in its
         // own task, whatever the earlier ones are doing.
@@ -1081,6 +1129,7 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
             settled = live_sessions(&hub);
         }
         let settled_after = recovery_start.elapsed();
+        let footprint = (footprint, state_footprint(world.clone()).await);
 
         // Every maintained session still answers.
         let mut unusable = 0_u32;
@@ -1124,6 +1173,7 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
             settled_after,
             unusable,
             dropped,
+            footprint,
         }
     });
 
@@ -1158,6 +1208,14 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
         outcome.settled, outcome.baseline,
         "live sessions did not return to baseline within {CHURN_RECOVERY:?}"
     );
+    // The churned sessions left no state behind once they closed
+    // (record §5 `state_bounded`).
+    let (footprint, settled) = outcome.footprint;
+    let grown = state_bounded(footprint, settled, CHURN_STATE_BOUND);
+    println!(
+        "loadgen-state-bounded baseline_bytes={footprint} settled_bytes={settled} growth={grown:?}"
+    );
+    assert!(grown.is_ok(), "{grown:?}");
     // And a fresh session is healthy afterwards.
     // The queues the attack filled drain and stay drained.
     assert_no_wedge(&fixture, CHURN_RECOVERY);
@@ -1181,6 +1239,9 @@ struct ChurnOutcome {
     settled_after: Duration,
     unusable: u32,
     dropped: u64,
+    /// The record §5 `state_bounded` measure at the baseline and once
+    /// the transient sessions settled.
+    footprint: (u64, u64),
 }
 
 // ---------------------------------------------------------------------

@@ -966,6 +966,26 @@ pub fn no_wedge(
     }
 }
 
+/// The record §5 `state_bounded(<bytes>)` assertion: once the attack's
+/// connections close, the server state the surface can measure has
+/// grown by at most `bound` bytes over `baseline`, the same measure
+/// taken before the attack. The result is the growth; state that
+/// shrank counts as none.
+///
+/// # Errors
+///
+/// A message naming the growth, the bound and both measures when the
+/// growth is over the bound.
+pub fn state_bounded(baseline: u64, settled: u64, bound: u64) -> Result<u64, String> {
+    let growth = settled.saturating_sub(baseline);
+    if growth > bound {
+        return Err(format!(
+            "state grew {growth} bytes ({baseline} -> {settled}), over the {bound}-byte bound"
+        ));
+    }
+    Ok(growth)
+}
+
 /// The record §5 `healthy_within(<duration>)` assertion: retry the
 /// honest probe until it succeeds or the window closes. Returns how
 /// long recovery took, or the last probe failure.
