@@ -217,8 +217,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
             let _ = write!(
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
-                 <input type=\"hidden\" name=\"action\" value=\"{}\">\
-                 <button type=\"submit\">{}</button></form>",
+                 <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
                 escape_html(&opts.action_route),
                 escape_html(&act.action),
                 escape_html(&act.label),
@@ -303,15 +302,37 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</a>");
             }
             "form" => {
-                let action = attrs
-                    .get("action")
-                    .and_then(|u| sanitize_url(u))
-                    .unwrap_or_else(|| opts.action_route.clone());
-                let _ = write!(
-                    out,
-                    "<form method=\"post\" action=\"{}\">",
-                    escape_html(&action)
-                );
+                let raw_action = attrs.get("action").map(String::as_str);
+                let (action, logical_action) = match raw_action {
+                    Some(u)
+                        if u.starts_with('/')
+                            || u.starts_with("http://")
+                            || u.starts_with("https://") =>
+                    {
+                        (
+                            sanitize_url(u).unwrap_or_else(|| opts.action_route.clone()),
+                            None,
+                        )
+                    }
+                    Some(logical) if !logical.is_empty() => {
+                        (opts.action_route.clone(), Some(logical))
+                    }
+                    _ => (opts.action_route.clone(), None),
+                };
+                if let Some(logical) = logical_action {
+                    let _ = write!(
+                        out,
+                        "<form method=\"post\" action=\"{}\" data-action=\"{}\">",
+                        escape_html(&action),
+                        escape_html(logical),
+                    );
+                } else {
+                    let _ = write!(
+                        out,
+                        "<form method=\"post\" action=\"{}\">",
+                        escape_html(&action),
+                    );
+                }
                 for child in children {
                     lower_html_node(child, opts, out);
                 }
@@ -331,13 +352,31 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     _ => "text",
                 };
                 let value = attrs.get("value").map(String::as_str).unwrap_or("");
+                let slug: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect();
+                let field_id = if slug.is_empty() {
+                    "id-field-input".to_owned()
+                } else {
+                    format!("id-field-{slug}")
+                };
                 let _ = write!(
                     out,
-                    "<label>{}: <input type=\"{}\" name=\"{}\" value=\"{}\"></label>",
+                    "<label for=\"{}\">{}: </label><input id=\"{}\" type=\"{}\" name=\"{}\" value=\"{}\" aria-label=\"{}\">",
+                    escape_html(&field_id),
                     escape_html(label),
+                    escape_html(&field_id),
                     input_type,
                     escape_html(name),
                     escape_html(value),
+                    escape_html(label),
                 );
             }
             "button" => {
@@ -374,7 +413,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .get("fallback")
                     .map(String::as_str)
                     .unwrap_or("Interactive app");
-                if embed_kind.eq_ignore_ascii_case("wasm") {
+                if embed_kind.eq_ignore_ascii_case("wasm") && opts.wasm_embed_script.is_some() {
                     let _ = write!(
                         out,
                         "<roc-wasm-app data-app=\"{}\" data-slot=\"{}\" data-mode=\"{}\" src=\"{}\">\
@@ -1155,5 +1194,62 @@ mod tests {
                 true
             )]
         );
+    }
+
+    #[test]
+    fn native_zero_wasm_lowering_labels_inputs_and_suppresses_wasm_embed() {
+        let doc = SemanticDoc {
+            title: "Sheets".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "form".into(),
+                        attrs: BTreeMap::from([("action".into(), "set_cell".into())]),
+                        text: None,
+                        children: vec![SemanticDocNode::Element {
+                            kind: "field".into(),
+                            attrs: BTreeMap::from([
+                                ("name".into(), "cell".into()),
+                                ("label".into(), "Cell".into()),
+                            ]),
+                            text: None,
+                            children: vec![],
+                        }],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "embed-slot".into(),
+                        attrs: BTreeMap::from([
+                            ("kind".into(), "wasm".into()),
+                            ("app".into(), "chess".into()),
+                            ("fallback".into(), "Chess Semantic Fallback".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                ],
+            },
+            actions: vec![SemanticDocAction {
+                id: "next".into(),
+                action: "next".into(),
+                label: "Next".into(),
+            }],
+        };
+
+        let opts = HtmlLowerOptions {
+            action_route: "/native/sheets".to_owned(),
+            full_document: false,
+            wasm_embed_script: None,
+        };
+        let html = lower_semantic_html(&doc, &opts);
+        assert!(html.contains("<form method=\"post\" action=\"/native/sheets\" data-action=\"set_cell\">"));
+        assert!(html.contains("<label for=\"id-field-cell\">Cell: </label><input id=\"id-field-cell\" type=\"text\" name=\"cell\" value=\"\" aria-label=\"Cell\">"));
+        assert!(html.contains("<button type=\"submit\" name=\"action\" value=\"next\">Next</button>"));
+        assert!(!html.contains("<input type=\"hidden\""));
+        assert!(!html.contains("<roc-wasm-app"));
+        assert!(!html.contains(".wasm"));
+        assert!(html.contains("Chess Semantic Fallback"));
     }
 }

@@ -153,7 +153,7 @@ pub fn byte_range_to_chunks(range: ByteRange) -> (u64, u64) {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::holders::HeldRanges;

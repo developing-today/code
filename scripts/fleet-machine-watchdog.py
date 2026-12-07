@@ -73,6 +73,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -223,7 +224,10 @@ def run_probe(record, transport, fleet_cmd, now):
         except (OSError, subprocess.TimeoutExpired) as exc:
             return None, f"local probe failed to run: {exc}"
     else:
-        exports = " ".join(f"{k}={v}" for k, v in env.items())
+        # Every value crosses a remote shell as data: quoted, never parsed
+        # (code#20506). The registry is reviewed, but a stray `;` or `$(...)`
+        # in a value must not run on the target host.
+        exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
         payload = base64.b64encode(PROBE_PY.encode()).decode()
         remote = f"{exports} python3 -c \"import base64,sys; exec(base64.b64decode('{payload}'))\""
         try:
