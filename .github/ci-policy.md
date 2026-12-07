@@ -228,3 +228,29 @@ current-main SHA; then remove the exception in a follow-up PR. Never
 add a wildcard or a standing "skip gate" switch. The normal recovery
 path for missing or red checks is to fix forward on main, wait for all
 watched checks to succeed, and tag that green main head.
+
+## Action pinning (2026-12-06, #20540)
+
+Every external GitHub Action referenced from `.github/workflows/` or
+`.github/actions/` is pinned to a full commit SHA, with the version it
+resolves to recorded in a trailing comment:
+
+```yaml
+uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+One action name carries exactly one ref across the whole tree. Mutable
+refs (`@v7`, `@v7.1.0`, `@main`, …) are not used for external actions:
+a major tag can be re-pointed upstream, so a tag-pinned workflow does
+not necessarily run the code this repo reviewed, and two forms of the
+same action defeat Dependabot-style reconciliation. When bumping an
+action, change the SHA and the version comment together, everywhere
+that action appears.
+
+Documented exceptions — the ref is not a version pin:
+
+- `dtolnay/rust-toolchain@stable` / `@<version>`: the ref selects the
+  Rust toolchain the action installs; it is an input, not a pin.
+- Local path actions (`./.github/actions/…`, `./.pm-central/…`) and
+  same-repo reusable-workflow refs: they resolve inside this repo, so
+  no external code is fetched by ref.
