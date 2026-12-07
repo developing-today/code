@@ -120,6 +120,26 @@ resurrect-on-refused-reference path in replication. Planning costs
 about 1.4 µs per candidate blob. Transfer time is modelled, not
 measured.
 
+## Graph query cost by graph size (cliff 2, measured 2026-12-07)
+
+The `graph_query_fanout` workload (#18847) runs four query shapes
+through `id_core::graph::query::run` over a generated graph of 10⁴,
+10⁵ and 10⁶ assertions (out-degree 8, in-degree skewed toward one hot
+object). It uses the deployment `Profile::INITIAL` and the same profile
+with no step budget. Full record:
+[results file](../../benches/results/2026-12-07T13-30Z-graph-query-fanout-cliff2.md).
+
+The engine scans every assertion once per partial row, so a point
+lookup costs N steps, two hops 9N and a three-step path 7N, whatever
+the result size. Each step costs about 30 to 80 ns on a CI-class
+runner: 3.3 ms p50 for a point lookup at 10⁵ assertions, 70 ms for two
+hops. The cliff is the deployment step budget of 10⁶. At 10⁶
+assertions every two-hop and path query is refused (40 of 40 each), and
+a point lookup uses the whole budget at 63 ms p50. The brute-force
+oracle matched at 10⁴. Standing subscriptions have no surface on `main`
+and are not measured. A subject index, plus an object index for
+backlinks, would make cost follow the matches instead of the graph.
+
 ## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
 
 The `many_worlds` workload (#18847) was swept by active world
