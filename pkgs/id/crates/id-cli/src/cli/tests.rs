@@ -4143,3 +4143,53 @@ fn test_cli_parse_hosted_rejects_bad_targets() {
     assert!(parse("https://id.example", "0123456789ABCDEF0123456789ABCDEF").is_err());
     assert!(parse("https://id.example", "abc").is_err());
 }
+
+fn parse_mcp(args: &[&str]) -> Result<McpCommand, clap::Error> {
+    let mut argv = vec!["id", "mcp", "serve"];
+    argv.extend_from_slice(args);
+    match Cli::try_parse_from(argv)?.command {
+        Some(Command::Mcp(command)) => Ok(command),
+        other => panic!("expected `mcp`, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_cli_parse_mcp_serve_board_view() {
+    let board = "a".repeat(64);
+    let McpCommand::Serve {
+        nav,
+        board_store,
+        board: parsed,
+        hide,
+        mute,
+        ..
+    } = parse_mcp(&[
+        "--nav",
+        "--board-store",
+        "boards.sqlite",
+        "--board",
+        &board,
+        "--hide",
+        "h1",
+        "--hide",
+        "h2",
+        "--mute",
+        "k1",
+    ])
+    .expect("board view parses");
+    assert!(nav);
+    assert_eq!(board_store, Some(std::path::PathBuf::from("boards.sqlite")));
+    assert_eq!(parsed.as_deref(), Some(board.as_str()));
+    assert_eq!(hide, ["h1", "h2"]);
+    assert_eq!(mute, ["k1"]);
+
+    let McpCommand::Serve { board_store, .. } = parse_mcp(&["--nav"]).expect("bare nav parses");
+    assert!(board_store.is_none());
+
+    // The board view only joins id_nav, names its board, and layers need a board.
+    assert!(parse_mcp(&["--board-store", "s", "--board", &board]).is_err());
+    assert!(parse_mcp(&["--nav", "--board-store", "s"]).is_err());
+    assert!(parse_mcp(&["--nav", "--board", &board]).is_err());
+    assert!(parse_mcp(&["--nav", "--hide", "h1"]).is_err());
+    assert!(parse_mcp(&["--nav", "--mute", "k1"]).is_err());
+}

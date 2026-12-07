@@ -537,7 +537,29 @@ async fn main() -> Result<()> {
         }
         Some(Command::Walk(command)) => id::commands::cmd_walk(command).await,
         Some(Command::Host(command)) => id::commands::cmd_host(command).await,
-        Some(Command::Mcp(command)) => id::commands::cmd_mcp(cli.event_store, command).await,
+        Some(Command::Mcp(command)) => {
+            let extend: Option<id::commands::NavExtend> = match &command {
+                id::cli::McpCommand::Serve {
+                    board_store: Some(store),
+                    board: Some(board),
+                    hide,
+                    mute,
+                    ..
+                } => {
+                    let store = store.clone();
+                    let request = id::boards::BoardNavRequest {
+                        board: board.clone(),
+                        hide: hide.clone(),
+                        mute: mute.clone(),
+                    };
+                    Some(Box::new(move |notes| {
+                        id::boards::navigate_board_store(notes, &store, &request)
+                    }))
+                }
+                _ => None,
+            };
+            id::commands::cmd_mcp_with(cli.event_store, command, extend).await
+        }
         #[cfg(feature = "world-state")]
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
         #[cfg(not(feature = "world-state"))]

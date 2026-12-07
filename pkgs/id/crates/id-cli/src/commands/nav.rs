@@ -65,18 +65,36 @@ pub fn graph_answer(graph: &NavGraph, args: &NavArgs) -> WireResponse {
     navigation_wire::execute(graph, &args.to_request(), &|_| true, &Bounds::default())
 }
 
+/// What a host adds to the note graph before a navigation request runs:
+/// the `id` binary's board adapter adds a board's composed view.
+pub type NavExtend = Box<dyn Fn(NavGraph) -> anyhow::Result<NavGraph>>;
+
 /// The agent surface's graph (#7612): this node's note graph, projected
 /// fresh for every tool call, so an agent walks exactly what `id nav`
 /// walks over the same store.
 pub struct EventStoreNav {
     events: LocalEvents,
+    extend: Option<NavExtend>,
 }
 
 impl EventStoreNav {
     /// Serve the note graph of `events`.
     #[must_use]
     pub const fn new(events: LocalEvents) -> Self {
-        Self { events }
+        Self {
+            events,
+            extend: None,
+        }
+    }
+
+    /// Serve the note graph of `events` with what `extend` adds, run
+    /// again for every call so each call reads one fresh snapshot.
+    #[must_use]
+    pub fn with_extend(events: LocalEvents, extend: NavExtend) -> Self {
+        Self {
+            events,
+            extend: Some(extend),
+        }
     }
 }
 
@@ -88,9 +106,14 @@ impl std::fmt::Debug for EventStoreNav {
 
 impl McpNavSource for EventStoreNav {
     fn graph(&self) -> Result<NavGraph, String> {
-        self.events
+        let notes = self
+            .events
             .note_navigation()
-            .map_err(|e| format!("projecting the note graph: {e:#}"))
+            .map_err(|e| format!("projecting the note graph: {e:#}"))?;
+        match &self.extend {
+            Some(extend) => extend(notes).map_err(|e| format!("adding the board view: {e:#}")),
+            None => Ok(notes),
+        }
     }
 }
 
