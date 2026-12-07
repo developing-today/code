@@ -51,7 +51,7 @@
 //! shape and profile, default 40). `--quick` runs 2,000 assertions and
 //! 8 queries.
 
-use super::*;
+use super::{Instant, Result, ensure, mw_env, percentile};
 
 use id_core::graph::query::{
     GraphReadPolicy, Profile, Query, QueryError, Snapshot, StoredAssertion, TermPattern,
@@ -90,6 +90,7 @@ fn gq_predicate(index: u64) -> Term {
 
 /// A uniform value in `[0, 1)` from `index` (splitmix64), stable across
 /// runs.
+#[allow(clippy::cast_precision_loss)]
 fn gq_uniform(index: u64) -> f64 {
     let mut z = index.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -99,6 +100,11 @@ fn gq_uniform(index: u64) -> f64 {
 }
 
 /// The fixture's edges as `(subject, predicate, object)` node indices.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 fn gq_edges(assertions: u64) -> Vec<(u64, u64, u64)> {
     let nodes = (assertions / GQ_DEGREE).max(1);
     (0..assertions)
@@ -142,7 +148,7 @@ fn gq_var(name: &str) -> Result<Variable> {
     Variable::new(name).map_err(|error| anyhow::anyhow!("variable {name}: {error:?}"))
 }
 
-fn gq_pattern(
+const fn gq_pattern(
     subject: TermPattern,
     predicate: Option<TermPattern>,
     object: TermPattern,
@@ -320,9 +326,9 @@ pub fn bench_graph_query_fanout(quick: bool) -> Result<()> {
                     continue;
                 }
                 let check_oracle = assertions == smallest && profile_name == "unbounded";
-                let mut latencies = Vec::with_capacity(queries as usize);
-                let mut steps = Vec::with_capacity(queries as usize);
-                let mut rows = Vec::with_capacity(queries as usize);
+                let mut latencies = Vec::with_capacity(usize::try_from(queries).unwrap_or(0));
+                let mut steps = Vec::with_capacity(usize::try_from(queries).unwrap_or(0));
+                let mut rows = Vec::with_capacity(usize::try_from(queries).unwrap_or(0));
                 let mut refused = 0u64;
                 let mut refused_at_steps = 0u64;
                 let mut oracle_ok = 0u64;
