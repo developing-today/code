@@ -1058,12 +1058,16 @@ mod tests {
 
     /// Journal bytes whose install entry names `module_hash`:
     /// a `Created` header, a `BuilderInstalled` for the hash, and a
-    /// capability grant.
+    /// capability grant. The header version is
+    /// `JOURNAL_VERSION_EXECUTION_PROFILE` (2), the version
+    /// `BuilderInstalled` entries require.
+    const MODULE_JOURNAL_VERSION: u32 = 2;
+
     fn journal_payload_with_module(module_hash: &str) -> Vec<u8> {
         let entries = [
             JournalEntry::Created {
                 world_id: WORLD.to_string(),
-                version: 1,
+                version: MODULE_JOURNAL_VERSION,
             },
             JournalEntry::BuilderInstalled {
                 by: 0,
@@ -1087,21 +1091,41 @@ mod tests {
         wasm: &[u8],
     ) -> Result<ReceiverProgress, ReceiverError> {
         let source = source_of(key);
-        let envelope =
-            ReplicationEnvelope::snapshot(WORLD, source, 1, nonce, [0; 32], payload.to_vec())
-                .unwrap();
+        let envelope = ReplicationEnvelope::snapshot(
+            WORLD,
+            source,
+            MODULE_JOURNAL_VERSION,
+            nonce,
+            [0; 32],
+            payload.to_vec(),
+        )
+        .unwrap();
         let cursor = envelope.cursor_after;
         let frame = sign(envelope, key);
         let mut prev = frame_digest(&frame);
         receiver.accept_frame(&frame).unwrap();
         for chunk in wasm.chunks(4) {
-            let module =
-                ReplicationEnvelope::module(WORLD, source, 1, nonce, cursor, prev, chunk.to_vec());
+            let module = ReplicationEnvelope::module(
+                WORLD,
+                source,
+                MODULE_JOURNAL_VERSION,
+                nonce,
+                cursor,
+                prev,
+                chunk.to_vec(),
+            );
             let frame = sign(module, key);
             prev = frame_digest(&frame);
             receiver.accept_frame(&frame).unwrap();
         }
-        let terminal = ReplicationEnvelope::terminal(WORLD, source, 1, nonce, cursor, prev);
+        let terminal = ReplicationEnvelope::terminal(
+            WORLD,
+            source,
+            MODULE_JOURNAL_VERSION,
+            nonce,
+            cursor,
+            prev,
+        );
         receiver.accept_frame(&sign(terminal, key))
     }
 
@@ -1155,11 +1179,12 @@ mod tests {
             "unexpected error: {error:?}"
         );
         assert_eq!(receiver.read_journal().unwrap(), first);
-        assert!(!dir
-            .path()
-            .join("modules")
-            .join(format!("{hash_b}.wasm"))
-            .exists());
+        assert!(
+            !dir.path()
+                .join("modules")
+                .join(format!("{hash_b}.wasm"))
+                .exists()
+        );
     }
 
     #[test]
