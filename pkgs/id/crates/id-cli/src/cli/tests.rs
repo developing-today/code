@@ -4145,9 +4145,9 @@ fn test_cli_parse_hosted_rejects_bad_targets() {
 }
 
 fn parse_mcp(args: &[&str]) -> Result<McpCommand, clap::Error> {
-    let mut argv = vec!["id", "mcp", "serve"];
-    argv.extend_from_slice(args);
-    match Cli::try_parse_from(argv)?.command {
+    let mut line = vec!["id", "mcp", "serve"];
+    line.extend_from_slice(args);
+    match Cli::try_parse_from(line)?.command {
         Some(Command::Mcp(command)) => Ok(command),
         other => panic!("expected `mcp`, got {other:?}"),
     }
@@ -4178,7 +4178,7 @@ fn test_cli_parse_mcp_serve_board_view() {
     ])
     .expect("board view parses");
     assert!(nav);
-    assert_eq!(board_store, Some(std::path::PathBuf::from("boards.sqlite")));
+    assert_eq!(board_store, Some(PathBuf::from("boards.sqlite")));
     assert_eq!(parsed.as_deref(), Some(board.as_str()));
     assert_eq!(hide, ["h1", "h2"]);
     assert_eq!(mute, ["k1"]);

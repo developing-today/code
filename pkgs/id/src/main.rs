@@ -556,7 +556,7 @@ async fn main() -> Result<()> {
                         id::boards::navigate_board_store(notes, &store, &request)
                     }))
                 }
-                _ => None,
+                id::cli::McpCommand::Serve { .. } => None,
             };
             id::commands::cmd_mcp_with(cli.event_store, command, extend).await
         }
