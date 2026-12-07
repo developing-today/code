@@ -3,8 +3,13 @@
 //!
 //! ```text
 //! id-tui-shell --node <node-id> --capability <cap> [--world <name>]
+//!              [--module-hash <hash> [--release-identity <id>]]
 //!              [--addr <ip:port>]... [--no-relay]
 //! ```
+//!
+//! A host with an active module admits only joins that name that
+//! module (#19253): pass the module hash (and, for a signed bundle,
+//! the release identity) you verified with `--module-hash`.
 //!
 //! Dials the world host the way `id world join` does, joins with the
 //! capability, and runs [`App`] in the terminal: host frames and keys
@@ -20,6 +25,7 @@ use anyhow::{Context, Result, bail};
 use id::frames::{read_frame, write_frame};
 use id::world_net::{WorldClient, route_frame};
 use id_tui_shell::app::{App, Input, Step};
+use id_tui_shell::frames::ModuleIdentity;
 use id_tui_shell::term;
 use iroh::endpoint::{RecvStream, RelayMode, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
@@ -30,7 +36,8 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 const USAGE: &str = "usage: id-tui-shell --node <node-id> --capability <cap> \
-                     [--world <name>] [--addr <ip:port>]... [--no-relay]";
+                     [--world <name>] [--module-hash <hash> [--release-identity <id>]] \
+                     [--addr <ip:port>]... [--no-relay]";
 
 /// How many times a dropped session is redialed before the shell gives
 /// up, and the longest wait between tries.
@@ -43,6 +50,8 @@ struct Args {
     node: String,
     capability: String,
     world: Option<String>,
+    module_hash: Option<String>,
+    release_identity: Option<String>,
     addrs: Vec<SocketAddr>,
     no_relay: bool,
 }
@@ -59,6 +68,8 @@ fn parse_args() -> Result<Args> {
             "--node" => args.node = value("--node")?,
             "--capability" => args.capability = value("--capability")?,
             "--world" => args.world = Some(value("--world")?),
+            "--module-hash" => args.module_hash = Some(value("--module-hash")?),
+            "--release-identity" => args.release_identity = Some(value("--release-identity")?),
             "--addr" => {
                 let text = value("--addr")?;
                 args.addrs.push(
@@ -72,6 +83,9 @@ fn parse_args() -> Result<Args> {
     }
     if args.node.is_empty() || args.capability.is_empty() {
         bail!("--node and --capability are required\n{USAGE}");
+    }
+    if args.release_identity.is_some() && args.module_hash.is_none() {
+        bail!("--release-identity needs --module-hash\n{USAGE}");
     }
     Ok(args)
 }
@@ -191,7 +205,16 @@ async fn run(
     messages: &mut mpsc::UnboundedReceiver<Message>,
 ) -> Result<()> {
     let world = args.world.as_deref();
-    let mut app = App::new(&args.capability);
+    let mut app = match &args.module_hash {
+        Some(module_hash) => App::with_module_identity(
+            &args.capability,
+            ModuleIdentity {
+                module_hash: module_hash.clone(),
+                release_identity: args.release_identity.clone(),
+            },
+        ),
+        None => App::new(&args.capability),
+    };
     let size = terminal.size()?;
     let mut generation = 0;
     let mut connection = open(
