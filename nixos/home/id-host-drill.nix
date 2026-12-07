@@ -4,18 +4,19 @@
 {
   config,
   lib,
-  inputs,
-  system,
   ...
 }:
 let
   cfg = config.services.id-host-drill;
-  idPackage = inputs.self.packages.${system}.id-web;
   defaultDataRoot = "${config.home.homeDirectory}/.local/share/id/host";
 in
 {
   options.services.id-host-drill = {
     enable = lib.mkEnableOption "the twice-weekly ID host restore drill";
+    package = lib.mkOption {
+      type = lib.types.package;
+      description = "Package providing the id binary run by the drill. Set by the host config: Home Manager modules do not receive the flake inputs/system module arguments, so the package is plumbed in as an option (fix for the verified eval failure at PR head f00e6c85, run 47796610854: attribute 'inputs' missing).";
+    };
     dataRoot = lib.mkOption {
       type = lib.types.str;
       default = defaultDataRoot;
@@ -31,7 +32,7 @@ in
       };
       Service = {
         Type = "oneshot";
-        ExecStart = "${idPackage}/bin/id host drill-all ${cfg.dataRoot}";
+        ExecStart = "${cfg.package}/bin/id host drill-all ${cfg.dataRoot}";
       };
     };
 

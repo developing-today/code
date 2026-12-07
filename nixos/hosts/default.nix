@@ -187,6 +187,7 @@ in
         home-manager.users.user = {
           imports = [ ../home/id-host-drill.nix ];
           services.id-host-drill.enable = true;
+          services.id-host-drill.package = inputs.self.packages.x86_64-linux.id-web;
         };
       }
       {
