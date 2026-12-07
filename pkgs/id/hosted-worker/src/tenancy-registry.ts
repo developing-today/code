@@ -18,6 +18,9 @@ export interface RegistryBinding {
   bindingId: string;
   bindingStatus: string;
   accountState: string;
+  /** The provisioned per-tenant D1 id, or null for legacy tenants. */
+  tenantDatabaseId?: string | null;
+  tenantBackend?: string | null;
   /** The tenant's lifecycle state as the central `tenant_db` row
    * records it (#15538), or null when the binding has no tenant
    * row yet. Present on `binding()` reads; the front door refuses
@@ -34,6 +37,7 @@ export interface TenantGateProjection {
   participantKind: string;
   jurisdiction: string;
   backend: string;
+  databaseId: string | null;
   state: string;
   schemaVersion: number;
   createdAt: string;
@@ -84,6 +88,8 @@ type RegistryRow = Record<string, unknown> & {
   binding_status: string;
   account_state: string;
   tenant_state?: string | null;
+  tenant_database_id?: string | null;
+  tenant_backend?: string | null;
 };
 
 type AccountRow = Record<string, unknown> & {
@@ -105,22 +111,28 @@ const LOOKUP_BINDING = `
   SELECT b.binding_id AS binding_id,
          b.status AS binding_status,
          a.state AS account_state,
-         t.state AS tenant_state
+         t.state AS tenant_state,
+         t.database_id AS tenant_database_id,
+         t.backend AS tenant_backend
     FROM binding b
     JOIN account a ON a.account_id = b.account_id
     LEFT JOIN tenant_db t ON t.tenant_id = b.binding_id
    WHERE b.binding_id = ?
 `;
 
-// The central row is keyed by tenant id (= binding id). The first
-// publish creates it; later ones move only the lifecycle fields.
+// The central row is keyed by tenant id (= binding id). A lifecycle
+// publish also refreshes the backend and D1 id used by the data-plane
+// dispatcher; a D1 id is an identifier, never a credential.
 const UPSERT_TENANT_GATE = `
-  INSERT INTO tenant_db (tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction, backend, state, schema_version, created_at, deleted_at)
-  VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
+  INSERT INTO tenant_db (tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction, backend, state, schema_version, created_at, deleted_at, database_id)
+  VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(tenant_id) DO UPDATE SET
+    jurisdiction = excluded.jurisdiction,
+    backend = excluded.backend,
     state = excluded.state,
     schema_version = excluded.schema_version,
-    deleted_at = excluded.deleted_at
+    deleted_at = excluded.deleted_at,
+    database_id = excluded.database_id
 `;
 
 // The flip moves only the residency columns of an existing central
@@ -361,12 +373,17 @@ export class TenancyRegistry {
     }
     if (row === null) return null;
     const tenantState = row.tenant_state ?? null;
+    const tenantDatabaseId = row.tenant_database_id ?? null;
+    const tenantBackend = row.tenant_backend ?? null;
     if (
       typeof row.binding_id !== "string" ||
       row.binding_id !== validatedBindingId ||
       typeof row.binding_status !== "string" ||
       typeof row.account_state !== "string" ||
-      (tenantState !== null && typeof tenantState !== "string")
+      (tenantState !== null && typeof tenantState !== "string") ||
+      (tenantDatabaseId !== null && typeof tenantDatabaseId !== "string") ||
+      (tenantBackend !== null && typeof tenantBackend !== "string") ||
+      (tenantDatabaseId !== null && tenantBackend !== "d1")
     ) {
       throw new FailClosed(
         503,
@@ -379,6 +396,8 @@ export class TenancyRegistry {
       bindingStatus: row.binding_status,
       accountState: row.account_state,
       tenantState,
+      tenantDatabaseId,
+      tenantBackend,
     };
   }
 
@@ -400,6 +419,7 @@ export class TenancyRegistry {
         gate.schemaVersion,
         gate.createdAt,
         gate.deletedAt,
+        gate.databaseId,
       );
     if (!upsert.run) {
       throw new FailClosed(
