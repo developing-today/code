@@ -843,9 +843,11 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    const FIXTURES: &str = include_str!(
-        "../../../../../doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/atlas-metadata-v1.json"
-    );
+    // In-package mirror of the design fixture (see fixtures/README.md):
+    // the Nix package source tree is rooted at pkgs/atlas-search, so a
+    // repo-root-relative path escapes it and the checkPhase cannot
+    // compile (code#20631).
+    const FIXTURES: &str = include_str!("../fixtures/atlas-metadata-v1.json");
 
     fn reference_id(bytes: &[u8]) -> String {
         let digest = Sha256::digest(bytes);
