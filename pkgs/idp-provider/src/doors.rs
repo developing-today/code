@@ -203,7 +203,7 @@ pub async fn saml_door_start(
                 StatusCode::FORBIDDEN,
                 "access_denied",
                 reason,
-            )
+            );
         }
     };
     let expires_at = request.expires_at().min(now_unix() + PENDING_TTL_SECS);

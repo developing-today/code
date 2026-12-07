@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   createMockGeminiServer,
   generateSelfSignedCert,
@@ -17,6 +19,8 @@ import {
   createMockTelnetServer,
 } from '../../lib/probes/telnet.mjs';
 import { buildSyntheticWasm } from '../../lib/probes/wasm.mjs';
+
+const SOURCE_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 
 // ---------------------------------------------------------------------------
 // 1. Pure-JS BLAKE3-256 (RFC / official spec compliant, zero external deps)
@@ -412,39 +416,348 @@ function pngChunk(type, data) {
   return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
 }
 
-export function buildValidPngBytes(width = 2, height = 2) {
+function buildFixtureTiffExif({ littleEndian = true, orientation = 1, colorSpace = 1 } = {}) {
+  const w16 = (buf, off, v) => (littleEndian ? buf.writeUInt16LE(v, off) : buf.writeUInt16BE(v, off));
+  const w32 = (buf, off, v) => (littleEndian ? buf.writeUInt32LE(v, off) : buf.writeUInt32BE(v, off));
+  const hasOrient = orientation !== null && orientation !== undefined;
+  const hasCs = colorSpace !== null && colorSpace !== undefined;
+  const ifd0Entries = (hasOrient ? 1 : 0) + (hasCs ? 1 : 0);
+  const subIfdOff = 8 + 2 + ifd0Entries * 12 + 4;
+  const totalLen = subIfdOff + (hasCs ? 2 + 12 + 4 : 0);
+  const buf = Buffer.alloc(totalLen);
+  buf.write(littleEndian ? 'II' : 'MM', 0, 'ascii');
+  w16(buf, 2, 0x002a);
+  w32(buf, 4, 8);
+  let pos = 8;
+  w16(buf, pos, ifd0Entries);
+  pos += 2;
+  if (hasOrient) {
+    w16(buf, pos, 0x0112);
+    w16(buf, pos + 2, 3);
+    w32(buf, pos + 4, 1);
+    w16(buf, pos + 8, orientation);
+    pos += 12;
+  }
+  if (hasCs) {
+    w16(buf, pos, 0x8769);
+    w16(buf, pos + 2, 4);
+    w32(buf, pos + 4, 1);
+    w32(buf, pos + 8, subIfdOff);
+    pos += 12;
+  }
+  w32(buf, pos, 0);
+  if (hasCs) {
+    pos = subIfdOff;
+    w16(buf, pos, 1);
+    pos += 2;
+    w16(buf, pos, 0xa001);
+    w16(buf, pos + 2, 3);
+    w32(buf, pos + 4, 1);
+    w16(buf, pos + 8, colorSpace);
+    pos += 12;
+    w32(buf, pos, 0);
+  }
+  return buf;
+}
+
+export function buildValidPngBytes(width = 2, height = 2, opts = {}) {
+  const { srgb = false, exifOrientation = null, exifColorSpace = null, pixelFn = null } = opts;
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 2; // RGB
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-  // Valid zlib uncompressed block for tiny payload (filter byte 0 + RGB pixels)
-  const rawRows = Buffer.alloc(height * (1 + width * 3), 0x40);
-  for (let y = 0; y < height; y++) rawRows[y * (1 + width * 3)] = 0;
-  const zlibHeader = Buffer.from([0x78, 0x01]);
-  const blockHdr = Buffer.alloc(5);
-  blockHdr[0] = 0x01; // final uncompressed block
-  blockHdr.writeUInt16LE(rawRows.length, 1);
-  blockHdr.writeUInt16LE((~rawRows.length) & 0xffff, 3);
-  let s1 = 1;
-  let s2 = 0;
-  for (let i = 0; i < rawRows.length; i++) {
-    s1 = (s1 + rawRows[i]) % 65521;
-    s2 = (s2 + s1) % 65521;
+  const rowStride = 1 + width * 3;
+  const rawRows = Buffer.alloc(height * rowStride, 0x40);
+  for (let y = 0; y < height; y++) {
+    rawRows[y * rowStride] = 0;
+    if (typeof pixelFn === 'function') {
+      for (let x = 0; x < width; x++) {
+        const [r, g, b] = pixelFn(x, y);
+        const off = y * rowStride + 1 + x * 3;
+        rawRows[off] = r & 0xff;
+        rawRows[off + 1] = g & 0xff;
+        rawRows[off + 2] = b & 0xff;
+      }
+    }
   }
-  const adler = Buffer.alloc(4);
-  adler.writeUInt32BE(((s2 << 16) | s1) >>> 0, 0);
-  const idatData = Buffer.concat([zlibHeader, blockHdr, rawRows, adler]);
-  return new Uint8Array(Buffer.concat([
-    sig,
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', idatData),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]));
+  const idatData = zlib.deflateSync(rawRows);
+  const chunks = [sig, pngChunk('IHDR', ihdr)];
+  if (srgb) chunks.push(pngChunk('sRGB', Buffer.from([0])));
+  if (exifOrientation !== null || exifColorSpace !== null) {
+    chunks.push(pngChunk('eXIf', buildFixtureTiffExif({ littleEndian: true, orientation: exifOrientation, colorSpace: exifColorSpace })));
+  }
+  chunks.push(pngChunk('IDAT', idatData), pngChunk('IEND', Buffer.alloc(0)));
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+function parseFixtureEpubZip(raw) {
+  if (raw.length < 22 || raw[0] !== 0x50 || raw[1] !== 0x4b || raw[2] !== 0x03 || raw[3] !== 0x04) {
+    return { ok: false, error: 'corrupt_epub', message: 'missing_zip_header_or_truncated' };
+  }
+  let eocd = -1;
+  const minScan = Math.max(0, raw.length - 22 - 65535);
+  for (let pos = raw.length - 22; pos >= minScan; pos--) {
+    if (raw[pos] === 0x50 && raw[pos + 1] === 0x4b && raw[pos + 2] === 0x05 && raw[pos + 3] === 0x06) {
+      if (raw.readUInt16LE(pos + 20) === raw.length - (pos + 22)) {
+        eocd = pos;
+        break;
+      }
+    }
+  }
+  if (eocd < 0) return { ok: false, error: 'corrupt_epub', message: 'missing_zip_eocd' };
+  const entryCount = raw.readUInt16LE(eocd + 10);
+  const cdSize = raw.readUInt32LE(eocd + 12);
+  const cdOffset = raw.readUInt32LE(eocd + 16);
+  if (entryCount > 512 || cdOffset + cdSize > eocd) {
+    return { ok: false, error: 'corrupt_epub', message: 'corrupt_central_directory' };
+  }
+  const files = new Map();
+  let cdPos = cdOffset;
+  for (let i = 0; i < entryCount; i++) {
+    if (cdPos + 46 > cdOffset + cdSize || raw.readUInt32LE(cdPos) !== 0x02014b50) {
+      return { ok: false, error: 'corrupt_epub', message: 'corrupt_central_directory_entry' };
+    }
+    const method = raw.readUInt16LE(cdPos + 10);
+    const expectedCrc = raw.readUInt32LE(cdPos + 16);
+    const compSize = raw.readUInt32LE(cdPos + 20);
+    const uncompSize = raw.readUInt32LE(cdPos + 24);
+    const nameLen = raw.readUInt16LE(cdPos + 28);
+    const extraLen = raw.readUInt16LE(cdPos + 30);
+    const commentLen = raw.readUInt16LE(cdPos + 32);
+    const localOff = raw.readUInt32LE(cdPos + 42);
+    const name = raw.subarray(cdPos + 46, cdPos + 46 + nameLen).toString('utf8');
+    cdPos += 46 + nameLen + extraLen + commentLen;
+    if (!name || name.startsWith('/') || name.includes('..') || name.includes('\\')) {
+      return { ok: false, error: 'corrupt_epub', message: 'unsafe_zip_entry_path' };
+    }
+    if (localOff + 30 > raw.length || raw.readUInt32LE(localOff) !== 0x04034b50) {
+      return { ok: false, error: 'corrupt_epub', message: 'corrupt_local_file_header' };
+    }
+    const lNameLen = raw.readUInt16LE(localOff + 26);
+    const lExtraLen = raw.readUInt16LE(localOff + 28);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > raw.length) {
+      return { ok: false, error: 'corrupt_epub', message: 'truncated_zip_entry_data' };
+    }
+    const compSlice = raw.subarray(dataStart, dataStart + compSize);
+    let data;
+    if (method === 0) {
+      data = Buffer.from(compSlice);
+    } else if (method === 8) {
+      try {
+        data = zlib.inflateRawSync(compSlice);
+      } catch {
+        return { ok: false, error: 'corrupt_epub', message: 'corrupt_deflate_stream' };
+      }
+    } else {
+      return { ok: false, error: 'corrupt_epub', message: 'unsupported_zip_compression' };
+    }
+    if (data.length !== uncompSize || crc32(data) !== expectedCrc) {
+      return { ok: false, error: 'corrupt_epub', message: 'zip_crc_mismatch' };
+    }
+    files.set(name, { method, data });
+  }
+  const mime = files.get('mimetype');
+  if (!mime || mime.method !== 0 || mime.data.toString('ascii').trim() !== 'application/epub+zip') {
+    return { ok: false, error: 'corrupt_epub', message: 'invalid_epub_mimetype' };
+  }
+  const container = files.get('META-INF/container.xml');
+  if (!container) return { ok: false, error: 'corrupt_epub', message: 'missing_container_xml' };
+  const containerStr = container.data.toString('utf8');
+  const rfMatch = /<[^>]*rootfile\b[^>]*full-path=["']([^"']+)["']/i.exec(containerStr);
+  if (!rfMatch) return { ok: false, error: 'corrupt_epub', message: 'missing_opf_rootfile' };
+  const opfPath = rfMatch[1].replace(/^\/+/, '');
+  const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+  const opfFile = files.get(opfPath);
+  if (!opfFile) return { ok: false, error: 'corrupt_epub', message: 'missing_opf_package' };
+  const opfXml = opfFile.data.toString('utf8');
+  const titleMatch = /<(?:[a-z0-9_-]+:)?title\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?title>/i.exec(opfXml);
+  const authorMatch = /<(?:[a-z0-9_-]+:)?creator\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?creator>/i.exec(opfXml);
+  const langMatch = /<(?:[a-z0-9_-]+:)?language\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?language>/i.exec(opfXml);
+  const manifest = [];
+  const itemRe = /<item\b([^>]+?)\/?\s*>/gi;
+  let im;
+  while ((im = itemRe.exec(opfXml)) !== null) {
+    const attrs = im[1];
+    const id = /\bid=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    const href = /\bhref=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    const mediaType = /\bmedia-type=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    const properties = /\bproperties=["']([^"']+)["']/i.exec(attrs)?.[1] ?? '';
+    if (id && href) manifest.push({ id, path: `${opfDir}${href}`, mediaType: mediaType.toLowerCase(), properties });
+  }
+  const spineRefs = [];
+  const irRe = /<itemref\b[^>]*\bidref=["']([^"']+)["']/gi;
+  let ir;
+  while ((ir = irRe.exec(opfXml)) !== null) spineRefs.push(ir[1]);
+
+  let toc = [];
+  const navItem = manifest.find((m) => m.properties.split(/\s+/).includes('nav'));
+  if (navItem && files.has(navItem.path)) {
+    const navXml = files.get(navItem.path).data.toString('utf8');
+    const navMatch = /<nav\b[^>]*type=["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav>/i.exec(navXml)
+      || /<nav\b[^>]*>([\s\S]*?)<\/nav>/i.exec(navXml);
+    if (navMatch) {
+      const aRe = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
+      let am;
+      while ((am = aRe.exec(navMatch[1])) !== null) {
+        const txt = am[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+        if (txt) toc.push(txt);
+      }
+    }
+  }
+  if (toc.length === 0) {
+    const ncxItem = manifest.find((m) => m.mediaType === 'application/x-dtbncx+xml');
+    if (ncxItem && files.has(ncxItem.path)) {
+      const ncxXml = files.get(ncxItem.path).data.toString('utf8');
+      const nlRe = /<navLabel\b[^>]*>[\s\S]*?<text\b[^>]*>([\s\S]*?)<\/text>[\s\S]*?<\/navLabel>/gi;
+      let nm;
+      while ((nm = nlRe.exec(ncxXml)) !== null) {
+        const txt = nm[1].replace(/\s+/g, ' ').trim();
+        if (txt) toc.push(txt);
+      }
+    }
+  }
+  if (toc.length === 0) {
+    for (const idref of spineRefs) {
+      const item = manifest.find((m) => m.id === idref);
+      if (item && files.has(item.path)) {
+        const xhtml = files.get(item.path).data.toString('utf8');
+        const h = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(xhtml)?.[1]
+          ?? /<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(xhtml)?.[1]
+          ?? /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(xhtml)?.[1]
+          ?? item.id;
+        toc.push(h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+      }
+    }
+  }
+  if (toc.length === 0) return { ok: false, error: 'corrupt_epub', message: 'unresolvable_epub_toc' };
+  return {
+    ok: true,
+    kind: 'epub',
+    title: titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '',
+    author: authorMatch ? authorMatch[1].replace(/\s+/g, ' ').trim() : null,
+    language: langMatch ? langMatch[1].replace(/\s+/g, ' ').trim() : null,
+    opfPath,
+    spineCount: spineRefs.length,
+    toc,
+  };
+}
+
+function parseFixtureTiffExif(tiff) {
+  if (tiff.length < 8) return { orientation: null, colorSpace: null };
+  const sig = tiff.subarray(0, 2).toString('ascii');
+  const le = sig === 'II' ? true : sig === 'MM' ? false : null;
+  if (le === null) return { orientation: null, colorSpace: null };
+  const r16 = (off) => (off + 2 <= tiff.length ? (le ? tiff.readUInt16LE(off) : tiff.readUInt16BE(off)) : null);
+  const r32 = (off) => (off + 4 <= tiff.length ? (le ? tiff.readUInt32LE(off) : tiff.readUInt32BE(off)) : null);
+  if (r16(2) !== 0x002a) return { orientation: null, colorSpace: null };
+  const ifd0 = r32(4);
+  const count = ifd0 !== null ? r16(ifd0) : null;
+  if (count === null) return { orientation: null, colorSpace: null };
+  let orientation = null;
+  let subIfd = null;
+  for (let i = 0; i < Math.min(count, 256); i++) {
+    const e = ifd0 + 2 + i * 12;
+    if (e + 12 > tiff.length) break;
+    const tag = r16(e);
+    const typ = r16(e + 2);
+    const cnt = r32(e + 4);
+    if (tag === 0x0112 && typ === 3 && cnt === 1) {
+      const v = r16(e + 8);
+      if (v >= 1 && v <= 8) orientation = v;
+    } else if (tag === 0x8769 && typ === 4 && cnt === 1) {
+      subIfd = r32(e + 8);
+    }
+  }
+  let colorSpace = null;
+  if (subIfd !== null) {
+    const subCnt = r16(subIfd);
+    if (subCnt !== null) {
+      for (let i = 0; i < Math.min(subCnt, 256); i++) {
+        const e = subIfd + 2 + i * 12;
+        if (e + 12 > tiff.length) break;
+        if (r16(e) === 0xa001 && r16(e + 2) === 3 && r32(e + 4) === 1) {
+          const cs = r16(e + 8);
+          colorSpace = cs === 1 ? 'sRGB' : cs === 2 ? 'Adobe RGB' : cs === 0xffff ? 'Uncalibrated' : `0x${cs.toString(16).padStart(4, '0')}`;
+          break;
+        }
+      }
+    }
+  }
+  return { orientation, colorSpace };
+}
+
+function parseFixtureImageBinary(mime, raw) {
+  if (mime === 'image/png' && raw.length >= 33 && raw.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    let pos = 8;
+    let width = 0;
+    let height = 0;
+    let colorSpace = null;
+    let orientation = null;
+    let present = false;
+    let hasIccProfile = false;
+    while (pos + 12 <= raw.length) {
+      const len = raw.readUInt32BE(pos);
+      const tag = raw.subarray(pos + 4, pos + 8).toString('ascii');
+      const dataStart = pos + 8;
+      if (dataStart + len + 4 > raw.length) break;
+      const data = raw.subarray(dataStart, dataStart + len);
+      pos = dataStart + len + 4;
+      if (tag === 'IHDR' && data.length === 13) {
+        width = data.readUInt32BE(0);
+        height = data.readUInt32BE(4);
+      } else if (tag === 'sRGB' && data.length >= 1) {
+        colorSpace = 'sRGB';
+      } else if (tag === 'iCCP') {
+        hasIccProfile = true;
+      } else if (tag === 'eXIf') {
+        present = true;
+        const parsed = parseFixtureTiffExif(data);
+        if (parsed.orientation !== null) orientation = parsed.orientation;
+        if (colorSpace === null && parsed.colorSpace !== null) colorSpace = parsed.colorSpace;
+      } else if (tag === 'IEND') {
+        break;
+      }
+    }
+    return width > 0 && height > 0 ? { width, height, present, colorSpace, orientation, hasIccProfile } : null;
+  }
+  if (mime === 'image/jpeg' && raw.length >= 4 && raw[0] === 0xff && raw[1] === 0xd8) {
+    let pos = 2;
+    let width = 0;
+    let height = 0;
+    let colorSpace = null;
+    let orientation = null;
+    let present = false;
+    let hasIccProfile = false;
+    while (pos < raw.length) {
+      while (pos < raw.length && raw[pos] !== 0xff) pos++;
+      while (pos < raw.length && raw[pos] === 0xff) pos++;
+      if (pos >= raw.length) break;
+      const marker = raw[pos++];
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+      if (pos + 2 > raw.length) break;
+      const segLen = raw.readUInt16BE(pos);
+      if (segLen < 2 || pos + segLen > raw.length) break;
+      const seg = raw.subarray(pos + 2, pos + segLen);
+      pos += segLen;
+      if (((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) && seg.length >= 6) {
+        height = seg.readUInt16BE(1);
+        width = seg.readUInt16BE(3);
+      } else if (marker === 0xe1 && seg.subarray(0, 6).equals(Buffer.from('Exif\0\0', 'ascii'))) {
+        present = true;
+        const parsed = parseFixtureTiffExif(seg.subarray(6));
+        if (parsed.orientation !== null) orientation = parsed.orientation;
+        if (colorSpace === null && parsed.colorSpace !== null) colorSpace = parsed.colorSpace;
+      } else if (marker === 0xe2 && seg.subarray(0, 12).equals(Buffer.from('ICC_PROFILE\0', 'ascii'))) {
+        hasIccProfile = true;
+      }
+    }
+    return width > 0 && height > 0 ? { width, height, present, colorSpace, orientation, hasIccProfile } : null;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1771,37 +2084,142 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function decodeHtmlEntities(str) {
+  return String(str ?? '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp);
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp);
+    })
+    .replace(/&(amp|lt|gt|quot|apos|colon|tab|newline|sol|bsol);/gi, (_, name) => ({
+      amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n', sol: '/', bsol: '\\',
+    }[name.toLowerCase()] ?? '&'));
+}
+
 function isSafeViewerUrl(raw) {
-  const s = String(raw ?? '').trim();
-  if (!s) return false;
-  if (/[\x00-\x1f\x7f]/.test(s)) return false;
-  const lower = s.toLowerCase();
-  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:text/html')) {
+  const decoded = decodeHtmlEntities(raw).trim();
+  if (!decoded) return false;
+  if (/[\x00-\x1f\x7f]/.test(decoded)) return false;
+  const compact = decoded.replace(/[\x00-\x20\x7f]+/g, '');
+  const lower = compact.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:') || lower.startsWith('file:') || lower.startsWith('blob:')) {
     return false;
   }
-  if (s.startsWith('//') || s.startsWith('/\\')) return false;
-  return s.startsWith('/') || s.startsWith('#') || lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('id://');
+  if (compact.startsWith('//') || compact.startsWith('/\\') || compact.startsWith('\\')) return false;
+  return compact.startsWith('/') || compact.startsWith('#') || lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('mailto:') || lower.startsWith('id://');
 }
+
+const FIXTURE_DROP_TAGS = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'applet', 'svg', 'math',
+  'template', 'noembed', 'noframes', 'noscript', 'xmp', 'title', 'head', 'textarea',
+]);
+const FIXTURE_SAFE_TAGS = new Set([
+  'article', 'section', 'header', 'footer', 'main', 'nav', 'aside', 'div', 'span',
+  'p', 'blockquote', 'pre', 'code', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'strong', 'b', 'em', 'i', 'u', 's', 'ul', 'ol', 'li', 'table', 'thead', 'tbody',
+  'tr', 'th', 'td', 'a', 'button', 'br', 'hr', 'img',
+]);
 
 function sanitizeUntrustedHtml(html, faults = {}) {
   if (faults.htmlViewerAllowsJavascriptHref) {
     return String(html);
   }
   let clean = String(html ?? '');
-  // Strip script/iframe/object/embed tags and content
-  clean = clean.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-  clean = clean.replace(/<script\b[^>]*\/?>/gi, '');
-  // Strip inline on* event handlers
-  clean = clean.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  // Neutralize dangerous href/src/action URLs
-  clean = clean.replace(/\b(href|src|action)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (match, attr, dVal, sVal) => {
-    const val = dVal ?? sVal ?? '';
-    if (!isSafeViewerUrl(val)) {
-      return `${attr}="#blocked-unsafe-url" data-sanitized-url="true"`;
+  clean = clean.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+  for (const tag of FIXTURE_DROP_TAGS) {
+    clean = clean.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, 'gi'), '');
+    clean = clean.replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, 'gi'), '');
+  }
+  // Quote-aware tag sanitizer
+  let out = '';
+  let i = 0;
+  while (i < clean.length) {
+    if (clean[i] !== '<') {
+      const next = clean.indexOf('<', i);
+      const end = next === -1 ? clean.length : next;
+      out += escapeHtml(decodeHtmlEntities(clean.slice(i, end)));
+      i = end;
+      continue;
     }
-    return match;
-  });
-  return clean;
+    if (clean[i + 1] === '/') {
+      const closeEnd = clean.indexOf('>', i + 2);
+      if (closeEnd === -1) break;
+      const tag = clean.slice(i + 2, closeEnd).trim().toLowerCase();
+      if (FIXTURE_SAFE_TAGS.has(tag) && !['br', 'hr', 'img'].includes(tag)) {
+        out += `</${tag}>`;
+      }
+      i = closeEnd + 1;
+      continue;
+    }
+    const nameMatch = /^<([a-z][a-z0-9:-]*)/i.exec(clean.slice(i));
+    if (!nameMatch) {
+      out += '&lt;';
+      i += 1;
+      continue;
+    }
+    const tag = nameMatch[1].toLowerCase();
+    let pos = i + nameMatch[0].length;
+    const attrs = [];
+    while (pos < clean.length) {
+      while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+      if (pos >= clean.length || clean[pos] === '>') { pos++; break; }
+      if (clean[pos] === '/') { pos++; if (clean[pos] === '>') pos++; break; }
+      const aStart = pos;
+      while (pos < clean.length && !/[\s=>/]/.test(clean[pos])) pos++;
+      const aName = clean.slice(aStart, pos).toLowerCase();
+      while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+      let aVal = '';
+      if (clean[pos] === '=') {
+        pos++;
+        while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+        if (clean[pos] === '"' || clean[pos] === "'") {
+          const q = clean[pos++];
+          const vStart = pos;
+          while (pos < clean.length && clean[pos] !== q) pos++;
+          aVal = clean.slice(vStart, pos);
+          if (pos < clean.length) pos++;
+        } else {
+          const vStart = pos;
+          while (pos < clean.length && !/[\s>]/.test(clean[pos])) pos++;
+          aVal = clean.slice(vStart, pos);
+        }
+      }
+      if (aName) attrs.push([aName, aVal]);
+    }
+    i = pos;
+    if (!FIXTURE_SAFE_TAGS.has(tag)) continue;
+    let tagOut = `<${tag}`;
+    let sanitizedUrl = false;
+    for (const [k, v] of attrs) {
+      if (k.startsWith('on')) continue;
+      if (tag === 'a' && k === 'href') {
+        if (isSafeViewerUrl(v)) {
+          tagOut += ` href="${escapeHtml(decodeHtmlEntities(v).trim())}"`;
+        } else {
+          tagOut += ' href="#blocked-unsafe-url"';
+          sanitizedUrl = true;
+        }
+      } else if (tag === 'img' && k === 'src') {
+        if (isSafeViewerUrl(v)) {
+          tagOut += ` src="${escapeHtml(decodeHtmlEntities(v).trim())}"`;
+        } else {
+          sanitizedUrl = true;
+        }
+      } else if (tag === 'img' && k === 'alt') {
+        tagOut += ` alt="${escapeHtml(decodeHtmlEntities(v))}"`;
+      } else if (['id', 'title', 'lang', 'dir', 'role', 'aria-label', 'data-role'].includes(k)) {
+        tagOut += ` ${k}="${escapeHtml(decodeHtmlEntities(v))}"`;
+      }
+    }
+    if (tag === 'button') tagOut += ' type="button"';
+    if (sanitizedUrl) tagOut += ' data-sanitized-url="true"';
+    tagOut += '>';
+    out += tagOut;
+  }
+  return out;
 }
 
 const VALID_MOBILE_VIEWS = ['explore_graph', 'stream', 'discover', 'apps', 'qotd'];
@@ -1843,101 +2261,209 @@ function renderDefaultViewHtml({
 
   const embedPaneHtml = zeroJsOnly
     ? '<div id="child-pane-static" data-containment="embed">Embedded child pane (pure semantic fallback)</div>'
-    : `<roc-wasm-app id="child-embed-pane" app="default-view" src="/static/default-view-web.wasm" mode="embed" data-containment="embed"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>`;
+    : `<roc-wasm-app id="child-embed-pane" app="default-view" session-id="sess-embed-default-view" caps="layout.self" src="/static/default-view-web.wasm" mode="embed" data-containment="embed"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>`;
 
-  const scriptBlock = zeroJsOnly ? '' : `<script>
-(function () {
-  var pool = {
-    nextId: 2,
-    sessions: [
-      { session_id: 'sess-initial-1', slot_id: 'slot-1', app_id: 'docs-viewer', counter: 1, restartCount: 0 }
-    ]
-  };
-  window.__idSessionPool = pool;
+  const scriptBlock = zeroJsOnly ? '' : `<script type="module">
+import { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';
 
-  function renderTabs() {
-    var list = document.getElementById('open-tabs-list');
-    var bgBtn = document.getElementById('bg-count');
-    if (list) {
-      list.innerHTML = '';
-      for (var i = 0; i < pool.sessions.length; i++) {
-        var s = pool.sessions[i];
-        var li = document.createElement('li');
-        li.className = 'app-tab';
-        li.setAttribute('data-session-id', s.session_id);
-        li.setAttribute('data-slot-id', s.slot_id);
-        li.textContent = s.app_id + ' (' + s.session_id + ' #' + s.counter + ')';
-        list.appendChild(li);
+const trackedSessions = new Map();
+const pendingOps = new Set();
+let pageUnloading = false;
+window.addEventListener('beforeunload', () => { pageUnloading = true; });
+window.addEventListener('pagehide', () => { pageUnloading = true; });
+const streamForm = document.getElementById('stream-compose-form');
+if (streamForm) {
+  streamForm.addEventListener('submit', () => { pageUnloading = true; });
+}
+
+function trackOp(promise) {
+  pendingOps.add(promise);
+  promise.finally(() => pendingOps.delete(promise));
+  return promise;
+}
+
+function renderTabs() {
+  const list = document.getElementById('open-tabs-list');
+  const bgBtn = document.getElementById('bg-count');
+  const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+  if (list) {
+    list.innerHTML = '';
+    for (const meta of trackedSessions.values()) {
+      const desc = poolById.get(meta.session_id);
+      const count = (desc?.tickCount ?? 0) + meta.inputSteps;
+      const li = document.createElement('li');
+      li.className = 'app-tab';
+      li.setAttribute('data-session-id', meta.session_id);
+      li.setAttribute('data-slot-id', meta.slot_id);
+      li.textContent = meta.app_id + ' (' + meta.session_id + ' #' + count + ')';
+      list.appendChild(li);
+    }
+  }
+  if (bgBtn) {
+    bgBtn.textContent = 'Background (' + trackedSessions.size + ')';
+    bgBtn.setAttribute('data-bg-count', String(trackedSessions.size));
+  }
+}
+
+async function mountRealSession({ session_id, slot_id, app_id, wasm_src, status = 'foreground' }) {
+  let meta = trackedSessions.get(session_id);
+  if (!meta) {
+    meta = { session_id, slot_id, app_id, wasm_src, mounts: 0, inputSteps: 0 };
+    trackedSessions.set(session_id, meta);
+  }
+  const mounted = await defaultSessionPool.mount({
+    sessionId: session_id,
+    appId: app_id,
+    slotId: slot_id,
+    pageId: 'workspace',
+    mode: 'embed',
+    src: wasm_src,
+    allowedCaps: ['layout.self', 'time.tick'],
+  });
+  if (!mounted.reused) meta.mounts += 1;
+  else if (meta.mounts === 0) meta.mounts = 1;
+  if (status === 'background') defaultSessionPool.background(session_id);
+  renderTabs();
+  return meta;
+}
+
+function waitForChildEmbedReady() {
+  const childEl = document.getElementById('child-embed-pane');
+  if (!childEl || childEl.sessionState === 'ready') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    childEl.addEventListener('roc-wasm-ready', () => resolve(true), { once: true });
+    childEl.addEventListener('roc-wasm-error', () => resolve(false), { once: true });
+  });
+}
+
+const readyPromise = (async () => {
+  try {
+    await waitForChildEmbedReady();
+    if (pageUnloading) return false;
+    const resp = await fetch('/api/sessions');
+    const data = resp.ok ? await resp.json() : { sessions: [] };
+    const seeds = Array.isArray(data.sessions) && data.sessions.length > 0
+      ? data.sessions
+      : [{ session_id: 'sess-initial-1', slot_id: 'slot-1', app_id: 'docs-viewer', status: 'foreground' }];
+    for (const s of seeds) {
+      if (pageUnloading) return false;
+      await mountRealSession({
+        session_id: s.session_id,
+        slot_id: s.slot_id || 'slot-1',
+        app_id: s.app_id || 'docs-viewer',
+        wasm_src: s.app_id === 'asteroids' ? '/apps/asteroids-web.wasm' : '/static/default-view-web.wasm',
+        status: s.status || 'foreground',
+      });
+    }
+    if (!pageUnloading) renderTabs();
+    return true;
+  } catch (err) {
+    if (pageUnloading) return false;
+    throw err;
+  }
+})();
+
+function setMobilePage(pageName) {
+  document.body.setAttribute('data-active-page', pageName);
+  const btns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
+  for (let i = 0; i < btns.length; i++) {
+    const active = btns[i].getAttribute('data-target-page') === pageName;
+    btns[i].setAttribute('aria-current', active ? 'page' : 'false');
+  }
+}
+
+const launchBtn = document.getElementById('btn-launch-app');
+if (launchBtn) {
+  launchBtn.addEventListener('click', () => {
+    trackOp((async () => {
+      await readyPromise;
+      const resp = await fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ app_id: 'asteroids', mode: 'embed', status: 'background' }),
+      });
+      const data = resp.ok ? await resp.json() : null;
+      const desc = data?.session;
+      await mountRealSession({
+        session_id: desc?.session_id || ('sess-live-' + (trackedSessions.size + 1)),
+        slot_id: desc?.slot_id || ('slot-' + (trackedSessions.size + 1)),
+        app_id: desc?.app_id || 'asteroids',
+        wasm_src: '/apps/asteroids-web.wasm',
+        status: 'background',
+      });
+    })());
+  });
+}
+
+const navBtns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
+for (let i = 0; i < navBtns.length; i++) {
+  navBtns[i].addEventListener('click', (ev) => {
+    setMobilePage(ev.currentTarget.getAttribute('data-target-page'));
+  });
+}
+
+const drawerBtn = document.getElementById('btn-toggle-drawer');
+if (drawerBtn) {
+  drawerBtn.addEventListener('click', () => {
+    const open = document.body.getAttribute('data-drawer-open') === 'true';
+    document.body.setAttribute('data-drawer-open', open ? 'false' : 'true');
+  });
+}
+
+${faults.defaultViewLosesSessionOnResize ? `
+window.addEventListener('resize', () => {
+  for (const [sid, meta] of [...trackedSessions.entries()]) {
+    defaultSessionPool.destroy(sid);
+    trackedSessions.delete(sid);
+    const nextSid = 'sess-restarted-' + Math.random().toString(36).slice(2, 8);
+    trackedSessions.set(nextSid, { ...meta, session_id: nextSid, mounts: meta.mounts + 1, inputSteps: 0 });
+  }
+  renderTabs();
+});
+` : ''}
+
+window.__idWasmHost = Object.freeze({
+  ready: readyPromise,
+  whenIdle: async () => {
+    await readyPromise;
+    while (pendingOps.size > 0) {
+      await Promise.all([...pendingOps]);
+    }
+  },
+  isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+  tickSessions: () => {
+    defaultSessionPool.tickBackground(Date.now(), { onlyBackground: false, respectInterval: false });
+    const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+    for (const [sid, meta] of trackedSessions.entries()) {
+      if (defaultSessionPool.has(sid)) {
+        const desc = poolById.get(sid);
+        if ((desc?.tickCount ?? 0) === 0) {
+          defaultSessionPool.sendInput(sid, 1, 'j');
+          meta.inputSteps += 1;
+        }
       }
     }
-    if (bgBtn) {
-      bgBtn.textContent = 'Background (' + pool.sessions.length + ')';
-      bgBtn.setAttribute('data-bg-count', String(pool.sessions.length));
-    }
-  }
-
-  window.__tickSessions = function () {
-    for (var i = 0; i < pool.sessions.length; i++) {
-      pool.sessions[i].counter += 1;
-    }
     renderTabs();
-    return pool.sessions.map(function (s) {
-      return { session_id: s.session_id, slot_id: s.slot_id, counter: s.counter, restartCount: s.restartCount };
+    return window.__idWasmHost.listTrackedSessions();
+  },
+  listTrackedSessions: () => {
+    const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+    return Array.from(trackedSessions.values()).map((m) => {
+      const d = poolById.get(m.session_id);
+      return {
+        session_id: m.session_id,
+        slot_id: m.slot_id,
+        app_id: m.app_id,
+        inPool: defaultSessionPool.has(m.session_id),
+        status: d?.status ?? 'missing',
+        tickCount: d?.tickCount ?? 0,
+        counter: (d?.tickCount ?? 0) + m.inputSteps,
+        restartCount: Math.max(0, m.mounts - 1),
+        snapshot: defaultSessionPool.has(m.session_id) ? defaultSessionPool.getSnapshot(m.session_id) : null,
+      };
     });
-  };
-
-  function setMobilePage(pageName) {
-    document.body.setAttribute('data-active-page', pageName);
-    var btns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
-    for (var i = 0; i < btns.length; i++) {
-      var active = btns[i].getAttribute('data-target-page') === pageName;
-      btns[i].setAttribute('aria-current', active ? 'page' : 'false');
-    }
-  }
-
-  var launchBtn = document.getElementById('btn-launch-app');
-  if (launchBtn) {
-    launchBtn.addEventListener('click', function () {
-      var idNum = pool.nextId++;
-      pool.sessions.push({
-        session_id: 'sess-live-' + idNum,
-        slot_id: 'slot-' + idNum,
-        app_id: 'decks',
-        counter: 1,
-        restartCount: 0
-      });
-      renderTabs();
-    });
-  }
-
-  var navBtns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
-  for (var i = 0; i < navBtns.length; i++) {
-    navBtns[i].addEventListener('click', function (ev) {
-      setMobilePage(ev.currentTarget.getAttribute('data-target-page'));
-    });
-  }
-
-  var drawerBtn = document.getElementById('btn-toggle-drawer');
-  if (drawerBtn) {
-    drawerBtn.addEventListener('click', function () {
-      var open = document.body.getAttribute('data-drawer-open') === 'true';
-      document.body.setAttribute('data-drawer-open', open ? 'false' : 'true');
-    });
-  }
-
-  ${faults.defaultViewLosesSessionOnResize ? `
-  window.addEventListener('resize', function () {
-    for (var j = 0; j < pool.sessions.length; j++) {
-      pool.sessions[j].session_id = 'sess-restarted-' + Math.random().toString(36).slice(2, 8);
-      pool.sessions[j].restartCount += 1;
-      pool.sessions[j].counter = 0;
-    }
-    renderTabs();
-  });
-  ` : ''}
-
-  renderTabs();
-})();
+  },
+});
 </script>`;
 
   return `<!doctype html>
@@ -1958,6 +2484,7 @@ function renderDefaultViewHtml({
     .workspace-grid { display: grid; grid-template-columns: ${xlGridCols}; gap: 12px; padding: 12px; flex: 1; width: 100%; }
     #region-stream, #region-center, #region-discover { border: 1px solid #cbd5e1; padding: 10px; background: #fff; }
     #region-apps { border-top: 1px solid #cbd5e1; padding: 8px 12px; background: #f8fafc; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    roc-wasm-app { display: block; max-width: 100%; max-height: 180px; overflow: auto; }
     #open-tabs-list { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
     .app-tab { padding: 4px 8px; border: 1px solid #64748b; background: #fff; font-size: 13px; }
     .stream-form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
@@ -2146,7 +2673,7 @@ export async function startViewersHttpServer({
   faults = {},
 } = {}) {
   const scopedFsRoot = stateDir ? path.join(stateDir, 'scoped-fs') : null;
-  const defaultDataset = createDefaultD5Dataset();
+  let defaultDataset = { objects: [], links: [] };
   const carrierKeyPair = crypto.generateKeyPairSync('ed25519');
   const carrierPubHex = Buffer.from(
     carrierKeyPair.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32),
@@ -2179,7 +2706,7 @@ export async function startViewersHttpServer({
   if (geminiInfo?.host && geminiInfo?.port && geminiInfo?.fingerprint) {
     tofuPins.set(`${geminiInfo.host}:${geminiInfo.port}`, geminiInfo.fingerprint);
   }
-  const revokedCaps = new Set(['cap-revoked-after-send']);
+  const revokedCaps = new Set();
 
   const adapters = [
     {
@@ -2238,16 +2765,62 @@ export async function startViewersHttpServer({
   const LEVEL_ORDER = { read: 1, bidirectional: 2, 'write-capable': 3, 'sync-equivalent': 4 };
 
   const sampleWebWasmBytes = buildSyntheticWasm({ prefix: 'web' });
+  const asteroidsWebWasmBytes = buildSyntheticWasm({
+    prefix: 'web',
+    wantsJson: { v: 1, subscribe: ['time.tick:100'], requests: [] },
+    screenJson: { kind: 'screen', version: 1, width: 24, height: 2, rows: ['asteroids live', 'ready'], styles: [[], []] },
+  });
+  const serverSessions = [
+    { session_id: 'sess-initial-1', slot_id: 'slot-1', app_id: 'docs-viewer', page_id: 'workspace', status: 'foreground', mode: 'embed' },
+  ];
+  let nextSessionNum = 2;
+  const recoEdges = [];
+  let nextRecoVersion = 1;
 
   const srv = await startMockHttpServer(async (req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
     const pathname = u.pathname;
     const method = req.method || 'GET';
 
-    // Static synthetic WASM bytes for embed tests
-    if (method === 'GET' && (pathname === '/static/html-viewer-web.wasm' || pathname === '/static/default-view-web.wasm')) {
-      res.writeHead(200, { 'content-type': 'application/wasm' });
-      res.end(Buffer.from(sampleWebWasmBytes));
+    if (method === 'GET' && pathname.startsWith('/static/roc-web-wasm/')) {
+      const asset = pathname.slice('/static/roc-web-wasm/'.length);
+      if (['embed.mjs', 'runtime.mjs', 'renderer.mjs', 'styles.css'].includes(asset)) {
+        const assetPath = path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'examples', 'roc-web-wasm', 'web', asset);
+        const ct = asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+        res.writeHead(200, { 'content-type': ct, 'x-content-type-options': 'nosniff' });
+        res.end(fs.readFileSync(assetPath));
+        return;
+      }
+    }
+
+    // Static synthetic WASM bytes for embed & session pool tests
+    if (method === 'GET' && (pathname.startsWith('/static/') || pathname.startsWith('/apps/')) && pathname.endsWith('-web.wasm')) {
+      const bytes = pathname.includes('asteroids-web.wasm') ? asteroidsWebWasmBytes : sampleWebWasmBytes;
+      res.writeHead(200, { 'content-type': 'application/wasm', 'x-content-type-options': 'nosniff' });
+      res.end(Buffer.from(bytes));
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/sessions') {
+      sendJson(res, 200, { ok: true, sessions: serverSessions, backgroundCount: serverSessions.length });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/sessions') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8') || '{}');
+      const num = nextSessionNum++;
+      const desc = {
+        session_id: body.session_id || `sess-live-${num}`,
+        slot_id: body.slot_id || `slot-${num}`,
+        app_id: body.app_id || 'asteroids',
+        page_id: body.page_id || 'workspace',
+        status: body.status || 'background',
+        mode: body.mode || 'embed',
+      };
+      const existingIdx = serverSessions.findIndex((s) => s.session_id === desc.session_id);
+      if (existingIdx >= 0) serverSessions[existingIdx] = desc;
+      else serverSessions.push(desc);
+      sendJson(res, 201, { ok: true, session: desc, count: serverSessions.length });
       return;
     }
 
@@ -2423,12 +2996,8 @@ export async function startViewersHttpServer({
         return;
       }
       if (kind === 'epub') {
-        const isZip = raw.length >= 4 && raw[0] === 0x50 && raw[1] === 0x4b && raw[2] === 0x03 && raw[3] === 0x04;
-        if (!isZip || !raw.toString('latin1').includes('application/epub+zip')) {
-          sendJson(res, 422, { ok: false, error: 'corrupt_epub', message: 'Invalid EPUB container signature or mimetype' });
-          return;
-        }
-        sendJson(res, 200, { ok: true, kind: 'epub', toc: ['Chapter 1', 'Chapter 2'] });
+        const parsed = parseFixtureEpubZip(raw);
+        sendJson(res, parsed.ok ? 200 : 422, parsed);
         return;
       }
       sendJson(res, 400, { ok: false, error: 'unsupported_doc_kind' });
@@ -2494,20 +3063,26 @@ export async function startViewersHttpServer({
     if (method === 'POST' && pathname === '/api/image/inspect') {
       const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
       const raw = Buffer.from(String(body.bytesBase64 ?? ''), 'base64');
-      const declaredMime = String(body.declaredMime ?? '');
+      const declaredMime = String(body.declaredMime ?? 'image/png').trim().toLowerCase();
       const isPng = raw.length >= 24 && raw.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-      if (!faults.imageAcceptsMimeSpoof) {
-        if (declaredMime === 'image/png' && !isPng) {
-          sendJson(res, 415, { ok: false, error: 'mime_magic_mismatch', declaredMime });
-          return;
-        }
+      const isJpeg = raw.length >= 3 && raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff;
+      const isGif = raw.length >= 6 && (raw.subarray(0, 6).toString('ascii') === 'GIF89a' || raw.subarray(0, 6).toString('ascii') === 'GIF87a');
+      const isWebp = raw.length >= 12 && raw.subarray(0, 4).toString('ascii') === 'RIFF' && raw.subarray(8, 12).toString('ascii') === 'WEBP';
+      const magicOk = (declaredMime === 'image/png' && isPng)
+        || (declaredMime === 'image/jpeg' && isJpeg)
+        || (declaredMime === 'image/gif' && isGif)
+        || (declaredMime === 'image/webp' && isWebp);
+      if (!faults.imageAcceptsMimeSpoof && !magicOk) {
+        sendJson(res, 415, { ok: false, error: 'mime_magic_mismatch', declaredMime });
+        return;
       }
-      const width = isPng ? raw.readUInt32BE(16) : Number(body.width ?? 0);
-      const height = isPng ? raw.readUInt32BE(20) : Number(body.height ?? 0);
-      const declaredW = Number(body.width ?? width);
-      const declaredH = Number(body.height ?? height);
+      const parsed = parseFixtureImageBinary(declaredMime, raw);
+      const parsedW = parsed?.width ?? Number(body.width ?? 0);
+      const parsedH = parsed?.height ?? Number(body.height ?? 0);
+      const declaredW = Number(body.width ?? parsedW);
+      const declaredH = Number(body.height ?? parsedH);
       const maxPixels = 67_108_864; // 64 megapixels -> 256 MiB RGBA
-      if (declaredW * declaredH > maxPixels || width * height > maxPixels) {
+      if (declaredW * declaredH > maxPixels || parsedW * parsedH > maxPixels) {
         sendJson(res, 413, { ok: false, error: 'pixel_ceiling_exceeded', maxPixels });
         return;
       }
@@ -2516,8 +3091,15 @@ export async function startViewersHttpServer({
         mime: declaredMime || 'image/png',
         width: declaredW,
         height: declaredH,
+        parsedWidth: parsedW,
+        parsedHeight: parsedH,
         blake3: blake3Hex(raw),
-        exif: { colorSpace: 'sRGB', orientation: 1 },
+        exif: {
+          present: Boolean(parsed?.present),
+          colorSpace: parsed?.colorSpace ?? null,
+          orientation: parsed?.orientation ?? null,
+          hasIccProfile: Boolean(parsed?.hasIccProfile),
+        },
         controls: { pan: true, zoom: true },
       });
       return;
@@ -2791,10 +3373,21 @@ export async function startViewersHttpServer({
       ];
       const localFiles = [];
       if (grant === 'client.file.read' && scopedFsRoot && fs.existsSync(scopedFsRoot)) {
+        const rootReal = fs.realpathSync(scopedFsRoot);
         for (const name of fs.readdirSync(scopedFsRoot).sort()) {
-          if (name === 'escape-link') continue;
           const full = path.join(scopedFsRoot, name);
-          const content = fs.readFileSync(full);
+          let candReal;
+          try {
+            candReal = fs.realpathSync(full);
+          } catch {
+            continue;
+          }
+          const rel = path.relative(rootReal, candReal);
+          if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+            continue;
+          }
+          if (!fs.statSync(candReal).isFile()) continue;
+          const content = fs.readFileSync(candReal);
           localFiles.push({
             name,
             source: 'local-granted',
@@ -2823,7 +3416,7 @@ export async function startViewersHttpServer({
         return;
       }
       if (!scopedFsRoot) {
-        sendJson(res, 500, { ok: false, error: 'scoped_fs_unconfigured' });
+        sendJson(res, 403, { ok: false, error: 'scoped_fs_unconfigured' });
         return;
       }
       if (!faults.fileExplorerAllowsPathTraversal) {
@@ -2839,11 +3432,20 @@ export async function startViewersHttpServer({
         }
         const candidate = path.resolve(scopedFsRoot, decoded);
         const rootReal = fs.realpathSync(scopedFsRoot);
-        if (!fs.existsSync(candidate)) {
+        let lst;
+        try {
+          lst = fs.lstatSync(candidate);
+        } catch {
           sendJson(res, 404, { ok: false, error: 'not_found' });
           return;
         }
-        const candReal = fs.realpathSync(candidate);
+        let candReal;
+        try {
+          candReal = fs.realpathSync(candidate);
+        } catch {
+          sendJson(res, 403, { ok: false, error: lst.isSymbolicLink() ? 'path_traversal_refused' : 'not_found' });
+          return;
+        }
         const rel = path.relative(rootReal, candReal);
         if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
           sendJson(res, 403, { ok: false, error: 'path_traversal_refused' });
@@ -2865,6 +3467,23 @@ export async function startViewersHttpServer({
     }
 
     // ---- #39 Graph Explorer (D5 #13888) ----
+    if (method === 'POST' && pathname === '/api/graph/dataset') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
+      const incomingObjects = Array.isArray(body.objects) ? body.objects : [];
+      const incomingLinks = Array.isArray(body.links) ? body.links : [];
+      if (body.replace) {
+        defaultDataset = { objects: incomingObjects, links: incomingLinks };
+      } else {
+        const objMap = new Map(defaultDataset.objects.map((o) => [o.id, o]));
+        for (const o of incomingObjects) objMap.set(o.id, o);
+        const lnkMap = new Map(defaultDataset.links.map((l) => [l.id, l]));
+        for (const l of incomingLinks) lnkMap.set(l.id, l);
+        defaultDataset = { objects: [...objMap.values()], links: [...lnkMap.values()] };
+      }
+      sendJson(res, 200, { ok: true, object_count: defaultDataset.objects.length, link_count: defaultDataset.links.length });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/graph/frame') {
       const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
       const ds = body.dataset || defaultDataset;
@@ -2978,45 +3597,41 @@ export async function startViewersHttpServer({
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/recommendations/edges') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8') || '{}');
+      const incoming = Array.isArray(body.edges) ? body.edges : [body];
+      const created = [];
+      for (const raw of incoming) {
+        const version = nextRecoVersion++;
+        const edge = {
+          object_id: String(raw.object_id || ''),
+          family: 'recommendation',
+          class: 'recommendation',
+          captured_at: raw.captured_at || new Date().toISOString(),
+          version,
+          inputs_ref: raw.inputs_ref || `inputs:v${version}`,
+          readable_by: Array.isArray(raw.readable_by) ? raw.readable_by : null,
+          is_public: raw.is_public !== undefined ? Boolean(raw.is_public) : !Array.isArray(raw.readable_by),
+          payload: {
+            title: raw.title || raw.object_id || '',
+            reason: raw.reason || 'related',
+            rule_id: raw.rule_id || 'graph-neighbor',
+          },
+        };
+        recoEdges.push(edge);
+        created.push(edge);
+      }
+      sendJson(res, 201, { ok: true, edges: created, count: recoEdges.length });
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/recommendations') {
       const viewer = u.searchParams.get('viewer') || 'bob';
-      const allRecs = [
-        {
-          object_id: 'obj-quote-1',
-          family: 'recommendation',
-          class: 'recommendation',
-          captured_at: '2026-11-30T10:00:00Z',
-          version: 1,
-          inputs_ref: 'inputs:seed-v1',
-          readable_by: ['alice', 'bob'],
-          payload: { title: 'Spec Excerpt', reason: 'Quoted by Root Design Note', rule_id: 'graph-neighbor' },
-        },
-        {
-          object_id: 'obj-reply-1',
-          family: 'recommendation',
-          class: 'recommendation',
-          captured_at: '2026-11-30T10:05:00Z',
-          version: 2,
-          inputs_ref: 'inputs:seed-v2',
-          readable_by: ['alice', 'bob'],
-          payload: { title: 'Peer Review Comment', reason: 'Recent reply in workspace', rule_id: 'recent-reply' },
-        },
-        {
-          object_id: 'obj-private-secret',
-          family: 'recommendation',
-          class: 'recommendation',
-          captured_at: '2026-11-30T10:10:00Z',
-          version: 3,
-          inputs_ref: 'inputs:seed-v3',
-          readable_by: ['alice'],
-          payload: { title: 'Confidential Private Memo', reason: 'Private doc', rule_id: 'private' },
-        },
-      ];
       const filtered = faults.recsLeaksUnreadablePrivateObject
-        ? allRecs
-        : allRecs.filter((r) => r.readable_by.includes(viewer));
+        ? recoEdges
+        : recoEdges.filter((r) => (Array.isArray(r.readable_by) ? r.readable_by.includes(viewer) : r.is_public));
 
-      const envelopes = filtered.map(({ readable_by: _rb, ...env }) => env);
+      const envelopes = filtered.map(({ readable_by: _rb, is_public: _ip, ...env }) => env);
       sendJson(res, 200, {
         ok: true,
         viewer,
@@ -3028,9 +3643,9 @@ export async function startViewersHttpServer({
           'snapshot-audit': { window_days: 365, floor_count: 50 },
         },
         sidebar: {
-          recent: [{ id: 'obj-root', title: 'Root Design Note' }],
+          recent: serverSessions.map((s) => ({ id: s.session_id, title: `${s.app_id} (${s.page_id})` })),
           recommendations: envelopes,
-          activity: [{ id: 'act-1', summary: 'bob replied to Root Design Note' }],
+          activity: streamEntries.slice(-10).reverse().map((e) => ({ id: e.id, summary: `${e.author}: ${e.body}` })),
         },
       });
       return;
@@ -3038,25 +3653,22 @@ export async function startViewersHttpServer({
 
     // ---- #42 HTML Viewer & Edge Case #13 Semantic Markup ----
     if (method === 'GET' && pathname === '/apps/html-viewer') {
-      const mode = u.searchParams.get('doc') || 'clean';
-      const rawFragment = mode === 'xss'
-        ? [
-          '<a id="bad-js" href="javascript:window.__xss=1">JS Link</a>',
-          '<a id="bad-vbs" href="vbscript:msgbox(1)">VBS Link</a>',
-          '<a id="bad-data" href="data:text/html,<script>window.__xss=2</script>">Data Link</a>',
-          '<a id="bad-proto" href="//evil.invalid/phish">ProtoRel Link</a>',
-          '<a id="bad-slash" href="/\\evil.invalid/phish">Backslash Link</a>',
-          '<button id="bad-btn" onclick="window.__xss=3">Click</button>',
-          '<script>window.__xss=4;</script>',
-        ].join('\n')
-        : '<article><h2>Clean Article</h2><p>Pure semantic content with safe link <a href="/apps/docs-viewer">Docs</a>.</p></article>';
+      const rawFragment = u.searchParams.get('html')
+        ?? '<article><h2>Clean Article</h2><p>Pure semantic content with safe link <a href="/apps/docs-viewer">Docs</a>.</p></article>';
       const sanitized = sanitizeUntrustedHtml(rawFragment, faults);
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      const headers = {
+        'content-type': 'text/html; charset=utf-8',
+        'x-content-type-options': 'nosniff',
+      };
+      if (!faults.htmlViewerAllowsJavascriptHref) {
+        headers['content-security-policy'] = "default-src 'none'; img-src 'self' https: data:; script-src 'none'; style-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+      }
+      res.writeHead(200, headers);
       res.end(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>HTML Viewer</title></head>
 <body>
   <header><h1>ID HTML Viewer</h1></header>
-  <nav aria-label="Viewer Navigation"><a href="/apps/html-viewer?doc=clean">Clean</a></nav>
+  <nav aria-label="Viewer Navigation"><a href="/apps/html-viewer">Clean</a></nav>
   <main id="viewer-root">${sanitized}</main>
 </body></html>`);
       return;
@@ -3065,7 +3677,7 @@ export async function startViewersHttpServer({
     if (method === 'GET' && pathname === '/apps/html-viewer/embed') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>HTML Viewer WASM Embed</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>HTML Viewer WASM Embed</title><script type="module" src="/static/roc-web-wasm/embed.mjs"></script></head>
 <body>
   <main>
     <h1>Contained WASM Widget</h1>
@@ -3189,7 +3801,16 @@ export async function startViewersHttpServer({
     // ---- #46 SSH Viewer Host-Key & OSC 133 vs Raw PTY Separation ----
     if (method === 'POST' && pathname === '/api/ssh-viewer/connect') {
       const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
-      const expectedFp = sshInfo?.hostKeyFingerprint ?? 'SHA256:fixed-fixture-fp';
+      const expectedFp = typeof sshInfo?.hostKeyFingerprint === 'string' && sshInfo.hostKeyFingerprint.trim().length > 0
+        ? sshInfo.hostKeyFingerprint.trim()
+        : null;
+      if (!expectedFp) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'ssh_host_key_unconfigured',
+        });
+        return;
+      }
       if (typeof body.presentedFingerprint !== 'string' || body.presentedFingerprint.trim().length === 0) {
         sendJson(res, 403, {
           ok: false,
@@ -3236,6 +3857,14 @@ export async function startViewersHttpServer({
       const payloadBuf = Buffer.from(JSON.stringify(body.payload ?? {}), 'utf8');
       const sigHex = crypto.sign(null, payloadBuf, carrierKeyPair.privateKey).toString('hex');
       sendJson(res, 200, { ok: true, sigHex, signerPubHex: carrierPubHex });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/transport/revoke') {
+      const body = JSON.parse((await readRequestBody(req)).toString('utf8'));
+      const tok = String(body.cap_token ?? body.capability_ref ?? '').trim();
+      if (tok) revokedCaps.add(tok);
+      sendJson(res, 200, { ok: true, revoked: tok });
       return;
     }
 
@@ -3707,6 +4336,16 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
   if (!fs.existsSync(escapeLink)) {
     fs.symlinkSync(outsideSecret, escapeLink);
   }
+  const arbitraryEscape = path.join(scopedFsRoot, 'arbitrary-escape-symlink');
+  if (!fs.existsSync(arbitraryEscape)) {
+    fs.symlinkSync(outsideSecret, arbitraryEscape);
+  }
+  const danglingEscape = path.join(scopedFsRoot, 'dangling-escape-symlink');
+  try {
+    fs.lstatSync(danglingEscape);
+  } catch {
+    fs.symlinkSync(path.join(stateDir, 'nonexistent-outside-target.txt'), danglingEscape);
+  }
 
   // Untracked repo artifacts (strictly under E2E-2C allowed dirs)
   const { idPdfDir, idQrDir } = writeUntrackedRepoArtifacts(sharedCtx.repoRoot);
@@ -3802,7 +4441,7 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
   sharedCtx.cleanups.push(() => httpSrv.close());
   sharedCtx.endpoints.viewersHttp = httpSrv.url;
 
-  const samplePngBytes = buildValidPngBytes(2, 2);
+  const samplePngBytes = buildValidPngBytes(2, 2, { srgb: true, exifOrientation: 1, exifColorSpace: 1 });
 
   // Plain JSON-serializable values + genuine Uint8Arrays ONLY!
   sharedCtx.targets.viewersSuite = {
