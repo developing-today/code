@@ -289,45 +289,65 @@ in
             ).strip()
             assert status == "421", f"{unit} on {host} accepted unexpected Host: {status}"
 
-    # ── Helper: copy test runner to writable dir and run Playwright ────────
+    # ── Helper: run the Playwright suite, one spec file per fresh server ───
     # The e2eTestRunner is a read-only nix store path; Playwright needs to
     # write test-results/ and playwright-report/ in the working directory.
     # Each run uses a unique directory (/tmp/e2e-{run_id}) to avoid conflicts
     # when the same client runs multiple sequential Playwright invocations.
-    def run_playwright(client, project, base_url_var, base_url, run_id):
+    #
+    # Spec files share their server's store, and the specs assume a fresh
+    # one (an empty file list; their files on the first page). So, as the
+    # test-e2e check and the justfile recipes do (#229), each spec file gets
+    # its own invocation, and the ephemeral server unit is restarted before
+    # each one so it starts with an empty store.
+    def run_playwright(client, server, unit, port, project, base_url_var, base_url, run_id):
         work_dir = f"/tmp/e2e-{run_id}"
         client.succeed(
             f"cp -r {E2E_RUNNER} {work_dir} && "
-            f"chmod -R u+w {work_dir} && "
-            f"cd {work_dir} && "
-            f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
-            f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
-            f"PLAYWRIGHT_VM_TEST=1 "
-            f"{base_url_var}={base_url} "
-            f"node node_modules/@playwright/test/cli.js test "
-            f"--project={project} 2>&1"
+            f"chmod -R u+w {work_dir}"
         )
+        specs = sorted(
+            name
+            for name in client.succeed(f"ls {work_dir}/tests").split()
+            if name.endswith(".spec.ts")
+        )
+        assert specs, f"no Playwright spec files in {E2E_RUNNER}/tests"
+        for spec in specs:
+            server.succeed(f"systemctl restart {unit}")
+            server.wait_for_unit(unit)
+            server.wait_for_open_port(port)
+            wait_for_cross_vm_server(client, server, f"{base_url}/", unit)
+            print(f"[id-playwright-e2e] {run_id}: {spec}", flush=True)
+            client.succeed(
+                f"cd {work_dir} && "
+                f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
+                f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
+                f"PLAYWRIGHT_VM_TEST=1 "
+                f"{base_url_var}={base_url} "
+                f"node node_modules/@playwright/test/cli.js test "
+                f"--project={project} tests/{spec} 2>&1"
+            )
 
     # ── Run Chromium tests against both server instances ───────────────────
     run_playwright(
-        chromium_client, "chromium",
+        chromium_client, chromium_server, "id-primary.service", 4173, "chromium",
         "CHROMIUM_BASE_URL", "http://chromium_server:4173",
         "chromium-primary"
     )
     run_playwright(
-        chromium_client, "chromium",
+        chromium_client, chromium_server, "id-secondary.service", 4175, "chromium",
         "CHROMIUM_BASE_URL", "http://chromium_server:4175",
         "chromium-secondary"
     )
 
     # ── Run Firefox tests against both server instances ────────────────────
     run_playwright(
-        firefox_client, "firefox",
+        firefox_client, firefox_server, "id-primary.service", 4174, "firefox",
         "FIREFOX_BASE_URL", "http://firefox_server:4174",
         "firefox-primary"
     )
     run_playwright(
-        firefox_client, "firefox",
+        firefox_client, firefox_server, "id-secondary.service", 4176, "firefox",
         "FIREFOX_BASE_URL", "http://firefox_server:4176",
         "firefox-secondary"
     )
