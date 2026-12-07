@@ -116,9 +116,11 @@ impl NodeKind {
 pub enum EdgeKind {
     /// A note references a note or another object.
     References,
+    /// A chat thread discusses an object.
+    Discusses,
     /// A note is shared as a post.
     SharedAs,
-    /// A reply is anchored to a note or to a note version (a passage).
+    /// A reply or chat thread is anchored to an object or object version.
     AnchoredTo,
     /// A board contains a post; a post contains a reply.
     Contains,
@@ -128,20 +130,27 @@ pub enum EdgeKind {
     EditedAs,
     /// An object is forked from another object.
     ForkedFrom,
+    /// A chat thread was derived from an object.
+    DerivedFrom,
+    /// A chat thread is the talk page for an object.
+    TalkFor,
     /// An object mentions an object or an actor.
     Mentions,
 }
 
 impl EdgeKind {
     /// Every v1 edge kind, in declaration order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::References,
+        Self::Discusses,
         Self::SharedAs,
         Self::AnchoredTo,
         Self::Contains,
         Self::AuthoredBy,
         Self::EditedAs,
         Self::ForkedFrom,
+        Self::DerivedFrom,
+        Self::TalkFor,
         Self::Mentions,
     ];
 
@@ -150,12 +159,15 @@ impl EdgeKind {
     pub const fn name(self) -> &'static str {
         match self {
             Self::References => "references",
+            Self::Discusses => "discusses",
             Self::SharedAs => "shared-as",
             Self::AnchoredTo => "anchored-to",
             Self::Contains => "contains",
             Self::AuthoredBy => "authored-by",
             Self::EditedAs => "edited-as",
             Self::ForkedFrom => "forked-from",
+            Self::DerivedFrom => "derived-from",
+            Self::TalkFor => "talk-for",
             Self::Mentions => "mentions",
         }
     }
@@ -165,11 +177,17 @@ impl EdgeKind {
     /// is not traversable until a recorded amendment adds it.
     #[must_use]
     pub const fn allows(self, from: NodeKind, to: NodeKind) -> bool {
-        use NodeKind::{Board, Fork, Note, Post, Reply, Version};
+        use NodeKind::{Board, ChatThread, Fork, Note, Post, Reply, Version};
         match self {
             Self::References => matches!(from, Note) && to.is_object(),
+            Self::Discusses | Self::DerivedFrom | Self::TalkFor => {
+                matches!(from, ChatThread) && to.is_object()
+            }
             Self::SharedAs => matches!((from, to), (Note, Post)),
-            Self::AnchoredTo => matches!((from, to), (Reply, Note | Version)),
+            Self::AnchoredTo => {
+                matches!((from, to), (Reply, Note | Version))
+                    || (matches!(from, ChatThread) && to.is_object())
+            }
             Self::Contains => matches!((from, to), (Board, Post) | (Post, Reply)),
             Self::AuthoredBy => from.is_object() && matches!(to, NodeKind::Actor),
             Self::EditedAs => from.is_object() && !matches!(from, Version) && matches!(to, Version),
@@ -182,10 +200,13 @@ impl EdgeKind {
     /// to it — what [`backlinks`] walks. Structural edges (`contains`,
     /// `authored-by`, `edited-as`, `forked-from`) are not backlinks; they
     /// are reachable through [`neighbors`] and [`history_for_object`].
-    pub const BACKLINKS: [Self; 4] = [
+    pub const BACKLINKS: [Self; 7] = [
         Self::References,
+        Self::Discusses,
         Self::SharedAs,
         Self::AnchoredTo,
+        Self::DerivedFrom,
+        Self::TalkFor,
         Self::Mentions,
     ];
 }
@@ -217,6 +238,19 @@ pub struct Node {
     pub kind: NodeKind,
     /// When the node was created, the first half of its order key.
     pub created_at: u64,
+    /// Whether this node is a disputed thread candidate in a
+    /// `threads-for-object` result. Stored graph nodes are never disputed;
+    /// the operation sets this on its returned copy for relation-specific state.
+    pub disputed: bool,
+}
+
+/// A by-reference part anchor carried by a chat `anchored-to` edge.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PartAnchorRef {
+    /// The pinned revision hash in canonical hex form.
+    pub revision: String,
+    /// The exact `pa1` selector string from the signed anchor.
+    pub selector: String,
 }
 
 /// One typed, directed edge.
@@ -230,14 +264,31 @@ pub struct Edge {
     pub to: NodeId,
     /// When the edge was created, the first half of its order key.
     pub created_at: u64,
+    /// The verbatim by-reference selector for chat part anchors.
+    pub part_anchor: Option<PartAnchorRef>,
+    /// Whether this edge represents one candidate in a disputed anchor fold.
+    pub disputed: bool,
 }
 
 impl Edge {
     /// The edge's id, the second half of its order key: kind, source and
-    /// target, which are unique per edge in a [`NavGraph`].
+    /// target and any anchor candidate data, which are unique per edge in a [`NavGraph`].
     #[must_use]
     pub fn id(&self) -> String {
-        format!("{}:{}>{}", self.kind.name(), self.from.0, self.to.0)
+        if self.part_anchor.is_none() && !self.disputed {
+            return format!("{}:{}>{}", self.kind.name(), self.from.0, self.to.0);
+        }
+        let anchor = self.part_anchor.as_ref().map_or_else(String::new, |part| {
+            format!("@{}#{}", part.revision, part.selector)
+        });
+        format!(
+            "{}:{}>{}{}:disputed={}",
+            self.kind.name(),
+            self.from.0,
+            self.to.0,
+            anchor,
+            self.disputed
+        )
     }
 }
 
@@ -259,7 +310,42 @@ pub enum GraphError {
         /// The target node's kind.
         to: NodeKind,
     },
+    /// Anchor or disputed metadata is inconsistent with the edge kind.
+    InvalidEdgeMetadata {
+        /// The edge kind.
+        kind: EdgeKind,
+        /// Why the metadata was refused.
+        reason: &'static str,
+    },
 }
+
+impl std::fmt::Display for GraphError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DuplicateNode(id) => write!(f, "node `{}` is already in the graph", id.as_str()),
+            Self::DuplicateEdge(id) => write!(f, "edge `{id}` is already in the graph"),
+            Self::MissingEndpoint(id) => {
+                write!(
+                    f,
+                    "edge names node `{}`, which the graph does not hold",
+                    id.as_str()
+                )
+            }
+            Self::UntypedRelationship { kind, from, to } => write!(
+                f,
+                "a `{}` edge cannot relate a `{}` node to a `{}` node",
+                kind.name(),
+                from.name(),
+                to.name()
+            ),
+            Self::InvalidEdgeMetadata { kind, reason } => {
+                write!(f, "a `{}` edge has invalid metadata: {reason}", kind.name())
+            }
+        }
+    }
+}
+
+impl std::error::Error for GraphError {}
 
 /// A snapshot of the typed graph (record Decision 4: one operation call
 /// reads one snapshot).
@@ -268,6 +354,7 @@ pub struct NavGraph {
     nodes: BTreeMap<NodeId, Node>,
     edges: Vec<Edge>,
     edge_ids: HashSet<String>,
+    disputed_threads: BTreeMap<NodeId, BTreeSet<NodeId>>,
     outgoing: BTreeMap<NodeId, Vec<usize>>,
     incoming: BTreeMap<NodeId, Vec<usize>>,
 }
@@ -284,10 +371,11 @@ impl NavGraph {
     /// # Errors
     ///
     /// [`GraphError::DuplicateNode`] when the id is already present.
-    pub fn insert_node(&mut self, node: Node) -> Result<(), GraphError> {
+    pub fn insert_node(&mut self, mut node: Node) -> Result<(), GraphError> {
         if self.nodes.contains_key(&node.id) {
             return Err(GraphError::DuplicateNode(node.id));
         }
+        node.disputed = false;
         self.nodes.insert(node.id.clone(), node);
         Ok(())
     }
@@ -318,6 +406,41 @@ impl NavGraph {
                 to,
             });
         }
+        let needs_part_anchor = edge.kind == EdgeKind::AnchoredTo && from == NodeKind::ChatThread;
+        match (needs_part_anchor, edge.part_anchor.as_ref()) {
+            (true, None) => {
+                return Err(GraphError::InvalidEdgeMetadata {
+                    kind: edge.kind,
+                    reason: "chat-thread anchored-to edges require a pinned part anchor",
+                });
+            }
+            (false, Some(_)) => {
+                return Err(GraphError::InvalidEdgeMetadata {
+                    kind: edge.kind,
+                    reason: "part-anchor metadata is valid only on chat-thread anchored-to edges",
+                });
+            }
+            _ => {}
+        }
+        if edge.disputed
+            && !matches!(
+                edge.kind,
+                EdgeKind::Discusses | EdgeKind::AnchoredTo | EdgeKind::DerivedFrom
+            )
+        {
+            return Err(GraphError::InvalidEdgeMetadata {
+                kind: edge.kind,
+                reason: "disputed edge metadata is valid only on ordinary chat anchor relations",
+            });
+        }
+        if let Some(part) = &edge.part_anchor
+            && !valid_part_anchor_ref(part)
+        {
+            return Err(GraphError::InvalidEdgeMetadata {
+                kind: edge.kind,
+                reason: "part-anchor revision and pa1 selector must agree in canonical form",
+            });
+        }
         let id = edge.id();
         if !self.edge_ids.insert(id.clone()) {
             return Err(GraphError::DuplicateEdge(id));
@@ -332,6 +455,43 @@ impl NavGraph {
             .or_default()
             .push(index);
         self.edges.push(edge);
+        Ok(())
+    }
+
+    /// Add a disputed chat thread as a candidate for `object` without
+    /// promoting the disputed `talk-for` relation to a graph edge.
+    ///
+    /// # Errors
+    ///
+    /// [`GraphError::MissingEndpoint`] for an unknown node, or
+    /// [`GraphError::UntypedRelationship`] unless `thread` is a chat
+    /// thread and `object` is an object node.
+    pub fn insert_disputed_thread_candidate(
+        &mut self,
+        thread: &NodeId,
+        object: &NodeId,
+    ) -> Result<(), GraphError> {
+        let from = self
+            .nodes
+            .get(thread)
+            .ok_or_else(|| GraphError::MissingEndpoint(thread.clone()))?
+            .kind;
+        let to = self
+            .nodes
+            .get(object)
+            .ok_or_else(|| GraphError::MissingEndpoint(object.clone()))?
+            .kind;
+        if from != NodeKind::ChatThread || !to.is_object() {
+            return Err(GraphError::UntypedRelationship {
+                kind: EdgeKind::TalkFor,
+                from,
+                to,
+            });
+        }
+        self.disputed_threads
+            .entry(object.clone())
+            .or_default()
+            .insert(thread.clone());
         Ok(())
     }
 
@@ -370,6 +530,21 @@ impl NavGraph {
         }
         found
     }
+}
+
+fn valid_part_anchor_ref(part: &PartAnchorRef) -> bool {
+    let mut fields = part.selector.split('~');
+    let (Some("pa1"), Some(form), Some(revision)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    part.revision.len() == 64
+        && part
+            .revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && matches!(form, "r" | "b" | "g")
+        && revision == part.revision
 }
 
 /// Which way an operation follows edges from its target.
@@ -855,9 +1030,11 @@ fn thread_root<'g>(graph: &'g NavGraph, node: &'g Node, can_see: CanSee<'_>) -> 
 /// `threads-for-object(object)`: the visible discussion threads the
 /// object takes part in, as their root nodes (posts and chat threads),
 /// ordered by the root's `(created_at, id)`. An object takes part in a
-/// thread when the thread shares it (`shared-as`), a reply in it is
-/// anchored to it (`anchored-to`), a post or reply in it references or
-/// mentions it, or it is itself a post or a reply in that thread. The
+/// thread when the thread shares it (`shared-as`), a reply or chat thread
+/// in it points at it (`anchored-to`, `discusses`, `derived-from`, or
+/// `talk-for`), a post or reply in it references or mentions it, or it is
+/// itself a post, reply, or chat thread. Disputed relation candidates are
+/// returned with [`Node::disputed`] set. The
 /// request's direction and edge filter do not apply: the participation
 /// rule is the operation.
 ///
@@ -871,9 +1048,9 @@ pub fn threads_for_object(
     bounds: &Bounds,
 ) -> Result<Page<Node>, NavError> {
     let target = visible_target(graph, &request.target, can_see)?;
-    let mut roots: BTreeMap<NodeId, &Node> = BTreeMap::new();
+    let mut roots: BTreeMap<NodeId, Node> = BTreeMap::new();
     if let Some(root) = thread_root(graph, target, can_see) {
-        roots.insert(root.id.clone(), root);
+        roots.insert(root.id.clone(), root.clone());
     }
     let (outgoing, out_cut) = visible_steps(
         graph,
@@ -890,20 +1067,42 @@ pub fn threads_for_object(
         &|kind| {
             matches!(
                 kind,
-                EdgeKind::AnchoredTo | EdgeKind::References | EdgeKind::Mentions
+                EdgeKind::AnchoredTo
+                    | EdgeKind::References
+                    | EdgeKind::Mentions
+                    | EdgeKind::Discusses
+                    | EdgeKind::DerivedFrom
+                    | EdgeKind::TalkFor
             )
         },
         can_see,
         bounds,
     );
-    for (_, node) in outgoing.into_iter().chain(incoming) {
+    for (edge, node) in outgoing.into_iter().chain(incoming) {
         if let Some(root) = thread_root(graph, node, can_see) {
-            roots.insert(root.id.clone(), root);
+            let mut candidate = root.clone();
+            candidate.disputed = edge.disputed;
+            roots
+                .entry(candidate.id.clone())
+                .and_modify(|held| held.disputed |= candidate.disputed)
+                .or_insert(candidate);
+        }
+    }
+    for thread in graph.disputed_threads.get(&target.id).into_iter().flatten() {
+        if can_see(thread)
+            && let Some(thread_node) = graph.node(thread)
+        {
+            let mut candidate = thread_node.clone();
+            candidate.disputed = true;
+            roots
+                .entry(candidate.id.clone())
+                .and_modify(|held| held.disputed = true)
+                .or_insert(candidate);
         }
     }
     let candidates = roots
         .into_values()
-        .map(|root| ((root.created_at, root.id.0.clone()), root.clone()))
+        .map(|root| ((root.created_at, root.id.0.clone()), root))
         .collect();
     paginate(
         candidates,
@@ -1102,6 +1301,7 @@ mod tests {
                 id: id(name),
                 kind,
                 created_at,
+                disputed: false,
             })
             .unwrap();
     }
@@ -1113,6 +1313,8 @@ mod tests {
                 from: id(from),
                 to: id(to),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             })
             .unwrap();
     }
@@ -1187,6 +1389,8 @@ mod tests {
             from: id("note"),
             to: id("reply"),
             created_at: 11,
+            part_anchor: None,
+            disputed: false,
         });
         assert_eq!(
             refused,
@@ -1202,6 +1406,8 @@ mod tests {
                 from: id("alice"),
                 to: id("alice"),
                 created_at: 11,
+                part_anchor: None,
+                disputed: false,
             }),
             Err(GraphError::UntypedRelationship {
                 kind: EdgeKind::AuthoredBy,
@@ -1215,6 +1421,8 @@ mod tests {
                 from: id("note"),
                 to: id("missing"),
                 created_at: 11,
+                part_anchor: None,
+                disputed: false,
             }),
             Err(GraphError::MissingEndpoint(id("missing")))
         );
@@ -1224,6 +1432,8 @@ mod tests {
                 from: id("other"),
                 to: id("note"),
                 created_at: 12,
+                part_anchor: None,
+                disputed: false,
             }),
             Err(GraphError::DuplicateEdge(_))
         ));
@@ -1232,6 +1442,7 @@ mod tests {
                 id: id("note"),
                 kind: NodeKind::Note,
                 created_at: 1,
+                disputed: false,
             }),
             Err(GraphError::DuplicateNode(_))
         ));
@@ -1246,6 +1457,51 @@ mod tests {
                 .count();
             assert!(allowed > 0, "{} relates nothing", kind.name());
         }
+    }
+
+    #[test]
+    fn chat_part_anchor_metadata_is_required_and_revision_bound() {
+        // Oracle: amendment A2 requires every chat `anchored-to` edge to
+        // carry its pinned revision and exact pa1 selector as one unit.
+        let mut graph = NavGraph::new();
+        node(&mut graph, "thread", NodeKind::ChatThread, 1);
+        node(&mut graph, "object", NodeKind::Note, 2);
+        let missing = graph.insert_edge(Edge {
+            kind: EdgeKind::AnchoredTo,
+            from: id("thread"),
+            to: id("object"),
+            created_at: 3,
+            part_anchor: None,
+            disputed: false,
+        });
+        assert!(matches!(
+            missing,
+            Err(GraphError::InvalidEdgeMetadata {
+                kind: EdgeKind::AnchoredTo,
+                ..
+            })
+        ));
+
+        let mismatched = graph.insert_edge(Edge {
+            kind: EdgeKind::AnchoredTo,
+            from: id("thread"),
+            to: id("object"),
+            created_at: 3,
+            part_anchor: Some(PartAnchorRef {
+                revision: String::from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                selector: String::from(
+                    "pa1~r~bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb~body~0~1",
+                ),
+            }),
+            disputed: false,
+        });
+        assert!(matches!(
+            mismatched,
+            Err(GraphError::InvalidEdgeMetadata {
+                kind: EdgeKind::AnchoredTo,
+                ..
+            })
+        ));
     }
 
     #[test]

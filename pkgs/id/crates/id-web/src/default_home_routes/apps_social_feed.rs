@@ -14,26 +14,33 @@ use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use id_core::freshness::FreshnessVerdict;
 use id_core::petname::Petnames;
 use id_store::media::{MAX_MEDIA_BYTES, MAX_STREAM_FRAME_BYTES, MediaRef, MediaSort};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
 
+use super::NS_SOCIAL_FEED;
 use super::apps_common::{
     detect_image_magic, issue_freshness_token_json, json_nosniff, sha256_hex, unix_now_ms,
     verify_ed25519_canonical, verify_freshness_token_json,
 };
 
-#[derive(Debug, Clone)]
+const MAX_SOCIAL_FIELD_CHARS: usize = 256;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct TwitterPost {
     id: String,
     author: String,
     source_append_seq: u64,
     source_id: String,
     body: String,
+    #[serde(default)]
     quote: Option<Value>,
+    #[serde(default)]
     reply_to: Option<String>,
+    #[serde(default)]
     repost_of: Option<String>,
+    #[serde(default)]
     hashtags: Vec<String>,
     seq: u64,
 }
@@ -54,114 +61,105 @@ impl TwitterPost {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct TwitterState {
     posts: Vec<TwitterPost>,
     petnames: Petnames,
+    /// Replayable mirror of normalized petnames (`viewer -> target_did -> petname`).
+    petname_entries: BTreeMap<String, BTreeMap<String, String>>,
     profiles: HashMap<String, String>,
     seq: u64,
 }
 
-impl Default for TwitterState {
-    fn default() -> Self {
-        let mut profiles = HashMap::new();
-        profiles.insert("did:plc:alice".to_owned(), "SelfClaimedAlice".to_owned());
-        Self {
-            posts: Vec::new(),
-            petnames: Petnames::new(),
-            profiles,
-            seq: 0,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct StoredInstagramMedia {
-    media_type: String,
-    content_sha256: String,
-    bytes: Vec<u8>,
-    private_cap: bool,
-}
-
-#[derive(Debug)]
-struct InstagramState {
-    media: HashMap<String, StoredInstagramMedia>,
-    streams: HashMap<String, u64>,
-    feed_posts: Vec<Value>,
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct TwitterStateSnap {
+    #[serde(default)]
+    posts: Vec<TwitterPost>,
+    #[serde(default)]
+    petname_entries: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    profiles: HashMap<String, String>,
+    #[serde(default)]
     seq: u64,
 }
 
-impl Default for InstagramState {
-    fn default() -> Self {
-        let feed_posts = vec![json!({
-            "id": "ig-post-1",
-            "author": "alice",
-            "album_nest": "nest-travel-album",
-            "media_ref": { "mime": "image/png", "width": 1, "height": 1 },
-            "caption": "Sunset over the lake",
-            "replies": [{
-                "id": "ig-reply-1",
-                "verb": "reply",
-                "source_app": "irc",
-                "author": "bob",
-                "body": "Great shot from #general!"
-            }],
-        })];
-        Self {
-            media: HashMap::new(),
-            streams: HashMap::new(),
-            feed_posts,
-            seq: 0,
-        }
-    }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredInstagramMedia {
+    media_type: String,
+    content_sha256: String,
+    #[serde(with = "super::apps_common::serde_bytes_b64")]
+    bytes: Vec<u8>,
+    #[serde(default)]
+    private_cap: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct InstagramState {
+    #[serde(default)]
+    media: HashMap<String, StoredInstagramMedia>,
+    #[serde(default)]
+    streams: HashMap<String, u64>,
+    #[serde(default)]
+    feed_posts: Vec<Value>,
+    #[serde(default)]
+    seq: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct StickyNoteRev {
     rev_id: String,
+    #[serde(default)]
     supersedes: Option<String>,
     body: String,
     author: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct DiditRecord {
     id: String,
     expectation_id: String,
     author: String,
+    #[serde(with = "super::apps_common::serde_bytes_b64")]
     raw_cbor: Vec<u8>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct StickyDiditState {
+    #[serde(default)]
     notes: HashMap<String, BTreeMap<String, StickyNoteRev>>,
+    #[serde(default)]
     expectations: HashMap<String, u64>,
+    #[serde(default)]
     records: HashMap<String, DiditRecord>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProxyAdapter {
     name: String,
     send_gate_enabled: bool,
     levels_send: String,
+    #[serde(default)]
     allowed_scopes: Option<Vec<String>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct ProxyState {
+    #[serde(default)]
     adapters: HashMap<String, ProxyAdapter>,
+    #[serde(default)]
     revoked_tokens: HashSet<String>,
 }
 
-impl Default for ProxyState {
-    fn default() -> Self {
-        let mut revoked_tokens = HashSet::new();
-        revoked_tokens.insert("revoked-token-1".to_owned());
-        Self {
-            adapters: HashMap::new(),
-            revoked_tokens,
-        }
-    }
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SocialFeedStateSnap {
+    #[serde(default)]
+    twitter: TwitterStateSnap,
+    #[serde(default)]
+    instagram: InstagramState,
+    #[serde(default)]
+    sticky_didit: StickyDiditState,
+    #[serde(default)]
+    proxy: ProxyState,
 }
 
 /// Per-`AppState` mutable state for Twitter, Instagram, Sticky-DidIt, and Proxy.
@@ -173,13 +171,81 @@ pub(crate) struct SocialFeedState {
     proxy: RwLock<ProxyState>,
 }
 
+impl SocialFeedState {
+    /// Snapshot this state namespace as JSON bytes for ACID persistence.
+    pub(crate) fn snapshot_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let twitter = {
+            let tw = self.twitter.read().unwrap_or_else(PoisonError::into_inner);
+            TwitterStateSnap {
+                posts: tw.posts.clone(),
+                petname_entries: tw.petname_entries.clone(),
+                profiles: tw.profiles.clone(),
+                seq: tw.seq,
+            }
+        };
+        let instagram = self
+            .instagram
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let sticky_didit = self
+            .sticky_didit
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let proxy = self
+            .proxy
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        serde_json::to_vec(&SocialFeedStateSnap {
+            twitter,
+            instagram,
+            sticky_didit,
+            proxy,
+        })
+    }
+
+    /// Hydrate this state namespace from persisted JSON bytes, replaying `Petnames`.
+    pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let snap: SocialFeedStateSnap = serde_json::from_slice(bytes)?;
+        let mut petnames = Petnames::new();
+        for (viewer, targets) in &snap.twitter.petname_entries {
+            for (target_did, name) in targets {
+                let _ = petnames.set(
+                    viewer,
+                    target_did,
+                    name,
+                    std::iter::empty::<(&str, &str)>(),
+                );
+            }
+        }
+        let twitter = TwitterState {
+            posts: snap.twitter.posts,
+            petnames,
+            petname_entries: snap.twitter.petname_entries,
+            profiles: snap.twitter.profiles,
+            seq: snap.twitter.seq,
+        };
+        Ok(Self {
+            twitter: RwLock::new(twitter),
+            instagram: RwLock::new(snap.instagram),
+            sticky_didit: RwLock::new(snap.sticky_didit),
+            proxy: RwLock::new(snap.proxy),
+        })
+    }
+}
+
 /// Build the Twitter, Instagram, Sticky-DidIt, and Proxy router.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         // Twitter & ATProto
         .route("/api/twitter/post", post(api_twitter_post))
         .route("/api/twitter/petname", post(api_twitter_petname))
-        .route("/api/twitter/profile", get(api_twitter_profile))
+        .route(
+            "/api/twitter/profile",
+            get(api_twitter_profile).post(api_twitter_profile_post),
+        )
         .route("/api/twitter/timeline", get(api_twitter_timeline))
         .route("/api/twitter/poll", post(api_twitter_poll))
         .route(
@@ -194,7 +260,11 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/instagram/attach", post(api_instagram_attach))
         .route("/api/instagram/media/{id}", get(api_instagram_media_get))
-        .route("/api/instagram/feed", get(api_instagram_feed))
+        .route(
+            "/api/instagram/feed",
+            get(api_instagram_feed).post(api_instagram_feed_post),
+        )
+        .route("/api/instagram/feed/reply", post(api_instagram_feed_reply))
         // Sticky Notes + Did-It
         .route("/api/sticky-didit/note", post(api_sticky_note))
         .route("/api/sticky-didit/expectation", post(api_didit_expectation))
@@ -206,6 +276,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
         // External Chat Proxy
         .route("/api/proxy/adapters", post(api_proxy_adapters))
+        .route("/api/proxy/revoke", post(api_proxy_revoke))
         .route("/api/proxy/inbound", post(api_proxy_inbound))
         .route("/api/proxy/outbound", post(api_proxy_outbound))
 }
@@ -253,32 +324,42 @@ async fn api_twitter_post(
             json!({ "ok": false, "error": "post_exceeds_280_chars" }),
         );
     }
-    let sf = &state.default_home.routes_state().social_feed;
-    let mut tw = sf.twitter.write().unwrap_or_else(PoisonError::into_inner);
-    tw.seq += 1;
-    let seq = tw.seq;
-    let author = req.author.unwrap_or_else(|| "alice".to_owned());
-    let id = req
-        .id
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("tw-{seq}"));
-    let source_append_seq = req.source_append_seq.unwrap_or(seq);
-    let source_id = req.source_id.unwrap_or_else(|| author.clone());
-    let hashtags = extract_hashtags(&req.body);
-    let post = TwitterPost {
-        id,
-        author,
-        source_append_seq,
-        source_id,
-        body: req.body,
-        quote: req.quote,
-        reply_to: req.reply_to,
-        repost_of: req.repost_of,
-        hashtags,
-        seq,
+    let out = {
+        let sf = &state.default_home.routes_state().social_feed;
+        let mut tw = sf.twitter.write().unwrap_or_else(PoisonError::into_inner);
+        tw.seq += 1;
+        let seq = tw.seq;
+        let author = req.author.unwrap_or_else(|| "alice".to_owned());
+        let id = req
+            .id
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("tw-{seq}"));
+        let source_append_seq = req.source_append_seq.unwrap_or(seq);
+        let source_id = req.source_id.unwrap_or_else(|| author.clone());
+        let hashtags = extract_hashtags(&req.body);
+        let post = TwitterPost {
+            id,
+            author,
+            source_append_seq,
+            source_id,
+            body: req.body,
+            quote: req.quote,
+            reply_to: req.reply_to,
+            repost_of: req.repost_of,
+            hashtags,
+            seq,
+        };
+        let out = post.to_json();
+        tw.posts.push(post);
+        out
     };
-    let out = post.to_json();
-    tw.posts.push(post);
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(StatusCode::OK, json!({ "ok": true, "post": out }))
 }
 
@@ -293,24 +374,90 @@ async fn api_twitter_petname(
     State(state): State<AppState>,
     Json(req): Json<TwitterPetnameReq>,
 ) -> Response {
-    let sf = &state.default_home.routes_state().social_feed;
-    let mut tw = sf.twitter.write().unwrap_or_else(PoisonError::into_inner);
-    if tw
-        .petnames
-        .set(
-            &req.viewer,
-            &req.target_did,
-            &req.petname,
-            std::iter::empty::<(&str, &str)>(),
-        )
-        .is_err()
+    {
+        let sf = &state.default_home.routes_state().social_feed;
+        let mut tw = sf.twitter.write().unwrap_or_else(PoisonError::into_inner);
+        if tw
+            .petnames
+            .set(
+                &req.viewer,
+                &req.target_did,
+                &req.petname,
+                std::iter::empty::<(&str, &str)>(),
+            )
+            .is_err()
+        {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "invalid_petname" }),
+            );
+        }
+        let normalized = tw
+            .petnames
+            .get(&req.viewer, &req.target_did)
+            .map_or_else(|| req.petname.clone(), str::to_owned);
+        tw.petname_entries
+            .entry(req.viewer)
+            .or_default()
+            .insert(req.target_did, normalized);
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
+    json_nosniff(StatusCode::OK, json!({ "ok": true }))
+}
+
+#[derive(Debug, Deserialize)]
+struct TwitterProfilePostReq {
+    did: String,
+    #[serde(alias = "self_claimed_name")]
+    display_name: String,
+}
+
+async fn api_twitter_profile_post(
+    State(state): State<AppState>,
+    Json(req): Json<TwitterProfilePostReq>,
+) -> Response {
+    let did = req.did.trim();
+    let display_name = req.display_name.trim();
+    if did.is_empty()
+        || display_name.is_empty()
+        || did.chars().count() > MAX_SOCIAL_FIELD_CHARS
+        || display_name.chars().count() > MAX_SOCIAL_FIELD_CHARS
     {
         return json_nosniff(
             StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "invalid_petname" }),
+            json!({ "ok": false, "error": "invalid_profile" }),
         );
     }
-    json_nosniff(StatusCode::OK, json!({ "ok": true }))
+    {
+        let sf = &state.default_home.routes_state().social_feed;
+        sf.twitter
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .profiles
+            .insert(did.to_owned(), display_name.to_owned());
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
+    json_nosniff(
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "did": did,
+            "display_name": display_name,
+            "self_claimed_name": display_name,
+        }),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -613,23 +760,33 @@ async fn api_instagram_media_post(
         );
     }
 
-    let sf = &state.default_home.routes_state().social_feed;
-    let mut ig = sf.instagram.write().unwrap_or_else(PoisonError::into_inner);
-    ig.seq += 1;
-    let seq = ig.seq;
-    let id = req
-        .id
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("ig-media-{seq}"));
-    ig.media.insert(
-        id.clone(),
-        StoredInstagramMedia {
-            media_type: declared.clone(),
-            content_sha256: actual_sha.clone(),
-            bytes: raw,
-            private_cap: req.private_cap,
-        },
-    );
+    let id = {
+        let sf = &state.default_home.routes_state().social_feed;
+        let mut ig = sf.instagram.write().unwrap_or_else(PoisonError::into_inner);
+        ig.seq += 1;
+        let seq = ig.seq;
+        let id = req
+            .id
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("ig-media-{seq}"));
+        ig.media.insert(
+            id.clone(),
+            StoredInstagramMedia {
+                media_type: declared.clone(),
+                content_sha256: actual_sha.clone(),
+                bytes: raw,
+                private_cap: req.private_cap,
+            },
+        );
+        id
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -678,21 +835,31 @@ async fn api_instagram_stream_frame(
     }
     let ceiling = req.ceiling.unwrap_or(131_072).min(MAX_MEDIA_BYTES);
     let stream_id = req.stream_id.unwrap_or_else(|| "s1".to_owned());
-    let sf = &state.default_home.routes_state().social_feed;
-    let mut ig = sf.instagram.write().unwrap_or_else(PoisonError::into_inner);
-    let cur = *ig.streams.get(&stream_id).unwrap_or(&0);
-    let next = cur.saturating_add(req.frame_size);
-    if next > ceiling {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "ok": false,
-                "error": "oversize",
-                "reason": "aggregate_ceiling_exceeded",
-            }),
-        );
+    let next = {
+        let sf = &state.default_home.routes_state().social_feed;
+        let mut ig = sf.instagram.write().unwrap_or_else(PoisonError::into_inner);
+        let cur = *ig.streams.get(&stream_id).unwrap_or(&0);
+        let next = cur.saturating_add(req.frame_size);
+        if next > ceiling {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "ok": false,
+                    "error": "oversize",
+                    "reason": "aggregate_ceiling_exceeded",
+                }),
+            );
+        }
+        ig.streams.insert(stream_id, next);
+        next
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
     }
-    ig.streams.insert(stream_id, next);
     json_nosniff(StatusCode::OK, json!({ "ok": true, "assembled": next }))
 }
 
@@ -789,15 +956,160 @@ async fn api_instagram_media_get(
         .into_response()
 }
 
-async fn api_instagram_feed(State(state): State<AppState>) -> Response {
+#[derive(Debug, Deserialize)]
+struct InstagramFeedQuery {
+    album_nest: Option<String>,
+}
+
+async fn api_instagram_feed(
+    State(state): State<AppState>,
+    Query(query): Query<InstagramFeedQuery>,
+) -> Response {
+    let nest_filter = query
+        .album_nest
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let sf = &state.default_home.routes_state().social_feed;
-    let posts = sf
-        .instagram
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
+    let ig = sf.instagram.read().unwrap_or_else(PoisonError::into_inner);
+    let posts: Vec<Value> = ig
         .feed_posts
-        .clone();
+        .iter()
+        .filter(|p| {
+            nest_filter.is_none_or(|nest| {
+                p.get("album_nest").and_then(Value::as_str) == Some(nest)
+            })
+        })
+        .cloned()
+        .collect();
     json_nosniff(StatusCode::OK, json!({ "ok": true, "posts": posts }))
+}
+
+#[derive(Debug, Deserialize)]
+struct InstagramFeedPostReq {
+    id: Option<String>,
+    author: Option<String>,
+    album_nest: Option<String>,
+    media_ref: Option<Value>,
+    caption: Option<String>,
+    #[serde(default)]
+    replies: Vec<Value>,
+}
+
+async fn api_instagram_feed_post(
+    State(state): State<AppState>,
+    Json(req): Json<InstagramFeedPostReq>,
+) -> Response {
+    let post = {
+        let sf = &state.default_home.routes_state().social_feed;
+        let mut ig = sf.instagram.write().unwrap_or_else(PoisonError::into_inner);
+        let id = if let Some(explicit) = req
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            explicit.to_owned()
+        } else {
+            ig.seq += 1;
+            format!("ig-post-{}", ig.seq)
+        };
+        let post = json!({
+            "id": id,
+            "author": req.author.unwrap_or_else(|| "alice".to_owned()),
+            "album_nest": req.album_nest.unwrap_or_default(),
+            "media_ref": req.media_ref.unwrap_or(Value::Null),
+            "caption": req.caption.unwrap_or_default(),
+            "replies": req.replies,
+        });
+        if let Some(existing) = ig
+            .feed_posts
+            .iter_mut()
+            .find(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        {
+            *existing = post.clone();
+        } else {
+            ig.feed_posts.push(post.clone());
+        }
+        post
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
+    json_nosniff(StatusCode::OK, json!({ "ok": true, "post": post }))
+}
+
+#[derive(Debug, Deserialize)]
+struct InstagramFeedReplyReq {
+    post_id: String,
+    id: Option<String>,
+    source_app: Option<String>,
+    author: Option<String>,
+    body: String,
+}
+
+async fn api_instagram_feed_reply(
+    State(state): State<AppState>,
+    Json(req): Json<InstagramFeedReplyReq>,
+) -> Response {
+    let reply = {
+        let sf = &state.default_home.routes_state().social_feed;
+        let mut ig = sf.instagram.write().unwrap_or_else(PoisonError::into_inner);
+        let Some(post_idx) = ig
+            .feed_posts
+            .iter()
+            .position(|p| p.get("id").and_then(Value::as_str) == Some(req.post_id.as_str()))
+        else {
+            return json_nosniff(
+                StatusCode::NOT_FOUND,
+                json!({ "ok": false, "error": "post_not_found" }),
+            );
+        };
+        let reply_id = if let Some(explicit) = req
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            explicit.to_owned()
+        } else {
+            ig.seq += 1;
+            format!("ig-reply-{}", ig.seq)
+        };
+        let reply = json!({
+            "id": reply_id,
+            "verb": "reply",
+            "source_app": req.source_app.unwrap_or_else(|| "instagram".to_owned()),
+            "author": req.author.unwrap_or_else(|| "anon".to_owned()),
+            "body": req.body,
+        });
+        if let Some(obj) = ig.feed_posts[post_idx].as_object_mut() {
+            let entry = obj
+                .entry("replies".to_owned())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = entry.as_array_mut() {
+                arr.push(reply.clone());
+            } else {
+                *entry = Value::Array(vec![reply.clone()]);
+            }
+        }
+        reply
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "post_id": req.post_id, "reply": reply }),
+    )
 }
 
 // =============================================================================
@@ -817,37 +1129,45 @@ async fn api_sticky_note(
     State(state): State<AppState>,
     Json(req): Json<StickyNoteReq>,
 ) -> Response {
-    let sf = &state.default_home.routes_state().social_feed;
-    let mut sd = sf
-        .sticky_didit
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    let revs = sd.notes.entry(req.note_id.clone()).or_default();
-    revs.insert(
-        req.rev_id.clone(),
-        StickyNoteRev {
-            rev_id: req.rev_id,
-            supersedes: req.supersedes,
-            body: req.body,
-            author: req.author,
-        },
-    );
-    let superseded: HashSet<&str> = revs
-        .values()
-        .filter_map(|r| r.supersedes.as_deref())
-        .collect();
-    let heads: Vec<Value> = revs
-        .values()
-        .filter(|r| !superseded.contains(r.rev_id.as_str()))
-        .map(|r| {
-            json!({
-                "rev_id": r.rev_id,
-                "supersedes": r.supersedes,
-                "body": r.body,
-                "author": r.author,
+    let heads: Vec<Value> = {
+        let sf = &state.default_home.routes_state().social_feed;
+        let mut sd = sf
+            .sticky_didit
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let revs = sd.notes.entry(req.note_id.clone()).or_default();
+        revs.insert(
+            req.rev_id.clone(),
+            StickyNoteRev {
+                rev_id: req.rev_id,
+                supersedes: req.supersedes,
+                body: req.body,
+                author: req.author,
+            },
+        );
+        let superseded: HashSet<&str> = revs
+            .values()
+            .filter_map(|r| r.supersedes.as_deref())
+            .collect();
+        revs.values()
+            .filter(|r| !superseded.contains(r.rev_id.as_str()))
+            .map(|r| {
+                json!({
+                    "rev_id": r.rev_id,
+                    "supersedes": r.supersedes,
+                    "body": r.body,
+                    "author": r.author,
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "note_id": req.note_id, "heads": heads }),
@@ -864,12 +1184,21 @@ async fn api_didit_expectation(
     State(state): State<AppState>,
     Json(req): Json<DiditExpectationReq>,
 ) -> Response {
-    let sf = &state.default_home.routes_state().social_feed;
-    sf.sticky_didit
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .expectations
-        .insert(req.id.clone(), req.target_count);
+    {
+        let sf = &state.default_home.routes_state().social_feed;
+        sf.sticky_didit
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .expectations
+            .insert(req.id.clone(), req.target_count);
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "target_count": req.target_count }),
@@ -908,20 +1237,29 @@ async fn api_didit_record(
             json!({ "ok": false, "error": "invalid_base64" }),
         );
     };
-    let sf = &state.default_home.routes_state().social_feed;
-    sf.sticky_didit
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .records
-        .insert(
-            req.id.clone(),
-            DiditRecord {
-                id: req.id.clone(),
-                expectation_id: req.expectation_id,
-                author: req.author,
-                raw_cbor,
-            },
-        );
+    {
+        let sf = &state.default_home.routes_state().social_feed;
+        sf.sticky_didit
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .records
+            .insert(
+                req.id.clone(),
+                DiditRecord {
+                    id: req.id.clone(),
+                    expectation_id: req.expectation_id,
+                    author: req.author,
+                    raw_cbor,
+                },
+            );
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(StatusCode::OK, json!({ "ok": true, "id": req.id }))
 }
 
@@ -1102,20 +1440,29 @@ async fn api_proxy_adapters(
             .unwrap_or_default()
     });
 
-    let sf = &state.default_home.routes_state().social_feed;
-    sf.proxy
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .adapters
-        .insert(
-            req.name.clone(),
-            ProxyAdapter {
-                name: req.name.clone(),
-                send_gate_enabled,
-                levels_send: levels_send.clone(),
-                allowed_scopes,
-            },
-        );
+    {
+        let sf = &state.default_home.routes_state().social_feed;
+        sf.proxy
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .adapters
+            .insert(
+                req.name.clone(),
+                ProxyAdapter {
+                    name: req.name.clone(),
+                    send_gate_enabled,
+                    levels_send: levels_send.clone(),
+                    allowed_scopes,
+                },
+            );
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(
         StatusCode::OK,
@@ -1140,6 +1487,41 @@ async fn api_proxy_adapters(
             },
         }),
     )
+}
+
+#[derive(Debug, Deserialize)]
+struct ProxyRevokeReq {
+    #[serde(alias = "revocation_token", alias = "cap_token")]
+    token: String,
+}
+
+async fn api_proxy_revoke(
+    State(state): State<AppState>,
+    Json(req): Json<ProxyRevokeReq>,
+) -> Response {
+    let token = req.token.trim();
+    if token.is_empty() || token.chars().count() > MAX_SOCIAL_FIELD_CHARS {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_token" }),
+        );
+    }
+    {
+        let sf = &state.default_home.routes_state().social_feed;
+        sf.proxy
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .revoked_tokens
+            .insert(token.to_owned());
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_SOCIAL_FEED)
+        .await
+    {
+        return resp;
+    }
+    json_nosniff(StatusCode::OK, json!({ "ok": true, "revoked": token }))
 }
 
 #[derive(Debug, Deserialize)]

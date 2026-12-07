@@ -66,33 +66,13 @@
         "parent_issue": 13879,
         "repo": "developing-today-forks/opencode",
         "pr_numbers": [
-          1444,
-          1445,
-          1446,
-          1447,
-          1448,
-          1450,
-          1451,
-          1452,
-          1453,
-          1454,
-          1455,
-          1456,
-          1457,
-          1458,
-          1459,
-          1460,
-          1463,
-          1465,
-          1466,
-          1467
+          1444, 1445, 1446, 1447, 1448, 1450, 1451, 1452, 1453, 1454, 1455, 1456, 1457, 1458, 1459, 1460, 1463, 1465,
+          1466, 1467
         ],
         "parent_task": 27727,
         "criterion": "20 exact earlier snapshot entries have individual source-backed receipt rows.",
         "done_check": "Receipt number set equals payload.slice.pr_numbers once each; exact-one matching audit outcome label per PR read back.",
-        "owned_paths": [
-          "audit-7/lane-4/opencode-batch3-receipts-slice309"
-        ]
+        "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-slice309"]
       },
       "tests": [
         "Read back the posted ledger and assert PR-number set equals payload.slice.pr_numbers, no duplicate/missing rows and one verdict/source per row.",
@@ -113,13 +93,7 @@
         "checked_at": "2026-12-06T04:00:07.152223+00:00",
         "basis": "Compared original snapshot only with all tracker comments and live task27725 range; slices309-311 are distinct earlier gaps, not final11 or preceding20."
       },
-      "labels": [
-        "effort/l",
-        "kind/tracker",
-        "priority/low",
-        "queue/queued",
-        "status/in-review"
-      ],
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
       "max_attempts": 1000
     },
     "park_kind": null,
@@ -129,13 +103,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/l",
-      "kind/tracker",
-      "priority/low",
-      "queue/queued",
-      "status/in-review"
-    ],
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
     "labels_synced_at": "2026-12-06T04:01:11Z"
   },
   "notes": [

@@ -1461,9 +1461,10 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
   const questionSets = async (): Promise<QuestionsDiscovery> => {
     const source = options.decisionEvents;
     if (!source) throw new Error("the decision-events Worker is not configured on this edge");
+    const via = (source.fetch ?? fetchImpl) as Fetch;
     const workerFetch: Fetch = async (url, init) => {
       try {
-        const res = await fetchImpl(url, init);
+        const res = await via(url, init);
         options.seen?.({ to: "worker", write: false, status: res.status });
         return res;
       } catch (error) {

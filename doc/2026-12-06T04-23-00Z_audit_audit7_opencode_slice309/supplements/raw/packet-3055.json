@@ -38,7 +38,7 @@
       "A named test proves a namespaced tool's flattened upstream alias is restored to the original caller name; oracle: exact tool-call name equality.",
       "A named test proves a colliding lowered alias retains both tools or rejects the collision explicitly; oracle: exact flattened tool inventory."
     ],
-    "risk": {"level": "low", "flags": []},
+    "risk": { "level": "low", "flags": [] },
     "priority_reason": "Priority/normal: a bounded edge case in the merged Muse alias adapter; no current broad outage is established.",
     "timebox_minutes": 45,
     "max_attempts": 1000,
