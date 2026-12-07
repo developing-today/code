@@ -3320,13 +3320,42 @@ mod tests {
             proptest::prop_assume!(home != foreign);
             let dir = TempDir::new().unwrap();
             let path = dir.path().join("journal.jsonl");
-            drop(FileJournal::open_in_partition(&path, "w", &home, JournalAckMode::Sync).unwrap());
+            // The journal lock is an flock on `journal.jsonl.lock`, and
+            // other tests in this binary spawn child processes. A fork
+            // that lands while a handle holds the lock copies the lock's
+            // descriptor into the child until it execs, so an open right
+            // after a drop can briefly find the lock held. That is not
+            // what this oracle checks: wait it out, then judge the open.
+            let settled = |jurisdiction: Option<&str>| {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                loop {
+                    let opened = match jurisdiction {
+                        Some(jurisdiction) => {
+                            FileJournal::open_in_partition(&path, "w", jurisdiction, JournalAckMode::Sync)
+                        }
+                        None => FileJournal::open(&path, "w"),
+                    };
+                    match opened {
+                        Err(error)
+                            if format!("{error:#}").contains("already open")
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        other => break other.map(drop).map_err(|error| format!("{error:#}")),
+                    }
+                }
+            };
+            proptest::prop_assert_eq!(settled(Some(&home)), Ok(()));
             let metadata = dir.path().join("journal.jsonl.partition.json");
             let before = std::fs::read(&metadata).unwrap();
-            proptest::prop_assert!(FileJournal::open_in_partition(&path, "w", &foreign, JournalAckMode::Sync).is_err());
-            proptest::prop_assert!(FileJournal::open(&path, "w").is_err());
+            let refused = |opened: Result<(), String>| {
+                opened.is_err_and(|error| error.contains("world partition unavailable"))
+            };
+            proptest::prop_assert!(refused(settled(Some(&foreign))));
+            proptest::prop_assert!(refused(settled(None)));
             proptest::prop_assert_eq!(std::fs::read(&metadata).unwrap(), before);
-            proptest::prop_assert!(FileJournal::open_in_partition(&path, "w", &home, JournalAckMode::Sync).is_ok());
+            proptest::prop_assert_eq!(settled(Some(&home)), Ok(()));
         }
     }
 
