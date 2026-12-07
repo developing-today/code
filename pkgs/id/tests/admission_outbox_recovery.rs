@@ -151,11 +151,11 @@ fn partial_outbox_failure_retries_only_failed_hook_across_restart() {
         count: count_b.clone(),
     }));
 
-    assert!(p2.retry_outbox().is_empty());
+    assert!(p2.retry_outbox().unwrap().is_empty());
     assert_eq!(count_a.load(Ordering::SeqCst), 1, "hook-a must not redeliver");
     assert_eq!(count_b.load(Ordering::SeqCst), 1, "hook-b delivered once");
 
     // Second retry is a clean no-op.
-    assert!(p2.retry_outbox().is_empty());
+    assert!(p2.retry_outbox().unwrap().is_empty());
     assert_eq!(count_b.load(Ordering::SeqCst), 1);
 }

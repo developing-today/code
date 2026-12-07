@@ -139,8 +139,8 @@ fn five_committed_ops_drain_all_pending_deliveries_after_restart() {
         fail,
         delivered: delivered.clone(),
     }));
-    assert!(p2.retry_outbox().is_empty());
+    assert!(p2.retry_outbox().unwrap().is_empty());
     assert_eq!(delivered.load(Ordering::SeqCst), 5);
-    assert!(p2.retry_outbox().is_empty());
+    assert!(p2.retry_outbox().unwrap().is_empty());
     assert_eq!(delivered.load(Ordering::SeqCst), 5);
 }
