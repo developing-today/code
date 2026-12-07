@@ -78,6 +78,7 @@ pub mod residency_inventory;
 pub mod sanctions;
 pub mod sanctions_store;
 pub mod seed_phrase;
+pub mod setup_ceremony;
 pub mod setup_statement;
 pub mod signed_envelope;
 pub mod social_object;
