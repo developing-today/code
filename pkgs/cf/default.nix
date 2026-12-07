@@ -74,7 +74,7 @@ buildNpmPackage {
   # copies ./package.json over the tarball's; drop it once miniflare
   # depends on ws >= 8.23.0.
   npmDepsFetcherVersion = 2;
-  npmDepsHash = "sha256-fkIajVBNd962sGtM9a4sixqz+sgfX1/vUuA/TKQmwDU=";
+  npmDepsHash = "sha256-H4LP57wUzKSneBWJJ6Y+YLWPuyEYsJzd9AoEOlJOjNc=";
 
   npmFlags = [
     "--ignore-scripts"
