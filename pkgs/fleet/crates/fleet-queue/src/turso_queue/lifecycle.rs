@@ -5272,8 +5272,9 @@ mod task_resolution_tests {
     fn triage_completion_follow_on_routes_to_dispatch_key_holder_20632() {
         // #20632 oracle (the #13879 pattern): the real work task
         // carries a dispatch-suffixed dedupe key AND a packet shape
-        // that yields no work identity (a dispatcher-shaped packet:
-        // kind outside the repo-task families). The base-key
+        // that yields no work identity (here via the documented
+        // dedupe exemption — the dispatcher's own packet shapes
+        // likewise yield no repo-task identity). The base-key
         // follow-on a triage completion files must still be
         // suppressed and routed onto that holder — key-form match,
         // not identity match.
@@ -5284,7 +5285,7 @@ mod task_resolution_tests {
         dispatch["dedupe_key"] = json!(format!(
             "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
         ));
-        dispatch["payload"]["kind"] = json!("dispatch");
+        dispatch["payload"]["dedupe_exempt"] = json!(true);
         let holder = verb_enqueue(
             &t,
             &json!({"queue": "repo-health-opencode-pilot", "packet": dispatch}),

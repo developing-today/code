@@ -194,9 +194,25 @@ pub(crate) fn live_dedupe_key_holder(
         ],
         &TASK_JSON_COLS,
     )?;
-    Ok(rows
-        .into_iter()
-        .find(|row| claim_guard_reason(row).is_none()))
+    Ok(rows.into_iter().find(|row| {
+        // Re-check the live/key conditions in Rust as well as in
+        // SQL: the SQL is the production filter, but the row is
+        // only a holder when it is genuinely live, unquarantined,
+        // and its key really is the base key or a dispatch variant
+        // of it.
+        let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        let key = row
+            .get("dedupe_key")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        claim_guard_reason(row).is_none()
+            && matches!(
+                status,
+                "queued" | "claimed" | "parked" | "handed_off" | "blocked"
+            )
+            && dedupe_key_base(key) == base_key
+            && !key.is_empty()
+    }))
 }
 
 /// The machine-readable collision a dedupe-key-variant hit reports
