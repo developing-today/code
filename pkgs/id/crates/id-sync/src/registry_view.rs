@@ -247,6 +247,19 @@ impl RegistryView {
 /// normalized, lower-cased, whitespace collapsed.
 #[must_use]
 pub fn normalized_name(name: &str) -> String {
+    // ASCII is its own compatibility normal form, so an ASCII name skips
+    // the NFKC pass and its extra allocations (every served name is
+    // normalized once per view).
+    if name.is_ascii() {
+        let mut out = String::with_capacity(name.len());
+        for word in name.split_whitespace() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.extend(word.chars().map(|c| c.to_ascii_lowercase()));
+        }
+        return out;
+    }
     name.nfkc()
         .collect::<String>()
         .to_lowercase()
@@ -370,20 +383,31 @@ fn view_where(
     let (_, _, served) = split_fresh(registries, now);
     // Lookalikes are judged over every live world served, so a filter
     // never hides the other half of a collision.
-    // Grouped by normalized name once, so each row finds its
+    // Grouped by normalized name in one pass, so each row finds its
     // lookalikes in its own group rather than by a scan of every world
-    // served (which made a browse quadratic in the namespace). Within a
-    // group, worlds keep the served order: by name, then `world_id`.
-    let mut everyone: HashMap<String, Vec<String>> = HashMap::new();
-    for row in search_where(&served, |_| true, now) {
-        let announcement = &row.shown.announcement.announcement;
-        everyone
-            .entry(normalized_name(&announcement.name))
-            .or_default()
-            .push(hex_encode(&announcement.world_id));
+    // served (which made a browse quadratic in the namespace). Only the
+    // names the view shows get a group. Within a group, worlds keep the
+    // served order: by name, then `world_id`.
+    let shown = search_where(&served, |entry| filter.keeps(entry) && also(entry), now);
+    let mut everyone: HashMap<String, Vec<[u8; 32]>> = shown
+        .iter()
+        .map(|row| {
+            (
+                normalized_name(&row.shown.announcement.announcement.name),
+                Vec::new(),
+            )
+        })
+        .collect();
+    if !everyone.is_empty() {
+        for row in search_where(&served, |_| true, now) {
+            let announcement = &row.shown.announcement.announcement;
+            if let Some(group) = everyone.get_mut(&normalized_name(&announcement.name)) {
+                group.push(announcement.world_id);
+            }
+        }
     }
     let tag_hint = filter.wanted_tag();
-    let rows = search_where(&served, |entry| filter.keeps(entry) && also(entry), now)
+    let rows = shown
         .iter()
         .map(|row| row_view(row, &everyone, tag_hint.as_ref(), now))
         .collect();
@@ -398,7 +422,7 @@ fn view_where(
 
 fn row_view(
     row: &AttributedRow<'_>,
-    everyone: &HashMap<String, Vec<String>>,
+    everyone: &HashMap<String, Vec<[u8; 32]>>,
     tag_hint: Option<&String>,
     now: u64,
 ) -> RowView {
@@ -412,8 +436,8 @@ fn row_view(
             .get(&name)
             .into_iter()
             .flatten()
-            .filter(|other| **other != world_id)
-            .cloned()
+            .filter(|other| **other != announcement.world_id)
+            .map(|other| hex_encode(other))
             .collect(),
         world_id,
         name: announcement.name.clone(),
@@ -700,5 +724,27 @@ mod tests {
     #[test]
     fn normalized_names_ignore_case_width_and_spacing() {
         assert_eq!(normalized_name("  Ｈarbor   Town "), "harbor town");
+    }
+
+    #[test]
+    fn an_ascii_name_normalizes_as_the_unicode_path_would() {
+        for name in [
+            "",
+            "   ",
+            "Harbor",
+            "  HARBOR\tTown\n",
+            "harbor\u{0B}town\u{0C}\r",
+            "Mixed  CASE  with   gaps",
+            "x\u{1F}y",
+        ] {
+            let slow: String = name
+                .nfkc()
+                .collect::<String>()
+                .to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert_eq!(normalized_name(name), slow, "{name:?}");
+        }
     }
 }

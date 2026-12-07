@@ -266,16 +266,13 @@ pub fn search_filtered<'a>(
             if !text_matches(announcement, &query) {
                 continue;
             }
-            match at.get(&announcement.world_id) {
-                Some(&row) => {
-                    if announcement.seq > found[row].announcement.announcement.seq {
-                        found[row] = entry;
-                    }
+            if let Some(&row) = at.get(&announcement.world_id) {
+                if announcement.seq > found[row].announcement.announcement.seq {
+                    found[row] = entry;
                 }
-                None => {
-                    at.insert(announcement.world_id, found.len());
-                    found.push(entry);
-                }
+            } else {
+                at.insert(announcement.world_id, found.len());
+                found.push(entry);
             }
         }
     }
@@ -318,10 +315,10 @@ pub(crate) fn contains_ignoring_case(field: &str, query: &str) -> bool {
     if field.is_ascii() && query.is_ascii() {
         let (field, query) = (field.as_bytes(), query.as_bytes());
         return query.is_empty()
-            || query.len() <= field.len()
+            || (query.len() <= field.len()
                 && field
                     .windows(query.len())
-                    .any(|window| window.eq_ignore_ascii_case(query));
+                    .any(|window| window.eq_ignore_ascii_case(query)));
     }
     field.to_lowercase().contains(query)
 }
