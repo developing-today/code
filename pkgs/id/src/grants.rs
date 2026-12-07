@@ -862,10 +862,11 @@ mod property_tests {
                 GrantState::Expired,
             ];
             let (from, to) = (STATES[from_idx], STATES[to_idx]);
+            // Phase 3 withholds PendingHold -> Active until the phase-4
+            // clawback path exists (see `can_transition`).
             let table = [
                 (GrantState::Presented, GrantState::Rejected),
                 (GrantState::Presented, GrantState::PendingHold),
-                (GrantState::PendingHold, GrantState::Active),
                 (GrantState::PendingHold, GrantState::Revoked),
                 (GrantState::PendingHold, GrantState::Expired),
                 (GrantState::Active, GrantState::Spent),
