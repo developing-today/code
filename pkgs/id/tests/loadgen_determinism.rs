@@ -354,7 +354,9 @@ struct RemoteTarget;
 
 impl Target<()> for RemoteTarget {
     fn connect(&mut self, _seed: u64, _actor: &Actor) -> Result<(), OpError> {
-        panic!("the guard must refuse before any connection");
+        Err(OpError::Failed(
+            "the guard must refuse before any connection".to_owned(),
+        ))
     }
 
     fn location(&self) -> TargetLocation {

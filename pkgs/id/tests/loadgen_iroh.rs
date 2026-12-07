@@ -50,9 +50,13 @@ fn chat_interval() -> Duration {
     Duration::from_millis(refill_ms + refill_ms.div_ceil(4))
 }
 
-/// A loopback-only endpoint: no relay, no discovery.
+/// A loopback-only endpoint: bound to `127.0.0.1` alone, no relay,
+/// no discovery.
 async fn endpoint() -> Endpoint {
     Endpoint::builder(presets::Minimal)
+        .clear_ip_transports()
+        .bind_addr((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
         .relay_mode(RelayMode::Disabled)
         .bind()
         .await
@@ -67,6 +71,11 @@ struct IrohSession {
     client: WorldClient,
     sent: u64,
     last_send: Option<Instant>,
+    /// Set once a read timed out: the frame reader is not cancel-safe,
+    /// so a timeout may have left a partial frame on the stream, and
+    /// every later operation on this session is refused rather than
+    /// misread.
+    desynchronized: bool,
 }
 
 /// The run-created loopback host and the client side of the surface.
@@ -238,6 +247,7 @@ impl Target<IrohSession> for IrohFixture {
             client,
             sent: 0,
             last_send: None,
+            desynchronized: false,
         })
     }
 
@@ -254,6 +264,12 @@ impl Target<IrohSession> for IrohFixture {
         if op != OpKind::WorldSync {
             return Err(OpError::Unsupported(op));
         }
+        if session.desynchronized {
+            return Err(transport(
+                "world_sync",
+                "session abandoned after a timed-out read",
+            ));
+        }
         let tag = payload.iter().take(8).fold(String::new(), |mut tag, byte| {
             let _ = write!(tag, "{byte:02x}");
             tag
@@ -263,7 +279,10 @@ impl Target<IrohSession> for IrohFixture {
         let pace = self.pace;
         let last_send = session.last_send;
         let client = &mut session.client;
-        let (latency, sent_at) = self.runtime.block_on(async move {
+        // The send time is recorded as soon as the chat is on the wire,
+        // so the next send keeps the pace after a refusal too.
+        let mut sent_at = None;
+        let result = self.runtime.block_on(async {
             if let Some(last) = last_send {
                 let ready = last + pace;
                 if let Some(wait) = ready.checked_duration_since(Instant::now()) {
@@ -276,15 +295,25 @@ impl Target<IrohSession> for IrohFixture {
                 .send_json(&frame)
                 .await
                 .map_err(|error| transport("send chat", format!("{error:#}")))?;
+            sent_at = Some(start);
             await_frame(client, "own chat event", |frame| {
                 frame.get("type").and_then(serde_json::Value::as_str) == Some("event")
                     && frame.to_string().contains(&text)
             })
             .await?;
-            Ok::<_, OpError>((start.elapsed(), start))
-        })?;
-        session.last_send = Some(sent_at);
-        Ok(latency)
+            Ok::<_, OpError>(start.elapsed())
+        });
+        if sent_at.is_some() {
+            session.last_send = sent_at;
+        }
+        if let Err(OpError::Rejected {
+            class: ErrorClass::Timeout,
+            ..
+        }) = &result
+        {
+            session.desynchronized = true;
+        }
+        result
     }
 
     fn disconnect(&mut self, session: IrohSession) -> Result<(), OpError> {
