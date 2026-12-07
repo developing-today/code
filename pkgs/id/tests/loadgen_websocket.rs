@@ -40,13 +40,20 @@
 //! then drop). Below the shipped session bound every attempt is
 //! admitted; the maintained sessions and the canary stay usable, and
 //! the hub's live-session count returns to its pre-attack baseline.
+//!
+//! Scenario row 7, the legitimate-surge control, ramps honest chat and
+//! `info` frames from `C_rate/2` to `C_rate` (32 to 64 operations/s)
+//! over 30 seconds across 64 sessions, each participant under its chat
+//! bucket. Nothing may be refused, every operation completes within
+//! the 5-second `D_time` of when it was due, and afterwards the queues
+//! drain and a fresh session is admitted.
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,9 +62,9 @@ use std::time::{Duration, Instant};
 
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
-    OfferedInput, OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RunSpec, Scale, Surface,
-    Target, Throughput, Workload, healthy_within, honest_throughput_at_least, no_wedge,
-    pad_json_to, run, state_bounded,
+    OfferedInput, OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RampSchedule, RunSpec,
+    Scale, Surface, Target, Throughput, Workload, healthy_within, honest_throughput_at_least,
+    no_wedge, pad_json_to, run, state_bounded,
 };
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
@@ -1459,5 +1466,294 @@ fn the_session_bound_admits_exactly_cap_and_refuses_cap_plus_one() {
     assert_eq!(after_refusal, at_cap, "the refused attempt held no session");
     assert_eq!(dropped, 0, "admitted sessions were ended by the refusal");
     assert!(readmitted.is_ok(), "{readmitted:?}");
+    fixture.shutdown();
+}
+
+// ---------------------------------------------------------------------
+// Legitimate surge (#5892 scenario row 7): the control the attack rows
+// are read against. Honest, in-cap traffic ramps up and must be served,
+// not mistaken for an attack.
+// ---------------------------------------------------------------------
+
+/// `C_rate` for world sessions: the catalogue's attack profiles offer
+/// 128 frames/s as twice it.
+const SURGE_C_RATE: f64 = 64.0;
+const SURGE_SESSIONS: u32 = 64;
+/// The catalogue's ramp: `C_rate/2` to `C_rate` over 30 seconds.
+const SURGE_RAMP: Duration = Duration::from_secs(30);
+const SURGE_RECOVERY: Duration = Duration::from_secs(30);
+/// `D_time`: the catalogue's 5-second completion deadline, the same
+/// one the attack rows hold their canary to.
+const SURGE_DEADLINE: Duration = CANARY_DEADLINE;
+
+/// The representative operations the surge offers, alternating per
+/// round of sessions: a chat (a journaled, broadcast mutation) and an
+/// `info` (a read answered to its sender).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurgeOp {
+    Chat,
+    Info,
+}
+
+impl SurgeOp {
+    const fn at(offer: u64, sessions: u64) -> Self {
+        if (offer / sessions).is_multiple_of(2) {
+            Self::Chat
+        } else {
+            Self::Info
+        }
+    }
+}
+
+/// A surge chat's text; every session sees every chat, so the reader
+/// finds its own by the offer number between the markers.
+fn surge_text(offer: u64) -> String {
+    format!("loadgen surge-op{offer}-end")
+}
+
+fn surge_offer_in(raw: &str) -> Option<u64> {
+    let (_, rest) = raw.split_once("surge-op")?;
+    let (digits, _) = rest.split_once("-end")?;
+    digits.parse().ok()
+}
+
+/// One session's outstanding surge operations, by when each was due.
+#[derive(Default)]
+struct SurgeSlot {
+    chats: HashMap<u64, Instant>,
+    infos: VecDeque<Instant>,
+}
+
+#[derive(Default)]
+struct SurgeLedger {
+    slots: Vec<SurgeSlot>,
+    offered: u64,
+    chats_answered: u64,
+    infos_answered: u64,
+    refusals: u64,
+    refusal_examples: Vec<String>,
+    /// From each operation's due time to its answer, so a backlog the
+    /// schedule built up counts against the deadline.
+    latencies: Vec<Duration>,
+    sessions_closed: u32,
+}
+
+impl SurgeLedger {
+    const fn answered(&self) -> u64 {
+        self.chats_answered + self.infos_answered
+    }
+
+    fn refuse(&mut self, what: String) {
+        self.refusals += 1;
+        if self.refusal_examples.len() < 8 {
+            self.refusal_examples.push(what);
+        }
+    }
+}
+
+/// Read one surge session: a `module_info` answers its oldest `info`,
+/// an `event` carrying one of its own chats answers that chat, and an
+/// `error` is a refusal of honest traffic.
+async fn read_surge_answers(
+    mut stream: SplitStream<Socket>,
+    slot: usize,
+    ledger: Arc<Mutex<SurgeLedger>>,
+) {
+    while let Some(message) = stream.next().await {
+        let text = match message {
+            Ok(Message::Text(text)) => text,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let mut ledger = ledger.lock().unwrap();
+        match frame.get("type").and_then(serde_json::Value::as_str) {
+            Some("module_info") => {
+                let due = ledger.slots[slot].infos.pop_front();
+                match due {
+                    Some(due) => {
+                        ledger.infos_answered += 1;
+                        ledger.latencies.push(due.elapsed());
+                    }
+                    None => ledger.refuse(format!(
+                        "session {slot}: module_info with no info outstanding"
+                    )),
+                }
+            }
+            Some("event") => {
+                let Some(offer) = surge_offer_in(&text) else {
+                    continue;
+                };
+                let due = ledger.slots[slot].chats.remove(&offer);
+                if let Some(due) = due {
+                    ledger.chats_answered += 1;
+                    ledger.latencies.push(due.elapsed());
+                }
+            }
+            Some("error") => {
+                let message = frame
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                ledger.refuse(format!("session {slot}: {message}"));
+            }
+            _ => {}
+        }
+    }
+    ledger.lock().unwrap().sessions_closed += 1;
+}
+
+/// The latency at `per_mille` thousandths of the sorted run.
+fn latency_at(sorted: &[Duration], per_mille: usize) -> Duration {
+    if sorted.is_empty() {
+        return Duration::ZERO;
+    }
+    let index = (sorted.len() * per_mille / 1_000).min(sorted.len() - 1);
+    sorted[index]
+}
+
+#[test]
+fn a_legitimate_surge_to_c_rate_is_served_within_the_deadline_and_leaves_no_residual_work() {
+    // In cap by construction: each participant's chats stay under the
+    // world's default per-participant chat bucket even at the peak.
+    let terms = AbuseTerms::default().chat;
+    let bucket_per_sec = f64::from(terms.burst) / f64::from(terms.window_secs);
+    let peak_chats_per_participant = SURGE_C_RATE / f64::from(SURGE_SESSIONS) / 2.0;
+    assert!(
+        peak_chats_per_participant < bucket_per_sec,
+        "the surge profile is over the chat bucket: {peak_chats_per_participant}/s against {bucket_per_sec}/s"
+    );
+
+    let mut fixture = WsFixture::start();
+    let ramp = RampSchedule {
+        from_per_sec: SURGE_C_RATE / 2.0,
+        to_per_sec: SURGE_C_RATE,
+        duration: SURGE_RAMP,
+    };
+    let world = fixture.world.clone();
+    let addr = fixture.addr;
+
+    let (ledger, lateness) = fixture.runtime.block_on(async move {
+        let ledger = Arc::new(Mutex::new(SurgeLedger {
+            slots: (0..SURGE_SESSIONS).map(|_| SurgeSlot::default()).collect(),
+            ..SurgeLedger::default()
+        }));
+        let mut writers = Vec::new();
+        let mut readers = Vec::new();
+        let mut capabilities = Vec::new();
+        for index in 0..SURGE_SESSIONS {
+            let (socket, capability) = join(world.clone(), addr, format!("loadgen-surge-{index}"))
+                .await
+                .unwrap();
+            let (mut sink, read) = socket.split();
+            let slot = usize::try_from(index).unwrap();
+            readers.push(tokio::spawn(read_surge_answers(
+                read,
+                slot,
+                Arc::clone(&ledger),
+            )));
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            writers.push(tx);
+            capabilities.push(capability);
+            tokio::spawn(async move {
+                while let Some(frame) = rx.recv().await {
+                    if sink.send(Message::Text(frame.into())).await.is_err() {
+                        break;
+                    }
+                }
+                let _ = sink.close().await;
+            });
+        }
+
+        // The ramp: offers go out on schedule whatever the answers are.
+        let start = Instant::now();
+        let mut lateness = Duration::ZERO;
+        let sessions = u64::from(SURGE_SESSIONS);
+        for offer in 0..ramp.offers() {
+            let due = start + ramp.due_at(offer);
+            tokio::time::sleep_until(due.into()).await;
+            lateness = lateness.max(due.elapsed());
+            let slot = usize::try_from(offer % sessions).unwrap();
+            let frame = {
+                let mut ledger = ledger.lock().unwrap();
+                ledger.offered += 1;
+                match SurgeOp::at(offer, sessions) {
+                    SurgeOp::Chat => {
+                        ledger.slots[slot].chats.insert(offer, due);
+                        serde_json::json!({ "type": "chat", "text": surge_text(offer) }).to_string()
+                    }
+                    SurgeOp::Info => {
+                        ledger.slots[slot].infos.push_back(due);
+                        info_frame(&capabilities[slot])
+                    }
+                }
+            };
+            writers[slot].send(frame).unwrap();
+        }
+
+        // Then stop, and give the last offers their deadline.
+        let drain_until = Instant::now() + FRAME_DEADLINE;
+        while ledger.lock().unwrap().answered() < ramp.offers() && Instant::now() < drain_until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let ledger = {
+            let mut ledger = ledger.lock().unwrap();
+            ledger.latencies.sort_unstable();
+            std::mem::take(&mut *ledger)
+        };
+        drop(writers);
+        for reader in readers {
+            reader.abort();
+        }
+        (ledger, lateness)
+    });
+
+    let unanswered = ledger.offered - ledger.answered();
+    let p50 = latency_at(&ledger.latencies, 500);
+    let p99 = latency_at(&ledger.latencies, 990);
+    let slowest = ledger.latencies.last().copied().unwrap_or_default();
+    println!(
+        "loadgen-surge sessions={SURGE_SESSIONS} from_per_sec={} to_per_sec={} ramp_secs={} offered={} chats={} infos={} refused={} unanswered={unanswered} max_offer_lateness_us={} p50_us={} p99_us={} max_us={}",
+        ramp.from_per_sec,
+        ramp.to_per_sec,
+        SURGE_RAMP.as_secs(),
+        ledger.offered,
+        ledger.chats_answered,
+        ledger.infos_answered,
+        ledger.refusals,
+        lateness.as_micros(),
+        p50.as_micros(),
+        p99.as_micros(),
+        slowest.as_micros(),
+    );
+
+    // Every honest operation went out and was served: none refused by
+    // a guard, none left unanswered, no session closed on it.
+    assert_eq!(ledger.offered, ramp.offers());
+    assert_eq!(ledger.refusals, 0, "{:?}", ledger.refusal_examples);
+    assert_eq!(unanswered, 0, "honest operations went unanswered");
+    assert_eq!(
+        ledger.sessions_closed, 0,
+        "the server closed surge sessions"
+    );
+    // And each completed within D_time of when it was due.
+    assert!(
+        slowest < SURGE_DEADLINE,
+        "the slowest operation took {slowest:?}, over {SURGE_DEADLINE:?}"
+    );
+
+    // After the surge: no residual work beyond the drain bound
+    // (record §5 `no_wedge`), the surge's sessions close, and a fresh
+    // session is admitted as normal (`healthy_within`).
+    assert_no_wedge(&fixture, SURGE_RECOVERY);
+    await_sessions_at_most(&fixture, 0, SURGE_RECOVERY);
+    let recovered = healthy_within(SURGE_RECOVERY, Duration::from_millis(200), || {
+        fixture
+            .runtime
+            .block_on(probe_fresh_session(fixture.world.clone(), addr))
+    });
+    assert!(recovered.is_ok(), "{recovered:?}");
     fixture.shutdown();
 }
