@@ -2181,6 +2181,52 @@ pub enum RecoveryCommand {
     },
 }
 
+/// Stack size for test-only parses of [`Cli`]: building this CLI's clap
+/// tree recurses deeper than the 2 MiB a Rust test thread gets by default,
+/// and the overflow aborts the whole test binary (#20675). The binary
+/// itself parses on the main thread, which is large enough.
+#[cfg(test)]
+pub(crate) const TEST_PARSE_STACK_BYTES: usize = 32 * 1024 * 1024;
+
+/// Run `f` on a thread with [`TEST_PARSE_STACK_BYTES`] of stack, passing a
+/// panic (and so an assertion failure) back to the caller unchanged.
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn on_big_stack<R, F>(f: F) -> R
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    std::thread::Builder::new()
+        .stack_size(TEST_PARSE_STACK_BYTES)
+        .spawn(f)
+        .expect("spawn big-stack test thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Test-only [`Cli::parse_from`] on a big stack (see [`on_big_stack`]).
+#[cfg(test)]
+pub(crate) fn parse_on_big_stack<I, T>(args: I) -> Cli
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    on_big_stack(move || Cli::parse_from(args))
+}
+
+/// Test-only [`Cli::try_parse_from`] on a big stack (see [`on_big_stack`]).
+#[cfg(test)]
+pub(crate) fn try_parse_on_big_stack<I, T>(args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    on_big_stack(move || Cli::try_parse_from(args))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
