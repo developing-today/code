@@ -5305,6 +5305,44 @@ mod task_resolution_tests {
     }
 
     #[test]
+    fn enqueue_base_key_filing_absorbed_by_dispatch_key_holder_20667() {
+        // #20667 oracle (follow-on to #20632): a live task holds the
+        // work under a dispatch-suffixed dedupe key and its packet
+        // yields no work identity (the documented dedupe exemption —
+        // dispatcher-shaped packets likewise yield none). A base-key
+        // filing of the same work must be absorbed by that holder at
+        // ENQUEUE time: no duplicate row, and the envelope names the
+        // key-variant match.
+        let (t, _) = fake_backend();
+        let issue = 20667;
+        let mut dispatch = packet(issue);
+        dispatch["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        dispatch["payload"]["dedupe_exempt"] = json!(true);
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": dispatch}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let filing = verb_enqueue(
+            &t,
+            &json!({"queue": QUEUE, "packet": packet(issue)}),
+        );
+        assert_eq!(filing["ok"], true, "{filing}");
+        assert_eq!(filing["row"]["id"], json!(holder_id), "{filing}");
+        assert_eq!(
+            filing["dedupe_match"]["rule"],
+            json!("dedupe_key_dispatch_variant"),
+            "{filing}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+    }
+
+    #[test]
     fn triage_completion_follow_on_creates_row_without_identity_holder_10627() {
         // Oracle: without a live holder, completion increases the
         // task count by one and links the new small_fix row.
