@@ -287,8 +287,10 @@ fn gq_sizes(quick: bool) -> Result<Vec<u64>> {
         .unwrap_or_else(|_| "10000,100000,1000000".to_owned());
     raw.split(',')
         .map(|token| {
-            let size = token.trim().parse::<u64>().map_err(|_| {
-                anyhow::anyhow!("graph_query_fanout: ID_BENCH_GQ_ASSERTIONS has '{token}', not a count")
+            let size = token.trim().parse::<u64>().map_err(|error| {
+                anyhow::anyhow!(
+                    "graph_query_fanout: ID_BENCH_GQ_ASSERTIONS has '{token}', not a count ({error})"
+                )
             })?;
             ensure!(
                 size >= GQ_DEGREE && size % GQ_DEGREE == 0,
