@@ -106,13 +106,13 @@ func installClaudeConfig(path string) (bool, error) {
 	}
 	servers, ok := top["mcpServers"].(map[string]any)
 	if top["mcpServers"] != nil && !ok {
-		return false, fmt.Errorf("Claude Code config %s: mcpServers must be an object", path)
+		return false, fmt.Errorf("parse Claude Code config %s: mcpServers must be an object", path)
 	}
 	if existing, ok := servers[claudeCodeServerName]; ok {
 		if sameClaudeServer(existing) {
 			return false, nil
 		}
-		return false, fmt.Errorf("Claude Code config %s already has mcpServers.%s; it differs from mcpx install and was left unchanged", path, claudeCodeServerName)
+		return false, fmt.Errorf("install into Claude Code config %s: mcpServers.%s already exists, differs from mcpx install and was left unchanged", path, claudeCodeServerName)
 	}
 	if servers == nil {
 		servers = map[string]any{}

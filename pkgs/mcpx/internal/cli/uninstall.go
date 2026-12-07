@@ -83,14 +83,14 @@ func uninstallClaudeConfig(path string) (bool, error) {
 	}
 	servers, ok := top["mcpServers"].(map[string]any)
 	if top["mcpServers"] != nil && !ok {
-		return false, fmt.Errorf("Claude Code config %s: mcpServers must be an object", path)
+		return false, fmt.Errorf("parse Claude Code config %s: mcpServers must be an object", path)
 	}
 	existing, ok := servers[claudeCodeServerName]
 	if !ok {
 		return false, nil
 	}
 	if !sameClaudeServer(existing) {
-		return false, fmt.Errorf("Claude Code config %s has a customized mcpServers.%s; it differs from mcpx install and was left unchanged", path, claudeCodeServerName)
+		return false, fmt.Errorf("uninstall from Claude Code config %s: mcpServers.%s is customized, differs from mcpx install and was left unchanged", path, claudeCodeServerName)
 	}
 	delete(servers, claudeCodeServerName)
 	rewritten, err := json.MarshalIndent(top, "", "  ")
