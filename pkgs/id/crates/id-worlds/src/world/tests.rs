@@ -6753,9 +6753,134 @@ mod tests {
     fn stale_wants_capture_reads_the_current_wants() {
         let mut program = FixedSay;
         assert_eq!(
-            WorldHandle::stale_wants_from(&mut program),
+            WorldHandle::stale_wants_from(&mut program).unwrap(),
             BTreeSet::from(["say-open".to_owned()])
         );
+    }
+
+    /// A program whose `wants` read fails outright.
+    struct WantsErr;
+
+    impl WorldProgram for WantsErr {
+        fn wants(&mut self) -> Result<Option<String>> {
+            Err(anyhow::anyhow!("wants read failed"))
+        }
+    }
+
+    /// A program whose `wants` text is not a valid wants document.
+    struct WantsMalformed;
+
+    impl WorldProgram for WantsMalformed {
+        fn wants(&mut self) -> Result<Option<String>> {
+            Ok(Some("this is not a wants document".to_owned()))
+        }
+    }
+
+    /// A program that lists no wants at all.
+    struct WantsNone;
+
+    impl WorldProgram for WantsNone {
+        fn wants(&mut self) -> Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    /// Fail-closed capture (#20617): a `wants()` error at a restored open
+    /// is a capture failure, not an empty stale set.
+    #[test]
+    fn stale_wants_capture_fails_closed_on_wants_error() {
+        let mut program = WantsErr;
+        assert!(WorldHandle::stale_wants_from(&mut program).is_err());
+    }
+
+    /// Fail-closed capture (#20617): malformed wants text at a restored
+    /// open is a capture failure, not an empty stale set.
+    #[test]
+    fn stale_wants_capture_fails_closed_on_malformed_wants() {
+        let mut program = WantsMalformed;
+        assert!(WorldHandle::stale_wants_from(&mut program).is_err());
+    }
+
+    /// `Ok(None)` is the one legitimate empty capture (#20617): the
+    /// program lists no wants, so there is no pre-restart intent to refuse.
+    #[test]
+    fn stale_wants_capture_none_is_empty_not_a_failure() {
+        let mut program = WantsNone;
+        assert_eq!(
+            WorldHandle::stale_wants_from(&mut program).unwrap(),
+            BTreeSet::new()
+        );
+    }
+
+    /// A program whose first `wants` read (the restored-open capture)
+    /// fails, but which reads cleanly afterwards — the transient failure
+    /// #20617 is about.
+    struct FlakySay {
+        calls: Arc<std::sync::Mutex<u32>>,
+    }
+
+    impl WorldProgram for FlakySay {
+        fn wants(&mut self) -> Result<Option<String>> {
+            let mut calls = self.calls.lock().unwrap();
+            *calls += 1;
+            if *calls == 1 {
+                return Err(anyhow::anyhow!("transient wants read failure"));
+            }
+            Ok(Some(
+                serde_json::json!({
+                    "v": 1,
+                    "requests": [{
+                        "id": "say-open",
+                        "cap": "chat.say",
+                        "args": {"text": "at-open"},
+                    }],
+                })
+                .to_string(),
+            ))
+        }
+    }
+
+    /// Fail-closed at the open (#20617): when the restored-open capture
+    /// fails, the world opens unhealthy and executes none of the wants
+    /// that read cleanly afterwards — the #839 guard is never silently
+    /// disarmed by a transient capture failure.
+    #[tokio::test]
+    async fn spawn_restored_with_failed_capture_executes_no_wants() {
+        let mut core = world(16);
+        core.ledger
+            .set_granted(BTreeSet::from(["chat.say".to_owned()]));
+        let world = WorldHandle::spawn_restored(
+            core,
+            Box::new(FlakySay {
+                calls: Arc::new(std::sync::Mutex::new(0)),
+            }),
+            None,
+            None,
+        );
+        assert!(
+            !world.program_healthy().await.unwrap(),
+            "restored world with a failed stale-wants capture must be unhealthy"
+        );
+        let (_, token) = world.issue("ann", WorldScopes::GUEST).await.unwrap();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut seen = false;
+        while Instant::now() < deadline {
+            let snapshot = world.snapshot(token.clone()).await.unwrap();
+            seen = snapshot.events.iter().any(|event| {
+                matches!(&event.kind, WorldEventKind::Chat(text) if text.contains("at-open"))
+            });
+            if seen {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!seen, "failed capture let a pre-restart want execute");
+        let usage = world.caps_report().await.unwrap().usage;
+        assert!(
+            usage.get("chat.say").is_none_or(|use_| use_.allowed == 0),
+            "failed capture let a pre-restart want execute: {usage:?}"
+        );
+        world.shutdown().await.unwrap();
     }
 
     #[tokio::test]
