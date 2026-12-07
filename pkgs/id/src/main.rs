@@ -476,7 +476,23 @@ async fn main() -> Result<()> {
         Some(Command::Claim { json, command }) => {
             id::commands::cmd_claim(cli.event_store, json, command).await
         }
-        Some(Command::Nav(args)) => id::commands::cmd_nav(cli.event_store, &args).await,
+        Some(Command::Nav(args)) => {
+            id::commands::cmd_nav_with(cli.event_store, &args, |notes, args| {
+                match (&args.board_store, &args.board) {
+                    (Some(store), Some(board)) => id::boards::navigate_board_store(
+                        notes,
+                        store,
+                        &id::boards::BoardNavRequest {
+                            board: board.clone(),
+                            hide: args.hide.clone(),
+                            mute: args.mute.clone(),
+                        },
+                    ),
+                    _ => Ok(notes),
+                }
+            })
+            .await
+        }
         Some(Command::Talk { json, command }) => {
             id::commands::cmd_talk(cli.event_store, json, command).await
         }
