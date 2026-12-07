@@ -1233,7 +1233,7 @@ mod tests {
         // The target record is the target operator's own: fresh and
         // unpinned, whatever the source host's record said.
         let file = HostFile::read_or_rebuild(target.path()).unwrap();
-        assert!(!file.pinned("w"), "an import never inherits a pin");
+        assert!(!file.worlds["w"].pinned, "an import never inherits a pin");
 
         // Membership rode inside the set: the imported world, reopened
         // in the target root, serves ann's source-world grant.
