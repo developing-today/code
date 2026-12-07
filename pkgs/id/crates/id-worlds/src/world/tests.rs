@@ -8251,6 +8251,36 @@ mod tests {
         );
     }
 
+    /// #20616: a chat the participant's bucket refuses is counted as
+    /// refused, not handled, so a flood of refused chats does not read as
+    /// world load in the command-rate hotness signal.
+    #[tokio::test]
+    async fn bucket_refused_chats_stay_out_of_the_command_rate() {
+        let handle = WorldHandle::spawn(WorldCore::new("w", WorldLimits::default()).unwrap());
+        let (_, token) = handle.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let before = handle.metrics().await.unwrap();
+        let (mut admitted, mut refused) = (0_u64, 0_u64);
+        for index in 0..u32::from(CHAT_RATE_BURST) + 25 {
+            match handle.chat(token.clone(), format!("m{index}")).await {
+                Ok(_) => admitted += 1,
+                Err(error) => {
+                    assert!(error.is::<crate::abuse::RefusalError>(), "{error:#}");
+                    refused += 1;
+                }
+            }
+        }
+        assert!(refused > 0, "the burst was never exceeded");
+        let after = handle.metrics().await.unwrap();
+        // The first metrics read is a handled command too.
+        let handled = after.commands_total - before.commands_total;
+        assert!(
+            (admitted..=admitted + 2).contains(&handled),
+            "only admitted chats are handled commands ({admitted}): {after:?}"
+        );
+        assert_eq!(after.commands_refused_total, refused, "{after:?}");
+        assert_eq!(after.command_latency.count, after.commands_total);
+    }
+
     /// #11775: metrics count distinct connected participants as well as
     /// sessions, so an owner report's active count is not inflated by one
     /// participant holding several sessions.

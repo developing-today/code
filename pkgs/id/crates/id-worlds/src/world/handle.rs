@@ -405,6 +405,7 @@ impl WorldHandle {
             acting_session: None,
             acting_account: None,
             acting_device_input: None,
+            command_refused: false,
             device_manifest,
             location_consent: crate::world_caps::LocationConsent::ConsentRequired,
             location_fix: None,
