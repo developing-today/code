@@ -1466,8 +1466,7 @@ async fn handle_client_frame<I: SessionIo>(
         if world.authorize(token.clone(), required).await.is_err() {
             return send_error(service.frame_meter(), io, "join denied").await;
         }
-        let _ = hub.capacity_metrics();
-        if hub.overload_report().actions.refuse_new_guest_work {
+        if hub.refresh_overload().actions.refuse_new_guest_work {
             return send_json(
                 service.frame_meter(),
                 io,

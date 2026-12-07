@@ -1915,10 +1915,10 @@ fn chat_again_by(
         };
         attempt += 1;
         let text = format!("loadgen {name}-recovery-{attempt}-end");
-        let answered = fixture.runtime.block_on(tokio::time::timeout(
-            remaining,
-            chat_once(fixture.addr, capability, text),
-        ));
+        // The timeout is built inside the runtime: its timer needs one.
+        let answered = fixture.runtime.block_on(async {
+            tokio::time::timeout(remaining, chat_once(fixture.addr, capability, text)).await
+        });
         match answered {
             Ok(Ok(())) if Instant::now() <= deadline => return Ok(now.elapsed()),
             Ok(Ok(())) => last = "answered after the deadline".to_owned(),
