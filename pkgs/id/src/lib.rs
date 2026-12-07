@@ -309,6 +309,8 @@ pub use id_worlds::release_preflight;
 pub use id_worlds::sandbox;
 #[cfg(feature = "world-state")]
 pub use id_worlds::shell_contract;
+#[cfg(feature = "world-state")]
+pub use id_worlds::shell_listing;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::world_dev;
 pub mod store_traits;

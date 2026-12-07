@@ -1,0 +1,32 @@
+{
+  "profile": "id-shell-listing",
+  "profile_version": 1,
+  "artifact": {
+    "name": "example-shell-fixture",
+    "version": "0.1.0-example",
+    "digest": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "source": {
+    "location": "https://example.org/example-shell-fixture",
+    "license": "Apache-2.0"
+  },
+  "targets": ["x86_64-unknown-linux-gnu"],
+  "contract": {
+    "version": 1,
+    "revision": 22,
+    "digest": "blake3:cb5fe768ea3fa8b894ded3247fa3039ca376d16983726e87c093125508a90082"
+  },
+  "statement": {
+    "sends": ["chat", "join", "records", "resize"],
+    "presents": ["event", "records", "snapshot", "view"],
+    "providers": [],
+    "workflow": ["join", "records", "chat"]
+  },
+  "exclusions": ["hardware-release", "rendering-certification"],
+  "evidence": [
+    {
+      "kind": "conformance-report",
+      "digest": "blake3:95e68181108a1ad8411626dacd2bc7bca63d76c71f93df1a807d381b2cab5e2c"
+    }
+  ]
+}

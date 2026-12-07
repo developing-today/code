@@ -34,6 +34,7 @@
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
+//!   shell-listing Publish, inspect and attest signed shell listings
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
 //!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
@@ -126,6 +127,7 @@ pub mod mcp;
 pub mod nav;
 pub mod petname;
 pub mod registry;
+pub mod shell_listing;
 pub mod tag;
 pub mod talk;
 pub mod walk;
@@ -144,6 +146,7 @@ pub use mcp::McpCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
+pub use shell_listing::{ShellListingArgs, ShellListingCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
@@ -1523,6 +1526,10 @@ pub enum Command {
     /// Browse, search and show one world over local copies of registry
     /// lists, with every list's standing on every row.
     Registry(RegistryArgs),
+    /// Publish and inspect signed shell listings: discovery records that
+    /// cite a shell's conformance evidence. A listing grants nothing and
+    /// is never run.
+    ShellListing(ShellListingArgs),
     /// Talk to an authorizer's login routes over HTTP: read the ID key
     /// bound to a login account.
     Login {
