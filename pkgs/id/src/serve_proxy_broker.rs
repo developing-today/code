@@ -129,7 +129,14 @@ impl ProtocolHandler for ServeProxyProtocol {
         }
         if let Err(error) = flush_live_leg(&mut live_leg, &mut transport).await {
             tracing::debug!("serve-proxy RESUME response write failed: {error:#}");
+            return Ok(());
         }
+        // Returning drops the connection, which would discard response
+        // bytes the peer has not read yet. Keep the leg open until the peer
+        // closes the connection, bounded so a silent peer cannot hold the
+        // acceptor.
+        let _ = tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, connection.closed()).await;
+        drop(transport);
         Ok(())
     }
 }
