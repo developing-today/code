@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Roc weekly news — week ending 2026-12-07](2026-12-07T14-58-26Z_research_roc-weekly-news/2026-12-07T14-58-26Z_research_roc-weekly-news.md) — Edition 3 of the weekly Roc digest: Roc 0.1.0 officially released (2026-11-30), 0.1.1 expected December 2026, post-release bugs and fuzzing (#13636, #13654), roc-ray 0.14.0, the Talon package manager, Advent of Code 2026, the launch-thread LLM dispute, and a negative media sweep (no new talks/podcasts; no catalogue append); full Zulip sweep — 1,202 messages, no mentions of Drew.
 - [MOB-02 runtime integration boundary (#20414)](2026-12-06T06-10-33Z_design_mob-02-runtime-integration-boundary/README.md) — smallest safe consumer boundary for the lifecycle projection: the #9921 project-page context that already reads the broker snapshot; the /queue panel never sees it; lane 2337-N.
 - [Atproto current file inventory (#20355)](2026-12-06T03-34-00Z_design_atproto_inventory/2026-12-06T03-34-00Z_design_atproto_inventory.md) — separate mutable mirror inventory from verified CAR provenance; lane oc-code-07.
 - [AUDIT-7 OpenCode final11 receipt recovery (#13879)](2026-12-06T04-02-00Z_report_audit7-opencode-final11/2026-12-06T04-02-00Z_report_audit7-opencode-final11.md) — 11 source-backed receipts; frozen snapshot reconciled to 192/250 rows with 58 earlier receipt gaps routed; lane any-n.
