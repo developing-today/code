@@ -449,7 +449,11 @@ pub fn blob_events_with_blocks_and_range_budgets<A: WorldAccess>(
                     let verdict = match request {
                         Some(None) => Ok(()),
                         Some(Some((endpoint, mut transfer_state))) => loop {
-                            match transfer_state.borrow().clone() {
+                            // Clone out of the watch guard before matching: a
+                            // scrutinee temporary lives to the end of the match,
+                            // and the guard is not `Send` across the await below.
+                            let state = transfer_state.borrow().clone();
+                            match state {
                                 RangeTransferState::Active(worlds) => {
                                     let now_ms = range_budget_now_ms();
                                     range_budgets.prune_budget_state(now_ms);

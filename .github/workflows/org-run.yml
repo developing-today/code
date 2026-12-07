@@ -462,7 +462,23 @@ jobs:
           git config --global --add safe.directory '*'
           cd "$GITHUB_WORKSPACE/target"
           echo "HEAD: $(git rev-parse HEAD)"
-          bash -lc "$ORG_RUN_COMMAND"
+          # #20662: a caller double-encoded its command as one
+          # base64 token; bash then tried to run the blob itself
+          # and exited 127 before any intended work ran. Decode
+          # exactly that shape -- a single whitespace-free base64
+          # token of >=16 chars that decodes to printable text
+          # containing whitespace (i.e. itself a command) -- and
+          # run the decoded text. Every other command, including
+          # any multi-word plain command, runs verbatim as before.
+          cmd="$ORG_RUN_COMMAND"
+          if [[ "$cmd" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] && [ "${#cmd}" -ge 16 ]; then
+            decoded="$(printf %s "$cmd" | base64 -d 2>/dev/null || true)"
+            if [ -n "$decoded" ] && [[ "$decoded" == *[[:space:]]* ]] && [[ "$decoded" =~ ^[[:print:][:space:]]+$ ]]; then
+              echo "org-run: command arrived as a single base64 token; decoding before execution (#20662)"
+              cmd="$decoded"
+            fi
+          fi
+          bash -lc "$cmd"
       - name: Run command (together)
         if: ${{ matrix.mode == 'together' }}
         env:
@@ -478,4 +494,20 @@ jobs:
             base="${repo##*/}"
             echo "  $repo -> repos/$base (HEAD $(git -C "repos/$base" rev-parse HEAD))"
           done < <(jq -c '.[]' <<<"$CHECKOUTS_JSON")
-          bash -lc "$ORG_RUN_COMMAND"
+          # #20662: a caller double-encoded its command as one
+          # base64 token; bash then tried to run the blob itself
+          # and exited 127 before any intended work ran. Decode
+          # exactly that shape -- a single whitespace-free base64
+          # token of >=16 chars that decodes to printable text
+          # containing whitespace (i.e. itself a command) -- and
+          # run the decoded text. Every other command, including
+          # any multi-word plain command, runs verbatim as before.
+          cmd="$ORG_RUN_COMMAND"
+          if [[ "$cmd" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] && [ "${#cmd}" -ge 16 ]; then
+            decoded="$(printf %s "$cmd" | base64 -d 2>/dev/null || true)"
+            if [ -n "$decoded" ] && [[ "$decoded" == *[[:space:]]* ]] && [[ "$decoded" =~ ^[[:print:][:space:]]+$ ]]; then
+              echo "org-run: command arrived as a single base64 token; decoding before execution (#20662)"
+              cmd="$decoded"
+            fi
+          fi
+          bash -lc "$cmd"

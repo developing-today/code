@@ -1040,7 +1040,7 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         #[cfg(not(feature = "sandbox-exec"))]
         {
             Some(Err(
-                "wasmtime sandbox feature disabled in this build".to_owned(),
+                "wasmtime sandbox feature disabled in this build".to_owned()
             ))
         }
     }
@@ -1096,7 +1096,7 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         {
             let _ = input;
             Some(Err(
-                "wasmtime sandbox feature disabled in this build".to_owned(),
+                "wasmtime sandbox feature disabled in this build".to_owned()
             ))
         }
     }
@@ -1142,7 +1142,7 @@ impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
         {
             let _ = input;
             Some(Err(
-                "wasmtime sandbox feature disabled in this build".to_owned(),
+                "wasmtime sandbox feature disabled in this build".to_owned()
             ))
         }
     }
@@ -1828,7 +1828,11 @@ mod tests {
         assert!(executor.supports_app("docs-viewer", PLATFORM_GOPHER));
         assert!(executor.supports_app("docs-viewer", PLATFORM_GEMINI));
         assert!(!executor.supports_app("nonexistent-app", PLATFORM_HTML));
-        assert!(executor.render_view("nonexistent-app", PLATFORM_HTML).is_none());
+        assert!(
+            executor
+                .render_view("nonexistent-app", PLATFORM_HTML)
+                .is_none()
+        );
 
         // The apps' program/*.wasm files are untracked Roc build artifacts (each program
         // directory's .gitignore carries `*.wasm`); they are built by each program's

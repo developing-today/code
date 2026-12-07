@@ -40,6 +40,10 @@
 //! - `namespace_resolution` — cliff 5 of #18847: search plus layer
 //!   arbitration over a synthetic namespace in three registry layers,
 //!   all up and with the first layer failed; one `profile` line per size.
+//! - `graph_query_fanout` — cliff 2 of #18847: point, two-hop, path and
+//!   hot-object queries through `id_core::graph::query::run` over a
+//!   generated graph at growing sizes, under the deployment step budget
+//!   and without it; one `profile` line per size, shape and profile.
 //! - `blob_gc_partition` — cliff 4 of #18847: the real reference-generation
 //!   collector on two hosts plus the backstop, one host offline for half
 //!   the run, a GC pass mid-partition; one `profile` line per grace setting
@@ -2083,6 +2087,10 @@ use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan
 #[path = "world_bench/namespace_resolution.rs"]
 mod namespace_resolution;
 
+/// Cliff 2 of #18847: graph query cost by graph size and query shape.
+#[path = "world_bench/graph_query_fanout.rs"]
+mod graph_query_fanout;
+
 /// Cliff 4 of #18847: blob GC safety under partition.
 #[path = "world_bench/blob_gc_partition.rs"]
 mod blob_gc_partition;
@@ -2154,6 +2162,9 @@ fn main() -> Result<()> {
     }
     if run("namespace_resolution") {
         namespace_resolution::bench_namespace_resolution(quick)?;
+    }
+    if run("graph_query_fanout") {
+        graph_query_fanout::bench_graph_query_fanout(quick)?;
     }
     if run("blob_gc_partition") {
         blob_gc_partition::bench_blob_gc_partition(quick)?;
