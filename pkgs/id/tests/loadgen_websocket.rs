@@ -1971,7 +1971,7 @@ fn chat_again_by(
         });
         match answered {
             Ok(Ok(())) if Instant::now() <= deadline => return Ok(now.elapsed()),
-            Ok(Ok(())) => last = "answered after the deadline".to_owned(),
+            Ok(Ok(())) => "answered after the deadline".clone_into(&mut last),
             Ok(Err(error)) => last = error.to_string(),
             Err(elapsed) => last = format!("unanswered: {elapsed}"),
         }
