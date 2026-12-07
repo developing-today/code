@@ -68,7 +68,7 @@ impl Model {
             }
         }
         let (now, window) = (self.now, self.window);
-        self.seen.retain(|_, (_, at)| at + window > now);
+        self.seen.retain(|_, (_, at)| *at + window > now);
     }
 
     fn tick(&mut self, ms: u64) {

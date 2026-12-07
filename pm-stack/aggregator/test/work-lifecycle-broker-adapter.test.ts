@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { adaptQueueSnapshotForLifecycle } from "../src/work-lifecycle-broker.ts";
-import { buildLifecycleEvidence, LIFECYCLE_STALE_AFTER_MS, projectWorkView, type WorkProjectionInput } from "../src/work-projection.ts";
+import {
+  buildLifecycleEvidence,
+  LIFECYCLE_STALE_AFTER_MS,
+  projectWorkView,
+  type WorkProjectionInput,
+} from "../src/work-projection.ts";
 import { projectLifecycleColumn } from "../src/work-lifecycle-policy.ts";
 import type { QueueSnapshot } from "../src/queue.ts";
 
@@ -17,26 +22,28 @@ const snapshot = (overrides: Partial<QueueSnapshot> = {}): QueueSnapshot => ({
   stale: false,
   errors: [],
   queues: [],
-  tasks: [{
-    id: 7,
-    queue: "work",
-    title: "example task",
-    priority: 1,
-    status: "claimed",
-    dedupeKey: null,
-    repo: null,
-    issue: null,
-    join: "none",
-    worker: "worker-a",
-    lane: "any-o",
-    attempts: 1,
-    maxAttempts: 3,
-    createdAt: generated,
-    leaseUntil: "2026-12-06T04:30:00.000Z",
-    progressStage: null,
-    progressNext: null,
-    progressAt: null,
-  }],
+  tasks: [
+    {
+      id: 7,
+      queue: "work",
+      title: "example task",
+      priority: 1,
+      status: "claimed",
+      dedupeKey: null,
+      repo: null,
+      issue: null,
+      join: "none",
+      worker: "worker-a",
+      lane: "any-o",
+      attempts: 1,
+      maxAttempts: 3,
+      createdAt: generated,
+      leaseUntil: "2026-12-06T04:30:00.000Z",
+      progressStage: null,
+      progressNext: null,
+      progressAt: null,
+    },
+  ],
   ...overrides,
 });
 

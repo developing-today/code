@@ -14,6 +14,7 @@ import { targetRouteForPath } from "./route-manifest.ts";
 import { routeState } from "./route-state.ts";
 import { handleDeployRouteFlip } from "./deploy-route-flip.ts";
 import { runCheckRound, type WorkerBinding } from "./worker-checks.ts";
+import { decisionEventsSource } from "./questions.ts";
 import { QUEUE_BROKER_URL } from "./queue-transport.ts";
 import { unread } from "../../src/timed.ts";
 
@@ -179,10 +180,11 @@ export class PmEdge extends DurableObject<Env> {
         githubToken: env.GITHUB_TOKEN,
         queueToken: env.QUEUE_TOKEN,
         bridgeToken: env.BRIDGE_TOKEN,
-        decisionEvents:
-          env.DECISION_EVENTS_URL && env.DECISION_EVENTS_SECRET
-            ? { url: env.DECISION_EVENTS_URL, secret: env.DECISION_EVENTS_SECRET }
-            : undefined,
+        // Questions (#13491) are read from decision-events: over the
+        // internet where its address is given, otherwise through the
+        // service binding the decision pages use (#13503: the console
+        // binds to decision-events as a service), with the same secret.
+        decisionEvents: decisionEventsSource(env),
         // The binding's fetch, shaped as the fetch the classes take:
         // not to be called as a method, like the platform's own.
         bridgeFetch: bridge
