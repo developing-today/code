@@ -415,7 +415,7 @@ fn families_the_world_protocol_cannot_express_are_refused_not_downgraded() {
 #[test]
 fn the_loopback_fixture_reports_loopback_and_any_other_address_is_remote() {
     let mut fixture = IrohFixture::start();
-    assert!(!fixture.dial.is_empty());
+    assert!(fixture.dial.first().is_some(), "the host bound no socket");
     assert_eq!(fixture.location(), TargetLocation::Loopback);
 
     // The same surface aimed at a host off loopback is remote, and an

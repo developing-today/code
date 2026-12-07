@@ -363,7 +363,7 @@ impl Target<()> for RemoteTarget {
         TargetLocation::Remote
     }
 
-    fn execute(&mut self, _: &mut (), _: OpKind, _: &[u8]) -> Result<Duration, OpError> {
+    fn execute(&mut self, _session: &mut (), _: OpKind, _: &[u8]) -> Result<Duration, OpError> {
         unreachable!()
     }
 
