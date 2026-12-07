@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 use common::loadgen::{
     Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
     OfferedInput, OfferedLoadCounts, OpError, OpKind, OpenLoopSchedule, RunSpec, Scale, Surface,
-    Target, Workload, healthy_within, pad_json_to, run,
+    Target, Workload, healthy_within, no_wedge, pad_json_to, run,
 };
 use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
@@ -673,6 +673,33 @@ async fn probe_fresh_session(world: WorldHandle, addr: SocketAddr) -> Result<(),
     Ok(())
 }
 
+/// The probe interval `no_wedge` holds the queues empty for: one
+/// canary interval.
+const NO_WEDGE_PROBE: Duration = Duration::from_secs(1);
+
+/// The world's queued work for record §5 `no_wedge`: commands
+/// waiting on the world actor plus frames accepted for sending and
+/// not yet delivered.
+async fn queued_work(world: WorldHandle) -> Result<u64, OpError> {
+    let metrics = world
+        .metrics()
+        .await
+        .map_err(|error| OpError::Failed(format!("world metrics: {error}")))?;
+    Ok(metrics.actor_queue_depth + metrics.outbound.queued_frames)
+}
+
+/// Assert record §5 `no_wedge` against the fixture's world.
+fn assert_no_wedge(fixture: &WsFixture, drain_within: Duration) {
+    let drained = no_wedge(
+        drain_within,
+        NO_WEDGE_PROBE,
+        Duration::from_millis(20),
+        || fixture.runtime.block_on(queued_work(fixture.world.clone())),
+    );
+    println!("loadgen-no-wedge drained={drained:?}");
+    assert!(drained.is_ok(), "{drained:?}");
+}
+
 async fn current_sequence(world: &WorldHandle, observer: &JoinCapability) -> u64 {
     world
         .snapshot(observer.clone())
@@ -839,6 +866,8 @@ fn garbage_frames_are_refused_at_the_boundary_while_the_canary_and_recovery_hold
 
     // Recovery (record §5 `healthy_within`): a fresh session joins and
     // its valid frame is answered inside the window.
+    // The queues the attack filled drain and stay drained.
+    assert_no_wedge(&fixture, GARBAGE_RECOVERY);
     let recovered = healthy_within(GARBAGE_RECOVERY, Duration::from_millis(200), || {
         fixture
             .runtime
@@ -1130,6 +1159,8 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
         "live sessions did not return to baseline within {CHURN_RECOVERY:?}"
     );
     // And a fresh session is healthy afterwards.
+    // The queues the attack filled drain and stay drained.
+    assert_no_wedge(&fixture, CHURN_RECOVERY);
     let recovered = healthy_within(CHURN_RECOVERY, Duration::from_millis(200), || {
         fixture
             .runtime

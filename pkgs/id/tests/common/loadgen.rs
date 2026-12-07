@@ -32,8 +32,9 @@
 //!   ([`GarbageStream`], [`ChurnStream`]) over an
 //!   [`OpenLoopSchedule`]; the surface renders each
 //!   input in its own framing and reports [`OfferedLoadCounts`]. The
-//!   record §5 assertion vocabulary starts with [`healthy_within`],
-//!   which returns a verdict for the scenario to assert on.
+//!   record §5 assertion vocabulary has [`healthy_within`] and
+//!   [`no_wedge`], which return a verdict for the scenario to assert
+//!   on.
 //!
 //! This module is `std`-only on purpose: integration tests reach it
 //! through `mod common;`, benches through a `#[path]` include, and
@@ -903,6 +904,65 @@ impl OfferedLoadCounts {
             let _ = write!(line, " rejected_{case}={count}");
         }
         line
+    }
+}
+
+/// The record §5 `no_wedge` assertion: the server's queues drain to
+/// empty and stay empty for a probe interval. `depth` samples the
+/// queued work the surface can see; the result is how long the drain
+/// took.
+///
+/// # Errors
+///
+/// A message naming the depth when the queues never drained within
+/// `drain_within`, or refilled during the probe interval; a sampling
+/// failure is passed through as its message.
+pub fn no_wedge(
+    drain_within: Duration,
+    probe_interval: Duration,
+    sample_gap: Duration,
+    mut depth: impl FnMut() -> Result<u64, OpError>,
+) -> Result<Duration, String> {
+    let mut sample = || depth().map_err(|error| format!("sampling queue depth: {error:?}"));
+    let start = std::time::Instant::now();
+    let deadline = start + drain_within;
+    let drained = loop {
+        let queued = sample()?;
+        // A sample counts at the moment it returned: an empty answer
+        // that arrives after the window is a late drain, not a pass.
+        let at = start.elapsed();
+        if queued == 0 {
+            if at > drain_within {
+                return Err(format!(
+                    "queues drained only after {at:?}, past {drain_within:?}"
+                ));
+            }
+            break at;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(format!("queues still held {queued} after {drain_within:?}"));
+        }
+        // Spend the rest of the window, not past it.
+        std::thread::sleep(sample_gap.min(deadline - now));
+    };
+    let probe_end = std::time::Instant::now() + probe_interval;
+    let probe_start = std::time::Instant::now();
+    loop {
+        let now = std::time::Instant::now();
+        if now >= probe_end {
+            return Ok(drained);
+        }
+        // Every probe sample falls inside the interval, the last at
+        // its end.
+        std::thread::sleep(sample_gap.min(probe_end - now));
+        let queued = sample()?;
+        if queued != 0 {
+            return Err(format!(
+                "queues refilled to {queued} {:?} into the probe interval",
+                probe_start.elapsed()
+            ));
+        }
     }
 }
 
