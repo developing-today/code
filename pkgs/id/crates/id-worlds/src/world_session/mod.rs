@@ -13,6 +13,20 @@
 //!
 //! Authorization is the capability alone. A transport may know who the peer
 //! is (an Iroh node ID); that never grants world authority.
+//!
+//! Session authority (#20629, decided): there is NO session coordinator.
+//! Authority is strictly per-world: a session is resolved to exactly one
+//! world before this driver runs (`run_world_session` serves one session
+//! against its resolved world), and the join capability that authorizes it
+//! is issued by, and only honored by, that world — a capability from one
+//! world is refused in every other world. A multi-node session is therefore
+//! one session per participating world, each under its own host's authority;
+//! cross-world effects travel as explicit frames between authorities and
+//! land only where the target world's own policy admits them (e.g. the
+//! admin-gated `cross_world_write` setting on the target world). No host,
+//! hub, or session layer may exercise one world's authority inside another,
+//! which is what keeps hosted and p2p worlds indistinguishable to the
+//! session layer: both present the same per-world capability contract.
 
 use std::time::Duration;
 
