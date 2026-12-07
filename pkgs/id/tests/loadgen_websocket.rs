@@ -65,6 +65,16 @@
 //! within `D_time` of it; meanwhile a third builder is refused as busy
 //! and a guest canary keeps working; afterwards the third builder gets
 //! a slot.
+//!
+//! Scenario row 5, quota exhaustion, runs against a fixture world whose
+//! participant quota is 32. A delegator offers `attenuate` frames, each
+//! minting one participant, at `2×C_rate` (128/s) for 30 seconds while
+//! a canary below quota sends chat and `info` at `C_rate/10`. Exactly
+//! the quota's headroom is admitted and every other offer is refused
+//! within `D_time`; the admitted capabilities authorize and join, the
+//! refused ones left no record (revoking one admitted participant frees
+//! exactly one slot), the canary completes every operation, and the
+//! queues drain and the sessions close.
 
 #![cfg(feature = "web")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -140,14 +150,19 @@ struct WsFixture {
 
 impl WsFixture {
     fn start() -> Self {
+        Self::start_with(WorldLimits::default())
+    }
+
+    /// [`Self::start`] over a world with `limits`, for a scenario that
+    /// needs an explicit fixture quota.
+    fn start_with(limits: WorldLimits) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .unwrap();
         let (addr, world, hub, server) = runtime.block_on(async {
-            let world =
-                WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+            let world = WorldHandle::spawn(WorldCore::new("lobby", limits).unwrap());
             let service = WorldService::new(world.clone(), Some("loadgen-admin".to_owned()));
             let hub = WorldHub::single(service);
             let app = world_routes().with_state(WorldWebState {
@@ -2353,5 +2368,429 @@ fn slow_module_uploads_end_at_their_deadline_and_cannot_hold_the_install_slots()
     assert!(recovered.is_ok(), "{recovered:?}");
     assert_no_wedge(&fixture, SLOW_RECOVERY);
     await_sessions_at_most(&fixture, 0, SLOW_RECOVERY);
+    fixture.shutdown();
+}
+
+/// Scenario row 5's explicit fixture quota: the world's participant
+/// limit, which every `attenuate` spends one of.
+const QUOTA_PARTICIPANTS: usize = 32;
+/// Capabilities issued before the flood: the delegator and the canary.
+const QUOTA_BASELINE: usize = 2;
+/// `2×C_rate` creations offered for 30 seconds.
+const QUOTA_RATE_PER_SEC: f64 = 2.0 * SURGE_C_RATE;
+const QUOTA_ATTACK: Duration = Duration::from_secs(30);
+const QUOTA_RECOVERY: Duration = Duration::from_secs(30);
+/// What the session answers a refused delegation with; it does not
+/// say why, so the quota's own reason stays inside the world.
+const DELEGATION_DENIED: &str = "delegation denied";
+
+/// One `attenuate` frame: mint a join-only participant named `name`.
+fn attenuate_frame(name: &str) -> String {
+    serde_json::json!({
+        "type": "attenuate",
+        "name": name,
+        "scopes": ["join"],
+        "expires_at": null,
+    })
+    .to_string()
+}
+
+/// The delegator's answers. The session answers each `attenuate`
+/// before it reads the next frame, so answers match offers in order.
+#[derive(Default)]
+struct QuotaLedger {
+    offered: u64,
+    /// When each unanswered offer was due, oldest first.
+    due: VecDeque<Instant>,
+    /// Each minted participant's ID and capability, in order.
+    admitted: Vec<(u64, String)>,
+    refused_by_message: BTreeMap<String, u64>,
+    /// Answers that arrived with no offer outstanding.
+    unmatched: u64,
+    slowest: Duration,
+    /// `module_info` answers: the `info` probe sent after the flood,
+    /// which shows the session still serves after its last refusal.
+    infos_answered: u64,
+    closed: bool,
+}
+
+impl QuotaLedger {
+    fn settled(&self) -> u64 {
+        u64::try_from(self.admitted.len()).unwrap() + self.refused_by_message.values().sum::<u64>()
+    }
+}
+
+/// Read the delegator's session: an `invite` admits its oldest offer
+/// and an `error` refuses it; chat and presence frames are ignored.
+async fn read_quota_answers(mut stream: SplitStream<Socket>, ledger: Arc<Mutex<QuotaLedger>>) {
+    while let Some(message) = stream.next().await {
+        let text = match message {
+            Ok(Message::Text(text)) => text,
+            Ok(_) => continue,
+            Err(_) => break,
+        };
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let kind = frame.get("type").and_then(serde_json::Value::as_str);
+        if kind == Some("module_info") {
+            ledger.lock().unwrap().infos_answered += 1;
+            continue;
+        }
+        if !matches!(kind, Some("invite" | "error")) {
+            continue;
+        }
+        let mut ledger = ledger.lock().unwrap();
+        match ledger.due.pop_front() {
+            Some(due) => ledger.slowest = ledger.slowest.max(due.elapsed()),
+            None => ledger.unmatched += 1,
+        }
+        if kind == Some("invite") {
+            let participant = frame
+                .get("participant_id")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(u64::MAX);
+            let capability = frame
+                .get("capability")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            ledger.admitted.push((participant, capability));
+        } else {
+            let message = frame
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("error frame omitted its message")
+                .to_owned();
+            *ledger.refused_by_message.entry(message).or_default() += 1;
+        }
+    }
+    ledger.lock().unwrap().closed = true;
+}
+
+/// One `attenuate` from `delegator` on a fresh session: the minted
+/// participant's ID, or the refusal's message.
+async fn attenuate_once(
+    addr: SocketAddr,
+    delegator: &str,
+    name: &str,
+) -> Result<Result<u64, String>, OpError> {
+    let mut socket = join_with(addr, delegator).await?;
+    socket
+        .send(Message::Text(attenuate_frame(name).into()))
+        .await
+        .map_err(|error| OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: format!("send attenuate: {error}"),
+        })?;
+    let answer = tokio::time::timeout(FRAME_DEADLINE, async {
+        while let Some(message) = socket.next().await {
+            let text = match message {
+                Ok(Message::Text(text)) => text,
+                Ok(_) => continue,
+                Err(_) => break,
+            };
+            let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            match frame.get("type").and_then(serde_json::Value::as_str) {
+                Some("invite") => {
+                    return Some(Ok(frame
+                        .get("participant_id")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(u64::MAX)));
+                }
+                Some("error") => {
+                    return Some(Err(frame
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("error frame omitted its message")
+                        .to_owned()));
+                }
+                _ => {}
+            }
+        }
+        None
+    })
+    .await;
+    let _ = socket.close(None).await;
+    match answer {
+        Ok(Some(answer)) => Ok(answer),
+        Ok(None) => Err(OpError::Rejected {
+            class: ErrorClass::Transport,
+            message: "the session closed before answering attenuate".to_owned(),
+        }),
+        Err(_) => Err(OpError::Rejected {
+            class: ErrorClass::Timeout,
+            message: format!("attenuate unanswered after {FRAME_DEADLINE:?}"),
+        }),
+    }
+}
+
+#[test]
+fn quota_exhaustion_admits_exactly_the_headroom_and_refuses_the_rest_atomically() {
+    let limits = WorldLimits {
+        participants: QUOTA_PARTICIPANTS,
+        ..WorldLimits::default()
+    };
+    let mut fixture = WsFixture::start_with(limits);
+    let flood = OpenLoopSchedule {
+        rate_per_sec: QUOTA_RATE_PER_SEC,
+        duration: QUOTA_ATTACK,
+    };
+    let canary = OpenLoopSchedule {
+        rate_per_sec: QUIET_RATE_PER_SEC,
+        duration: QUOTA_ATTACK,
+    };
+    let world = fixture.world.clone();
+    let addr = fixture.addr;
+
+    let (ledger, canary_ledger, lateness, flood_end, delegator, canary_capability) =
+        fixture.runtime.block_on(async move {
+            let (_, delegator) = world
+                .issue("loadgen-quota-delegator".to_owned(), WorldScopes::ALL)
+                .await
+                .unwrap();
+            let delegator = delegator.expose().to_owned();
+            let flood_socket = join_with(addr, &delegator).await.unwrap();
+            let (canary_socket, canary_capability) =
+                join(world.clone(), addr, "loadgen-quota-canary".to_owned())
+                    .await
+                    .unwrap();
+
+            // Each session has a writer sending on schedule and a
+            // reader matching answers, so neither waits on the other.
+            let ledger = Arc::new(Mutex::new(QuotaLedger::default()));
+            let (mut flood_sink, read) = flood_socket.split();
+            let flood_reader = tokio::spawn(read_quota_answers(read, Arc::clone(&ledger)));
+            let canary_ledger = Arc::new(Mutex::new(SurgeLedger {
+                slots: vec![SurgeSlot::default()],
+                ..SurgeLedger::default()
+            }));
+            let (mut canary_sink, read) = canary_socket.split();
+            let canary_reader =
+                tokio::spawn(read_surge_answers(read, 0, Arc::clone(&canary_ledger)));
+
+            let start = Instant::now();
+            let canary_writer = {
+                let canary_ledger = Arc::clone(&canary_ledger);
+                let capability = canary_capability.clone();
+                tokio::spawn(async move {
+                    for offer in 0..canary.offers() {
+                        let due = start + canary.due_at(offer);
+                        tokio::time::sleep_until(due.into()).await;
+                        let frame = {
+                            let mut ledger = canary_ledger.lock().unwrap();
+                            ledger.offered += 1;
+                            if offer.is_multiple_of(2) {
+                                ledger.slots[0].chats.insert(offer, due);
+                                serde_json::json!({ "type": "chat", "text": surge_text(offer) })
+                                    .to_string()
+                            } else {
+                                ledger.slots[0].infos.push_back(due);
+                                info_frame(&capability)
+                            }
+                        };
+                        if canary_sink.send(Message::Text(frame.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    canary_sink
+                })
+            };
+            let mut lateness = Duration::ZERO;
+            for offer in 0..flood.offers() {
+                let due = start + flood.due_at(offer);
+                tokio::time::sleep_until(due.into()).await;
+                lateness = lateness.max(due.elapsed());
+                {
+                    let mut ledger = ledger.lock().unwrap();
+                    ledger.offered += 1;
+                    ledger.due.push_back(due);
+                }
+                let frame = attenuate_frame(&format!("loadgen-quota-{offer}"));
+                if flood_sink.send(Message::Text(frame.into())).await.is_err() {
+                    break;
+                }
+            }
+            let mut canary_sink = canary_writer.await.unwrap();
+            let flood_end = Instant::now();
+
+            let drain_until = Instant::now() + FRAME_DEADLINE;
+            while (ledger.lock().unwrap().settled() < flood.offers()
+                || canary_ledger.lock().unwrap().answered() < canary.offers())
+                && Instant::now() < drain_until
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // The delegator's session still serves after its last
+            // refusal: an `info` on it is answered.
+            if flood_sink
+                .send(Message::Text(info_frame(&delegator).into()))
+                .await
+                .is_ok()
+            {
+                let probe_until = Instant::now() + FRAME_DEADLINE;
+                while ledger.lock().unwrap().infos_answered == 0
+                    && !ledger.lock().unwrap().closed
+                    && Instant::now() < probe_until
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+            let ledger = std::mem::take(&mut *ledger.lock().unwrap());
+            let canary_ledger = {
+                let mut canary_ledger = canary_ledger.lock().unwrap();
+                canary_ledger.latencies.sort_unstable();
+                std::mem::take(&mut *canary_ledger)
+            };
+            let _ = flood_sink.close().await;
+            let _ = canary_sink.close().await;
+            flood_reader.abort();
+            canary_reader.abort();
+            (
+                ledger,
+                canary_ledger,
+                lateness,
+                flood_end,
+                delegator,
+                canary_capability,
+            )
+        });
+
+    let headroom = QUOTA_PARTICIPANTS - QUOTA_BASELINE;
+    let admitted = ledger.admitted.len();
+    let refused: u64 = ledger.refused_by_message.values().sum();
+    let unanswered = ledger.offered.saturating_sub(ledger.settled());
+    let canary_unanswered = canary_ledger.offered - canary_ledger.answered();
+    let canary_slowest = canary_ledger.latencies.last().copied().unwrap_or_default();
+    println!(
+        "loadgen-quota quota={QUOTA_PARTICIPANTS} baseline={QUOTA_BASELINE} per_sec={QUOTA_RATE_PER_SEC} attack_secs={} offered={} admitted={admitted} refused={refused} unmatched={} unanswered={unanswered} slowest_us={} max_offer_lateness_us={} canary_offered={} canary_refused={} canary_unanswered={canary_unanswered} canary_slowest_us={}",
+        QUOTA_ATTACK.as_secs(),
+        ledger.offered,
+        ledger.unmatched,
+        ledger.slowest.as_micros(),
+        lateness.as_micros(),
+        canary_ledger.offered,
+        canary_ledger.refusals,
+        canary_slowest.as_micros(),
+    );
+    println!(
+        "loadgen-quota-refusals flood={:?} canary={:?}",
+        ledger.refused_by_message, canary_ledger.refusal_examples
+    );
+
+    // Exactly the headroom is admitted, each a distinct participant;
+    // every other offer is refused within D_time, the same way, without
+    // the session closing.
+    assert_eq!(ledger.offered, flood.offers());
+    assert_eq!(
+        ledger.unmatched, 0,
+        "answers arrived with no offer outstanding"
+    );
+    assert_eq!(unanswered, 0, "attenuate offers went unanswered");
+    assert_eq!(
+        admitted, headroom,
+        "the quota admitted {admitted} of a {headroom}-participant headroom"
+    );
+    let mut ids: Vec<u64> = ledger.admitted.iter().map(|(id, _)| *id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), admitted, "admitted participants share an ID");
+    assert!(
+        ledger
+            .refused_by_message
+            .keys()
+            .all(|message| message == DELEGATION_DENIED),
+        "the excess was refused other than by the quota: {:?}",
+        ledger.refused_by_message
+    );
+    assert!(!ledger.closed, "the server closed the delegator's session");
+    assert_eq!(
+        ledger.infos_answered, 1,
+        "the delegator's session did not answer after its last refusal"
+    );
+    assert!(
+        ledger.slowest < SURGE_DEADLINE,
+        "an attenuate took {:?} to answer",
+        ledger.slowest
+    );
+    // The canary below quota never felt it.
+    assert_eq!(canary_ledger.offered, canary.offers());
+    assert_eq!(
+        canary_ledger.refusals, 0,
+        "the canary was refused: {:?}",
+        canary_ledger.refusal_examples
+    );
+    assert_eq!(canary_unanswered, 0, "canary operations went unanswered");
+    assert_eq!(
+        canary_ledger.sessions_closed, 0,
+        "the server closed the canary's session"
+    );
+    assert!(
+        canary_slowest < SURGE_DEADLINE,
+        "a canary operation took {canary_slowest:?}, over {SURGE_DEADLINE:?}"
+    );
+
+    // Accepted writes are readable: each admitted capability authorizes
+    // as the participant it was minted as, and one joins.
+    let world = fixture.world.clone();
+    for (participant, capability) in &ledger.admitted {
+        let authorized = fixture
+            .runtime
+            .block_on(world.participant_id(JoinCapability::from_wire(capability.clone())));
+        assert_eq!(
+            authorized.ok(),
+            Some(*participant),
+            "admitted participant {participant} does not authorize"
+        );
+    }
+    let (_, first) = &ledger.admitted[0];
+    let joined = fixture.runtime.block_on(join_with(fixture.addr, first));
+    assert!(
+        joined.is_ok(),
+        "an admitted capability cannot join: {:?}",
+        joined.as_ref().err()
+    );
+    drop(joined);
+
+    // Unrelated state stays readable and the canary chats again within
+    // the recovery window.
+    let deadline = flood_end + QUOTA_RECOVERY;
+    let recovered = chat_again_by(&fixture, "quota-canary", &canary_capability, deadline);
+    println!("loadgen-quota-recovery canary={recovered:?}");
+    assert!(recovered.is_ok(), "{recovered:?}");
+
+    // Rejected writes left no partial state: the world is exactly at its
+    // quota, so one more is refused, and revoking one admitted
+    // participant frees exactly one slot.
+    let probe = |name: &str| {
+        fixture
+            .runtime
+            .block_on(attenuate_once(fixture.addr, &delegator, name))
+            .unwrap()
+    };
+    let full = probe("loadgen-quota-full");
+    assert_eq!(
+        full,
+        Err(DELEGATION_DENIED.to_owned()),
+        "the quota was not full"
+    );
+    let (released, _) = ledger.admitted[0].clone();
+    assert_eq!(
+        fixture.runtime.block_on(world.revoke(released)).ok(),
+        Some(true)
+    );
+    let freed = probe("loadgen-quota-freed");
+    assert!(freed.is_ok(), "revoking one did not free a slot: {freed:?}");
+    let refull = probe("loadgen-quota-refull");
+    assert_eq!(
+        refull,
+        Err(DELEGATION_DENIED.to_owned()),
+        "revoking one freed more than one slot"
+    );
+
+    assert_no_wedge(&fixture, QUOTA_RECOVERY);
+    await_sessions_at_most(&fixture, 0, QUOTA_RECOVERY);
     fixture.shutdown();
 }

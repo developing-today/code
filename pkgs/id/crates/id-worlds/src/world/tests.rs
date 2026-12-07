@@ -8406,6 +8406,55 @@ mod tests {
         assert_eq!(after.command_latency.count, after.commands_total);
     }
 
+    /// #20622: a delegation refused before minting, here one over the
+    /// participant quota, is counted as refused, not handled, so a flood
+    /// of over-quota delegations does not read as world load.
+    #[tokio::test]
+    async fn quota_refused_delegations_stay_out_of_the_command_rate() {
+        let limits = WorldLimits {
+            participants: 4,
+            ..WorldLimits::default()
+        };
+        let handle = WorldHandle::spawn(WorldCore::new("w", limits).unwrap());
+        let (_, token) = handle.issue("Ada", WorldScopes::ALL).await.unwrap();
+        let before = handle.metrics().await.unwrap();
+        let (mut admitted, mut refused) = (0_u64, 0_u64);
+        for index in 0..10 {
+            match handle
+                .attenuate(
+                    token.clone(),
+                    WorldScopes::JOIN,
+                    CapabilityBounds::default(),
+                    format!("guest {index}"),
+                )
+                .await
+            {
+                Ok(_) => admitted += 1,
+                Err(error) => {
+                    assert!(
+                        format!("{error:#}").contains("world participant limit reached"),
+                        "{error:#}"
+                    );
+                    refused += 1;
+                }
+            }
+        }
+        assert_eq!((admitted, refused), (3, 7));
+        let after = handle.metrics().await.unwrap();
+        // The first metrics read is a handled command too.
+        let handled = after.commands_total - before.commands_total;
+        assert!(
+            (admitted..=admitted + 2).contains(&handled),
+            "only minted delegations are handled commands ({admitted}): {after:?}"
+        );
+        assert_eq!(
+            after.commands_refused_total - before.commands_refused_total,
+            refused,
+            "{after:?}"
+        );
+        assert_eq!(after.command_latency.count, after.commands_total);
+    }
+
     /// #11775: metrics count distinct connected participants as well as
     /// sessions, so an owner report's active count is not inflated by one
     /// participant holding several sessions.

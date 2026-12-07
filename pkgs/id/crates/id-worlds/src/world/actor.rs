@@ -240,11 +240,13 @@ pub(crate) struct WorldActor {
     /// processed. Unlike `device_manifest`, this describes the presenter,
     /// not the hosting device, and is only used for this actor turn.
     pub(crate) acting_device_input: Option<serde_json::Value>,
-    /// Set by a handler whose command the participant's abuse bucket
-    /// refused before any world work (#20616). The loop counts such a
-    /// command as refused, not handled, so one participant's flood of
-    /// refused chats cannot push the world's command rate into the
-    /// overload band and make the host refuse everyone's guest work.
+    /// Set by a handler whose command was refused before any world work:
+    /// a chat the participant's abuse bucket refused (#20616), or a
+    /// delegation refused before minting, such as one over the
+    /// participant quota (#20622). The loop counts such a command as
+    /// refused, not handled, so one participant's flood of refused
+    /// commands cannot push the world's command rate into the overload
+    /// band and make the host refuse everyone's guest work.
     pub(crate) command_refused: bool,
     /// The host's current location consent (#2341 slice 2): the seam a
     /// host fills from its permission prompt / OS state. The default
@@ -580,10 +582,13 @@ impl WorldActor {
                 bounds,
                 reply,
             } => {
-                let result = self.check_writable().and_then(|()| {
-                    let issued = self.core.attenuate(&token, scopes, bounds, &name)?;
-                    self.record_issued(issued)
-                });
+                let minted = self
+                    .check_writable()
+                    .and_then(|()| self.core.attenuate(&token, scopes, bounds, &name));
+                // A delegation refused before minting (quota, scopes,
+                // expiry) did no world work (#20622).
+                self.command_refused = minted.is_err();
+                let result = minted.and_then(|issued| self.record_issued(issued));
                 let _ = reply.send(result);
             }
             WorldCommand::DelegateToFriend {
@@ -594,12 +599,12 @@ impl WorldActor {
                 bounds,
                 reply,
             } => {
-                let result = self.check_writable().and_then(|()| {
-                    let issued = self
-                        .core
-                        .delegate_to_friend(&token, &friend, scopes, bounds, &name)?;
-                    self.record_issued(issued)
+                let minted = self.check_writable().and_then(|()| {
+                    self.core
+                        .delegate_to_friend(&token, &friend, scopes, bounds, &name)
                 });
+                self.command_refused = minted.is_err();
+                let result = minted.and_then(|issued| self.record_issued(issued));
                 let _ = reply.send(result);
             }
             WorldCommand::Directory {
