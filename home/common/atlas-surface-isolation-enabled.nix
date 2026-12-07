@@ -1,3 +1,6 @@
-{ enabled, hostName ? null }:
+{
+  enabled,
+  hostName ? null,
+}:
 
 enabled && hostName == "amd"

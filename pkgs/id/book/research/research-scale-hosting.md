@@ -54,7 +54,7 @@ The invariant across shapes: a world's identity, journal and capability rules do
 
 - **Data outlives code.** Journals and graph data written in year one must be readable in year five; that makes format versioning (Track I) a scale property, not a hygiene one: the migration path is exercised at terabyte scale or it is not exercised at all.
 - **Costs compound quietly.** Idle worlds are cheap per unit (≈20 KB) and numerous by design; the long-horizon risk is not one big world but a million small ones — directory size, backup windows, and GC passes are the costs that grow while nobody watches. Each needs a stated budget in the hub shape.
-- **The reflection loop is the maintenance mechanism.** Track H's third commission is procedural: at every aggregation pass, a short "what a routine user would expect next" memo, folded into the priority order. This chapter's reflection (below) is the first instance written as a track deliverable; the practice, not the memo, is the deliverable.
+- **The reflection loop is the maintenance mechanism.** Track H's third commission is procedural: at every aggregation pass, a short "what a routine user would expect next" memo, folded into the priority order. This chapter's reflection (below) is the first instance written as a track deliverable; the practice, not the memo, is the deliverable. The standing Phase 4 pass-by-pass reflection log lives in [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research-reflection-memo.md).
 
 ## Reflection: what a routine user would want next
 
