@@ -151,7 +151,10 @@ async fn join_fresh(client: &mut WorldClient, capability: &str) -> Session {
         .unwrap();
     let mut session = Session::new();
     let snapshot = next_frame(client).await;
-    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(
+        snapshot["type"], "snapshot",
+        "join answered with a non-snapshot frame: {snapshot}"
+    );
     assert_eq!(session.apply(&snapshot), Ok(Update::Snapshot));
     let view = next_frame(client).await;
     assert_eq!(view["type"], "view");
