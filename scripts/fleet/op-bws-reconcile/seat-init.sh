@@ -19,7 +19,10 @@ LOCK="$TOOLS/.op-bws-reconcile-seat-init.lock"
 INTERVAL=21600
 
 [ -x "$RUNNER" ] || exit 0
-command -v flock >/dev/null 2>&1 || { echo "op-bws-reconcile-seat-init: flock unavailable" >&2; exit 1; }
+command -v flock >/dev/null 2>&1 || {
+  echo "op-bws-reconcile-seat-init: flock unavailable" >&2
+  exit 1
+}
 
 exec 9>"$LOCK"
 flock -n 9 || exit 0
@@ -27,7 +30,7 @@ now=$(date +%s)
 last=0
 if [ -r "$STATE" ]; then
   read -r last <"$STATE" || last=0
-  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  case "$last" in '' | *[!0-9]*) last=0 ;; esac
 fi
 [ $((now - last)) -ge "$INTERVAL" ] || exit 0
 

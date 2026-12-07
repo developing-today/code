@@ -4,6 +4,7 @@ These source-contract regressions follow the sibling restore-schedule tests;
 they check declarations and environment wiring, not a Home Manager deployment.
 """
 
+import itertools
 import re
 import unittest
 from pathlib import Path
@@ -12,6 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "nixos" / "home" / "laptop-backups.nix"
 WATCHDOG = ROOT / "nixos" / "home" / "laptop-backups-watchdog.sh"
+ENUM_LIST_TYPE = (
+    r"type = lib\.types\.addCheck\s*\(\s*lib\.types\.listOf\s*\(\s*lib\.types\.enum"
+)
 
 
 class MeshWatchdogConfigTests(unittest.TestCase):
@@ -34,12 +38,11 @@ class MeshWatchdogConfigTests(unittest.TestCase):
                 )
                 self.assertIsNotNone(block, f"missing typed option {option}")
                 declaration = block.group(1)
-                self.assertRegex(
-                    declaration,
-                    r"type = lib\.types\.addCheck\s*\(lib\.types\.listOf\s*\(lib\.types\.enum",
-                )
+                self.assertRegex(declaration, ENUM_LIST_TYPE)
                 self.assertIn("(values: values != [ ])", declaration)
-                enum = re.search(r"lib\.types\.enum\s*\[(.*?)\]", declaration, re.DOTALL)
+                enum = re.search(
+                    r"lib\.types\.enum\s*\[(.*?)\]", declaration, re.DOTALL
+                )
                 default = re.search(r"default = \[(.*?)\];", declaration, re.DOTALL)
                 self.assertIsNotNone(enum)
                 self.assertIsNotNone(default)
@@ -49,6 +52,33 @@ class MeshWatchdogConfigTests(unittest.TestCase):
                     f'MESH_{variable}="${{LAPTOP_BACKUPS_MESH_{variable}:-{",".join(expected)}}}"',
                     watchdog,
                 )
+
+    def test_enum_list_type_matcher_ignores_parenthesis_whitespace(self):
+        # Oracle: whitespace between Nix tokens does not change this type's
+        # addCheck -> listOf -> enum structure. Exhaust four inter-token gaps.
+        for gaps in itertools.product(("", " ", "\n  ", "\t"), repeat=4):
+            declaration = (
+                f"type = lib.types.addCheck{gaps[0]}({gaps[1]}"
+                f'lib.types.listOf{gaps[2]}({gaps[3]}lib.types.enum ["r2"]))'
+                " (values: values != [ ]);"
+            )
+            with self.subTest(gaps=gaps):
+                self.assertRegex(declaration, ENUM_LIST_TYPE)
+
+    def test_enum_list_type_matcher_rejects_semantic_mutations(self):
+        # Oracle: deleting/replacing any type constructor is not formatting;
+        # the source-contract check must continue rejecting these mutations.
+        declaration = (
+            'type = lib.types.addCheck (lib.types.listOf (lib.types.enum ["r2"]))'
+            " (values: values != [ ]);"
+        )
+        for old, new in (
+            ("lib.types.addCheck", "lib.types.anything"),
+            ("lib.types.listOf", "lib.types.attrsOf"),
+            ("lib.types.enum", "lib.types.str"),
+        ):
+            with self.subTest(constructor=old):
+                self.assertNotRegex(declaration.replace(old, new), ENUM_LIST_TYPE)
 
     def test_service_forwards_configured_scope_without_enabling_mesh(self):
         module = MODULE.read_text(encoding="utf-8")

@@ -8,7 +8,7 @@ usage() {
   echo "Usage: $0" >&2
   exit 2
 }
-(( $# == 0 )) || usage
+(($# == 0)) || usage
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 python3 - "$repo_root" <<'PY'
@@ -20,6 +20,8 @@ import sys
 root = pathlib.Path(sys.argv[1])
 manifest_path = root / "home/common/mcpx-atlas-surfaces.json"
 config_path = root / "home/common/default.nix"
+openclaw_path = root / "home/openclaw/default.nix"
+user_profile_path = root / "home/user/default.nix"
 surfaces = json.loads(manifest_path.read_text())
 enabled = surfaces.pop("enabled", None)
 if enabled is not False:
@@ -46,8 +48,8 @@ expected = {
     "muse": {
         "port": 34009,
         "endpoint": "http://127.0.0.1:34009",
-        "token_env": "ATLAS_SEARCH_MUSE_TOKEN",
-        "secret_name": "atlas.mcp.muse-token",
+        "token_env": "ATLAS_SEARCH_MUSE_LANE_TOKEN",
+        "secret_name": "atlas.mcp.muse-lane-token",
     },
 }
 if surfaces != expected:
@@ -59,7 +61,8 @@ if len({item["token_env"] for item in surfaces.values()}) != len(surfaces):
 if len({item["secret_name"] for item in surfaces.values()}) != len(surfaces):
     raise SystemExit("surface Fleet secret names must be unique")
 config = config_path.read_text()
-openclaw = (root / "home/openclaw/default.nix").read_text()
+openclaw = openclaw_path.read_text()
+user_profile = user_profile_path.read_text()
 for fragment in (
     "mcpx-atlas-surfaces.json",
     "mcpx-atlas-surface-settings.nix",
@@ -68,6 +71,7 @@ for fragment in (
     'OPENCODE_BINARY = "${opencodeWrapped}/bin/opencode";',
     "OPENCODE_CONFIG = \"%h/.local/state/opencode/opencode-runtime.jsonc\";",
     "atlasSurfaceIsolationEnabled",
+    "atlas-surface-isolation-enabled.nix",
     "opencode.attach = false",
     "mcpxAtlasSurfaceBindings.opencode.endpoint",
     "mcpxAtlasSurfaceBindings.openchamber.endpoint",
@@ -82,13 +86,18 @@ for fragment in (
 ):
     if fragment not in config:
         raise SystemExit(f"home configuration is missing the surface binding: {fragment}")
+if "hostName = config.networking.hostName;" not in user_profile:
+    raise SystemExit("the user profile must pass the NixOS host name to the surface isolation gate")
+if "atlas-surface-isolation-enabled.nix" not in openclaw:
+    raise SystemExit("OpenClaw must use the same host-scoped surface isolation gate")
 if config.count("systemd.user.services.opencode.Unit =") != 1:
     raise SystemExit("OpenCode unit settings must be merged through exactly one Unit definition")
 for fragment in (
     "mcpxAtlasSurfaceBindings.openclaw.endpoint",
     "MCPX_PLUGIN_PINNED_ENDPOINT=1",
     "MCPX_SURFACE_BINDING = \"openclaw\"",
-    "openclaw-gateway.Service.Environment",
+    "systemd.user.services.openclaw-gateway = {",
+    "Service.Environment = lib.mkIf atlasSurfaceIsolationEnabled",
     "mcpx-atlas-openclaw.service",
 ):
     if fragment not in openclaw:
@@ -145,6 +154,26 @@ if muse_server["env"] != {
     raise SystemExit(f"Muse client is not pinned to the Muse endpoint and config: {muse_server!r}")
 if any(binding["endpoint"] in muse_server["env"].values() for binding in expected.values()):
     raise SystemExit("Muse client must resolve its endpoint from its own process environment")
+
+gate_expression = """let
+  enabled = import ./home/common/atlas-surface-isolation-enabled.nix;
+in {
+  amd = enabled { enabled = true; hostName = "amd"; };
+  nixos = enabled { enabled = true; hostName = "nixos"; };
+  disabled = enabled { enabled = false; hostName = "amd"; };
+}"""
+result = subprocess.run(
+    ["nix", "eval", "--impure", "--json", "--expr", gate_expression],
+    cwd=root,
+    check=False,
+    capture_output=True,
+    text=True,
+)
+if result.returncode != 0:
+    raise SystemExit(f"Nix could not evaluate the host isolation gate: {result.stderr}")
+gate = json.loads(result.stdout)
+if gate != {"amd": True, "nixos": False, "disabled": False}:
+    raise SystemExit(f"surface isolation is not restricted to the enabled AMD laptop: {gate!r}")
 
 print("ok - four Atlas surfaces have distinct endpoint and secret-name bindings")
 PY

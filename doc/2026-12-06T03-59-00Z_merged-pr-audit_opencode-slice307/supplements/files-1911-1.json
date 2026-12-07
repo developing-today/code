@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "6616afaac7fd2324bbf0b2ffe9e7915fc3d2d884",
+    "filename": "flake.lock",
+    "status": "modified",
+    "additions": 3,
+    "deletions": 3,
+    "changes": 6,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/36057a0165b36a37d89680b58560b3b2ffe138f3/flake.lock",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/36057a0165b36a37d89680b58560b3b2ffe138f3/flake.lock",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/flake.lock?ref=36057a0165b36a37d89680b58560b3b2ffe138f3",
+    "patch": "@@ -21,11 +21,11 @@\n     \"mcpx-src\": {\n       \"flake\": false,\n       \"locked\": {\n-        \"lastModified\": 1793735966,\n-        \"narHash\": \"sha256-UeoH+e/9HREDUyV1n5vBjv9fSqhdf0i1vwmQ0FnAAK4=\",\n+        \"lastModified\": 1794021949,\n+        \"narHash\": \"sha256-qiIa3rV7keHJCEdqMKILnsbr6SbRSYbFZXuCRO5PqeA=\",\n         \"owner\": \"developing-today\",\n         \"repo\": \"code\",\n-        \"rev\": \"031cde20f71c2fafa068c47b69e68175b72994a5\",\n+        \"rev\": \"bcc090152f3fd7d97d5fbc81c4815224a39d4d30\",\n         \"type\": \"github\"\n       },\n       \"original\": {"
+  }
+]

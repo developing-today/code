@@ -362,7 +362,7 @@ pub async fn run_interactive(path: &Path) -> Result<()> {
     let node = id::local::LocalNode::open_without_legacy_migration(false)
         .await
         .context("open the local ID tag store")?;
-    let result = async {
+    let result: Result<()> = async {
         let subject = path
             .to_str()
             .context("selected path must be valid UTF-8 for the ID tag store")?

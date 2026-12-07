@@ -18,6 +18,8 @@
 # are treated as failures. The real checked-in project4-*.sh helpers
 # run in the fixture bundle; calendar, date protection, and parent Area
 # mapping are checked against the documented #1219/#3860 contracts.
+# Epic discovery oracle (#10972): label membership determines Kind, and
+# discovery's union adds each issue once even when gate labels overlap.
 #
 # Run from anywhere: bash pm-stack/pm-service/tools/project-reconcile.test.sh
 set -uo pipefail
@@ -101,8 +103,15 @@ case "$1" in
   issue)
     case "$2" in
       list)
-        if [[ ${RECONCILE_TEST_ADD:-0} == 1 && "$args" == *"--repo developing-today/code"* && "$args" == *"--label now"* ]]; then
-          printf '424243\n'
+        if [[ "$args" == *"--repo developing-today/code"* ]]; then
+          if [[ ${RECONCILE_TEST_ADD:-0} == 1 && "$args" == *"--label now"* ]]; then
+            printf '424243\n'
+          elif [[ "$args" == *"--label epic"* ]]; then
+            case ${RECONCILE_TEST_EPIC:-none} in
+              only) printf '424244\n' ;;
+              overlap) printf '424243\n' ;;
+            esac
+          fi
         fi
         ;;
       *) echo "stub: unhandled issue call: $args" >&2; exit 1 ;;
@@ -170,8 +179,8 @@ for spec in 'Today 2026-12-03' 'Week 2026-12-10' 'Month 2027-01-02' 'Quarter 202
   fi
 done
 if [[ $(project4_date_proposal Todo Today 2026-12-01 '' 2026-12-03) == $'SKIP\tprotected_dates' &&
-      $(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
-      $(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
+$(project4_date_proposal Todo Today '' 2026-12-04 2026-12-03) == $'SKIP\tprotected_dates' &&
+$(project4_date_proposal Done Today '' '' 2026-12-03) == $'SKIP\tdone' ]]; then
   pass 'real helper: either explicit date protects the pair; Done is skipped'
 else
   fail 'real helper: date protection'
@@ -207,7 +216,9 @@ run_reconcile() { # $1 = case name; lease env prepared by the caller
   : >"$TMP/$name.calls"
   FIXTURE_DIR="$FIX" RECONCILE_TEST_CALLS="$TMP/$name.calls" \
     PATH="$BIN:$PATH" PROJECT_RECONCILE_PROPOSAL_DATE="2026-12-03" \
+    PROJECT_RECONCILE_STATE_FILE="${RECONCILE_TEST_STATE_PATH:-}" \
     RECONCILE_TEST_ADD="${RECONCILE_TEST_ADD:-0}" \
+    RECONCILE_TEST_EPIC="${RECONCILE_TEST_EPIC:-none}" \
     "$BASH_BIN" "$APP/project-reconcile.sh" "$mode" \
     >"$TMP/$name.out" 2>"$TMP/$name.err"
   echo "$?" >"$TMP/$name.rc"
@@ -235,6 +246,28 @@ if [[ "$(cat "$TMP/base.rc")" == 0 && "$(syncs_of "$TMP/base.calls")" == 1 && "$
   pass 'baseline: no lease source -> hosted sync applies the Status drift'
 else
   fail "baseline: no lease source -> hosted sync applies Status (rc=$(cat "$TMP/base.rc"), syncs=$(syncs_of "$TMP/base.calls"), raw=$(raw_project_writes_of "$TMP/base.calls"); err: $(head -c 200 "$TMP/base.err"))"
+fi
+
+# State-path migration oracle: moving the scheduled caller must preserve
+# its incremental state at the old, explicitly configured location.
+STATE_OVERRIDE="$TMP/preserved-project-state.json"
+RECONCILE_TEST_STATE_PATH="$STATE_OVERRIDE" run_reconcile state-override
+if [[ "$(cat "$TMP/state-override.rc")" == 0 && -s $STATE_OVERRIDE &&
+! -e "$APP/project-reconcile-state.json" ]]; then
+  pass 'configured state path preserves reconciliation state outside the script directory'
+else
+  fail "configured state path (rc=$(cat "$TMP/state-override.rc"), override_exists=$(test -s "$STATE_OVERRIDE" && echo yes || echo no), default_exists=$(test -e "$APP/project-reconcile-state.json" && echo yes || echo no))"
+fi
+
+# An explicit state path must be absolute so the schedule runner cannot
+# silently move the cache when its working directory changes.
+RECONCILE_TEST_STATE_PATH="relative-state.json" run_reconcile relative-state-path
+if [[ "$(cat "$TMP/relative-state-path.rc")" == 2 &&
+! -s "$TMP/relative-state-path.calls" ]] &&
+  grep -q 'PROJECT_RECONCILE_STATE_FILE must be an absolute path' "$TMP/relative-state-path.err"; then
+  pass 'relative state override is refused before Project reads'
+else
+  fail "relative state override (rc=$(cat "$TMP/relative-state-path.rc"), calls=$(write_calls_of "$TMP/relative-state-path.calls"))"
 fi
 
 # ------------------------------------------- 1. hosted lease -> verifier
@@ -315,6 +348,31 @@ else
   fail "auto-add (rc=$(cat "$TMP/autoadd.rc"), syncs=$(syncs_of "$TMP/autoadd.calls"), raw=$(raw_project_writes_of "$TMP/autoadd.calls"))"
 fi
 
+# Oracle: label-set membership, not the temporary epic-set filename, sets
+# new-item Kind. Count add requests as well as checking their exact payloads.
+RECONCILE_TEST_EPIC=only run_reconcile epic-only
+if [[ "$(cat "$TMP/epic-only.rc")" == 0 && "$(grep -c -- '--add-issue' "$TMP/epic-only.calls")" == 1 ]] &&
+  grep -q -- '--add-issue developing-today/code#424244 --add-status Todo --set-field developing-today/code#424244=Kind=Epic' "$TMP/epic-only.calls"; then
+  pass 'epic-only discovery adds the new issue with Kind Epic'
+else
+  fail "epic-only discovery (rc=$(cat "$TMP/epic-only.rc"), calls=$(cat "$TMP/epic-only.calls"))"
+fi
+RECONCILE_TEST_ADD=1 RECONCILE_TEST_EPIC=only run_reconcile epic-mixed
+if [[ "$(cat "$TMP/epic-mixed.rc")" == 0 && "$(grep -c -- '--add-issue' "$TMP/epic-mixed.calls")" == 2 ]] &&
+  grep -q -- '--add-issue developing-today/code#424243 --add-status Todo --set-field developing-today/code#424243=Kind=Task' "$TMP/epic-mixed.calls" &&
+  grep -q -- '--add-issue developing-today/code#424244 --add-status Todo --set-field developing-today/code#424244=Kind=Epic' "$TMP/epic-mixed.calls"; then
+  pass 'mixed discovery keeps non-epic Kind Task and sets epic Kind Epic'
+else
+  fail "mixed discovery (rc=$(cat "$TMP/epic-mixed.rc"), calls=$(cat "$TMP/epic-mixed.calls"))"
+fi
+RECONCILE_TEST_ADD=1 RECONCILE_TEST_EPIC=overlap run_reconcile epic-overlap
+if [[ "$(cat "$TMP/epic-overlap.rc")" == 0 && "$(grep -c -- '--add-issue' "$TMP/epic-overlap.calls")" == 1 ]] &&
+  grep -q -- '--add-issue developing-today/code#424243 --add-status Todo --set-field developing-today/code#424243=Kind=Epic' "$TMP/epic-overlap.calls"; then
+  pass 'overlapping now/epic discovery adds once with Kind Epic'
+else
+  fail "overlapping discovery (rc=$(cat "$TMP/epic-overlap.rc"), calls=$(cat "$TMP/epic-overlap.calls"))"
+fi
+
 # Oracle: convergence model — after a partial add, the next board snapshot
 # contains membership but no Kind. A second pass repairs Kind without another
 # add or a Todo reset, while an explicit Kind is never overwritten.
@@ -342,7 +400,7 @@ for failure in kind lost; do
   else
     fail "two-pass $failure: dry-run wrote or omitted Kind proposal"
   fi
-  jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" > "$FIX/items.tmp"
+  jq '.data.organization.projectV2.items.nodes |= map(if .id == "PVTI_NEW" then . + {kindValue:{name:"Epic"}} else . end)' "$FIX/items.json" >"$FIX/items.tmp"
   mv "$FIX/items.tmp" "$FIX/items.json"
   RECONCILE_TEST_ADD=1 run_reconcile "explicit-$failure"
   if ! grep -q 'PVTI_NEW' "$TMP/explicit-$failure.calls"; then

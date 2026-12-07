@@ -597,9 +597,11 @@ def main():
         # complete upstream response or downstream pipeline is healthy.
         "health": {
             "aa_measurement_coverage": (
-                "empty_response" if not aa else
-                "nonempty_response_zero_processable_variants" if processed_variants == 0 else
-                "processable_variants_present"
+                "empty_response"
+                if not aa
+                else "nonempty_response_zero_processable_variants"
+                if processed_variants == 0
+                else "processable_variants_present"
             )
         },
         "counts": {

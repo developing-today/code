@@ -4,7 +4,9 @@ let
 in
 baseSettings
 // {
-  daemon = baseSettings.daemon // { port = binding.port; };
+  daemon = baseSettings.daemon // {
+    inherit (binding) port;
+  };
   mcpServers = servers // {
     atlas = servers.atlas // {
       auth = servers.atlas.auth // {

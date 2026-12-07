@@ -11,7 +11,10 @@ const tmp = mkdtempSync(join(tmpdir(), "quota-research-1047-"));
 const records = {
   baseline: { file: join(tmp, "baseline.md"), text: "# Synthetic baseline\n<script>not executable</script>\n" },
   tracker: { file: join(tmp, "tracker.md"), text: "# Synthetic master tracker\nTest plan only.\n" },
-  "free-services": { file: join(tmp, "free-services.md"), text: "# Synthetic candidate evaluations\nNo vendor data.\n" },
+  "free-services": {
+    file: join(tmp, "free-services.md"),
+    text: "# Synthetic candidate evaluations\nNo vendor data.\n",
+  },
 };
 const sentinel = join(tmp, "unrelated.md");
 let proc: Subprocess | null = null;
@@ -50,7 +53,9 @@ beforeAll(async () => {
   while (Date.now() < deadline) {
     try {
       if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) return;
-    } catch { /* child is starting */ }
+    } catch {
+      /* child is starting */
+    }
     await Bun.sleep(100);
   }
   throw new Error("fixture server did not become ready");

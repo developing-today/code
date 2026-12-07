@@ -1,0 +1,1026 @@
+{
+  "schema": "pool-effort-design-slices-reconciled/v1",
+  "program_issue": "developing-today/code#9399",
+  "tracking_issue": "developing-today/code#20096",
+  "design_source": {
+    "repo": "developing-today/code",
+    "pr": 19507,
+    "commit": "c258fd7bb5ab82c85fea50f14bce9492a984c0cd",
+    "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D6-outcomes-review.md"
+  },
+  "slice_list_source": "The design says it wrote slices/D6-slices.json, but that file is not on the #19507 head. This list is rebuilt from the slice ids the design text names (S1-S17, S19, S23, S24); S18 and S20-S22 are never named and are not invented here.",
+  "source_heads": {
+    "developing-today/code": {
+      "ref": "main",
+      "commit": "4244cd6d4f47495758279b1aafc1f2456599a1aa"
+    },
+    "developing-today-forks/opencode": {
+      "ref": "main",
+      "commit": "c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0"
+    },
+    "preserved_design": {
+      "ref": "PR #19507 head",
+      "commit": "c258fd7bb5ab82c85fea50f14bce9492a984c0cd"
+    }
+  },
+  "status": "D6-S7 (outcome label registry) is the only slice ready now and has native issue #20677/live task 27869. Decision-record slices wait on a D5 executor contract, feedback/outcome storage waits on one D3/D6 storage contract, and D6-S17 is mostly already implemented.",
+  "current_source_findings": [
+    "No decision_record/decision_leg/decision_prompt_version table exists in the fork; only route_decision and route_attempt.",
+    "D5-S02 pool-walk.ts records WalkEvent outcomes in a vocabulary different from D6 decision_leg.outcome; one vocabulary must be chosen.",
+    "D3 and D6 both claim the outcome/feedback/link tables (D3 fact_* vs D6 outcome_observation/decision_feedback/outcome_link/fact_link).",
+    "repo-queue reprioritize, its broker validation, task_history priority rows and GitHub sync already exist.",
+    "AGENTS.md is 7,981 of 8,000 bytes; the D6-S13 pointer no longer fits.",
+    "Main mostly squash-merges, so the design's merge-commit-only premise for trailers is out of date.",
+    "trail_add is not shipped by any in-scope repo (Q6 open)."
+  ],
+  "shared_contracts_needed": [
+    {
+      "id": "decision-leg-vocabulary",
+      "owners": [
+        "D5",
+        "D6"
+      ],
+      "blocks": [
+        "D6-S1",
+        "D6-S2",
+        "D6-S3",
+        "D6-S4",
+        "D6-S5"
+      ]
+    },
+    {
+      "id": "outcome-feedback-storage",
+      "owners": [
+        "D3",
+        "D6"
+      ],
+      "blocks": [
+        "D6-S6",
+        "D6-S8",
+        "D6-S14",
+        "D6-S15",
+        "D6-S19",
+        "D6-S24",
+        "D3-S11"
+      ]
+    },
+    {
+      "id": "trailer-join-under-squash",
+      "owners": [
+        "D6"
+      ],
+      "blocks": [
+        "D6-S9"
+      ]
+    }
+  ],
+  "slices": [
+    {
+      "id": "D6-S1",
+      "title": "Decision record tables in opencode.db (decision_record, decision_leg)",
+      "repo": "developing-today-forks/opencode",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.1-4.2",
+        "Q2"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/database/migration/20261006083034_model_route_log.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "40-84",
+          "note": "Only route_decision exists beside route_attempt; there is no decision_record, decision_leg or decision_prompt_version table or migration."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/decision/pool-walk.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "24-49",
+          "note": "D5-S02 traversal is pure and records WalkEvent outcomes (attempted/success/failed/*-skipped/already-processed/tier-limit-exceeded); it writes nothing and its vocabulary differs from the D6 decision_leg.outcome list."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/server/src/handlers/route.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "177-186",
+          "note": "route.decision.list is limit-only; readers (aggregator, D3) use server APIs, not opencode.db."
+        }
+      ],
+      "owned_paths": [
+        "packages/core/src/database/migration/<ts>_decision_record.ts (new)",
+        "packages/core/src/database/schema.gen.ts (regenerated)"
+      ],
+      "tests": [
+        "packages/core/test/database/decision-record.test.ts (new)"
+      ],
+      "oracle": "Migration applies on a copy of the DB; the eight §4.2 invariants hold on fixtures; the append-only triggers abort UPDATE and DELETE.",
+      "dependencies": [
+        {
+          "id": "D5 executor contract",
+          "why": "No D5 executor slice that produces decision records is filed; D5-S01..S04 (#20086, #20091, #20092, #20094) are closed and D5-S07 (#20095) is open config work. D6-S3's writer has no caller yet, and D6 §7.3 says D5 leg slices must be blocked by D6-S1..S4."
+        },
+        {
+          "id": "D3-boundary",
+          "why": "D3-slices-reconciled.json shared_schema_boundary: D3 owns fact_outcome/fact_link/fact_feedback storage shape, D6 owns label meaning and capture, D5/D6 own decision_record semantics. The preserved D6 design instead defines its own Turso tables (outcome_observation, outcome_link, decision_feedback, fact_link). One storage contract must be chosen before either side implements."
+        }
+      ],
+      "status": "blocked-on-D5-executor-contract",
+      "blocked_reason": "The table shape depends on the D5 executor's leg vocabulary, which today is pool-walk's WalkEvent set, not the D6 outcome list. Settle one leg-outcome vocabulary with D5 before a migration is written in the fork.",
+      "statements": [
+        "supp §3 every decision gets an ID",
+        "supp §4 invalid-JSON path",
+        "supp §6 tie-break vs fallback",
+        "supp §7 clause ids",
+        "supp §9 tokens, quota, time to decision",
+        "AD7 append-only",
+        "prompt-surface brief §2 not-confident"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S2",
+      "title": "Immutable prompt versions (decision_prompt_version, insert-or-verify)",
+      "repo": "developing-today-forks/opencode",
+      "version": "V2",
+      "tier": "important",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.2 prompt rule"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/database/migration/20261006083034_model_route_log.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "40-84",
+          "note": "Only route_decision exists beside route_attempt; there is no decision_record, decision_leg or decision_prompt_version table or migration."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/config/decision.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "whole file",
+          "note": "Decision config exists (D5-S01); it carries no prompt id/version/sha256."
+        }
+      ],
+      "owned_paths": [
+        "packages/core/src/database/migration/<ts>_decision_record.ts (shared with S1)"
+      ],
+      "tests": [
+        "packages/core/test/database/decision-prompt-version.test.ts (new)"
+      ],
+      "oracle": "Same (prompt_id, version) with a different sha256 is refused and the LLM leg records not-configured.",
+      "dependencies": [
+        {
+          "id": "D6-S1",
+          "why": "same migration"
+        },
+        {
+          "id": "D5 executor contract",
+          "why": "No D5 executor slice that produces decision records is filed; D5-S01..S04 (#20086, #20091, #20092, #20094) are closed and D5-S07 (#20095) is open config work. D6-S3's writer has no caller yet, and D6 §7.3 says D5 leg slices must be blocked by D6-S1..S4."
+        }
+      ],
+      "status": "blocked-on-D5-executor-contract",
+      "blocked_reason": "No decider prompt is loaded by any current executor; the prompt id source belongs to D5.",
+      "statements": [
+        "brief §6 mark record for time-since-inject",
+        "supp §9 prompt with version and date"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S3",
+      "title": "Decision writer API called by the D5 executor",
+      "repo": "developing-today-forks/opencode",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.2 write path",
+        "§7.3"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/decision/pool-walk.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "24-49",
+          "note": "D5-S02 traversal is pure and records WalkEvent outcomes (attempted/success/failed/*-skipped/already-processed/tier-limit-exceeded); it writes nothing and its vocabulary differs from the D6 decision_leg.outcome list."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/database/migration/20261006083034_model_route_log.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "40-84",
+          "note": "Only route_decision exists beside route_attempt; there is no decision_record, decision_leg or decision_prompt_version table or migration."
+        }
+      ],
+      "owned_paths": [
+        "packages/core/src/decision/record.ts (new)"
+      ],
+      "tests": [
+        "packages/core/test/decision/record.test.ts (new)"
+      ],
+      "oracle": "One transaction writes prompt version, record and all legs; a crash mid-decision leaves no rows.",
+      "dependencies": [
+        {
+          "id": "D6-S1",
+          "why": "tables"
+        },
+        {
+          "id": "D5 executor contract",
+          "why": "No D5 executor slice that produces decision records is filed; D5-S01..S04 (#20086, #20091, #20092, #20094) are closed and D5-S07 (#20095) is open config work. D6-S3's writer has no caller yet, and D6 §7.3 says D5 leg slices must be blocked by D6-S1..S4."
+        }
+      ],
+      "status": "blocked-on-D5-executor-contract",
+      "blocked_reason": "pool-walk.ts is traversal only; there is no executor to call the writer.",
+      "statements": [
+        "brief §5 per-task data",
+        "supp §2 included allowance",
+        "supp §9 tokens, quota",
+        "AD10 self-switch as a decision"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S4",
+      "title": "Append-only guard and invariant property tests",
+      "repo": "developing-today-forks/opencode",
+      "version": "V2",
+      "tier": "important",
+      "kind": "test",
+      "design_refs": [
+        "D6 §4.2 invariants"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/database/migration/20261006083034_model_route_log.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "40-84",
+          "note": "Only route_decision exists beside route_attempt; there is no decision_record, decision_leg or decision_prompt_version table or migration."
+        }
+      ],
+      "owned_paths": [
+        "packages/core/src/decision/record-guard.ts (new)"
+      ],
+      "tests": [
+        "packages/core/test/decision/record-guard.property.test.ts (new)"
+      ],
+      "oracle": "The eight invariants are checked on generated decisions; mutation is rejected.",
+      "dependencies": [
+        {
+          "id": "D6-S1",
+          "why": "tables"
+        },
+        {
+          "id": "D6-S3",
+          "why": "writer"
+        }
+      ],
+      "status": "blocked-on-D5-executor-contract",
+      "blocked_reason": "Follows S1/S3.",
+      "statements": [
+        "supp §4 invalid-JSON path",
+        "AD7 append-only"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S5",
+      "title": "Privacy and size bounds on decision rows",
+      "repo": "developing-today-forks/opencode",
+      "version": "V2",
+      "tier": "important",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.7"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/database/migration/20261006083034_model_route_log.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "40-84",
+          "note": "Only route_decision exists beside route_attempt; there is no decision_record, decision_leg or decision_prompt_version table or migration."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/server/src/handlers/route.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "177-186",
+          "note": "route.decision.list is limit-only; readers (aggregator, D3) use server APIs, not opencode.db."
+        }
+      ],
+      "owned_paths": [
+        "packages/core/src/decision/record.ts (shared with S3)"
+      ],
+      "tests": [
+        "packages/core/test/decision/record-privacy.test.ts (new)"
+      ],
+      "oracle": "Writer has no request-body parameter; secrets and error bodies never reach decision rows; CHECK bounds reject oversize JSON.",
+      "dependencies": [
+        {
+          "id": "D6-S3",
+          "why": "writer"
+        }
+      ],
+      "status": "blocked-on-D5-executor-contract",
+      "blocked_reason": "Bounds live in the writer and DDL of S1/S3.",
+      "statements": [
+        "supp §3 caller/callee gauges (privacy half)",
+        "privacy and size (inferred)"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S6",
+      "title": "Feedback gauges (decision_feedback) and fleet outcome rate",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "important",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.3",
+        "Q1",
+        "Q9"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/decision-events-sync.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "1-40, 101, 293",
+          "note": "The outbox to fleet-platform Turso pattern (INSERT OR IGNORE by id, token by name) exists for decision_set_events; no outcome/feedback table uses it."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/outcome-attribution.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "whole file",
+          "note": "#2072 hot-list attribution projection; not the D6 outcome ledger."
+        }
+      ],
+      "owned_paths": [
+        "pkgs/fleet (fleet outcome rate verb, new)",
+        "fleet-platform Turso table (new)"
+      ],
+      "tests": [
+        "fleet CLI argument-contract tests (new)"
+      ],
+      "oracle": "Two gauges are never netted; the current view is latest per (decision, role, rater); writes are idempotent by fbk_ id through the outbox.",
+      "dependencies": [
+        {
+          "id": "D6-S1",
+          "why": "dec_ ids to rate"
+        },
+        {
+          "id": "D3-boundary",
+          "why": "D3-slices-reconciled.json shared_schema_boundary: D3 owns fact_outcome/fact_link/fact_feedback storage shape, D6 owns label meaning and capture, D5/D6 own decision_record semantics. The preserved D6 design instead defines its own Turso tables (outcome_observation, outcome_link, decision_feedback, fact_link). One storage contract must be chosen before either side implements."
+        }
+      ],
+      "status": "blocked-on-shared-storage-contract",
+      "blocked_reason": "D3 claims fact_feedback storage shape; D6 claims decision_feedback in Turso. Choose one before writing a table.",
+      "statements": [
+        "supp §3 caller and callee gauges",
+        "supp §5 feedback from parents and subsessions",
+        "supp §9 perspective of success"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S7",
+      "title": "Outcome label registry pm-stack/outcome-labels.json with a validator",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.5",
+        "§4.9 projection rule",
+        "Q4",
+        "Q5"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/outcome-labels.json",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "absent",
+          "note": "No registry exists on main."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/outcome-attribution.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "whole file",
+          "note": "#2072 hot-list attribution projection; not the D6 outcome ledger."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/package.json",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "scripts",
+          "note": "Aggregator tests run with bun test; pm-aggregator-tests.yml runs them."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/outcome-labels.json (new)",
+        "pm-stack/aggregator/src/outcome-labels.ts (new loader/validator)",
+        "pm-stack/aggregator/test/outcome-labels.test.ts (new)"
+      ],
+      "tests": [
+        "pm-stack/aggregator/test/outcome-labels.test.ts (new)"
+      ],
+      "oracle": "The file carries a version and exactly the 34 labels in the D6 §4.5 table (the prose says thirty-three; the table has 34: 12 lifecycle, 7 impact, 15 judgement) with polarity, group, definition, detection and automatic rule; names are unique; positive and neutral labels carry no severity; the default project:true set is caused-incident, data-loss, pr-reverted, misunderstood, duplicate-work; provisional thresholds are marked provisional; an unknown label is refused with the registry version in the error.",
+      "dependencies": [],
+      "status": "ready",
+      "blocked_reason": "",
+      "statements": [
+        "supp §5 outcome vocabulary (every label)",
+        "brief §6 group by any tag or label (registry half)"
+      ],
+      "deferred_actions": [
+        "Label meanings are D6-owned on both sides of the D3 boundary, so this slice needs no storage decision. Thresholds for rework (14 days, 50 % overlap) and the Q4 bands stay provisional until V3 data exists."
+      ],
+      "publication": {
+        "issue": 20677,
+        "issue_url": "https://github.com/developing-today/code/issues/20677",
+        "queue_task": 27869,
+        "queue": "repo-health-code-pilot",
+        "queue_status": "queued",
+        "implementation_repo": "developing-today/code"
+      }
+    },
+    {
+      "id": "D6-S8",
+      "title": "fleet outcome sweep (auto-gh, auto-git, auto-queue)",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "important",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.5 automatic rules",
+        "§4.9"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "doc/fleet-schedule-registry.md",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "whole file",
+          "note": "Schedules are registered here; no outcome sweep is listed."
+        }
+      ],
+      "owned_paths": [
+        "pkgs/fleet (fleet outcome sweep verb, new)"
+      ],
+      "tests": [
+        "sweep fixture tests over recorded gh JSON (new)"
+      ],
+      "oracle": "Each automatic rule fires on its fixture and only there; reruns write no duplicates.",
+      "dependencies": [
+        {
+          "id": "D6-S7",
+          "why": "label registry"
+        },
+        {
+          "id": "D3-boundary",
+          "why": "D3-slices-reconciled.json shared_schema_boundary: D3 owns fact_outcome/fact_link/fact_feedback storage shape, D6 owns label meaning and capture, D5/D6 own decision_record semantics. The preserved D6 design instead defines its own Turso tables (outcome_observation, outcome_link, decision_feedback, fact_link). One storage contract must be chosen before either side implements."
+        }
+      ],
+      "status": "blocked-on-shared-storage-contract",
+      "blocked_reason": "Needs a sink table; see D6-S6.",
+      "statements": [
+        "supp §5 outcome vocabulary",
+        "supp §5 feedback from PRs and issues",
+        "standing rule gh only"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S9",
+      "title": "Commit trailers (Task-Id, Session-Id, Decision-Id) and PR Trace block",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.8",
+        "Q3"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pkgs/fleet/crates/fleet/src/gh_closure.rs",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "403",
+          "note": "FLEET_TASK_ID is read from the environment for closure checks; nothing stamps trailers."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "(repository settings)",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "n/a",
+          "note": "Squash and merge commits are both allowed, and most recent first-parent commits on main are squash merges, so per-commit trailers do not survive unless they are in the squash message."
+        }
+      ],
+      "owned_paths": [
+        "fleet worktree hook (path to confirm)"
+      ],
+      "tests": [
+        "hook test (new)"
+      ],
+      "oracle": "Trailers survive the merge method actually used on main.",
+      "dependencies": [
+        {
+          "id": "D6-S1",
+          "why": "Decision-Id values"
+        }
+      ],
+      "status": "blocked-source-contract",
+      "blocked_reason": "The design assumes merge commits only; current main mostly squash-merges. Decide whether trailers go in the squash message or the PR body is the join of record before building the hook.",
+      "statements": [
+        "supp §5 linkage item to decision",
+        "standing rule merge commits"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S10",
+      "title": "Launcher writes session metadata.task at claim",
+      "repo": "developing-today-forks/opencode",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.6 link table"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/session/sql.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "43-87",
+          "note": "session_v2 has parent_id and a JSON metadata column; no task key is written into metadata today."
+        }
+      ],
+      "owned_paths": [
+        "launcher path to confirm"
+      ],
+      "tests": [
+        "launcher test (new)"
+      ],
+      "oracle": "A claimed task's session carries metadata.task equal to the queue task ref.",
+      "dependencies": [],
+      "status": "needs-source-check",
+      "blocked_reason": "session_v2.metadata exists, but the launcher that starts claimed sessions was not located in this pass.",
+      "statements": [
+        "supp §5 linkage task to session"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S11",
+      "title": "Derived per-session metrics (session-metrics.ts)",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "important",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.6 metrics table",
+        "Q12"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/session/activity.ts",
+          "ref": "main@c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0",
+          "lines": "48-94",
+          "note": "session.activity is aggregate-only (see D3 current_source_contracts session-read)."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/aggregator/src/session-metrics.ts (new)"
+      ],
+      "tests": [
+        "pm-stack/aggregator/test/session-metrics.test.ts (new)"
+      ],
+      "oracle": "Pure functions over row fixtures produce each §4.6 metric with n.",
+      "dependencies": [
+        {
+          "id": "D3-S1",
+          "why": "row-level session/message reads"
+        }
+      ],
+      "status": "blocked-source-contract",
+      "blocked_reason": "Row-level session and message events are not readable through the current API; same blocker as D3-S1.",
+      "statements": [
+        "brief §5 per-session data",
+        "supp §5 per-session metrics"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S12",
+      "title": "outcome_report native tool beside trail_add",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.9",
+        "Q6"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "(search)",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "n/a",
+          "note": "trail_add appears only in design docs in code and nowhere in the fork; its shipping repo is unknown."
+        }
+      ],
+      "owned_paths": [
+        "unknown until Q6"
+      ],
+      "tests": [
+        "tool test (new)"
+      ],
+      "oracle": "The tool calls the same writer as fleet outcome report.",
+      "dependencies": [
+        {
+          "id": "D6-S8",
+          "why": "writer and sink"
+        }
+      ],
+      "status": "blocked-open-question",
+      "blocked_reason": "Q6 is unresolved: no repo in scope ships trail_add.",
+      "statements": [
+        "supp §5 every session can report"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S13",
+      "title": "AGENTS.md pointer and doc/agents/outcome-reporting.md",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "docs",
+      "design_refs": [
+        "D6 §2.3",
+        "Appendix A"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "AGENTS.md",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "whole file",
+          "note": "7,981 bytes against the 8,000-byte budget; the design measured 7,493, so its ~260-byte pointer no longer fits."
+        }
+      ],
+      "owned_paths": [
+        "AGENTS.md",
+        "doc/agents/outcome-reporting.md (new)"
+      ],
+      "tests": [
+        "scripts/research_workflow.py check"
+      ],
+      "oracle": "Budget check passes with the pointer in place.",
+      "dependencies": [
+        {
+          "id": "D6-S12",
+          "why": "documented commands must exist"
+        }
+      ],
+      "status": "blocked-dependency",
+      "blocked_reason": "The commands it documents do not exist, and the index has no room without trimming other guidance.",
+      "statements": [
+        "supp §5 every session can report",
+        "AGENTS.md budget"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S14",
+      "title": "Review panel on one item",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.10"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/render.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "63",
+          "note": "renderItem exists; no review panel."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/aggregator/src (item view)"
+      ],
+      "tests": [
+        "render tests (new)"
+      ],
+      "oracle": "Label picker reads the registry; writes go through the shared writer.",
+      "dependencies": [
+        {
+          "id": "D6-S7",
+          "why": "labels"
+        },
+        {
+          "id": "D6-S6",
+          "why": "gauges and sink"
+        }
+      ],
+      "status": "blocked-on-shared-storage-contract",
+      "blocked_reason": "Needs the sink.",
+      "statements": [
+        "supp §8 review one item and standalone"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S15",
+      "title": "Review sets (/review: model-selected, marked, custom selection)",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.10",
+        "Appendix B"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/needs-drew.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "whole file",
+          "note": "Ranking pattern exists; no /review page or review_set table."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/aggregator/src (review page, new)"
+      ],
+      "tests": [
+        "review-set tests (new)"
+      ],
+      "oracle": "Membership is append-only; current membership is the latest action per item.",
+      "dependencies": [
+        {
+          "id": "D6-S14",
+          "why": "per-item review"
+        },
+        {
+          "id": "D3-boundary",
+          "why": "D3-slices-reconciled.json shared_schema_boundary: D3 owns fact_outcome/fact_link/fact_feedback storage shape, D6 owns label meaning and capture, D5/D6 own decision_record semantics. The preserved D6 design instead defines its own Turso tables (outcome_observation, outcome_link, decision_feedback, fact_link). One storage contract must be chosen before either side implements."
+        }
+      ],
+      "status": "blocked-on-shared-storage-contract",
+      "blocked_reason": "Needs the sink.",
+      "statements": [
+        "supp §8 sets and multiple sets"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S16",
+      "title": "Search terminal items by epic, roadmap and closed window",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.10"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/search-view.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "298-330",
+          "note": "searchWork is a substring match with no epic:, roadmap: or closed: filters."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/epic-graph.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "whole file",
+          "note": "Epic membership exists."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/item-history.ts",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "whole file",
+          "note": "Weekly history exists."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/aggregator/src/search-view.ts"
+      ],
+      "tests": [
+        "pm-stack/aggregator/test (new filter tests)"
+      ],
+      "oracle": "Each filter returns exactly the terminal fixtures it names.",
+      "dependencies": [],
+      "status": "needs-source-check",
+      "blocked_reason": "Independent of D6 storage, but the terminal definition and the roadmap annotation source were not verified in this pass. Candidate for the next ready slice.",
+      "statements": [
+        "supp §8 search terminal items"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S17",
+      "title": "Review queued work and reprioritize",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.10 reprioritize rule",
+        "Q14"
+      ],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pkgs/fleet/crates/fleet-queue/src/client/commands_lifecycle.rs",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "1293-1316",
+          "note": "repo-queue reprioritize <task> <priority> --reason exists, actor from the worker identity."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pkgs/fleet/crates/fleet-queue/src/queue_broker.rs",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "628, 1236-1395",
+          "note": "Broker validates priority and syncs the change to GitHub through reprioritize_sync_outbox."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs",
+          "ref": "main@4244cd6d4f47495758279b1aafc1f2456599a1aa",
+          "lines": "1199-1212",
+          "note": "events and task_history (from_priority, to_priority, actor) already record the change."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/aggregator/src/queue-view.ts (priority control only)"
+      ],
+      "tests": [
+        "queue-view test (new)"
+      ],
+      "oracle": "The /queue control calls the existing verb and shows the recorded actor and reason.",
+      "dependencies": [],
+      "status": "superseded-in-part",
+      "blocked_reason": "The verb, audit rows and GitHub sync the design asked for already exist; only a /queue UI control remains, and label-adding needs D6-S7/S8.",
+      "statements": [
+        "supp §8 review queued work, reprioritize, add labels"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S19",
+      "title": "D3 export manifest of the D6 tables",
+      "repo": "developing-today/code",
+      "version": "V3",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §5.1",
+        "§7.3"
+      ],
+      "current_sources": [],
+      "owned_paths": [
+        "D3 export manifest"
+      ],
+      "tests": [
+        "export fixture tests"
+      ],
+      "oracle": "Every D6 table appears in the manifest with its schema_version.",
+      "dependencies": [
+        {
+          "id": "D3-S2/S3",
+          "why": "D3 export slice"
+        },
+        {
+          "id": "D6-S1",
+          "why": "tables"
+        },
+        {
+          "id": "D3-boundary",
+          "why": "D3-slices-reconciled.json shared_schema_boundary: D3 owns fact_outcome/fact_link/fact_feedback storage shape, D6 owns label meaning and capture, D5/D6 own decision_record semantics. The preserved D6 design instead defines its own Turso tables (outcome_observation, outcome_link, decision_feedback, fact_link). One storage contract must be chosen before either side implements."
+        }
+      ],
+      "status": "deferred-V3",
+      "blocked_reason": "V3 and blocked on D3 export and D6 tables.",
+      "statements": [
+        "brief §9 extend the stats pipeline"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S23",
+      "title": "Registry drift guard (registry, DDL, writer agree)",
+      "repo": "developing-today/code",
+      "version": "V3",
+      "tier": "useful",
+      "kind": "test",
+      "design_refs": [
+        "D6 §5.1"
+      ],
+      "current_sources": [],
+      "owned_paths": [
+        "CI on main"
+      ],
+      "tests": [
+        "drift check"
+      ],
+      "oracle": "CI on main reports any label in one of the three places and not the others.",
+      "dependencies": [
+        {
+          "id": "D6-S7",
+          "why": "registry"
+        },
+        {
+          "id": "D6-S8",
+          "why": "writer"
+        }
+      ],
+      "status": "deferred-V3",
+      "blocked_reason": "Only one of the three places (the registry) can exist now; the S7 validator covers the registry's own shape.",
+      "statements": [
+        "standing rule CI on main"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    },
+    {
+      "id": "D6-S24",
+      "title": "Retention, blob TTL and 30-day size measurement",
+      "repo": "developing-today/code",
+      "version": "V3",
+      "tier": "useful",
+      "kind": "implement",
+      "design_refs": [
+        "D6 §4.7",
+        "Q8",
+        "Q11"
+      ],
+      "current_sources": [],
+      "owned_paths": [
+        "retention job (path to confirm)"
+      ],
+      "tests": [
+        "retention fixture tests"
+      ],
+      "oracle": "Blob samples older than 14 days are removed; the measured size is recorded.",
+      "dependencies": [
+        {
+          "id": "D6-S1",
+          "why": "rows to measure"
+        },
+        {
+          "id": "D6-S6",
+          "why": "sink"
+        }
+      ],
+      "status": "deferred-V3",
+      "blocked_reason": "Nothing to measure until rows exist.",
+      "statements": [
+        "privacy and size (inferred)"
+      ],
+      "deferred_actions": [],
+      "publication": null
+    }
+  ],
+  "state_checked_at": "2026-12-07T16:40:00Z"
+}

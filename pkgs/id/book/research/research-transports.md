@@ -8,6 +8,10 @@ The snapshot below describes the original audit, not today's HTTP carrier. [#186
 
 The earlier carrier test exercises chat, stream resume and leave. [#19592](https://github.com/developing-today/code/pull/19592) adds the shipped plain-text guest witness: separate join and input requests produce `count=0` and `count=1` on the same SSE stream without another snapshot, and DELETE returns 204. The [exact-head Fleet test](https://github.com/developing-today/fleet/actions/runs/47333424064) passed. This is in-process router evidence, not a live TLS test, a new latency measurement, or a new claim about GraphQL. For current participant-facing framing details see [the web UI and HTTP API](../reference/web-ui.md).
 
+## Current status: a NATS stream adapter in code (2026-12-06)
+
+The long-tail table below, written against the snapshot, lists NATS among the transports "not in code". That changed on 2026-12-05: #19457 landed `crates/id-transport-nats` (slice 9110-08, #10215), a NATS JetStream-shaped ordered-stream adapter behind the stable message-stream port. It is a contract proof only — it models JetStream behaviour in memory, links no NATS client and opens no socket — so NATS is still not a carrier an outside agent can reach, and the snapshot's finding stands for reach; only the "not in code" wording is superseded.
+
 ## The answer first (original audit snapshot)
 
 ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. Loopback S1 measurements now exist for the shipped streaming carriers on a CI runner, plus one two-machine iroh run between two CI runners over the internet (about 31 ms per chat round trip). There is still no fleet-laptop reference baseline, so app authors should treat these numbers as one observed point, not as cross-network budgets.

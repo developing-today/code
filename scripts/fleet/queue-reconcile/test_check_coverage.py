@@ -115,7 +115,7 @@ class StubFleet:
             "}\n"
             "with open(log, 'a') as fh:\n"
             "    fh.write(json.dumps({'queue': queue, 'packet': packet, 'path': path, 'env': env}) + '\\n')\n"
-            "print('{\"id\": 1, \"status\": \"queued\"}')\n"
+            'print(\'{"id": 1, "status": "queued"}\')\n'
         )
         self.bin.chmod(self.bin.stat().st_mode | stat.S_IEXEC)
 
@@ -384,7 +384,11 @@ class CoverageReconcileTest(unittest.TestCase):
             REPO, {"number": 900, "title": "ready PR"}, "2026-12-05T19:00:00Z"
         )
         invalid = [
-            "", "enqueued task", "{broken", "[]", '{"ok": true}',
+            "",
+            "enqueued task",
+            "{broken",
+            "[]",
+            '{"ok": true}',
             json.dumps({"id": 8}),
             json.dumps({"id": 8, "status": "unknown"}),
             json.dumps({"id": 8, "status": []}),
@@ -401,7 +405,7 @@ class CoverageReconcileTest(unittest.TestCase):
         for retry in (False, True):
             for stdout in invalid + valid:
                 with self.subTest(retry=retry, stdout=stdout):
-                    outputs = ([json.dumps({"id": 7, "status": "done"})] if retry else [])
+                    outputs = [json.dumps({"id": 7, "status": "done"})] if retry else []
                     outputs.append(stdout)
                     replies = [
                         subprocess.CompletedProcess([], 0, stdout=text, stderr="")
