@@ -126,8 +126,8 @@ pub use registry::cmd_registry;
 pub use repl::{ReplContext, ReplContextInner};
 pub use send::cmd_send;
 pub use serve::{
-    ServeInfo, ServeOptions, build_access_policy, cmd_serve, create_serve_lock, get_serve_info,
-    is_process_alive, remove_serve_lock,
+    ServeInfo, ServeOptions, build_access_policy, cmd_serve, cmd_serve_with_protocol,
+    create_serve_lock, get_serve_info, is_process_alive, remove_serve_lock,
 };
 pub use shell_listing::cmd_shell_listing;
 pub use tag::{cmd_migrate_tags, cmd_tag};
