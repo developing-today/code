@@ -6,16 +6,16 @@
 
 use super::{AuthenticationContext, MetadataSigner};
 use crate::{
-    flow::{err_json, FlowState},
-    registry::{self, LOCAL_DOOR_PROVIDER},
     AppState,
+    flow::{FlowState, err_json},
+    registry::{self, LOCAL_DOOR_PROVIDER},
 };
 use axum::{
     extract::{Form, OriginalUri, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use chrono::{Duration, Utc};
 use flate2::read::DeflateDecoder;
 use samael::{
@@ -629,7 +629,7 @@ fn response_attributes(
 mod tests {
     use super::*;
     use crate::saml::MetadataSigner;
-    use rsa::{pkcs1::DecodeRsaPrivateKey, RsaPrivateKey};
+    use rsa::{RsaPrivateKey, pkcs1::DecodeRsaPrivateKey};
     use samael::{
         idp::{IdentityProvider, KeyType, Rsa},
         metadata::EntityDescriptor,
@@ -720,9 +720,10 @@ mod tests {
             };
             let tampered_context = xml.replace(expected_class, other_class);
             assert_ne!(tampered_context, xml);
-            assert!(sp
-                .parse_xml_response(&tampered_context, Some(&request_ids))
-                .is_err());
+            assert!(
+                sp.parse_xml_response(&tampered_context, Some(&request_ids))
+                    .is_err()
+            );
             let name_id = assertion.subject.unwrap().name_id.unwrap();
             assert_eq!(name_id.value, "account-123");
             assert_eq!(
@@ -750,9 +751,10 @@ mod tests {
             "</saml2p:Response>",
             "<saml2:Assertion ID=\"_wrapped\" Version=\"2.0\" IssueInstant=\"2026-01-01T00:00:00Z\"><saml2:Issuer>https://idp.example</saml2:Issuer></saml2:Assertion></saml2p:Response>",
         );
-            assert!(sp
-                .parse_xml_response(&tampered, Some(&request_ids))
-                .is_err());
+            assert!(
+                sp.parse_xml_response(&tampered, Some(&request_ids))
+                    .is_err()
+            );
         }
     }
 

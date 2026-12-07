@@ -15,7 +15,7 @@
 // come back as it judged them.
 import { describe, expect, test } from "bun:test";
 import { Edge, type KV } from "../edge/src/edge.ts";
-import { readQuestionSets, submitQuestionAnswers } from "../edge/src/questions.ts";
+import { decisionEventsSource, readQuestionSets, submitQuestionAnswers } from "../edge/src/questions.ts";
 
 const SETS = [
   {
@@ -293,6 +293,106 @@ describe("the edge, with the laptop away", () => {
     ]);
     const health = edge.docs.snapshot().find((s) => s.name === "questionSets");
     expect(health?.error).toBeNull();
+  });
+});
+
+// #13503: the console binds to decision-events as a service. With no
+// address given, questions are read through that binding, with the same
+// secret, and the internet is never asked. The oracle is the stand-in
+// Worker's answers, reached only through a binding-shaped fetch that
+// takes a Request, as Cloudflare's does.
+describe("questions through the decision-events binding", () => {
+  test("which way the edge reads: an address where given, else the binding, never without the secret", () => {
+    const binding = { fetch: async () => new Response("{}") };
+    expect(decisionEventsSource({})).toBeUndefined();
+    expect(decisionEventsSource({ DECISION_EVENTS: binding })).toBeUndefined();
+    expect(decisionEventsSource({ DECISION_EVENTS_URL: "https://x.test" })).toBeUndefined();
+    expect(decisionEventsSource({ DECISION_EVENTS_SECRET: "s" })).toBeUndefined();
+    expect(
+      decisionEventsSource({
+        DECISION_EVENTS: binding,
+        DECISION_EVENTS_URL: "https://x.test",
+        DECISION_EVENTS_SECRET: "s",
+      }),
+    ).toEqual({
+      url: "https://x.test",
+      secret: "s",
+    });
+    const bound = decisionEventsSource({ DECISION_EVENTS: binding, DECISION_EVENTS_SECRET: "s" });
+    expect(bound).toMatchObject({ url: "https://decision-events.internal", secret: "s" });
+    expect(typeof bound?.fetch).toBe("function");
+  });
+
+  test("the edge reads questions through the binding, secret in hand, and never over the internet", async () => {
+    const { asked, fetchImpl } = workerFetch();
+    // The binding: a Request in, the stand-in Worker's answer out.
+    const viaBinding: Request[] = [];
+    const binding = {
+      fetch: async (request: Request) => {
+        viaBinding.push(request);
+        const url = request.url.replace("https://decision-events.internal", "https://decision-events.test");
+        const answer = (await (
+          fetchImpl as unknown as (u: string, i: unknown) => Promise<{ status: number; json(): Promise<unknown> }>
+        )(url, {
+          headers: { Authorization: request.headers.get("Authorization") ?? undefined },
+        })) as { status: number; json(): Promise<unknown> };
+        return Response.json(await answer.json(), { status: answer.status });
+      },
+    };
+    const source = decisionEventsSource({ DECISION_EVENTS: binding, DECISION_EVENTS_SECRET: "de-test-secret" });
+    if (!source) throw new Error("no source");
+    const internet = async (url: string) => {
+      throw new Error(`the internet was asked for ${url}`);
+    };
+    const stored = new Map<string, unknown>();
+    stored.set("cfg", {
+      owners: ["owner@example.com"],
+      certNames: [],
+      issuers: [],
+      repo: "developing-today/code",
+      queue: "repo-health-code-pilot",
+      androidPackage: "today.developing.pmconsole",
+      androidFingerprints: [],
+      androidApp: false,
+      queueDbUrl: "https://queue.test",
+      queueTokenName: "queue-token",
+      promptLabel: "user/prompt",
+      needsRepos: [],
+    });
+    const kv: KV = {
+      get: async (key) => structuredClone(stored.get(key)),
+      put: async (key, value) => {
+        stored.set(key, structuredClone(value));
+      },
+      delete: async (key) => {
+        stored.delete(key);
+      },
+    };
+    const edge = new Edge({
+      kv,
+      now: () => Date.parse("2026-11-26T13:00:00Z"),
+      fetchImpl: internet as never,
+      direct: {
+        enabled: true,
+        githubToken: "gh-test",
+        queueToken: "queue-test",
+        decisionEvents: source,
+        fetchImpl: internet as never,
+      },
+    });
+    await edge.docs.refresh("questionSets");
+    const found = edge.docs.good("questionSets") as { sets: { setId: string }[] } | null;
+    expect(found?.sets.map((s) => s.setId)).toEqual(["set-a", "set-b"]);
+    expect(viaBinding.map((r) => new URL(r.url).pathname)).toEqual([
+      "/sets",
+      "/sets/set-a/state",
+      "/sets/set-a/definitions",
+      "/sets/set-b/state",
+      "/sets/set-b/definitions",
+    ]);
+    expect(viaBinding.every((r) => r.headers.get("Authorization") === "Bearer de-test-secret")).toBe(true);
+    expect(asked).toHaveLength(5);
+    expect(edge.docs.snapshot().find((s) => s.name === "questionSets")?.error).toBeNull();
   });
 });
 
