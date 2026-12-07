@@ -63,7 +63,7 @@ use futures_util::{SinkExt, StreamExt};
 use id::frames::MAX_FRAME_BYTES;
 use id::web::world_ws::{HeldHttpsSessions, WorldWebState, world_routes};
 use id::world::{JoinCapability, WorldCore, WorldHandle, WorldLimits, WorldScopes};
-use id::world_hub::WorldHub;
+use id::world_hub::{HubLimits, WorldHub};
 use id::world_session::WorldService;
 use id_caps::abuse_terms::AbuseTerms;
 use tokio::net::TcpStream;
@@ -256,6 +256,13 @@ async fn join(
         .await
         .map_err(|error| OpError::Failed(format!("issue capability: {error}")))?;
     let capability = capability.expose().to_owned();
+    let socket = join_with(addr, &capability).await?;
+    Ok((socket, capability))
+}
+
+/// Open `/ws/world` and join with an already-issued capability; one
+/// capability may hold several sessions.
+async fn join_with(addr: SocketAddr, capability: &str) -> Result<Socket, OpError> {
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
         .await
         .map_err(|error| OpError::Rejected {
@@ -278,7 +285,7 @@ async fn join(
         frame.get("type").and_then(serde_json::Value::as_str) == Some("snapshot")
     })
     .await?;
-    Ok((socket, capability))
+    Ok(socket)
 }
 
 impl Target<WsSession> for WsFixture {
@@ -1143,4 +1150,104 @@ struct ChurnOutcome {
     settled_after: Duration,
     unusable: u32,
     dropped: u64,
+}
+
+// ---------------------------------------------------------------------
+// The session bound at cap and cap + 1 (#5892 "Fixed initial fixture
+// profiles": where an interface has an explicit cap, the fixture tests
+// exactly cap and cap + 1; row 1's "attempts beyond the session bound
+// are refused").
+// ---------------------------------------------------------------------
+
+/// Sessions share this many guest capabilities, keeping the world
+/// well under its shipped participant limit.
+const BOUND_CAPABILITIES: usize = 64;
+
+#[test]
+fn the_session_bound_admits_exactly_cap_and_refuses_cap_plus_one() {
+    let mut fixture = WsFixture::start();
+    // The shipped default: `WorldHub::single` builds with it, and the
+    // scenario does not change it (record invariant 4).
+    let cap = HubLimits::default().max_sessions;
+    let world = fixture.world.clone();
+    let hub = fixture.hub.clone();
+    let addr = fixture.addr;
+
+    let outcome = fixture.runtime.block_on(async move {
+        let mut capabilities = Vec::with_capacity(BOUND_CAPABILITIES);
+        for index in 0..BOUND_CAPABILITIES {
+            let (_, capability) = world
+                .issue(format!("loadgen-bound-{index}"), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            capabilities.push(capability.expose().to_owned());
+        }
+        // Exactly `cap` sessions, each drained so world pushes cannot
+        // back up and end it as a slow consumer.
+        let closed = Arc::new(AtomicU64::new(0));
+        let mut sinks = Vec::with_capacity(cap);
+        let mut readers = Vec::with_capacity(cap);
+        for index in 0..cap {
+            let socket = join_with(addr, &capabilities[index % BOUND_CAPABILITIES])
+                .await
+                .unwrap_or_else(|error| panic!("session {index} of {cap} refused: {error:?}"));
+            let (sink, read) = socket.split();
+            readers.push(tokio::spawn(drain_maintained(
+                read,
+                Arc::new(AtomicU64::new(0)),
+                Arc::clone(&closed),
+            )));
+            sinks.push(sink);
+        }
+        let at_cap = live_sessions(&hub);
+
+        // cap + 1 is refused with the hub's busy answer.
+        let refused = join_with(addr, &capabilities[0]).await;
+        let after_refusal = live_sessions(&hub);
+        let dropped = closed.load(Ordering::Relaxed);
+
+        // Freeing one slot admits a fresh session again.
+        let mut freed = sinks.pop().unwrap();
+        let _ = freed.close().await;
+        let recovery_start = Instant::now();
+        while live_sessions(&hub) >= at_cap && recovery_start.elapsed() < CHURN_RECOVERY {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let readmitted = join_with(addr, &capabilities[1]).await.map(drop);
+
+        for mut sink in sinks {
+            let _ = sink.close().await;
+        }
+        for reader in readers {
+            reader.abort();
+        }
+        (
+            at_cap,
+            refused.map(drop),
+            after_refusal,
+            dropped,
+            readmitted,
+        )
+    });
+    let (at_cap, refused, after_refusal, dropped, readmitted) = outcome;
+    println!(
+        "loadgen-bound cap={cap} live_at_cap={at_cap} live_after_refusal={after_refusal} dropped={dropped} refused={refused:?} readmitted={readmitted:?}"
+    );
+
+    assert_eq!(
+        at_cap,
+        u64::try_from(cap).unwrap(),
+        "cap sessions are all live"
+    );
+    match refused {
+        Err(OpError::Rejected {
+            class: ErrorClass::Refused,
+            message,
+        }) => assert!(message.contains("server is busy"), "{message}"),
+        other => panic!("cap + 1 was not refused as busy: {other:?}"),
+    }
+    assert_eq!(after_refusal, at_cap, "the refused attempt held no session");
+    assert_eq!(dropped, 0, "admitted sessions were ended by the refusal");
+    assert!(readmitted.is_ok(), "{readmitted:?}");
+    fixture.shutdown();
 }
