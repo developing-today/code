@@ -112,7 +112,7 @@ func installClaudeConfig(path string) (bool, error) {
 		if sameClaudeServer(existing) {
 			return false, nil
 		}
-		return false, fmt.Errorf("install into Claude Code config %s: mcpServers.%s already exists, differs from mcpx install and was left unchanged", path, claudeCodeServerName)
+		return false, fmt.Errorf("install into Claude Code config %s: it already has mcpServers.%s, which differs from mcpx install and was left unchanged", path, claudeCodeServerName)
 	}
 	if servers == nil {
 		servers = map[string]any{}
