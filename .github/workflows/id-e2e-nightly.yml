@@ -191,10 +191,12 @@ jobs:
             # `id` derivation's test targets (checkPhase) when the
             # nixos-playwright-e2e budget expired, before any VM
             # started. The VM checks now get 9000s, still inside the
-            # step's 270 minutes.
+            # step's 270 minutes. nixos-playwright-e2e also restarts
+            # its server before each spec file (#229), about an hour of
+            # VM time after the ~105-minute cold build, so it gets 13200s.
             case "$1" in
               nixos-integration) echo 9000 ;;
-              nixos-playwright-e2e) echo 9000 ;;
+              nixos-playwright-e2e) echo 13200 ;;
               nixos-e2e|nixos-serve) echo 9000 ;;
               *) echo 5400 ;;
             esac
