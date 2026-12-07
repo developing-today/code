@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use clap::{ArgGroup, Args, ValueEnum};
+use clap::{Args, ValueEnum};
 
 use id_core::graph::navigation_wire::{WireOp, WireRequest};
 
@@ -40,19 +40,7 @@ impl From<NavOp> for WireOp {
 }
 
 /// Arguments for `id nav`.
-///
-/// `--board-store` and `--board` are a pair: either both or neither.
-/// The pair is enforced by the `board_view` group rather than by
-/// mutual `requires` — a requires cycle between the two args makes
-/// clap's requirement resolution recurse until the stack overflows
-/// (#20645).
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
-#[command(group(
-    ArgGroup::new("board_view")
-        .args(["board_store", "board"])
-        .multiple(true)
-        .requires_all(["board_store", "board"])
-))]
 pub struct NavArgs {
     /// The operation.
     #[arg(value_enum)]
@@ -69,10 +57,15 @@ pub struct NavArgs {
     /// graph: the composed view of `--board` joins it, with only the
     /// posts and replies that view shows and note links only to notes
     /// already in the note graph.
-    #[arg(long, value_name = "PATH", conflicts_with = "graph")]
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "board",
+        conflicts_with = "graph"
+    )]
     pub board_store: Option<PathBuf>,
     /// The board, by root hash, whose view `--board-store` adds.
-    #[arg(long, value_name = "HASH")]
+    #[arg(long, value_name = "HASH", requires = "board_store")]
     pub board: Option<String>,
     /// Hide this board object from your own view of `--board` (repeatable).
     #[arg(long = "hide", value_name = "HASH", requires = "board")]
