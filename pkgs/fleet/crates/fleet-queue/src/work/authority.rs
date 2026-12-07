@@ -1777,7 +1777,11 @@ mod tests {
 
     // ---- AUTH-01 §7: read policy ----
 
-    fn reader(repository_grant: bool, note_grant: bool, can_read_work: bool) -> FieldReader<'static> {
+    fn reader(
+        repository_grant: bool,
+        note_grant: bool,
+        can_read_work: bool,
+    ) -> FieldReader<'static> {
         FieldReader {
             principal_ref: "agent:reader",
             repository_grant,
@@ -1803,13 +1807,19 @@ mod tests {
                     },
                     "private note text",
                 ),
-                (ReadField::Journal(JournalVisibility::Internal), "internal entry"),
+                (
+                    ReadField::Journal(JournalVisibility::Internal),
+                    "internal entry",
+                ),
             ]
         };
         let without_note = || {
             vec![
                 (ReadField::QueueRow, "title"),
-                (ReadField::Journal(JournalVisibility::Internal), "internal entry"),
+                (
+                    ReadField::Journal(JournalVisibility::Internal),
+                    "internal entry",
+                ),
             ]
         };
 
@@ -1846,7 +1856,11 @@ mod tests {
             ..stranger
         };
         assert_eq!(
-            decide_field_read(&blank, ReadPurpose::Direct, &ReadField::Note { author_ref: "" }),
+            decide_field_read(
+                &blank,
+                ReadPurpose::Direct,
+                &ReadField::Note { author_ref: "" }
+            ),
             FieldReadDisposition::Withheld
         );
     }
