@@ -277,15 +277,25 @@ fn gq_all_rows(
     Ok(found)
 }
 
-fn gq_sizes(quick: bool) -> Vec<u64> {
+/// The requested sizes. Each must be a whole number of nodes, so every
+/// node has the full out-degree the fixture documents.
+fn gq_sizes(quick: bool) -> Result<Vec<u64>> {
     if quick {
-        return vec![2_000];
+        return Ok(vec![2_000]);
     }
     let raw = std::env::var("ID_BENCH_GQ_ASSERTIONS")
         .unwrap_or_else(|_| "10000,100000,1000000".to_owned());
     raw.split(',')
-        .filter_map(|size| size.trim().parse::<u64>().ok())
-        .filter(|size| *size >= GQ_DEGREE)
+        .map(|token| {
+            let size = token.trim().parse::<u64>().map_err(|_| {
+                anyhow::anyhow!("graph_query_fanout: ID_BENCH_GQ_ASSERTIONS has '{token}', not a count")
+            })?;
+            ensure!(
+                size >= GQ_DEGREE && size % GQ_DEGREE == 0,
+                "graph_query_fanout: {size} assertions is not a positive multiple of the out-degree {GQ_DEGREE}"
+            );
+            Ok(size)
+        })
         .collect()
 }
 
@@ -302,12 +312,14 @@ pub fn bench_graph_query_fanout(quick: bool) -> Result<()> {
         mw_env("ID_BENCH_GQ_QUERIES", 40).max(1)
     } as u64;
     let unbounded_max = mw_env("ID_BENCH_GQ_UNBOUNDED_MAX", 100_000) as u64;
-    let sizes = gq_sizes(quick);
-    ensure!(
-        !sizes.is_empty(),
-        "graph_query_fanout: ID_BENCH_GQ_ASSERTIONS names no size of at least {GQ_DEGREE}"
-    );
+    let sizes = gq_sizes(quick)?;
     let smallest = sizes.iter().copied().min().unwrap_or(0);
+    // The oracle runs under the unbounded profile at the smallest size,
+    // so that size must be inside the unbounded cap.
+    ensure!(
+        smallest <= unbounded_max,
+        "graph_query_fanout: the smallest size ({smallest}) is over ID_BENCH_GQ_UNBOUNDED_MAX ({unbounded_max}), so no query would be checked against the oracle"
+    );
     let unbounded = Profile {
         max_steps: u64::MAX,
         ..Profile::INITIAL
@@ -317,7 +329,7 @@ pub fn bench_graph_query_fanout(quick: bool) -> Result<()> {
         let edges = gq_edges(assertions);
         let snapshot = gq_snapshot(&edges);
         let fixture_ms = fixture_start.elapsed().as_millis();
-        let nodes = (assertions / GQ_DEGREE).max(1);
+        let nodes = assertions / GQ_DEGREE;
         let hot_in_degree = edges.iter().filter(|(_, _, o)| *o == GQ_HOT).count();
         for shape in Shape::ALL {
             for (profile_name, profile) in [("initial", Profile::INITIAL), ("unbounded", unbounded)]
