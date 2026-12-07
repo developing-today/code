@@ -443,16 +443,24 @@ fn manifest_package_name(manifest: &str) -> Option<String> {
     None
 }
 
-/// The shipped default build has no SQLite, with `LogSync` wired in. p2panda-sync's store
-/// dependency defaults to SQLite, so the vendored copy turns that default off
-/// (`vendor/README.md`).
+/// The shipped default build has no SQLite from the p2panda store path, with `LogSync`
+/// wired in. p2panda-sync's store dependency defaults to SQLite (via `sqlx`), so the
+/// vendored copy turns that default off (`vendor/README.md`).
+///
+/// Decision record (#20562, adjudicating #19709): the facade deliberately ships one
+/// SQLite dependency of its own — `rusqlite` (bundled) for the durable board receipt
+/// adapter in `src/boards/receipts.rs` (PR #19737), where each accepted board record
+/// and its first receipt commit in a single transaction. That shipped `rusqlite` /
+/// `libsqlite3-sys` pair is the one deliberate exception below; `sqlx` and `sqlite`
+/// remain banned in every shipped manifest and in the active graph.
 ///
 /// Cargo.lock records optional dependencies even when they are inactive, so its raw package
 /// edges cannot prove what ships. Keep checking for unexpected SQLite-family edges (allowing
 /// p2panda-store's optional `sqlx` edge), then ask Cargo for the shipped default-feature graph.
-/// The root manifest must still declare SQLite names only as dev-dependencies. This catches
-/// a shipped SQLite path, a root manifest regression, a missing p2panda-sync package, or the
-/// vendored line losing its `default-features = false`.
+/// The root manifest may declare only the board-receipt pair outside dev-dependencies;
+/// `id-store` and `id-events` may declare SQLite names only as dev-dependencies. This catches
+/// a shipped `sqlx` path, a root manifest regression beyond the receipt exception, a missing
+/// p2panda-sync package, or the vendored line losing its `default-features = false`.
 #[test]
 fn test_the_lock_has_no_sqlite_with_logsync_wired() {
     const SQLITE: [&str; 4] = ["sqlx", "sqlite", "rusqlite", "libsqlite3-sys"];
@@ -469,9 +477,16 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
 
     let manifest = std::fs::read_to_string(format!("{root_dir}/Cargo.toml")).unwrap();
     let root = manifest_package_name(&manifest).unwrap();
-    // This package may declare SQLite names only as dev-dependencies.
+    // The facade's one deliberate shipped SQLite exception is the board receipt
+    // adapter's `rusqlite` (bundled, #19709 / decision record #20562); its
+    // `libsqlite3-sys` backend rides with it. Every other SQLite name — above
+    // all `sqlx`, the p2panda store path — stays dev-dependencies-only here.
+    const ROOT_SHIPPED_OK: [&str; 2] = ["rusqlite", "libsqlite3-sys"];
     let shipped = manifest_dep_names(&manifest, false);
     for name in SQLITE {
+        if ROOT_SHIPPED_OK.contains(&name) {
+            continue;
+        }
         assert!(
             !shipped.iter().any(|declared| declared.as_str() == name),
             "Cargo.toml declares {name} outside dev-dependencies: SQLite is back in the \
@@ -559,8 +574,10 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
         .lines()
         .filter_map(|line| line.split_whitespace().next())
     {
+        // The board-receipt pair (ROOT_SHIPPED_OK above) is deliberately active
+        // in this graph; any other SQLite-family package is a regression.
         assert!(
-            !SQLITE.contains(&package),
+            !SQLITE.contains(&package) || ROOT_SHIPPED_OK.contains(&package),
             "{package} is active in the shipped default-feature graph (see vendor/README.md)"
         );
     }
