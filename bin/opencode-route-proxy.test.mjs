@@ -815,6 +815,46 @@ test("configured deadline aborts a slow leaf", async () => {
   }
 });
 
+test("a held ledger costs a request at most the ledger busy timeout, then recording resumes (#20507)", async () => {
+  // Oracle: the attempt ledger is best-effort. Another writer holding the
+  // store may cost a completion the ledger's short busy timeout (250 ms by
+  // default), never the readers' 5 s, and the proxy keeps serving; once the
+  // writer lets go, attempts are recorded again on the same process.
+  const p = await startProxy();
+  try {
+    const call = async () => {
+      const res = await p.post({ model: "opencode-route/t-variant", messages: MSGS });
+      assert.equal(res.status, 200);
+      await res.text();
+    };
+    await call();
+    assert.equal((await waitForAttempts(p, 1)).length, 1);
+
+    const holder = new DatabaseSync(p.dbPath);
+    holder.exec("PRAGMA busy_timeout = 0");
+    holder.exec("BEGIN IMMEDIATE");
+    let elapsed;
+    try {
+      const start = Date.now();
+      await call();
+      const health = await fetch(`${p.base}/health`);
+      assert.equal(health.status, 200);
+      elapsed = Date.now() - start;
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    assert.ok(elapsed < 2500, `a held ledger stalled the proxy for ${elapsed} ms`);
+    // The held write was dropped, not queued behind the lock.
+    assert.equal(p.attempts().length, 1);
+
+    await call();
+    assert.equal((await waitForAttempts(p, 2)).length, 2);
+  } finally {
+    await p.cleanup();
+  }
+});
+
 test(
   "per-leaf first-response timeout fails over and records the attempt",
   async () => {

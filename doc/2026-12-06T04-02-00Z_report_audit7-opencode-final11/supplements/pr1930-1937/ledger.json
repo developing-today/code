@@ -1,54 +1,101 @@
 {
-  "lane": "any-n", "task": 27727, "slice": 308,
+  "lane": "any-n",
+  "task": 27727,
+  "slice": 308,
   "repository": "developing-today-forks/opencode",
-  "exact_pr_set": [1930,1935,1936,1937],
+  "exact_pr_set": [1930, 1935, 1936, 1937],
   "method": "Read-only fleet gh api. Full PR JSON/body, complete paginated files (all four sets fit page 1), PR issue comments, inline comments, reviews, spawning issue bodies and all issue comments archived. Every patch addition/deletion count equals its file metadata; changed_files counts equal retrieved files. Supplemental raw diff requested through API Accept header. No census, no other PR inspection, no GitHub/repository mutations. No candidate gaps: later-work/dedupe search not necessary and not performed.",
   "uncertainty": "Static source audit; historical test pass counts are author reports, not independently rerun. No missing requested source evidence.",
   "keep_open": ["developing-today/code#13879", "developing-today/code#13871"],
   "prs": [
     {
-      "pr": 1930, "url": "https://github.com/developing-today-forks/opencode/pull/1930",
-      "verdict": "audit:complete", "spawning_issue": 1900,
+      "pr": 1930,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1930",
+      "verdict": "audit:complete",
+      "spawning_issue": 1900,
       "issue_url": "https://github.com/developing-today-forks/opencode/issues/1900",
       "merge_sha": "8ba66b0545def36fbe8e55159e016603a84dee01",
       "reason": "All four acceptance criteria met. Vibe-only transport stores prepare inputs in a WeakMap, catches only Authentication/http 401, calls VibeAuth.invalidate(), re-prepares authentication and retries the underlying SSE transport once; the retry does not recurse so another 401 is terminal. configuredRoute installs this transport without changing plain Mistral. Auth test pins process cache A->A until invalidation then B, plus explicit-source A->B bypass. Transport tests pin rotated-key authorization and exactly two calls, and terminal second 401. Chosen recovery shape and production invalidation caller are documented. TTL was an alternative criterion, not an additional missing requirement.",
-      "files_read": 4, "patches_complete": true, "issue_comments_expected": 12, "issue_comments_read": 12,
-      "pr_comments_read": 0, "inline_comments_read": 0, "reviews_read": 0,
-      "evidence": ["https://github.com/developing-today-forks/opencode/pull/1930/files", "https://github.com/developing-today-forks/opencode/issues/1900#issuecomment-6704707098"],
-      "remainder": [], "later_work_search": "Not needed: no candidate omission/bug found."
+      "files_read": 4,
+      "patches_complete": true,
+      "issue_comments_expected": 12,
+      "issue_comments_read": 12,
+      "pr_comments_read": 0,
+      "inline_comments_read": 0,
+      "reviews_read": 0,
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1930/files",
+        "https://github.com/developing-today-forks/opencode/issues/1900#issuecomment-6704707098"
+      ],
+      "remainder": [],
+      "later_work_search": "Not needed: no candidate omission/bug found."
     },
     {
-      "pr": 1935, "url": "https://github.com/developing-today-forks/opencode/pull/1935",
-      "verdict": "audit:complete", "spawning_issue": 1901,
+      "pr": 1935,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1935",
+      "verdict": "audit:complete",
+      "spawning_issue": 1901,
       "issue_url": "https://github.com/developing-today-forks/opencode/issues/1901",
       "merge_sha": "5cd3c79fcf7ffdde6de8da8880f991c0d2ce61da",
       "reason": "Guard now exempts enum, items and prefixItems before the existing OBJECT default; no change to plain-root default assignment. New adjacent test covers non-object enum, items and prefixItems roots for Gemini and Anthropic, plus object-enum pin explaining why no OBJECT default is required. Existing composition/plain-root tests remain untouched. This directly implements every acceptance criterion; historical completion comment reports targeted suite 25 pass.",
-      "files_read": 2, "patches_complete": true, "issue_comments_expected": 9, "issue_comments_read": 9,
-      "pr_comments_read": 0, "inline_comments_read": 0, "reviews_read": 0,
-      "evidence": ["https://github.com/developing-today-forks/opencode/pull/1935/files", "https://github.com/developing-today-forks/opencode/issues/1901#issuecomment-6705109825"],
-      "remainder": [], "later_work_search": "Not needed: no candidate omission/bug found."
+      "files_read": 2,
+      "patches_complete": true,
+      "issue_comments_expected": 9,
+      "issue_comments_read": 9,
+      "pr_comments_read": 0,
+      "inline_comments_read": 0,
+      "reviews_read": 0,
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1935/files",
+        "https://github.com/developing-today-forks/opencode/issues/1901#issuecomment-6705109825"
+      ],
+      "remainder": [],
+      "later_work_search": "Not needed: no candidate omission/bug found."
     },
     {
-      "pr": 1936, "url": "https://github.com/developing-today-forks/opencode/pull/1936",
-      "verdict": "audit:complete", "spawning_issue": 1909,
+      "pr": 1936,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1936",
+      "verdict": "audit:complete",
+      "spawning_issue": 1909,
       "issue_url": "https://github.com/developing-today-forks/opencode/issues/1909",
       "merge_sha": "2f7f264e217b986b7a57df8bc253655774eda780",
       "reason": "Entire diff is comment-only as required. types.ts corrects antigravity transforms to exported pure transforms and records #1768 conforming behaviors; mistral row records clamped percent/amount consistency and #1785 conforming disposition. Shared matrix header removes these from known-lossy list and names both dedicated describes as rule-7 pins, exactly matching triage option B in issue comment 6702878787. No production behavior change. Completion comment reports quota suite 126 pass.",
-      "files_read": 2, "patches_complete": true, "issue_comments_expected": 9, "issue_comments_read": 9,
-      "pr_comments_read": 0, "inline_comments_read": 0, "reviews_read": 0,
-      "evidence": ["https://github.com/developing-today-forks/opencode/pull/1936/files", "https://github.com/developing-today-forks/opencode/issues/1909#issuecomment-6702878787", "https://github.com/developing-today-forks/opencode/issues/1909#issuecomment-6705134849"],
-      "remainder": [], "later_work_search": "Not needed: no candidate omission/bug found."
+      "files_read": 2,
+      "patches_complete": true,
+      "issue_comments_expected": 9,
+      "issue_comments_read": 9,
+      "pr_comments_read": 0,
+      "inline_comments_read": 0,
+      "reviews_read": 0,
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1936/files",
+        "https://github.com/developing-today-forks/opencode/issues/1909#issuecomment-6702878787",
+        "https://github.com/developing-today-forks/opencode/issues/1909#issuecomment-6705134849"
+      ],
+      "remainder": [],
+      "later_work_search": "Not needed: no candidate omission/bug found."
     },
     {
-      "pr": 1937, "url": "https://github.com/developing-today-forks/opencode/pull/1937",
-      "verdict": "audit:complete", "spawning_issue": 1912,
+      "pr": 1937,
+      "url": "https://github.com/developing-today-forks/opencode/pull/1937",
+      "verdict": "audit:complete",
+      "spawning_issue": 1912,
       "issue_url": "https://github.com/developing-today-forks/opencode/issues/1912",
       "merge_sha": "19a814256fbd10ba3fd2a30afc2cea009a07e540",
       "reason": "Fallback branch now continues before label/reset derivation when parsed remainingFraction is null, omitting figureless model entries. Omission disposition is recorded in code, PR body and closing note. Matched summary path and real-fraction label derivation remain unchanged. Five new tests cover no quotaInfo, empty quotaInfo, reset-only quotaInfo, real-fraction control and mixed figured/figureless models. Every requested case is pinned. Completion comment reports quota suite 131 pass and negative control 4/5 tests fail without production fix.",
-      "files_read": 2, "patches_complete": true, "issue_comments_expected": 9, "issue_comments_read": 9,
-      "pr_comments_read": 0, "inline_comments_read": 0, "reviews_read": 0,
-      "evidence": ["https://github.com/developing-today-forks/opencode/pull/1937/files", "https://github.com/developing-today-forks/opencode/issues/1912#issuecomment-6705153394"],
-      "remainder": [], "later_work_search": "Not needed: no candidate omission/bug found."
+      "files_read": 2,
+      "patches_complete": true,
+      "issue_comments_expected": 9,
+      "issue_comments_read": 9,
+      "pr_comments_read": 0,
+      "inline_comments_read": 0,
+      "reviews_read": 0,
+      "evidence": [
+        "https://github.com/developing-today-forks/opencode/pull/1937/files",
+        "https://github.com/developing-today-forks/opencode/issues/1912#issuecomment-6705153394"
+      ],
+      "remainder": [],
+      "later_work_search": "Not needed: no candidate omission/bug found."
     }
   ]
 }

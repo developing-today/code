@@ -319,19 +319,30 @@ class RunBatchTests(unittest.TestCase):
             def gh(args: list[str], **kwargs: object) -> str:
                 if args[:2] == ["pr", "view"]:
                     views.append(args[2])
-                    return json.dumps({"headRefOid": "tested" if len(views) == 1 else "changed"})
+                    return json.dumps(
+                        {"headRefOid": "tested" if len(views) == 1 else "changed"}
+                    )
                 calls.append(args)
                 return ""
 
-            with mock.patch.object(gate.subprocess, "run", return_value=mock.Mock(stdout="id-core\n")):
+            with mock.patch.object(
+                gate.subprocess, "run", return_value=mock.Mock(stdout="id-core\n")
+            ):
                 gate.run_batch(
-                    [1], 1, log_path=Path(tmp) / "gate.jsonl", repo=Path(tmp),
-                    git=git, shell=lambda *a, **k: 0, gh=gh,
+                    [1],
+                    1,
+                    log_path=Path(tmp) / "gate.jsonl",
+                    repo=Path(tmp),
+                    git=git,
+                    shell=lambda *a, **k: 0,
+                    gh=gh,
                 )
             self.assertIn(["fetch", "origin", "tested"], calls)
             self.assertIn(["merge", "--no-ff", "--no-edit", "tested"], calls)
             self.assertIn(["diff", "--name-only", "origin/main...tested"], calls)
-            self.assertIn(["pr", "merge", "1", "--merge", "--match-head-commit", "tested"], calls)
+            self.assertIn(
+                ["pr", "merge", "1", "--merge", "--match-head-commit", "tested"], calls
+            )
             self.assertEqual(views, ["1"])
 
     def test_bisect_reuses_original_heads(self) -> None:
@@ -346,9 +357,13 @@ class RunBatchTests(unittest.TestCase):
                 return ""
 
             gate.run_batch(
-                [1, 2], 1, affected={1: [], 2: []},
-                log_path=Path(tmp) / "gate.jsonl", repo=Path(tmp),
-                git=lambda *a, **k: "", gh=gh,
+                [1, 2],
+                1,
+                affected={1: [], 2: []},
+                log_path=Path(tmp) / "gate.jsonl",
+                repo=Path(tmp),
+                git=lambda *a, **k: "",
+                gh=gh,
                 shell=lambda command, *, prs, **k: int(2 in prs),
             )
             self.assertEqual(views, ["1", "2"])
@@ -357,7 +372,10 @@ class RunBatchTests(unittest.TestCase):
         # Oracle: successful merge responses are the only landed PRs; a
         # failed first/second merge must never advance the green streak.
         for failed_pr in (1, 2):
-            with self.subTest(failed_pr=failed_pr), tempfile.TemporaryDirectory() as tmp:
+            with (
+                self.subTest(failed_pr=failed_pr),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
                 path = Path(tmp) / "gate.jsonl"
                 gate.append_batch_record(path, 0, [9], "cmd", "green")
 
@@ -366,21 +384,30 @@ class RunBatchTests(unittest.TestCase):
                         return '{"headRefOid":"tested"}'
                     self.assertEqual(gate.consecutive_green(gate.read_log(path)), 1)
                     if args[2] == str(failed_pr):
-                        raise gate.subprocess.CalledProcessError(1, args, stderr="head changed")
+                        raise gate.subprocess.CalledProcessError(
+                            1, args, stderr="head changed"
+                        )
                     return ""
 
                 with self.assertRaises(gate.subprocess.CalledProcessError):
                     gate.run_batch(
-                        [1, 2], 1, affected={1: [], 2: []}, log_path=path,
-                        repo=Path(tmp), git=lambda *a, **k: "",
-                        shell=lambda *a, **k: 0, gh=gh,
+                        [1, 2],
+                        1,
+                        affected={1: [], 2: []},
+                        log_path=path,
+                        repo=Path(tmp),
+                        git=lambda *a, **k: "",
+                        shell=lambda *a, **k: 0,
+                        gh=gh,
                     )
                 records = gate.read_log(path)
                 self.assertEqual(gate.consecutive_green(records), 0)
                 self.assertEqual(records[-1]["result"], "red")
                 self.assertEqual(records[-1]["merged_prs"], list(range(1, failed_pr)))
                 self.assertEqual(records[-1]["failed_pr"], failed_pr)
-                self.assertEqual(records[-1]["tested_heads"], {"1": "tested", "2": "tested"})
+                self.assertEqual(
+                    records[-1]["tested_heads"], {"1": "tested", "2": "tested"}
+                )
 
     def test_gate_off_runs_nothing(self) -> None:
         with mock.patch.dict(os.environ, {"ID_GATE_OFF": "1"}):

@@ -10,11 +10,11 @@ a managed session. `sessions_read`, `session_kill`, and warm-only
 
 `session` names three different things. The contract keeps them apart:
 
-| Kind                            | Who mints it                                                                                      | What it identifies                                                                     | Where it lives                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Leasing session (caller handle) | The invocation's `CallID` (some CLI entry points reuse the host's `SessionID`) | The caller on whose behalf owned pool keys were created | `Registry.leases[CallID]` |
-| Plugin session                  | The daemon (`POST /v1/plugin-sessions`)                                                           | Everything one plugin connection declares or owns (capabilities, hooks, registrations) | `routes_pluginsessions.go`; dropped atomically on close    |
-| Upstream MCP session            | The upstream server / protocol era probe                                                          | One protocol conversation with one upstream process                                    | `internal/pool/upstream_sessions.go`, `internal/mcpclient` |
+| Kind                            | Who mints it                                                                   | What it identifies                                                                     | Where it lives                                             |
+| ------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Leasing session (caller handle) | The invocation's `CallID` (some CLI entry points reuse the host's `SessionID`) | The caller on whose behalf owned pool keys were created                                | `Registry.leases[CallID]`                                  |
+| Plugin session                  | The daemon (`POST /v1/plugin-sessions`)                                        | Everything one plugin connection declares or owns (capabilities, hooks, registrations) | `routes_pluginsessions.go`; dropped atomically on close    |
+| Upstream MCP session            | The upstream server / protocol era probe                                       | One protocol conversation with one upstream process                                    | `internal/pool/upstream_sessions.go`, `internal/mcpclient` |
 
 A fourth identifier rides below all three: the pool instance key, the
 scope-resolved value one live process serves (`internal/config/scope.go`,

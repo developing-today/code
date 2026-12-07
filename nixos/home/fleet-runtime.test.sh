@@ -90,7 +90,8 @@ done
 # Oracle: the evaluated Codex-only drop-in equals this complete golden unit
 # fragment; package paths must come from the root flake, not the ambient PATH.
 codex_placement="$(nix eval --raw '.#nixosConfigurations.amd.config.home-manager.users.user.home.file.".config/systemd/user/codex-fleet-lane@.service.d/placement.conf".text')"
-expected_codex_placement="$(cat <<EOF
+expected_codex_placement="$(
+  cat <<EOF
 [Service]
 Environment=FLEET_MACHINE_ID=amd-6
 Environment=FLEET_MACHINE_PLACEMENT_BIN=$machine_placement_bin
@@ -109,9 +110,9 @@ EOF
 for scope in home.sessionVariables systemd.user.sessionVariables; do
   nix eval --json ".#nixosConfigurations.amd.config.home-manager.users.user.${scope}" |
     jq -e 'has("FLEET_PLACEMENT_OPTION") | not' >/dev/null || {
-      echo "FAIL: Codex-specific placement option leaked into ${scope}" >&2
-      exit 1
-    }
+    echo "FAIL: Codex-specific placement option leaked into ${scope}" >&2
+    exit 1
+  }
 done
 
 echo "PASS: laptop Fleet consumers and the Codex placement drop-in use root-flake packages and reviewed amd-6 configuration; aster-codex stays Codex-only"
