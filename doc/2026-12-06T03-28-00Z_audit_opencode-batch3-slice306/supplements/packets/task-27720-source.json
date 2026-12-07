@@ -42,13 +42,16 @@
       "number": 306,
       "parent_issue": 13879,
       "repo": "developing-today-forks/opencode",
-      "pr_numbers": [1835, 1836, 1837, 1838, 1839, 1840, 1842, 1843, 1844, 1846, 1847, 1850, 1851, 1853, 1854, 1856, 1859, 1860, 1861, 1863],
+      "pr_numbers": [
+        1835, 1836, 1837, 1838, 1839, 1840, 1842, 1843, 1844, 1846, 1847, 1850, 1851, 1853, 1854, 1856, 1859, 1860,
+        1861, 1863
+      ],
       "parent_task": 27719,
       "criterion": "20 exact PRs each have a source-backed PR-versus-spawning-issue verdict on code#13879, with later-completion and filed-gap links where applicable.",
       "done_check": "Read back the ledger and confirm its PR-number set equals slice.pr_numbers with no duplicates; every row has a verdict and evidence source.",
       "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-1835-1863"]
     },
-    "risk": {"level": "low", "flags": []},
+    "risk": { "level": "low", "flags": [] },
     "timebox_minutes": 45,
     "dedupe": {
       "checked_at": "2026-12-06T03:10:00Z",

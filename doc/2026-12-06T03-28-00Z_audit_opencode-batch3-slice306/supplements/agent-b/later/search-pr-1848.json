@@ -1,1 +1,124 @@
-{"total_count":1,"incomplete_results":false,"items":[{"url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1850","repository_url":"https://api.github.com/repos/developing-today-forks/opencode","labels_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1850/labels{/name}","comments_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1850/comments","events_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1850/events","html_url":"https://github.com/developing-today-forks/opencode/pull/1850","id":6243756435,"node_id":"PR_kwDOVB4e4M8AAAABNUYQKg","number":1850,"title":"fix(ai): codex quota treats non-positive limit_window_seconds as unknown duration (#1848)","user":{"login":"dezren39","id":11225574,"node_id":"MDQ6VXNlcjExMjI1NTc0","avatar_url":"https://avatars.githubusercontent.com/u/11225574?v=4","gravatar_id":"","url":"https://api.github.com/users/dezren39","html_url":"https://github.com/dezren39","followers_url":"https://api.github.com/users/dezren39/followers","following_url":"https://api.github.com/users/dezren39/following{/other_user}","gists_url":"https://api.github.com/users/dezren39/gists{/gist_id}","starred_url":"https://api.github.com/users/dezren39/starred{/owner}{/repo}","subscriptions_url":"https://api.github.com/users/dezren39/subscriptions","organizations_url":"https://api.github.com/users/dezren39/orgs","repos_url":"https://api.github.com/users/dezren39/repos","events_url":"https://api.github.com/users/dezren39/events{/privacy}","received_events_url":"https://api.github.com/users/dezren39/received_events","type":"User","user_view_type":"public","site_admin":false},"labels":[{"id":12834301023,"node_id":"LA_kwDOVB4e4M8AAAAC_PvkXw","url":"https://api.github.com/repos/developing-today-forks/opencode/labels/kind/bug","name":"kind/bug","color":"ededed","default":false,"description":"Something isn't working (prefixed form of the classic bug label)","archived_at":null,"archived_by":null},{"id":12834316533,"node_id":"LA_kwDOVB4e4M8AAAAC_Pwg9Q","url":"https://api.github.com/repos/developing-today-forks/opencode/labels/source/creator","name":"source/creator","color":"0e8a16","default":false,"description":"Filed by the new-issue-creator job","archived_at":null,"archived_by":null},{"id":12834325075,"node_id":"LA_kwDOVB4e4M8AAAAC_PxCUw","url":"https://api.github.com/repos/developing-today-forks/opencode/labels/app/ai","name":"app/ai","color":"1d76db","default":false,"description":"Package: ai (pkgs/ or apps/ in this repo)","archived_at":null,"archived_by":null},{"id":13199050018,"node_id":"LA_kwDOVB4e4M8AAAADErmFIg","url":"https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete","name":"audit:complete","color":"0e8a16","default":false,"description":"PR fully implemented spawning issue","archived_at":null,"archived_by":null}],"state":"closed","locked":false,"assignees":[],"milestone":null,"comments":0,"created_at":"2026-11-06T13:44:40Z","updated_at":"2026-11-26T11:08:24Z","closed_at":"2026-11-06T13:45:06Z","assignee":null,"author_association":"NONE","issue_field_values":[],"type":null,"active_lock_reason":null,"draft":false,"pull_request":{"url":"https://api.github.com/repos/developing-today-forks/opencode/pulls/1850","html_url":"https://github.com/developing-today-forks/opencode/pull/1850","diff_url":"https://github.com/developing-today-forks/opencode/pull/1850.diff","patch_url":"https://github.com/developing-today-forks/opencode/pull/1850.patch","merged_at":"2026-11-06T13:45:06Z"},"body":"Fixes #1848.\n\nCodex quota passed the raw upstream `limit_window_seconds` into both the window key (`resolveWindowLabel`) and the published `windowSeconds` with no positivity guard — the only quota site that does so (both meta sites guard `duration > 0` first). A negative duration minted `-1h`/`-1d` windows with negative `windowSeconds`; zero produced the missing-duration label `tokens` while still publishing `windowSeconds: 0`.\n\nFix: a non-positive duration is an unknown duration — `windowSeconds: null` with the missing-duration label (and the #1762 `-primary`/`-secondary` qualifiers on collision). The window itself, its percent, and its reset still publish. Positive durations are unchanged.\n\nVerification (laptop worktree, on this branch):\n- `bun test test/quota.test.ts` in packages/ai: 90 pass / 0 fail (new #1848 test pins negative, zero, and both-negative collision cases plus controls)\n- Negative control: with the codex.ts fix stashed, the new test fails (89 pass / 1 fail)\n- `bun run typecheck` in packages/ai: clean\n- `bun script/check-gates.ts`: green; the three quota-era gates red on main belong to #1724 and are unchanged in count\n","reactions":{"url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1850/reactions","total_count":0,"+1":0,"-1":0,"laugh":0,"hooray":0,"confused":0,"heart":0,"rocket":0,"eyes":0},"timeline_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/1850/timeline","performed_via_github_app":null,"state_reason":null,"score":1.0}],"search_type":"lexical"}
+{
+  "total_count": 1,
+  "incomplete_results": false,
+  "items": [
+    {
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1850",
+      "repository_url": "https://api.github.com/repos/developing-today-forks/opencode",
+      "labels_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1850/labels{/name}",
+      "comments_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1850/comments",
+      "events_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1850/events",
+      "html_url": "https://github.com/developing-today-forks/opencode/pull/1850",
+      "id": 6243756435,
+      "node_id": "PR_kwDOVB4e4M8AAAABNUYQKg",
+      "number": 1850,
+      "title": "fix(ai): codex quota treats non-positive limit_window_seconds as unknown duration (#1848)",
+      "user": {
+        "login": "dezren39",
+        "id": 11225574,
+        "node_id": "MDQ6VXNlcjExMjI1NTc0",
+        "avatar_url": "https://avatars.githubusercontent.com/u/11225574?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/dezren39",
+        "html_url": "https://github.com/dezren39",
+        "followers_url": "https://api.github.com/users/dezren39/followers",
+        "following_url": "https://api.github.com/users/dezren39/following{/other_user}",
+        "gists_url": "https://api.github.com/users/dezren39/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/dezren39/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/dezren39/subscriptions",
+        "organizations_url": "https://api.github.com/users/dezren39/orgs",
+        "repos_url": "https://api.github.com/users/dezren39/repos",
+        "events_url": "https://api.github.com/users/dezren39/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/dezren39/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "labels": [
+        {
+          "id": 12834301023,
+          "node_id": "LA_kwDOVB4e4M8AAAAC_PvkXw",
+          "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/kind/bug",
+          "name": "kind/bug",
+          "color": "ededed",
+          "default": false,
+          "description": "Something isn't working (prefixed form of the classic bug label)",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12834316533,
+          "node_id": "LA_kwDOVB4e4M8AAAAC_Pwg9Q",
+          "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/source/creator",
+          "name": "source/creator",
+          "color": "0e8a16",
+          "default": false,
+          "description": "Filed by the new-issue-creator job",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 12834325075,
+          "node_id": "LA_kwDOVB4e4M8AAAAC_PxCUw",
+          "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/app/ai",
+          "name": "app/ai",
+          "color": "1d76db",
+          "default": false,
+          "description": "Package: ai (pkgs/ or apps/ in this repo)",
+          "archived_at": null,
+          "archived_by": null
+        },
+        {
+          "id": 13199050018,
+          "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+          "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+          "name": "audit:complete",
+          "color": "0e8a16",
+          "default": false,
+          "description": "PR fully implemented spawning issue",
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "state": "closed",
+      "locked": false,
+      "assignees": [],
+      "milestone": null,
+      "comments": 0,
+      "created_at": "2026-11-06T13:44:40Z",
+      "updated_at": "2026-11-26T11:08:24Z",
+      "closed_at": "2026-11-06T13:45:06Z",
+      "assignee": null,
+      "author_association": "NONE",
+      "issue_field_values": [],
+      "type": null,
+      "active_lock_reason": null,
+      "draft": false,
+      "pull_request": {
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/pulls/1850",
+        "html_url": "https://github.com/developing-today-forks/opencode/pull/1850",
+        "diff_url": "https://github.com/developing-today-forks/opencode/pull/1850.diff",
+        "patch_url": "https://github.com/developing-today-forks/opencode/pull/1850.patch",
+        "merged_at": "2026-11-06T13:45:06Z"
+      },
+      "body": "Fixes #1848.\n\nCodex quota passed the raw upstream `limit_window_seconds` into both the window key (`resolveWindowLabel`) and the published `windowSeconds` with no positivity guard — the only quota site that does so (both meta sites guard `duration > 0` first). A negative duration minted `-1h`/`-1d` windows with negative `windowSeconds`; zero produced the missing-duration label `tokens` while still publishing `windowSeconds: 0`.\n\nFix: a non-positive duration is an unknown duration — `windowSeconds: null` with the missing-duration label (and the #1762 `-primary`/`-secondary` qualifiers on collision). The window itself, its percent, and its reset still publish. Positive durations are unchanged.\n\nVerification (laptop worktree, on this branch):\n- `bun test test/quota.test.ts` in packages/ai: 90 pass / 0 fail (new #1848 test pins negative, zero, and both-negative collision cases plus controls)\n- Negative control: with the codex.ts fix stashed, the new test fails (89 pass / 1 fail)\n- `bun run typecheck` in packages/ai: clean\n- `bun script/check-gates.ts`: green; the three quota-era gates red on main belong to #1724 and are unchanged in count\n",
+      "reactions": {
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1850/reactions",
+        "total_count": 0,
+        "+1": 0,
+        "-1": 0,
+        "laugh": 0,
+        "hooray": 0,
+        "confused": 0,
+        "heart": 0,
+        "rocket": 0,
+        "eyes": 0
+      },
+      "timeline_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1850/timeline",
+      "performed_via_github_app": null,
+      "state_reason": null,
+      "score": 1.0
+    }
+  ],
+  "search_type": "lexical"
+}

@@ -113,7 +113,9 @@ describe("MOB-02 lifecycle projection at the #9921 project-page boundary (#20424
   });
 
   test("cached_snapshot_preserves_fetched_at_as_broker_observed_at", () => {
-    const snap = snapshot({ tasks: [task({ status: "claimed", worker: "worker-a", lane: "any-o", leaseUntil: "2026-12-06T04:30:00.000Z" })] });
+    const snap = snapshot({
+      tasks: [task({ status: "claimed", worker: "worker-a", lane: "any-o", leaseUntil: "2026-12-06T04:30:00.000Z" })],
+    });
     const first = buildProjectWorkViews(snap, items(), [poolItem()], GEN);
     expect(first).toHaveLength(1);
     expect(first[0]!.facts.claim).toMatchObject({ observed_at: new Date(FETCHED).toISOString() });
@@ -127,7 +129,9 @@ describe("MOB-02 lifecycle projection at the #9921 project-page boundary (#20424
   });
 
   test("claimed_task_without_session_readback_is_binding_unknown", () => {
-    const snap = snapshot({ tasks: [task({ status: "claimed", worker: "worker-a", lane: "any-o", leaseUntil: "2026-12-06T04:30:00.000Z" })] });
+    const snap = snapshot({
+      tasks: [task({ status: "claimed", worker: "worker-a", lane: "any-o", leaseUntil: "2026-12-06T04:30:00.000Z" })],
+    });
     const views = buildProjectWorkViews(snap, items(), [poolItem()], GEN);
     expect(views).toHaveLength(1);
     const view = views[0]!;
@@ -143,7 +147,12 @@ describe("MOB-02 lifecycle projection at the #9921 project-page boundary (#20424
 
   test("closed_issue_without_completion_receipt_never_projects_done", () => {
     const snap = snapshot({ tasks: [task({ status: "done" })] });
-    const views = buildProjectWorkViews(snap, items(item({ state: "closed" })), [poolItem({ status: "Done", state: "closed" })], GEN);
+    const views = buildProjectWorkViews(
+      snap,
+      items(item({ state: "closed" })),
+      [poolItem({ status: "Done", state: "closed" })],
+      GEN,
+    );
     expect(views).toHaveLength(1);
     expect(views[0]!.facts.github_state).toMatchObject({ value: "closed" });
     expect(views[0]!.projection.column).not.toBe("Done");

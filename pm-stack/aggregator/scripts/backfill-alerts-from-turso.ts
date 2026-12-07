@@ -70,10 +70,12 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
 }
 
 if (import.meta.main) {
-  main().then((code) => {
-    process.exitCode = code;
-  }).catch((error: unknown) => {
-    console.error(`backfill-alerts-from-turso: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
-  });
+  main()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error: unknown) => {
+      console.error(`backfill-alerts-from-turso: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    });
 }

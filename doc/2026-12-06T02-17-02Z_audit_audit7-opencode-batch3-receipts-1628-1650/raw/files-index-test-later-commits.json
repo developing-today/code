@@ -1,1 +1,44 @@
-[{"sha":"7eab1763ed53d975940c77378fe3ceda3b120171","node_id":"C_kwDOVB4e4NoAKDdlYWIxNzYzZWQ1M2Q5NzU5NDBjNzczNzhmZTNjZWRhM2IxMjAxNzE","commit":{"author":{"name":"repo-worker-openchamber","email":"repo-worker-openchamber@fleet.local","date":"2026-11-24T12:43:46Z"},"committer":{"name":"repo-worker-openchamber","email":"repo-worker-openchamber@fleet.local","date":"2026-11-24T12:43:46Z"},"message":"fix(files): evaluate conditionals on public-file cache hits, return 304 (#2786)","tree":{"sha":"2ef7dad34a669f61327cc5845efa04fa21861f50","url":"https://api.github.com/repos/developing-today-forks/opencode/git/trees/2ef7dad34a669f61327cc5845efa04fa21861f50"},"url":"https://api.github.com/repos/developing-today-forks/opencode/git/commits/7eab1763ed53d975940c77378fe3ceda3b120171","comment_count":0,"verification":{"verified":false,"reason":"unsigned","signature":null,"payload":null,"verified_at":null}},"url":"https://api.github.com/repos/developing-today-forks/opencode/commits/7eab1763ed53d975940c77378fe3ceda3b120171","html_url":"https://github.com/developing-today-forks/opencode/commit/7eab1763ed53d975940c77378fe3ceda3b120171","comments_url":"https://api.github.com/repos/developing-today-forks/opencode/commits/7eab1763ed53d975940c77378fe3ceda3b120171/comments","author":null,"committer":null,"parents":[{"sha":"15625454cbe00d3c95cddc594aa832ef88d062fc","url":"https://api.github.com/repos/developing-today-forks/opencode/commits/15625454cbe00d3c95cddc594aa832ef88d062fc","html_url":"https://github.com/developing-today-forks/opencode/commit/15625454cbe00d3c95cddc594aa832ef88d062fc"}]}]
+[
+  {
+    "sha": "7eab1763ed53d975940c77378fe3ceda3b120171",
+    "node_id": "C_kwDOVB4e4NoAKDdlYWIxNzYzZWQ1M2Q5NzU5NDBjNzczNzhmZTNjZWRhM2IxMjAxNzE",
+    "commit": {
+      "author": {
+        "name": "repo-worker-openchamber",
+        "email": "repo-worker-openchamber@fleet.local",
+        "date": "2026-11-24T12:43:46Z"
+      },
+      "committer": {
+        "name": "repo-worker-openchamber",
+        "email": "repo-worker-openchamber@fleet.local",
+        "date": "2026-11-24T12:43:46Z"
+      },
+      "message": "fix(files): evaluate conditionals on public-file cache hits, return 304 (#2786)",
+      "tree": {
+        "sha": "2ef7dad34a669f61327cc5845efa04fa21861f50",
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/git/trees/2ef7dad34a669f61327cc5845efa04fa21861f50"
+      },
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/git/commits/7eab1763ed53d975940c77378fe3ceda3b120171",
+      "comment_count": 0,
+      "verification": {
+        "verified": false,
+        "reason": "unsigned",
+        "signature": null,
+        "payload": null,
+        "verified_at": null
+      }
+    },
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/commits/7eab1763ed53d975940c77378fe3ceda3b120171",
+    "html_url": "https://github.com/developing-today-forks/opencode/commit/7eab1763ed53d975940c77378fe3ceda3b120171",
+    "comments_url": "https://api.github.com/repos/developing-today-forks/opencode/commits/7eab1763ed53d975940c77378fe3ceda3b120171/comments",
+    "author": null,
+    "committer": null,
+    "parents": [
+      {
+        "sha": "15625454cbe00d3c95cddc594aa832ef88d062fc",
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/commits/15625454cbe00d3c95cddc594aa832ef88d062fc",
+        "html_url": "https://github.com/developing-today-forks/opencode/commit/15625454cbe00d3c95cddc594aa832ef88d062fc"
+      }
+    ]
+  }
+]

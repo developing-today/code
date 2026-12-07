@@ -1,1 +1,49 @@
-[{"url":"https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6726741720","html_url":"https://github.com/developing-today-forks/opencode/issues/2146#issuecomment-6726741720","issue_url":"https://api.github.com/repos/developing-today-forks/opencode/issues/2146","id":6726741720,"node_id":"IC_kwDOVB4e4M8AAAABkPHu2A","user":{"login":"dezren39","id":11225574,"node_id":"MDQ6VXNlcjExMjI1NTc0","avatar_url":"https://avatars.githubusercontent.com/u/11225574?v=4","gravatar_id":"","url":"https://api.github.com/users/dezren39","html_url":"https://github.com/dezren39","followers_url":"https://api.github.com/users/dezren39/followers","following_url":"https://api.github.com/users/dezren39/following{/other_user}","gists_url":"https://api.github.com/users/dezren39/gists{/gist_id}","starred_url":"https://api.github.com/users/dezren39/starred{/owner}{/repo}","subscriptions_url":"https://api.github.com/users/dezren39/subscriptions","organizations_url":"https://api.github.com/users/dezren39/orgs","repos_url":"https://api.github.com/users/dezren39/repos","events_url":"https://api.github.com/users/dezren39/events{/privacy}","received_events_url":"https://api.github.com/users/dezren39/received_events","type":"User","user_view_type":"public","site_admin":false},"created_at":"2026-11-08T20:31:50Z","updated_at":"2026-11-08T20:31:50Z","body":"Triage verdict (task 13905, lane opencode-a): CONFIRMED REAL on fresh origin/main cffe876993e88057ee679de832d077d8b5bb6e9f. step.ts cascadeFailure admits Timeout/UnsupportedOperation/NoRoute/unclassified InvalidRequest and excludes classified InvalidRequest, with the preceding comment naming context-overflow and payload-too-large as exclusions. grep of packages/core/test/session-step.test.ts on main: zero occurrences of UnsupportedOperation, NoRoute, or payload-too-large; the failover-classes (#1806) describe is at line 2512. No hard-stop labels on #2146. Routed to a follow-on test task adding the three cases (two failover, one no-failover). agent-note:v1 repo-queue-worker-shift-opencode lane-a task 13905","author_association":"NONE","pin":null,"reactions":{"url":"https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6726741720/reactions","total_count":0,"+1":0,"-1":0,"laugh":0,"hooray":0,"confused":0,"heart":0,"rocket":0,"eyes":0},"performed_via_github_app":null,"minimized":null}]
+[
+  {
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6726741720",
+    "html_url": "https://github.com/developing-today-forks/opencode/issues/2146#issuecomment-6726741720",
+    "issue_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/2146",
+    "id": 6726741720,
+    "node_id": "IC_kwDOVB4e4M8AAAABkPHu2A",
+    "user": {
+      "login": "dezren39",
+      "id": 11225574,
+      "node_id": "MDQ6VXNlcjExMjI1NTc0",
+      "avatar_url": "https://avatars.githubusercontent.com/u/11225574?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/dezren39",
+      "html_url": "https://github.com/dezren39",
+      "followers_url": "https://api.github.com/users/dezren39/followers",
+      "following_url": "https://api.github.com/users/dezren39/following{/other_user}",
+      "gists_url": "https://api.github.com/users/dezren39/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/dezren39/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/dezren39/subscriptions",
+      "organizations_url": "https://api.github.com/users/dezren39/orgs",
+      "repos_url": "https://api.github.com/users/dezren39/repos",
+      "events_url": "https://api.github.com/users/dezren39/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/dezren39/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "created_at": "2026-11-08T20:31:50Z",
+    "updated_at": "2026-11-08T20:31:50Z",
+    "body": "Triage verdict (task 13905, lane opencode-a): CONFIRMED REAL on fresh origin/main cffe876993e88057ee679de832d077d8b5bb6e9f. step.ts cascadeFailure admits Timeout/UnsupportedOperation/NoRoute/unclassified InvalidRequest and excludes classified InvalidRequest, with the preceding comment naming context-overflow and payload-too-large as exclusions. grep of packages/core/test/session-step.test.ts on main: zero occurrences of UnsupportedOperation, NoRoute, or payload-too-large; the failover-classes (#1806) describe is at line 2512. No hard-stop labels on #2146. Routed to a follow-on test task adding the three cases (two failover, one no-failover). agent-note:v1 repo-queue-worker-shift-opencode lane-a task 13905",
+    "author_association": "NONE",
+    "pin": null,
+    "reactions": {
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6726741720/reactions",
+      "total_count": 0,
+      "+1": 0,
+      "-1": 0,
+      "laugh": 0,
+      "hooray": 0,
+      "confused": 0,
+      "heart": 0,
+      "rocket": 0,
+      "eyes": 0
+    },
+    "performed_via_github_app": null,
+    "minimized": null
+  }
+]
