@@ -23,6 +23,11 @@
 //! the reader cannot read at all is `forbidden / policy`. Also pure, and
 //! not yet called by hydration.
 //!
+//! [`gate_field_write`] is the §11 migration gate: a writer in audit-only
+//! stage records the decision beside what it did and refuses nothing;
+//! [`enforcement_readiness`] says when that writer's audit shows no
+//! unexplained refusal; rollback returns a writer to audit only.
+//!
 //! AUTH-04: a Fleet-managed section inside a GitHub issue/PR body may be
 //! mirrored only under an honest write guarantee. The GitHub body
 //! update contract documents PATCH with a replacement body, but no
@@ -564,6 +569,126 @@ pub fn read_fields<'f, T>(
         matrix_version: FIELD_AUTHORITY_SCHEMA_VERSION,
         fields,
     })
+}
+
+// ---- AUTH-01 §11: audit-only migration stage ----
+
+/// Where one writer stands in the §11 migration. Writers switch to
+/// [`WriterStage::Enforce`] one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriterStage {
+    /// Record the decision next to what the writer did; refuse nothing.
+    AuditOnly,
+    /// Act on the decision.
+    Enforce,
+}
+
+impl WriterStage {
+    /// Rollback always returns a writer to audit only. It adds no
+    /// authority: an audit-only gate carries no write target.
+    pub fn rollback(self) -> Self {
+        WriterStage::AuditOnly
+    }
+}
+
+/// What the writer does after the gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldWriteGate {
+    /// Audit only: the writer carries on exactly as it does today. This
+    /// carries no target, so the audit never adds a write the writer
+    /// would not already have made.
+    Unchanged,
+    /// Enforcing: the decision's own outcome.
+    Decided(FieldWriteDisposition),
+}
+
+/// The record a writer keeps next to what it did (§11 stage 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldWriteAudit {
+    /// The matrix version the decision applied.
+    pub matrix_version: &'static str,
+    /// The writer this record is for.
+    pub writer: String,
+    /// The writer's stage when it ran.
+    pub stage: WriterStage,
+    /// What the decision returned.
+    pub would: FieldWriteDisposition,
+    /// What the writer was told to do.
+    pub gate: FieldWriteGate,
+}
+
+impl FieldWriteAudit {
+    /// The §10 code the decision refused with, if it refused.
+    pub fn would_refuse(&self) -> Option<&'static str> {
+        match &self.would {
+            FieldWriteDisposition::Refused(refusal) => Some(refusal.code()),
+            _ => None,
+        }
+    }
+}
+
+/// Run the AUTH-01 decision for one writer at its migration stage.
+pub fn gate_field_write(
+    writer: &str,
+    stage: WriterStage,
+    policy: &FieldWritePolicy<'_>,
+    request: &FieldWriteRequest<'_>,
+) -> FieldWriteAudit {
+    let decision = decide_field_write(policy, request);
+    let gate = match stage {
+        WriterStage::AuditOnly => FieldWriteGate::Unchanged,
+        WriterStage::Enforce => FieldWriteGate::Decided(decision.disposition.clone()),
+    };
+    FieldWriteAudit {
+        matrix_version: decision.matrix_version,
+        writer: writer.to_string(),
+        stage,
+        would: decision.disposition,
+        gate,
+    }
+}
+
+/// Why a writer may not switch to enforce yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnforcementNotReady {
+    /// No audit-only record for this writer under the current matrix.
+    NoAudit,
+    /// Refusal codes the audit shows that nobody has explained, sorted.
+    Unexplained(Vec<&'static str>),
+}
+
+/// Whether one writer's audit supports switching it to enforce (§11):
+/// once the audit shows no unexplained refusal. Only that writer's
+/// audit-only records under the current matrix version count, and an
+/// empty audit is no evidence.
+pub fn enforcement_readiness(
+    writer: &str,
+    audits: &[FieldWriteAudit],
+    explained: &[&str],
+) -> Result<(), EnforcementNotReady> {
+    let evidence: Vec<&FieldWriteAudit> = audits
+        .iter()
+        .filter(|audit| {
+            audit.writer == writer
+                && audit.stage == WriterStage::AuditOnly
+                && audit.matrix_version == FIELD_AUTHORITY_SCHEMA_VERSION
+        })
+        .collect();
+    if evidence.is_empty() {
+        return Err(EnforcementNotReady::NoAudit);
+    }
+    let mut unexplained: Vec<&'static str> = evidence
+        .iter()
+        .filter_map(|audit| audit.would_refuse())
+        .filter(|code| !explained.contains(code))
+        .collect();
+    unexplained.sort_unstable();
+    unexplained.dedup();
+    if unexplained.is_empty() {
+        Ok(())
+    } else {
+        Err(EnforcementNotReady::Unexplained(unexplained))
+    }
 }
 
 /// The exact start marker of a Fleet-managed body section.
@@ -1915,5 +2040,137 @@ mod tests {
         let open = reader(false, false, true);
         let read = read_fields::<u8>(&open, ReadPurpose::Direct, []).unwrap();
         assert!(read.fields.is_empty());
+    }
+
+    // ---- AUTH-01 §11: audit-only migration stage ----
+
+    #[test]
+    fn pmo_auth_audit_only_refuses_nothing() {
+        let agent = agent();
+        let policy = write_policy(Some("agent:project-writer"));
+        let one = [resolved(ResourceKind::Issue, "I_1")];
+        let mut stale = write(&agent, FieldClass::GitHubResource, &one);
+        stale.current_version = Some("v8");
+        let requests = [
+            write(&agent, FieldClass::FleetDescriptive, &[]),
+            write(&agent, FieldClass::GitHubResource, &[]),
+            stale,
+            write(&agent, FieldClass::FleetPriority, &[]),
+            write(&agent, FieldClass::ProjectField, &one),
+        ];
+        for request in &requests {
+            let audit = gate_field_write("queue-title", WriterStage::AuditOnly, &policy, request);
+            let decision = decide_field_write(&policy, request);
+            assert_eq!(audit.matrix_version, FIELD_AUTHORITY_SCHEMA_VERSION);
+            assert_eq!(audit.gate, FieldWriteGate::Unchanged);
+            assert_eq!(audit.would, decision.disposition);
+            let expected = match &decision.disposition {
+                FieldWriteDisposition::Refused(refusal) => Some(refusal.code()),
+                _ => None,
+            };
+            assert_eq!(audit.would_refuse(), expected);
+        }
+        let codes: Vec<_> = requests
+            .iter()
+            .map(|r| {
+                gate_field_write("queue-title", WriterStage::AuditOnly, &policy, r).would_refuse()
+            })
+            .collect();
+        assert_eq!(
+            codes,
+            vec![
+                None,
+                Some("AMBIGUOUS_RESOURCE_REF"),
+                Some("EXTERNAL_REVISION_STALE"),
+                None,
+                Some("PROJECT_SOLE_WRITER"),
+            ]
+        );
+    }
+
+    #[test]
+    fn pmo_auth_enforce_gate_is_the_decision() {
+        let agent = agent();
+        let policy = write_policy(None);
+        for class in [
+            FieldClass::FleetDescriptive,
+            FieldClass::FleetPriority,
+            FieldClass::GitHubResource,
+        ] {
+            let request = write(&agent, class, &[]);
+            let audit = gate_field_write("queue-title", WriterStage::Enforce, &policy, &request);
+            assert_eq!(
+                audit.gate,
+                FieldWriteGate::Decided(decide_field_write(&policy, &request).disposition)
+            );
+            assert_eq!(audit.gate, FieldWriteGate::Decided(audit.would.clone()));
+        }
+    }
+
+    #[test]
+    fn pmo_auth_rollback_adds_no_authority() {
+        let agent = agent();
+        let policy = write_policy(Some("agent:project-writer"));
+        let one = [resolved(ResourceKind::PullRequest, "PR_1")];
+        for stage in [WriterStage::AuditOnly, WriterStage::Enforce] {
+            assert_eq!(stage.rollback(), WriterStage::AuditOnly);
+            // A second Project writer and a routed priority write stay
+            // refused and routed in the record, and the rolled-back gate
+            // hands the writer no target of its own.
+            for request in [
+                write(&agent, FieldClass::ProjectField, &one),
+                write(&agent, FieldClass::FleetPriority, &[]),
+            ] {
+                let audit = gate_field_write("w", stage.rollback(), &policy, &request);
+                assert_eq!(audit.gate, FieldWriteGate::Unchanged);
+                assert!(!matches!(audit.would, FieldWriteDisposition::Allowed(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn pmo_auth_enforcement_needs_an_explained_audit() {
+        let agent = agent();
+        let policy = write_policy(None);
+        let ok = write(&agent, FieldClass::FleetDescriptive, &[]);
+        let ambiguous = write(&agent, FieldClass::GitHubResource, &[]);
+        let audit = |writer: &str, stage, request: &FieldWriteRequest<'_>| {
+            gate_field_write(writer, stage, &policy, request)
+        };
+
+        assert_eq!(
+            enforcement_readiness("title", &[], &[]),
+            Err(EnforcementNotReady::NoAudit)
+        );
+        // Another writer's record, an enforcing record and a record under
+        // another matrix version are not evidence for this writer.
+        let mut old = audit("title", WriterStage::AuditOnly, &ambiguous);
+        old.matrix_version = "fleet.field-authority/v0";
+        let ignored = [
+            audit("other", WriterStage::AuditOnly, &ok),
+            audit("title", WriterStage::Enforce, &ok),
+            old,
+        ];
+        assert_eq!(
+            enforcement_readiness("title", &ignored, &[]),
+            Err(EnforcementNotReady::NoAudit)
+        );
+
+        let records = [
+            audit("title", WriterStage::AuditOnly, &ok),
+            audit("title", WriterStage::AuditOnly, &ambiguous),
+            audit("title", WriterStage::AuditOnly, &ambiguous),
+        ];
+        assert_eq!(
+            enforcement_readiness("title", &records, &[]),
+            Err(EnforcementNotReady::Unexplained(vec![
+                "AMBIGUOUS_RESOURCE_REF"
+            ]))
+        );
+        assert_eq!(
+            enforcement_readiness("title", &records, &["AMBIGUOUS_RESOURCE_REF"]),
+            Ok(())
+        );
+        assert_eq!(enforcement_readiness("title", &records[..1], &[]), Ok(()));
     }
 }
