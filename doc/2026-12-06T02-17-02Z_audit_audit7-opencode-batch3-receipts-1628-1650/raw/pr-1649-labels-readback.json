@@ -1,1 +1,13 @@
-[{"id":13199050187,"node_id":"LA_kwDOVB4e4M8AAAADErmFyw","url":"https://api.github.com/repos/developing-today-forks/opencode/labels/audit:partial","name":"audit:partial","color":"d93f0b","default":false,"description":"PR partially implemented; gap filed","archived_at":null,"archived_by":null}]
+[
+  {
+    "id": 13199050187,
+    "node_id": "LA_kwDOVB4e4M8AAAADErmFyw",
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:partial",
+    "name": "audit:partial",
+    "color": "d93f0b",
+    "default": false,
+    "description": "PR partially implemented; gap filed",
+    "archived_at": null,
+    "archived_by": null
+  }
+]

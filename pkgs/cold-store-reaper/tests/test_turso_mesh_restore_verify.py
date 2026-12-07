@@ -381,7 +381,9 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
                 code, receipt = self.run_verify(tmp, fake)
                 self.assertEqual(code, 0)
                 self.assertEqual(receipt["result"], "ok")
-                self.assertEqual(set(receipt["snapshots"]), set(VERIFY.CLASS_A_DATABASES))
+                self.assertEqual(
+                    set(receipt["snapshots"]), set(VERIFY.CLASS_A_DATABASES)
+                )
 
     def test_invalid_row_counts_replace_prior_success_receipt(self):
         # Oracle: manifest row counts are nonnegative JSON integers, never
@@ -409,7 +411,9 @@ class TursoMeshRestoreVerifyTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertEqual(failed["result"], "failed")
                 self.assertIn(f"database {db}:", failed["detail"])
-                self.assertIn("row count must be a nonnegative integer", failed["detail"])
+                self.assertIn(
+                    "row count must be a nonnegative integer", failed["detail"]
+                )
                 self.assertNotIn(db, failed["snapshots"])
                 self.assertEqual(json.loads(record.read_text()), failed)
                 # Reject before decompressing or rebuilding this database.

@@ -87,7 +87,10 @@ def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
         finished = check_record(
-            Path(args.record), args.max_age_hours, datetime.now(timezone.utc), args.archive
+            Path(args.record),
+            args.max_age_hours,
+            datetime.now(timezone.utc),
+            args.archive,
         )
     except ValueError as exc:
         print(f"restore-point-check: unavailable restore point: {exc}", file=sys.stderr)
