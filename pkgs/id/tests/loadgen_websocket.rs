@@ -30,6 +30,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -208,9 +209,9 @@ async fn await_frame(
     };
     tokio::time::timeout(FRAME_DEADLINE, wait)
         .await
-        .map_err(|_| OpError::Rejected {
+        .map_err(|elapsed| OpError::Rejected {
             class: ErrorClass::Timeout,
-            message: format!("no {what} within {FRAME_DEADLINE:?}"),
+            message: format!("no {what} within {FRAME_DEADLINE:?}: {elapsed}"),
         })?
 }
 
@@ -266,11 +267,10 @@ impl Target<WsSession> for WsFixture {
         if op != OpKind::WorldSync {
             return Err(OpError::Unsupported(op));
         }
-        let tag: String = payload
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let tag = payload.iter().take(8).fold(String::new(), |mut tag, byte| {
+            let _ = write!(tag, "{byte:02x}");
+            tag
+        });
         let text = format!("loadgen a{} op{} {tag}", session.actor, session.sent);
         session.sent += 1;
         let pace = self.pace;
@@ -319,9 +319,9 @@ impl Target<WsSession> for WsFixture {
                 while let Some(Ok(_)) = socket.next().await {}
             })
             .await;
-            drained.map_err(|_| OpError::Rejected {
+            drained.map_err(|elapsed| OpError::Rejected {
                 class: ErrorClass::Timeout,
-                message: "server did not complete the close handshake".to_owned(),
+                message: format!("server did not complete the close handshake: {elapsed}"),
             })
         })
     }
