@@ -36,12 +36,15 @@ condition="$(read_attr '.services.id-host-drill.Unit.ConditionPathExists')" ||
 [[ "$condition" == '/home/user/.local/share/id/host/host.json' ]] ||
   fail "service path guard expected default host.json, got: $condition"
 
+# Persistent is a Boolean: `nix eval --raw` cannot coerce it to a string
+# ("cannot coerce a Boolean to a string: true", run 47798787233), so it is
+# read as JSON below; the string settings keep using --raw.
 calendar="$(read_attr '.timers.id-host-drill.Timer.OnCalendar')" ||
   fail 'amd user timer id-host-drill is missing'
 [[ "$calendar" == 'Mon,Thu *-*-* 03:00:00' ]] ||
   fail "timer calendar mismatch: $calendar"
 
-persistent="$(read_attr '.timers.id-host-drill.Timer.Persistent')" ||
+persistent="$(nix eval --json "$flake.timers.id-host-drill.Timer.Persistent")" ||
   fail 'timer persistence setting is missing'
 [[ "$persistent" == 'true' ]] || fail "timer Persistent expected true, got: $persistent"
 
