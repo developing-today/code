@@ -3688,6 +3688,67 @@ mod tests {
     }
 
     #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn a_module_upload_deadline_grows_with_its_size() {
+        use super::super::install::{
+            MODULE_UPLOAD_IDLE, MODULE_UPLOAD_MIN_BYTES_PER_SEC, module_upload_deadline,
+        };
+        assert_eq!(
+            module_upload_deadline(1),
+            MODULE_UPLOAD_IDLE + Duration::from_secs(1)
+        );
+        assert_eq!(
+            module_upload_deadline(MODULE_UPLOAD_MIN_BYTES_PER_SEC * 10),
+            MODULE_UPLOAD_IDLE + Duration::from_secs(10)
+        );
+        // The largest module still has a bound, under 18 minutes.
+        let largest = module_upload_deadline(MAX_WORLD_MODULE_BYTES);
+        assert_eq!(largest, MODULE_UPLOAD_IDLE + Duration::from_secs(1024));
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test(start_paused = true)]
+    async fn a_trickled_module_upload_ends_at_its_deadline() {
+        // #5685 row 4 (slow input): a client that sends one byte just
+        // inside every idle window used to hold its upload slot forever.
+        // The whole upload now ends by its deadline: here 64 bytes get
+        // the 30 s idle bound plus one second.
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let svc = WorldService::new(world, Some("admin".to_owned()));
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "install_begin",
+            "admin_token": "admin",
+            "total_bytes": 64,
+            "module_hash": null,
+            "seed": 12,
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "upload_ready");
+        let started = tokio::time::Instant::now();
+        // The byte lands well inside the 30 s idle window, so only the
+        // deadline can end the upload.
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        peer.say(serde_json::json!({
+            "type": "install_chunk",
+            "offset": 0,
+            "data_hex": "00",
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        let ended = started.elapsed();
+        assert_eq!(reply["type"], "error", "{reply}");
+        assert_eq!(
+            reply["message"], "module upload exceeded its deadline",
+            "{reply}"
+        );
+        assert!(
+            (Duration::from_secs(31)..Duration::from_secs(32)).contains(&ended),
+            "the upload ended after {ended:?}"
+        );
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_upload_rejects_duplicate_json_keys_in_chunk_and_install_end() {
         // Regression test for issue #6523: install_module_session parsed
