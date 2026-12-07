@@ -46,7 +46,7 @@ async fn next_upload_frame<I: SessionIo>(
     let until = idle_until.min(deadline);
     tokio::time::timeout_at(until, io.recv())
         .await
-        .map_err(|_| {
+        .map_err(|_elapsed| {
             if until < idle_until {
                 "module upload exceeded its deadline"
             } else {
