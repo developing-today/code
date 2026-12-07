@@ -45,7 +45,9 @@ export function parseControlEvent(value: unknown): ControlEvent | null {
   const sequence = event.sequence;
   switch (event.kind) {
     case "watermark":
-      return isNonNegativeSafeInteger(event.watermark) ? { kind: "watermark", sequence, watermark: event.watermark } : null;
+      return isNonNegativeSafeInteger(event.watermark)
+        ? { kind: "watermark", sequence, watermark: event.watermark }
+        : null;
     case "policy":
       return isNonNegativeSafeInteger(event.epoch) ? { kind: "policy", sequence, epoch: event.epoch } : null;
     case "lease":
@@ -78,7 +80,10 @@ export function resolveCacheAuthorization(input: {
 
 /** The slice of a QueryCache stub the forwarder needs. */
 export interface ControlRecordSink {
-  fetch: (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<Response>;
+  fetch: (
+    input: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: string },
+  ) => Promise<Response>;
 }
 
 /**
@@ -92,22 +97,34 @@ export interface ControlRecordSink {
  * closed until a resync, per the contract). Best-effort like
  * watermark observation itself: any failure returns false and never
  * fails the search that observed the watermark.
+ *
+ * With `policyEpoch` (#10166), a policy event carrying the epoch the
+ * forwarding request was authorized at rides between the watermark
+ * and the lease. The epoch is the authority's answer at the Worker's
+ * own authorization check, and the record's epoch only moves forward,
+ * so a request authorized after a revocation raises it and every
+ * entry stamped under the older epoch stops serving.
  */
 export async function forwardWatermarkToQueryCache(
   sink: ControlRecordSink,
   watermark: number,
   now: number = Date.now(),
   leaseMs: number = CONTROL_LEASE_MS,
+  policyEpoch?: number,
 ): Promise<boolean> {
   if (!isNonNegativeSafeInteger(watermark)) return false;
+  if (policyEpoch !== undefined && !isNonNegativeSafeInteger(policyEpoch)) return false;
   try {
     const currentResp = await sink.fetch("https://do/control", { method: "GET" });
     if (!currentResp.ok) return false;
     const current = (await currentResp.json()) as { record?: ControlRecord | null };
     const record = current.record ?? initialControlRecord();
-    const watermarkEvent: ControlEvent = { kind: "watermark", sequence: record.sequence + 1, watermark };
-    const leaseEvent: ControlEvent = { kind: "lease", sequence: record.sequence + 2, until: now + leaseMs };
-    for (const event of [watermarkEvent, leaseEvent]) {
+    const events: ControlEvent[] = [{ kind: "watermark", sequence: record.sequence + 1, watermark }];
+    if (policyEpoch !== undefined) {
+      events.push({ kind: "policy", sequence: record.sequence + 2, epoch: policyEpoch });
+    }
+    events.push({ kind: "lease", sequence: record.sequence + events.length + 1, until: now + leaseMs });
+    for (const event of events) {
       const resp = await sink.fetch("https://do/control", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

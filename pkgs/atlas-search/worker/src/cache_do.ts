@@ -23,9 +23,25 @@
  * to POST /control, applied via `cache_contract.applyEvent` (a
  * skipped sequence sets the record's gap and fails it closed until
  * a resync), and each filled entry stores the stamp the record
- * justified at fill time. Serving is NOT gated on the record here:
- * serve-gating, key binding, and bounded eviction are #10166,
- * which consumes this record.
+ * justified at fill time.
+ *
+ * Bounded tenant-safe serving (#10166, contract #10154 in
+ * cache_contract.ts): a request that carries a resolved cache
+ * authorization (tenant + authorized policy epoch, keyed under
+ * TENANT_KEY_SCHEMA in key.ts) never takes the indefinite path
+ * above. Its stored result serves only when `decideCache` says so
+ * against the control record and the entry's stamp: no record, an
+ * event gap, an expired lease, an unknown or mismatched epoch, or
+ * a stamp from an older epoch fails closed, and a fresh hit makes
+ * no search-service (Turso) read. A source read is stored back only
+ * when the decision admits it, the record justifies a stamp, and
+ * the result fits MAX_CACHED_RESULT_BYTES. A stale stamp, or an
+ * admissible answer too large to keep, evicts the stored result,
+ * and the DO alarm deletes the whole instance once it has been idle
+ * for CACHE_IDLE_EVICT_MS, so an authorized entry is bounded in
+ * size, in freshness and in lifetime. Requests without an
+ * authorization keep the legacy behavior until their callers
+ * thread one.
  */
 import { embedQuery, searchService, type ServiceEnv } from "./service";
 import {
@@ -40,8 +56,27 @@ import {
   type DisclosureContext,
 } from "./space";
 import { MAX_K } from "./search";
-import { stampFor, type ControlRecord } from "./cache_contract";
-import { applyControlEvent, initialControlRecord, parseControlEvent } from "./control_record";
+import {
+  decideCache,
+  DEFAULT_CACHE_CONTRACT_CONFIG,
+  stampFor,
+  type BypassReason,
+  type CachedStamp,
+  type ControlRecord,
+} from "./cache_contract";
+import { applyControlEvent, initialControlRecord, parseControlEvent, type CacheAuthorization } from "./control_record";
+
+/**
+ * Largest serialized result an authorized entry keeps (#10166). A
+ * larger answer is returned to its caller and not stored.
+ */
+export const MAX_CACHED_RESULT_BYTES = 256 * 1024;
+
+/**
+ * Idle time after which an authorized entry's DO deletes its stored
+ * state (#10166). Every serve and every store pushes the alarm out.
+ */
+export const CACHE_IDLE_EVICT_MS = 7 * 24 * 60 * 60_000;
 
 function badQueryBody(message: string): Response {
   return Response.json({ error: { code: "bad_request", message } }, { status: 400 });
@@ -82,6 +117,14 @@ export interface QueryOutcome {
     search_ms: number | null;
     dims: number;
     model: string;
+    /** The bounded-cache decision (#10166); absent on the legacy path. */
+    cache_policy?: {
+      decision: "serve" | BypassReason;
+      /** Whether this request's source read was kept in the entry. */
+      stored: boolean;
+      /** Whether this request evicted a stored result. */
+      evicted: boolean;
+    };
   };
 }
 
@@ -258,12 +301,16 @@ export class QueryCache {
           }
           resolvedCorpora = normalizeCorpora(corpora as string[]);
         }
-        return Response.json(
-          await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, {
-            noCache: no_cache === true,
-            realtime: realtime === true,
-          }),
-        );
+        const flags = { noCache: no_cache === true, realtime: realtime === true };
+        if (typeof tenant === "string" && typeof authorized_epoch === "number") {
+          return Response.json(
+            await this.boundedQuery(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, flags, {
+              tenant,
+              authorizedEpoch: authorized_epoch,
+            }),
+          );
+        }
+        return Response.json(await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, flags));
       }
       if (url.pathname === "/control") {
         if (req.method === "GET") {
@@ -282,13 +329,18 @@ export class QueryCache {
               : body;
           const event = parseControlEvent(rawEvent);
           if (event === null) {
-            return badQueryBody("event must be a watermark, policy, or lease control event with a positive integer sequence");
+            return badQueryBody(
+              "event must be a watermark, policy, or lease control event with a positive integer sequence",
+            );
           }
           const next = applyControlEvent(this.controlRecord() ?? initialControlRecord(), event);
           this.storeControlRecord(next);
           return Response.json({ record: next });
         }
-        return Response.json({ error: { code: "method_not_allowed", message: "use GET or POST for /control" } }, { status: 405 });
+        return Response.json(
+          { error: { code: "method_not_allowed", message: "use GET or POST for /control" } },
+          { status: 405 },
+        );
       }
       if (req.method === "GET" && url.pathname === "/inspect") {
         return Response.json(this.inspect());
@@ -374,6 +426,134 @@ export class QueryCache {
     return { outcome: "miss", result, meta: this.meta(row) };
   }
 
+  /**
+   * The bounded, tenant-safe read-through (#10166). Serving follows
+   * `decideCache` exactly; see the file header for what is stored
+   * and what is evicted.
+   */
+  private async boundedQuery(
+    query: string,
+    k: number,
+    ceiling: Ceiling,
+    context: DisclosureContext,
+    corpora: readonly string[] | undefined,
+    flags: { noCache: boolean; realtime: boolean },
+    authorization: CacheAuthorization,
+  ): Promise<QueryOutcome> {
+    const now = Date.now();
+    let row = this.row();
+    const record = this.controlRecord();
+    const decision = decideCache(
+      {
+        flags: { realtime: flags.realtime, cacheDisabled: flags.noCache },
+        authorizedEpoch: authorization.authorizedEpoch,
+      },
+      record,
+      entryStamp(row),
+      now,
+      DEFAULT_CACHE_CONTRACT_CONFIG,
+    );
+
+    if (decision.action === "serve" && row?.result_json) {
+      const stored = row.result_json;
+      this.state.storage.sql.exec("UPDATE entry SET hit_count = hit_count + 1 WHERE id = 1");
+      await this.keepAlive(now);
+      row = this.row()!;
+      return {
+        outcome: "hit",
+        result: JSON.parse(stored),
+        meta: { ...this.meta(row), cache_policy: { decision: "serve", stored: false, evicted: false } },
+      };
+    }
+    const reason: BypassReason = decision.action === "bypass" ? decision.reason : "miss";
+    const admit = decision.action === "bypass" && decision.admit;
+
+    // A stamp from an older epoch or too far behind the watermark is
+    // removed before the source read, so a failed read cannot leave
+    // it behind.
+    let evicted = false;
+    if (row?.result_json && (reason === "policy_epoch_stale" || reason === "watermark_lag")) {
+      this.clearResult();
+      evicted = true;
+    }
+
+    if (!row) {
+      this.state.storage.sql.exec(
+        "INSERT INTO entry (id, query, k, created_at) VALUES (1, ?, ?, ?)",
+        query,
+        k,
+        new Date(now).toISOString(),
+      );
+    }
+    row = this.row()!;
+    if (!row.embedding_json) {
+      const { embed, ms } = await embedQuery(this.env, query);
+      this.state.storage.sql.exec(
+        "UPDATE entry SET embedding_json = ?, embed_ms = ? WHERE id = 1",
+        JSON.stringify(embed.vector),
+        ms,
+      );
+    }
+
+    const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora);
+    const searchedAt = new Date().toISOString();
+    const serialized = JSON.stringify(result);
+    const stamp = admit && record !== null ? stampFor(record) : null;
+    const fits = new TextEncoder().encode(serialized).length <= MAX_CACHED_RESULT_BYTES;
+    let stored = false;
+    if (stamp !== null && fits) {
+      this.state.storage.sql.exec(
+        "UPDATE entry SET result_json = ?, searched_at = ?, search_ms = ?, stamp_policy_epoch = ?, stamp_watermark = ? WHERE id = 1",
+        serialized,
+        searchedAt,
+        ms,
+        stamp.policyEpoch,
+        stamp.watermark,
+      );
+      stored = true;
+      await this.keepAlive(now);
+    } else if (admit && this.row()?.result_json) {
+      // Admissible but not keepable (too large, or the record could
+      // not justify a stamp): whatever was stored is no longer the
+      // current answer for this key.
+      this.clearResult();
+      evicted = true;
+    }
+    row = this.row()!;
+    return {
+      outcome: "miss",
+      result,
+      meta: {
+        ...this.meta(row),
+        searched_at: searchedAt,
+        search_ms: ms,
+        cache_policy: { decision: reason, stored, evicted },
+      },
+    };
+  }
+
+  private clearResult(): void {
+    this.state.storage.sql.exec(
+      "UPDATE entry SET result_json = NULL, stamp_policy_epoch = NULL, stamp_watermark = NULL WHERE id = 1",
+    );
+  }
+
+  /** Push the idle-eviction alarm out (#10166). */
+  private async keepAlive(now: number): Promise<void> {
+    await this.state.storage.setAlarm(now + CACHE_IDLE_EVICT_MS);
+  }
+
+  /**
+   * Idle eviction (#10166): only the bounded path sets an alarm, so
+   * this deletes an authorized entry's stored result and control
+   * record once nothing has served or filled it for
+   * CACHE_IDLE_EVICT_MS. A later request starts from an empty DO.
+   */
+  async alarm(): Promise<void> {
+    this.state.storage.sql.exec("DELETE FROM entry WHERE id = 1");
+    this.state.storage.sql.exec("DELETE FROM control_record WHERE id = 1");
+  }
+
   private meta(row: EntryRow): QueryOutcome["meta"] {
     return {
       created_at: row.created_at,
@@ -420,4 +600,10 @@ export class QueryCache {
       control_record: this.controlRecord(),
     };
   }
+}
+
+/** The stamp a stored result carries, or null when there is none. */
+function entryStamp(row: EntryRow | undefined): CachedStamp | null {
+  if (!row?.result_json || row.stamp_policy_epoch === null || row.stamp_watermark === null) return null;
+  return { policyEpoch: row.stamp_policy_epoch, watermark: row.stamp_watermark };
 }
