@@ -31,7 +31,10 @@
 //! known term, every assertion in the readable graphs is. Every
 //! candidate read is one step, so a point lookup costs its answer, not
 //! the snapshot's size, and a query's cost is the same whatever sits in
-//! graphs the caller cannot read.
+//! graphs the caller cannot read. The last pattern stops as soon as it
+//! holds every row through the end of the page plus one more, which is
+//! all a page needs to know whether more rows follow, so a first page
+//! over a hot node costs about its page size, not the node's degree.
 //!
 //! A page that is not the last carries a [`Cursor`] bound to the
 //! snapshot frontier and the query (see [`super::cursor`]).
@@ -570,11 +573,15 @@ pub fn run(
         .filter(|graph| policy.may_read(&LogicalGraphId::new(**graph)))
         .copied()
         .collect();
+    // Rows through the end of this page, plus one to tell whether more
+    // follow: the last pattern stops extending once it has that many.
+    let wanted = offset.saturating_add(u64::from(limit));
+    let last = query.patterns.len() - 1;
     let mut scanned = 0_u64;
     let mut partial: Vec<(Vec<usize>, Bindings)> = vec![(Vec::new(), Bindings::new())];
-    for pattern in &query.patterns {
+    for (position, pattern) in query.patterns.iter().enumerate() {
         let mut next = Vec::new();
-        for (chosen, bindings) in &partial {
+        'rows: for (chosen, bindings) in &partial {
             for &at in snapshot
                 .candidates(pattern, bindings, &readable)
                 .into_iter()
@@ -589,6 +596,9 @@ pub fn run(
                     let mut path = chosen.clone();
                     path.push(at);
                     next.push((path, extended));
+                    if position == last && next.len() as u64 > wanted {
+                        break 'rows;
+                    }
                 }
             }
         }
@@ -596,7 +606,9 @@ pub fn run(
     }
     // Candidates come in assertion-key order and each pass extends the
     // partial rows in order, so `partial` is already in the stable row
-    // order: lexicographic over the matched assertions' keys.
+    // order: lexicographic over the matched assertions' keys. When the
+    // last pass stopped early, `partial` holds exactly `wanted + 1`
+    // rows, so `end < total` below still says whether more follow.
 
     let total = partial.len() as u64;
     let start = offset.min(total);
