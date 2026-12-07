@@ -5261,6 +5261,7 @@ name = "id-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "axum",
  "blake3",
  "clap",
@@ -5291,6 +5292,7 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "redb 5.0.0",
+ "ring",
  "rpassword",
  "rustyline",
  "serde",
@@ -5342,6 +5344,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2 0.6.0",
+ "bao-tree",
  "base64 0.23.1",
  "blake3",
  "cbor-core",
@@ -5349,6 +5352,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "flate2",
  "futures-lite",
+ "futures-util",
  "idna",
  "iroh",
  "iroh-base",
@@ -5510,6 +5514,7 @@ dependencies = [
  "ecdsa",
  "k256 0.14.0",
  "p256 0.14.0",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5522,6 +5527,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
@@ -5699,6 +5705,7 @@ name = "id-tui-shell"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ed25519-dalek 3.0.0",
  "id",
  "id-caps",
  "id-core",
@@ -5720,6 +5727,7 @@ dependencies = [
  "base64 0.23.1",
  "comrak",
  "ed25519-dalek 3.0.0",
+ "flate2",
  "futures",
  "futures-lite",
  "futures-util",
@@ -5734,6 +5742,7 @@ dependencies = [
  "id-store",
  "id-sync",
  "id-worlds",
+ "image",
  "iroh",
  "iroh-base",
  "iroh-blobs",

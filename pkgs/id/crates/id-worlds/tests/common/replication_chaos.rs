@@ -19,6 +19,7 @@ use std::collections::{BTreeSet, VecDeque};
 use tempfile::TempDir;
 
 const MAX_LINK_FRAMES: usize = 16;
+const LAG_FIXTURE_PARTICIPANTS: usize = 8;
 
 /// A stateless checkpoint-capable native fixture, not a Wasm replay fixture.
 struct CheckpointProgram;
@@ -124,7 +125,7 @@ pub struct ChaosHarness {
     world_id: String,
     writer_dir: TempDir,
     writer: WorldService,
-    token: id_worlds::world::JoinCapability,
+    tokens: Vec<id_worlds::world::JoinCapability>,
     updates: tokio::sync::broadcast::Receiver<ReplicationUpdate>,
     source_key: SigningKey,
     source: [u8; 32],
@@ -136,8 +137,8 @@ pub struct ChaosHarness {
 }
 
 impl ChaosHarness {
-    /// Build a deterministic writer with one participant and one committed
-    /// chat event, then install its byte-exact snapshot on two file receivers.
+    /// Build a deterministic writer with bounded fixture participants and one
+    /// committed chat event, then install its byte-exact snapshot on two replicas.
     pub async fn new(world_id: &str) -> Result<Self> {
         Self::with_checkpoint_every(world_id, 0).await
     }
@@ -167,12 +168,21 @@ impl ChaosHarness {
                     Box::new(CheckpointProgram),
                 )
                 .await?;
+            // Retain a header requirement through compaction: append stamps are
+            // dropped there, which can otherwise lower the writer's header and
+            // trigger the receiver's independent downgrade rejection. An empty
+            // declaration performs no fetching and survives checkpoint replay.
+            writer
+                .world()
+                .set_http_fetch_sources(Some(Vec::new()))
+                .await?;
         }
         let (participant, token) = writer
             .world()
             .issue("chaos participant", WorldScopes::GUEST)
             .await?;
         let first_event = writer.world().chat(token.clone(), "baseline").await?;
+        let tokens = vec![token];
         let (feed_world_id, snapshot_source, updates) = writer.world().replication_feed().await?;
         ensure!(
             feed_world_id == world_id,
@@ -202,7 +212,7 @@ impl ChaosHarness {
             world_id: world_id.to_owned(),
             writer_dir,
             writer,
-            token,
+            tokens,
             updates,
             source_key,
             source,
@@ -222,6 +232,20 @@ impl ChaosHarness {
             "the fixture participant must be assigned"
         );
         Ok(harness)
+    }
+
+    /// Add distinct chat senders for the bounded-lag scenario so its 300
+    /// updates stay below the per-participant abuse burst limit.
+    pub async fn add_lag_fixture_participants(&mut self) -> Result<()> {
+        for index in self.tokens.len()..LAG_FIXTURE_PARTICIPANTS {
+            let (_, token) = self
+                .writer
+                .world()
+                .issue(format!("chaos participant {index}"), WorldScopes::GUEST)
+                .await?;
+            self.tokens.push(token);
+        }
+        Ok(())
     }
 
     pub fn observations(&self) -> &[Observation] {
@@ -289,7 +313,16 @@ impl ChaosHarness {
     /// Commit one writer-side chat; its return is the Sync-mode local ack.
     /// The resulting signed tail is sent through each link's current cut.
     pub async fn append_chat(&mut self, text: &str) -> Result<u64> {
-        let event = self.writer.world().chat(self.token.clone(), text).await?;
+        self.append_chat_as(0, text).await
+    }
+
+    async fn append_chat_as(&mut self, participant: usize, text: &str) -> Result<u64> {
+        let token = self
+            .tokens
+            .get(participant)
+            .context("participant index is out of range")?
+            .clone();
+        let event = self.writer.world().chat(token, text).await?;
         self.source_ack_sequence = event.sequence;
         let mut entry = Vec::new();
         // Actor barrier: compaction runs after the command reply. Capturing a
@@ -332,6 +365,35 @@ impl ChaosHarness {
         }
         self.record("writer-sync-ack-and-tail-delivery")?;
         Ok(event.sequence)
+    }
+
+    /// Give one session its own idle broadcast subscriber while the normal
+    /// subscriber keeps feeding healthy peers. A skipped-update error aborts
+    /// only the slow session, including any uncommitted transfer.
+    pub async fn overrun_receiver(&mut self, index: usize, count: usize) -> Result<()> {
+        let mut slow = self.updates.resubscribe();
+        self.partition(index)?;
+        for update in 0..count {
+            // Exercise channel capacity without tripping the independent
+            // per-participant abuse burst limit (50 chats per 10 seconds).
+            let participant = update % self.tokens.len();
+            self.append_chat_as(participant, &format!("unconsumed-{update}"))
+                .await?;
+        }
+        match slow.recv().await {
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                let link = self.link_mut(index)?;
+                link.receiver.abort_session();
+                link.staged_frames = 0;
+                link.staged_bytes = 0;
+                link.queued.clear();
+                self.record("lagged-session-aborted")?;
+                bail!(
+                    "replication subscriber fell behind by {skipped} durable updates; reconnect for a fresh snapshot"
+                )
+            }
+            result => bail!("expected bounded feed lag, received {result:?}"),
+        }
     }
 
     fn send_tail(&mut self, entry: Vec<u8>) -> Result<()> {
@@ -442,6 +504,43 @@ impl ChaosHarness {
             .await
     }
 
+    /// Stable hash of the durable replica image and its deterministic restore
+    /// summary. This excludes runtime read views that vary by session context.
+    pub fn durable_state_hash(&self, index: usize) -> Result<[u8; 32]> {
+        let link = self
+            .replicas
+            .get(index)
+            .context("replica index is out of range")?;
+        let bytes = link.receiver.read_journal()?;
+        self.hash_durable_state(&bytes, link.receiver.committed_cursor())
+    }
+
+    fn hash_durable_state(
+        &self,
+        bytes: &[u8],
+        cursor: Option<ReplicationCursor>,
+    ) -> Result<[u8; 32]> {
+        let restored = id_worlds::world::restore_replica_journal(
+            &self.world_id,
+            WorldLimits::default(),
+            bytes,
+            &Directory::default(),
+            &BTreeSet::new(),
+        )?;
+        let oracle = serde_json::json!({
+            "journal_bytes": bytes,
+            "cursor": cursor,
+            "replica_cursor": {
+                "entries": restored.cursor.entries,
+                "sequence": restored.cursor.sequence,
+                "header_version": restored.cursor.header_version,
+            },
+            "presence": restored.presence,
+            "replayed_inputs": restored.replay.len(),
+        });
+        Ok(*blake3::hash(&serde_json::to_vec(&oracle)?).as_bytes())
+    }
+
     /// Canonical oracle from the source's exact durable image, independently
     /// restored through the identical replica loader (not replica agreement).
     pub async fn source_restored_state_hash(&self) -> Result<[u8; 32]> {
@@ -460,6 +559,11 @@ impl ChaosHarness {
         compare_live_source: bool,
     ) -> Result<[u8; 32]> {
         let bytes = receiver.read_journal()?;
+        let token = self
+            .tokens
+            .first()
+            .context("lag fixture has no participants")?
+            .clone();
         let (service, report, cursor) = open_replica(
             dir,
             &self.world_id,
@@ -469,7 +573,7 @@ impl ChaosHarness {
             |handle| WorldService::new(handle, None),
         )
         .await?;
-        let snapshot = service.world().snapshot(self.token.clone()).await?;
+        let snapshot = service.world().snapshot(token.clone()).await?;
         let (sequence, records) = service.world().records();
         if report.module_hash.as_deref() == Some("chaos-native-checkpoint") {
             ensure!(
@@ -483,7 +587,7 @@ impl ChaosHarness {
             );
         }
         if compare_live_source {
-            let live = self.writer.world().snapshot(self.token.clone()).await?;
+            let live = self.writer.world().snapshot(token).await?;
             let (_, live_records) = self.writer.world().records();
             ensure!(
                 report.sequence == self.source_ack_sequence,

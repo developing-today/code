@@ -216,6 +216,190 @@ class TestPilotCapComparison(unittest.TestCase):
         self.assertEqual(out["cap_room"], 35)
 
 
+class TestQueueBoundCensus(unittest.TestCase):
+    """Oracle: set intersection of unique task bindings and active claimant roots.
+
+    Evidence gaps invalidate completeness, never operational cap accounting.
+    All readers in the integration sweep are mocked (offline only).
+    """
+
+    def rows(self, *ids):
+        return [
+            {"id": i, "progress": {"lane": "opencode", "session_id": sid}}
+            for i, sid in enumerate(ids)
+        ]
+
+    def census(self, sessions, queues, active_ids=None, errors=None):
+        return poll.summarize_queue_bound_roots(
+            sessions,
+            set() if active_ids is None else active_ids,
+            NOW,
+            {q: (rows, [], []) for q, rows in queues.items()},
+            errors or {},
+        )
+
+    def test_five_global_roots_only_two_code_bound_and_duplicates_dedup(self):
+        sessions = [root(id=f"ses_{i}") for i in range(5)]
+        census = self.census(
+            sessions,
+            {
+                "code": self.rows("ses_0", "ses_1", "ses_0"),
+                "other": self.rows("ses_2", "ses_3", "ses_4"),
+            },
+        )
+        self.assertEqual(census["queues"]["code"]["known_bound_active_roots"], 2)
+        self.assertEqual(census["queues"]["other"]["known_bound_active_roots"], 3)
+        self.assertEqual(census["status"], "advisory_complete")
+        self.assertTrue(census["not_compliance_proof"])
+        self.assertEqual(poll.summarize_cap(sessions, set(), NOW)[1], 5)
+
+    def test_real_reader_preserves_malformed_evidence_after_normalization(self):
+        for bad in ("bad row", {"id": 3, "progress": "bad progress"}):
+            stdout = io.StringIO()
+            with (
+                patch.object(poll, "fetch_sessions", return_value=[]),
+                patch.object(poll, "fetch_active_ids", return_value=set()),
+                patch.object(poll, "_broker_post", return_value={"rows": [bad]}),
+                patch.object(poll, "fetch_ledger_bindings", return_value={}),
+                contextlib.redirect_stdout(stdout),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(poll.main(), 0)
+            out = json.loads(stdout.getvalue())
+            census = out["queue_bound_active_claimant_roots"]
+            self.assertEqual(census["status"], "incomplete")
+            self.assertIn(
+                "malformed_binding", [g["reason"] for g in census["evidence_gaps"]]
+            )
+            for queue in out["queues"].values():
+                self.assertTrue(queue["read_ok"])
+            for queue in census["queues"].values():
+                self.assertIsNone(queue["active_roots"])
+
+    def test_snapshot_duplicates_dedup_and_conflicts_are_incomplete(self):
+        session = root()
+        census = self.census([session, session.copy()], {"code": self.rows("ses_x")})
+        self.assertEqual(census["queues"]["code"]["active_roots"], 1)
+        census = self.census(
+            [session, root(outcome="completed")], {"code": self.rows("ses_x")}
+        )
+        self.assertEqual(census["status"], "incomplete")
+        self.assertEqual(census["queues"]["code"]["known_bound_active_roots"], 0)
+
+    def test_main_uses_claimed_and_handed_off_snapshots_without_new_reads(self):
+        sessions = [root(id=f"ses_{i}") for i in range(5)]
+        code, other = poll.QUEUES[:2]
+        stdout = io.StringIO()
+        with (
+            patch.object(poll.time, "time", return_value=NOW / 1000),
+            patch.object(
+                poll, "fetch_sessions", return_value=sessions
+            ) as fetch_sessions,
+            patch.object(poll, "fetch_active_ids", return_value=set()) as fetch_active,
+            patch.object(
+                poll,
+                "fetch_claimed_rows",
+                side_effect=lambda q: (
+                    self.rows("ses_0", "ses_0")
+                    if q == code
+                    else self.rows("ses_2", "ses_3", "ses_4")
+                    if q == other
+                    else []
+                ),
+            ) as claimed,
+            patch.object(
+                poll,
+                "fetch_handed_off_rows",
+                side_effect=lambda q: self.rows("ses_1", "ses_0") if q == code else [],
+            ) as handed_off,
+            patch.object(poll, "fetch_ledger_bindings", return_value={}),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(poll.main(), 0)
+        out = json.loads(stdout.getvalue())
+        census = out["queue_bound_active_claimant_roots"]
+        self.assertEqual(census["queues"][code]["active_roots"], 2)
+        self.assertEqual(census["queues"][other]["active_roots"], 3)
+        self.assertEqual(out["active_root_sessions"], 5)
+        self.assertEqual(out["cap_room"], 31)
+        self.assertEqual(out["candidates"], [])
+        fetch_sessions.assert_called_once_with()
+        fetch_active.assert_called_once_with()
+        self.assertEqual(claimed.call_count, len(poll.QUEUES))
+        self.assertEqual(handed_off.call_count, len(poll.QUEUES))
+
+    def test_exclusions(self):
+        sessions = [
+            root(id="live"),
+            root(id="child", parentID="live"),
+            root(id="scheduled", metadata={"openchamber": {"kind": "scheduled"}}),
+            root(id="idle", outcome="completed"),
+        ]
+        census = self.census(
+            sessions, {"code": self.rows(*(s["id"] for s in sessions))}
+        )
+        self.assertEqual(census["queues"]["code"]["active_session_ids"], ["live"])
+
+    def test_missing_malformed_unknown_and_failed_reads_are_incomplete(self):
+        cases = [
+            ([], {"code": self.rows("missing")}, {}, "missing_session_details"),
+            ([root()], {"code": self.rows(None)}, {}, "missing_binding"),
+            (
+                [root()],
+                {"code": [{"id": 1, "progress": "bad"}]},
+                {},
+                "malformed_binding",
+            ),
+            ([root()], {"code": self.rows([])}, {}, "malformed_binding"),
+            ([root()], {"code": []}, {"code": ["read failed"]}, "unreadable_queue"),
+            ([root()], {"code": []}, {}, "missing_binding"),
+            (
+                [root(time={"updated": "bad"})],
+                {"code": self.rows("ses_x")},
+                {},
+                "unknown_activity",
+            ),
+            (None, {"code": []}, {}, "unreadable_sessions"),
+        ]
+        for sessions, queues, errors, reason in cases:
+            with self.subTest(reason=reason):
+                census = self.census(sessions, queues, errors=errors)
+                self.assertEqual(census["status"], "incomplete")
+                self.assertIn(reason, [e["reason"] for e in census["evidence_gaps"]])
+                self.assertIsNone(census["queues"]["code"]["active_roots"])
+                self.assertNotIn("available_slots", census)
+        census = poll.summarize_queue_bound_roots(
+            [root()], None, NOW, {"code": ([], [], [])}, {}
+        )
+        self.assertIn(
+            "unreadable_active_ids", [e["reason"] for e in census["evidence_gaps"]]
+        )
+
+    def test_conflicting_queue_binding_not_attributed(self):
+        census = self.census(
+            [root()], {"code": self.rows("ses_x"), "other": self.rows("ses_x")}
+        )
+        self.assertEqual(census["status"], "incomplete")
+        self.assertEqual(census["evidence_gaps"][0]["reason"], "ambiguous_binding")
+        for queue in census["queues"].values():
+            self.assertEqual(queue["known_bound_active_roots"], 0)
+
+    def test_integration_count_sweep_preserves_operational_outputs(self):
+        for count in range(41):
+            with self.subTest(count=count):
+                sessions = [root(id=f"ses_{i}") for i in range(count)]
+                before = TestPilotCapComparison().run_main(sessions, set())
+                self.assertIn("queue_bound_active_claimant_roots", before)
+                self.assertEqual(before["cap_room"], max(0, 36 - count))
+                self.assertEqual(before["cap"], 36)
+                self.assertEqual(before["candidates"], [])
+                self.assertEqual(
+                    before["pilot_cap_comparison"]["observed_active_claimant_roots"],
+                    count,
+                )
+
+
 class TestClaimantCapAccounting(unittest.TestCase):
     """#5016, ruling `session-cap-5016`: the concurrency cap is the
     claimant's LAUNCH budget. Scheduled fleet sessions (lane runners,
@@ -1239,6 +1423,7 @@ class TestMainParallelReads(unittest.TestCase):
                 "concurrency_cap",
                 "cap_room",
                 "pilot_cap_comparison",
+                "queue_bound_active_claimant_roots",
             },
         )
         self.assertEqual(set(out["queues"]), set(poll.QUEUES))

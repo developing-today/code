@@ -199,6 +199,11 @@ describe("options resolution (v1 parity)", () => {
     expect(resolveOptions({}, { MCPX_PLUGIN_BIN: "/opt/mcpx" }).bin).toBe("/opt/mcpx");
     expect(resolveOptions({}, {}).bin).toBeUndefined();
   });
+
+  test("pinned endpoint follows the declared plugin environment setting", () => {
+    expect(resolveOptions({}, { MCPX_PLUGIN_PINNED_ENDPOINT: "1" }).pinnedEndpoint).toBe(true);
+    expect(resolveOptions({}, { MCPX_PLUGIN_PINNED_ENDPOINT: "0" }).pinnedEndpoint).toBe(false);
+  });
 });
 
 describe("discovery ladder wiring", () => {

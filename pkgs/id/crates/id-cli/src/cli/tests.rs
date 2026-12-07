@@ -3931,6 +3931,39 @@ fn test_cli_parse_host_pin_and_wake_mode() {
         }
         _ => panic!("Expected host disk-limit"),
     }
+    let cli = Cli::parse_from(["id", "host", "jurisdiction", "/data", "w", "eu"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Jurisdiction {
+            world,
+            jurisdiction,
+            json,
+            ..
+        })) => {
+            assert_eq!(world, "w");
+            assert_eq!(jurisdiction, "eu");
+            assert!(!json);
+        }
+        _ => panic!("Expected host jurisdiction"),
+    }
+    let cli = Cli::parse_from([
+        "id", "host", "region", "/data", "w", "north", "s1", "--json",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Region {
+            world,
+            region,
+            shard,
+            json,
+            ..
+        })) => {
+            assert_eq!(
+                (world.as_str(), region.as_str(), shard.as_str()),
+                ("w", "north", "s1")
+            );
+            assert!(json);
+        }
+        _ => panic!("Expected host region"),
+    }
     let cli = Cli::parse_from(["id", "host", "propose-archive", "/data", "1000"]);
     match cli.command {
         Some(Command::Host(HostCommand::ProposeArchive {

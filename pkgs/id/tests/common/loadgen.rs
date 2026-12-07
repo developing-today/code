@@ -17,16 +17,23 @@
 //!   workload + profile + scale + surface) or it is a debugging
 //!   session, not a measurement.
 //! - **Surfaces behind one trait.** [`Target`] is the surface
-//!   contract of record §2 (`InProcess` / `LocalSocket` / `Iroh`).
+//!   contract of record §2 (`InProcess` / `WebSocket` / `Iroh`).
 //!   Step 1 ships the scheduler and the `InProcess` surface (the
 //!   `world_bench` pattern: direct calls on the core types, provided
-//!   by the bench). `LocalSocket` and `Iroh` are steps 3 and 5.
+//!   by the bench). `WebSocket` and `Iroh` are steps 3 and 5.
 //! - **The generator asserts nothing.** It reports counts, errors
 //!   and latencies; verdicts belong to the consumers (#5894
 //!   baselines, #5892 scenarios). The measurement header/summary
 //!   writer of record §4 is [`report_lines`] (step 2): one header
 //!   line carrying the #5894 harness fields, one summary line per
 //!   operation family, and one run-level line.
+//! - **Adversarial profiles are generator data too** (step 4). The
+//!   `garbage` and `churn` modifiers are seeded streams
+//!   ([`GarbageStream`], [`ChurnStream`]) over an
+//!   [`OpenLoopSchedule`]; the surface renders each
+//!   input in its own framing and reports [`OfferedLoadCounts`]. The
+//!   record §5 assertion vocabulary starts with [`healthy_within`],
+//!   which returns a verdict for the scenario to assert on.
 //!
 //! This module is `std`-only on purpose: integration tests reach it
 //! through `mod common;`, benches through a `#[path]` include, and
@@ -203,6 +210,345 @@ impl MixTable {
     }
 }
 
+/// One action of the #5894 standard workloads: the rows of the
+/// standard server baseline record's §2 workload table
+/// (`doc/2026-11-08T09-55-28Z_design_standard_server_baseline/`).
+/// An action is finer than an [`OpKind`] family: W1's five identity
+/// actions all report under [`OpKind::Identity`], so the per-family
+/// summary stays the record §4 shape while a surface still knows
+/// exactly which action to perform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Action {
+    // W1 identity operations.
+    IdentityCreate,
+    ResolveByPetname,
+    ResolveByKey,
+    SignVerify,
+    RotateKey,
+    // W2 capability checks.
+    CapabilityGrant,
+    AllowedCheck,
+    DeniedCheck,
+    DelegatedCheck,
+    // W3 journal append/read, over the 2,000-entry fixture journal.
+    JournalAppend,
+    JournalFullRead,
+    JournalTailRead,
+    JournalCompact,
+    // W4 world sync.
+    WorldJoin,
+    /// Replays the scale's [`Scale::catch_up_replay_events`].
+    CatchUpReplay,
+    /// Fans one input out to the scale's connected clients.
+    LiveFanOut,
+    // W5 blob transfer.
+    BlobPutSmall,
+    BlobPutMedium,
+    BlobPutLarge,
+    BlobGetSmall,
+    BlobGetMedium,
+    BlobGetLarge,
+    /// Fetches a seeded blob from a peer; sizes round-robin over the
+    /// three W5 sizes (see [`ActionMix::blob_bytes_at`]).
+    BlobPeerFetch,
+}
+
+/// W5's small blob size, 4 KiB.
+pub const BLOB_SMALL_BYTES: usize = 4 * 1024;
+/// W5's medium blob size, 1 MiB.
+pub const BLOB_MEDIUM_BYTES: usize = 1024 * 1024;
+/// W5's large blob size, 64 MiB.
+pub const BLOB_LARGE_BYTES: usize = 64 * 1024 * 1024;
+/// The W5 sizes in the order peer fetches cycle through them.
+pub const BLOB_SIZES: [usize; 3] = [BLOB_SMALL_BYTES, BLOB_MEDIUM_BYTES, BLOB_LARGE_BYTES];
+
+impl Action {
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::IdentityCreate => "identity_create",
+            Action::ResolveByPetname => "resolve_by_petname",
+            Action::ResolveByKey => "resolve_by_key",
+            Action::SignVerify => "sign_verify",
+            Action::RotateKey => "rotate_key",
+            Action::CapabilityGrant => "capability_grant",
+            Action::AllowedCheck => "allowed_check",
+            Action::DeniedCheck => "denied_check",
+            Action::DelegatedCheck => "delegated_check",
+            Action::JournalAppend => "journal_append",
+            Action::JournalFullRead => "journal_full_read",
+            Action::JournalTailRead => "journal_tail_read",
+            Action::JournalCompact => "journal_compact",
+            Action::WorldJoin => "world_join",
+            Action::CatchUpReplay => "catch_up_replay",
+            Action::LiveFanOut => "live_fan_out",
+            Action::BlobPutSmall => "blob_put_4k",
+            Action::BlobPutMedium => "blob_put_1m",
+            Action::BlobPutLarge => "blob_put_64m",
+            Action::BlobGetSmall => "blob_get_4k",
+            Action::BlobGetMedium => "blob_get_1m",
+            Action::BlobGetLarge => "blob_get_64m",
+            Action::BlobPeerFetch => "blob_peer_fetch",
+        }
+    }
+
+    /// The summary family this action reports under.
+    pub fn family(self) -> OpKind {
+        match self {
+            Action::IdentityCreate
+            | Action::ResolveByPetname
+            | Action::ResolveByKey
+            | Action::SignVerify
+            | Action::RotateKey => OpKind::Identity,
+            Action::CapabilityGrant
+            | Action::AllowedCheck
+            | Action::DeniedCheck
+            | Action::DelegatedCheck => OpKind::CapabilityCheck,
+            Action::JournalAppend => OpKind::JournalAppend,
+            Action::JournalFullRead | Action::JournalTailRead => OpKind::JournalRead,
+            Action::JournalCompact => OpKind::JournalCompact,
+            Action::WorldJoin | Action::CatchUpReplay | Action::LiveFanOut => OpKind::WorldSync,
+            Action::BlobPutSmall | Action::BlobPutMedium | Action::BlobPutLarge => OpKind::BlobPut,
+            Action::BlobGetSmall
+            | Action::BlobGetMedium
+            | Action::BlobGetLarge
+            | Action::BlobPeerFetch => OpKind::BlobGet,
+        }
+    }
+
+    /// The fixed blob size of a W5 put or local get. `None` for
+    /// actions that carry no blob, and for a peer fetch, whose size
+    /// depends on its position ([`ActionMix::blob_bytes_at`]).
+    pub fn fixed_blob_bytes(self) -> Option<usize> {
+        match self {
+            Action::BlobPutSmall | Action::BlobGetSmall => Some(BLOB_SMALL_BYTES),
+            Action::BlobPutMedium | Action::BlobGetMedium => Some(BLOB_MEDIUM_BYTES),
+            Action::BlobPutLarge | Action::BlobGetLarge => Some(BLOB_LARGE_BYTES),
+            _ => None,
+        }
+    }
+}
+
+/// Why an action mix cannot be built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActionMixError {
+    /// Counts must sum to exactly 1,000.
+    TotalNotThousand(u32),
+    /// The same action appears twice; state its total once.
+    DuplicateAction(Action),
+    /// A family's actions are not adjacent, so the family stream
+    /// ([`ActionMix::family_mix`]) could not agree with the action
+    /// stream position by position.
+    SplitFamily(OpKind),
+}
+
+impl fmt::Display for ActionMixError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ActionMixError::TotalNotThousand(total) => {
+                write!(f, "action counts sum to {total}, not 1000")
+            }
+            ActionMixError::DuplicateAction(action) => {
+                write!(f, "mix states {} twice", action.name())
+            }
+            ActionMixError::SplitFamily(kind) => {
+                write!(f, "the {} actions are not adjacent", kind.name())
+            }
+        }
+    }
+}
+
+impl std::error::Error for ActionMixError {}
+
+/// The operation selector for a standard workload: exact action
+/// counts per 1,000 measured operations, in the same pure,
+/// index-driven shape as [`MixTable`]. Position `i` is decided by
+/// `i % 1000` walking the table in declaration order, so the stream
+/// is periodic and needs no seed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionMix {
+    entries: Vec<(Action, u32)>,
+}
+
+impl ActionMix {
+    /// # Errors
+    ///
+    /// Fails unless the counts sum to exactly 1,000, no action is
+    /// stated twice, and each family's actions are adjacent.
+    pub fn new(entries: &[(Action, u32)]) -> Result<Self, ActionMixError> {
+        let mut total = 0u32;
+        let mut seen: Vec<Action> = Vec::new();
+        let mut closed: Vec<OpKind> = Vec::new();
+        let mut current: Option<OpKind> = None;
+        for &(action, count) in entries {
+            if seen.contains(&action) {
+                return Err(ActionMixError::DuplicateAction(action));
+            }
+            seen.push(action);
+            let family = action.family();
+            if current != Some(family) {
+                if closed.contains(&family) {
+                    return Err(ActionMixError::SplitFamily(family));
+                }
+                if let Some(previous) = current {
+                    closed.push(previous);
+                }
+                current = Some(family);
+            }
+            total = total.saturating_add(count);
+        }
+        if total != 1_000 {
+            return Err(ActionMixError::TotalNotThousand(total));
+        }
+        Ok(Self {
+            entries: entries.to_vec(),
+        })
+    }
+
+    /// The action at stream position `index`. Pure: the same index
+    /// always yields the same action.
+    pub fn action_at(&self, index: u64) -> Action {
+        self.locate(index).0
+    }
+
+    /// The declared count per 1,000 ops for an action (0 if absent).
+    pub fn count(&self, action: Action) -> u32 {
+        self.entries
+            .iter()
+            .find(|&&(a, _)| a == action)
+            .map_or(0, |&(_, c)| c)
+    }
+
+    /// The per-family mix this selector reports under. Its
+    /// [`MixTable::op_at`] equals `action_at(i).family()` at every
+    /// position, so a run over the family table and a surface acting
+    /// on the action stream agree on every operation.
+    pub fn family_mix(&self) -> MixTable {
+        let mut families: Vec<(OpKind, u32)> = Vec::new();
+        for &(action, count) in &self.entries {
+            match families.last_mut() {
+                Some((kind, total)) if *kind == action.family() => *total += count,
+                _ => families.push((action.family(), count)),
+            }
+        }
+        MixTable { entries: families }
+    }
+
+    /// The blob size of the operation at `index`, if it moves one.
+    /// Puts and local gets have their action's fixed size. Peer
+    /// fetches cycle through [`BLOB_SIZES`] by their position within
+    /// the period, so 20 fetches per 1,000 split 7 small, 7 medium
+    /// and 6 large.
+    pub fn blob_bytes_at(&self, index: u64) -> Option<usize> {
+        let (action, offset) = self.locate(index);
+        match action {
+            Action::BlobPeerFetch => {
+                let slot = usize::try_from(offset % 3).unwrap_or(0);
+                Some(BLOB_SIZES[slot])
+            }
+            other => other.fixed_blob_bytes(),
+        }
+    }
+
+    /// The action at `index` and its offset within that action's
+    /// block of the period.
+    fn locate(&self, index: u64) -> (Action, u64) {
+        let mut at = index % 1_000;
+        for &(action, count) in &self.entries {
+            if at < u64::from(count) {
+                return (action, at);
+            }
+            at -= u64::from(count);
+        }
+        // The table sums to 1,000, so some entry always claims the
+        // position; the last entry is the unreachable fallback.
+        let (action, count) = self.entries[self.entries.len() - 1];
+        (action, u64::from(count.saturating_sub(1)))
+    }
+}
+
+/// The five standard workloads of the #5894 baseline record §2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StandardWorkload {
+    W1,
+    W2,
+    W3,
+    W4,
+    W5,
+}
+
+impl StandardWorkload {
+    pub const ALL: [StandardWorkload; 5] = [
+        StandardWorkload::W1,
+        StandardWorkload::W2,
+        StandardWorkload::W3,
+        StandardWorkload::W4,
+        StandardWorkload::W5,
+    ];
+
+    /// The workload's name as run headers record it.
+    pub fn name(self) -> &'static str {
+        match self {
+            StandardWorkload::W1 => "w1_identity",
+            StandardWorkload::W2 => "w2_capability",
+            StandardWorkload::W3 => "w3_journal",
+            StandardWorkload::W4 => "w4_world_sync",
+            StandardWorkload::W5 => "w5_blob_transfer",
+        }
+    }
+
+    /// The record's action counts per 1,000 measured operations,
+    /// verbatim. Changing one is a MAJOR baseline version event
+    /// under #5894 and a [`GENERATOR_VERSION`] event here.
+    pub fn entries(self) -> &'static [(Action, u32)] {
+        match self {
+            StandardWorkload::W1 => &[
+                (Action::IdentityCreate, 50),
+                (Action::ResolveByPetname, 250),
+                (Action::ResolveByKey, 250),
+                (Action::SignVerify, 400),
+                (Action::RotateKey, 50),
+            ],
+            StandardWorkload::W2 => &[
+                (Action::CapabilityGrant, 100),
+                (Action::AllowedCheck, 500),
+                (Action::DeniedCheck, 300),
+                (Action::DelegatedCheck, 100),
+            ],
+            StandardWorkload::W3 => &[
+                (Action::JournalAppend, 600),
+                (Action::JournalFullRead, 100),
+                (Action::JournalTailRead, 250),
+                (Action::JournalCompact, 50),
+            ],
+            StandardWorkload::W4 => &[
+                (Action::WorldJoin, 100),
+                (Action::CatchUpReplay, 100),
+                (Action::LiveFanOut, 800),
+            ],
+            // Puts first, then local gets and peer fetches, so each
+            // family is one adjacent block.
+            StandardWorkload::W5 => &[
+                (Action::BlobPutSmall, 400),
+                (Action::BlobPutMedium, 80),
+                (Action::BlobPutLarge, 10),
+                (Action::BlobGetSmall, 400),
+                (Action::BlobGetMedium, 80),
+                (Action::BlobGetLarge, 10),
+                (Action::BlobPeerFetch, 20),
+            ],
+        }
+    }
+
+    /// The workload's operation selector. The tables in
+    /// [`Self::entries`] are fixed, and the tests check that each one
+    /// passes [`ActionMix::new`], so this skips the check.
+    pub fn mix(self) -> ActionMix {
+        ActionMix {
+            entries: self.entries().to_vec(),
+        }
+    }
+}
+
 /// The seeded payload corpus (record decision 4): payloads are
 /// generated from the run's seed, never fetched, so a run's traffic
 /// is a pure function of (seed, actor, op index).
@@ -346,11 +692,250 @@ impl Profile {
     }
 }
 
+/// The `garbage` modifier's invalid inputs (record §3: "malformed
+/// frames, wrong-version handshakes, truncated messages"; #5892
+/// scenario row 2, "truncated/invalid encodings" and the
+/// `M_bytes + 1` case). The generator picks the case; the surface
+/// renders it in its own framing, so one schedule drives every
+/// surface. Wrong-version handshakes are a connect-time case and
+/// arrive with the churn modifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GarbageCase {
+    /// A valid frame cut short.
+    Truncated,
+    /// Bytes that do not parse as the surface's encoding at all.
+    NotEncoded,
+    /// Well-formed encoding naming an operation the protocol lacks.
+    UnknownOperation,
+    /// A valid frame padded to one byte over the surface's cap.
+    AboveCap,
+}
+
+impl GarbageCase {
+    pub const ALL: [Self; 4] = [
+        Self::Truncated,
+        Self::NotEncoded,
+        Self::UnknownOperation,
+        Self::AboveCap,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Truncated => "truncated",
+            Self::NotEncoded => "not_encoded",
+            Self::UnknownOperation => "unknown_operation",
+            Self::AboveCap => "above_cap",
+        }
+    }
+}
+
+/// One offered input of a `garbage` stream. Valid inputs include
+/// the two in-cap boundary sizes (#5892 row 2: `M_bytes - 1` and
+/// `M_bytes` "follow normal semantics").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferedInput {
+    /// A valid operation at its natural size.
+    Valid,
+    /// A valid operation padded to exactly this many bytes.
+    ValidAtSize(usize),
+    Invalid(GarbageCase),
+}
+
+impl OfferedInput {
+    pub const fn is_valid(self) -> bool {
+        !matches!(self, Self::Invalid(_))
+    }
+}
+
+/// The deterministic input stream of the `garbage` modifier: a pure
+/// function of (seed, offer index), like the corpus. Every
+/// `invalid_every`-th offer is invalid (the catalogue's "1 in 10"),
+/// its case drawn from the seed; two fixed slots per
+/// `boundary_period` carry the in-cap boundary sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GarbageStream {
+    pub seed: u64,
+    pub invalid_every: u64,
+    /// The surface's frame cap in bytes (`M_bytes`).
+    pub cap: usize,
+    /// Offers per boundary cycle: slot 0 is `cap - 1` bytes, the
+    /// middle slot is exactly `cap`.
+    pub boundary_period: u64,
+}
+
+impl GarbageStream {
+    pub fn input_at(&self, index: u64) -> OfferedInput {
+        if self.invalid_every > 0 && index % self.invalid_every == self.invalid_every - 1 {
+            let draw = SplitMix64::new(
+                self.seed ^ 0x6A4B_A6E0_0000_0000 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            )
+            .next_u64();
+            let cases = GarbageCase::ALL;
+            let pick = usize::try_from(draw % u64::try_from(cases.len()).unwrap_or(1)).unwrap_or(0);
+            return OfferedInput::Invalid(cases[pick]);
+        }
+        if self.boundary_period > 1 {
+            let slot = index % self.boundary_period;
+            if slot == 0 {
+                return OfferedInput::ValidAtSize(self.cap.saturating_sub(1));
+            }
+            if slot == self.boundary_period / 2 {
+                return OfferedInput::ValidAtSize(self.cap);
+            }
+        }
+        OfferedInput::Valid
+    }
+}
+
+/// Pad a JSON text with trailing whitespace to exactly `len` bytes.
+/// JSON allows trailing whitespace, so the padded frame keeps its
+/// meaning: the size changes, the operation does not. Returns `None`
+/// when the frame is already longer than `len`.
+pub fn pad_json_to(frame: &str, len: usize) -> Option<String> {
+    let pad = len.checked_sub(frame.len())?;
+    let mut out = String::with_capacity(len);
+    out.push_str(frame);
+    out.extend(std::iter::repeat_n(' ', pad));
+    Some(out)
+}
+
+/// The `churn` modifier's session lifecycles (record §3: "connection
+/// open/close floods, short-lived sessions"; #5892 scenario row 1).
+/// Each offered attempt opens a fresh connection and ends it one of
+/// these ways; the surface maps them onto its own handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ChurnCase {
+    /// Complete the surface's join, then close cleanly.
+    JoinThenClose,
+    /// Open the transport, then close before joining.
+    OpenThenClose,
+    /// Complete the join, then drop the connection without a close.
+    JoinThenDrop,
+}
+
+impl ChurnCase {
+    pub const ALL: [Self; 3] = [Self::JoinThenClose, Self::OpenThenClose, Self::JoinThenDrop];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::JoinThenClose => "join_then_close",
+            Self::OpenThenClose => "open_then_close",
+            Self::JoinThenDrop => "join_then_drop",
+        }
+    }
+}
+
+/// The deterministic attempt stream of the `churn` modifier: a pure
+/// function of (seed, attempt index), like the corpus and the garbage
+/// stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChurnStream {
+    pub seed: u64,
+}
+
+impl ChurnStream {
+    pub fn case_at(self, index: u64) -> ChurnCase {
+        let draw = SplitMix64::new(
+            self.seed ^ 0xC4A2_0000_0000_0000 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        )
+        .next_u64();
+        let cases = ChurnCase::ALL;
+        let pick = usize::try_from(draw % u64::try_from(cases.len()).unwrap_or(1)).unwrap_or(0);
+        cases[pick]
+    }
+}
+
+/// An open-loop offered-load schedule (record §1; #5892: "submits at
+/// the configured rate without slowing down in response to
+/// rejects"). Offer `i` is due `i / rate` seconds after the phase
+/// starts, whatever happened to offer `i - 1`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenLoopSchedule {
+    pub rate_per_sec: f64,
+    pub duration: Duration,
+}
+
+impl OpenLoopSchedule {
+    /// Offers in the phase: every offer due strictly before its end.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn offers(&self) -> u64 {
+        if self.rate_per_sec <= 0.0 {
+            return 0;
+        }
+        // Offers are due at 0, 1/rate, …; one due exactly at the end
+        // belongs to the next phase, hence the ceiling. The product is
+        // a non-negative count bounded by the phase.
+        (self.duration.as_secs_f64() * self.rate_per_sec).ceil() as u64
+    }
+
+    pub fn due_at(&self, index: u64) -> Duration {
+        #[allow(clippy::cast_precision_loss)]
+        let offset = index as f64 / self.rate_per_sec;
+        Duration::from_secs_f64(offset)
+    }
+}
+
+/// What an open-loop phase did with its offers (#5892: "records
+/// offered/admitted/rejected/completed counts"), split so a scenario
+/// can tell a correct refusal from a wrong answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfferedLoadCounts {
+    pub offered: u64,
+    /// Valid inputs answered normally.
+    pub admitted: u64,
+    /// Invalid inputs refused at the boundary, as expected.
+    pub rejected: u64,
+    /// Valid inputs refused, or invalid inputs answered as if valid.
+    pub misjudged: u64,
+    /// Offers with no answer before the drain deadline.
+    pub unanswered: u64,
+    /// Refusals per input case, by the case's recorded name.
+    pub rejected_by_case: BTreeMap<&'static str, u64>,
+}
+
+impl OfferedLoadCounts {
+    pub fn summary_line(&self) -> String {
+        let mut line = format!(
+            "loadgen-offered offered={} admitted={} rejected={} misjudged={} unanswered={}",
+            self.offered, self.admitted, self.rejected, self.misjudged, self.unanswered,
+        );
+        for (case, count) in &self.rejected_by_case {
+            let _ = write!(line, " rejected_{case}={count}");
+        }
+        line
+    }
+}
+
+/// The record §5 `healthy_within(<duration>)` assertion: retry the
+/// honest probe until it succeeds or the window closes. Returns how
+/// long recovery took, or the last probe failure.
+///
+/// # Errors
+///
+/// The probe's last error when it never succeeded inside `window`.
+pub fn healthy_within(
+    window: Duration,
+    retry_gap: Duration,
+    mut probe: impl FnMut() -> Result<(), OpError>,
+) -> Result<Duration, OpError> {
+    let start = std::time::Instant::now();
+    loop {
+        let last = match probe() {
+            Ok(()) => return Ok(start.elapsed()),
+            Err(error) => error,
+        };
+        if start.elapsed() + retry_gap > window {
+            return Err(last);
+        }
+        std::thread::sleep(retry_gap);
+    }
+}
+
 /// The interface surface a run drives (record §2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     InProcess,
-    LocalSocket,
+    WebSocket,
     Iroh,
 }
 
@@ -358,7 +943,7 @@ impl Surface {
     pub fn name(self) -> &'static str {
         match self {
             Surface::InProcess => "in_process",
-            Surface::LocalSocket => "local_socket",
+            Surface::WebSocket => "websocket",
             Surface::Iroh => "iroh",
         }
     }
@@ -984,6 +1569,149 @@ mod tests {
     }
 
     #[test]
+    fn standard_workloads_are_the_baseline_record_table() {
+        // Oracle: the #5894 baseline record §2 table, copied here
+        // independently of `StandardWorkload::entries`.
+        let expected: [(StandardWorkload, &[(&str, u32)]); 5] = [
+            (
+                StandardWorkload::W1,
+                &[
+                    ("identity_create", 50),
+                    ("resolve_by_petname", 250),
+                    ("resolve_by_key", 250),
+                    ("sign_verify", 400),
+                    ("rotate_key", 50),
+                ],
+            ),
+            (
+                StandardWorkload::W2,
+                &[
+                    ("capability_grant", 100),
+                    ("allowed_check", 500),
+                    ("denied_check", 300),
+                    ("delegated_check", 100),
+                ],
+            ),
+            (
+                StandardWorkload::W3,
+                &[
+                    ("journal_append", 600),
+                    ("journal_full_read", 100),
+                    ("journal_tail_read", 250),
+                    ("journal_compact", 50),
+                ],
+            ),
+            (
+                StandardWorkload::W4,
+                &[
+                    ("world_join", 100),
+                    ("catch_up_replay", 100),
+                    ("live_fan_out", 800),
+                ],
+            ),
+            (
+                StandardWorkload::W5,
+                &[
+                    ("blob_put_4k", 400),
+                    ("blob_put_1m", 80),
+                    ("blob_put_64m", 10),
+                    ("blob_get_4k", 400),
+                    ("blob_get_1m", 80),
+                    ("blob_get_64m", 10),
+                    ("blob_peer_fetch", 20),
+                ],
+            ),
+        ];
+        for (workload, rows) in expected {
+            ActionMix::new(workload.entries()).unwrap();
+            let mix = workload.mix();
+            let mut counted: BTreeMap<&str, u32> = BTreeMap::new();
+            for i in 0..1_000 {
+                *counted.entry(mix.action_at(i).name()).or_insert(0) += 1;
+            }
+            let want: BTreeMap<&str, u32> = rows.iter().copied().collect();
+            assert_eq!(counted, want, "{}", workload.name());
+            for &(action, count) in workload.entries() {
+                assert_eq!(mix.count(action), count);
+            }
+        }
+    }
+
+    #[test]
+    fn action_stream_agrees_with_its_family_table() {
+        for workload in StandardWorkload::ALL {
+            let mix = workload.mix();
+            let families = mix.family_mix();
+            let total: u32 = OpKind::ALL.iter().map(|&k| families.count(k)).sum();
+            assert_eq!(total, 1_000);
+            for i in 0..2_000 {
+                assert_eq!(
+                    mix.action_at(i).family(),
+                    families.op_at(i),
+                    "{} at {i}",
+                    workload.name()
+                );
+                assert_eq!(mix.action_at(i), mix.action_at(i + 1_000));
+            }
+        }
+        let w3 = StandardWorkload::W3.mix().family_mix();
+        assert_eq!(w3.count(OpKind::JournalAppend), 600);
+        assert_eq!(w3.count(OpKind::JournalRead), 350);
+        assert_eq!(w3.count(OpKind::JournalCompact), 50);
+    }
+
+    #[test]
+    fn w5_blob_sizes_follow_the_record() {
+        let mix = StandardWorkload::W5.mix();
+        let mut by_size: BTreeMap<(OpKind, usize), u32> = BTreeMap::new();
+        let mut peer: BTreeMap<usize, u32> = BTreeMap::new();
+        for i in 0..1_000 {
+            let size = mix.blob_bytes_at(i).unwrap();
+            *by_size
+                .entry((mix.action_at(i).family(), size))
+                .or_insert(0) += 1;
+            if mix.action_at(i) == Action::BlobPeerFetch {
+                *peer.entry(size).or_insert(0) += 1;
+            }
+        }
+        // The bounded W5 fixture: ten 64 MiB puts and ten 64 MiB
+        // local gets per 1,000, plus the large share of peer fetches.
+        assert_eq!(by_size[&(OpKind::BlobPut, BLOB_LARGE_BYTES)], 10);
+        assert_eq!(by_size[&(OpKind::BlobPut, BLOB_MEDIUM_BYTES)], 80);
+        assert_eq!(by_size[&(OpKind::BlobPut, BLOB_SMALL_BYTES)], 400);
+        assert_eq!(
+            peer,
+            BTreeMap::from([
+                (BLOB_SMALL_BYTES, 7),
+                (BLOB_MEDIUM_BYTES, 7),
+                (BLOB_LARGE_BYTES, 6)
+            ])
+        );
+        assert_eq!(by_size[&(OpKind::BlobGet, BLOB_LARGE_BYTES)], 16);
+        assert_eq!(StandardWorkload::W1.mix().blob_bytes_at(0), None);
+    }
+
+    #[test]
+    fn action_mix_rejects_bad_tables() {
+        assert_eq!(
+            ActionMix::new(&[(Action::JournalAppend, 999)]),
+            Err(ActionMixError::TotalNotThousand(999))
+        );
+        assert_eq!(
+            ActionMix::new(&[(Action::JournalAppend, 500), (Action::JournalAppend, 500)]),
+            Err(ActionMixError::DuplicateAction(Action::JournalAppend))
+        );
+        assert_eq!(
+            ActionMix::new(&[
+                (Action::BlobPutSmall, 400),
+                (Action::BlobGetSmall, 400),
+                (Action::BlobPutMedium, 200),
+            ]),
+            Err(ActionMixError::SplitFamily(OpKind::BlobPut))
+        );
+    }
+
+    #[test]
     fn corpus_is_deterministic_per_seed() {
         // The acceptance invariant of #8307: same seed, same
         // workload sequence — the corpus is part of that sequence.
@@ -1344,10 +2072,11 @@ mod tests {
     #[test]
     fn honest_spec_takes_its_actors_from_the_scale() {
         let workload = spec(1).workload;
-        let honest = RunSpec::honest(11, workload, Scale::S1, Surface::LocalSocket);
+        let honest = RunSpec::honest(11, workload, Scale::S1, Surface::WebSocket);
         assert_eq!(honest.actors, 32);
         assert_eq!(honest.scale, "S1");
         assert_eq!(honest.profile, Profile::honest("honest-s1"));
+        assert_eq!(Surface::WebSocket.name(), "websocket");
         let header = honest.header_line();
         for field in [
             "scale=S1",

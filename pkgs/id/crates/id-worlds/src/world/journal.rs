@@ -8,6 +8,7 @@
 //! re-exported from [`crate::world`], so every public path is unchanged.
 
 use std::io::Read;
+use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,10 @@ pub enum CoordinatorJournalEntry {
         source_region: String,
         /// Region the entity enters.
         target_region: String,
+        /// Explicit catalog-derived destination jurisdiction. Absent in legacy
+        /// journals; never inferred from a region name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destination_jurisdiction: Option<String>,
         /// Owner epoch the coordinator expects at the source.
         expected_owner_epoch: u64,
         /// Region-map epoch observed when the transfer was requested.
@@ -280,6 +285,14 @@ pub enum JournalEntry {
         /// Unix milliseconds of the admission, from the world clock.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at_ms: Option<u64>,
+    },
+    /// Explicit governance assignment, immutable for this participant. `None`
+    /// is trusted root bootstrap; `Some` names a prior attenuating grant.
+    /// Requires [`JOURNAL_VERSION_GOVERNANCE_GRANTS`].
+    GovernanceGranted {
+        participant_id: u64,
+        scopes: id_caps::governance::GovernanceScopes,
+        delegated_by: Option<u64>,
     },
     /// A builder-scoped participant installed a program. Journal-only: it is
     /// the audit record for the builder authority, written alongside the
@@ -1253,10 +1266,14 @@ pub const JOURNAL_VERSION_INSTALL_POLICY: u32 = 26;
 /// one must be refused at the header check instead.
 pub const JOURNAL_VERSION_MEMBERSHIP: u32 = 27;
 
+/// Version 28: explicit participant governance assignments (#18842).
+/// Older readers must refuse rather than discard a grant's ancestry.
+pub const JOURNAL_VERSION_GOVERNANCE_GRANTS: u32 = 28;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_MEMBERSHIP;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_GOVERNANCE_GRANTS;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1395,6 +1412,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         }
         JournalEntry::InstallPolicySet { .. } => JOURNAL_VERSION_INSTALL_POLICY,
         JournalEntry::Expelled { .. } | JournalEntry::Admitted { .. } => JOURNAL_VERSION_MEMBERSHIP,
+        JournalEntry::GovernanceGranted { .. } => JOURNAL_VERSION_GOVERNANCE_GRANTS,
         JournalEntry::Checkpoint {
             transfers,
             lease,
@@ -1566,6 +1584,21 @@ pub enum JournalAckMode {
 /// as that mode's documented bound, and never ahead of the journal
 /// itself.
 pub trait WorldJournal: Send + 'static {
+    /// The directory for host-private durable sidecars, when this journal is
+    /// file-backed. These files are not journal events and are not included
+    /// in participant-visible replication snapshots.
+    fn host_private_state_dir(&self) -> Option<&Path> {
+        None
+    }
+
+    /// Synced journal cursor used to fence host-private function checkpoints.
+    #[cfg(feature = "sandbox-exec")]
+    fn function_tick_position(
+        &mut self,
+    ) -> Result<crate::world_store::FunctionTickJournalPosition> {
+        anyhow::bail!("journal does not support private function runtime durability")
+    }
+
     /// The acknowledgement mode this journal runs (see
     /// [`JournalAckMode`]). The default is [`JournalAckMode::Sync`],
     /// the original durability-before-ack contract; a journal that

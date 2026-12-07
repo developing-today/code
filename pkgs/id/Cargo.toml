@@ -115,6 +115,9 @@ dht = ["id-sync/dht", "id-cli/dht"]
 # Rust client, pinned to the harness server version (harness.rs). Off by
 # default so normal builds do not link the client native tb_client library.
 currency-poc-tb = ["dep:tigerbeetle"]
+# Explicitly opt in to the durable currency-registry Postgres adapter.
+# Ordinary `id` builds keep Postgres out of their dependency graph.
+currency-registry-postgres = ["id-currency-registry/postgres"]
 
 [dependencies]
 num-bigint = { version = "0.5.1", optional = true }

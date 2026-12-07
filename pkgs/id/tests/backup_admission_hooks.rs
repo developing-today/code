@@ -190,7 +190,7 @@ fn backup_hooks_order_deterministically_and_outbox_retries_after_commit() {
     assert!(store.record(&alice_pub).is_some());
 
     fail.store(false, Ordering::SeqCst);
-    assert!(adm.pipeline().retry_outbox().is_empty());
+    assert!(adm.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
 }
 

@@ -211,6 +211,7 @@ pub use id_events::admission as events_admission;
 pub use id_events::attestation;
 pub mod backup;
 pub mod bench_ack_mode;
+pub mod bench_only_filter;
 pub mod blob_gate;
 #[cfg(feature = "world-state")]
 pub mod boards;
@@ -300,6 +301,8 @@ pub use id_store::store;
 pub use id_store::turso;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::guest_burn;
+#[cfg(feature = "world-state")]
+pub use id_worlds::program_bundle;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::sandbox;
 #[cfg(feature = "world-state")]

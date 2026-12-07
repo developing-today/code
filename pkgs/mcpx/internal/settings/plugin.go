@@ -96,6 +96,12 @@ func pluginSettings() []Setting {
 				"more than one daemon and somebody may want to choose.",
 		},
 		{
+			Path: "plugin.pinnedEndpoint", Kind: KindBool, Default: defaults.Flag(defaults.PluginPinnedEndpoint),
+			Scope: ScopePlugin,
+			Name:  "Pin the daemon endpoint", Short: "refuse daemon selection for a surface-bound session",
+			Long: "When a trusted process or session supplies a per-surface endpoint, refuse daemon_select and daemon_pick so the session cannot switch to another identity.",
+		},
+		{
 			Path: "plugin.disabledTools", Kind: KindList, Default: "",
 			Scope: ScopePlugin, Repeatable: true,
 			Name: "Disabled tools", Short: "model-facing mcpx tools hidden from every session",

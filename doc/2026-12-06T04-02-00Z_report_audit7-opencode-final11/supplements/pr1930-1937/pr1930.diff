@@ -1,0 +1,239 @@
+diff --git a/packages/ai/src/providers/vibe-auth.ts b/packages/ai/src/providers/vibe-auth.ts
+index de443e2f43bd5..0c61cdcfc57f5 100644
+--- a/packages/ai/src/providers/vibe-auth.ts
++++ b/packages/ai/src/providers/vibe-auth.ts
+@@ -222,7 +222,8 @@ export const resolveApiKey = async (sources: CredentialSources = {}): Promise<st
+ let cached: string | undefined
+ let inflight: Promise<string> | undefined
+ 
+-/** Drop the in-memory credential (re-resolve on next use). */
++/** Drop the in-memory credential (re-resolve on next use). Production
++ * caller: the Vibe route's transport, on a 401 (#1900). */
+ export const invalidate = () => {
+   cached = undefined
+   inflight = undefined
+diff --git a/packages/ai/src/providers/vibe.ts b/packages/ai/src/providers/vibe.ts
+index d2c6dcd0fefe8..15cd312a8df9e 100644
+--- a/packages/ai/src/providers/vibe.ts
++++ b/packages/ai/src/providers/vibe.ts
+@@ -21,10 +21,12 @@
+ // an env key wins the binary-faithful resolution and spends its own
+ // budget (that collision burned the account API pool on 2026-11-05
+ // and walled the mistral-plan route; root cause on #1653).
++import { Effect } from "effect"
+ import type { ProviderPackage } from "../provider-package.js"
+ import { MistralChat } from "../protocols/mistral-chat.js"
+ import { Auth } from "../route/auth.js"
+ import type { RouteDefaultsInput } from "../route/client.js"
++import { HttpTransport, type Transport, type TransportPrepareInput } from "../route/transport/index.js"
+ import { mergeJsonRecords, ProviderID, type ModelID } from "../schema/index.js"
+ import { VibeAuth, type CredentialSources } from "./vibe-auth.js"
+ 
+@@ -131,6 +133,59 @@ const withPresetDefaults = (input: Config, modelID: string): Config => {
+   }
+ }
+ 
++// =============================================================================
++// Transport: Mistral Chat SSE with Vibe's single auth retry (#1900).
++// Shape chosen for #1900 (the muse-direct/antigravity transport shape):
++// on a 401 the cached credential is invalidated, the request is
++// re-prepared so auth re-resolves the credential from its sources, and
++// the request is retried exactly once. This is VibeAuth.invalidate()'s
++// production caller: without it the process-global cache in vibe-auth
++// served a rotated or revoked key forever, so every request 401'd until
++// the host process restarted. The wrapper lives on the Vibe route only;
++// the plain mistral provider keeps the unwrapped MistralChat transport.
++// Explicit-source calls bypass the process cache (vibe-auth), so for
++// them invalidation is a no-op and re-preparation re-reads the sources.
++// =============================================================================
++const sse = MistralChat.httpTransport
++
++const isUnauthorized = (error: { readonly reason: { readonly _tag: string } }) =>
++  error.reason._tag === "Authentication" &&
++  (error.reason as { http?: { status?: number } }).http?.status === 401
++
++// The MistralChat route's Prepared type is the SSE transport's own, so
++// the prepare input (needed to re-prepare on a 401) cannot ride inside
++// the prepared value the way the muse-direct/antigravity transports
++// carry it; it is keyed by the prepared instance instead.
++const prepareInputs = new WeakMap<
++  HttpTransport.HttpPrepared<string>,
++  TransportPrepareInput<MistralChat.MistralBody>
++>()
++
++export const transport: Transport<MistralChat.MistralBody, HttpTransport.HttpPrepared<string>, string> = {
++  id: sse.id,
++  prepare: (input) =>
++    sse.prepare(input).pipe(
++      Effect.tap((http) =>
++        Effect.sync(() => {
++          prepareInputs.set(http, input)
++        }),
++      ),
++    ),
++  execute: (prepared, request, runtime, options) =>
++    Effect.gen(function* () {
++      const first = yield* Effect.result(sse.execute(prepared, request, runtime, options))
++      if (first._tag === "Success") return first.success
++      if (!isUnauthorized(first.failure)) return yield* first.failure
++      const input = prepareInputs.get(prepared)
++      if (!input) return yield* first.failure
++      VibeAuth.invalidate()
++      const retried = yield* sse
++        .prepare(input)
++        .pipe(Effect.flatMap((http) => sse.execute(http, request, runtime, options)))
++      return retried
++    }),
++}
++
+ const configuredRoute = (input: Config) => {
+   const { baseURL, auth, apiKey, sources, http, ...rest } = input
+   return MistralChat.route.with({
+@@ -138,6 +193,7 @@ const configuredRoute = (input: Config) => {
+     provider: id,
+     endpoint: { baseURL: baseURL ?? MistralChat.DEFAULT_BASE_URL },
+     auth: VibeAuth.vibeAuth({ auth, apiKey, sources }),
++    transport,
+     // The attribution stamp rides as a route-default http.body overlay,
+     // UNDER caller config: route defaults merge under model/request
+     // http options, and the transport overlays the merged http.body
+diff --git a/packages/ai/test/provider/vibe-auth.test.ts b/packages/ai/test/provider/vibe-auth.test.ts
+index ef844c8d64ee8..33a5314851a64 100644
+--- a/packages/ai/test/provider/vibe-auth.test.ts
++++ b/packages/ai/test/provider/vibe-auth.test.ts
+@@ -7,6 +7,7 @@ import {
+   KEYRING_SERVICE,
+   LEGACY_KEYRING_SERVICE,
+   NOT_SIGNED_IN_MESSAGE,
++  invalidate,
+   parseDotEnv,
+   resolveApiKey,
+   vibeAuth,
+@@ -214,3 +215,49 @@ describe("resolveApiKey — shadow diagnostic (#1809)", () => {
+     expect(seen).toEqual([])
+   })
+ })
++
++describe("vibeAuth - process cache and invalidate (#1900)", () => {
++  const apply = (auth: ReturnType<typeof vibeAuth>) =>
++    Effect.runPromise(
++      auth.apply({
++        request: {},
++        method: "POST",
++        url: "https://api.mistral.ai/v1/chat/completions",
++        body: "{}",
++        headers: Headers.fromInput({}),
++      }),
++    )
++
++  test("no-source calls serve the cache until invalidate(), then re-resolve the rotated key", async () => {
++    const original = process.env[API_KEY_ENV_VAR]
++    invalidate()
++    try {
++      process.env[API_KEY_ENV_VAR] = "key-A"
++      const first = await apply(vibeAuth({}))
++      expect(first.authorization).toBe("Bearer " + "key-A")
++      // Rotation alone does not take effect: the cache is process-global.
++      process.env[API_KEY_ENV_VAR] = "key-B"
++      const stale = await apply(vibeAuth({}))
++      expect(stale.authorization).toBe("Bearer " + "key-A")
++      // The trigger the transport fires on a 401: after invalidate() the
++      // rotated key is resolved and the pre-rotation key is not sent again.
++      invalidate()
++      const recovered = await apply(vibeAuth({}))
++      expect(recovered.authorization).toBe("Bearer " + "key-B")
++    } finally {
++      if (original === undefined) delete process.env[API_KEY_ENV_VAR]
++      else process.env[API_KEY_ENV_VAR] = original
++      invalidate()
++    }
++  })
++
++  test("explicit-source calls bypass the process cache, as before", async () => {
++    const env: Record<string, string | undefined> = { [API_KEY_ENV_VAR]: "source-A" }
++    const sources: CredentialSources = { env, readFile: noFile, keyringLookup: async () => undefined }
++    const first = await apply(vibeAuth({ sources }))
++    expect(first.authorization).toBe("Bearer " + "source-A")
++    env[API_KEY_ENV_VAR] = "source-B"
++    const second = await apply(vibeAuth({ sources }))
++    expect(second.authorization).toBe("Bearer " + "source-B")
++  })
++})
+diff --git a/packages/ai/test/provider/vibe.test.ts b/packages/ai/test/provider/vibe.test.ts
+index 204888405e822..70c4ae1a0f804 100644
+--- a/packages/ai/test/provider/vibe.test.ts
++++ b/packages/ai/test/provider/vibe.test.ts
+@@ -260,3 +260,73 @@ it.effect("absent credential fails with the not-signed-in guidance, before any r
+     if (result._tag === "Failure") expect(JSON.stringify(result.failure)).toContain("vibe --setup")
+   }),
+ )
++
++// #1900 oracle: the muse-direct/antigravity transport shape. A 401 means
++// the cached credential is dead (rotated/revoked): the transport
++// invalidates it, re-prepares so auth re-resolves, and retries exactly
++// once - the pre-rotation key must not be sent again after the trigger.
++it.effect("a 401 invalidates the credential, re-resolves the rotated key, and retries exactly once", () =>
++  Effect.gen(function* () {
++    const env: Record<string, string | undefined> = { MISTRAL_API_KEY: "stale-key" }
++    const rotated = Vibe.configure({
++      sources: { env, readFile: () => undefined, keyringLookup: async () => undefined },
++    }).model("mistral-vibe-cli-latest")
++    const calls: Array<{ headers: Headers }> = []
++    const seen: Array<{ method: string; url: string; headers: Headers; body: string }> = []
++    const response = yield* LLMClient.generate(LLM.request({ model: rotated, prompt: "hi" })).pipe(
++      Effect.provide(
++        dynamicResponse((input) =>
++          Effect.gen(function* () {
++            const { call, nth } = yield* observe(seen, input)
++            calls.push({ headers: call.headers })
++            if (nth === 1) {
++              // The key is rotated while the first request is in flight;
++              // Mistral rejects the stale one.
++              env.MISTRAL_API_KEY = "rotated-key"
++              return input.respond(JSON.stringify({ error: { message: "unauthorized" } }), {
++                status: 401,
++                headers: { "content-type": "application/json" },
++              })
++            }
++            return input.respond(sseEvents(chunk({ content: "recovered" }, "stop")), {
++              headers: { "content-type": "text/event-stream" },
++            })
++          }),
++        ),
++      ),
++    )
++    expect(response.text).toBe("recovered")
++    expect(calls).toHaveLength(2)
++    expect(calls[0]?.headers.get("authorization")).toBe("Bearer " + "stale-key")
++    expect(calls[1]?.headers.get("authorization")).toBe("Bearer " + "rotated-key")
++  }),
++)
++
++it.effect("a second 401 is terminal - the retry happens exactly once", () =>
++  Effect.gen(function* () {
++    const dead = Vibe.configure({
++      sources: {
++        env: { MISTRAL_API_KEY: "dead-key" },
++        readFile: () => undefined,
++        keyringLookup: async () => undefined,
++      },
++    }).model("mistral-vibe-cli-latest")
++    let calls = 0
++    const result = yield* LLMClient.generate(LLM.request({ model: dead, prompt: "hi" })).pipe(
++      Effect.provide(
++        dynamicResponse((input) =>
++          Effect.sync(() => {
++            calls += 1
++            return input.respond(JSON.stringify({ error: { message: "unauthorized" } }), {
++              status: 401,
++              headers: { "content-type": "application/json" },
++            })
++          }),
++        ),
++      ),
++      Effect.result,
++    )
++    expect(result._tag).toBe("Failure")
++    expect(calls).toBe(2)
++  }),
++)

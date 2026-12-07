@@ -10,7 +10,9 @@ mod common;
 use std::time::Duration;
 
 use common::loadgen::{
-    Actor, Corpus, MixTable, OpError, OpKind, Profile, RunSpec, Surface, Target, Workload,
+    Actor, ChurnCase, ChurnStream, Corpus, ErrorClass, GarbageCase, GarbageStream, MixTable,
+    OfferedInput, OpError, OpKind, OpenLoopSchedule, Profile, RunSpec, Surface, Target, Workload,
+    healthy_within, pad_json_to,
 };
 
 #[test]
@@ -89,4 +91,131 @@ fn same_seed_produces_the_same_workload_sequence() {
     assert_eq!(a.stream, b.stream);
     assert_eq!(summary_a, summary_b);
     assert_eq!(summary_a.ops, 3 * 40);
+}
+
+const fn garbage_stream(seed: u64) -> GarbageStream {
+    GarbageStream {
+        seed,
+        invalid_every: 10,
+        cap: 1024,
+        boundary_period: 128,
+    }
+}
+
+#[test]
+fn the_garbage_stream_is_a_pure_function_of_seed_and_index() {
+    let a: Vec<OfferedInput> = (0..3_840)
+        .map(|i| garbage_stream(0x5892).input_at(i))
+        .collect();
+    let b: Vec<OfferedInput> = (0..3_840)
+        .map(|i| garbage_stream(0x5892).input_at(i))
+        .collect();
+    assert_eq!(a, b);
+    let other: Vec<OfferedInput> = (0..3_840)
+        .map(|i| garbage_stream(0x5893).input_at(i))
+        .collect();
+    assert_ne!(a, other, "the invalid cases are drawn from the seed");
+}
+
+#[test]
+fn one_offer_in_ten_is_invalid_and_every_case_appears() {
+    let stream = garbage_stream(0x5892);
+    let inputs: Vec<OfferedInput> = (0..3_840).map(|i| stream.input_at(i)).collect();
+    for (index, input) in inputs.iter().enumerate() {
+        assert_eq!(
+            input.is_valid(),
+            index % 10 != 9,
+            "offer {index}: {input:?}"
+        );
+    }
+    for case in GarbageCase::ALL {
+        assert!(
+            inputs.contains(&OfferedInput::Invalid(case)),
+            "{} never offered in a 30-second phase",
+            case.name()
+        );
+    }
+    // The in-cap boundary sizes sit at fixed slots of each cycle.
+    assert_eq!(stream.input_at(0), OfferedInput::ValidAtSize(1_023));
+    assert_eq!(stream.input_at(64), OfferedInput::ValidAtSize(1_024));
+    assert_eq!(stream.input_at(128), OfferedInput::ValidAtSize(1_023));
+    assert_eq!(stream.input_at(1), OfferedInput::Valid);
+}
+
+#[test]
+fn padding_keeps_the_frame_and_hits_the_exact_size() {
+    let frame = r#"{"type":"info"}"#;
+    let padded = pad_json_to(frame, 64).unwrap();
+    assert_eq!(padded.len(), 64);
+    assert!(padded.starts_with(frame));
+    assert_eq!(padded.trim_end(), frame);
+    assert_eq!(pad_json_to(frame, frame.len()).unwrap(), frame);
+    assert!(pad_json_to(frame, frame.len() - 1).is_none());
+}
+
+#[test]
+fn the_open_loop_schedule_offers_at_the_rate_regardless_of_outcomes() {
+    let schedule = OpenLoopSchedule {
+        rate_per_sec: 128.0,
+        duration: Duration::from_secs(30),
+    };
+    assert_eq!(schedule.offers(), 3_840);
+    assert_eq!(schedule.due_at(0), Duration::ZERO);
+    assert_eq!(schedule.due_at(128), Duration::from_secs(1));
+    assert!(schedule.due_at(schedule.offers() - 1) < schedule.duration);
+    let idle = OpenLoopSchedule {
+        rate_per_sec: 0.0,
+        duration: Duration::from_secs(30),
+    };
+    assert_eq!(idle.offers(), 0);
+}
+
+#[test]
+fn healthy_within_retries_until_the_probe_succeeds_or_the_window_closes() {
+    let mut calls = 0;
+    let took = healthy_within(Duration::from_secs(5), Duration::from_millis(1), || {
+        calls += 1;
+        if calls < 3 {
+            Err(OpError::Failed(format!("attempt {calls}")))
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap();
+    assert_eq!(calls, 3);
+    assert!(took < Duration::from_secs(5));
+
+    let refused = || {
+        Err(OpError::Rejected {
+            class: ErrorClass::Refused,
+            message: "still down".to_owned(),
+        })
+    };
+    let error =
+        healthy_within(Duration::from_millis(20), Duration::from_millis(5), refused).unwrap_err();
+    assert_eq!(
+        error,
+        OpError::Rejected {
+            class: ErrorClass::Refused,
+            message: "still down".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn the_churn_stream_is_seeded_and_offers_every_lifecycle() {
+    let cases: Vec<ChurnCase> = (0..3_840)
+        .map(|i| ChurnStream { seed: 0x5893 }.case_at(i))
+        .collect();
+    let again: Vec<ChurnCase> = (0..3_840)
+        .map(|i| ChurnStream { seed: 0x5893 }.case_at(i))
+        .collect();
+    assert_eq!(cases, again);
+    let other: Vec<ChurnCase> = (0..3_840)
+        .map(|i| ChurnStream { seed: 0x5894 }.case_at(i))
+        .collect();
+    assert_ne!(cases, other);
+    for case in ChurnCase::ALL {
+        assert!(cases.contains(&case), "{} never offered", case.name());
+    }
 }

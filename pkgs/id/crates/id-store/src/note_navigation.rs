@@ -160,6 +160,7 @@ pub fn project_navigation_subgraph(
                 id: note_id(note.id),
                 kind: NodeKind::Note,
                 created_at: receipt_times[&note.id],
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
 
@@ -177,6 +178,7 @@ pub fn project_navigation_subgraph(
                     id: version_id(revision.id),
                     kind: NodeKind::Version,
                     created_at,
+                    disputed: false,
                 })
                 .map_err(NoteGraphError::Graph)?;
         }
@@ -196,6 +198,7 @@ pub fn project_navigation_subgraph(
                 id: actor_id(&author),
                 kind: NodeKind::Actor,
                 created_at,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
     }
@@ -208,6 +211,8 @@ pub fn project_navigation_subgraph(
                 from: note_id(note),
                 to: version.clone(),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
         graph
@@ -216,6 +221,8 @@ pub fn project_navigation_subgraph(
                 from: version,
                 to: actor_id(&author),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
     }
@@ -239,6 +246,8 @@ pub fn project_navigation_subgraph(
             from: from.clone(),
             to: to.clone(),
             created_at: receipt_times[&link.id],
+            part_anchor: None,
+            disputed: false,
         };
         reference_edges
             .entry((from, to))
@@ -287,6 +296,7 @@ fn project_fork_lineages(
                 id: fork.clone(),
                 kind: NodeKind::Fork,
                 created_at,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
         for (kind, to) in [
@@ -299,6 +309,8 @@ fn project_fork_lineages(
                     from: fork.clone(),
                     to,
                     created_at,
+                    part_anchor: None,
+                    disputed: false,
                 })
                 .map_err(NoteGraphError::Graph)?;
         }
@@ -313,6 +325,8 @@ fn project_fork_lineages(
                     from: fork.clone(),
                     to: version_id(revision.id),
                     created_at: receipt_times[&revision.id],
+                    part_anchor: None,
+                    disputed: false,
                 })
                 .map_err(NoteGraphError::Graph)?;
             let Some(next) = children.get(&revision.id).filter(|next| next.len() == 1) else {
@@ -352,6 +366,7 @@ fn project_talk_threads(
                 id: talk_id(&key.1),
                 kind,
                 created_at: receipt_times[&post.event],
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
     }
@@ -363,12 +378,16 @@ fn project_talk_threads(
                 from: talk_id(&key.1),
                 to: note_id(post.note),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             },
             Some(root) => Edge {
                 kind: EdgeKind::Contains,
                 from: talk_id(&root.1),
                 to: talk_id(&key.1),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             },
         };
         graph.insert_edge(edge).map_err(NoteGraphError::Graph)?;
@@ -378,6 +397,8 @@ fn project_talk_threads(
                 from: talk_id(&key.1),
                 to: actor_id(&post.author),
                 created_at,
+                part_anchor: None,
+                disputed: false,
             })
             .map_err(NoteGraphError::Graph)?;
     }

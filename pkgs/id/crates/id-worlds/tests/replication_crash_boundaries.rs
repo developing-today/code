@@ -34,8 +34,8 @@ use ed25519_dalek::SigningKey;
 use id_worlds::directory::Directory;
 use id_worlds::world::{
     DurableReceiver, JournalAckMode, JournalEntry, ReplicationEnvelope, SESSION_NONCE_BYTES,
-    SignedReplicationEnvelope, WorldJournal, WorldLimits, chain_base_cursor, chain_payload,
-    frame_digest, restore_replica_journal,
+    SignedReplicationEnvelope, WorldJournal, WorldLimits, WorldSnapshot, chain_base_cursor,
+    chain_payload, frame_digest, restore_replica_journal,
 };
 use id_worlds::world_limits::RuntimeLimits;
 use id_worlds::world_session::WorldService;
@@ -55,7 +55,13 @@ fn source() -> [u8; 32] {
     *source_key().verifying_key().as_bytes()
 }
 
-async fn images() -> (Vec<u8>, Vec<u8>, u32, id_worlds::world::JoinCapability) {
+async fn images() -> (
+    Vec<u8>,
+    Vec<u8>,
+    u32,
+    id_worlds::world::JoinCapability,
+    WorldSnapshot,
+) {
     let dir = TempDir::new().unwrap();
     let (service, _) = open_world(
         dir.path(),
@@ -83,11 +89,12 @@ async fn images() -> (Vec<u8>, Vec<u8>, u32, id_worlds::world::JoinCapability) {
         .await
         .unwrap();
     let new = fs::read(dir.path().join("journal.jsonl")).unwrap();
+    let expected_snapshot = service.world().snapshot(token.clone()).await.unwrap();
     service.world().shutdown().await.unwrap();
     assert!(new.starts_with(&old));
     assert!(new.len() > old.len());
     let version = header_version(&old);
-    (old, new, version, token)
+    (old, new, version, token, expected_snapshot)
 }
 
 fn header_version(bytes: &[u8]) -> u32 {
@@ -321,19 +328,8 @@ async fn assert_recovered(
 /// state as the complete pre-crash journal. No shutdown runs in the child.
 #[tokio::test]
 async fn test_writer_process_death_with_surviving_disk() {
-    let (old, new, version, token) = images().await;
+    let (old, new, version, token, expected_snapshot) = images().await;
     let hash = expected_hash(&new, Some(&token)).await;
-    let expected_snapshot = restore_replica_journal(
-        WORLD,
-        WorldLimits::default(),
-        &new,
-        &Directory::default(),
-        &BTreeSet::new(),
-    )
-    .unwrap()
-    .core
-    .snapshot(&token)
-    .unwrap();
     for cut in [
         "writer-append-sync-return",
         "writer-explicit-sync-return",
@@ -377,7 +373,7 @@ async fn test_writer_process_death_with_surviving_disk() {
 /// Conversely, a completed terminal must preserve the full new committed image.
 #[tokio::test]
 async fn test_replica_process_death_at_staging_and_terminal() {
-    let (old, new, version, token) = images().await;
+    let (old, new, version, token, _) = images().await;
     let old_hash = expected_hash(&old, Some(&token)).await;
     let new_hash = expected_hash(&new, Some(&token)).await;
     for cut in [
@@ -406,7 +402,7 @@ async fn test_replica_process_death_at_staging_and_terminal() {
 /// commit the full new image without a stale marker truncating it again.
 #[tokio::test]
 async fn test_append_pending_partial_and_complete_tail_rollback() {
-    let (old, new, version, token) = images().await;
+    let (old, new, version, token, _) = images().await;
     let old_hash = expected_hash(&old, Some(&token)).await;
     let new_hash = expected_hash(&new, Some(&token)).await;
     let tail = &new[old.len()..];
@@ -459,7 +455,7 @@ fn commit_snapshot(dir: &Path, bytes: &[u8], version: u32) {
 /// is allowed, and open removes scratch debris before interpreting the journal.
 #[tokio::test]
 async fn test_snapshot_replacement_disk_boundaries() {
-    let (old, new, version, token) = images().await;
+    let (old, new, version, token, _) = images().await;
     let old_hash = expected_hash(&old, Some(&token)).await;
     let new_hash = expected_hash(&new, Some(&token)).await;
     for prefix in 0..=new.len() {

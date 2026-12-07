@@ -8,11 +8,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
-import {
-  BridgeRevocationRegistry,
-  type BridgeOutboxHook,
-  type BridgePrepareHook,
-} from "../src/bridge-admission.ts";
+import { BridgeRevocationRegistry, type BridgeOutboxHook, type BridgePrepareHook } from "../src/bridge-admission.ts";
 import { BridgeStore, BRIDGE_SCHEMA } from "../src/bridge-store.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -26,6 +22,11 @@ import {
 } from "../src/bridge-session.ts";
 
 const BINDING = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/** A B02 snapshot header for this test's tenant, valid for an hour. */
+function freshHeader(sequence = 1, nowMs = Date.now()) {
+  return { bindingId: BINDING, sequence, issuedAtMs: nowMs - 1_000, expiresAtMs: nowMs + 3_600_000 };
+}
 
 function fakeSql() {
   const db = new DatabaseSync(":memory:");
@@ -81,7 +82,9 @@ function makeDO(env: Record<string, unknown> = {}, installEmptyB02Snapshot = tru
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
   const doA = new UserDO(state as never, { BLOBS_US: bucket, ...env } as never);
-  if (installEmptyB02Snapshot) new BridgeRevocationRegistry(new BridgeStore(sql as never)).synchronize([]);
+  if (installEmptyB02Snapshot) {
+    new BridgeRevocationRegistry(new BridgeStore(sql as never)).synchronize([], freshHeader());
+  }
   return { doA, bucket, sql };
 }
 
@@ -104,7 +107,7 @@ async function challenge(doA: UserDO, irohHex: string): Promise<string> {
 async function proofHeaders(
   key: IdKey,
   nonce: string,
-  context: "push" | "pull" | "heads",
+  context: "push" | "pull" | "heads" | "b02-snapshot",
   body: Uint8Array,
 ): Promise<Record<string, string>> {
   const transcript = authTranscript(BINDING, nonce, context, bodyHashHex(body));
@@ -354,7 +357,10 @@ test("hosted admission orders prepare, commit and outbox and deduplicates exact 
   );
   assert.equal(first.status, 200);
   const firstOutcomes = (await first.json()) as { outcomes: { kind: string }[] };
-  assert.deepEqual(firstOutcomes.outcomes.map((outcome) => outcome.kind), ["accepted", "accepted"]);
+  assert.deepEqual(
+    firstOutcomes.outcomes.map((outcome) => outcome.kind),
+    ["accepted", "accepted"],
+  );
   assert.deepEqual(trace.slice(0, 2), ["prepare-a", "prepare-z"]);
   assert.match(trace[2] ?? "", /^outbox:/);
 
@@ -366,7 +372,10 @@ test("hosted admission orders prepare, commit and outbox and deduplicates exact 
   );
   assert.equal(second.status, 200);
   const replayOutcomes = (await second.json()) as { outcomes: { kind: string }[] };
-  assert.deepEqual(replayOutcomes.outcomes.map((outcome) => outcome.kind), ["duplicate", "duplicate"]);
+  assert.deepEqual(
+    replayOutcomes.outcomes.map((outcome) => outcome.kind),
+    ["duplicate", "duplicate"],
+  );
   assert.deepEqual(new BridgeStore(sql as never).canonical(), beforeReplay);
   assert.equal(trace.length, 3, "exact replay skips prepare and delivered outbox hooks");
 });
@@ -509,7 +518,7 @@ function makeHibernatingDO(opts: { evict?: boolean } = {}) {
     },
   };
   let current = new UserDO(state as never, { BLOBS_US: bucket } as never);
-  new BridgeRevocationRegistry(new BridgeStore(sql as never)).synchronize([]);
+  new BridgeRevocationRegistry(new BridgeStore(sql as never)).synchronize([], freshHeader());
   return { doA: () => current, sql, hibernated, evictions: () => evictions };
 }
 
@@ -836,4 +845,239 @@ test("pull budgets the encoded batch size, not the payload sum", async () => {
     pulled,
     events.map((e) => e.bytes),
   );
+});
+
+// ----- authoritative B02 snapshots (#19800) -----
+
+interface WireRevocation {
+  record_id: string;
+  subject: { kind: "peer" | "key"; value: string };
+  effective_from_ms: number;
+  effective_until_ms: number | null;
+  reason: "key_compromise" | "peer_compromise" | "administrative_disable";
+  recorded_at_ms: number;
+}
+
+function snapshotBody(
+  sequence: number,
+  records: WireRevocation[],
+  overrides: Record<string, unknown> = {},
+): Uint8Array {
+  const now = Date.now();
+  return new TextEncoder().encode(
+    JSON.stringify({
+      version: 1,
+      binding_id: BINDING,
+      sequence,
+      issued_at_ms: now - 1_000,
+      expires_at_ms: now + 3_600_000,
+      records,
+      ...overrides,
+    }),
+  );
+}
+
+/** One fixed recording time, so a record resent in a later snapshot is byte-identical. */
+const REVOCATION_RECORDED_AT_MS = Date.now() - 10_000;
+
+function authorRevocation(id: string, keyHex: string): WireRevocation {
+  return {
+    record_id: id,
+    subject: { kind: "key", value: keyHex },
+    effective_from_ms: REVOCATION_RECORDED_AT_MS,
+    effective_until_ms: null,
+    reason: "key_compromise",
+    recorded_at_ms: REVOCATION_RECORDED_AT_MS,
+  };
+}
+
+async function publishSnapshot(
+  doA: UserDO,
+  root: IdKey,
+  body: Uint8Array,
+  context: "b02-snapshot" | "push" = "b02-snapshot",
+): Promise<Response> {
+  const nonce = await challenge(doA, root.publicHex);
+  const headers = await proofHeaders(root, nonce, context, body);
+  return await doA.fetch(
+    routed("/v1/bridge/b02-snapshot", root.publicHex, { method: "POST", headers, body: body as BodyInit }),
+  );
+}
+
+async function pushOne(doA: UserDO, root: IdKey, event: SignedEvent): Promise<Response> {
+  const batch = encodeBatch([event.bytes]);
+  const nonce = await challenge(doA, root.publicHex);
+  const headers = await proofHeaders(root, nonce, "push", batch);
+  return await doA.fetch(
+    routed("/v1/bridge/push", root.publicHex, { method: "POST", headers, body: batch as BodyInit }),
+  );
+}
+
+test("the tenant root installs a live B02 snapshot that admission enforces", async () => {
+  const root = await importIdKey(new Uint8Array(32).fill(81));
+  const revoked = await importIdKey(new Uint8Array(32).fill(82));
+  const allowed = await importIdKey(new Uint8Array(32).fill(83));
+  const { doA, sql } = makeDO({}, false);
+  const revokedEvent = (await chainOf(revoked, 1))[0];
+  const allowedEvent = (await chainOf(allowed, 1))[0];
+
+  // No snapshot yet: admission is unavailable, not an empty allow-list.
+  assert.equal((await pushOne(doA, root, allowedEvent)).status, 503);
+
+  const published = snapshotBody(1, [authorRevocation("r1", revoked.publicHex)]);
+  const install = await publishSnapshot(doA, root, published);
+  assert.equal(install.status, 200);
+  assert.deepEqual(await install.json(), {
+    installed: true,
+    sequence: 1,
+    records: 1,
+    expires_at_ms: JSON.parse(new TextDecoder().decode(published)).expires_at_ms,
+  });
+
+  assert.equal((await pushOne(doA, root, revokedEvent)).status, 403, "a revoked author is refused");
+  assert.equal(new BridgeStore(sql as never).heldEvent(revokedEvent.id), null);
+  assert.equal((await pushOne(doA, root, allowedEvent)).status, 200, "other authors are admitted");
+});
+
+test("a B02 snapshot needs the tenant root's proof under its own context", async () => {
+  const root = await importIdKey(new Uint8Array(32).fill(84));
+  const other = await importIdKey(new Uint8Array(32).fill(85));
+  const author = await importIdKey(new Uint8Array(32).fill(86));
+  const { doA } = makeDO({}, false);
+  const body = snapshotBody(1, []);
+
+  // An ordinary Bridge push proof over the same bytes is not policy authority.
+  assert.equal((await publishSnapshot(doA, root, body, "push")).status, 403);
+  // A key other than the bound root cannot publish.
+  const nonce = await challenge(doA, root.publicHex);
+  const headers = await proofHeaders(other, nonce, "b02-snapshot", body);
+  const foreignKey = await doA.fetch(
+    routed("/v1/bridge/b02-snapshot", root.publicHex, { method: "POST", headers, body: body as BodyInit }),
+  );
+  assert.equal(foreignKey.status, 403);
+  // Nothing was installed.
+  assert.equal((await pushOne(doA, root, (await chainOf(author, 1))[0])).status, 503);
+});
+
+test("a B02 snapshot bound to another tenant, expired or malformed is refused", async () => {
+  const root = await importIdKey(new Uint8Array(32).fill(87));
+  const author = await importIdKey(new Uint8Array(32).fill(88));
+  const { doA } = makeDO({}, false);
+  const now = Date.now();
+
+  const foreign = await publishSnapshot(doA, root, snapshotBody(1, [], { binding_id: "c".repeat(32) }));
+  assert.equal(foreign.status, 403);
+  const expired = await publishSnapshot(
+    doA,
+    root,
+    snapshotBody(1, [], { issued_at_ms: now - 7_200_000, expires_at_ms: now - 1 }),
+  );
+  assert.equal(expired.status, 409);
+  const tooLong = await publishSnapshot(doA, root, snapshotBody(1, [], { expires_at_ms: now + 48 * 3_600_000 }));
+  assert.equal(tooLong.status, 400);
+  const badReason = await publishSnapshot(
+    doA,
+    root,
+    snapshotBody(1, [{ ...authorRevocation("r1", author.publicHex), reason: "because" as never }]),
+  );
+  assert.equal(badReason.status, 400);
+  const duplicate = await publishSnapshot(
+    doA,
+    root,
+    snapshotBody(1, [authorRevocation("r1", author.publicHex), authorRevocation("r1", author.publicHex)]),
+  );
+  assert.equal(duplicate.status, 409);
+  // Every refusal left admission unavailable.
+  assert.equal((await pushOne(doA, root, (await chainOf(author, 1))[0])).status, 503);
+});
+
+test("B02 snapshots advance by sequence and never drop an installed revocation", async () => {
+  const root = await importIdKey(new Uint8Array(32).fill(89));
+  const first = await importIdKey(new Uint8Array(32).fill(90));
+  const second = await importIdKey(new Uint8Array(32).fill(91));
+  const { doA } = makeDO({}, false);
+  const one = snapshotBody(2, [authorRevocation("r1", first.publicHex)]);
+
+  assert.equal((await publishSnapshot(doA, root, one)).status, 200);
+  const resend = await publishSnapshot(doA, root, one);
+  assert.equal(resend.status, 200);
+  assert.equal(((await resend.json()) as { installed: boolean }).installed, false, "an exact resend is a no-op");
+  assert.equal((await publishSnapshot(doA, root, snapshotBody(1, []))).status, 409, "an older sequence is refused");
+  assert.equal(
+    (await publishSnapshot(doA, root, snapshotBody(2, []))).status,
+    409,
+    "the same sequence with other content is refused",
+  );
+  assert.equal(
+    (await publishSnapshot(doA, root, snapshotBody(3, [authorRevocation("r2", second.publicHex)]))).status,
+    409,
+    "a snapshot that drops an installed revocation is refused",
+  );
+  const both = snapshotBody(3, [authorRevocation("r1", first.publicHex), authorRevocation("r2", second.publicHex)]);
+  assert.equal((await publishSnapshot(doA, root, both)).status, 200);
+  assert.equal((await pushOne(doA, root, (await chainOf(second, 1))[0])).status, 403);
+  assert.equal((await pushOne(doA, root, (await chainOf(first, 1))[0])).status, 403);
+});
+
+test("admission refuses once the installed B02 snapshot is stale or lost, leaving state unchanged", async () => {
+  const root = await importIdKey(new Uint8Array(32).fill(92));
+  const author = await importIdKey(new Uint8Array(32).fill(93));
+  const { doA, sql } = makeDO({}, false);
+  const event = (await chainOf(author, 1))[0];
+  const registry = new BridgeRevocationRegistry(new BridgeStore(sql as never));
+  const issued = Date.now() - 7_200_000;
+
+  // A snapshot that was valid when installed but has since expired.
+  registry.synchronize([], { bindingId: BINDING, sequence: 1, issuedAtMs: issued, expiresAtMs: issued + 3_600_000 });
+  const stale = await pushOne(doA, root, event);
+  assert.equal(stale.status, 503);
+  assert.equal(((await stale.json()) as { error: string }).error, "bridge_revocation_state_stale");
+  assert.equal(new BridgeStore(sql as never).heldEvent(event.id), null);
+
+  // A fresh snapshot restores admission.
+  assert.equal((await publishSnapshot(doA, root, snapshotBody(2, []))).status, 200);
+  assert.equal((await pushOne(doA, root, event)).status, 200);
+
+  // Partially written or corrupted state is refused, not read as empty.
+  new BridgeStore(sql as never).metaSet("bridge:b02:revocations:v1", '{"version":2,"synchronized":true');
+  const second = (await chainOf(author, 2))[1];
+  assert.equal((await pushOne(doA, root, second)).status, 503);
+  assert.equal(new BridgeStore(sql as never).heldEvent(second.id), null);
+});
+
+test("a B02 snapshot installed during prepare is honoured at commit", async () => {
+  const root = await importIdKey(new Uint8Array(32).fill(94));
+  const author = await importIdKey(new Uint8Array(32).fill(95));
+  let registry: BridgeRevocationRegistry | null = null;
+  const hooks: BridgePrepareHook[] = [
+    {
+      id: "publisher-revokes-during-prepare",
+      priority: 10,
+      prepare: () => {
+        const now = Date.now();
+        registry!.install(
+          {
+            ...freshHeader(2, now),
+            records: [
+              {
+                recordId: "revoked-in-flight",
+                subject: { kind: "key", value: author.publicHex },
+                effectiveFromMs: now - 1,
+                effectiveUntilMs: null,
+                reason: "key_compromise",
+                recordedAtMs: now,
+              },
+            ],
+          },
+          BINDING,
+          now,
+        );
+      },
+    },
+  ];
+  const { doA, sql } = makeDO({ BRIDGE_PREPARE_HOOKS: hooks });
+  registry = new BridgeRevocationRegistry(new BridgeStore(sql as never));
+  const event = (await chainOf(author, 1))[0];
+  assert.equal((await pushOne(doA, root, event)).status, 403);
+  assert.equal(new BridgeStore(sql as never).heldEvent(event.id), null);
 });

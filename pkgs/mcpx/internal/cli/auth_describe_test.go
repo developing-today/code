@@ -47,6 +47,10 @@ func TestConfigPrintsRedactedAuth(t *testing.T) {
 }
 
 func TestDoctorReportsAuthPosture(t *testing.T) {
+	// Doctor auto-starts a daemon when none answers; in a test that
+	// would re-exec this test binary (#18294). The auth posture needs
+	// no daemon, so keep auto-start off.
+	t.Setenv("MCPX_DAEMON_AUTOSTART", "false")
 	cfg := writeAuthConfig(t)
 	a := &App{ConfigPath: cfg, JSON: true}
 	// Doctor's exit reflects every check (a daemon-less test box fails
