@@ -100,8 +100,8 @@ fn rebinding_backup_upload_operation_id_is_refused() {
     let alice_pub = alice.verifying_key().to_bytes();
     let blob1 = valid_blob(4);
     let blob2 = valid_blob(5);
-    let sig1 = sign_upload(&alice, 1, &blob1);
-    let sig2 = sign_upload(&alice, 2, &blob2);
+    let sig1 = sign_upload(&alice, &blob1, 1).unwrap();
+    let sig2 = sign_upload(&alice, &blob2, 2).unwrap();
     let env1 = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob1.clone());
     let env2 = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob2);
 
@@ -131,7 +131,7 @@ fn rebinding_backup_upload_operation_id_is_refused() {
         )
         .unwrap_err();
     assert_eq!(err.stage(), "replay");
-    let stored = store.get(&key_hash(&alice_pub)).unwrap();
-    assert_eq!(stored.epoch, 1);
-    assert_eq!(stored.envelope, blob1);
+    let stored = store.record(&alice_pub).unwrap();
+    assert_eq!(stored.epoch(), 1);
+    assert_eq!(stored.envelope(), blob1.as_slice());
 }
