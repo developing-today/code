@@ -111,21 +111,20 @@ struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "ev" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("ev", "src", b"local".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("ev", "src", b"local".to_vec()).unwrap()])
     }
 }
 
 #[test]
 fn events_admission_preserves_prepare_annotations_on_commit_and_replay() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
+    let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
-        Arc::new(MemoryOperationLedger::new()),
+        ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(TagPrep(HookId::new("evtp").unwrap())));
@@ -138,7 +137,12 @@ fn events_admission_preserves_prepare_annotations_on_commit_and_replay() {
         other => panic!("expected Committed, got {other:?}"),
     }
     match admission.admit(&mut store, op("ev-ann-1"), &env, &ctx("alice", TENANT_A), 0).unwrap() {
-        EventsAdmissionOutcome::AlreadyCommitted { annotations, .. } => assert_eq!(annotations[0].value(), b"local"),
+        EventsAdmissionOutcome::AlreadyCommitted { .. } => {
+            // The replay outcome itself carries no annotations; they persist
+            // in the operation ledger's record of the original admission.
+            let entry = ledger.entry(&op("ev-ann-1")).expect("ledger entry for the replayed op");
+            assert_eq!(entry.annotations[0].value(), b"local");
+        }
         other => panic!("expected AlreadyCommitted, got {other:?}"),
     }
 }
