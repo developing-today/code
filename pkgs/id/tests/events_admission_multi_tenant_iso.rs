@@ -118,7 +118,7 @@ fn events_admission_enforces_cross_tenant_isolation() {
     let admission = EventsAdmission::new(pipeline);
 
     let ev1 = signed_event(11, 0, None);
-    let ev2 = signed_event(12, 0, None);
+    let ev2 = signed_event(11, 1, Some(ev1.id));
     let ea = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev1.bytes.clone());
     let eb = carrier_domain(EVENTS_DOMAIN, "alice", 11, "tenant-b", ev2.bytes.clone());
 
