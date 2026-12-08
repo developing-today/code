@@ -208,6 +208,22 @@ async fn local_samael_sp_completes_redirect_login_and_receives_signed_roles() {
     let accepted = sp
         .parse_base64_response(&encoded_response, Some(&[&request_id]))
         .expect("local SP accepts the signed SAML response");
+    // Oracle: the actual local credential path verified a password, but did
+    // not establish protected transport or MFA. Inspect the verified assertion.
+    let statements = accepted.authn_statements.as_ref().unwrap();
+    assert_eq!(statements.len(), 1);
+    assert_eq!(
+        statements[0]
+            .authn_context
+            .as_ref()
+            .unwrap()
+            .value
+            .as_ref()
+            .unwrap()
+            .value
+            .as_deref(),
+        Some("urn:oasis:names:tc:SAML:2.0:ac:classes:Password"),
+    );
     let assertion_id = accepted.id.clone();
     let mut seen_assertions = std::collections::HashSet::new();
     assert!(seen_assertions.insert(assertion_id.clone()));
