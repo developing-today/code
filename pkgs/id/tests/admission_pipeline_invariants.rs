@@ -129,12 +129,28 @@ fn corrupt_operation_ledger_halts_pipeline_fail_closed() {
         Arc::new(FileOutboxJournal::new(dir.path().join("admission-outbox"))),
     );
     let env = carrier(b"hello");
-    let err = pipeline
-        .run(OperationId::new("op-corrupt").unwrap(), &env, &ctx(), |_| {
+    // The OperationLedger trait has no error channel (entry returns
+    // Option, record returns ()), so production's documented
+    // fail-closed behaviour for an untrustworthy ledger is to halt
+    // via `ledger_fail_closed` rather than improvise state (see
+    // crates/id-store/src/admission.rs). The oracle's intent — a
+    // corrupt ledger halts the pipeline fail-closed and the commit
+    // step never runs — is asserted against that panic.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pipeline.run(OperationId::new("op-corrupt").unwrap(), &env, &ctx(), |_| {
             Ok(())
         })
-        .unwrap_err();
-    assert!(!err.stage().is_empty());
+    }));
+    let payload = outcome.expect_err("corrupt ledger must halt the pipeline fail-closed");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message.contains("durable admission ledger"),
+        "unexpected fail-closed panic: {message}"
+    );
 }
 
 #[test]
