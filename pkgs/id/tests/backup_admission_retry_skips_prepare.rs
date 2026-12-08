@@ -183,7 +183,7 @@ fn retry_after_transient_reauth_denial_skips_completed_prepare() {
     match res {
         BackupAdmissionOutcome::Committed { annotations, .. } => {
             assert_eq!(annotations.len(), 1);
-            assert_eq!(annotations[0].key, "ok");
+            assert_eq!(annotations[0].key(), "ok");
         }
         BackupAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit on retry"),
     }
