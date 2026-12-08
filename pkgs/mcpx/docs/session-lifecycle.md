@@ -3,19 +3,18 @@
 Contract for [#1931](https://github.com/developing-today/code/issues/1931):
 what a stable session identity denotes, which lifecycle transitions
 `release` performs, and the safe semantics and API shape for terminating
-a managed session. Slice 1 (`sessions_read`) and slice 2 (`session_kill`)
-are implemented; `resume` is a later slice. This page changes no runtime
-behavior.
+a managed session. `sessions_read`, `session_kill`, and warm-only
+`session_resume` are implemented. Resume does not resurrect terminated state.
 
 ## Three sessions that share one name
 
 `session` names three different things. The contract keeps them apart:
 
-| Kind                            | Who mints it                                                                                      | What it identifies                                                                     | Where it lives                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Leasing session (caller handle) | The caller's host (`MCPX_SESSION_ID`, `--session`, or `_meta` key in `transport.sessionMetaKeys`) | The caller on whose behalf pool keys were created                                      | `Registry.leases[CallID]`, `config.CallContext.SessionID`  |
-| Plugin session                  | The daemon (`POST /v1/plugin-sessions`)                                                           | Everything one plugin connection declares or owns (capabilities, hooks, registrations) | `routes_pluginsessions.go`; dropped atomically on close    |
-| Upstream MCP session            | The upstream server / protocol era probe                                                          | One protocol conversation with one upstream process                                    | `internal/pool/upstream_sessions.go`, `internal/mcpclient` |
+| Kind                            | Who mints it                                                                   | What it identifies                                                                     | Where it lives                                             |
+| ------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Leasing session (caller handle) | The invocation's `CallID` (some CLI entry points reuse the host's `SessionID`) | The caller on whose behalf owned pool keys were created                                | `Registry.leases[CallID]`                                  |
+| Plugin session                  | The daemon (`POST /v1/plugin-sessions`)                                        | Everything one plugin connection declares or owns (capabilities, hooks, registrations) | `routes_pluginsessions.go`; dropped atomically on close    |
+| Upstream MCP session            | The upstream server / protocol era probe                                       | One protocol conversation with one upstream process                                    | `internal/pool/upstream_sessions.go`, `internal/mcpclient` |
 
 A fourth identifier rides below all three: the pool instance key, the
 scope-resolved value one live process serves (`internal/config/scope.go`,
@@ -32,9 +31,12 @@ handshake for another caller sharing that instance.
 
 ## What stable session identity denotes
 
-A stable session identity is the caller handle the daemon records in
-`Registry.leases`: the `CallID` in `config.CallContext`, resolved from
-`SessionID` (host-assigned) or a caller-minted ephemeral value.
+The host's stable `SessionID` selects a scope key such as `session:<id>`.
+The lease handle recorded in `Registry.leases` is `CallID`, describing a
+caller invocation. Some CLI entry points set them to the same string, but
+they are distinct fields: a script invocation can have a fresh `CallID`
+while retaining the host's `SessionID`. Resume addresses `SessionID`;
+release and kill address the recorded lease handle.
 
 Concretely (`internal/daemon/registry.go:resolvedFor`,
 `internal/config/scope.go`):
@@ -127,8 +129,8 @@ The implemented `session_kill` is the shape future termination keeps:
 - Keep the privilege split: ending somebody else's session stays
   privileged, and the force path stays marked destructive.
 - Keep termination out of the read path: `sessions_read` never ends,
-  detaches, or resumes; `resume` — when it lands — is its own
-  operation on the same handle.
+  detaches, or resumes. `session_resume` is separate and addresses a
+  host session identity, not the per-invocation caller lease handle.
 
 A future `terminate managed daemon session` (as opposed to `kill this
 caller's leases`) must additionally name the daemon-side owner it
@@ -137,24 +139,31 @@ the old epoch before accepting writes from a replacement, and leave
 the shared/global instances of other callers running. That operation
 does not exist yet; nothing here adds it.
 
-## Next implementation slice
+## Resume as warm reattachment
 
-**Slice 2: `session_resume` (read + re-acquire on the same handle).**
+`session_resume` (`POST /v1/session/resume`, admin, mutating, idempotent,
+not destructive) accepts `{"session":"host-session-id"}`. HTTP also accepts
+`X-Mcpx-Session` when the body session is absent. Generated CLI access is
+`mcpx session resume --session <host-session-id>`; the MCP tool is
+`mcpx_session_resume`.
 
-- Goal: a caller that released (or reaped) its handle can resume it:
-  `GET /v1/sessions?session=<handle>` scoping of the existing
-  inventory plus re-acquire of the same scope-resolved keys, without
-  resurrecting killed instances.
-- Acceptance: (1) release handle H, resume H → caller-private keys
-  restart on next use, shared keys are untouched, `sessions_read`
-  shows the same keys with `holders == 0` until reuse; (2) kill handle
-  K, resume K → fresh instances, never the pre-kill PIDs; (3) resume of
-  an unknown handle is the same typed `404` as kill, not an empty
-  success.
-- Oracle: `TestResumeReacquiresReleasedHandleWithoutResurrectingKilled`
-  in `internal/pool` + `internal/daemon`: acquire s1, release, resume,
-  assert live-set equality for shared scopes and PID inequality for
-  caller-private scopes; kill s2, resume, assert new PID; unknown
-  handle asserts `404`.
-- Out of scope: process termination beyond `KillKey`, force-detach,
-  install/uninstall, intent routing.
+The identity is the host's `SessionID` (`MCPX_SESSION_ID` / `--session`),
+**not** the per-invocation `CallID` that indexes caller lease records.
+Resume renews the idle lifetime of every live, non-retiring instance at
+`session:<id>`, including both protocol lanes. It returns
+`{"session":"host-session-id","key":"session:host-session-id","resumed":n}`.
+Aliases of one pool do not inflate the count. Continue ordinary calls with
+the same host session identity to rejoin those warm children.
+
+This operation neither acquires holders nor transfers ownership. Busy
+exclusive children remain busy; subsequent calls still wait normally.
+Caller lease records are unchanged. An unknown, fully released, killed,
+or dead key returns `404`; an absent identity or malformed body returns
+`400`. Resume never starts replacement processes. An ordinary later tool
+call may start a fresh child under the usual pool policy, but that is not
+resume and cannot restore lost upstream state.
+
+This bounded slice supersedes the earlier read/re-acquire proposal: no
+session-filtered inventory, historical key reconstruction, per-call/PID
+reattachment, plugin-session recovery, install/uninstall, or intent router.
+The pool live-set/holder model and idle reaper are the test oracles.
