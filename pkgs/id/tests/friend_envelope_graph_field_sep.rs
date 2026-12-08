@@ -117,5 +117,5 @@ fn distinct_graph_fields_produce_distinct_envelope_ids() {
     let FriendEnvelopeAdmissionOutcome::Committed { receipt: r2, .. } = admission
         .admit(OperationId::new("fe-g-2").unwrap(), &env_b, &ctx(), |_| Ok(())).unwrap()
     else { panic!("expected Committed"); };
-    assert_ne!(r1.envelope_id, r2.envelope_id);
+    assert_ne!(r1.envelope_id(), r2.envelope_id());
 }
