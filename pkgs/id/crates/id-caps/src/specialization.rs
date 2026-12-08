@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cap_expr::ParamVal;
+use crate::platform_declaration::PlatformDeclaration;
 use crate::world_caps::{ProviderRegistry, UNKNOWN_CAP_USAGE_KEY};
 
 /// Current specialization manifest schema version.
@@ -200,7 +201,9 @@ impl SpecializationManifest {
         write_str(&mut buf, &self.portable_core);
         write_str(&mut buf, self.default_equivalence.wire_name());
         write_len(&mut buf, self.entries.len());
-        for entry in &self.entries {
+        let mut sorted_entries: Vec<&SpecializationEntry> = self.entries.iter().collect();
+        sorted_entries.sort_by(|a, b| (&a.id, &a.platform).cmp(&(&b.id, &b.platform)));
+        for entry in sorted_entries {
             write_str(&mut buf, &entry.id);
             write_str(&mut buf, &entry.platform);
             write_str(&mut buf, entry.kind.wire_name());
@@ -208,8 +211,14 @@ impl SpecializationManifest {
             write_str(&mut buf, &entry.summary);
             buf.push(u8::from(entry.affects_other_platforms));
             write_str(&mut buf, &entry.other_platform_behavior);
-            write_len(&mut buf, entry.requires_capabilities.len());
-            for cap in &entry.requires_capabilities {
+            let mut sorted_caps: Vec<&str> = entry
+                .requires_capabilities
+                .iter()
+                .map(String::as_str)
+                .collect();
+            sorted_caps.sort_unstable();
+            write_len(&mut buf, sorted_caps.len());
+            for cap in sorted_caps {
                 write_str(&mut buf, cap);
             }
             write_params(&mut buf, &entry.params);
@@ -295,7 +304,10 @@ impl fmt::Display for SpecializationError {
                 )
             }
             Self::EmptyEntries => {
-                write!(f, "specializations manifest must declare at least one entry")
+                write!(
+                    f,
+                    "specializations manifest must declare at least one entry"
+                )
             }
             Self::EmptyField { entry_id, field } => {
                 if entry_id.is_empty() {
@@ -333,7 +345,7 @@ impl fmt::Display for SpecializationError {
 impl std::error::Error for SpecializationError {}
 
 /// A specialization that activates on the evaluating client's platform.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveSpecialization {
     /// Entry id.
     pub id: String,
@@ -349,7 +361,7 @@ pub struct ActiveSpecialization {
 
 /// A specialization targeting a *different* platform, disclosed to the client
 /// for parity transparency.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OtherPlatformSpecialization {
     /// Entry id.
     pub id: String,
@@ -367,7 +379,7 @@ pub struct OtherPlatformSpecialization {
 
 /// Deterministic pre-flight parity evaluation of a [`SpecializationManifest`]
 /// for a specific client platform and offered capability set.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecializationPreflight {
     /// Platform name evaluated.
     pub client_platform: String,
@@ -450,7 +462,9 @@ struct RawSpecializationFile {
 
 /// Parse a `specializations.toml` document with a top-level `[specializations]`
 /// table and `[[specializations.entries]]` array.
-pub fn parse_specializations_toml(input: &str) -> Result<SpecializationManifest, SpecializationError> {
+pub fn parse_specializations_toml(
+    input: &str,
+) -> Result<SpecializationManifest, SpecializationError> {
     let parsed: RawSpecializationFile =
         toml::from_str(input).map_err(|err| SpecializationError::TomlParse(err.to_string()))?;
     Ok(parsed.specializations)
@@ -622,6 +636,517 @@ pub fn evaluate_specializations(
     }
 }
 
+// ---------------------------------------------------------------------------
+// IDEA-0652: Epoch-to-Epoch Specialization Parity-Drift Detector
+// ---------------------------------------------------------------------------
+
+/// Recorded specialization parity snapshot for one platform at one
+/// [`PlatformDeclaration`] epoch (`IDEA-0652`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformParitySnapshot {
+    /// Platform identifier evaluated.
+    pub platform: String,
+    /// Forward-only epoch from [`PlatformDeclaration::epoch`].
+    pub declaration_epoch: u64,
+    /// 64-char hex digest from [`PlatformDeclaration::digest`].
+    pub declaration_digest: String,
+    /// SHA-256 digest of the pinned [`SpecializationManifest`].
+    pub manifest_digest: [u8; 32],
+    /// Evaluated parity card for `platform` at `declaration_epoch`.
+    pub preflight: SpecializationPreflight,
+}
+
+impl PlatformParitySnapshot {
+    /// Capture a deterministic [`PlatformParitySnapshot`] by evaluating
+    /// `manifest` against `declaration`.
+    #[must_use]
+    pub fn capture(manifest: &SpecializationManifest, declaration: &PlatformDeclaration) -> Self {
+        let offered: BTreeSet<String> = declaration.offered_capabilities.iter().cloned().collect();
+        let preflight = evaluate_specializations(manifest, &declaration.platform, &offered);
+        Self {
+            platform: declaration.platform.clone(),
+            declaration_epoch: declaration.epoch,
+            declaration_digest: declaration.digest(),
+            manifest_digest: manifest.digest(),
+            preflight,
+        }
+    }
+}
+
+/// Ordered severity of specialization parity drift (`IDEA-0652`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParityDriftSeverity {
+    /// Zero parity drift detected.
+    None,
+    /// Informational / non-regressive drift (e.g. capability restored,
+    /// divergence reduced, or harmless manifest update).
+    Informational,
+    /// Actionable parity regression warning (e.g. active specialization lost a
+    /// required capability, specialization removed, or `other_platform_behavior`
+    /// changed).
+    Warning,
+    /// Blocking parity failure (platform mismatch, epoch regression, same-epoch
+    /// declaration equivocation, `rules-divergent` escalation, loss of identical
+    /// core rules, or newly introduced blocking interstitial).
+    Blocking,
+}
+
+/// Individual parity-drift finding between two [`PlatformParitySnapshot`]s
+/// (`IDEA-0652`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ParityDriftFinding {
+    /// Snapshots belong to different platforms (fail-closed blocking).
+    PlatformMismatch {
+        /// Baseline platform identifier.
+        baseline_platform: String,
+        /// Candidate platform identifier.
+        candidate_platform: String,
+    },
+    /// Candidate declaration epoch moved backward (violates D4 monotonicity).
+    EpochRegression {
+        /// Baseline epoch.
+        baseline_epoch: u64,
+        /// Candidate epoch (`< baseline_epoch`).
+        candidate_epoch: u64,
+    },
+    /// Same declaration epoch carried two different [`PlatformDeclaration`] digests.
+    SameEpochDeclarationEquivocation {
+        /// Epoch shared by both snapshots.
+        epoch: u64,
+        /// Baseline declaration digest.
+        baseline_digest: String,
+        /// Candidate declaration digest.
+        candidate_digest: String,
+    },
+    /// The pinned [`SpecializationManifest`] digest changed between snapshots.
+    ManifestDigestChanged {
+        /// Baseline manifest SHA-256 digest.
+        baseline_digest: [u8; 32],
+        /// Candidate manifest SHA-256 digest.
+        candidate_digest: [u8; 32],
+    },
+    /// An active specialization lost one or more required capabilities on upgrade.
+    ActiveCapabilityDropped {
+        /// Specialization entry identifier.
+        entry_id: String,
+        /// Capabilities newly missing in candidate.
+        dropped_capabilities: BTreeSet<String>,
+        /// True when the specialization pre-flight regressed from `passes() == true`
+        /// to `passes() == false`.
+        broke_passing_preflight: bool,
+    },
+    /// An active specialization regained one or more previously missing capabilities.
+    ActiveCapabilityRestored {
+        /// Specialization entry identifier.
+        entry_id: String,
+        /// Capabilities no longer missing in candidate.
+        restored_capabilities: BTreeSet<String>,
+    },
+    /// A specialization present in baseline was removed in candidate.
+    SpecializationRemoved {
+        /// Specialization entry identifier.
+        entry_id: String,
+        /// Whether it was active on the evaluating platform.
+        was_active_here: bool,
+        /// Its divergence severity in baseline.
+        previous_divergence: DivergenceSeverity,
+    },
+    /// A new specialization appeared in candidate.
+    SpecializationAdded {
+        /// Specialization entry identifier.
+        entry_id: String,
+        /// Whether it activates on the evaluating platform.
+        active_here: bool,
+        /// Its declared divergence severity.
+        divergence: DivergenceSeverity,
+    },
+    /// A specialization's divergence severity escalated.
+    DivergenceSeverityEscalated {
+        /// Specialization entry identifier.
+        entry_id: String,
+        /// Baseline divergence severity.
+        before: DivergenceSeverity,
+        /// Candidate divergence severity (`> before`).
+        after: DivergenceSeverity,
+    },
+    /// A specialization's divergence severity was reduced.
+    DivergenceSeverityReduced {
+        /// Specialization entry identifier.
+        entry_id: String,
+        /// Baseline divergence severity.
+        before: DivergenceSeverity,
+        /// Candidate divergence severity (`< before`).
+        after: DivergenceSeverity,
+    },
+    /// Recorded `other_platform_behavior` or `affects_other_platforms` changed.
+    OtherPlatformBehaviorChanged {
+        /// Specialization entry identifier.
+        entry_id: String,
+        /// Target platform of the other-platform specialization.
+        platform: String,
+        /// Previous `other_platform_behavior` description.
+        before: String,
+        /// Updated `other_platform_behavior` description.
+        after: String,
+    },
+    /// World lost `identical_core_rules == true` guarantee.
+    IdenticalCoreRulesLost,
+    /// World newly requires a blocking `rules-divergent` interstitial.
+    BlockingInterstitialIntroduced,
+}
+
+impl ParityDriftFinding {
+    /// Severity level of this finding.
+    #[must_use]
+    pub const fn severity(&self) -> ParityDriftSeverity {
+        match self {
+            Self::PlatformMismatch { .. }
+            | Self::EpochRegression { .. }
+            | Self::SameEpochDeclarationEquivocation { .. }
+            | Self::IdenticalCoreRulesLost
+            | Self::BlockingInterstitialIntroduced
+            | Self::ActiveCapabilityDropped {
+                broke_passing_preflight: true,
+                ..
+            } => ParityDriftSeverity::Blocking,
+            Self::ActiveCapabilityDropped {
+                broke_passing_preflight: false,
+                ..
+            }
+            | Self::SpecializationRemoved { .. }
+            | Self::OtherPlatformBehaviorChanged { .. } => ParityDriftSeverity::Warning,
+            Self::SpecializationAdded { divergence, .. } => {
+                if matches!(divergence, DivergenceSeverity::RulesDivergent) {
+                    ParityDriftSeverity::Blocking
+                } else {
+                    ParityDriftSeverity::Informational
+                }
+            }
+            Self::DivergenceSeverityEscalated { after, .. } => {
+                if matches!(after, DivergenceSeverity::RulesDivergent) {
+                    ParityDriftSeverity::Blocking
+                } else {
+                    ParityDriftSeverity::Warning
+                }
+            }
+            Self::ManifestDigestChanged { .. }
+            | Self::ActiveCapabilityRestored { .. }
+            | Self::DivergenceSeverityReduced { .. } => ParityDriftSeverity::Informational,
+        }
+    }
+
+    /// True iff this finding represents a parity regression (`Warning` or `Blocking`).
+    #[must_use]
+    pub const fn is_regression(&self) -> bool {
+        matches!(
+            self.severity(),
+            ParityDriftSeverity::Warning | ParityDriftSeverity::Blocking
+        )
+    }
+}
+
+/// Deterministic parity-drift report comparing two platform snapshots (`IDEA-0652`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParityDriftReport {
+    /// Platform name evaluated.
+    pub platform: String,
+    /// Baseline [`PlatformDeclaration::epoch`].
+    pub baseline_epoch: u64,
+    /// Candidate [`PlatformDeclaration::epoch`].
+    pub candidate_epoch: u64,
+    /// Baseline [`SpecializationManifest`] SHA-256 digest.
+    pub baseline_manifest_digest: [u8; 32],
+    /// Candidate [`SpecializationManifest`] SHA-256 digest.
+    pub candidate_manifest_digest: [u8; 32],
+    /// Maximum severity across all findings (`ParityDriftSeverity::None` if empty).
+    pub highest_severity: ParityDriftSeverity,
+    /// Deterministically sorted findings.
+    pub findings: Vec<ParityDriftFinding>,
+}
+
+impl ParityDriftReport {
+    /// True iff any drift finding was recorded.
+    #[must_use]
+    pub const fn has_drift(&self) -> bool {
+        !self.findings.is_empty()
+    }
+
+    /// True iff at least one regression (`Warning` or `Blocking`) was recorded.
+    #[must_use]
+    pub fn has_regressions(&self) -> bool {
+        self.findings.iter().any(ParityDriftFinding::is_regression)
+    }
+
+    /// True iff any finding reached [`ParityDriftSeverity::Blocking`].
+    #[must_use]
+    pub const fn requires_blocking_action(&self) -> bool {
+        matches!(self.highest_severity, ParityDriftSeverity::Blocking)
+    }
+
+    /// Render a deterministic human-readable summary of the drift report.
+    #[must_use]
+    pub fn render_summary(&self) -> String {
+        let mut out = String::new();
+        let _ = writeln!(
+            out,
+            "[{}] parity drift epoch {} -> {} (severity: {:?}, findings: {})",
+            self.platform,
+            self.baseline_epoch,
+            self.candidate_epoch,
+            self.highest_severity,
+            self.findings.len()
+        );
+        for finding in &self.findings {
+            let _ = writeln!(out, "  - [{:?}] {finding:?}", finding.severity());
+        }
+        out
+    }
+}
+
+/// Compare two [`PlatformParitySnapshot`]s across shell/platform epochs and
+/// return a deterministic [`ParityDriftReport`] (`IDEA-0652`).
+#[must_use]
+pub fn detect_parity_drift(
+    baseline: &PlatformParitySnapshot,
+    candidate: &PlatformParitySnapshot,
+) -> ParityDriftReport {
+    let mut findings = Vec::new();
+
+    if baseline.platform != candidate.platform {
+        findings.push(ParityDriftFinding::PlatformMismatch {
+            baseline_platform: baseline.platform.clone(),
+            candidate_platform: candidate.platform.clone(),
+        });
+    } else if candidate.declaration_epoch < baseline.declaration_epoch {
+        findings.push(ParityDriftFinding::EpochRegression {
+            baseline_epoch: baseline.declaration_epoch,
+            candidate_epoch: candidate.declaration_epoch,
+        });
+    } else if candidate.declaration_epoch == baseline.declaration_epoch
+        && baseline.declaration_digest != candidate.declaration_digest
+    {
+        findings.push(ParityDriftFinding::SameEpochDeclarationEquivocation {
+            epoch: baseline.declaration_epoch,
+            baseline_digest: baseline.declaration_digest.clone(),
+            candidate_digest: candidate.declaration_digest.clone(),
+        });
+    }
+
+    if baseline.manifest_digest != candidate.manifest_digest {
+        findings.push(ParityDriftFinding::ManifestDigestChanged {
+            baseline_digest: baseline.manifest_digest,
+            candidate_digest: candidate.manifest_digest,
+        });
+    }
+
+    if baseline.preflight.identical_core_rules && !candidate.preflight.identical_core_rules {
+        findings.push(ParityDriftFinding::IdenticalCoreRulesLost);
+    }
+    if !baseline.preflight.requires_blocking_interstitial
+        && candidate.preflight.requires_blocking_interstitial
+    {
+        findings.push(ParityDriftFinding::BlockingInterstitialIntroduced);
+    }
+
+    let base_active: BTreeMap<&str, &ActiveSpecialization> = baseline
+        .preflight
+        .active_here
+        .iter()
+        .map(|a| (a.id.as_str(), a))
+        .collect();
+    let cand_active: BTreeMap<&str, &ActiveSpecialization> = candidate
+        .preflight
+        .active_here
+        .iter()
+        .map(|a| (a.id.as_str(), a))
+        .collect();
+
+    let base_other: BTreeMap<&str, &OtherPlatformSpecialization> = baseline
+        .preflight
+        .other_platforms
+        .iter()
+        .map(|o| (o.id.as_str(), o))
+        .collect();
+    let cand_other: BTreeMap<&str, &OtherPlatformSpecialization> = candidate
+        .preflight
+        .other_platforms
+        .iter()
+        .map(|o| (o.id.as_str(), o))
+        .collect();
+
+    let mut all_ids: BTreeSet<&str> = BTreeSet::new();
+    all_ids.extend(base_active.keys().copied());
+    all_ids.extend(cand_active.keys().copied());
+    all_ids.extend(base_other.keys().copied());
+    all_ids.extend(cand_other.keys().copied());
+
+    let broke_passing = baseline.preflight.passes() && !candidate.preflight.passes();
+
+    for id in all_ids {
+        match (
+            base_active.get(id),
+            cand_active.get(id),
+            base_other.get(id),
+            cand_other.get(id),
+        ) {
+            (Some(b), Some(c), _, _) => {
+                let dropped: BTreeSet<String> = c
+                    .missing_capabilities
+                    .difference(&b.missing_capabilities)
+                    .cloned()
+                    .collect();
+                if !dropped.is_empty() {
+                    findings.push(ParityDriftFinding::ActiveCapabilityDropped {
+                        entry_id: id.to_owned(),
+                        dropped_capabilities: dropped,
+                        broke_passing_preflight: broke_passing,
+                    });
+                }
+                let restored: BTreeSet<String> = b
+                    .missing_capabilities
+                    .difference(&c.missing_capabilities)
+                    .cloned()
+                    .collect();
+                if !restored.is_empty() {
+                    findings.push(ParityDriftFinding::ActiveCapabilityRestored {
+                        entry_id: id.to_owned(),
+                        restored_capabilities: restored,
+                    });
+                }
+                if c.divergence > b.divergence {
+                    findings.push(ParityDriftFinding::DivergenceSeverityEscalated {
+                        entry_id: id.to_owned(),
+                        before: b.divergence,
+                        after: c.divergence,
+                    });
+                } else if c.divergence < b.divergence {
+                    findings.push(ParityDriftFinding::DivergenceSeverityReduced {
+                        entry_id: id.to_owned(),
+                        before: b.divergence,
+                        after: c.divergence,
+                    });
+                }
+            }
+            (None, None, Some(b), Some(c)) => {
+                if c.divergence > b.divergence {
+                    findings.push(ParityDriftFinding::DivergenceSeverityEscalated {
+                        entry_id: id.to_owned(),
+                        before: b.divergence,
+                        after: c.divergence,
+                    });
+                } else if c.divergence < b.divergence {
+                    findings.push(ParityDriftFinding::DivergenceSeverityReduced {
+                        entry_id: id.to_owned(),
+                        before: b.divergence,
+                        after: c.divergence,
+                    });
+                }
+                if b.other_platform_behavior != c.other_platform_behavior
+                    || b.affects_other_platforms != c.affects_other_platforms
+                    || b.platform != c.platform
+                {
+                    findings.push(ParityDriftFinding::OtherPlatformBehaviorChanged {
+                        entry_id: id.to_owned(),
+                        platform: c.platform.clone(),
+                        before: b.other_platform_behavior.clone(),
+                        after: c.other_platform_behavior.clone(),
+                    });
+                }
+            }
+            (Some(b), None, _, None) => {
+                findings.push(ParityDriftFinding::SpecializationRemoved {
+                    entry_id: id.to_owned(),
+                    was_active_here: true,
+                    previous_divergence: b.divergence,
+                });
+            }
+            (None, None, Some(b), None) => {
+                findings.push(ParityDriftFinding::SpecializationRemoved {
+                    entry_id: id.to_owned(),
+                    was_active_here: false,
+                    previous_divergence: b.divergence,
+                });
+            }
+            (None, Some(c), None, _) => {
+                findings.push(ParityDriftFinding::SpecializationAdded {
+                    entry_id: id.to_owned(),
+                    active_here: true,
+                    divergence: c.divergence,
+                });
+            }
+            (None, None, None, Some(c)) => {
+                findings.push(ParityDriftFinding::SpecializationAdded {
+                    entry_id: id.to_owned(),
+                    active_here: false,
+                    divergence: c.divergence,
+                });
+            }
+            (Some(b), None, _, Some(c)) => {
+                // Moved from active_here to other_platforms.
+                findings.push(ParityDriftFinding::SpecializationRemoved {
+                    entry_id: id.to_owned(),
+                    was_active_here: true,
+                    previous_divergence: b.divergence,
+                });
+                findings.push(ParityDriftFinding::SpecializationAdded {
+                    entry_id: id.to_owned(),
+                    active_here: false,
+                    divergence: c.divergence,
+                });
+            }
+            (None, Some(c), Some(b), _) => {
+                // Moved from other_platforms to active_here.
+                findings.push(ParityDriftFinding::SpecializationRemoved {
+                    entry_id: id.to_owned(),
+                    was_active_here: false,
+                    previous_divergence: b.divergence,
+                });
+                findings.push(ParityDriftFinding::SpecializationAdded {
+                    entry_id: id.to_owned(),
+                    active_here: true,
+                    divergence: c.divergence,
+                });
+            }
+            (None, None, None, None) => {}
+        }
+    }
+
+    findings.sort();
+    findings.dedup();
+
+    let highest_severity = findings
+        .iter()
+        .map(ParityDriftFinding::severity)
+        .max()
+        .unwrap_or(ParityDriftSeverity::None);
+
+    ParityDriftReport {
+        platform: candidate.platform.clone(),
+        baseline_epoch: baseline.declaration_epoch,
+        candidate_epoch: candidate.declaration_epoch,
+        baseline_manifest_digest: baseline.manifest_digest,
+        candidate_manifest_digest: candidate.manifest_digest,
+        highest_severity,
+        findings,
+    }
+}
+
+/// Convenience helper evaluating parity drift directly from baseline and
+/// candidate `(manifest, declaration)` pairs (`IDEA-0652`).
+#[must_use]
+pub fn detect_upgrade_parity_drift(
+    baseline_manifest: &SpecializationManifest,
+    baseline_declaration: &PlatformDeclaration,
+    candidate_manifest: &SpecializationManifest,
+    candidate_declaration: &PlatformDeclaration,
+) -> ParityDriftReport {
+    let baseline = PlatformParitySnapshot::capture(baseline_manifest, baseline_declaration);
+    let candidate = PlatformParitySnapshot::capture(candidate_manifest, candidate_declaration);
+    detect_parity_drift(&baseline, &candidate)
+}
+
 fn write_len(buf: &mut Vec<u8>, len: usize) {
     let len_u32 = u32::try_from(len).unwrap_or(u32::MAX);
     buf.extend_from_slice(&len_u32.to_be_bytes());
@@ -710,7 +1235,10 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
         assert!(on_world.passes());
         assert!(on_world.identical_core_rules);
         assert!(!on_world.requires_blocking_interstitial);
-        assert_eq!(on_world.highest_divergence, DivergenceSeverity::FeatureExtended);
+        assert_eq!(
+            on_world.highest_divergence,
+            DivergenceSeverity::FeatureExtended
+        );
         assert_eq!(on_world.active_here.len(), 1);
         assert_eq!(on_world.other_platforms.len(), 0);
 
@@ -802,5 +1330,84 @@ requires_capabilities = ["{bad_cap}"]
                 Err(SpecializationError::UnknownCapability { .. })
             ));
         }
+    }
+
+    #[test]
+    fn reordered_entries_and_capabilities_produce_identical_digest_and_zero_drift() {
+        let toml_ab = r#"
+[specializations]
+schema_version = 1
+portable_core = "semantic/1"
+default_equivalence = "identical-rules"
+
+[[specializations.entries]]
+id = "alpha-export"
+platform = "roc-world"
+kind = "local-fs-access"
+divergence = "feature-extended"
+summary = "Writes exported notes locally."
+affects_other_platforms = false
+other_platform_behavior = "Inline view on other platforms."
+requires_capabilities = ["fs.sandbox.write", "Screen"]
+
+[[specializations.entries]]
+id = "beta-audio"
+platform = "roc-world"
+kind = "kitty-graphics"
+divergence = "cosmetic-only"
+summary = "Optional audio cue on save."
+affects_other_platforms = false
+other_platform_behavior = "Silent visual indicator."
+requires_capabilities = ["Screen", "Key"]
+"#;
+
+        let toml_ba = r#"
+[specializations]
+schema_version = 1
+portable_core = "semantic/1"
+default_equivalence = "identical-rules"
+
+[[specializations.entries]]
+id = "beta-audio"
+platform = "roc-world"
+kind = "kitty-graphics"
+divergence = "cosmetic-only"
+summary = "Optional audio cue on save."
+affects_other_platforms = false
+other_platform_behavior = "Silent visual indicator."
+requires_capabilities = ["Key", "Screen"]
+
+[[specializations.entries]]
+id = "alpha-export"
+platform = "roc-world"
+kind = "local-fs-access"
+divergence = "feature-extended"
+summary = "Writes exported notes locally."
+affects_other_platforms = false
+other_platform_behavior = "Inline view on other platforms."
+requires_capabilities = ["Screen", "fs.sandbox.write"]
+"#;
+
+        let manifest_ab = parse_specializations_toml(toml_ab).unwrap();
+        let manifest_ba = parse_specializations_toml(toml_ba).unwrap();
+        validate_specializations(&manifest_ab, None, &PROVIDER_REGISTRY).unwrap();
+        validate_specializations(&manifest_ba, None, &PROVIDER_REGISTRY).unwrap();
+
+        assert_eq!(manifest_ab.canonical_bytes(), manifest_ba.canonical_bytes());
+        assert_eq!(manifest_ab.digest(), manifest_ba.digest());
+
+        let decl = crate::platform_declaration::roc_world_platform_declaration(
+            crate::declaration::ProviderIdentity([9u8; 32]),
+            1,
+            1_700_000_000,
+        );
+        let snap_ab = PlatformParitySnapshot::capture(&manifest_ab, &decl);
+        let snap_ba = PlatformParitySnapshot::capture(&manifest_ba, &decl);
+        assert_eq!(snap_ab.manifest_digest, snap_ba.manifest_digest);
+
+        let report = detect_parity_drift(&snap_ab, &snap_ba);
+        assert!(!report.has_drift(), "expected no drift, got {report:?}");
+        assert_eq!(report.highest_severity, ParityDriftSeverity::None);
+        assert_eq!(report.findings, Vec::new());
     }
 }
