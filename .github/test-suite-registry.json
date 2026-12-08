@@ -3399,6 +3399,7 @@
         "pkgs/id/crates/id-core/tests/content_id_vectors.rs",
         "pkgs/id/crates/id-core/tests/cross_signing_challenge.rs",
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
+        "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
         "pkgs/id/crates/id-core/tests/graph_term_codec.rs",
         "pkgs/id/crates/id-core/tests/hash_profile.rs",
@@ -3661,6 +3662,7 @@
     {
       "id": "id.rust.crate-tests",
       "paths": [
+        "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs",
         "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
         "pkgs/id/crates/id-client/tests/authenticated_session.rs",
         "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",
