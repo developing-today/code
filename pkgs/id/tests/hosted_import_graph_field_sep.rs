@@ -141,5 +141,5 @@ fn hosted_import_distinct_graph_fields_produce_distinct_envelope_ids() {
     let HostedImportAdmissionOutcome::Committed { receipt: r2, .. } = admission
         .admit_import(OperationId::new("hi-g-2").unwrap(), &env_b, false, &ctx(), |_e, _v| Ok(())).unwrap()
     else { panic!("expected Committed"); };
-    assert_ne!(r1.envelope_id, r2.envelope_id);
+    assert_ne!(r1.envelope_id(), r2.envelope_id());
 }
