@@ -77,6 +77,91 @@ are debug-build numbers from a CI-class dispatch runner, not
 the reference laptop: they establish the curve's shape, not
 latency commitments.
 
+## Namespace resolution by namespace size (cliff 5, measured 2026-12-04)
+
+The `namespace_resolution` workload (#18847) resolves names in a
+synthetic namespace listed by three registry layers, each the declared
+winner for a third of the worlds, with every layer up and with the
+first layer unreachable. Full record:
+[results file](../../benches/results/2026-12-04T00-40Z-namespace-resolution-cliff5.md).
+
+Resolution held the precedence oracle at every size and in both modes,
+and a failed layer did not slow it. Cost is linear in namespace size:
+search scans every listed entry (about 44 ns each), so a lookup takes
+0.26 ms p99 at 10³ worlds, 1.6 ms at 10⁴ and 15 ms at 10⁵ on a
+CI-class runner. Arbitration grows more slowly (0.9 ms at 10⁵) because
+each layer's offer is found by a linear scan of its list. An index
+from world id to entry, and a name index for search, would remove
+both terms without changing the resolution rule. Opinion chains,
+upstreams that disagree on content, and network fetch of the lists are
+not measured yet.
+
+The lookup and merge fixes landed on 2026-12-07
+([results file](../../benches/results/2026-12-07T17-40Z-namespace-resolution-cliff5-indexed.md)).
+A registry offer now binary-searches the list's world-key order, so
+arbitration stays near 0.1 ms up to 10⁵ worlds. The same run found a
+sharper term the first record missed: a browse, and an attributed
+search even for one name, merged each world into the result by
+scanning every row so far, which is quadratic (1.27 s at 3 × 10⁴
+worlds). A map from world to row makes both linear (13.6 ms and
+12.6 ms there, 47 ms and 30 ms at 10⁵). Search for one name is still a
+scan, at about 18 ns per entry rather than 44, because it no longer
+lowercases a copy of each field; only a text index would remove it.
+
+## Blob GC safety under partition (cliff 4, measured 2026-12-06)
+
+The `blob_gc_partition` workload (#18847) runs the real
+reference-generation collector on two hosts and the backstop over a
+synthetic 10 GiB blob set, with one host offline for half the run and
+collector passes throughout. Full record:
+[results file](../../benches/results/2026-12-06T11-40Z-blob-gc-partition-cliff4.md).
+
+Blobs whose last visible reference moved to the offline host were
+all lost at a grace of half the partition or less, about half at 75%,
+and none at 90% or more. That is the observed threshold for this
+schedule, where fences fell 350 to 450 ticks before reconnect: the
+grace has to outlast the time from a fence to the late reference's
+arrival. Even at those settings, the hosts that had fenced a blob
+refused every late reference, and blobs survived only because the
+reconnect repair resurrected them from a surviving copy. Since a
+fence can fall anywhere in a partition, the conservative sizing (not
+tested at its boundary here) is a grace at least as long as the
+longest expected partition (media's is 30 days). Wiring the collector
+to real storage needs that grace and a
+resurrect-on-refused-reference path in replication. Planning costs
+about 1.4 µs per candidate blob. Transfer time is modelled, not
+measured.
+
+## Graph query cost by graph size (cliff 2, measured 2026-12-07)
+
+The `graph_query_fanout` workload (#18847) runs four query shapes
+through `id_core::graph::query::run` over a generated graph of 10⁴,
+10⁵ and 10⁶ assertions (out-degree 8, in-degree skewed toward one hot
+object). It uses the deployment `Profile::INITIAL` and the same profile
+with no step budget. Full record:
+[results file](../../benches/results/2026-12-07T13-30Z-graph-query-fanout-cliff2.md).
+
+The engine scans every assertion once per partial row, so a point
+lookup costs N steps, two hops 9N and a three-step path 7N, whatever
+the result size. Each step costs about 30 to 80 ns on a CI-class
+runner: 3.3 ms p50 for a point lookup at 10⁵ assertions, 70 ms for two
+hops. The cliff is the deployment step budget of 10⁶. At 10⁶
+assertions every two-hop and path query is refused (40 of 40 each), and
+a point lookup uses the whole budget at 63 ms p50. The brute-force
+oracle matched at 10⁴. Standing subscriptions have no surface on `main`
+and are not measured.
+
+Term indexes moved the cliff (same day,
+[results file](../../benches/results/2026-12-07T16-20Z-graph-query-fanout-indexed.md)).
+A snapshot now indexes subject, predicate and object by graph, and each
+pattern reads the shortest candidate list its known terms name. A point
+lookup takes 8 steps at every size (4 µs p50 at 10⁶), two hops 72 and
+the path 56, and nothing is refused at 10⁶. A page now also stops
+once it holds its rows plus one, so the first page of a hot object's
+backlinks takes 101 steps at every size (15 µs p50 at 10⁶, down from
+20,422 steps and 19 ms). A deep page still costs its offset, since a
+resume re-evaluates the rows before it.
+
 ## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
 
 The `many_worlds` workload (#18847) was swept by active world
@@ -100,10 +185,16 @@ through `block_in_place`. Waking only the entitled waiter
 (#19336) removed the cliff: 300 and 400 active worlds now finish
 on time with p99 near 2.4–2.6 ms
 ([re-run](../../benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
-At 1,000 active worlds the run completes but sustains only about
-820 inputs/s, so a smaller superlinear cost remains between 400
-and 1,000 worlds. These numbers establish the curve's shape on
-this host class, not a product limit.
+At 1,000 active worlds the run completed but sustained only about
+820 inputs/s. That second cliff (#19350) was load-driven: the
+burn budget still ran its grant scan over every queued call under
+its lock, so each grant slowed as the queue grew. Keeping the
+queue in grant order (#19452) holds throughput at about 6,700 to
+7,000 inputs/s from 400 to 1,000 active worlds, where it had
+fallen to 800 to 1,600
+([results](../../benches/results/2026-12-04T00-35Z-many-worlds-second-cliff-sorted-burn-queue.md)).
+These numbers establish the curve's shape on this host class, not
+a product limit.
 
 ## What can move on the scale chain
 
