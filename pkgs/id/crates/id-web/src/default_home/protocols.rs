@@ -9,16 +9,16 @@ use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use ed25519_dalek::Signer as _;
+use id_core::qr::{self, D1_MAX_VERSION, EcLevel};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    QR_ALNUM_CAP_M, QR_ALNUM_CHARS, QR_BYTE_CAP_M, TofuCheckResult, hex_encode_bytes, is_hex64,
-    persistence_error_response, verify_ed25519_hex,
+    TofuCheckResult, hex_encode_bytes, is_hex64, persistence_error_response, verify_ed25519_hex,
 };
 use crate::AppState;
 
@@ -341,161 +341,6 @@ pub fn parse_d1_uri(uri: &str) -> Value {
     Value::Object(out)
 }
 
-fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFF_u32;
-    for &b in data {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if (crc & 1) != 0 {
-                0xEDB8_8320 ^ (crc >> 1)
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
-const fn qr_is_reserved(x: usize, y: usize, size: usize) -> bool {
-    (y < 8 && (x < 8 || x + 8 >= size)) || (x < 8 && y + 8 >= size)
-}
-
-fn encode_qr_matrix(text: &str, version: usize) -> Vec<Vec<bool>> {
-    let size = 17 + 4 * version;
-    let mut mat = vec![vec![false; size]; size];
-    for (ox, oy) in [(0, 0), (size - 7, 0), (0, size - 7)] {
-        for y in 0..7 {
-            for x in 0..7 {
-                let border = x == 0 || x == 6 || y == 0 || y == 6;
-                let center = (2..=4).contains(&x) && (2..=4).contains(&y);
-                mat[oy + y][ox + x] = border || center;
-            }
-        }
-    }
-
-    let raw = text.as_bytes();
-    let len_u16 = u16::try_from(raw.len()).unwrap_or(u16::MAX);
-    let crc = crc32_ieee(raw);
-    let mut full = Vec::with_capacity(6 + raw.len());
-    full.extend_from_slice(&len_u16.to_be_bytes());
-    full.extend_from_slice(&crc.to_be_bytes());
-    full.extend_from_slice(raw);
-
-    let mut bits = Vec::with_capacity(full.len() * 8);
-    for b in full {
-        for k in (0..8).rev() {
-            bits.push(((b >> k) & 1) == 1);
-        }
-    }
-
-    let mut bi = 0usize;
-    for (y, row) in mat.iter_mut().enumerate() {
-        for (x, cell) in row.iter_mut().enumerate() {
-            if qr_is_reserved(x, y, size) {
-                continue;
-            }
-            if bi < bits.len() {
-                *cell = bits[bi];
-                bi += 1;
-            } else {
-                *cell = (x + y).is_multiple_of(2);
-            }
-        }
-    }
-    mat
-}
-
-fn decode_qr_matrix(matrix: &[Vec<bool>]) -> Result<String, &'static str> {
-    let size = matrix.len();
-    if size < 21 || !(size - 17).is_multiple_of(4) || matrix.iter().any(|r| r.len() != size) {
-        return Err("InvalidMatrixSize");
-    }
-    let mut bits = Vec::new();
-    for (y, row) in matrix.iter().enumerate() {
-        for (x, &cell) in row.iter().enumerate() {
-            if !qr_is_reserved(x, y, size) {
-                bits.push(u8::from(cell));
-            }
-        }
-    }
-    let read_bytes = |start_bit: usize, count: usize| -> Vec<u8> {
-        let mut out = vec![0u8; count];
-        for (i, slot) in out.iter_mut().enumerate() {
-            let mut val = 0u8;
-            for k in 0..8 {
-                let bit = bits.get(start_bit + i * 8 + k).copied().unwrap_or(0);
-                val = (val << 1) | bit;
-            }
-            *slot = val;
-        }
-        out
-    };
-    if bits.len() < 48 {
-        return Err("InvalidPayload");
-    }
-    let hdr = read_bytes(0, 6);
-    let len = usize::from(u16::from_be_bytes([hdr[0], hdr[1]]));
-    let expected_crc = u32::from_be_bytes([hdr[2], hdr[3], hdr[4], hdr[5]]);
-    if len == 0 || (6 + len) * 8 > bits.len() {
-        return Err("InvalidPayload");
-    }
-    let payload = read_bytes(48, len);
-    if crc32_ieee(&payload) != expected_crc {
-        return Err("ReedSolomonError");
-    }
-    String::from_utf8(payload).map_err(|_err| "InvalidPayload")
-}
-
-fn render_qr_formats(matrix: &[Vec<bool>]) -> (String, String, String) {
-    let size = matrix.len();
-    let qz = 4;
-    let total = size + qz * 2;
-    let mut path = String::new();
-    for (y, row) in matrix.iter().enumerate() {
-        for (x, &dark) in row.iter().enumerate() {
-            if dark {
-                let _ = write!(path, "M{} {}h1v1h-1z", x + qz, y + qz);
-            }
-        }
-    }
-    let svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {total} {total}\" shape-rendering=\"crispEdges\">\
-         <rect width=\"{total}\" height=\"{total}\" fill=\"#fff\"/>\
-         <path d=\"{path}\" fill=\"#000\"/></svg>"
-    );
-
-    let mut half_rows = Vec::new();
-    let mut y = 0;
-    while y < size {
-        let mut row = String::with_capacity(size);
-        let top_row = &matrix[y];
-        let bot_row = matrix.get(y + 1);
-        for (x, &top) in top_row.iter().enumerate() {
-            let bot = bot_row.and_then(|r| r.get(x).copied()).unwrap_or(false);
-            row.push(match (top, bot) {
-                (true, true) => '█',
-                (true, false) => '▀',
-                (false, true) => '▄',
-                (false, false) => ' ',
-            });
-        }
-        half_rows.push(row);
-        y += 2;
-    }
-
-    let ascii = matrix
-        .iter()
-        .map(|r| {
-            r.iter()
-                .map(|&m| if m { "##" } else { "  " })
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    (svg, half_rows.join("\n"), ascii)
-}
-
 #[derive(Debug, Deserialize)]
 struct QrD1ParseRequest {
     uri: String,
@@ -507,11 +352,16 @@ struct QrEncodeRequest {
     uri: Option<String>,
     #[serde(rename = "isD1Uri", default)]
     is_d1_uri: bool,
+    #[serde(rename = "ecLevel", alias = "ecc_level")]
+    ec_level: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct QrDecodeRequest {
-    matrix: Vec<Vec<Value>>,
+    matrix: Option<Vec<Vec<Value>>>,
+    svg: Option<String>,
+    halfblock: Option<String>,
+    ascii: Option<String>,
     #[serde(rename = "asD1Uri", default)]
     as_d1_uri: bool,
 }
@@ -525,6 +375,28 @@ struct QrD1ResolveRequest {
     lapsed: bool,
 }
 
+fn classify_qr_decode_error(err: &anyhow::Error) -> &'static str {
+    let msg = err.to_string();
+    if msg.contains("Reed-Solomon") {
+        "ReedSolomonError"
+    } else if msg.contains("format")
+        || msg.contains("mask")
+        || msg.contains("error correction indicator")
+    {
+        "FormatError"
+    } else if msg.contains("dimension")
+        || msg.contains("unsupported QR version")
+        || msg.contains("does not match")
+        || msg.contains("not square")
+        || msg.contains("inconsistent")
+        || msg.contains("empty")
+    {
+        "InvalidMatrixSize"
+    } else {
+        "InvalidPayload"
+    }
+}
+
 async fn api_qr_d1_parse(Json(req): Json<QrD1ParseRequest>) -> impl IntoResponse {
     let parsed = parse_d1_uri(&req.uri);
     let status = if parsed.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -536,10 +408,24 @@ async fn api_qr_d1_parse(Json(req): Json<QrD1ParseRequest>) -> impl IntoResponse
 }
 
 async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
+    let ec = match req.ec_level.as_deref() {
+        None | Some("M" | "m") => EcLevel::M,
+        Some("L" | "l") => EcLevel::L,
+        Some("Q" | "q") => EcLevel::Q,
+        Some("H" | "h") => EcLevel::H,
+        Some(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "invalid_ec_level" })),
+            );
+        }
+    };
+
     let from_uri_field = req.uri.is_some();
     let is_d1 = req.is_d1_uri || from_uri_field;
     let raw_input = req.uri.or(req.text).unwrap_or_default();
-    let (payload_text, canonical_opt) = if is_d1 {
+
+    let (qr_matrix, payload_text, canonical_opt, mode) = if is_d1 {
         let parsed = parse_d1_uri(&raw_input);
         if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
             return (StatusCode::BAD_REQUEST, Json(parsed));
@@ -555,48 +441,97 @@ async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
             .and_then(Value::as_str)
             .unwrap_or(&raw_input)
             .to_owned();
-        (canon.to_ascii_uppercase(), Some(canon))
+        let Ok((prepared, use_alnum)) = qr::prepare_d1_uri(&canon) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "qr_form_requires_portable_identity" })),
+            );
+        };
+        let encoded = if ec == EcLevel::M {
+            qr::encode_d1_uri(&canon)
+        } else {
+            qr::encode_with_ec(&prepared, ec)
+        };
+        let Ok(matrix) = encoded else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "too_long_for_carrier",
+                    "qrError": "TooLarge"
+                })),
+            );
+        };
+        if matrix.version > D1_MAX_VERSION {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "too_long_for_carrier",
+                    "qrError": "TooLarge"
+                })),
+            );
+        }
+        let mode_str = if use_alnum { "Alphanumeric" } else { "Byte" };
+        (matrix, prepared, Some(canon), mode_str)
     } else {
-        (raw_input, None)
+        let Ok(matrix) = qr::encode_with_ec(&raw_input, ec) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "too_long_for_carrier",
+                    "qrError": "TooLarge"
+                })),
+            );
+        };
+        if matrix.version > D1_MAX_VERSION {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "too_long_for_carrier",
+                    "qrError": "TooLarge"
+                })),
+            );
+        }
+        let mode_str = if !raw_input.is_empty() && raw_input.bytes().all(|b| b.is_ascii_digit()) {
+            "Numeric"
+        } else if qr::is_qr_alphanumeric(&raw_input) {
+            "Alphanumeric"
+        } else {
+            "Byte"
+        };
+        (matrix, raw_input, None, mode_str)
     };
 
-    let all_alnum = id_core::qr::is_qr_alphanumeric(&payload_text);
-    let (mode, cap_table, len) = if all_alnum {
-        (
-            "Alphanumeric",
-            &QR_ALNUM_CAP_M,
-            payload_text.chars().count(),
-        )
-    } else {
-        ("Byte", &QR_BYTE_CAP_M, payload_text.len())
+    let matrix_2d: Vec<Vec<bool>> = qr_matrix
+        .modules
+        .chunks_exact(qr_matrix.size)
+        .map(<[bool]>::to_vec)
+        .collect();
+    let ec_str = match qr_matrix.ec {
+        EcLevel::L => "L",
+        EcLevel::M => "M",
+        EcLevel::Q => "Q",
+        EcLevel::H => "H",
     };
+    let svg = qr_matrix.to_svg();
+    let halfblock = qr_matrix.to_halfblock();
+    let ascii = qr_matrix.to_ascii();
 
-    let Some(version) = (1..=10).find(|&v| len <= cap_table[v]) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({
-                "ok": false,
-                "error": "too_long_for_carrier",
-                "qrError": "TooLarge"
-            })),
-        );
-    };
-
-    let matrix = encode_qr_matrix(&payload_text, version);
-    let size = matrix.len();
-    let (svg, halfblock, ascii) = render_qr_formats(&matrix);
     (
         StatusCode::OK,
         Json(json!({
             "ok": true,
             "mode": mode,
-            "version": version,
-            "ecLevel": "M",
-            "size": size,
+            "version": qr_matrix.version,
+            "ecLevel": ec_str,
+            "size": qr_matrix.size,
             "qrText": payload_text,
             "qrForm": payload_text,
             "canonical": canonical_opt,
-            "matrix": matrix,
+            "matrix": matrix_2d,
             "svg": svg,
             "halfblock": halfblock,
             "ascii": ascii
@@ -605,37 +540,62 @@ async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
 }
 
 async fn api_qr_decode(Json(req): Json<QrDecodeRequest>) -> impl IntoResponse {
-    let bool_matrix: Vec<Vec<bool>> = req
-        .matrix
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|cell| match cell {
+    let decoded = if let Some(ref raw_matrix) = req.matrix {
+        let size = raw_matrix.len();
+        if size == 0 || raw_matrix.iter().any(|row| row.len() != size) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "InvalidMatrixSize" })),
+            );
+        }
+        let mut flat = Vec::with_capacity(size * size);
+        for row in raw_matrix {
+            for cell in row {
+                let dark = match cell {
                     Value::Bool(b) => *b,
                     Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
                     _ => false,
-                })
-                .collect()
-        })
-        .collect();
-    let text = match decode_qr_matrix(&bool_matrix) {
+                };
+                flat.push(dark);
+            }
+        }
+        qr::decode_matrix(&flat, size)
+    } else if let Some(ref svg) = req.svg {
+        qr::decode_svg(svg)
+    } else if let Some(ref halfblock) = req.halfblock {
+        qr::decode_halfblock(halfblock)
+    } else if let Some(ref ascii) = req.ascii {
+        qr::decode_ascii(ascii)
+    } else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "InvalidMatrixSize" })),
+        );
+    };
+
+    let text = match decoded {
         Ok(t) => t,
-        Err(e) => {
+        Err(err) => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(json!({ "ok": false, "error": e })),
+                Json(json!({
+                    "ok": false,
+                    "error": classify_qr_decode_error(&err),
+                    "detail": err.to_string()
+                })),
             );
         }
     };
+
     let treat_as_d1 = req.as_d1_uri || text.starts_with("ID://ANY/GRAPH/V2/");
     let canonical_uri = if treat_as_d1 {
-        if text != text.to_ascii_uppercase() || !text.chars().all(|c| QR_ALNUM_CHARS.contains(c)) {
+        if text != text.to_ascii_uppercase() || !qr::is_qr_alphanumeric(&text) {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "ok": false, "error": "not_qr_alphanumeric_form" })),
             );
         }
-        let lowered = id_core::qr::normalize_d1_uri(&text);
+        let lowered = qr::normalize_d1_uri(&text);
         let parsed = parse_d1_uri(&lowered);
         if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
             return (StatusCode::BAD_REQUEST, Json(parsed));
@@ -996,12 +956,21 @@ async fn api_ssh_viewer_connect(
     State(state): State<AppState>,
     Json(req): Json<SshConnectRequest>,
 ) -> impl IntoResponse {
-    let expected = state
+    let Some(expected) = state
         .default_home
         .ssh_expected_fp
         .read()
         .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+        .clone()
+    else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "ok": false,
+                "error": "ssh_host_key_unconfigured"
+            })),
+        );
+    };
     let Some(presented) = req
         .presented_fingerprint
         .as_deref()
@@ -1171,7 +1140,7 @@ struct TransportDispatchRequest {
 async fn api_transport_dispatch(
     State(state): State<AppState>,
     Json(env): Json<TransportDispatchRequest>,
-) -> impl IntoResponse {
+) -> Response {
     // Store-and-forward mode (T3-07 / J8): string reply_route or action/authenticated_sender
     let is_store_and_forward = env.signature_hex.is_none()
         && (env.action.is_some()
@@ -1187,7 +1156,8 @@ async fn api_transport_dispatch(
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({ "ok": false, "error": "identity_mismatch" })),
-            );
+            )
+                .into_response();
         }
         let action = env.action.as_deref().unwrap_or("read");
         if action == "write" && matches!(env.send_adapter.as_str(), "gopher" | "gopher-read-relay")
@@ -1195,7 +1165,8 @@ async fn api_transport_dispatch(
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({ "ok": false, "error": "carrier_level_insufficient" })),
-            );
+            )
+                .into_response();
         }
         let reply_route = env
             .reply_route
@@ -1216,6 +1187,13 @@ async fn api_transport_dispatch(
                 sender.to_owned(),
                 cap_token,
             );
+        if let Err(resp) = state
+            .default_home
+            .persist_route_namespace(crate::default_home_routes::NS_VIEWERS_MEDIA)
+            .await
+        {
+            return resp;
+        }
         return (
             StatusCode::OK,
             Json(json!({
@@ -1229,7 +1207,8 @@ async fn api_transport_dispatch(
                     "cap_token": stored.cap_token,
                 }
             })),
-        );
+        )
+            .into_response();
     }
 
     let adapters = transport_adapters_list();
@@ -1240,13 +1219,15 @@ async fn api_transport_dispatch(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
-        );
+        )
+            .into_response();
     };
     let Some(reply_route_obj) = env.reply_route.as_ref().and_then(Value::as_object) else {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
-        );
+        )
+            .into_response();
     };
     let reply_adapter = reply_route_obj
         .get("adapter")
@@ -1263,7 +1244,8 @@ async fn api_transport_dispatch(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "unknown_adapter" })),
-        );
+        )
+            .into_response();
     };
 
     let req_level = env.required_level.as_deref().unwrap_or("read");
@@ -1280,7 +1262,8 @@ async fn api_transport_dispatch(
             return (
                 StatusCode::FORBIDDEN,
                 Json(json!({ "ok": false, "error": "proxy_writes_disabled_by_default" })),
-            );
+            )
+                .into_response();
         }
     }
 
@@ -1297,7 +1280,8 @@ async fn api_transport_dispatch(
                 "requiredLevel": req_level,
                 "pathLevel": send_level
             })),
-        );
+        )
+            .into_response();
     }
 
     let payload = env.payload.unwrap_or_else(|| json!({}));
@@ -1311,7 +1295,8 @@ async fn api_transport_dispatch(
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "ok": false, "error": "spoofed_carrier_identity_rejected" })),
-        );
+        )
+            .into_response();
     }
 
     if let Some(cap_ref) = env.capability_ref.as_deref() {
@@ -1328,7 +1313,8 @@ async fn api_transport_dispatch(
                     "error": "capability_revoked_at_receipt",
                     "capability_ref": cap_ref
                 })),
-            );
+            )
+                .into_response();
         }
     }
 
@@ -1360,6 +1346,7 @@ async fn api_transport_dispatch(
             }
         })),
     )
+        .into_response()
 }
 
 pub(super) fn router() -> Router<AppState> {
