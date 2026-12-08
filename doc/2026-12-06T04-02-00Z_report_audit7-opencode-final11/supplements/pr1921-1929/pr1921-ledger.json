@@ -2,9 +2,7 @@
   "pr": 1921,
   "url": "https://github.com/developing-today-forks/opencode/pull/1921",
   "verdict": "audit:complete",
-  "spawning_issues": [
-    1897
-  ],
+  "spawning_issues": [1897],
   "issue_url": "https://github.com/developing-today-forks/opencode/issues/1897",
   "reason": "Both requests_daily and tokens_minute now compute a published remaining count with Math.min(remaining, limit) before calculating usedPercent and valueLabel, so all window fields consistently use the clamped figure. The code records the whole-window-clamp disposition allowed by issue1897. Added assertions cover both over-limit pairs, including usedPercent=0, remainingPercent=100, and clamped labels. Independently fetched merged quota tests retain the in-range 100/40 => usedPercent60 control. Independently fetched merged types.ts confirms the Groq inventory describes only reset-duration parsing and inline window construction, not the over-limit disposition; its conditional update requirement therefore does not trigger.",
   "acceptance_coverage": [
