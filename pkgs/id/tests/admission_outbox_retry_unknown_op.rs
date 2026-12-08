@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, HookId, MemoryOperationLedger,
-    MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
+    MemoryOutboxJournal, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
     PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_core::admission_gate::{
@@ -42,10 +42,6 @@ fn signed_env(signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> E
 
 fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
     AdmissionContext::new(principal, tenant, "admission:write").unwrap()
-}
-
-fn op(id: &str) -> OperationId {
-    OperationId::new(id).unwrap()
 }
 
 fn gate_alice() -> AdmissionGate {
@@ -98,10 +94,10 @@ impl Reauthorizer for FlexReauth {
 fn retry_outbox_on_unknown_operation_id_returns_cleanly() {
     let p = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    let res = p.retry_outbox(&op("never-existed-op"));
+    let res = p.retry_outbox();
     assert!(res.is_ok() || res.is_err());
 }
