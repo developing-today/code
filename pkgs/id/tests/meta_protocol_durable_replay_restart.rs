@@ -104,7 +104,7 @@ fn meta_durable_replay_after_restart_returns_already_committed() {
             })
             .unwrap()
         else { panic!("expected Committed"); };
-        receipt.envelope_id
+        *receipt.envelope_id()
     };
 
     {
@@ -116,7 +116,7 @@ fn meta_durable_replay_after_restart_returns_already_committed() {
             })
             .unwrap()
         else { panic!("expected AlreadyCommitted"); };
-        assert_eq!(receipt.envelope_id, first_id);
+        assert_eq!(*receipt.envelope_id(), first_id);
         assert_eq!(commits.load(Ordering::SeqCst), 1);
         assert_eq!(ob.load(Ordering::SeqCst), 1);
     }
