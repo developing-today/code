@@ -107,7 +107,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn events_admission_empty_batch_is_clean_noop() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
@@ -117,6 +118,6 @@ fn events_admission_empty_batch_is_clean_noop() {
     let admission = EventsAdmission::new(pipeline);
 
     let items: Vec<BatchAdmissionItem<'_>> = Vec::new();
-    let out = admission.admit_batch(&mut store, items).unwrap();
+    let out = admission.admit_batch(&mut store, &items, 0);
     assert!(out.is_empty());
 }
