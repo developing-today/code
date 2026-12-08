@@ -135,7 +135,7 @@ fn events_admission_prepare_veto_leaves_op_retryable() {
     pipeline.register_prepare(Arc::new(ToggleVeto(HookId::new("v1").unwrap(), block.clone())));
     let admission = EventsAdmission::new(pipeline);
 
-    let ev = signed_event(52, 0, None);
+    let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     assert!(admission.admit(&mut store, op("ev-pv-1"), &env, &ctx("alice", TENANT_A), 0).is_err());
     block.store(false, Ordering::SeqCst);
