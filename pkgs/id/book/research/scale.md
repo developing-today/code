@@ -96,6 +96,18 @@ both terms without changing the resolution rule. Opinion chains,
 upstreams that disagree on content, and network fetch of the lists are
 not measured yet.
 
+The lookup and merge fixes landed on 2026-12-07
+([results file](../../benches/results/2026-12-07T17-40Z-namespace-resolution-cliff5-indexed.md)).
+A registry offer now binary-searches the list's world-key order, so
+arbitration stays near 0.1 ms up to 10⁵ worlds. The same run found a
+sharper term the first record missed: a browse, and an attributed
+search even for one name, merged each world into the result by
+scanning every row so far, which is quadratic (1.27 s at 3 × 10⁴
+worlds). A map from world to row makes both linear (13.6 ms and
+12.6 ms there, 47 ms and 30 ms at 10⁵). Search for one name is still a
+scan, at about 18 ns per entry rather than 44, because it no longer
+lowercases a copy of each field; only a text index would remove it.
+
 ## Blob GC safety under partition (cliff 4, measured 2026-12-06)
 
 The `blob_gc_partition` workload (#18847) runs the real
