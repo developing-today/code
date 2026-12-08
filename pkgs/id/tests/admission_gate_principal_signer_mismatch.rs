@@ -47,7 +47,7 @@ fn scope_binding_authorizer_refuses_principal_signer_mismatch() {
         dir,
         ScopeBindingAuthorizer,
     );
-    let env = make_env(DOMAIN, "alice", &k, "tenant-a", b"data".to_vec());
+    let env = signed_env(DOMAIN, "alice", &k, "tenant-a", b"data".to_vec());
     let wrong_ctx = AdmissionContext::new("bob", "tenant-a", "admission:write").unwrap();
     assert!(gate.admit(&env, &wrong_ctx).is_err());
 }
