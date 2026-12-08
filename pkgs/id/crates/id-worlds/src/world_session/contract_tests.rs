@@ -62,9 +62,14 @@ impl CheckedPeer {
     /// Every frame the host sends until it goes quiet.
     async fn drain(&mut self) -> Vec<Value> {
         let mut frames = Vec::new();
+        // The first frame can take seconds on a loaded CI runner (the
+        // host verifies the bundle and compiles its program before it
+        // replies); only the quiet window between frames is short.
+        let mut wait = Duration::from_secs(10);
         while let Ok(Some(text)) =
-            tokio::time::timeout(Duration::from_millis(300), self.from_server.recv()).await
+            tokio::time::timeout(wait, self.from_server.recv()).await
         {
+            wait = Duration::from_millis(300);
             let frame: Value = serde_json::from_str(&text).unwrap();
             self.check.server(&frame);
             self.seen
