@@ -76,7 +76,7 @@ impl PrepareHook for FollowUpPrepare {
     fn namespace(&self) -> &str { "ns/followup" }
     fn prepare(&self, input: &PrepareInput<'_>) -> PrepareDecision {
         input.follow_ups.request(self.follow_up_op.clone(), self.follow_up_env.clone());
-        PrepareDecision::Continue
+        PrepareDecision::Proceed
     }
 }
 
