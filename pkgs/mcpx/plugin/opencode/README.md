@@ -46,6 +46,7 @@ This generated table lists options consumed by the supported V2 adapter.
 | `remember` | `MCPX_PLUGIN_REMEMBER` | `session` | how long a chosen daemon stays chosen. |
 | `annotate` | `MCPX_PLUGIN_ANNOTATE` | `true` | add mcpx's own notes to a tool result. |
 | `daemonTools` | `MCPX_PLUGIN_DAEMON_TOOLS` | `auto` | offer the tools that list and choose between daemons. |
+| `pinnedEndpoint` | `MCPX_PLUGIN_PINNED_ENDPOINT` | `false` | refuse daemon selection for a surface-bound session. |
 | `disabledTools` | `MCPX_PLUGIN_DISABLED_TOOLS` | — | model-facing mcpx tools hidden from every session. |
 
 <!-- END GENERATED -->
