@@ -53,10 +53,11 @@ fn gate_refuses_envelope_with_unknown_signature_suite() {
         predecessor: None,
         signer_id: "alice".to_string(),
         key: k.verifying_key().to_bytes(),
-        suite: "rsa-pkcs1-unsupported".to_string(),
+        suite: SUITE_ED25519.to_string(),
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
         payload_length: payload.len() as u64,
     };
-    let env = Envelope::sign(body, payload, &k).unwrap();
+    let mut env = Envelope::sign(body, payload, &k).unwrap();
+    env.body.suite = "rsa-pkcs1-unsupported".to_string();
     assert!(gate.admit(&env, &ctx("alice", TENANT_A)).is_err());
 }
