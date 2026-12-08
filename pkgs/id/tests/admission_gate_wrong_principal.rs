@@ -52,5 +52,5 @@ fn mismatched_principal_is_rejected_by_scope_binding_authorizer() {
 
     let env = signed_env(DOMAIN, "alice", &alice, TENANT_A, b"payload".to_vec());
     let err = gate.admit(&env, &ctx("bob", TENANT_A)).unwrap_err();
-    assert!(matches!(err, AdmissionRejection::Unauthorized { .. }));
+    assert!(matches!(err, AdmissionRejection::SignerBinding { .. }));
 }
