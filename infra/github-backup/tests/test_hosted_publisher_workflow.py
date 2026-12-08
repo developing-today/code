@@ -36,6 +36,31 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
                     r'(?m)^          RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"$',
                 )
 
+    def test_rehost_uses_its_own_bucket_scoped_credentials(self):
+        workflow = WORKFLOW.read_text()
+        steps = re.split(r"(?m)^      - name: ", workflow)
+        bundles = next(
+            step for step in steps if step.startswith("Upload verified R2 bundles\n")
+        )
+        rehost = next(
+            step for step in steps if step.startswith("Publish verified rehost packs\n")
+        )
+        run_r2 = (ROOT / "infra/github-backup/systemd/run-r2.sh").read_text()
+        run_rehost = (ROOT / "infra/github-backup/systemd/run-rehost.sh").read_text()
+
+        # Oracle: each writer's credentials are scoped to its destination;
+        # the bundle uploader cannot write the separate rehost bucket.
+        self.assertIn("secrets.R2_ACCESS_KEY_ID", bundles)
+        self.assertIn("secrets.R2_SECRET_ACCESS_KEY", bundles)
+        self.assertIn("secrets.R2_REHOST_ACCESS_KEY_ID", rehost)
+        self.assertIn("secrets.R2_REHOST_SECRET_ACCESS_KEY", rehost)
+        self.assertNotIn("secrets.R2_ACCESS_KEY_ID", rehost)
+        self.assertNotIn("secrets.R2_SECRET_ACCESS_KEY", rehost)
+        self.assertIn("cloudflare.r2-backups-access-key-id", run_r2)
+        self.assertIn("cloudflare.r2-backups-secret-access-key", run_r2)
+        self.assertIn("cloudflare.r2-rehost-access-key-id", run_rehost)
+        self.assertIn("cloudflare.r2-rehost-secret-access-key", run_rehost)
+
     def test_workflow_is_dispatchable_scheduled_and_registered(self):
         workflow = WORKFLOW.read_text()
         registry = REGISTRY.read_text()
