@@ -12,8 +12,8 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::backup::{
-    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupAdmissionOutcome,
-    BackupStore, create_backup, delete_message, key_hash, sign_delete, sign_upload,
+    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupStore, create_backup,
+    sign_upload,
 };
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -80,8 +80,7 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn backup_admission_refuses_foreign_and_swapped_domains() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut store = BackupStore::open(tmp.path()).unwrap();
+    let mut store = BackupStore::new();
     let pipeline = AdmissionPipeline::new(
         gate_alice(),
         Arc::new(AllowReauth),
@@ -90,15 +89,15 @@ fn backup_admission_refuses_foreign_and_swapped_domains() {
     );
     let admission = BackupAdmission::new(pipeline);
 
-    let owner = key(52);
-    let blob = create_backup(&owner.to_bytes(), PASSPHRASE).unwrap();
-    let kh = key_hash(&owner.verifying_key().to_bytes());
-    let upload_sig = sign_upload(&owner, &blob);
+    let alice = key(51);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob = create_backup(PASSPHRASE.as_bytes(), &alice.to_bytes()).unwrap().envelope;
+    let upload_sig = sign_upload(&alice, &blob, 1).unwrap();
 
-    let wrong_dom = carrier("id/foreign", "alice", &key(51), TENANT_A, blob.clone());
-    assert!(admission.admit_upload(op("bk-wd-1"), &wrong_dom, &ctx("alice", TENANT_A), &mut store, &kh, &blob, &upload_sig).is_err());
+    let wrong_dom = carrier("id/foreign", "alice", &alice, TENANT_A, blob.clone());
+    assert!(admission.admit_upload(&mut store, op("bk-wd-1"), &wrong_dom, &alice_pub, 1, &upload_sig, &ctx("alice", TENANT_A), 1000).is_err());
 
-    let swapped_dom = carrier(BACKUP_DELETE_DOMAIN, "alice", &key(51), TENANT_A, blob.clone());
-    assert!(admission.admit_upload(op("bk-wd-2"), &swapped_dom, &ctx("alice", TENANT_A), &mut store, &kh, &blob, &upload_sig).is_err());
-    assert!(store.get(&kh).unwrap().is_none());
+    let swapped_dom = carrier(BACKUP_DELETE_DOMAIN, "alice", &alice, TENANT_A, blob);
+    assert!(admission.admit_upload(&mut store, op("bk-wd-2"), &swapped_dom, &alice_pub, 1, &upload_sig, &ctx("alice", TENANT_A), 1000).is_err());
+    assert!(store.record(&alice_pub).is_none());
 }
