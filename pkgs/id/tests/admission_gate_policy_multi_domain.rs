@@ -55,6 +55,6 @@ fn gate_policy_admits_all_listed_domains_and_refuses_unlisted() {
     let denied = signed_env("id/delta", "alice", &k, TENANT_A, b"no".to_vec());
     assert!(matches!(
         gate.admit(&denied, &ctx("alice", TENANT_A)),
-        Err(AdmissionRejection::UnknownDomain(_))
+        Err(AdmissionRejection::Policy { .. })
     ));
 }
