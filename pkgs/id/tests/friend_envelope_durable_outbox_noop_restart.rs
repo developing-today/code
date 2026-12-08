@@ -138,7 +138,7 @@ fn clean_durable_outbox_stays_noop_after_restart() {
 
     {
         let restarted = build(dir.path(), count.clone());
-        assert!(restarted.pipeline().retry_outbox().is_empty());
+        assert!(restarted.pipeline().retry_outbox().unwrap().is_empty());
         assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 }
