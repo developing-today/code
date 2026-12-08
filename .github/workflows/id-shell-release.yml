@@ -54,7 +54,7 @@ jobs:
     name: "release: shell plan contract"
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Test release plan oracle
         run: bash .github/scripts/id-shell-release.test.sh
@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -80,7 +80,7 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
         run: bash .github/scripts/id-shell-release.sh "$APP" "$PLATFORM" dist
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.app }}-${{ inputs.platform }}
           path: dist/
@@ -97,7 +97,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Rust toolchain, Android targets and cargo-ndk
         working-directory: pkgs/id
@@ -112,7 +112,7 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
         run: bash .github/scripts/id-shell-release.sh "$APP" "$PLATFORM" dist
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.app }}-${{ inputs.platform }}
           path: dist/
