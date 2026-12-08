@@ -50,11 +50,11 @@ fn admission_gate_domain_allowlist_matrix_enforced() {
     let c = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
 
     for allowed in ["id.alpha.v1", "id.beta.v1"] {
-        let env = make_env(allowed, "alice", &k, "tenant-a", b"ok".to_vec());
+        let env = signed_env(allowed, "alice", &k, "tenant-a", b"ok".to_vec());
         assert!(gate.admit(&env, &c).is_ok());
     }
     for denied in ["id.gamma.v1", "id.alpha.v2", ""] {
-        let env = make_env(denied, "alice", &k, "tenant-a", b"no".to_vec());
+        let env = signed_env(denied, "alice", &k, "tenant-a", b"no".to_vec());
         assert!(gate.admit(&env, &c).is_err());
     }
 }
