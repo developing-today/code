@@ -98,8 +98,8 @@ struct OkPrep(HookId);
 impl PrepareHook for OkPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "ok" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept { annotations: vec![] })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Proceed
     }
 }
 
@@ -107,8 +107,8 @@ struct VetoPrep(HookId);
 impl PrepareHook for VetoPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "veto" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Veto { reason: "vetoed".to_string() })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Veto { reason: "vetoed".to_string() }
     }
 }
 
@@ -117,18 +117,18 @@ fn second_prepare_hook_veto_aborts_commit() {
     let committed = Arc::new(AtomicBool::new(false));
     let c_clone = committed.clone();
     let mut p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.add_prepare_hook(Arc::new(OkPrep(HookId::new("p1").unwrap())));
-    p.add_prepare_hook(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
+    p.register_prepare(Arc::new(OkPrep(HookId::new("p1").unwrap())));
+    p.register_prepare(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
 
-    let env = carrier("alice", 11, TENANT_A, b"v2".to_vec());
-    assert!(p.admit(op("st-v2-1"), &env, &ctx("alice", TENANT_A), |_| {
+    let env = signed_env("alice", &key(11), TENANT_A, b"v2".to_vec());
+    assert!(p.run(op("st-v2-1"), &env, &ctx("alice", TENANT_A), |_| {
         c_clone.store(true, Ordering::SeqCst);
-        Ok::<_, String>(())
+        Ok(())
     }).is_err());
     assert!(!committed.load(Ordering::SeqCst));
 }
