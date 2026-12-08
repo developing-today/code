@@ -97,7 +97,7 @@ fn backup_admission_refuses_truncated_wire_envelopes() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(64);
-    let sig = sign_upload(&alice, 1, &blob);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
     let wire = env.canonical_bytes().unwrap();
 
@@ -108,5 +108,5 @@ fn backup_admission_refuses_truncated_wire_envelopes() {
             .is_some();
         assert!(!ok, "truncated len {cut} must fail");
     }
-    assert!(store.get(&key_hash(&alice_pub)).is_none());
+    assert!(store.record(&alice_pub).is_none());
 }
