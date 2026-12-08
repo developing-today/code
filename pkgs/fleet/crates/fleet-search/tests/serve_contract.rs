@@ -74,7 +74,7 @@ impl SearchBackend for StubBackend {
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools, CoreError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         // A secret-bearing chunk exists only above the personal ceiling.
-        let ids: Vec<i64> = if filters.max_sensitivity == atlas_core::Sensitivity::SecretBearing {
+        let ids: Vec<i64> = if filters.max_sensitivity == atlas_core::Sensitivity::Sensitive {
             vec![1, 3]
         } else {
             vec![1, 2]
