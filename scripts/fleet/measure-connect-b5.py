@@ -6,6 +6,7 @@ inside a dispatched GitHub Actions job with laptop-tier provisioning enabled.
 Oracle: successful no-op calls return the exact marker and announce their tier;
 failed calls are observations, never successful-call latency measurements.
 """
+
 import argparse
 import json
 import os
@@ -35,9 +36,14 @@ def main():
                 failure_kind = None
                 outer_timeout = False
                 try:
-                    result = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                                            capture_output=True, text=True,
-                                            timeout=120, check=False)
+                    result = subprocess.run(
+                        argv,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        check=False,
+                    )
                     exit_code = result.returncode
                     stdout, stderr = result.stdout, result.stderr
                 except subprocess.TimeoutExpired as error:
@@ -69,15 +75,20 @@ def main():
                         if needle in stderr:
                             failure_kind = category
                             break
-                row = {"tier": tier, "phase": phase, "index": index,
-                       "elapsed_ms": round(elapsed, 3), "exit_code": exit_code,
-                       "failure_kind": failure_kind,
-                       "outer_timeout": outer_timeout,
-                       "stdout_bytes": len(stdout.encode()),
-                       "stderr_bytes": len(stderr.encode()),
-                       "marker_seen": exact_marker,
-                       "form_announced": announced,
-                       "ok": ok}
+                row = {
+                    "tier": tier,
+                    "phase": phase,
+                    "index": index,
+                    "elapsed_ms": round(elapsed, 3),
+                    "exit_code": exit_code,
+                    "failure_kind": failure_kind,
+                    "outer_timeout": outer_timeout,
+                    "stdout_bytes": len(stdout.encode()),
+                    "stderr_bytes": len(stderr.encode()),
+                    "marker_seen": exact_marker,
+                    "form_announced": announced,
+                    "ok": ok,
+                }
                 samples.append(row)
                 print(json.dumps(row), flush=True)
     summaries = {}
@@ -87,24 +98,33 @@ def main():
             rows = [r for r in samples if r["tier"] == tier and r["phase"] == phase]
             good = [r["elapsed_ms"] for r in rows if r["ok"]]
             summaries[tier][phase] = {
-                "successes": len(good), "calls": len(rows),
+                "successes": len(good),
+                "calls": len(rows),
                 "attempt_total_ms": round(sum(r["elapsed_ms"] for r in rows), 3),
                 "successful_min_ms": min(good) if good else None,
                 "successful_median_ms": statistics.median(good) if good else None,
                 "successful_max_ms": max(good) if good else None,
             }
     checks = {
-        "b5_t1_latency": all(r["ok"] and r["form_announced"] for r in samples
-                             if r["tier"] == "t1"),
-        "b5_all_tiers_batch": all(r["ok"] and r["form_announced"] for r in samples
-                                 if r["phase"] == "batch"),
+        "b5_t1_latency": all(
+            r["ok"] and r["form_announced"] for r in samples if r["tier"] == "t1"
+        ),
+        "b5_all_tiers_batch": all(
+            r["ok"] and r["form_announced"] for r in samples if r["phase"] == "batch"
+        ),
     }
-    report = {"run_url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
-              "oracle": "exit 0 + exact marker with terminal CR/LF normalization + tier announced; failed latency excluded",
-              "samples": samples, "summary": summaries, "checks": checks}
+    report = {
+        "run_url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+        "oracle": "exit 0 + exact marker with terminal CR/LF normalization + tier announced; failed latency excluded",
+        "samples": samples,
+        "summary": summaries,
+        "checks": checks,
+    }
     output = Path(os.environ.get("FLEET_OUTPUT_DIR", "target/fleet-output"))
     output.mkdir(parents=True, exist_ok=True)
-    (output / "b5-connect-measurements.json").write_text(json.dumps(report, indent=2) + "\n")
+    (output / "b5-connect-measurements.json").write_text(
+        json.dumps(report, indent=2) + "\n"
+    )
     print(json.dumps({"summary": summaries, "checks": checks}), flush=True)
     return 0 if all(checks.values()) else 1
 
