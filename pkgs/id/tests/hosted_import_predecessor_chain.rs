@@ -168,7 +168,7 @@ fn hosted_import_predecessor_linked_envelopes_commit_with_distinct_ids() {
     let env2 = carrier_with_pred(
         "alice",
         &alice,
-        Some(r1.envelope_id),
+        Some(*r1.envelope_id()),
         serde_json::to_vec(&sample_export(21, "exp-pred-2")).unwrap(),
     );
     let HostedImportAdmissionOutcome::Committed { receipt: r2, .. } = admission
@@ -177,7 +177,7 @@ fn hosted_import_predecessor_linked_envelopes_commit_with_distinct_ids() {
     else {
         panic!("expected Committed for chained import");
     };
-    assert_ne!(r1.envelope_id, r2.envelope_id);
+    assert_ne!(r1.envelope_id(), r2.envelope_id());
 
     let replay = admission
         .admit_import(OperationId::new("hi-pred-2").unwrap(), &env2, false, &ctx("alice"), |_e, _v| Ok(()))
