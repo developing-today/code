@@ -86,12 +86,7 @@
       ],
       "risk": {
         "level": "medium",
-        "flags": [
-          "credential-write-path",
-          "single-use-refresh-token",
-          "burned-login-hazard",
-          "done-task-only-audit"
-        ]
+        "flags": ["credential-write-path", "single-use-refresh-token", "burned-login-hazard", "done-task-only-audit"]
       },
       "priority_reason": "Remainder of a partially landed issue (#1818) whose fix task never landed; the provider's liveness silently depends on the real CLI being run every ~8h. Medium risk: a refresh whose rotated result is dropped burns the shared login, so the write-back must be atomic and tested.",
       "timebox_minutes": 45,
