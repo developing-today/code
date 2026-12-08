@@ -51,7 +51,7 @@ fn signed_friend_kind(
         &hex_pub(from_key),
         &hex_pub(to_key),
         "world-home",
-        in_reply_to,
+        in_reply_to.as_deref(),
         at,
     )
     .unwrap()
@@ -116,7 +116,7 @@ impl PrepareHook for LogPrepare {
     fn namespace(&self) -> &str { "ns/stage" }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.lock().unwrap().push("prepare".to_string());
-        PrepareDecision::Continue
+        PrepareDecision::Proceed
     }
 }
 
