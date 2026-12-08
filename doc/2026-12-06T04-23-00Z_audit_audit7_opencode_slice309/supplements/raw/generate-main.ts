@@ -1,4 +1,4 @@
-export * as Generate from "./generate.js"
+export * as Generate from "./generate.js";
 
 import {
   ai,
@@ -16,36 +16,36 @@ import {
   type VideoAspectRatio,
   type VideoModel,
   type VideoStatus,
-} from "@opencode/ai/effect"
+} from "@opencode/ai/effect";
 import type {
   DecisionRequest,
   DecisionResult,
   ImageRequest,
   ImageResult,
   VideoRequest,
-} from "@opencode/schema/generate"
-import { SessionID } from "@opencode/schema/session-id"
-import { absurd, Cause, Context, Effect, Exit, Layer, Result, Schema, Stream } from "effect"
-import { Api, RequestExecutor } from "@opencode/ai/internal"
-import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { aiClient, requestExecutor } from "./effect/app-node-platform.js"
-import { Integration } from "./integration.js"
-import { ModelResolver } from "./model-resolver.js"
-import { ModelRoute } from "./model-route.js"
-import { ModelRouteLog } from "./model-route-log.js"
-import { SessionMembershipGate } from "./session/runner/membership-gate.js"
-import { MuseAttestation } from "./muse-attestation.js"
-import { Model } from "./model.js"
-import { ModelRetry } from "./model-retry.js"
-import { SessionUsage } from "./session/usage.js"
+} from "@opencode/schema/generate";
+import { SessionID } from "@opencode/schema/session-id";
+import { absurd, Cause, Context, Effect, Exit, Layer, Result, Schema, Stream } from "effect";
+import { Api, RequestExecutor } from "@opencode/ai/internal";
+import { makeLocationNode } from "@opencode/util/effect/app-node";
+import { aiClient, requestExecutor } from "./effect/app-node-platform.js";
+import { Integration } from "./integration.js";
+import { ModelResolver } from "./model-resolver.js";
+import { ModelRoute } from "./model-route.js";
+import { ModelRouteLog } from "./model-route-log.js";
+import { SessionMembershipGate } from "./session/runner/membership-gate.js";
+import { MuseAttestation } from "./muse-attestation.js";
+import { Model } from "./model.js";
+import { ModelRetry } from "./model-retry.js";
+import { SessionUsage } from "./session/usage.js";
 
 export interface TextInput {
-  readonly prompt: string
-  readonly model?: Model.Ref
+  readonly prompt: string;
+  readonly model?: Model.Ref;
 }
 
 /** The caller-facing wire standards the façade doors speak (#1146). */
-export type Dialect = "chat" | "responses" | "messages"
+export type Dialect = "chat" | "responses" | "messages";
 
 /**
  * One stateless chat completion for an external harness (the server's
@@ -55,38 +55,37 @@ export type Dialect = "chat" | "responses" | "messages"
  * no Session created or stored.
  */
 export interface CompletionInput {
-  readonly model?: Model.Ref
-  readonly system?: string
-  readonly messages: ReadonlyArray<Message | Message.Input>
-  readonly tools?: ReadonlyArray<ToolEntryInput>
-  readonly toolChoice?: ToolChoice.Input
-  readonly generation?: GenerationOptionsFields
+  readonly model?: Model.Ref;
+  readonly system?: string;
+  readonly messages: ReadonlyArray<Message | Message.Input>;
+  readonly tools?: ReadonlyArray<ToolEntryInput>;
+  readonly toolChoice?: ToolChoice.Input;
+  readonly generation?: GenerationOptionsFields;
   /** The dialect of the door the call arrived through, when it arrived through one. */
-  readonly dialect?: Dialect
+  readonly dialect?: Dialect;
   /**
    * The caller's request body exactly as the door received it. Only consulted
    * by the native-shape pass-through fast path (see `passthroughDialect`):
    * when the resolved model's native dialect matches `dialect`, this body —
    * not the translated canonical request — is what the provider receives.
    */
-  readonly rawBody?: string
+  readonly rawBody?: string;
 }
-
 
 export class ModelSelectionError extends Schema.TaggedError<ModelSelectionError>()("Generate.ModelSelectionError", {
   message: Schema.String,
 }) {}
 
 export interface VideoInput {
-  readonly model: Model.Ref
-  readonly prompt: string
-  readonly start?: Media.ImageAsset
-  readonly end?: Media.ImageAsset
-  readonly references?: readonly Media.Asset[]
-  readonly duration?: number
-  readonly aspect?: VideoAspectRatio
-  readonly resolution?: string
-  readonly sound?: boolean
+  readonly model: Model.Ref;
+  readonly prompt: string;
+  readonly start?: Media.ImageAsset;
+  readonly end?: Media.ImageAsset;
+  readonly references?: readonly Media.Asset[];
+  readonly duration?: number;
+  readonly aspect?: VideoAspectRatio;
+  readonly resolution?: string;
+  readonly sound?: boolean;
 }
 
 /** A public video request, whose media arrives as inline files. */
@@ -96,15 +95,15 @@ export function videoInput(input: VideoRequest): VideoInput {
     start: input.start && Media.image(Media.base64(input.start.data, input.start.mime)),
     end: input.end && Media.image(Media.base64(input.end.data, input.end.mime)),
     references: input.references?.map((file) => Media.base64(file.data, file.mime)),
-  }
+  };
 }
 
 /** A finished video. `stream` downloads it as it is read, so a long video is never held in memory. */
 export interface VideoFile {
-  readonly mime: string
-  readonly width?: number
-  readonly height?: number
-  readonly stream: Stream.Stream<Uint8Array, Error>
+  readonly mime: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly stream: Stream.Stream<Uint8Array, Error>;
 }
 
 export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Generate.UnavailableError", {
@@ -117,13 +116,10 @@ export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Ge
  * Kept distinct from `UnavailableError` so the failover walk can tell "never
  * attempted, move on" from a provider failure — and so callers never mistake it
  * for the provider's own `tier_limit_exceeded` answer, which it replaces. */
-export class MembershipFullError extends Schema.TaggedError<MembershipFullError>()(
-  "Generate.MembershipFullError",
-  {
-    message: Schema.String,
-    service: Schema.optional(Schema.String),
-  },
-) {}
+export class MembershipFullError extends Schema.TaggedError<MembershipFullError>()("Generate.MembershipFullError", {
+  message: Schema.String,
+  service: Schema.optional(Schema.String),
+}) {}
 
 /**
  * A quota / rate-limit failure from the provider (#1441, design §2):
@@ -154,7 +150,6 @@ export class AttestationError extends Schema.TaggedError<AttestationError>()("Ge
   service: Schema.optional(Schema.String),
 }) {}
 
-
 /**
  * The quota/rate-limit classification the routing and demotion
  * machinery already uses (session runner's `failureHint` /
@@ -166,8 +161,7 @@ export class AttestationError extends Schema.TaggedError<AttestationError>()("Ge
  * are deliberately NOT quota: they keep their existing mapping.
  */
 export const isQuotaFailure = (error: AIError): boolean =>
-  error.reason._tag === "QuotaExceeded" || error.reason._tag === "RateLimit" || error.reason.http?.status === 429
-
+  error.reason._tag === "QuotaExceeded" || error.reason._tag === "RateLimit" || error.reason.http?.status === 429;
 
 export class ModelNotFoundError extends Schema.TaggedError<ModelNotFoundError>()("Generate.ModelNotFoundError", {
   providerID: Schema.String,
@@ -198,7 +192,7 @@ export const ProviderFailure = Schema.Literals([
   "invalid_request",
   "overloaded",
   "provider",
-])
+]);
 
 /** The provider rejected or failed the request after it was sent. */
 export class ProviderRequestError extends Schema.TaggedError<ProviderRequestError>()("Generate.ProviderRequestError", {
@@ -214,29 +208,34 @@ export type Error =
   | UnsupportedModelError
   | InvalidRequestError
   | ProviderRequestError
-  | UnavailableError
+  | UnavailableError;
 
 /** What the OpenAI-compatible doors' `complete` and `stream` fail with. */
-export type CompletionError = ModelSelectionError | UnavailableError | MembershipFullError | QuotaError | AttestationError
+export type CompletionError =
+  | ModelSelectionError
+  | UnavailableError
+  | MembershipFullError
+  | QuotaError
+  | AttestationError;
 
 export interface Interface {
   /** One stateless completion for the OpenAI-compatible doors (#1405), with route failover and ledgering. */
-  readonly complete: (input: CompletionInput) => Effect.Effect<TextResponse, CompletionError>
-  readonly stream: (input: CompletionInput) => Stream.Stream<StreamEvent, AIError | CompletionError>
-  readonly text: (input: TextInput) => Effect.Effect<string, Error>
-  readonly image: (input: ImageRequest) => Effect.Effect<ImageResult, Error>
-  readonly decisions: (input: DecisionRequest) => Effect.Effect<DecisionResult, Error>
+  readonly complete: (input: CompletionInput) => Effect.Effect<TextResponse, CompletionError>;
+  readonly stream: (input: CompletionInput) => Stream.Stream<StreamEvent, AIError | CompletionError>;
+  readonly text: (input: TextInput) => Effect.Effect<string, Error>;
+  readonly image: (input: ImageRequest) => Effect.Effect<ImageResult, Error>;
+  readonly decisions: (input: DecisionRequest) => Effect.Effect<DecisionResult, Error>;
   /**
    * A video is a job: `start` submits it and returns the provider's job ID, which `status`, `result` and `cancel` read.
    * `result` returns every video the job made, at least one.
    */
   readonly video: {
-    readonly start: (input: VideoInput) => Effect.Effect<{ readonly id: string }, Error>
-    readonly status: (model: Model.Ref, id: string) => Effect.Effect<VideoStatus, Error>
-    readonly result: (model: Model.Ref, id: string) => Effect.Effect<readonly VideoFile[], Error>
+    readonly start: (input: VideoInput) => Effect.Effect<{ readonly id: string }, Error>;
+    readonly status: (model: Model.Ref, id: string) => Effect.Effect<VideoStatus, Error>;
+    readonly result: (model: Model.Ref, id: string) => Effect.Effect<readonly VideoFile[], Error>;
     /** Fails with `InvalidRequestError` when the provider has no way to cancel a job. */
-    readonly cancel: (model: Model.Ref, id: string) => Effect.Effect<void, Error>
-  }
+    readonly cancel: (model: Model.Ref, id: string) => Effect.Effect<void, Error>;
+  };
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Generate") {}
@@ -268,14 +267,14 @@ const NATIVE_DIALECTS: ReadonlyMap<string, Dialect> = new Map([
   ["alibaba-messages", "messages"],
   ["meta-messages", "messages"],
   ["zai-messages", "messages"],
-])
+]);
 
 /** The provider endpoint path each door dialect targets, when the route declares a plain path. */
 const DOOR_PATHS: Readonly<Record<Dialect, string>> = {
   chat: "/chat/completions",
   responses: "/responses",
   messages: "/messages",
-}
+};
 
 /**
  * Whether a call that arrived in `dialect` may take the native-shape
@@ -286,54 +285,63 @@ const DOOR_PATHS: Readonly<Record<Dialect, string>> = {
  * body verbatim), or a declared endpoint path that does not end at the
  * dialect's own path all fall back to translation, unchanged.
  */
-export const passthroughDialect = (resolved: ModelResolver.Resolved, dialect: Dialect | undefined): Dialect | undefined => {
-  if (dialect === undefined) return undefined
-  const api = Api.record(resolved.model.api)
-  if (NATIVE_DIALECTS.get(api.protocol.id) !== dialect) return undefined
-  if (api.transport.id !== "http-json") return undefined
-  const path = api.path
-  if (typeof path === "string" && !path.endsWith(DOOR_PATHS[dialect])) return undefined
-  return dialect
-}
+export const passthroughDialect = (
+  resolved: ModelResolver.Resolved,
+  dialect: Dialect | undefined,
+): Dialect | undefined => {
+  if (dialect === undefined) return undefined;
+  const api = Api.record(resolved.model.api);
+  if (NATIVE_DIALECTS.get(api.protocol.id) !== dialect) return undefined;
+  if (api.transport.id !== "http-json") return undefined;
+  const path = api.path;
+  if (typeof path === "string" && !path.endsWith(DOOR_PATHS[dialect])) return undefined;
+  return dialect;
+};
 
-const isWhitespace = (char: string | undefined) => char === " " || char === "\t" || char === "\n" || char === "\r"
+const isWhitespace = (char: string | undefined) => char === " " || char === "\t" || char === "\n" || char === "\r";
 
 /** End index (exclusive) of the JSON string starting at `start` (a `"`), or -1 when unterminated. */
 const stringEnd = (raw: string, start: number): number => {
   for (let index = start + 1; index < raw.length; index++) {
-    if (raw[index] === "\\") index++
-    else if (raw[index] === '"') return index + 1
+    if (raw[index] === "\\") index++;
+    else if (raw[index] === '"') return index + 1;
   }
-  return -1
-}
+  return -1;
+};
 
 /** End index (exclusive) of the JSON value starting at `start`, or -1 when malformed. */
 const valueEnd = (raw: string, start: number): number => {
-  const char = raw[start]
-  if (char === '"') return stringEnd(raw, start)
+  const char = raw[start];
+  if (char === '"') return stringEnd(raw, start);
   if (char === "{" || char === "[") {
-    const open = char
-    const close = open === "{" ? "}" : "]"
-    let depth = 0
+    const open = char;
+    const close = open === "{" ? "}" : "]";
+    let depth = 0;
     for (let index = start; index < raw.length; index++) {
-      const current = raw[index]
+      const current = raw[index];
       if (current === '"') {
-        const end = stringEnd(raw, index)
-        if (end === -1) return -1
-        index = end - 1
-      } else if (current === open) depth++
+        const end = stringEnd(raw, index);
+        if (end === -1) return -1;
+        index = end - 1;
+      } else if (current === open) depth++;
       else if (current === close) {
-        depth--
-        if (depth === 0) return index + 1
+        depth--;
+        if (depth === 0) return index + 1;
       }
     }
-    return -1
+    return -1;
   }
-  let index = start
-  while (index < raw.length && !isWhitespace(raw[index]) && raw[index] !== "," && raw[index] !== "}" && raw[index] !== "]")
-    index++
-  return index > start ? index : -1
-}
+  let index = start;
+  while (
+    index < raw.length &&
+    !isWhitespace(raw[index]) &&
+    raw[index] !== "," &&
+    raw[index] !== "}" &&
+    raw[index] !== "]"
+  )
+    index++;
+  return index > start ? index : -1;
+};
 
 /**
  * The pass-through body: the caller's raw body with exactly two fields
@@ -357,67 +365,67 @@ const valueEnd = (raw: string, start: number): number => {
  * non-boolean `stream`): any doubt falls back to the translation path.
  */
 export const rewriteRawBody = (raw: string, modelID: string): string | undefined => {
-  let index = 0
-  while (isWhitespace(raw[index])) index++
-  if (raw[index] !== "{") return undefined
-  const insertAt = index + 1
-  index++
-  const edits: Array<{ start: number; end: number; text: string }> = []
-  let modelSeen = false
-  let streamSeen = false
+  let index = 0;
+  while (isWhitespace(raw[index])) index++;
+  if (raw[index] !== "{") return undefined;
+  const insertAt = index + 1;
+  index++;
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  let modelSeen = false;
+  let streamSeen = false;
   while (true) {
-    while (isWhitespace(raw[index])) index++
-    if (raw[index] === "}") break
-    if (raw[index] !== '"') return undefined
-    const keyStart = index
-    const keyEnd = stringEnd(raw, index)
-    if (keyEnd === -1) return undefined
-    let key: unknown
+    while (isWhitespace(raw[index])) index++;
+    if (raw[index] === "}") break;
+    if (raw[index] !== '"') return undefined;
+    const keyStart = index;
+    const keyEnd = stringEnd(raw, index);
+    if (keyEnd === -1) return undefined;
+    let key: unknown;
     try {
-      key = JSON.parse(raw.slice(keyStart, keyEnd))
+      key = JSON.parse(raw.slice(keyStart, keyEnd));
     } catch {
-      return undefined
+      return undefined;
     }
-    index = keyEnd
-    while (isWhitespace(raw[index])) index++
-    if (raw[index] !== ":") return undefined
-    index++
-    while (isWhitespace(raw[index])) index++
-    const start = index
-    const end = valueEnd(raw, start)
-    if (end === -1) return undefined
+    index = keyEnd;
+    while (isWhitespace(raw[index])) index++;
+    if (raw[index] !== ":") return undefined;
+    index++;
+    while (isWhitespace(raw[index])) index++;
+    const start = index;
+    const end = valueEnd(raw, start);
+    if (end === -1) return undefined;
     if (key === "model") {
-      if (modelSeen || raw[start] !== '"') return undefined
-      modelSeen = true
-      let current: unknown
+      if (modelSeen || raw[start] !== '"') return undefined;
+      modelSeen = true;
+      let current: unknown;
       try {
-        current = JSON.parse(raw.slice(start, end))
+        current = JSON.parse(raw.slice(start, end));
       } catch {
-        return undefined
+        return undefined;
       }
-      if (current !== modelID) edits.push({ start, end, text: JSON.stringify(modelID) })
+      if (current !== modelID) edits.push({ start, end, text: JSON.stringify(modelID) });
     } else if (key === "stream") {
-      streamSeen = true
-      const value = raw.slice(start, end)
-      if (value === "false") edits.push({ start, end, text: "true" })
-      else if (value !== "true") return undefined
+      streamSeen = true;
+      const value = raw.slice(start, end);
+      if (value === "false") edits.push({ start, end, text: "true" });
+      else if (value !== "true") return undefined;
     }
-    index = end
-    while (isWhitespace(raw[index])) index++
+    index = end;
+    while (isWhitespace(raw[index])) index++;
     if (raw[index] === ",") {
-      index++
-      continue
+      index++;
+      continue;
     }
-    if (raw[index] === "}") break
-    return undefined
+    if (raw[index] === "}") break;
+    return undefined;
   }
-  if (!modelSeen) return undefined
-  if (!streamSeen) edits.push({ start: insertAt, end: insertAt, text: `"stream":true,` })
-  const ordered = edits.toSorted((left, right) => right.start - left.start)
-  let result = raw
-  for (const edit of ordered) result = result.slice(0, edit.start) + edit.text + result.slice(edit.end)
-  return result
-}
+  if (!modelSeen) return undefined;
+  if (!streamSeen) edits.push({ start: insertAt, end: insertAt, text: `"stream":true,` });
+  const ordered = edits.toSorted((left, right) => right.start - left.start);
+  let result = raw;
+  for (const edit of ordered) result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+  return result;
+};
 
 /**
  * Whether a provider failure is a shape-class rejection (spec §3): the
@@ -426,9 +434,9 @@ export const rewriteRawBody = (raw: string, modelID: string): string | undefined
  * demotion/failover path, never the translation retry.
  */
 export const isShapeRejection = (error: AIError): boolean => {
-  const status = error.reason.http?.status
-  return error.reason._tag === "InvalidRequest" && (status === 400 || status === 422)
-}
+  const status = error.reason.http?.status;
+  return error.reason._tag === "InvalidRequest" && (status === 400 || status === 422);
+};
 
 /**
  * Compose a route's carried system prompt with the caller's own system text
@@ -441,15 +449,15 @@ export const applyRouteSystem = (
   routeSystem: string | undefined,
   callerSystem: string | undefined,
 ): string | undefined =>
-  routeSystem === undefined ? callerSystem : callerSystem ? `${routeSystem}\n\n${callerSystem}` : routeSystem
+  routeSystem === undefined ? callerSystem : callerSystem ? `${routeSystem}\n\n${callerSystem}` : routeSystem;
 
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const llm = yield* AI.Service
-    const resolver = yield* ModelResolver.Service
-    const models = yield* Model.Service
-    const executor = yield* RequestExecutor.Service
+    const llm = yield* AI.Service;
+    const resolver = yield* ModelResolver.Service;
+    const models = yield* Model.Service;
+    const executor = yield* RequestExecutor.Service;
 
     const resolve = Effect.fn("Generate.resolve")(function* (requested?: Model.Ref) {
       const resolved = yield* resolver.resolve(requested).pipe(
@@ -478,19 +486,19 @@ export const layer = Layer.effect(
                     error._tag === "SessionRunnerModel.TierLimitExceededError"
                       ? ModelRoute.PROVIDER_ID
                       : error.providerID,
-                })
-            return Effect.fail(mapped)
+                });
+            return Effect.fail(mapped);
           },
         ),
-      )
+      );
       if (!resolved)
         return yield* new ModelSelectionError({
           message: requested
             ? `Model unavailable: ${requested.providerID}/${requested.id}`
             : "No model specified and no supported model is available",
-        })
-      return resolved
-    })
+        });
+      return resolved;
+    });
 
     const canonicalRequest = (resolved: ModelResolver.Resolved, input: CompletionInput, rawBody?: string) =>
       ai.request({
@@ -505,7 +513,7 @@ export const layer = Layer.effect(
           headers: { "x-opencode-session": SessionID.create() },
           ...(rawBody === undefined ? {} : { rawBody }),
         },
-      })
+      });
 
     // The pass-through fast path (spec §3): on a dialect match the caller's
     // raw body, rewritten only as `rewriteRawBody` documents, is the body
@@ -517,9 +525,9 @@ export const layer = Layer.effect(
     // prompt the caller never sent, so a persona route always runs the
     // translated path.
     const buildFor = (resolved: ModelResolver.Resolved, input: CompletionInput) => {
-      const routeSystem = resolved.routing?.system
+      const routeSystem = resolved.routing?.system;
       const withSystem =
-        routeSystem === undefined ? input : { ...input, system: applyRouteSystem(routeSystem, input.system) }
+        routeSystem === undefined ? input : { ...input, system: applyRouteSystem(routeSystem, input.system) };
       // Muse attestation aliasing (#1443): judged against each resolved
       // candidate, exactly like the pass-through match — only the muse
       // backend (provider `meta`) is subject to Meta's subscription-key
@@ -530,27 +538,24 @@ export const layer = Layer.effect(
       // preserved verbatim. The messages dialect is the door's absent
       // front and is never aliased.
       const museTarget =
-        String(resolved.ref.providerID) === MuseAttestation.PROVIDER_ID && input.dialect !== "messages"
-      const attestation = museTarget ? MuseAttestation.plan(MuseAttestation.toolNames(withSystem.tools)) : undefined
-      const effective = attestation ? MuseAttestation.aliasInput(withSystem, attestation) : withSystem
+        String(resolved.ref.providerID) === MuseAttestation.PROVIDER_ID && input.dialect !== "messages";
+      const attestation = museTarget ? MuseAttestation.plan(MuseAttestation.toolNames(withSystem.tools)) : undefined;
+      const effective = attestation ? MuseAttestation.aliasInput(withSystem, attestation) : withSystem;
       const rawBody =
         attestation && withSystem.rawBody !== undefined && (input.dialect === "chat" || input.dialect === "responses")
           ? (MuseAttestation.aliasRawBody(withSystem.rawBody, input.dialect, attestation) ?? withSystem.rawBody)
-          : withSystem.rawBody
+          : withSystem.rawBody;
       const raw =
-        routeSystem === undefined &&
-        rawBody !== undefined &&
-        passthroughDialect(resolved, input.dialect) !== undefined
+        routeSystem === undefined && rawBody !== undefined && passthroughDialect(resolved, input.dialect) !== undefined
           ? rewriteRawBody(rawBody, String(resolved.model.id))
-          : undefined
-      return { resolved, raw, effective, request: canonicalRequest(resolved, effective, raw), attestation, museTarget }
-    }
+          : undefined;
+      return { resolved, raw, effective, request: canonicalRequest(resolved, effective, raw), attestation, museTarget };
+    };
 
     const build = Effect.fn("Generate.build")(function* (input: CompletionInput) {
-      const resolved = yield* resolve(input.model)
-      return buildFor(resolved, input)
-
-    })
+      const resolved = yield* resolve(input.model);
+      return buildFor(resolved, input);
+    });
 
     const unavailable =
       (resolved: ModelResolver.Resolved, museTarget = false) =>
@@ -559,7 +564,7 @@ export const layer = Layer.effect(
           ? new AttestationError({ message: error.message, service: resolved.ref.providerID })
           : isQuotaFailure(error)
             ? new QuotaError({ message: error.message, service: resolved.ref.providerID })
-            : new UnavailableError({ message: error.message, service: resolved.ref.providerID })
+            : new UnavailableError({ message: error.message, service: resolved.ref.providerID });
 
     const observe = (resolved: ModelResolver.Resolved) =>
       ModelRouteLog.observer(
@@ -572,9 +577,9 @@ export const layer = Layer.effect(
           startedAt: Date.now(),
         },
         (snapshot) => ModelRoute.observeRateLimit(resolved.ref, snapshot, Date.now(), resolved.routing?.credentialID),
-      )
+      );
 
-    const tokensOf = (usage: Usage | undefined) => (usage === undefined ? undefined : SessionUsage.tokens(usage))
+    const tokensOf = (usage: Usage | undefined) => (usage === undefined ? undefined : SessionUsage.tokens(usage));
 
     /** One ledgered attempt against a resolved model (spec §7): every façade
      * attempt lands in route_attempt with usage accounting, session_id NULL,
@@ -584,8 +589,8 @@ export const layer = Layer.effect(
       request: LLMRequest,
       oneShot = false,
     ): Generator<Effect.Effect<any, any, any>, TextResponse, any> {
-      const observed = observe(resolved)
-      const started = Date.now()
+      const observed = observe(resolved);
+      const started = Date.now();
       // Membership gate (#2253): a capped provider meters this start against its
       // shared account; past the bounded wait the attempt fails as unavailable so
       // the failover walk below moves to the next candidate instead of spending
@@ -595,43 +600,43 @@ export const layer = Layer.effect(
         membership: resolved.membership,
         routeID: resolved.routing?.routeID ?? "",
         lastResort: false,
-      })
+      });
       if (gated === undefined)
         return yield* new MembershipFullError({
           message: `Membership caps reached for ${resolved.ref.providerID}; failing over`,
           service: resolved.ref.providerID,
-        })
+        });
       // Plain text requests retry what the provider never received (ModelRetry.retryOneShot); the doors don't.
-      const call = llm.generate(request, observed.options({}))
+      const call = llm.generate(request, observed.options({}));
       const done = (oneShot ? call.pipe(ModelRetry.retryOneShot) : call).pipe(
         Effect.onExit((exit) =>
           Effect.sync(() => {
-            const tokens = Exit.isSuccess(exit) ? tokensOf(exit.value.usage) : undefined
+            const tokens = Exit.isSuccess(exit) ? tokensOf(exit.value.usage) : undefined;
             observed.done(Exit.isSuccess(exit) ? "success" : Exit.hasInterrupts(exit) ? "interrupted" : "failure", {
               failure: Exit.isSuccess(exit) ? undefined : Cause.squash(exit.cause),
               outputStarted: Exit.isSuccess(exit) && Message.text(exit.value.message).length > 0,
               firstOutputAt: Exit.isSuccess(exit) ? started : undefined,
               tokens,
-            })
-            if (tokens) ModelRoute.recordRequest(resolved.ref, tokens)
+            });
+            if (tokens) ModelRoute.recordRequest(resolved.ref, tokens);
           }),
         ),
-      )
+      );
       return yield* done.pipe(
         Effect.ensuring(Effect.sync(() => SessionMembershipGate.release(resolved.membership, gated))),
-      ) as typeof done
-    })
+      ) as typeof done;
+    });
 
-    type Built = ReturnType<typeof buildFor>
+    type Built = ReturnType<typeof buildFor>;
     /** The candidate walk ran out: the last candidate tried and its failure, for the caller to map. */
     interface Exhausted {
-      readonly resolved: ModelResolver.Resolved
-      readonly museTarget: boolean
-      readonly failure: AIError | MembershipFullError
+      readonly resolved: ModelResolver.Resolved;
+      readonly museTarget: boolean;
+      readonly failure: AIError | MembershipFullError;
     }
 
     const walk = Effect.fn("Generate.walk")(function* (start: Built, input: CompletionInput, oneShot = false) {
-      let built = start
+      let built = start;
       // Route failover (spec §3; #1413): when the resolved model is a route
       // candidate and its attempt fails, the route's remaining candidates
       // are tried in configured order — the primary→fallback walk the
@@ -639,31 +644,33 @@ export const layer = Layer.effect(
       // Each candidate is its own ledgered attempt; a direct (unrouted)
       // resolution has no fallback and fails exactly as before. The tried
       // set bounds the walk even if a fallback ever repeated a candidate.
-      const tried = new Set<string>()
+      const tried = new Set<string>();
       while (true) {
-        const { resolved, raw, effective, request, attestation, museTarget } = built
-        tried.add(`${resolved.ref.providerID}/${resolved.ref.id}`)
+        const { resolved, raw, effective, request, attestation, museTarget } = built;
+        tried.add(`${resolved.ref.providerID}/${resolved.ref.id}`);
         // Returned tool calls are translated back under the caller's
         // own names whenever this candidate's attestation aliasing
         // engaged (#1443).
         const unalias = (response: TextResponse) =>
-          attestation ? MuseAttestation.unaliasResponse(response, attestation) : response
-        const first = yield* Effect.result(attempt(resolved, request, oneShot) as Effect.Effect<TextResponse, AIError | MembershipFullError, never>)
-        if (Result.isSuccess(first)) return unalias(first.success)
+          attestation ? MuseAttestation.unaliasResponse(response, attestation) : response;
+        const first = yield* Effect.result(
+          attempt(resolved, request, oneShot) as Effect.Effect<TextResponse, AIError | MembershipFullError, never>,
+        );
+        if (Result.isSuccess(first)) return unalias(first.success);
         // A membership-gate refusal is not a provider failure: it must not ride
         // the shape-rejection retry against the same capped candidate (#2253).
         if (first.failure instanceof MembershipFullError) {
-          const fallback = resolved.routing?.fallback
-          const next = fallback ? yield* Effect.result(fallback()) : undefined
-          const candidate = next && Result.isSuccess(next) ? next.success : undefined
+          const fallback = resolved.routing?.fallback;
+          const next = fallback ? yield* Effect.result(fallback()) : undefined;
+          const candidate = next && Result.isSuccess(next) ? next.success : undefined;
           if (!candidate || tried.has(`${candidate.ref.providerID}/${candidate.ref.id}`)) {
-            const exhausted: Exhausted = { resolved, museTarget, failure: first.failure }
-            return yield* Effect.fail(exhausted)
+            const exhausted: Exhausted = { resolved, museTarget, failure: first.failure };
+            return yield* Effect.fail(exhausted);
           }
-          built = buildFor(candidate, input)
-          continue
+          built = buildFor(candidate, input);
+          continue;
         }
-        let failure: AIError | MembershipFullError = first.failure
+        let failure: AIError | MembershipFullError = first.failure;
         // Shape-rejection fallback (spec §3): a supposedly-native provider that
         // rejects the verbatim shape is retried ONCE through translation
         // against the same resolved model. Both tries are separate ledger
@@ -671,24 +678,28 @@ export const layer = Layer.effect(
         // silent second billing. Quota/auth failures never reach this branch.
         if (raw !== undefined && failure instanceof AIError && isShapeRejection(failure)) {
           const second = yield* Effect.result(
-            attempt(resolved, canonicalRequest(resolved, effective), oneShot) as Effect.Effect<TextResponse, AIError | MembershipFullError, never>,
-          )
-          if (Result.isSuccess(second)) return unalias(second.success)
-          failure = second.failure
+            attempt(resolved, canonicalRequest(resolved, effective), oneShot) as Effect.Effect<
+              TextResponse,
+              AIError | MembershipFullError,
+              never
+            >,
+          );
+          if (Result.isSuccess(second)) return unalias(second.success);
+          failure = second.failure;
         }
-        const fallback = resolved.routing?.fallback
-        const next = fallback ? yield* Effect.result(fallback()) : undefined
-        const candidate = next && Result.isSuccess(next) ? next.success : undefined
+        const fallback = resolved.routing?.fallback;
+        const next = fallback ? yield* Effect.result(fallback()) : undefined;
+        const candidate = next && Result.isSuccess(next) ? next.success : undefined;
         if (!candidate || tried.has(`${candidate.ref.providerID}/${candidate.ref.id}`)) {
-          const exhausted: Exhausted = { resolved, museTarget, failure }
-          return yield* Effect.fail(exhausted)
+          const exhausted: Exhausted = { resolved, museTarget, failure };
+          return yield* Effect.fail(exhausted);
         }
-        built = buildFor(candidate, input)
+        built = buildFor(candidate, input);
       }
-    })
+    });
 
     const runComplete = Effect.fn("Generate.runComplete")(function* (input: CompletionInput) {
-      const built = yield* build(input)
+      const built = yield* build(input);
       // A gate refusal with candidates exhausted surfaces as the gate's own error.
       return yield* walk(built, input).pipe(
         Effect.mapError((exhausted) =>
@@ -696,51 +707,51 @@ export const layer = Layer.effect(
             ? unavailable(exhausted.resolved, exhausted.museTarget)(exhausted.failure)
             : exhausted.failure,
         ),
-      )
-    })
+      );
+    });
 
     const complete: Interface["complete"] = (input) =>
       runComplete(input).pipe(
         Effect.catchTag("Integration.Authorization", () =>
           Effect.fail(new UnavailableError({ message: "Generation credentials are unavailable" })),
         ),
-      )
+      );
 
     const attemptStream = (resolved: ModelResolver.Resolved, request: LLMRequest, onEvent: () => void) => {
-      const observed = observe(resolved)
-      let usage: Usage | undefined
-      let firstOutputAt: number | undefined
+      const observed = observe(resolved);
+      let usage: Usage | undefined;
+      let firstOutputAt: number | undefined;
       return llm.stream(request, observed.options({})).pipe(
         Stream.tap((event) =>
           Effect.sync(() => {
-            onEvent()
-            if (firstOutputAt === undefined) firstOutputAt = Date.now()
-            if ((event.type === "step-finish" || event.type === "finish") && event.usage) usage = event.usage
+            onEvent();
+            if (firstOutputAt === undefined) firstOutputAt = Date.now();
+            if ((event.type === "step-finish" || event.type === "finish") && event.usage) usage = event.usage;
           }),
         ),
         Stream.onExit((exit) =>
           Effect.sync(() => {
-            const tokens = Exit.isSuccess(exit) ? tokensOf(usage) : undefined
+            const tokens = Exit.isSuccess(exit) ? tokensOf(usage) : undefined;
             observed.done(Exit.isSuccess(exit) ? "success" : Exit.hasInterrupts(exit) ? "interrupted" : "failure", {
               failure: Exit.isSuccess(exit) ? undefined : Cause.squash(exit.cause),
               outputStarted: firstOutputAt !== undefined,
               firstOutputAt,
               tokens,
-            })
-            if (tokens) ModelRoute.recordRequest(resolved.ref, tokens)
+            });
+            if (tokens) ModelRoute.recordRequest(resolved.ref, tokens);
           }),
         ),
-      )
-    }
+      );
+    };
 
     const stream: Interface["stream"] = (input) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const built = yield* build(input)
+          const built = yield* build(input);
           // The candidate that most recently served an attempt, so a failure
           // after a failover walk is attributed to the candidate that failed.
-          let lastResolved = built.resolved
-          let lastMuseTarget = built.museTarget
+          let lastResolved = built.resolved;
+          let lastMuseTarget = built.museTarget;
           // One candidate's stream: the pass-through shape-rejection retry,
           // then — only before any event has been emitted (a retry after
           // output would duplicate it) — failover to the route's next
@@ -750,9 +761,9 @@ export const layer = Layer.effect(
             current: ReturnType<typeof buildFor>,
             depth: number,
           ): Stream.Stream<StreamEvent, AIError | CompletionError> => {
-            const { resolved, raw, effective, request, attestation } = current
-            lastResolved = resolved
-            lastMuseTarget = current.museTarget
+            const { resolved, raw, effective, request, attestation } = current;
+            lastResolved = resolved;
+            lastMuseTarget = current.museTarget;
             // Membership gate (#2253): this candidate's start is metered against
             // its provider's shared account before the stream opens; past the
             // bounded wait the walk moves to the next candidate without a
@@ -764,11 +775,11 @@ export const layer = Layer.effect(
                   membership: resolved.membership,
                   routeID: resolved.routing?.routeID ?? "",
                   lastResort: false,
-                })
+                });
                 if (gated === undefined) {
-                  const fallback = resolved.routing?.fallback
-                  const next = fallback && depth < 32 ? yield* Effect.result(fallback()) : undefined
-                  const candidate = next && Result.isSuccess(next) ? next.success : undefined
+                  const fallback = resolved.routing?.fallback;
+                  const next = fallback && depth < 32 ? yield* Effect.result(fallback()) : undefined;
+                  const candidate = next && Result.isSuccess(next) ? next.success : undefined;
                   return candidate
                     ? streamFor(buildFor(candidate, input), depth + 1)
                     : Stream.fail(
@@ -776,111 +787,105 @@ export const layer = Layer.effect(
                           message: `Membership caps reached for ${resolved.ref.providerID}; failing over`,
                           service: resolved.ref.providerID,
                         }),
-                      )
+                      );
                 }
-                let emitted = 0
-                const primary = attemptStream(resolved, request, () => emitted++)
+                let emitted = 0;
+                const primary = attemptStream(resolved, request, () => emitted++);
                 const composed =
                   raw === undefined
                     ? primary
                     : primary.pipe(
                         Stream.catchCause((cause) => {
-                          const error = Cause.squash(cause)
+                          const error = Cause.squash(cause);
                           return emitted === 0 && error instanceof AIError && isShapeRejection(error)
                             ? attemptStream(resolved, canonicalRequest(resolved, effective), () => {})
-                            : Stream.failCause(cause)
+                            : Stream.failCause(cause);
                         }),
-                      )
+                      );
                 // Streamed tool events are translated back under the
                 // caller's own names whenever this candidate's attestation
                 // aliasing engaged (#1443).
                 const renamed = attestation
                   ? composed.pipe(Stream.map((event) => MuseAttestation.unaliasEvent(event, attestation)))
-                  : composed
+                  : composed;
                 return renamed.pipe(
-                  Stream.onExit(() =>
-                    Effect.sync(() => SessionMembershipGate.release(resolved.membership, gated)),
-                  ),
+                  Stream.onExit(() => Effect.sync(() => SessionMembershipGate.release(resolved.membership, gated))),
                   Stream.catchCause((cause) => {
-                    const fallback = resolved.routing?.fallback
-                    if (emitted > 0 || !fallback || depth >= 32) return Stream.failCause(cause)
+                    const fallback = resolved.routing?.fallback;
+                    if (emitted > 0 || !fallback || depth >= 32) return Stream.failCause(cause);
                     return Stream.unwrap(
                       Effect.gen(function* () {
-                        const next = yield* Effect.result(fallback())
-                        const candidate = Result.isSuccess(next) ? next.success : undefined
-                        return candidate ? streamFor(buildFor(candidate, input), depth + 1) : Stream.failCause(cause)
+                        const next = yield* Effect.result(fallback());
+                        const candidate = Result.isSuccess(next) ? next.success : undefined;
+                        return candidate ? streamFor(buildFor(candidate, input), depth + 1) : Stream.failCause(cause);
                       }),
-                    )
+                    );
                   }),
-                )
+                );
               }),
-            )
-          }
+            );
+          };
           return streamFor(built, 0).pipe(
             Stream.mapError((error) =>
               error instanceof AIError ? unavailable(lastResolved, lastMuseTarget)(error) : error,
             ),
-          )
-
+          );
         }).pipe(
           Effect.catchTag("Integration.Authorization", () =>
             Effect.fail(new UnavailableError({ message: "Generation credentials are unavailable" })),
           ),
         ),
-      )
-
+      );
 
     const runText = Effect.fn("Generate.text")(function* (input: TextInput) {
-      const resolved = yield* resolver
-        .resolve(input.model)
-        .pipe(
-          Effect.catchTag("SessionRunnerModel.RouteUnavailableError", (error) =>
-            Effect.fail(new UnavailableError({ message: error.message, service: ModelRoute.PROVIDER_ID })),
-          ),
-          Effect.mapError((error) =>
-            error._tag === "Generate.UnavailableError" ? error : resolutionError(input.model, "chat", error),
-          ),
-        )
-      if (!resolved && input.model) return yield* missing(input.model, "chat")
+      const resolved = yield* resolver.resolve(input.model).pipe(
+        Effect.catchTag("SessionRunnerModel.RouteUnavailableError", (error) =>
+          Effect.fail(new UnavailableError({ message: error.message, service: ModelRoute.PROVIDER_ID })),
+        ),
+        Effect.mapError((error) =>
+          error._tag === "Generate.UnavailableError" ? error : resolutionError(input.model, "chat", error),
+        ),
+      );
+      if (!resolved && input.model) return yield* missing(input.model, "chat");
       if (!resolved)
-        return yield* new UnavailableError({ message: "No model specified and no supported model is available" })
+        return yield* new UnavailableError({ message: "No model specified and no supported model is available" });
       // Text runs the same ledgered candidate walk as the doors: route failover, the membership gate and the
       // attempt ledger, with the public API's error mapping on the candidate that failed last.
-      const request: CompletionInput = { model: input.model, messages: [{ role: "user", content: input.prompt }] }
+      const request: CompletionInput = { model: input.model, messages: [{ role: "user", content: input.prompt }] };
       const response = yield* walk(buildFor(resolved, request), request, true).pipe(
         Effect.mapError((exhausted) =>
           exhausted.failure instanceof AIError
             ? providerError(exhausted.resolved.ref, exhausted.failure)
             : new UnavailableError({ message: exhausted.failure.message, service: exhausted.failure.service }),
         ),
-      )
-      return Message.text(response.message)
-    })
+      );
+      return Message.text(response.message);
+    });
 
     // A ref no model of this type has: another type's model (422) or no model at all (404).
     const missing = Effect.fnUntraced(function* (ref: Model.Ref, type: Model.Type) {
       const other = (yield* models.available(["chat", "image", "video", "decision"])).find(
         (model) => model.providerID === ref.providerID && model.id === ref.id,
-      )
+      );
       if (other)
         return yield* new UnsupportedModelError({
           providerID: ref.providerID,
           modelID: ref.id,
           capability: type,
           message: `${ref.providerID}/${ref.id} is a ${other.type ?? "chat"} model, not a ${type} model`,
-        })
+        });
       return yield* new ModelNotFoundError({
         providerID: ref.providerID,
         modelID: ref.id,
         message: `Model not found: ${ref.providerID}/${ref.id}`,
-      })
-    })
+      });
+    });
 
     const image = Effect.fn("Generate.image")(function* (input: ImageRequest) {
       const model = yield* resolver
         .resolveImage(input.model)
-        .pipe(Effect.mapError((error) => resolutionError(input.model, "image", error)))
-      if (!model) return yield* missing(input.model, "image")
+        .pipe(Effect.mapError((error) => resolutionError(input.model, "image", error)));
+      if (!model) return yield* missing(input.model, "image");
       // `ai.image.generate` turns an invalid request into a typed error; building it with `ai.image.request` would throw.
       const response = yield* ai.image
         .generate({
@@ -895,7 +900,7 @@ export const layer = Layer.effect(
           Effect.provideService(AI.Service, llm),
           ModelRetry.retryOneShot,
           Effect.mapError((error) => providerError(input.model, error)),
-        )
+        );
       // URL results are downloaded so every image comes back inline, like the request's own files.
       // Materializing also detects the type of a downloaded image from its bytes when the URL didn't say.
       const outputs = yield* Effect.forEach(response.images, (asset) =>
@@ -906,22 +911,22 @@ export const layer = Layer.effect(
           Effect.provideService(RequestExecutor.Service, executor),
           Effect.mapError((error) => providerError(input.model, error)),
         ),
-      )
-      const usage = response.usage
+      );
+      const usage = response.usage;
       return {
         images: outputs,
         ...(usage?.inputTokens === undefined && usage?.outputTokens === undefined
           ? {}
           : { tokens: { input: usage.inputTokens, output: usage.outputTokens } }),
         ...(response.providerMetadata ? { native: plainJson(response.providerMetadata) } : {}),
-      } satisfies ImageResult
-    })
+      } satisfies ImageResult;
+    });
 
     const decisions = Effect.fn("Generate.decisions")(function* (input: DecisionRequest) {
       const model = yield* resolver
         .resolveDecision(input.model)
-        .pipe(Effect.mapError((error) => resolutionError(input.model, "decision", error)))
-      if (!model) return yield* missing(input.model, "decision")
+        .pipe(Effect.mapError((error) => resolutionError(input.model, "decision", error)));
+      if (!model) return yield* missing(input.model, "decision");
       const response = yield* ai.decision
         .generate({
           model,
@@ -936,9 +941,9 @@ export const layer = Layer.effect(
           Effect.provideService(AI.Service, llm),
           ModelRetry.retryOneShot,
           Effect.mapError((error) => providerError(input.model, error)),
-        )
-      const usage = response.usage
-      const cost = SessionUsage.reportedCost(usage)
+        );
+      const usage = response.usage;
+      const cost = SessionUsage.reportedCost(usage);
       return {
         answers: response.answers,
         ...(cost === undefined ? {} : { cost }),
@@ -946,8 +951,8 @@ export const layer = Layer.effect(
           ? {}
           : { tokens: { input: usage.inputTokens, output: usage.outputTokens } }),
         ...(response.providerMetadata ? { native: plainJson(response.providerMetadata) } : {}),
-      } satisfies DecisionResult
-    })
+      } satisfies DecisionResult;
+    });
 
     const video = Effect.fnUntraced(function* <A, R>(
       ref: Model.Ref,
@@ -955,22 +960,22 @@ export const layer = Layer.effect(
     ) {
       const model = yield* resolver
         .resolveVideo(ref)
-        .pipe(Effect.mapError((error) => resolutionError(ref, "video", error)))
-      if (!model) return yield* missing(ref, "video")
+        .pipe(Effect.mapError((error) => resolutionError(ref, "video", error)));
+      if (!model) return yield* missing(ref, "video");
       return yield* run(model).pipe(
         Effect.provideService(AI.Service, llm),
         Effect.mapError((error) => providerError(ref, error)),
-      )
-    })
+      );
+    });
 
     const videoResult = Effect.fnUntraced(function* (ref: Model.Ref, id: string) {
-      const response = yield* video(ref, (model) => ai.video.result(model, id))
+      const response = yield* video(ref, (model) => ai.video.result(model, id));
       if (response.videos.length === 0)
         return yield* new ProviderRequestError({
           providerID: ref.providerID,
           reason: "provider",
           message: `${ref.providerID}/${ref.id} returned no video`,
-        })
+        });
       return response.videos.map(
         (file): VideoFile => ({
           mime: file.mediaType,
@@ -981,8 +986,8 @@ export const layer = Layer.effect(
             Stream.mapError((error) => providerError(ref, error)),
           ),
         }),
-      )
-    })
+      );
+    });
 
     const credentials = <A, E, R>(effect: Effect.Effect<A, E | Integration.AuthorizationError, R>) =>
       effect.pipe(
@@ -990,7 +995,7 @@ export const layer = Layer.effect(
           "Integration.Authorization",
           () => new UnavailableError({ message: "Generation credentials are unavailable" }),
         ),
-      )
+      );
 
     return Service.of({
       text: (input) => credentials(runText(input)),
@@ -1005,17 +1010,17 @@ export const layer = Layer.effect(
         result: (model, id) => credentials(videoResult(model, id)),
         cancel: (model, id) => credentials(video(model, (resolved) => ai.video.cancel(resolved, id))),
       },
-    })
+    });
   }),
-)
+);
 
 // Provider metadata may hold undefined fields, which the JSON response schema rejects.
 function plainJson(value: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(value))
+  return JSON.parse(JSON.stringify(value));
 }
 
 function resolutionError(ref: Model.Ref | undefined, type: Model.Type, error: ModelResolver.Error) {
-  if (error._tag === "Integration.Authorization") return error
+  if (error._tag === "Integration.Authorization") return error;
   if (!ref)
     return new UnavailableError({
       message: error.message,
@@ -1025,28 +1030,28 @@ function resolutionError(ref: Model.Ref | undefined, type: Model.Type, error: Mo
         error._tag === "SessionRunnerModel.TierLimitExceededError"
           ? ModelRoute.PROVIDER_ID
           : error.providerID,
-    })
+    });
   switch (error._tag) {
     case "SessionRunnerModel.VariantUnavailableError":
     case "SessionRunnerModel.UnsupportedTierError":
     case "SessionRunnerModel.TierLimitExceededError":
-      return new InvalidRequestError({ message: error.message, field: "model.variant" })
+      return new InvalidRequestError({ message: error.message, field: "model.variant" });
     case "SessionRunnerModel.UnsupportedPackageError":
       return new UnsupportedModelError({
         providerID: ref.providerID,
         modelID: ref.id,
         capability: type,
         message: `${ref.providerID}/${ref.id} has no ${type} API opencode can call (package ${error.package})`,
-      })
+      });
     case "SessionRunnerModel.ModelConfigurationError":
     case "SessionRunnerModel.ModelInitializationError":
     case "SessionRunnerModel.UnresolvedProviderVariablesError":
     case "SessionRunnerModel.UnsupportedCompactionError":
     case "SessionRunnerModel.AliasResolutionError":
     case "SessionRunnerModel.RouteUnavailableError":
-      return new InvalidRequestError({ message: error.message, field: "model" })
+      return new InvalidRequestError({ message: error.message, field: "model" });
     default:
-      return absurd<never>(error)
+      return absurd<never>(error);
   }
 }
 
@@ -1061,15 +1066,15 @@ const providerFailure = {
   InvalidProviderOutput: "provider",
   UnknownProvider: "provider",
   Timeout: "provider",
-} satisfies Record<Exclude<AIError["reason"]["_tag"], "UnsupportedOperation">, typeof ProviderFailure.Type>
+} satisfies Record<Exclude<AIError["reason"]["_tag"], "UnsupportedOperation">, typeof ProviderFailure.Type>;
 
 function providerError(ref: Model.Ref, error: AIError) {
-  const reason = error.reason
+  const reason = error.reason;
   if (reason._tag === "InvalidRequest" && reason.http === undefined)
-    return new InvalidRequestError({ message: reason.message })
-  if (reason._tag === "UnsupportedOperation") return new InvalidRequestError({ message: reason.message })
-  const status = "http" in reason ? reason.http?.status : undefined
-  const retryAfterMs = "retryAfterMs" in reason ? reason.retryAfterMs : undefined
+    return new InvalidRequestError({ message: reason.message });
+  if (reason._tag === "UnsupportedOperation") return new InvalidRequestError({ message: reason.message });
+  const status = "http" in reason ? reason.http?.status : undefined;
+  const retryAfterMs = "retryAfterMs" in reason ? reason.retryAfterMs : undefined;
   return new ProviderRequestError({
     providerID: ref.providerID,
     reason:
@@ -1079,11 +1084,11 @@ function providerError(ref: Model.Ref, error: AIError) {
     message: reason.message,
     ...(status === undefined ? {} : { status }),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-  })
+  });
 }
 
 export const node = makeLocationNode({
   service: Service,
   layer,
   deps: [ModelResolver.node, Model.node, aiClient, requestExecutor],
-})
+});
