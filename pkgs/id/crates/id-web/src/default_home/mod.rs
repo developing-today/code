@@ -1488,11 +1488,24 @@ mod tests {
     #[tokio::test]
     async fn native_embed_and_compat_gateways_emit_clean_semantic_html() {
         let (state, _dir) = test_app_state().await;
-        state
-            .default_home
-            .set_native_app_executor(Arc::new(TestWasmNativeExecutor::new()));
+        let executor = Arc::new(TestWasmNativeExecutor::new());
+        state.default_home.set_native_app_executor(executor.clone());
         let router = create_router(state, WebSecurity::default());
 
+        // The apps' program/*.wasm files are untracked Roc build artifacts (each program
+        // directory's .gitignore carries `*.wasm`; only tic-tac-toe's is committed). They are
+        // built by the nix check and by each program's build.sh, so in a plain cargo-test
+        // checkout they are absent, the executor supports nothing, and the routes honestly
+        // answer 404 (code#20577). Sections whose program artifact is missing are skipped
+        // with a note instead of failing; where the artifacts are built, every section runs.
+        let has_wasm = |app_id: &str| executor.wasm_path(app_id).is_some();
+        let skip = |app_id: &str| {
+            eprintln!(
+                "skipping {app_id}: apps/{app_id}/program/{app_id}.wasm not built in this checkout"
+            )
+        };
+
+        if has_wasm("phpbb") {
         // 1. phpbb native zero-WASM semantic HTML5 from real Wasmtime execution
         let (s, _, b) = send_req(
             &router,
@@ -1513,6 +1526,11 @@ mod tests {
         assert!(!phpbb.contains(".wasm"));
         assert!(!phpbb.contains("<canvas"));
 
+        } else {
+            skip("phpbb");
+        }
+
+        if has_wasm("sheets") {
         // 2. sheets live Wasmtime formula recomputation on POST /native/sheets
         let (s, _, b) = send_req(
             &router,
@@ -1530,6 +1548,11 @@ mod tests {
         assert!(sheets.contains("<td>92</td>"), "sheets missing recomputed B1=92");
         assert!(sheets.contains("<td>138</td>"), "sheets missing recomputed B2=138");
 
+        } else {
+            skip("sheets");
+        }
+
+        if has_wasm("default-view") {
         // 3. default-view <embed-slot kind="wasm"> lowers to pure semantic fallback on /native
         let (s, _, b) = send_req(
             &router,
@@ -1543,6 +1566,10 @@ mod tests {
         let dv_native = String::from_utf8(b).unwrap();
         assert!(!dv_native.contains("<roc-wasm-app"));
         assert!(!dv_native.contains(".wasm"));
+
+        } else {
+            skip("default-view");
+        }
 
         // 4. tic-tac-toe (plain text) and chess (WorldSurface::Screen)
         let (s, _, b) = send_req(
@@ -1559,6 +1586,7 @@ mod tests {
         let ttt = String::from_utf8(b).unwrap();
         assert!(ttt.contains("X--------  plays=1 next=O"), "ttt output: {ttt}");
 
+        if has_wasm("chess") {
         let (s, _, b) = send_req(
             &router,
             Request::builder()
@@ -1572,6 +1600,11 @@ mod tests {
         assert!(chess.contains("<pre"));
         assert!(chess.contains("<form"));
 
+        } else {
+            skip("chess");
+        }
+
+        if has_wasm("html-viewer") {
         // 5. html-viewer real Wasmtime sanitizer for unsafe vs safe ?url=
         let (s, _, b) = send_req(
             &router,
@@ -1599,6 +1632,11 @@ mod tests {
         let hv_ok = String::from_utf8(b).unwrap();
         assert!(hv_ok.contains("href=\"https://example.invalid/doc\""), "hv_ok: {hv_ok}");
 
+        } else {
+            skip("html-viewer");
+        }
+
+        if has_wasm("default-view") {
         // 6. /embed/default-view emits <roc-wasm-app> + <noscript> + embed.mjs
         let (s, _, b) = send_req(
             &router,
@@ -1614,6 +1652,11 @@ mod tests {
         assert!(embed.contains("<noscript>"));
         assert!(embed.contains("/static/roc-web-wasm/embed.mjs"));
 
+        } else {
+            skip("default-view");
+        }
+
+        if has_wasm("docs-viewer") {
         // 7. Gopher & Gemini compat gateways run real docs-viewer.wasm transient input
         for route in [
             "/compat/gopher/docs-viewer/next",
@@ -1630,6 +1673,10 @@ mod tests {
             assert!(html.contains("<main"));
             assert!(html.contains("Portable Document Export"), "{route}: {html}");
             assert!(!html.contains("<script"));
+        }
+
+        } else {
+            skip("docs-viewer");
         }
 
         // 8. Unknown apps strictly return 404 across native, embed, gopher, and gemini

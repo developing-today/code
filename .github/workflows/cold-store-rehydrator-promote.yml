@@ -51,7 +51,7 @@ jobs:
           echo "head_sha=$(jq -r .head_sha "$RUNNER_TEMP/upload-run.json")" >> "$GITHUB_OUTPUT"
 
       - name: Download the exact uploaded version record
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cold-store-rehydrator-version
           run-id: ${{ inputs.upload_run_id }}
@@ -110,7 +110,7 @@ jobs:
           echo "staging_run_id=$STAGING_RUN_ID" >> "$GITHUB_OUTPUT"
 
       - name: Download the private-staging evidence artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cold-store-rehydrator-private-staging-evidence
           run-id: ${{ inputs.private_staging_run_id }}
@@ -132,7 +132,7 @@ jobs:
           ' "$RUNNER_TEMP/cold-store-rehydrator-private-staging-evidence/evidence.json" > /dev/null
 
       - name: Checkout main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 

@@ -15,6 +15,11 @@ export default defineConfig({
       BundleFlight: exports.durableObject({ storage: "sqlite" }),
     },
     env: {
+      // #15793: deploy.mjs hands the cf build the git SHA it tags the
+      // uploaded version with (env.GITHUB_SHA), so GET /version names
+      // the deployed commit on the cf upload path too (#20534). The
+      // same stamping pattern as pkarr-worker and message-bridge.
+      VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown"),
       MANIFEST: bindings.d1({
         id: "15d5f460-835c-4f24-b229-222908a5b30c",
         name: "cold-store-manifest",

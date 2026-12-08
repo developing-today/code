@@ -285,7 +285,15 @@ struct HubInner {
     account_storage: StdMutex<AccountStorageQuota>,
     /// One sustained pressure controller for this host's shared capacity.
     overload: StdMutex<OverloadController>,
+    /// When a guest frame last fed the controller a sample (#20616):
+    /// see [`WorldHub::refresh_overload`].
+    overload_sampled_at: StdMutex<Option<std::time::Instant>>,
 }
+
+/// The shortest gap between two hotness samples taken for guest frames
+/// (#20616). The hotness window holds eight samples, so this keeps it
+/// spanning at least eight seconds however fast frames arrive.
+pub const OVERLOAD_GUEST_SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Registry of worlds. Cheap to clone.
 ///
@@ -551,6 +559,7 @@ impl WorldHub {
                     limits.max_storage_bytes_per_account,
                 )),
                 overload: StdMutex::new(OverloadController::default()),
+                overload_sampled_at: StdMutex::new(None),
             }),
         }
     }
@@ -685,6 +694,34 @@ impl WorldHub {
             controller.observe(&hotness, &host);
         }
         host
+    }
+
+    /// Feed the overload controller a fresh sample for a guest frame, at
+    /// most once per [`OVERLOAD_GUEST_SAMPLE_INTERVAL`] (#20616), and
+    /// return its decision. Every [`Self::capacity_metrics`] call retains
+    /// one hotness sample, so sampling on each frame let a single
+    /// participant's flood shrink the "sustained" window to a few dozen
+    /// milliseconds of its own traffic and push the whole host into
+    /// refusing new guest work.
+    pub fn refresh_overload(&self) -> OverloadReport {
+        let due = self
+            .inner
+            .overload_sampled_at
+            .lock()
+            .is_ok_and(|mut sampled_at| {
+                let now = std::time::Instant::now();
+                let due = sampled_at.is_none_or(|at| {
+                    now.saturating_duration_since(at) >= OVERLOAD_GUEST_SAMPLE_INTERVAL
+                });
+                if due {
+                    *sampled_at = Some(now);
+                }
+                due
+            });
+        if due {
+            let _ = self.capacity_metrics();
+        }
+        self.overload_report()
     }
 
     /// Return the most recent host pressure decision. `capacity_metrics`
@@ -1367,6 +1404,24 @@ mod tests {
             .send_portal_message("world-b".to_owned(), "hello via hub".to_owned())
             .await
             .unwrap();
+    }
+
+    /// Oracle (#20616): guest frames feed the overload controller at
+    /// most one hotness sample per interval, so a burst of frames cannot
+    /// fill the window with its own few milliseconds of traffic.
+    #[tokio::test]
+    async fn guest_frames_sample_overload_at_most_once_per_interval() {
+        let opener = MemoryOpener::new(false);
+        let hub = new_hub(&opener, HubLimits::default());
+        hub.create("arena").await.unwrap();
+        let _lease = hub.lease(Some("arena"), None).await.unwrap();
+        for _ in 0..20 {
+            let _ = hub.refresh_overload();
+        }
+        assert_eq!(hub.overload_report().hotness_samples, 1);
+        // An explicit capacity read still samples every time.
+        let _ = hub.capacity_metrics();
+        assert_eq!(hub.overload_report().hotness_samples, 2);
     }
 
     /// Oracle (#5728): a pinned view resolves only its own world.
