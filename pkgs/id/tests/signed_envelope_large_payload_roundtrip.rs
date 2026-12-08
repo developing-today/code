@@ -46,9 +46,9 @@ fn large_64kib_payload_roundtrips_through_wire_and_gate() {
 
     let payload: Vec<u8> = (0..65_536u32).map(|i| (i % 251) as u8).collect();
     let env = signed_env(DOMAIN, "alice", &k, TENANT_A, payload.clone());
-    let decoded = Envelope::decode(&env.encode().unwrap()).unwrap();
+    let decoded = Envelope::decode(&env.canonical_bytes().unwrap()).unwrap();
     let receipt = gate.admit(&decoded, &ctx("alice", TENANT_A)).unwrap();
 
     assert_eq!(decoded.payload, payload);
-    assert_eq!(receipt.envelope_id, env.envelope_id().unwrap());
+    assert_eq!(receipt.envelope_id(), &env.id(RAW).unwrap());
 }
