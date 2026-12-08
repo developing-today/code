@@ -122,7 +122,7 @@ fn transcription_rejects_malformed_and_wrong_slot_then_accepts_challenged_code()
         Begin::Fresh(c) => *c,
         other => panic!("expected Fresh, got {other:?}"),
     };
-    ceremony.attest_variant(CustodyVariant::UserHeld).unwrap();
+    ceremony.attest_variant(CustodyVariant::B).unwrap();
 
     let (good_code, wrong_slot_code, expected_label) = {
         let shown = ceremony.show_codes(&mut entropy).unwrap();
