@@ -5,6 +5,7 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionRejection, GatePolicy, ScopeBindingAuthorizer,
     StaticSignerDirectory,
 };
+use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 
@@ -39,9 +40,9 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn wire_header_bitflip_refused_on_decode_or_verify() {
-    let env = make_env(DOMAIN, "alice", &key(11), "tenant-a", b"header-flip".to_vec());
-    let mut wire = env.encode().unwrap();
+    let env = signed_env(DOMAIN, "alice", &key(11), "tenant-a", b"header-flip".to_vec());
+    let mut wire = env.canonical_bytes().unwrap();
     wire[0] ^= 0x01;
-    let res = Envelope::decode(&wire).and_then(|e| e.verify().map(|_| e));
+    let res = Envelope::decode(&wire).and_then(|e| e.verify(&ProfileDispatch::default()).map(|_| e));
     assert!(res.is_err());
 }
