@@ -36,8 +36,23 @@ fn chain_key(seed: u8) -> ChainSigningKey {
     ChainSigningKey::from_bytes(&[seed; 32])
 }
 
-fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, payload: &[u8]) -> Event {
-    sign(k, 1, seq, backlink, payload, None).unwrap()
+fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, _payload: &[u8]) -> Event {
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(k, seq, backlink, None, ext).unwrap()
 }
 
 fn carrier(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
@@ -98,32 +113,33 @@ fn events_admission_three_item_batch_commits_and_replays_idempotently() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = EventsAdmission::new(pipeline);
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
-    let ck = chain_key(43);
+    let ck = chain_key(41);
     let e0 = make_event(&ck, 0, None, b"b0");
-    let e1 = make_event(&ck, 1, Some(e0.hash()), b"b1");
-    let e2 = make_event(&ck, 2, Some(e1.hash()), b"b2");
-    let env0 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e0.encode_cbor().unwrap());
-    let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e1.encode_cbor().unwrap());
-    let env2 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e2.encode_cbor().unwrap());
+    let e1 = make_event(&ck, 1, Some(e0.id), b"b1");
+    let e2 = make_event(&ck, 2, Some(e1.id), b"b2");
+    let env0 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e0.bytes.clone());
+    let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e1.bytes.clone());
+    let env2 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e2.bytes.clone());
     let c = ctx("alice", TENANT_A);
 
     let items = vec![
-        BatchAdmissionItem::new(op("eb-0"), &env0, &c, &e0),
-        BatchAdmissionItem::new(op("eb-1"), &env1, &c, &e1),
-        BatchAdmissionItem::new(op("eb-2"), &env2, &c, &e2),
+        BatchAdmissionItem::new(op("eb-0"), &env0, &c),
+        BatchAdmissionItem::new(op("eb-1"), &env1, &c),
+        BatchAdmissionItem::new(op("eb-2"), &env2, &c),
     ];
-    let first = admission.admit_batch(&mut store, items).unwrap();
+    let first = admission.admit_batch(&mut store, &items, 0);
     assert_eq!(first.len(), 3);
-    assert!(first.iter().all(|o| matches!(o, EventsAdmissionOutcome::Committed { .. })));
+    assert!(first.iter().all(|o| matches!(o, Ok(EventsAdmissionOutcome::Committed { .. }))));
 
     let replay_items = vec![
-        BatchAdmissionItem::new(op("eb-0"), &env0, &c, &e0),
-        BatchAdmissionItem::new(op("eb-1"), &env1, &c, &e1),
-        BatchAdmissionItem::new(op("eb-2"), &env2, &c, &e2),
+        BatchAdmissionItem::new(op("eb-0"), &env0, &c),
+        BatchAdmissionItem::new(op("eb-1"), &env1, &c),
+        BatchAdmissionItem::new(op("eb-2"), &env2, &c),
     ];
-    let replay = admission.admit_batch(&mut store, replay_items).unwrap();
+    let replay = admission.admit_batch(&mut store, &replay_items, 0);
     assert_eq!(replay.len(), 3);
-    assert!(replay.iter().all(|o| matches!(o, EventsAdmissionOutcome::Replayed { .. })));
+    assert!(replay.iter().all(|o| matches!(o, Ok(EventsAdmissionOutcome::AlreadyCommitted { .. }))));
 }
