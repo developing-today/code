@@ -170,9 +170,7 @@ fn check_web_route_carrier(envelope: &Envelope) -> Result<WebRouteRequest, Lifec
             problem: "is not a decodable WebRouteRequest JSON payload",
         }))
     })?;
-    if request.method.is_empty()
-        || !request.method.bytes().all(|b| b.is_ascii_uppercase())
-    {
+    if request.method.is_empty() || !request.method.bytes().all(|b| b.is_ascii_uppercase()) {
         return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
             EnvelopeError::Field {
                 field: "payload",
