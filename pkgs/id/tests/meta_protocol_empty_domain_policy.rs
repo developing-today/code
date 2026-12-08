@@ -1,5 +1,14 @@
-//! Empty GatePolicy allowlist refusal oracle for MetaProtocolAdmission
+//! Empty GatePolicy allowlist oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
+//!
+//! Production contract (id-core `GatePolicy::admitting` / `admits_domain`,
+//! and `GatePolicy::default`): an EMPTY admitted-domain set admits every
+//! domain — it is not a deny-all policy. This oracle pins that contract for
+//! the meta-protocol carrier: an empty allowlist admits the request, the
+//! prepare hook runs, and the commit step runs. (Integrator fix, lane
+//! W2-B 2026-12-07: the published series expected a gate refusal, which
+//! contradicts the documented production contract and the main-branch
+//! test `default_policy_admits_any_domain_within_the_default_budget`.)
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
 
@@ -84,17 +93,17 @@ impl PrepareHook for ProbePrepare {
 }
 
 #[test]
-fn empty_domain_policy_refuses_meta_request_before_hooks() {
+fn empty_domain_policy_admits_meta_request_through_hooks() {
     let prep = Arc::new(AtomicUsize::new(0));
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key(11).verifying_key().to_bytes());
-    let deny_all_gate = AdmissionGate::new(
+    let empty_policy_gate = AdmissionGate::new(
         GatePolicy::admitting(std::iter::empty::<String>()),
         dir,
         ScopeBindingAuthorizer,
     );
     let mut pipeline = AdmissionPipeline::new(
-        deny_all_gate,
+        empty_policy_gate,
         Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
@@ -105,13 +114,16 @@ fn empty_domain_policy_refuses_meta_request_before_hooks() {
     let alice = key(11);
     let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
     let commits = AtomicUsize::new(0);
-    let err = admission
+    let outcome = admission
         .admit_request(OperationId::new("mp-empty-pol-1").unwrap(), &env, &ctx(), |_| {
             commits.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })
-        .unwrap_err();
-    assert_eq!(err.stage(), "gate");
-    assert_eq!(prep.load(Ordering::SeqCst), 0);
-    assert_eq!(commits.load(Ordering::SeqCst), 0);
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        MetaProtocolAdmissionOutcome::Committed { .. }
+    ));
+    assert_eq!(prep.load(Ordering::SeqCst), 1);
+    assert_eq!(commits.load(Ordering::SeqCst), 1);
 }
