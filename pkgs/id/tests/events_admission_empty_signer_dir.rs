@@ -122,7 +122,7 @@ fn events_admission_empty_signer_directory_denies_all() {
     );
     let admission = EventsAdmission::new(pipeline);
 
-    let ev = signed_event(36, 0, None);
+    let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     assert!(admission.admit(&mut store, op("ev-edir-1"), &env, &ctx("alice", TENANT_A), 0).is_err());
 }
