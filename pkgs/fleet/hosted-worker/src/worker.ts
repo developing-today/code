@@ -384,7 +384,9 @@ export default {
           );
         })
         .catch((err: unknown) => {
-          console.error(`feed-builder: build failed (${err instanceof Error ? err.message : String(err)}); stored projection untouched`);
+          console.error(
+            `feed-builder: build failed (${err instanceof Error ? err.message : String(err)}); stored projection untouched`,
+          );
         }),
     );
   },
