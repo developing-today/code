@@ -1,6 +1,7 @@
 // The authoritative account/binding reader for the hosted ID world.
 
 import { FailClosed, parseBindingId } from "./routing.ts";
+import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
 
 /** The small D1 statement surface used by the central tenancy registry. */
 export interface TenancyRegistryStatement {
@@ -18,11 +19,26 @@ export interface RegistryBinding {
   bindingId: string;
   bindingStatus: string;
   accountState: string;
+  /** The provisioned per-tenant D1 id, or null for legacy tenants. */
+  tenantDatabaseId?: string | null;
+  tenantBackend?: string | null;
   /** The tenant's lifecycle state as the central `tenant_db` row
    * records it (#15538), or null when the binding has no tenant
    * row yet. Present on `binding()` reads; the front door refuses
    * data-plane traffic from it. */
   tenantState?: string | null;
+  /** Present only after the target UserDO's imported state was
+   * verified and activation succeeded. */
+  tenantWorkerActivation?: TenantWorkerActivation | null;
+}
+
+export interface TenantWorkerActivation {
+  databaseId: string;
+  scriptName: string;
+  moduleDigest: string;
+  stateDigest: string;
+  migrationId: string;
+  activatedAt: string;
 }
 
 /** The lifecycle fields TenantOpsDO publishes to the central
@@ -34,6 +50,7 @@ export interface TenantGateProjection {
   participantKind: string;
   jurisdiction: string;
   backend: string;
+  databaseId: string | null;
   state: string;
   schemaVersion: number;
   createdAt: string;
@@ -84,6 +101,9 @@ type RegistryRow = Record<string, unknown> & {
   binding_status: string;
   account_state: string;
   tenant_state?: string | null;
+  tenant_database_id?: string | null;
+  tenant_backend?: string | null;
+  tenant_worker_activation?: string | null;
 };
 
 type AccountRow = Record<string, unknown> & {
@@ -105,22 +125,38 @@ const LOOKUP_BINDING = `
   SELECT b.binding_id AS binding_id,
          b.status AS binding_status,
          a.state AS account_state,
-         t.state AS tenant_state
+         t.state AS tenant_state,
+         t.database_id AS tenant_database_id,
+         t.backend AS tenant_backend,
+         t.tenant_worker_activation AS tenant_worker_activation
     FROM binding b
     JOIN account a ON a.account_id = b.account_id
     LEFT JOIN tenant_db t ON t.tenant_id = b.binding_id
    WHERE b.binding_id = ?
 `;
 
-// The central row is keyed by tenant id (= binding id). The first
-// publish creates it; later ones move only the lifecycle fields.
+// The central row is keyed by tenant id (= binding id). A lifecycle
+// publish also refreshes the backend and D1 id used by the data-plane
+// dispatcher; a D1 id is an identifier, never a credential.
 const UPSERT_TENANT_GATE = `
-  INSERT INTO tenant_db (tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction, backend, state, schema_version, created_at, deleted_at)
-  VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
+  INSERT INTO tenant_db (tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction, backend, state, schema_version, created_at, deleted_at, database_id)
+  VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(tenant_id) DO UPDATE SET
+    jurisdiction = excluded.jurisdiction,
+    backend = excluded.backend,
     state = excluded.state,
     schema_version = excluded.schema_version,
-    deleted_at = excluded.deleted_at
+    deleted_at = excluded.deleted_at,
+    database_id = excluded.database_id,
+    tenant_worker_activation = CASE
+      WHEN tenant_db.database_id IS excluded.database_id THEN tenant_db.tenant_worker_activation
+      ELSE NULL
+    END
+`;
+
+const SET_TENANT_WORKER_ACTIVATION = `
+  UPDATE tenant_db SET tenant_worker_activation = ?
+   WHERE tenant_id = ? AND backend = 'd1' AND database_id = ?
 `;
 
 // The flip moves only the residency columns of an existing central
@@ -133,6 +169,77 @@ const SET_EVENT_LOG_RESIDENCY = `
 const LOOKUP_EVENT_LOG_RESIDENCY = `
   SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = ?
 `;
+
+function validateTenantWorkerActivation(value: TenantWorkerActivation): TenantWorkerActivation {
+  if (
+    typeof value.databaseId !== "string" ||
+    typeof value.scriptName !== "string" ||
+    typeof value.moduleDigest !== "string" ||
+    typeof value.stateDigest !== "string" ||
+    typeof value.migrationId !== "string" ||
+    typeof value.activatedAt !== "string"
+  ) {
+    throw new FailClosed(400, "invalid_worker_activation", "activation proof fields have invalid types");
+  }
+  let expectedScript: string;
+  try {
+    expectedScript = tenantWorkerScriptName(value.databaseId);
+  } catch {
+    throw new FailClosed(400, "invalid_worker_activation", "activation needs a valid D1 database id");
+  }
+  if (
+    value.scriptName !== expectedScript ||
+    !/^[0-9a-f]{64}$/.test(value.moduleDigest) ||
+    !/^[0-9a-f]{64}$/.test(value.stateDigest) ||
+    !/^[A-Za-z0-9._:-]{1,128}$/.test(value.migrationId) ||
+    !Number.isFinite(Date.parse(value.activatedAt))
+  ) {
+    throw new FailClosed(400, "invalid_worker_activation", "activation proof is incomplete or mismatched");
+  }
+  return {
+    databaseId: value.databaseId.toLowerCase(),
+    scriptName: expectedScript,
+    moduleDigest: value.moduleDigest,
+    stateDigest: value.stateDigest,
+    migrationId: value.migrationId,
+    activatedAt: value.activatedAt,
+  };
+}
+
+function parseTenantWorkerActivation(raw: unknown, databaseId: string | null): TenantWorkerActivation | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string" || databaseId === null) {
+    throw new FailClosed(503, "invalid_tenancy_registry_record", "Worker activation has no matching D1 tenant record");
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new FailClosed(503, "invalid_tenancy_registry_record", "Worker activation proof is not valid JSON");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new FailClosed(503, "invalid_tenancy_registry_record", "Worker activation proof is malformed");
+  }
+  let checked: TenantWorkerActivation;
+  try {
+    checked = validateTenantWorkerActivation(value as TenantWorkerActivation);
+  } catch {
+    throw new FailClosed(503, "invalid_tenancy_registry_record", "Worker activation proof is invalid");
+  }
+  if (checked.databaseId !== databaseId.toLowerCase()) {
+    throw new FailClosed(503, "invalid_tenancy_registry_record", "Worker activation proof names another D1 database");
+  }
+  return checked;
+}
+
+function sameTenantWorkerActivation(a: TenantWorkerActivation, b: TenantWorkerActivation): boolean {
+  return a.databaseId === b.databaseId &&
+    a.scriptName === b.scriptName &&
+    a.moduleDigest === b.moduleDigest &&
+    a.stateDigest === b.stateDigest &&
+    a.migrationId === b.migrationId &&
+    a.activatedAt === b.activatedAt;
+}
 
 const INSERT_ACCOUNT = `
   INSERT INTO account (account_id, sub, email_contact, created_at, state, tier)
@@ -361,12 +468,18 @@ export class TenancyRegistry {
     }
     if (row === null) return null;
     const tenantState = row.tenant_state ?? null;
+    const tenantDatabaseId = row.tenant_database_id ?? null;
+    const tenantBackend = row.tenant_backend ?? null;
+    const tenantWorkerActivation = parseTenantWorkerActivation(row.tenant_worker_activation ?? null, tenantDatabaseId);
     if (
       typeof row.binding_id !== "string" ||
       row.binding_id !== validatedBindingId ||
       typeof row.binding_status !== "string" ||
       typeof row.account_state !== "string" ||
-      (tenantState !== null && typeof tenantState !== "string")
+      (tenantState !== null && typeof tenantState !== "string") ||
+      (tenantDatabaseId !== null && typeof tenantDatabaseId !== "string") ||
+      (tenantBackend !== null && typeof tenantBackend !== "string") ||
+      (tenantDatabaseId !== null && tenantBackend !== "d1")
     ) {
       throw new FailClosed(
         503,
@@ -379,7 +492,46 @@ export class TenancyRegistry {
       bindingStatus: row.binding_status,
       accountState: row.account_state,
       tenantState,
+      tenantDatabaseId,
+      tenantBackend,
+      tenantWorkerActivation,
     };
+  }
+
+  /** Publish the proof only after the per-tenant Worker accepted and
+   * verified the frozen source snapshot. A database-id change clears
+   * this proof through the lifecycle upsert above. */
+  async publishTenantWorkerActivation(tenantId: string, activation: TenantWorkerActivation): Promise<void> {
+    const id = parseBindingId(tenantId);
+    const checked = validateTenantWorkerActivation(activation);
+    const database = this.requireDatabase();
+    const update = database
+      .prepare(SET_TENANT_WORKER_ACTIVATION)
+      .bind(JSON.stringify(checked), id, checked.databaseId);
+    if (!update.run) {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry cannot write Worker activation; failing closed",
+      );
+    }
+    try {
+      await update.run();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry rejected Worker activation; retry",
+      );
+    }
+    const stored = await this.binding(id);
+    if (!stored?.tenantWorkerActivation || !sameTenantWorkerActivation(stored.tenantWorkerActivation, checked)) {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry did not record Worker activation; failing closed",
+      );
+    }
   }
 
   /** Publish a tenant's lifecycle state to the central row the
@@ -400,6 +552,7 @@ export class TenancyRegistry {
         gate.schemaVersion,
         gate.createdAt,
         gate.deletedAt,
+        gate.databaseId,
       );
     if (!upsert.run) {
       throw new FailClosed(
