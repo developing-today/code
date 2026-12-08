@@ -127,7 +127,7 @@ fn abort_before_publish_destroys_key_and_publishes_nothing() {
         assert!(custody.held().is_some());
 
         if target_step >= 1 {
-            ceremony.attest_variant(CustodyVariant::UserHeld).unwrap();
+            ceremony.attest_variant(CustodyVariant::B).unwrap();
         }
         let mut typed = String::new();
         if target_step >= 2 {
