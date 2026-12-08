@@ -212,5 +212,5 @@ fn middle_prepare_veto_short_circuits_downstream_hooks_and_commit() {
     assert_eq!(*trace.lock().unwrap(), vec!["p1", "p2"]);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 0);
     assert_eq!(outbox_calls.load(Ordering::SeqCst), 0);
-    assert!(!store.has(&event.id));
+    assert!(store.event_by_id(&event.id).unwrap().is_none());
 }
