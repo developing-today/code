@@ -96,6 +96,18 @@ both terms without changing the resolution rule. Opinion chains,
 upstreams that disagree on content, and network fetch of the lists are
 not measured yet.
 
+The lookup and merge fixes landed on 2026-12-07
+([results file](../../benches/results/2026-12-07T17-40Z-namespace-resolution-cliff5-indexed.md)).
+A registry offer now binary-searches the list's world-key order, so
+arbitration stays near 0.1 ms up to 10⁵ worlds. The same run found a
+sharper term the first record missed: a browse, and an attributed
+search even for one name, merged each world into the result by
+scanning every row so far, which is quadratic (1.27 s at 3 × 10⁴
+worlds). A map from world to row makes both linear (13.6 ms and
+12.6 ms there, 47 ms and 30 ms at 10⁵). Search for one name is still a
+scan, at about 18 ns per entry rather than 44, because it no longer
+lowercases a copy of each field; only a text index would remove it.
+
 ## Blob GC safety under partition (cliff 4, measured 2026-12-06)
 
 The `blob_gc_partition` workload (#18847) runs the real
@@ -119,6 +131,36 @@ to real storage needs that grace and a
 resurrect-on-refused-reference path in replication. Planning costs
 about 1.4 µs per candidate blob. Transfer time is modelled, not
 measured.
+
+## Graph query cost by graph size (cliff 2, measured 2026-12-07)
+
+The `graph_query_fanout` workload (#18847) runs four query shapes
+through `id_core::graph::query::run` over a generated graph of 10⁴,
+10⁵ and 10⁶ assertions (out-degree 8, in-degree skewed toward one hot
+object). It uses the deployment `Profile::INITIAL` and the same profile
+with no step budget. Full record:
+[results file](../../benches/results/2026-12-07T13-30Z-graph-query-fanout-cliff2.md).
+
+The engine scans every assertion once per partial row, so a point
+lookup costs N steps, two hops 9N and a three-step path 7N, whatever
+the result size. Each step costs about 30 to 80 ns on a CI-class
+runner: 3.3 ms p50 for a point lookup at 10⁵ assertions, 70 ms for two
+hops. The cliff is the deployment step budget of 10⁶. At 10⁶
+assertions every two-hop and path query is refused (40 of 40 each), and
+a point lookup uses the whole budget at 63 ms p50. The brute-force
+oracle matched at 10⁴. Standing subscriptions have no surface on `main`
+and are not measured.
+
+Term indexes moved the cliff (same day,
+[results file](../../benches/results/2026-12-07T16-20Z-graph-query-fanout-indexed.md)).
+A snapshot now indexes subject, predicate and object by graph, and each
+pattern reads the shortest candidate list its known terms name. A point
+lookup takes 8 steps at every size (4 µs p50 at 10⁶), two hops 72 and
+the path 56, and nothing is refused at 10⁶. A page now also stops
+once it holds its rows plus one, so the first page of a hot object's
+backlinks takes 101 steps at every size (15 µs p50 at 10⁶, down from
+20,422 steps and 19 ms). A deep page still costs its offset, since a
+resume re-evaluates the rows before it.
 
 ## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
 

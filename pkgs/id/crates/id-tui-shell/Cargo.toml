@@ -49,6 +49,9 @@ tokio = { version = "1", features = ["full"], optional = true }
 id-worlds = { path = "../id-worlds", default-features = false, features = [
   "sandbox",
 ] }
+# The release preflight tests (tests/release_preflight.rs) sign a
+# program bundle with a fixed key, as id-web's preflight test does.
+ed25519-dalek = "3"
 iroh = "1"
 iroh-blobs = "0.103"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
