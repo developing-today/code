@@ -17,9 +17,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_currency_registry::{
-    AccountKind, AllocError, Allocator, CURRENCY_RANGE_START, CurrencyStatus, InMemoryStore,
-    IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP, RegisterAccount, RegisterCurrency,
-    Registry, RegistryError, SYSTEM_RANGE_END, Store as _, StoreError, SupplyPolicy,
+    AccountKind, AllocError, Allocator, CURRENCY_RANGE_START, CurrencyRecord, CurrencyStatus,
+    InMemoryStore, IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP, RegisterAccount,
+    RegisterCurrency, Registry, RegistryError, SYSTEM_RANGE_END, Store as _, StoreError,
+    SupplyPolicy, store::Allocation,
 };
 
 fn register_input(currency_id: &str, issuer_id: &str, symbol: &str) -> RegisterCurrency {
@@ -135,6 +136,140 @@ fn duplicate_currency_id_is_rejected() {
         err,
         RegistryError::Store(StoreError::DuplicateCurrencyId("abc".to_owned()))
     );
+}
+
+#[test]
+fn duplicate_currency_ledger_is_rejected_without_corrupting_freeze_target() {
+    // Oracle: the migration's currency.ledger_id primary key admits one
+    // currency per ledger; rejecting B must preserve every index for A.
+    let ledger_id = CURRENCY_RANGE_START;
+    let mut store = InMemoryStore::new();
+    store
+        .insert_allocation(Allocation {
+            ledger_id,
+            kind: LedgerKind::Currency,
+            owner_ref: "currency-a".to_owned(),
+        })
+        .unwrap();
+    let record = |currency_id: &str, issuer_id: &str, symbol: &str| CurrencyRecord {
+        ledger_id,
+        currency_id: currency_id.to_owned(),
+        name: format!("{symbol} token"),
+        symbol: symbol.to_owned(),
+        scale: 2,
+        issuer_id: issuer_id.to_owned(),
+        supply_policy: SupplyPolicy {
+            mintable: true,
+            cap: None,
+            policy_uri: None,
+        },
+        status: CurrencyStatus::Active,
+        graph_object_id: Some(format!("graph-{currency_id}")),
+    };
+    store
+        .insert_currency(record("currency-a", "alice", "AAA"))
+        .unwrap();
+
+    // The duplicate ledger must be a typed constraint refusal, rather
+    // than accepted and overwriting the ledger-to-currency index.
+    assert_eq!(
+        store.insert_currency(record("currency-b", "bob", "BBB")),
+        Err(StoreError::DuplicateCurrencyLedger(ledger_id))
+    );
+    assert_eq!(
+        store
+            .currency_by_id("currency-a")
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+    assert!(store.currency_by_id("currency-b").is_none());
+    assert_eq!(
+        store
+            .currency_by_ledger(ledger_id)
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+
+    let mut registry = Registry::new(store);
+    let frozen = registry.freeze_currency("currency-a", "alice").unwrap();
+    assert_eq!(frozen.status, CurrencyStatus::Frozen);
+    assert_eq!(
+        registry
+            .store()
+            .currency_by_id("currency-a")
+            .map(|c| c.status),
+        Some(CurrencyStatus::Frozen)
+    );
+    assert!(registry.store().currency_by_id("currency-b").is_none());
+    assert_eq!(
+        registry
+            .store()
+            .currency_by_ledger(ledger_id)
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+}
+
+#[test]
+fn currency_ledger_lookup_preserves_the_admitted_one_to_one_model() {
+    // Model oracle: each allocated ledger maps to exactly the first
+    // admitted currency; conflicting later admissions cannot alter it.
+    let mut store = InMemoryStore::new();
+    let mut admitted = std::collections::BTreeMap::new();
+    for index in 0..16u32 {
+        let ledger_id = CURRENCY_RANGE_START + index;
+        store
+            .insert_allocation(Allocation {
+                ledger_id,
+                kind: LedgerKind::Currency,
+                owner_ref: format!("currency-{index}"),
+            })
+            .unwrap();
+    }
+    // Fixed-seed generated admission traces interleave new and occupied
+    // ledgers. Distinct ids/issuers/symbols isolate the SQL primary-key rule.
+    let mut seed = 20296_u64;
+    for index in 0..256u32 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let ledger_id = CURRENCY_RANGE_START + ((seed >> 32) % 16) as u32;
+        let currency_id = format!("currency-{index}");
+        let record = CurrencyRecord {
+            ledger_id,
+            currency_id: currency_id.clone(),
+            name: format!("Currency {index}"),
+            symbol: format!("SYM{index}"),
+            scale: 2,
+            issuer_id: format!("issuer-{index}"),
+            supply_policy: SupplyPolicy {
+                mintable: true,
+                cap: None,
+                policy_uri: None,
+            },
+            status: CurrencyStatus::Active,
+            graph_object_id: None,
+        };
+        let result = store.insert_currency(record);
+        if admitted.contains_key(&ledger_id) {
+            assert_eq!(result, Err(StoreError::DuplicateCurrencyLedger(ledger_id)));
+            assert!(store.currency_by_id(&currency_id).is_none());
+        } else {
+            assert_eq!(result, Ok(()));
+            admitted.insert(ledger_id, currency_id);
+        }
+        // Check both indexes after every accepted or rejected operation.
+        for (&ledger, id) in &admitted {
+            assert_eq!(
+                store.currency_by_id(id).map(|row| row.ledger_id),
+                Some(ledger)
+            );
+            assert_eq!(
+                store
+                    .currency_by_ledger(ledger)
+                    .map(|row| row.currency_id.as_str()),
+                Some(id.as_str())
+            );
+        }
+    }
 }
 
 #[test]
