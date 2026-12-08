@@ -61,7 +61,10 @@ use anyhow::Result;
 use anyhow::ensure;
 use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
-use iroh::{endpoint::Endpoint, protocol::Router};
+use iroh::{
+    endpoint::{Connection, Endpoint},
+    protocol::{AcceptError, ProtocolHandler, Router},
+};
 use iroh_base::EndpointId;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::protocol::Docs;
@@ -895,7 +898,33 @@ async fn wait_for_shutdown_signal() -> Result<()> {
     Ok(())
 }
 
+/// Starts `id serve` without an optional application protocol.
 pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
+    cmd_serve_inner(opts, None::<(&'static [u8], NoOptionalProtocol)>).await
+}
+
+/// Starts `id serve` and registers one additional authenticated protocol.
+pub async fn cmd_serve_with_protocol<H: ProtocolHandler>(
+    opts: ServeOptions,
+    alpn: &'static [u8],
+    handler: H,
+) -> Result<()> {
+    cmd_serve_inner(opts, Some((alpn, handler))).await
+}
+
+#[derive(Debug)]
+struct NoOptionalProtocol;
+
+impl ProtocolHandler for NoOptionalProtocol {
+    async fn accept(&self, _connection: Connection) -> std::result::Result<(), AcceptError> {
+        Ok(())
+    }
+}
+
+async fn cmd_serve_inner<H: ProtocolHandler>(
+    opts: ServeOptions,
+    optional_protocol: Option<(&'static [u8], H)>,
+) -> Result<()> {
     let ServeOptions {
         ephemeral,
         server_config,
@@ -1115,9 +1144,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             status!("{warning}");
         }
     }
-    let apps_root = apps_dir
-        .or_else(|| std::env::var_os("ID_APPS_DIR").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("apps"));
+    let apps_root = protocols::resolve_default_apps_root(apps_dir);
     let app_discovery = crate::app_manifest::discover_apps(&apps_root);
     // #14226: the discovered apps' run manifests, which the web
     // surface's `POST /v1/runs` loader checks app runs against.
@@ -1343,19 +1370,38 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 [node_id].into_iter().collect()
             }
         };
+    let blob_range_budgets = {
+        #[cfg(feature = "world-state")]
+        {
+            started_server_config
+                .as_ref()
+                .map(|started| started.config.budgets().clone())
+                .unwrap_or_default()
+        }
+        #[cfg(not(feature = "world-state"))]
+        {
+            id_core::abuse::BudgetPolicy::default()
+        }
+    };
     let blobs = match &blob_gate {
         Some(gate) => BlobsProtocol::new(
             &store_handle,
-            Some(crate::blob_gate::blob_events(
+            Some(crate::blob_gate::blob_events_with_blocks_and_range_budgets(
                 Arc::clone(gate),
                 crate::blob_gate::BlobPolicy::default(),
                 access.clone(),
+                None,
                 local_readers,
+                blob_range_budgets,
             )),
         ),
         None => BlobsProtocol::new(
             &store_handle,
-            Some(id_core::access::blobs_events(access.clone())),
+            Some(id_core::access::blobs_events_with_range_budgets(
+                access.clone(),
+                blob_range_budgets,
+                local_readers,
+            )),
         ),
     };
 
@@ -1691,6 +1737,10 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         .accept(BLOBS_ALPN, blobs)
         .accept(iroh_gossip::net::GOSSIP_ALPN, gossip.clone())
         .accept(iroh_docs::net::ALPN, docs.clone());
+    let router_builder = match optional_protocol {
+        Some((alpn, handler)) => router_builder.accept(alpn, handler),
+        None => router_builder,
+    };
     #[cfg(feature = "web")]
     let router_builder = match &event_events {
         Some(events) => router_builder.accept(
@@ -2157,8 +2207,12 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 gallery,
                 registry,
                 Some(run_apps),
+                ephemeral,
             )
             .await?;
+            surface.default_home().set_native_app_executor(Arc::new(
+                protocols::ServeNativeAppExecutor::from_discovered(&app_discovery.apps),
+            ));
             if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
                 surface.default_home().seed_tofu_pin_if_absent(
                     &gemini_addr.ip().to_string(),
@@ -4259,15 +4313,15 @@ mod tests {
 
     #[test]
     fn serve_server_config_flag_defaults_to_none() {
-        use clap::Parser as _;
-        let cli = crate::cli::Cli::try_parse_from(["id", "serve"]).unwrap();
+        let cli = crate::cli::try_parse_on_big_stack(["id", "serve"]).unwrap();
         let Some(crate::cli::Command::Serve(args)) = cli.command else {
             panic!("expected the serve command");
         };
         let crate::cli::ServeArgs { server_config, .. } = args;
         assert!(server_config.is_none());
-        let cli = crate::cli::Cli::try_parse_from(["id", "serve", "--server-config", "ops.toml"])
-            .unwrap();
+        let cli =
+            crate::cli::try_parse_on_big_stack(["id", "serve", "--server-config", "ops.toml"])
+                .unwrap();
         let Some(crate::cli::Command::Serve(args)) = cli.command else {
             panic!("expected the serve command");
         };
