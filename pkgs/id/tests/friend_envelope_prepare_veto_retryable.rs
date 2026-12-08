@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId,
     OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
     Reauthorizer,
 };
@@ -196,7 +196,13 @@ fn prepare_veto_in_hook2_short_circuits_and_clears_for_retry() {
     assert_eq!(err.class(), "vetoed");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
     assert_eq!(*trace.lock().unwrap(), ["prepare:h1", "prepare:h2"]);
-    assert!(ledger.entry(&op_id).is_none());
+    // A vetoed operation IS recorded in the ledger, as Rejected
+    // (production contract: OpState::Rejected — the entry is what makes
+    // a vetoed operation resumable); the veto still aborts the commit.
+    let entry = ledger
+        .entry(&op_id)
+        .expect("vetoed operation is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Rejected);
 
     // Clearing the veto lets the same OperationId proceed through all hooks and commit.
     trace.lock().unwrap().clear();
