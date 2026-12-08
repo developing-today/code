@@ -1,6 +1,6 @@
-export * as ModelResolver from "./model-resolver.js"
+export * as ModelResolver from "./model-resolver.js";
 
-import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { makeLocationNode } from "@opencode/util/effect/app-node";
 import {
   DecisionModel,
   DecisionModelCompatibility,
@@ -11,30 +11,30 @@ import {
   ProviderConfigurationError,
   VideoModel,
   VideoModelSchema,
-} from "@opencode/ai/effect"
-import { Api, Auth, mergeTransport, ProviderShared, type ProviderPackage } from "@opencode/ai/internal"
-import type { CacheFormat } from "@opencode/schema/model-compatibility"
-import { Context, Effect, Layer, Option, Result, Schema, Struct } from "effect"
-import { AISDK } from "./aisdk.js"
-import { Credential } from "./credential.js"
-import { Integration } from "./integration.js"
-import { Capabilities, Compatibility, ID, Info, Model, Ref, VariantID } from "./model.js"
-import type { RuntimeInfo } from "./model.js"
-import { Npm } from "@opencode/util/npm"
-import { Provider } from "./provider.js"
-import { Config } from "./config.js"
-import { ModelAlias } from "./model-alias.js"
-import { Location } from "./location.js"
-import { ModelRoute } from "./model-route.js"
-import { ModelRouteExpansion } from "./model-route-expansion.js"
-import { ModelRouteAutonomy } from "./model-route-autonomy.js"
-import { ModelRouteLog } from "./model-route-log.js"
-import { ModelPlan } from "./model-plan.js"
-import { QuotaCurrent } from "./quota-current.js"
-import { ModelUsage } from "./model-usage.js"
-import { QuotaSnapshot } from "./quota-snapshot.js"
-import { Global } from "@opencode/util/global"
-import { ownValue } from "./util/record.js"
+} from "@opencode/ai/effect";
+import { Api, Auth, mergeTransport, ProviderShared, type ProviderPackage } from "@opencode/ai/internal";
+import type { CacheFormat } from "@opencode/schema/model-compatibility";
+import { Context, Effect, Layer, Option, Result, Schema, Struct } from "effect";
+import { AISDK } from "./aisdk.js";
+import { Credential } from "./credential.js";
+import { Integration } from "./integration.js";
+import { Capabilities, Compatibility, ID, Info, Model, Ref, VariantID } from "./model.js";
+import type { RuntimeInfo } from "./model.js";
+import { Npm } from "@opencode/util/npm";
+import { Provider } from "./provider.js";
+import { Config } from "./config.js";
+import { ModelAlias } from "./model-alias.js";
+import { Location } from "./location.js";
+import { ModelRoute } from "./model-route.js";
+import { ModelRouteExpansion } from "./model-route-expansion.js";
+import { ModelRouteAutonomy } from "./model-route-autonomy.js";
+import { ModelRouteLog } from "./model-route-log.js";
+import { ModelPlan } from "./model-plan.js";
+import { QuotaCurrent } from "./quota-current.js";
+import { ModelUsage } from "./model-usage.js";
+import { QuotaSnapshot } from "./quota-snapshot.js";
+import { Global } from "@opencode/util/global";
+import { ownValue } from "./util/record.js";
 
 export class VariantUnavailableError extends Schema.TaggedError<VariantUnavailableError>()(
   "SessionRunnerModel.VariantUnavailableError",
@@ -45,7 +45,7 @@ export class VariantUnavailableError extends Schema.TaggedError<VariantUnavailab
   },
 ) {
   override get message() {
-    return `Variant unavailable for ${this.providerID}/${this.modelID}: ${this.variant}`
+    return `Variant unavailable for ${this.providerID}/${this.modelID}: ${this.variant}`;
   }
 }
 
@@ -67,7 +67,7 @@ export class UnsupportedTierError extends Schema.TaggedError<UnsupportedTierErro
   },
 ) {
   override get message() {
-    return `Effort tier ${JSON.stringify(this.requested)} is unsupported for route ${this.routeID}`
+    return `Effort tier ${JSON.stringify(this.requested)} is unsupported for route ${this.routeID}`;
   }
 }
 
@@ -84,7 +84,7 @@ export class TierLimitExceededError extends Schema.TaggedError<TierLimitExceeded
   },
 ) {
   override get message() {
-    return `Request exceeds ${this.tier} tier ${this.metric} limit for route ${this.routeID}: ${this.requested} > ${this.limit}`
+    return `Request exceeds ${this.tier} tier ${this.metric} limit for route ${this.routeID}: ${this.requested} > ${this.limit}`;
   }
 }
 
@@ -97,12 +97,12 @@ export class UnsupportedPackageError extends Schema.TaggedError<UnsupportedPacka
   },
 ) {
   override get message() {
-    return `Unsupported package for ${this.providerID}/${this.modelID}: ${this.package}`
+    return `Unsupported package for ${this.providerID}/${this.modelID}: ${this.package}`;
   }
 }
 
-export const InitializationPhase = Schema.Literals(["load", "init", "construct"])
-export type InitializationPhase = typeof InitializationPhase.Type
+export const InitializationPhase = Schema.Literals(["load", "init", "construct"]);
+export type InitializationPhase = typeof InitializationPhase.Type;
 
 /** Provider settings are missing, conflicting, or unsupported; the provider's own message tells the user what to fix. */
 export class ModelConfigurationError extends Schema.TaggedError<ModelConfigurationError>()(
@@ -115,7 +115,7 @@ export class ModelConfigurationError extends Schema.TaggedError<ModelConfigurati
   },
 ) {
   override get message() {
-    return `Cannot initialize ${this.providerID}/${this.modelID}: ${this.detail}`
+    return `Cannot initialize ${this.providerID}/${this.modelID}: ${this.detail}`;
   }
 }
 
@@ -131,7 +131,7 @@ export class ModelInitializationError extends Schema.TaggedError<ModelInitializa
   },
 ) {
   override get message() {
-    return `Cannot initialize ${this.providerID}/${this.modelID}: ${this.detail}`
+    return `Cannot initialize ${this.providerID}/${this.modelID}: ${this.detail}`;
   }
 }
 
@@ -144,7 +144,7 @@ export class UnresolvedProviderVariablesError extends Schema.TaggedError<Unresol
   },
 ) {
   override get message() {
-    return `Cannot initialize ${this.providerID}/${this.modelID}: ${this.variables.join(", ")} ${this.variables.length === 1 ? "is" : "are"} required to resolve the provider endpoint`
+    return `Cannot initialize ${this.providerID}/${this.modelID}: ${this.variables.join(", ")} ${this.variables.length === 1 ? "is" : "are"} required to resolve the provider endpoint`;
   }
 }
 
@@ -157,7 +157,7 @@ export class UnsupportedCompactionError extends Schema.TaggedError<UnsupportedCo
   },
 ) {
   override get message() {
-    return `Provider compaction is not supported by ${this.providerID}/${this.modelID} (${this.route})`
+    return `Provider compaction is not supported by ${this.providerID}/${this.modelID} (${this.route})`;
   }
 }
 
@@ -166,7 +166,7 @@ export class RouteUnavailableError extends Schema.TaggedError<RouteUnavailableEr
   { routeID: ID, providerID: Schema.optional(Provider.ID) },
 ) {
   override get message() {
-    return `No model is available for route ${this.providerID ?? ModelRoute.PROVIDER_ID}/${this.routeID}`
+    return `No model is available for route ${this.providerID ?? ModelRoute.PROVIDER_ID}/${this.routeID}`;
   }
 }
 
@@ -178,7 +178,7 @@ export class AliasResolutionError extends Schema.TaggedError<AliasResolutionErro
   { providerID: Provider.ID, modelID: ID, detail: Schema.String },
 ) {
   override get message() {
-    return `Model alias resolution failed for ${this.providerID}/${this.modelID}: ${this.detail}`
+    return `Model alias resolution failed for ${this.providerID}/${this.modelID}: ${this.detail}`;
   }
 }
 
@@ -193,59 +193,59 @@ export type Error =
   | UnresolvedProviderVariablesError
   | UnsupportedCompactionError
   | RouteUnavailableError
-  | Integration.AuthorizationError
+  | Integration.AuthorizationError;
 
 export interface Resolved {
   /** Route-level model for provider requests; its id is the provider API model id, which may differ from the catalog id. */
-  readonly model: LanguageModel
+  readonly model: LanguageModel;
   /** Selected catalog identity. Durable records and displays must use this, never the API model id. */
-  readonly ref: Ref
+  readonly ref: Ref;
   /** Catalog capabilities used to shape requests before provider lowering. */
-  readonly capabilities: Capabilities
+  readonly capabilities: Capabilities;
   /** Catalog pricing in dollars per million tokens. */
-  readonly cost: Info["cost"]
+  readonly cost: Info["cost"];
   /** Catalog token limits used by Core for context management. */
-  readonly limit: Info["limit"]
+  readonly limit: Info["limit"];
   /** Model policy overrides the provider policy; omitted means summary compaction. */
-  readonly compaction?: Provider.Compaction
+  readonly compaction?: Provider.Compaction;
   /** Prompt-cache settings from the provider, model and variant; omitted keeps the provider defaults. */
-  readonly cache?: Provider.Cache
+  readonly cache?: Provider.Cache;
   /** Provider transport policy; omitted means HTTP. */
-  readonly transport?: Provider.Transport
+  readonly transport?: Provider.Transport;
   /** Milliseconds without streamed data before a WebSocket exchange fails; `false` disables the limit. */
-  readonly chunkTimeout?: number | false
+  readonly chunkTimeout?: number | false;
   /** The stored credential that served this resolution, captured by load() from the connection it
    * built the request from (#6): present on direct resolutions as well as routed ones, so attempt
    * records attribute usage to the credential that actually served (#1106). Absent when an env
    * connection served. For routed resolutions it matches `routing.credentialID`. */
-  readonly servingCredentialID?: Credential.ID
+  readonly servingCredentialID?: Credential.ID;
   /** The membership account this resolution draws from (#2253), present only when the
    * provider declares membership caps on its definition: the provider id and its
    * canonical provider when it declares one. Every consumer that starts a request
    * against this resolution — the session runner, the generation façade — meters
    * the start against the one shared account accumulator before dispatching. */
-  readonly membership?: { readonly providerID: string; readonly canonical?: string }
+  readonly membership?: { readonly providerID: string; readonly canonical?: string };
   /** The integration method that minted the serving credential (#1119), captured from the same
    * active connection as `servingCredentialID`. Error classification uses it to gate
    * method-specific diagnoses on the method that actually served, instead of guessing
    * the method from an error body. Absent when an env connection served or the
    * credential carries no method (key credentials). */
-  readonly servingMethodID?: Integration.MethodID
+  readonly servingMethodID?: Integration.MethodID;
   /** Selection and health data for a configured OpenCode model route. */
   readonly routing?: {
-    readonly routeID: ID
-    readonly target: Ref
+    readonly routeID: ID;
+    readonly target: Ref;
     /** The addressed route's carried system prompt (#1413), when it declares one. */
-    readonly system?: string
-    readonly policy: ModelRoute.Policy
+    readonly system?: string;
+    readonly policy: ModelRoute.Policy;
     /** Requests per target before failing over. */
-    readonly attempts: number
+    readonly attempts: number;
     /** Start the next target if this one is silent after this long. */
-    readonly hedgeAfterMs?: number
+    readonly hedgeAfterMs?: number;
     /** The route's autonomy level: a route races its next target once a target keeps giving up only at `adaptive` and up. */
-    readonly autonomy?: ModelRouteAutonomy.Level
+    readonly autonomy?: ModelRouteAutonomy.Level;
     /** The active stored credential for the target's integration, when there is one (#6). */
-    readonly credentialID?: Credential.ID
+    readonly credentialID?: Credential.ID;
     /** The half-open bench probe this resolution claimed at pick time (#1123), when it claimed
      * one (#1478): the claim is spent before any request runs, so a consumer that resolves a
      * model it never attempts must hand the claim back with
@@ -255,15 +255,15 @@ export interface Resolved {
      * `ModelRoute.completed` / `ModelRoute.failed` like the session runner does. The token
      * names the pick's spend (#1486): every scope the pick claimed shares it. */
     readonly probeClaim?: {
-      readonly claimedAt: number
-      readonly token: number
-      readonly credentialID?: Credential.ID
-    }
+      readonly claimedAt: number;
+      readonly token: number;
+      readonly credentialID?: Credential.ID;
+    };
     /** Epoch ms of the earliest re-admission among this route's excluded candidates,
      * present only when this resolution seated a last-resort target with nothing ready
      * (#1806): a failed attempt with no failover candidate retries at this instant
      * instead of re-resolving into the same wall on the short retry schedule. */
-    readonly recheckAt?: number
+    readonly recheckAt?: number;
     /**
      * Activates the next eligible stored credential on the target's own integration and
      * re-resolves the same target on it (#6 credential failover). Eligibility is the Phase A
@@ -272,12 +272,12 @@ export interface Resolved {
      * has since activated a different credential. Returns undefined when no other stored
      * credential is eligible.
      */
-    readonly credentialFallback?: () => Effect.Effect<Resolved | undefined, Error>
-    readonly fallback: () => Effect.Effect<Resolved | undefined, Error>
+    readonly credentialFallback?: () => Effect.Effect<Resolved | undefined, Error>;
+    readonly fallback: () => Effect.Effect<Resolved | undefined, Error>;
     /** Set just after a session failed over: the target it came from, which a hedge races instead of
      * the next fallback while the session is still new on the alternate. */
-    readonly origin?: () => Effect.Effect<Resolved | undefined, Error>
-  }
+    readonly origin?: () => Effect.Effect<Resolved | undefined, Error>;
+  };
 }
 
 export type MediaError =
@@ -286,7 +286,7 @@ export type MediaError =
   | ModelConfigurationError
   | ModelInitializationError
   | UnresolvedProviderVariablesError
-  | Integration.AuthorizationError
+  | Integration.AuthorizationError;
 
 export interface Interface {
   /** `requestTokens` has the same meaning as on `resolveModel`: it also sizes the
@@ -301,7 +301,7 @@ export interface Interface {
     sessionID?: string,
     /** The session's parent session id, when it is a subsession (#566). */
     parentID?: string,
-  ) => Effect.Effect<Resolved | undefined, Error>
+  ) => Effect.Effect<Resolved | undefined, Error>;
   /** `sessionID` enables per-session target stickiness for routes with a non-ordered selection mode.
    * `requestTokens` is the request's context size in tokens, when known: a route target whose ceiling
    * the request does not fit is skipped like any other ineligible target. */
@@ -313,15 +313,15 @@ export interface Interface {
     /** The session's parent session id, when it is a subsession (#566): placement
      * distinguishes root-session starts from subsessions through it. */
     parentID?: string,
-  ) => Effect.Effect<Resolved, Error>
+  ) => Effect.Effect<Resolved, Error>;
   /** The model used when nothing is selected: the configured default, or the first available text model. */
-  readonly fallback: () => Effect.Effect<Info | undefined>
+  readonly fallback: () => Effect.Effect<Info | undefined>;
   /** An enabled image model by ref, or undefined when no image model has that ref. */
-  readonly resolveImage: (ref: Ref) => Effect.Effect<ImageModel | undefined, MediaError>
+  readonly resolveImage: (ref: Ref) => Effect.Effect<ImageModel | undefined, MediaError>;
   /** An enabled video model by ref, or undefined when no video model has that ref. */
-  readonly resolveVideo: (ref: Ref) => Effect.Effect<VideoModel | undefined, MediaError>
+  readonly resolveVideo: (ref: Ref) => Effect.Effect<VideoModel | undefined, MediaError>;
   /** An enabled decision model by ref, or undefined when no decision model has that ref. */
-  readonly resolveDecision: (ref: Ref) => Effect.Effect<DecisionModel | undefined, MediaError>
+  readonly resolveDecision: (ref: Ref) => Effect.Effect<DecisionModel | undefined, MediaError>;
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ModelResolver") {}
@@ -331,8 +331,8 @@ export const withVariant = (
   model: Info,
   variantID: VariantID | undefined,
 ): Effect.Effect<Info, VariantUnavailableError> => {
-  const id = chosenVariant(model, variantID)
-  const variant = model.variants?.find((item) => item.id === id)
+  const id = chosenVariant(model, variantID);
+  const variant = model.variants?.find((item) => item.id === id);
   if (!variant && id !== undefined)
     return Effect.fail(
       new VariantUnavailableError({
@@ -340,7 +340,7 @@ export const withVariant = (
         modelID: model.id,
         variant: id,
       }),
-    )
+    );
   return Effect.succeed(
     variant
       ? {
@@ -354,8 +354,8 @@ export const withVariant = (
           body: Provider.mergeOverlay(model.body, variant.body),
         }
       : model,
-  )
-}
+  );
+};
 
 // The model's configured default effort (provider model config `defaultVariant`) applies when a
 // request names no variant or asks for the default, which is what clients send when the user picked
@@ -365,15 +365,15 @@ const chosenVariant = (model: Info, requested: VariantID | undefined) => {
   const configured =
     model.defaultVariant !== undefined && model.variants?.some((item) => item.id === model.defaultVariant)
       ? model.defaultVariant
-      : undefined
+      : undefined;
   if (configured !== undefined && (model.lockVariant || requested === undefined || requested === "default"))
-    return configured
-  return requested === "default" ? undefined : requested
-}
+    return configured;
+  return requested === "default" ? undefined : requested;
+};
 
 export interface Dependencies {
-  readonly loadPackage?: (specifier: string) => Effect.Effect<ProviderPackage.Definition, Provider.LoadError>
-  readonly loadAISDK?: (model: RuntimeInfo) => Effect.Effect<LanguageModel, AISDK.InitError>
+  readonly loadPackage?: (specifier: string) => Effect.Effect<ProviderPackage.Definition, Provider.LoadError>;
+  readonly loadAISDK?: (model: RuntimeInfo) => Effect.Effect<LanguageModel, AISDK.InitError>;
 }
 
 export const fromCatalogModel = (
@@ -392,14 +392,14 @@ export const fromCatalogModel = (
     Effect.flatMap((resolved) => validateProviderVariables(model, resolved)),
     Effect.flatMap((resolved) => {
       // Reject provider compaction policies up front so the misconfiguration surfaces before any step runs.
-      const compact = Api.record(resolved.api).compact
+      const compact = Api.record(resolved.api).compact;
       if (model.settings?.compaction?.type !== "native" || compact?.trigger || compact?.endpoint)
-        return Effect.succeed(resolved)
+        return Effect.succeed(resolved);
       return Effect.fail(
         new UnsupportedCompactionError({ providerID: model.providerID, modelID: model.id, route: resolved.api.name }),
-      )
+      );
     }),
-  )
+  );
 
 const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(function* (
   model: RuntimeInfo,
@@ -407,35 +407,35 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
   dependencies?: Dependencies,
 ) {
   if (Provider.isAISDK(model.package)) {
-    const resolved = prepareRuntimeModel(model)
-    const loadAISDK = dependencies?.loadAISDK
-    if (!loadAISDK) return yield* unsupported(resolved)
+    const resolved = prepareRuntimeModel(model);
+    const loadAISDK = dependencies?.loadAISDK;
+    if (!loadAISDK) return yield* unsupported(resolved);
     const settings = yield* prepareProviderSettings(
       resolved,
       Provider.mergeOverlay(
         resolved.settings,
         nativeCredentialSettings(resolved, resolved.package ?? "", credential),
       ) ?? {},
-    )
+    );
     return yield* loadAISDK({ ...resolved, settings }).pipe(
       Effect.mapError((error) => initialization(resolved, "init", error.cause)),
-    )
+    );
   }
-  const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
+  const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies);
   const built = yield* Effect.try({
     try: () => module.model(resolved.modelID ?? resolved.id, settings),
     catch: (cause) => constructionError(resolved, cause),
-  })
+  });
   // Packages check their settings and read the environment when the base URL is read; read it now so a misconfigured
   // model fails here, before any step runs.
-  const api = yield* Api.resolveBaseURL(built).pipe(Effect.mapError((cause) => constructionError(resolved, cause)))
-  const runtime = api === built.api ? built : LanguageModel.update(built, { api })
+  const api = yield* Api.resolveBaseURL(built).pipe(Effect.mapError((cause) => constructionError(resolved, cause)));
+  const runtime = api === built.api ? built : LanguageModel.update(built, { api });
   return yield* Effect.try({
     try: () => {
-      const timeouts = Provider.timeouts(configured, resolved.family)
+      const timeouts = Provider.timeouts(configured, resolved.family);
       const base = resolved.compatibility
         ? capabilities(runtime.capabilities, resolved.compatibility)
-        : runtime.capabilities
+        : runtime.capabilities;
       return LanguageModel.update(runtime, {
         provider: resolved.canonical ?? resolved.providerID,
         // The catalog's freeform formats decide whether the AI package sends a tool as raw text, and with which grammar.
@@ -454,11 +454,11 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
             },
           }),
         },
-      })
+      });
     },
     catch: (cause) => constructionError(resolved, cause),
-  })
-})
+  });
+});
 
 // Config `compatibility` keys the AI package reads as model capabilities.
 const CAPABILITY_KEYS = [
@@ -466,7 +466,7 @@ const CAPABILITY_KEYS = [
   "streamUsage",
   "supportsEffortUpdates",
   "supportsSystemUpdates",
-] as const
+] as const;
 
 const capabilities = (base: LanguageModel["capabilities"], compatibility: Compatibility) => ({
   ...base,
@@ -478,30 +478,30 @@ const capabilities = (base: LanguageModel["capabilities"], compatibility: Compat
     ? { reasoning: { ...base?.reasoning, updates: compatibility.supportsEffortUpdates } }
     : {}),
   ...("supportsSystemUpdates" in compatibility ? { systemUpdates: compatibility.supportsSystemUpdates } : {}),
-})
+});
 
-const gzipProviders = new Set<string>([Provider.ID.opencode, "opencode-go"])
+const gzipProviders = new Set<string>([Provider.ID.opencode, "opencode-go"]);
 
 const isOpencodeHost = (value: string | undefined) => {
-  if (!value || !URL.canParse(value)) return false
-  const url = new URL(value)
-  if (url.protocol !== "https:") return false
-  const host = url.hostname.toLowerCase()
-  return host === "opencode.ai" || host.endsWith(".opencode.ai")
-}
+  if (!value || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  return host === "opencode.ai" || host.endsWith(".opencode.ai");
+};
 
 const defaultEncoding = (
   resolved: RuntimeInfo,
   configured: Readonly<Record<string, unknown>>,
   baseURL: string | undefined,
 ) => {
-  const explicit = Provider.encoding(configured)
-  if (explicit !== undefined) return explicit
-  if (["1", "true"].includes(globalThis.process?.env?.OPENCODE_DISABLE_GZIP?.toLowerCase() ?? "")) return undefined
+  const explicit = Provider.encoding(configured);
+  if (explicit !== undefined) return explicit;
+  if (["1", "true"].includes(globalThis.process?.env?.OPENCODE_DISABLE_GZIP?.toLowerCase() ?? "")) return undefined;
   return gzipProviders.has(resolved.canonical ?? resolved.providerID) && isOpencodeHost(baseURL)
     ? ("gzip" as const)
-    : undefined
-}
+    : undefined;
+};
 
 /** Settings and package loading shared by every model type: credentials, variables, canonical provider, overlays. */
 const loadCatalogPackage = Effect.fn("ModelResolver.loadCatalogPackage")(function* (
@@ -509,23 +509,23 @@ const loadCatalogPackage = Effect.fn("ModelResolver.loadCatalogPackage")(functio
   credential?: Credential.Value,
   dependencies?: Dependencies,
 ) {
-  const resolved = prepareRuntimeModel(model)
-  const configured = resolved.settings ?? {}
-  const specifier = Provider.packageName(resolved.package)
-  if (!specifier || Provider.isAISDK(specifier)) return yield* unsupported(resolved)
-  const mapped = yield* prepareProviderSettings(resolved, Provider.nativeSettings(configured))
+  const resolved = prepareRuntimeModel(model);
+  const configured = resolved.settings ?? {};
+  const specifier = Provider.packageName(resolved.package);
+  if (!specifier || Provider.isAISDK(specifier)) return yield* unsupported(resolved);
+  const mapped = yield* prepareProviderSettings(resolved, Provider.nativeSettings(configured));
   const module = yield* (dependencies?.loadPackage ?? Provider.loadPackage)(specifier).pipe(
     Effect.mapError((error) => initialization(resolved, "load", error.cause)),
-  )
+  );
   const settings = {
     ...(credential ? Struct.omit(mapped, ["accessToken", "apiKey", "authToken"]) : mapped),
     ...(resolved.canonical === undefined ? {} : { provider: resolved.canonical }),
     ...nativeCredentialSettings(resolved, specifier, credential),
     headers: resolved.headers,
     body: resolved.body,
-  }
-  return { resolved, configured, module, settings }
-})
+  };
+  return { resolved, configured, module, settings };
+});
 
 /**
  * Builds an image or decision model from its catalog package. The entrypoint (`providers/<P>/images`) exports the
@@ -537,25 +537,25 @@ const fromCatalogMedia = Effect.fn("ModelResolver.fromCatalogMedia")(function* <
   credential?: Credential.Value,
   dependencies?: Dependencies,
 ) {
-  const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
-  const timeouts = Provider.timeouts(configured, resolved.family)
-  const tls = Provider.tls(configured)
+  const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies);
+  const timeouts = Provider.timeouts(configured, resolved.family);
+  const tls = Provider.tls(configured);
   const runtime: unknown = yield* Effect.try({
     try: () => module.model(resolved.modelID ?? resolved.id, settings),
     catch: (cause) => constructionError(resolved, cause),
-  })
+  });
   // Catalog and config compatibility tell a decision route how its host takes media, as chat does above.
-  const mediaInput = resolved.compatibility?.mediaInput
+  const mediaInput = resolved.compatibility?.mediaInput;
   const adapted =
     runtime instanceof DecisionModel && mediaInput !== undefined
       ? new DecisionModel({
           ...runtime,
           compatibility: DecisionModelCompatibility.make({ ...runtime.compatibility, mediaInput }),
         })
-      : runtime
-  if (!is(adapted)) return yield* unsupported(resolved)
+      : runtime;
+  if (!is(adapted)) return yield* unsupported(resolved);
   if (!(adapted instanceof DecisionModel || adapted instanceof ImageModel || adapted instanceof VideoModel))
-    return adapted
+    return adapted;
   // Media and decision models are plain classes with readonly fields, so copy onto the same prototype.
   const copy: Runtime = Object.assign(Object.create(Object.getPrototypeOf(adapted)), adapted, {
     transport: mergeTransport(adapted.transport, {
@@ -564,9 +564,9 @@ const fromCatalogMedia = Effect.fn("ModelResolver.fromCatalogMedia")(function* <
         tls,
       },
     }),
-  })
-  return copy
-})
+  });
+  return copy;
+});
 
 const constructionError = (model: RuntimeInfo, cause: unknown) =>
   cause instanceof ProviderConfigurationError
@@ -576,36 +576,36 @@ const constructionError = (model: RuntimeInfo, cause: unknown) =>
         package: model.package ?? "unknown",
         detail: cause.message,
       })
-    : initialization(model, "construct", cause)
+    : initialization(model, "construct", cause);
 
-const isImageModel = Schema.is(ImageModelSchema)
-const isDecisionModel = Schema.is(DecisionModelSchema)
-const isVideoModel = Schema.is(VideoModelSchema)
+const isImageModel = Schema.is(ImageModelSchema);
+const isDecisionModel = Schema.is(DecisionModelSchema);
+const isVideoModel = Schema.is(VideoModelSchema);
 
 function prepareRuntimeModel(model: RuntimeInfo) {
-  if (model.settings?.apiKey !== "") return model
-  return { ...model, settings: Struct.omit(model.settings, ["apiKey"]) }
+  if (model.settings?.apiKey !== "") return model;
+  return { ...model, settings: Struct.omit(model.settings, ["apiKey"]) };
 }
 
 function validateProviderVariables(
   model: RuntimeInfo,
   resolved: LanguageModel,
 ): Effect.Effect<LanguageModel, UnresolvedProviderVariablesError> {
-  const baseURL = Api.record(resolved.api).baseURL
-  if (typeof baseURL !== "string") return Effect.succeed(resolved)
-  const failure = unresolvedProviderVariables(model, baseURL)
-  return failure ? Effect.fail(failure) : Effect.succeed(resolved)
+  const baseURL = Api.record(resolved.api).baseURL;
+  if (typeof baseURL !== "string") return Effect.succeed(resolved);
+  const failure = unresolvedProviderVariables(model, baseURL);
+  return failure ? Effect.fail(failure) : Effect.succeed(resolved);
 }
 
 function prepareProviderSettings(
   model: RuntimeInfo,
   settings: Readonly<Record<string, unknown>>,
 ): Effect.Effect<Readonly<Record<string, unknown>>, UnresolvedProviderVariablesError> {
-  const baseURL = settings.baseURL
-  if (typeof baseURL !== "string") return Effect.succeed(settings)
+  const baseURL = settings.baseURL;
+  if (typeof baseURL !== "string") return Effect.succeed(settings);
   return prepareProviderURL(model, baseURL, settings).pipe(
     Effect.map((prepared) => (prepared === baseURL ? settings : { ...settings, baseURL: prepared })),
-  )
+  );
 }
 
 function prepareProviderURL(
@@ -613,57 +613,57 @@ function prepareProviderURL(
   baseURL: string,
   settings: Readonly<Record<string, unknown>>,
 ): Effect.Effect<string, UnresolvedProviderVariablesError> {
-  if (!baseURL.includes("${")) return Effect.succeed(baseURL)
+  if (!baseURL.includes("${")) return Effect.succeed(baseURL);
   // Catalog Bedrock URLs are model settings while `region` is a provider setting, so they only meet here.
   const prepared = baseURL.replace(
     /\$\{([^}]+)\}/g,
     (placeholder, name: string) =>
       (name === "AWS_REGION" && typeof settings.region === "string" ? settings.region : ownValue(process.env, name)) ??
       placeholder,
-  )
-  const failure = unresolvedProviderVariables(model, prepared)
-  return failure ? Effect.fail(failure) : Effect.succeed(prepared)
+  );
+  const failure = unresolvedProviderVariables(model, prepared);
+  return failure ? Effect.fail(failure) : Effect.succeed(prepared);
 }
 
 function unresolvedProviderVariables(model: RuntimeInfo, baseURL: string) {
-  const variables = new Set(Array.from(baseURL.matchAll(/\$\{([^}]+)\}/g), (match) => match[1]))
-  if (variables.size === 0) return
+  const variables = new Set(Array.from(baseURL.matchAll(/\$\{([^}]+)\}/g), (match) => match[1]));
+  if (variables.size === 0) return;
   return new UnresolvedProviderVariablesError({
     providerID: model.providerID,
     modelID: model.id,
     variables: Array.from(variables),
-  })
+  });
 }
 
 const nativeCredentialSettings = (model: RuntimeInfo, specifier: string, credential: Credential.Value | undefined) => {
-  if (!credential) return {}
-  if (credential.type === "key") return { apiKey: credential.key }
-  if (credential.type === "oauth") return tokenSettings(specifier, credential.access)
+  if (!credential) return {};
+  if (credential.type === "key") return { apiKey: credential.key };
+  if (credential.type === "oauth") return tokenSettings(specifier, credential.access);
   // The Bedrock plugin projects the saved profile into settings; SigV4 keeps an ambient bearer token from taking over.
-  if (specifier.startsWith("@opencode/ai/providers/amazon-bedrock")) return { auth: "sigv4" }
+  if (specifier.startsWith("@opencode/ai/providers/amazon-bedrock")) return { auth: "sigv4" };
   // The Azure plugin's request hooks replace this with an Entra ID token from the Azure CLI; it only gets the
   // request past the package's own credential check.
-  if (model.providerID === Provider.ID.azure) return tokenSettings(specifier, "azure-cli")
-  return {}
-}
+  if (model.providerID === Provider.ID.azure) return tokenSettings(specifier, "azure-cli");
+  return {};
+};
 
 const tokenSettings = (specifier: string, token: string) => {
   if (specifier === "@opencode/ai/providers/anthropic" || specifier === "@opencode/ai/providers/anthropic-compatible")
-    return { authToken: token }
+    return { authToken: token };
   if (
     specifier === "@opencode/ai/providers/google-vertex" ||
     specifier.startsWith("@opencode/ai/providers/google-vertex/")
   )
-    return { accessToken: token }
-  return { apiKey: token }
-}
+    return { accessToken: token };
+  return { apiKey: token };
+};
 
 const unsupported = (model: RuntimeInfo) =>
   new UnsupportedPackageError({
     providerID: model.providerID,
     modelID: model.id,
     package: model.package ?? "unknown",
-  })
+  });
 
 const initialization = (model: RuntimeInfo, phase: InitializationPhase, cause: unknown) =>
   new ModelInitializationError({
@@ -672,25 +672,25 @@ const initialization = (model: RuntimeInfo, phase: InitializationPhase, cause: u
     package: model.package ?? "unknown",
     phase,
     detail: causeMessage(cause) ?? `${phase} failed for ${model.package ?? "unknown"}`,
-  })
+  });
 
 // Unexpected throws still carry the most useful diagnosis in their message; a stack or an unknown value does not.
 const causeMessage = (cause: unknown): string | undefined => {
-  if (typeof cause === "string") return cause.trim() || undefined
-  if (!(cause instanceof globalThis.Error)) return undefined
-  const message = cause.message.trim()
-  if (message) return message
-  return causeMessage(cause.cause)
-}
+  if (typeof cause === "string") return cause.trim() || undefined;
+  if (!(cause instanceof globalThis.Error)) return undefined;
+  const message = cause.message.trim();
+  if (message) return message;
+  return causeMessage(cause.cause);
+};
 
 export const resolveModel = (
   model: Info,
   variant: VariantID | undefined,
   credential?: Credential.Value,
   dependencies?: Dependencies,
-) => withVariant(model, variant).pipe(Effect.flatMap((model) => fromCatalogModel(model, credential, dependencies)))
+) => withVariant(model, variant).pipe(Effect.flatMap((model) => fromCatalogModel(model, credential, dependencies)));
 
-export const hasPackage = (model: Info) => Boolean(model.package) || ModelRoute.definition(model) !== undefined
+export const hasPackage = (model: Info) => Boolean(model.package) || ModelRoute.definition(model) !== undefined;
 
 const refreshQuotaGate = (
   targets: readonly Model.Ref[],
@@ -704,49 +704,49 @@ const refreshQuotaGate = (
       targets
         .map((target) => target.providerID)
         .filter((providerID) => ModelRoute.shouldFeedQuota(now, location, providerID)),
-    )
-    if (targetProviders.size === 0) return
-    const dueTargets = targets.filter((target) => targetProviders.has(target.providerID))
-    let plans: readonly ModelPlan.Plan[] = []
+    );
+    if (targetProviders.size === 0) return;
+    const dueTargets = targets.filter((target) => targetProviders.has(target.providerID));
+    let plans: readonly ModelPlan.Plan[] = [];
     try {
-      plans = ModelPlan.readStore(dataDir).plans
+      plans = ModelPlan.readStore(dataDir).plans;
     } catch {
-      return
+      return;
     }
     // Only plans that still feed the gate (#1340): ended plans are store history, not capacity.
-    const relevantPlans = plans.filter((plan) => targetProviders.has(plan.providerID) && ModelPlan.feedsGate(plan))
+    const relevantPlans = plans.filter((plan) => targetProviders.has(plan.providerID) && ModelPlan.feedsGate(plan));
     // Ended plans derive no replacement snapshot, so reconcile the retained gate state
     // against the plans that still feed it before any early return below (#1340).
     for (const providerID of targetProviders)
       ModelRoute.reconcileQuotaGate(
         providerID,
         new Set(relevantPlans.filter((plan) => plan.providerID === providerID).map((plan) => plan.id)),
-      )
-    if (relevantPlans.length === 0) return
+      );
+    if (relevantPlans.length === 0) return;
 
     const windows = relevantPlans.flatMap((plan) =>
       plan.quotas
         .filter((window) => window.windowHours !== undefined || (plan.coverage === "credits" && window.unit === "usd"))
         .map((window) => ({ plan, window })),
-    )
-    if (windows.length === 0) return
+    );
+    if (windows.length === 0) return;
 
     yield* ModelRouteLog.withDb((db) =>
       Effect.gen(function* () {
-        const rowsByWindow = new Map<string, readonly (ModelUsage.TargetRow & { credentialID: string | null })[]>()
+        const rowsByWindow = new Map<string, readonly (ModelUsage.TargetRow & { credentialID: string | null })[]>();
         for (const { plan, window } of windows) {
-          const key = `${plan.id}:${window.name}`
-          if (rowsByWindow.has(key)) continue
-          rowsByWindow.set(key, yield* ModelRouteLog.targetUsage(db, QuotaSnapshot.usageSince(plan, window, now)))
+          const key = `${plan.id}:${window.name}`;
+          if (rowsByWindow.has(key)) continue;
+          rowsByWindow.set(key, yield* ModelRouteLog.targetUsage(db, QuotaSnapshot.usageSince(plan, window, now)));
         }
         for (const target of dueTargets) {
-          const activeCredentialID = credentialByProvider.get(target.providerID)
+          const activeCredentialID = credentialByProvider.get(target.providerID);
           // Held credentials keep being fed after failover activates a sibling: their fresh
           // balance observations are the only way a balance hold on an inactive credential
           // can ever reach its release check.
           const heldCredentialIDs = ModelRoute.heldCredentialIDs(target.providerID)
             .map((id) => Credential.ID.make(id))
-            .filter((id) => id !== activeCredentialID)
+            .filter((id) => id !== activeCredentialID);
           const feed = (credentialID: Credential.ID | undefined) => {
             // Snapshots stay plan/provider-scoped, but the totals they are derived from are scoped
             // to what they will gate (#1106): a credential's snapshot sums only that credential's
@@ -766,26 +766,26 @@ const refreshQuotaGate = (
                 ),
               now,
               { now, balanceDeadThreshold: ModelRoute.currentConstants(location).quotaGate.balanceDeadThreshold },
-            )
-            if (snapshots.length === 0) return
+            );
+            if (snapshots.length === 0) return;
             const snapshot = QuotaSnapshot.gatingSnapshot(
               snapshots,
               now,
               ModelRoute.currentConstants(location).quotaGate.balanceDeadThreshold,
-            )
-            if (!snapshot) return
+            );
+            if (!snapshot) return;
             if (credentialID) {
-              ModelRoute.observeCredentialQuota(target, credentialID, snapshot, now, location)
+              ModelRoute.observeCredentialQuota(target, credentialID, snapshot, now, location);
             } else {
-              ModelRoute.observeProviderQuota(target, snapshot, now, location)
+              ModelRoute.observeProviderQuota(target, snapshot, now, location);
             }
-          }
-          feed(activeCredentialID)
-          for (const held of heldCredentialIDs) feed(held)
+          };
+          feed(activeCredentialID);
+          for (const held of heldCredentialIDs) feed(held);
         }
       }),
-    ).pipe(Effect.orDie)
-  })
+    ).pipe(Effect.orDie);
+  });
 
 /** The attempt-reported half of the quota gate's re-judgement (#1974): a reactive
  * quota skip is a judgement from one attempt's error, and the fleet's measured quota
@@ -808,72 +808,72 @@ const refreshQuotaGate = (
  * selection falls back to attempt + bench exactly as before. */
 const refreshQuotaSkips = (targets: readonly Model.Ref[], now: number, location?: string) =>
   Effect.sync(() => {
-    const due = targets.filter((target) => ModelRoute.shouldFeedGatheredQuota(now, location, target.providerID))
-    if (due.length === 0) return
-    const readings = QuotaCurrent.readSnapshot(Global.Path.state)
-    if (readings.length === 0) return
+    const due = targets.filter((target) => ModelRoute.shouldFeedGatheredQuota(now, location, target.providerID));
+    if (due.length === 0) return;
+    const readings = QuotaCurrent.readSnapshot(Global.Path.state);
+    if (readings.length === 0) return;
     for (const target of due) {
-      ModelRoute.releaseQuotaSkipsForCurrent(target, readings, now, location)
-      ModelRoute.plantGatheredQuotaWall(target, readings, now, location)
-      ModelRoute.plantGatheredNearEmptyWall(target, readings, now, location)
-      ModelRoute.observeGatheredProviderWall(target, readings, now, location)
+      ModelRoute.releaseQuotaSkipsForCurrent(target, readings, now, location);
+      ModelRoute.plantGatheredQuotaWall(target, readings, now, location);
+      ModelRoute.plantGatheredNearEmptyWall(target, readings, now, location);
+      ModelRoute.observeGatheredProviderWall(target, readings, now, location);
     }
-  })
+  });
 
 /** Resolves catalog selections into runtime models for the current Location. */
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const providers = yield* Provider.Service
-    const models = yield* Model.Service
-    const integrations = yield* Integration.Service
-    const npm = yield* Npm.Service
-    const aisdk = yield* AISDK.Service
-    const location = yield* Effect.serviceOption(Location.Service)
+    const providers = yield* Provider.Service;
+    const models = yield* Model.Service;
+    const integrations = yield* Integration.Service;
+    const npm = yield* Npm.Service;
+    const aisdk = yield* AISDK.Service;
+    const location = yield* Effect.serviceOption(Location.Service);
     const locationDirectory = Option.match(location, {
       onNone: () => undefined,
       onSome: (value) => value.directory as string,
-    })
-    const config = yield* Effect.serviceOption(Config.Service)
-    const global = yield* Effect.serviceOption(Global.Service)
-    const dataDir = Option.match(global, { onNone: () => undefined, onSome: (g) => g.data })
+    });
+    const config = yield* Effect.serviceOption(Config.Service);
+    const global = yield* Effect.serviceOption(Global.Service);
+    const dataDir = Option.match(global, { onNone: () => undefined, onSome: (g) => g.data });
     const dependencies: Dependencies = {
       loadPackage: (specifier) => Provider.loadPackage(specifier, npm),
       loadAISDK: (model) => aisdk.model(model),
-    }
+    };
     const prepare = Effect.fn("ModelResolver.prepare")(function* (
       selected: Info,
       variant?: VariantID,
       cacheFormat?: CacheFormat,
     ) {
-      const provider = yield* providers.get(selected.providerID)
-      const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
-      const connection = yield* integrations.connection.active(integrationID)
-      const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
-      const selectedVariant = yield* withVariant(selected, variant)
+      const provider = yield* providers.get(selected.providerID);
+      const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID);
+      const connection = yield* integrations.connection.active(integrationID);
+      const credential = connection ? yield* integrations.connection.resolve(connection) : undefined;
+      const selectedVariant = yield* withVariant(selected, variant);
       const runtimeInfo: RuntimeInfo = {
         ...selectedVariant,
         // A route target's declared cache format overrides the model's own compatibility for this
         // resolution only; the catalog model stays as configured.
         ...(cacheFormat === undefined ? {} : { compatibility: { ...selectedVariant.compatibility, cacheFormat } }),
         settings: Provider.mergeOverlay(provider?.settings, Provider.modelSettings(selectedVariant.settings)),
-      }
-      return { provider, connection, credential, runtimeInfo }
-    })
+      };
+      return { provider, connection, credential, runtimeInfo };
+    });
     const load = Effect.fn("ModelResolver.resolveModel")(function* (
       selected: Info,
       variant?: VariantID,
       cacheFormat?: CacheFormat,
     ) {
-      const { provider, connection, credential, runtimeInfo } = yield* prepare(selected, variant, cacheFormat)
-      const model = yield* fromCatalogModel(runtimeInfo, credential, dependencies)
+      const { provider, connection, credential, runtimeInfo } = yield* prepare(selected, variant, cacheFormat);
+      const model = yield* fromCatalogModel(runtimeInfo, credential, dependencies);
       const runtime =
         provider?.activation === "enabled" &&
         credential === undefined &&
         !hasConfiguredAuth(runtimeInfo) &&
         usesAPIKeyAuth(runtimeInfo.package)
           ? LanguageModel.update(model, { api: Api.record(model.api).with({ auth: Auth.none }) })
-          : model
+          : model;
       return {
         resolved: {
           model: runtime,
@@ -916,8 +916,8 @@ export const layer = Layer.effect(
         // exclusion: a concurrent session may have activated a different credential in
         // between, and benching or excluding the wrong one is the failure this prevents.
         servingCredentialID: connection?.type === "credential" ? connection.id : undefined,
-      }
-    })
+      };
+    });
     const loadMedia = Effect.fnUntraced(function* <Runtime>(
       ref: Ref,
       type: Model.Type,
@@ -925,28 +925,28 @@ export const layer = Layer.effect(
     ) {
       const info = (yield* models.available([type])).find(
         (model) => model.providerID === ref.providerID && model.id === ref.id,
-      )
-      if (!info) return undefined
-      const { provider, credential, runtimeInfo } = yield* prepare(info, ref.variant)
+      );
+      if (!info) return undefined;
+      const { provider, credential, runtimeInfo } = yield* prepare(info, ref.variant);
       // Same no-key rule as chat in `load`. A built image or decision model can't have its auth swapped like chat,
       // so the package gets `apiKey: false` up front and builds the model without auth.
       const keyless =
         provider?.activation === "enabled" &&
         credential === undefined &&
         !hasConfiguredAuth(runtimeInfo) &&
-        usesAPIKeyAuth(runtimeInfo.package)
+        usesAPIKeyAuth(runtimeInfo.package);
       return yield* fromCatalogMedia(
         keyless ? { ...runtimeInfo, settings: { ...runtimeInfo.settings, apiKey: false } } : runtimeInfo,
         is,
         credential,
         dependencies,
-      )
-    })
+      );
+    });
     const fallback = Effect.fn("ModelResolver.fallback")(function* () {
-      const model = yield* models.default()
-      if (model && hasPackage(model)) return model
-      return (yield* models.available()).find((model) => hasPackage(model) && Model.supportsText(model))
-    })
+      const model = yield* models.default();
+      if (model && hasPackage(model)) return model;
+      return (yield* models.available()).find((model) => hasPackage(model) && Model.supportsText(model));
+    });
     // Cross-route cascade (#1014, PR2): when a route exhausts, the session re-enters
     // through a parent route that nests it instead of dying on the sub-route. Tried
     // targets are tracked by provider/model/effort ref across definitions —
@@ -956,21 +956,21 @@ export const layer = Layer.effect(
     // last, so a parent that itself exhausts continues to its own parents and
     // then to the remaining parents of the routes below it, in proximity order.
     interface CascadeState {
-      readonly triedRefs: Set<string>
-      readonly visitedRoutes: Set<string>
+      readonly triedRefs: Set<string>;
+      readonly visitedRoutes: Set<string>;
       readonly chain: Array<{
-        readonly definition: ModelRoute.Definition
-        readonly tried: ReadonlySet<number>
-      }>
+        readonly definition: ModelRoute.Definition;
+        readonly tried: ReadonlySet<number>;
+      }>;
       // Typed load failures recorded at cascade boundaries, in attempt order.
       // When no route in the cascade resolves, the first one surfaces instead
       // of a bare RouteUnavailableError, so configuration and authorization
       // failures keep their identity for session error classification.
-      readonly loadErrors: Array<Error>
+      readonly loadErrors: Array<Error>;
       /** The claiming session's kind for the #566 root-start gate, carried through
        * the cascade so fallback branches judge starts exactly as the initial
        * resolution does. Undefined when no session claims the resolution. */
-      readonly kind?: ModelRoute.SessionKind
+      readonly kind?: ModelRoute.SessionKind;
     }
     // The effort a target would serve a request for `requestedVariant` at: its
     // own fixed variant, else the requested variant as the target's remap
@@ -982,21 +982,21 @@ export const layer = Layer.effect(
       index: number,
       requestedVariant: VariantID | undefined,
     ): string | undefined => {
-      const target = definition.targets[index]
-      if (!target) return undefined
-      if (target.variant) return target.variant
-      const targetVariants = definition.targetVariants[index]
-      if (requestedVariant === undefined) return targetVariants?.default
-      const tier = ModelRouteExpansion.canonicalEffortTier(String(requestedVariant))
+      const target = definition.targets[index];
+      if (!target) return undefined;
+      if (target.variant) return target.variant;
+      const targetVariants = definition.targetVariants[index];
+      if (requestedVariant === undefined) return targetVariants?.default;
+      const tier = ModelRouteExpansion.canonicalEffortTier(String(requestedVariant));
       if (tier !== undefined) {
-        const rung = ModelRoute.effortForTarget(definition, index, tier)
-        if (rung !== undefined) return typeof rung === "string" ? rung : undefined
+        const rung = ModelRoute.effortForTarget(definition, index, tier);
+        if (rung !== undefined) return typeof rung === "string" ? rung : undefined;
       }
-      const remapped = targetVariants?.map?.[requestedVariant]
-      if (remapped === false) return undefined
-      if (typeof remapped === "string") return remapped
-      return requestedVariant
-    }
+      const remapped = targetVariants?.map?.[requestedVariant];
+      if (remapped === false) return undefined;
+      if (typeof remapped === "string") return remapped;
+      return requestedVariant;
+    };
     // Within-call tried identity (#10367, design point 1): provider / model /
     // effort, in the traffic-key shape model-route.ts uses for its per-effort
     // traffic maps. A leg tried at one effort no longer skips the same model
@@ -1009,10 +1009,10 @@ export const layer = Layer.effect(
       index: number,
       requestedVariant: VariantID | undefined,
     ): string => {
-      const target = definition.targets[index]
-      const effort = cascadeServedVariant(definition, index, requestedVariant)
-      return `${target.providerID}/${target.id}@${effort ?? "default"}`
-    }
+      const target = definition.targets[index];
+      const effort = cascadeServedVariant(definition, index, requestedVariant);
+      return `${target.providerID}/${target.id}@${effort ?? "default"}`;
+    };
     const resolveRouteWithin = (
       selected: Info,
       definition: ModelRoute.Definition,
@@ -1029,7 +1029,7 @@ export const layer = Layer.effect(
       allowQuotaDeadLastResort = true,
     ): Effect.Effect<Resolved | undefined, Error> =>
       Effect.gen(function* () {
-        const now = Date.now()
+        const now = Date.now();
         // The effort a target would serve this request at (cascadeServedVariant,
         // shared with the within-call tried key). Bench reads are addressed at
         // this leg (door × model × effort): a sibling effort's traffic bench must
@@ -1039,43 +1039,43 @@ export const layer = Layer.effect(
         // candidacy read here cannot consult the catalog, so it judges by the
         // remap alone.
         const servedVariantFor = (index: number): string | undefined =>
-          cascadeServedVariant(definition, index, requestedVariant)
-        let lastError: Error | undefined
+          cascadeServedVariant(definition, index, requestedVariant);
+        let lastError: Error | undefined;
         // The active stored credential per target provider (#6): the ready filter gates on the
         // credential that would actually serve the target, not only on the target itself.
         // This snapshot is gate input only — serving attribution comes from load() itself,
         // because the active credential can change between this read and the load.
-        const credentialByProvider = new Map<string, Credential.ID>()
+        const credentialByProvider = new Map<string, Credential.ID>();
         // Each target provider's canonical provider (#2253): membership caps are
         // declared on the canonical account and shared by its aliases, so the
         // ready filter and the Resolved both name it.
-        const canonicalByProvider = new Map<string, string>()
+        const canonicalByProvider = new Map<string, string>();
         // Every stored credential per target provider, active first (#1806): the ready
         // filter below gates a leaf on its *effective* credential — the first stored
         // credential that could actually serve it — not on the active one alone. The
         // active-only snapshot judged a multi-credential leaf by a credential that
         // would never serve it, stranding leaves whose active credential was
         // credential-cooling or quota-blocked while a sibling credential was healthy.
-        const credentialsByProvider = new Map<string, Array<Credential.ID>>()
+        const credentialsByProvider = new Map<string, Array<Credential.ID>>();
         for (const target of definition.targets) {
-          if (credentialByProvider.has(target.providerID)) continue
-          const provider = yield* providers.get(target.providerID)
-          if (provider?.canonical !== undefined) canonicalByProvider.set(target.providerID, String(provider.canonical))
-          const integrationID = provider?.integrationID ?? Integration.ID.make(target.providerID)
-          const connection = yield* integrations.connection.active(integrationID)
+          if (credentialByProvider.has(target.providerID)) continue;
+          const provider = yield* providers.get(target.providerID);
+          if (provider?.canonical !== undefined) canonicalByProvider.set(target.providerID, String(provider.canonical));
+          const integrationID = provider?.integrationID ?? Integration.ID.make(target.providerID);
+          const connection = yield* integrations.connection.active(integrationID);
           if (connection?.type === "credential") {
-            credentialByProvider.set(target.providerID, connection.id)
+            credentialByProvider.set(target.providerID, connection.id);
             const info = yield* Effect.suspend(() => integrations.get(integrationID)).pipe(
               Effect.catchCause(() => Effect.succeed(undefined)),
-            )
+            );
             const stored = (info?.connections ?? []).flatMap((item) =>
               item.type === "credential" && item.id !== connection.id ? [item.id] : [],
-            )
-            credentialsByProvider.set(target.providerID, [connection.id, ...stored])
+            );
+            credentialsByProvider.set(target.providerID, [connection.id, ...stored]);
           }
         }
-        yield* refreshQuotaGate(definition.targets, credentialByProvider, dataDir, now, locationDirectory)
-        yield* refreshQuotaSkips(definition.targets, now, locationDirectory)
+        yield* refreshQuotaGate(definition.targets, credentialByProvider, dataDir, now, locationDirectory);
+        yield* refreshQuotaSkips(definition.targets, now, locationDirectory);
         // The credential a target's eligibility is judged by at `at`: the active one
         // when it can serve, else the first stored sibling that can (not credential-
         // cooling beyond a due probe, not quota-blocked). `activate` is set only in
@@ -1087,17 +1087,17 @@ export const layer = Layer.effect(
           target: ModelRoute.Target,
           at: number,
         ): { readonly id: Credential.ID; readonly activate: boolean } | undefined => {
-          const candidates = credentialsByProvider.get(target.providerID)
-          if (!candidates || candidates.length === 0) return undefined
+          const candidates = credentialsByProvider.get(target.providerID);
+          if (!candidates || candidates.length === 0) return undefined;
           for (const id of candidates) {
             const cooling =
-              ModelRoute.credentialCooldownUntil(target, id, at) > at && !ModelRoute.probeDue(target, id, at)
-            if (cooling) continue
-            if (ModelRoute.credentialQuotaBlocked(id, at, locationDirectory) !== undefined) continue
-            return { id, activate: id !== candidates[0] }
+              ModelRoute.credentialCooldownUntil(target, id, at) > at && !ModelRoute.probeDue(target, id, at);
+            if (cooling) continue;
+            if (ModelRoute.credentialQuotaBlocked(id, at, locationDirectory) !== undefined) continue;
+            return { id, activate: id !== candidates[0] };
           }
-          return { id: candidates[0], activate: false }
-        }
+          return { id: candidates[0], activate: false };
+        };
         const makeResolved = (
           current: Resolved,
           // The target `current` resolved, whose own first-output wait applies under nestedTimeout own.
@@ -1122,7 +1122,7 @@ export const layer = Layer.effect(
             visitedRoutes: new Set(cascade.visitedRoutes),
             chain: [...cascade.chain],
             loadErrors: [...cascade.loadErrors],
-          }
+          };
           return {
             ...current,
             // The membership caps the picked target's provider declares (#2253),
@@ -1169,14 +1169,14 @@ export const layer = Layer.effect(
                 // cannot consume the parent route (visited marks, tried refs) the
                 // primary's own fallback still needs; progression continues
                 // through the Resolved each call returns and its own fallback.
-                const branchTried = new Set(branch.tried)
+                const branchTried = new Set(branch.tried);
                 const branchState: CascadeState = {
                   kind: branch.kind,
                   triedRefs: new Set(branch.triedRefs),
                   visitedRoutes: new Set(branch.visitedRoutes),
                   chain: [...branch.chain],
                   loadErrors: [...branch.loadErrors],
-                }
+                };
                 return resolveRouteWithin(
                   selected,
                   definition,
@@ -1193,8 +1193,8 @@ export const layer = Layer.effect(
                   // the cascade resolves. Defects still propagate (Effect.catch
                   // only handles typed failures).
                   Effect.catch((error) => {
-                    branchState.loadErrors.push(error)
-                    return Effect.succeed(undefined)
+                    branchState.loadErrors.push(error);
+                    return Effect.succeed(undefined);
                   }),
                   Effect.flatMap((next) =>
                     next
@@ -1252,8 +1252,8 @@ export const layer = Layer.effect(
                           false,
                         ).pipe(
                           Effect.catch((error) => {
-                            branchState.loadErrors.push(error)
-                            return Effect.succeed(undefined)
+                            branchState.loadErrors.push(error);
+                            return Effect.succeed(undefined);
                           }),
                         ),
                   ),
@@ -1264,34 +1264,34 @@ export const layer = Layer.effect(
                         ? Effect.fail(branchState.loadErrors[0])
                         : Effect.succeed(undefined),
                   ),
-                )
+                );
               },
               ...(origin ? { origin } : {}),
               ...(credentialFallback ? { credentialFallback } : {}),
             },
-          }
-        }
+          };
+        };
         // A target whose remap sits the requested level out is never used at it, not even as a last resort.
         const sitsOut = (index: number) =>
-          requestedVariant !== undefined && definition.targetVariants[index]?.map?.[requestedVariant] === false
+          requestedVariant !== undefined && definition.targetVariants[index]?.map?.[requestedVariant] === false;
         const effortTier =
           requestedVariant === undefined
             ? undefined
-            : ModelRouteExpansion.canonicalEffortTier(String(requestedVariant))
+            : ModelRouteExpansion.canonicalEffortTier(String(requestedVariant));
         if (effortTier !== undefined && definition.targetTierLimits !== undefined && requestTokens !== undefined) {
           const applicable = definition.targets.flatMap((_, index) => {
-            const rung = ModelRoute.effortForTarget(definition, index, effortTier)
-            return sitsOut(index) || rung === false ? [] : [index]
-          })
+            const rung = ModelRoute.effortForTarget(definition, index, effortTier);
+            return sitsOut(index) || rung === false ? [] : [index];
+          });
           const exceededTargets = applicable.filter((index) =>
             ModelRoute.overLimit(definition, index, requestTokens, requestedVariant),
-          )
+          );
           if (applicable.length > 0 && exceededTargets.length === applicable.length) {
             const limits = exceededTargets
               .map((index) => definition.targetTierLimits?.[index]?.[effortTier]?.total)
-              .filter((limit): limit is number => limit !== undefined && limit !== null)
+              .filter((limit): limit is number => limit !== undefined && limit !== null);
             if (limits.length > 0) {
-              const limit = Math.max(...limits)
+              const limit = Math.max(...limits);
               return yield* new TierLimitExceededError({
                 routeID: definition.id,
                 tier: effortTier,
@@ -1299,54 +1299,54 @@ export const layer = Layer.effect(
                 metric: "total",
                 requested: requestTokens,
                 limit,
-              })
+              });
             }
           }
         }
         while (triedTargets.size < definition.targets.length) {
           const indexes = definition.targets.flatMap((_, index) =>
             triedTargets.has(index) || sitsOut(index) ? [] : [index],
-          )
+          );
           const unavailable = new Map<number, string>(
             definition.targets.flatMap((_, index) =>
               !triedTargets.has(index) && sitsOut(index) ? [[index, "sits-out-level"] as const] : [],
             ),
-          )
-          const overLimit = new Set<number>()
+          );
+          const overLimit = new Set<number>();
           // The #566 root-start gate, judged per target: only a NEW root session
           // is gated — a session this route already serves on the target (its
           // sticky pick or its continuity current) is running, not starting, and
           // subsessions are never root-start gated (their stop is the known-full
           // gate at 100%). No session at all means no start to judge.
           const rootStartBlockFor = (index: number) => {
-            if (cascade.kind !== "root" || sessionID === undefined) return undefined
-            const target = definition.targets[index]
-            if (ModelRoute.sessionTarget(definition.id, sessionID) === index) return undefined
+            if (cascade.kind !== "root" || sessionID === undefined) return undefined;
+            const target = definition.targets[index];
+            if (ModelRoute.sessionTarget(definition.id, sessionID) === index) return undefined;
             if (ModelRoute.continuityOf(definition.id, sessionID)?.current === `${target.providerID}/${target.id}`)
-              return undefined
-            return ModelRoute.rootStartBlocked(target, effectiveCredential(target, now)?.id, now, locationDirectory)
-          }
+              return undefined;
+            return ModelRoute.rootStartBlocked(target, effectiveCredential(target, now)?.id, now, locationDirectory);
+          };
           const ready = indexes.filter((index) => {
-            const target = definition.targets[index]
-            const until = ModelRoute.cooldownUntil(target, now, locationDirectory, servedVariantFor(index))
+            const target = definition.targets[index];
+            const until = ModelRoute.cooldownUntil(target, now, locationDirectory, servedVariantFor(index));
             // A fixed route only fails over: provider holds, skips and budgets are rules and above.
-            const rules = ModelRouteAutonomy.usesRules(definition.autonomy)
-            const scope = ModelRoute.scopeOf(definition, [], locationDirectory)
+            const rules = ModelRouteAutonomy.usesRules(definition.autonomy);
+            const scope = ModelRoute.scopeOf(definition, [], locationDirectory);
             // A user's "avoid" holds on every route; learned skips and budgets are rules the route opted into.
             // The two are reported distinctly (#1976): "user-skip" is only the operator's own
             // override; a learned reactive quota skip is "quota-skip" — the shared label sent
             // one diagnosis hunting for an operator record that never existed.
-            const isUserSkipped = ModelRoute.userSkipped(target, now, scope)
-            const isSkipped = isUserSkipped || (rules && ModelRoute.skipped(target, now, scope))
-            const isOverBudget = rules && ModelRoute.overBudget(target, definition.budgets?.[index], now, scope)
+            const isUserSkipped = ModelRoute.userSkipped(target, now, scope);
+            const isSkipped = isUserSkipped || (rules && ModelRoute.skipped(target, now, scope));
+            const isOverBudget = rules && ModelRoute.overBudget(target, definition.budgets?.[index], now, scope);
             // A target whose ceiling the request does not fit is skipped at every level, like a
             // cooldown or a provider hold rather than a soft budget: the request cannot be served
             // there. It is checked last so a target excluded for any existing reason keeps that
             // reason, and only a limit-only exclusion is attributed to the limit.
-            const isOverLimit = ModelRoute.overLimit(definition, index, requestTokens, requestedVariant)
-            if (isOverLimit) overLimit.add(index)
-            const credentialID = effectiveCredential(target, now)?.id
-            const limited = rules ? ModelRoute.limitedUntil(target, now, credentialID) : 0
+            const isOverLimit = ModelRoute.overLimit(definition, index, requestTokens, requestedVariant);
+            if (isOverLimit) overLimit.add(index);
+            const credentialID = effectiveCredential(target, now)?.id;
+            const limited = rules ? ModelRoute.limitedUntil(target, now, credentialID) : 0;
             // An upstream tier-limit answer holds the provider's whole membership
             // account out (#2253 backstop): every target of the account is excluded
             // until the stated reset, whatever its own per-target holds say.
@@ -1354,19 +1354,19 @@ export const layer = Layer.effect(
               target.providerID,
               canonicalByProvider.get(target.providerID),
               now,
-            )
+            );
             // A burst hold steers new sessions away but leaves a session on the target it is already using.
             const kept =
               limited > now &&
-              ModelRoute.keepsThrough(definition.id, sessionID, target, now, credentialID, locationDirectory)
+              ModelRoute.keepsThrough(definition.id, sessionID, target, now, credentialID, locationDirectory);
             const credentialUntil = credentialID
               ? ModelRoute.credentialCooldownUntil(target, credentialID, now, servedVariantFor(index))
-              : 0
+              : 0;
             const quotaBlock = credentialID
               ? ModelRoute.credentialQuotaBlocked(credentialID, now, locationDirectory)
-              : undefined
-            const providerBlock = ModelRoute.providerQuotaBlocked(target, now, locationDirectory)
-            const rootStartBlock = rootStartBlockFor(index)
+              : undefined;
+            const providerBlock = ModelRoute.providerQuotaBlocked(target, now, locationDirectory);
+            const rootStartBlock = rootStartBlockFor(index);
             // Half-open probe (#1123): a bench whose known quota window reset has passed admits
             // one probe attempt instead of excluding the leaf until the ladder expires. This
             // admission is tentative — the claim is spent only when selection actually picks
@@ -1374,27 +1374,28 @@ export const layer = Layer.effect(
             // probeDue is self-gating (a quota bench must be standing past its reset; a
             // probe-pending auth bench, code#9950, is due precisely because its cooldown
             // has lapsed). While a probe is outstanding the scope admits nothing else.
-            const targetProbe = ModelRoute.probeDue(target, undefined, now, servedVariantFor(index))
+            const targetProbe = ModelRoute.probeDue(target, undefined, now, servedVariantFor(index));
             const credentialProbe =
-              credentialID !== undefined && ModelRoute.probeDue(target, credentialID, now, servedVariantFor(index))
-            const targetProbeHeld = ModelRoute.probeInFlight(target, undefined, now, servedVariantFor(index))
+              credentialID !== undefined && ModelRoute.probeDue(target, credentialID, now, servedVariantFor(index));
+            const targetProbeHeld = ModelRoute.probeInFlight(target, undefined, now, servedVariantFor(index));
             const credentialProbeHeld =
-              credentialID !== undefined && ModelRoute.probeInFlight(target, credentialID, now, servedVariantFor(index))
-            if (until > now && !targetProbe) unavailable.set(index, `cooldown-until:${until}`)
+              credentialID !== undefined &&
+              ModelRoute.probeInFlight(target, credentialID, now, servedVariantFor(index));
+            if (until > now && !targetProbe) unavailable.set(index, `cooldown-until:${until}`);
             else if (credentialUntil > now && !credentialProbe)
-              unavailable.set(index, `credential-cooldown-until:${credentialUntil}`)
-            else if (targetProbeHeld) unavailable.set(index, "bench-probe-in-flight")
-            else if (credentialProbeHeld) unavailable.set(index, "credential-bench-probe-in-flight")
-            else if (quotaBlock) unavailable.set(index, `quota-known-full-until:${quotaBlock.until ?? "unknown"}`)
+              unavailable.set(index, `credential-cooldown-until:${credentialUntil}`);
+            else if (targetProbeHeld) unavailable.set(index, "bench-probe-in-flight");
+            else if (credentialProbeHeld) unavailable.set(index, "credential-bench-probe-in-flight");
+            else if (quotaBlock) unavailable.set(index, `quota-known-full-until:${quotaBlock.until ?? "unknown"}`);
             else if (providerBlock)
-              unavailable.set(index, `provider-quota-known-full-until:${providerBlock.until ?? "unknown"}`)
+              unavailable.set(index, `provider-quota-known-full-until:${providerBlock.until ?? "unknown"}`);
             else if (rootStartBlock)
-              unavailable.set(index, `root-start-blocked-until:${rootStartBlock.until ?? "unknown"}`)
-            else if (membershipHeld > now) unavailable.set(index, `membership-held-until:${membershipHeld}`)
-            else if (limited > now && !kept) unavailable.set(index, `provider-limit-until:${limited}`)
-            else if (isSkipped) unavailable.set(index, isUserSkipped ? "user-skip" : "quota-skip")
-            else if (isOverBudget) unavailable.set(index, "soft-budget")
-            else if (isOverLimit) unavailable.set(index, "over-limit")
+              unavailable.set(index, `root-start-blocked-until:${rootStartBlock.until ?? "unknown"}`);
+            else if (membershipHeld > now) unavailable.set(index, `membership-held-until:${membershipHeld}`);
+            else if (limited > now && !kept) unavailable.set(index, `provider-limit-until:${limited}`);
+            else if (isSkipped) unavailable.set(index, isUserSkipped ? "user-skip" : "quota-skip");
+            else if (isOverBudget) unavailable.set(index, "soft-budget");
+            else if (isOverLimit) unavailable.set(index, "over-limit");
             return (
               (until <= now || targetProbe) &&
               (credentialUntil <= now || credentialProbe) &&
@@ -1408,8 +1409,8 @@ export const layer = Layer.effect(
               !isSkipped &&
               !isOverBudget &&
               !isOverLimit
-            )
-          })
+            );
+          });
           // Budgets and skips are soft limits: if every remaining target is excluded, try the
           // configured tree as a last resort rather than refusing a turn. A known-full
           // credential is not a soft limit (#6): the last resort excludes one while any
@@ -1418,10 +1419,10 @@ export const layer = Layer.effect(
           // targets stay excluded even in the last resort, and they are filtered out
           // before the non-full choice so an over-limit target cannot mask a
           // known-full-but-fitting target as the last resort.
-          const usable = indexes.filter((index) => !overLimit.has(index))
+          const usable = indexes.filter((index) => !overLimit.has(index));
           const nonFull = usable.filter((index) => {
-            const target = definition.targets[index]
-            const credentialID = effectiveCredential(target, now)?.id
+            const target = definition.targets[index];
+            const credentialID = effectiveCredential(target, now)?.id;
             // Dead in any scope counts as full for this preference (code#8086):
             // a credential-less leaf’s exhaustion lives only in its target bench, and
             // a provider gate or a quota bench on the serving credential is the same
@@ -1433,11 +1434,11 @@ export const layer = Layer.effect(
             // provider stated in traffic is a window, and the leg is out — not
             // merely cooling — while it stands (Drew, 2026-11-14).
             if (ModelRoute.lastResortDead(target, credentialID, now, locationDirectory, servedVariantFor(index)))
-              return false
-            if (ModelRoute.providerQuotaBlocked(target, now, locationDirectory) !== undefined) return false
-            if (credentialID === undefined) return true
-            return ModelRoute.credentialQuotaBlocked(credentialID, now, locationDirectory) === undefined
-          })
+              return false;
+            if (ModelRoute.providerQuotaBlocked(target, now, locationDirectory) !== undefined) return false;
+            if (credentialID === undefined) return true;
+            return ModelRoute.credentialQuotaBlocked(credentialID, now, locationDirectory) === undefined;
+          });
           // No pool-level hard exclusion (Drew, 2026-11-07): a pool cannot run out —
           // only a leaf’s own model, credential, or provider can — so the last resort
           // is the usable set itself, preferring targets that are not quota-dead in
@@ -1451,15 +1452,15 @@ export const layer = Layer.effect(
           // long-benched leg may not; when every usable leg is one, the last
           // resort is empty and the turn is refused rather than dealt into the wall.
           const longBenched = (index: number) => {
-            const target = definition.targets[index]
+            const target = definition.targets[index];
             return ModelRoute.longTrafficBenched(
               target,
               effectiveCredential(target, now)?.id,
               now,
               locationDirectory,
               servedVariantFor(index),
-            )
-          }
+            );
+          };
           // An auth-benched leg is never dealt either, even as a last resort
           // (#2555): an entitlement refusal cannot heal by itself, so the leg is
           // dead until a credential or plan change — dealing it re-plants the
@@ -1470,26 +1471,26 @@ export const layer = Layer.effect(
           // leaves the last resort empty and the turn is refused, exactly as
           // the long-bench carve-out already provides.
           const authBenched = (index: number) => {
-            const target = definition.targets[index]
+            const target = definition.targets[index];
             return ModelRoute.authBenched(
               target,
               effectiveCredential(target, now)?.id,
               now,
               locationDirectory,
               servedVariantFor(index),
-            )
-          }
+            );
+          };
           const lastResort = allowQuotaDeadLastResort
             ? nonFull.length > 0
               ? nonFull
               : usable.filter((index) => !longBenched(index) && !authBenched(index))
-            : nonFull
+            : nonFull;
           // A root start is refused rather than seated on a root-start-blocked
           // pool (#566): the gate's answer is redirect-or-refuse, never a
           // last-resort start above the threshold.
           const startable =
-            cascade.kind === "root" ? lastResort.filter((index) => rootStartBlockFor(index) === undefined) : lastResort
-          const eligible = ready.length > 0 ? ready : allowCooling ? startable : []
+            cascade.kind === "root" ? lastResort.filter((index) => rootStartBlockFor(index) === undefined) : lastResort;
+          const eligible = ready.length > 0 ? ready : allowCooling ? startable : [];
           // A last-resort seat (nothing ready) carries the earliest moment an
           // excluded candidate re-admits (#1806): the untried candidates'
           // recorded exclusion instants and every non-eligible target's bench
@@ -1498,25 +1499,25 @@ export const layer = Layer.effect(
           const lastResortRecheckAt =
             ready.length === 0 && allowCooling && eligible.length > 0
               ? definition.targets.reduce<number | undefined>((earliest, target, candidate) => {
-                  if (eligible.includes(candidate)) return earliest
-                  if (sitsOut(candidate) || overLimit.has(candidate)) return earliest
-                  const reason = unavailable.get(candidate)
-                  const stated = reason ? /until:(\d+)$/.exec(reason) : null
-                  const benchEnd = ModelRoute.cooldownUntil(target, now, locationDirectory)
-                  const skipEnd = ModelRoute.quotaSkipUntil(target, now, locationDirectory)
+                  if (eligible.includes(candidate)) return earliest;
+                  if (sitsOut(candidate) || overLimit.has(candidate)) return earliest;
+                  const reason = unavailable.get(candidate);
+                  const stated = reason ? /until:(\d+)$/.exec(reason) : null;
+                  const benchEnd = ModelRoute.cooldownUntil(target, now, locationDirectory);
+                  const skipEnd = ModelRoute.quotaSkipUntil(target, now, locationDirectory);
                   const instant = Math.min(
                     stated ? Number(stated[1]) : Number.POSITIVE_INFINITY,
                     benchEnd > now ? benchEnd : Number.POSITIVE_INFINITY,
                     skipEnd !== undefined && skipEnd > now ? skipEnd : Number.POSITIVE_INFINITY,
-                  )
-                  if (!Number.isFinite(instant) || instant <= now) return earliest
-                  return earliest === undefined || instant < earliest ? instant : earliest
+                  );
+                  if (!Number.isFinite(instant) || instant <= now) return earliest;
+                  return earliest === undefined || instant < earliest ? instant : earliest;
                 }, undefined)
-              : undefined
+              : undefined;
           // The session's pinned member (#2671) leads only while it is healthy: ready (not benched,
           // held, avoided or over budget) and not quota-demoted. Anything less — including the
           // last-resort pass, where nothing is ready — falls back to the pool's normal order.
-          const pinned = sessionID === undefined ? undefined : ModelRoute.pinnedLeaf(definition, sessionID)
+          const pinned = sessionID === undefined ? undefined : ModelRoute.pinnedLeaf(definition, sessionID);
           const preferred =
             pinned !== undefined &&
             ready.includes(pinned) &&
@@ -1527,7 +1528,7 @@ export const layer = Layer.effect(
               locationDirectory,
             )
               ? pinned
-              : undefined
+              : undefined;
           const selection = ModelRoute.nextTargetWithPath(
             definition,
             new Set(eligible),
@@ -1540,22 +1541,22 @@ export const layer = Layer.effect(
             (index) => effectiveCredential(definition.targets[index], now)?.id,
             locationDirectory,
             preferred,
-          )
-          if (selection === undefined) break
-          const index = selection.index
-          triedTargets.add(index)
-          const target = definition.targets[index]
-          const probeToken = ModelRoute.nextProbeClaimToken()
+          );
+          if (selection === undefined) break;
+          const index = selection.index;
+          triedTargets.add(index);
+          const target = definition.targets[index];
+          const probeToken = ModelRoute.nextProbeClaimToken();
           // Spend a due bench's probe claim on the target selection actually picked (#1123):
           // exactly one resolution walks away with it, and its outcome (completed/failed in
           // the runner) is what ends or renews the bench. Claims on scopes that are not due
           // — an ordinary eligible target — are refused and change nothing. One token
           // names the pick's spend on every scope it claims (#1486).
-          const targetClaimed = ModelRoute.claimBenchProbe(target, undefined, now, probeToken, servedVariantFor(index))
-          const probeCredential = effectiveCredential(target, now)?.id
+          const targetClaimed = ModelRoute.claimBenchProbe(target, undefined, now, probeToken, servedVariantFor(index));
+          const probeCredential = effectiveCredential(target, now)?.id;
           const credentialClaimed = probeCredential
             ? ModelRoute.claimBenchProbe(target, probeCredential, now, probeToken, servedVariantFor(index))
-            : false
+            : false;
           // The claim this pick walked away with (#1478): stamped on the Resolved below so a
           // consumer that never attempts the model can release it, and one that does attempt
           // it knows the claim is its to settle. The release is token-guarded, so naming
@@ -1563,41 +1564,41 @@ export const layer = Layer.effect(
           const probeClaim =
             targetClaimed || credentialClaimed
               ? { claimedAt: now, token: probeToken, ...(probeCredential ? { credentialID: probeCredential } : {}) }
-              : undefined
-          const source = yield* models.get(target.providerID, target.id)
+              : undefined;
+          const source = yield* models.get(target.providerID, target.id);
           if (!source?.enabled) {
             // This pick spent a probe claim but will never be attempted: hand it back
             // (#1486, review follow-up) instead of stranding it until the bench expires.
             if (probeClaim) {
-              ModelRoute.releaseBenchProbe(target, undefined, probeClaim.claimedAt, probeClaim.token)
+              ModelRoute.releaseBenchProbe(target, undefined, probeClaim.claimedAt, probeClaim.token);
               if (probeClaim.credentialID)
-                ModelRoute.releaseBenchProbe(target, probeClaim.credentialID, probeClaim.claimedAt, probeClaim.token)
+                ModelRoute.releaseBenchProbe(target, probeClaim.credentialID, probeClaim.claimedAt, probeClaim.token);
             }
-            continue
+            continue;
           }
           // The pick was judged on its effective credential (#1806): when that is a
           // stored sibling of the blocked active credential, activate it before the
           // load so the load actually serves on it — the same switch
           // credentialFallback performs after a served failure (#6).
-          const effective = effectiveCredential(target, now)
+          const effective = effectiveCredential(target, now);
           if (effective?.activate) {
             yield* Effect.suspend(() => integrations.connection.activate(effective.id)).pipe(
               Effect.catchCause(() => Effect.void),
-            )
+            );
           }
-          const targetVariants = definition.targetVariants[index]
+          const targetVariants = definition.targetVariants[index];
           // A requested route variant runs the target at its remap, else at the same variant when the
           // target has it natively. A target that can do neither sits the level out: its remap says
           // false, so it was never a candidate (config/plugin/model-routes.ts routeVariants and expand).
-          const remapped = requestedVariant === undefined ? undefined : targetVariants?.map?.[requestedVariant]
+          const remapped = requestedVariant === undefined ? undefined : targetVariants?.map?.[requestedVariant];
           const effortTier =
             requestedVariant === undefined
               ? undefined
-              : ModelRouteExpansion.canonicalEffortTier(String(requestedVariant))
+              : ModelRouteExpansion.canonicalEffortTier(String(requestedVariant));
           const pathEffortRung =
-            effortTier === undefined ? undefined : ModelRoute.effortForPath(definition, selection, effortTier)
+            effortTier === undefined ? undefined : ModelRoute.effortForPath(definition, selection, effortTier);
           const effortRung =
-            effortTier === undefined ? undefined : (pathEffortRung ?? targetVariants?.effort?.[effortTier])
+            effortTier === undefined ? undefined : (pathEffortRung ?? targetVariants?.effort?.[effortTier]);
           const mapped =
             effortTier !== undefined && targetVariants?.effort !== undefined
               ? typeof effortRung === "string"
@@ -1611,22 +1612,18 @@ export const layer = Layer.effect(
                     : source.variants.some((item) => item.id === requestedVariant)
                       ? requestedVariant
                       : undefined
-                : targetVariants?.default
+                : targetVariants?.default;
           const hasEffortRung =
-            effortTier !== undefined && (pathEffortRung !== undefined || targetVariants?.effort !== undefined)
+            effortTier !== undefined && (pathEffortRung !== undefined || targetVariants?.effort !== undefined);
           const servedVariant = hasEffortRung
             ? typeof effortRung === "string"
               ? VariantID.make(effortRung)
               : undefined
-            : target.variant ?? (mapped === undefined ? undefined : VariantID.make(mapped))
-          const sourceForLoad = hasEffortRung ? { ...source, defaultVariant: undefined, lockVariant: false } : source
+            : (target.variant ?? (mapped === undefined ? undefined : VariantID.make(mapped)));
+          const sourceForLoad = hasEffortRung ? { ...source, defaultVariant: undefined, lockVariant: false } : source;
           const resolved = yield* Effect.result(
-            load(
-              sourceForLoad,
-              servedVariant,
-              definition.targetCacheFormats?.[index]?.cacheFormat,
-            ),
-          )
+            load(sourceForLoad, servedVariant, definition.targetCacheFormats?.[index]?.cacheFormat),
+          );
           if (Result.isFailure(resolved)) {
             // The pick's probe claim settles here too (#1486): the target scope benches as
             // before, and a credential-scope claim from the same pick renews with it.
@@ -1639,11 +1636,11 @@ export const layer = Layer.effect(
               locationDirectory,
               probeClaim,
               servedVariant,
-            )
-            lastError = resolved.failure
+            );
+            lastError = resolved.failure;
             // A request never went out, but the reason a configured target could not be used is
             // worth its own record: this is where a broken target shows up as resolution failures.
-            const reason = resolved.failure as { _tag?: string; message?: string }
+            const reason = resolved.failure as { _tag?: string; message?: string };
             ModelRouteLog.record({
               kind: "attempt",
               row: {
@@ -1660,15 +1657,15 @@ export const layer = Layer.effect(
                 retryable: false,
                 output_started: false,
               },
-            })
-            continue
+            });
+            continue;
           }
-          const current = resolved.success.resolved
+          const current = resolved.success.resolved;
           // The credential that served this resolution, as captured by load() itself (#6):
           // attribution and failover exclusion use this, never the credentialByProvider
           // snapshot — a concurrent session may have switched the active credential
           // between the snapshot and this load, and the two can name different credentials.
-          const servingCredentialID = resolved.success.servingCredentialID
+          const servingCredentialID = resolved.success.servingCredentialID;
           // #6 credential failover for this target: activate the next eligible stored credential
           // on the target's own integration and re-resolve the same target on it. The opencode-go
           // Lab -> Personal fall-through is this same path; there is no special case.
@@ -1687,11 +1684,11 @@ export const layer = Layer.effect(
             (): Effect.Effect<Resolved | undefined, Error> =>
               Effect.gen(function* () {
                 const tried: ReadonlySet<Credential.ID> =
-                  attempted ?? new Set(servingID === undefined ? [] : [servingID])
-                const provider = yield* providers.get(target.providerID)
-                const integrationID = provider?.integrationID ?? Integration.ID.make(target.providerID)
-                const info = yield* integrations.get(integrationID)
-                const at = Date.now()
+                  attempted ?? new Set(servingID === undefined ? [] : [servingID]);
+                const provider = yield* providers.get(target.providerID);
+                const integrationID = provider?.integrationID ?? Integration.ID.make(target.providerID);
+                const info = yield* integrations.get(integrationID);
+                const at = Date.now();
                 const candidates = (info?.connections ?? []).filter(
                   (connection) =>
                     connection.type === "credential" &&
@@ -1700,61 +1697,57 @@ export const layer = Layer.effect(
                     ModelRoute.credentialCooldownUntil(target, connection.id, at, servedVariant) <= at &&
                     ModelRoute.credentialQuotaBlocked(connection.id, at, locationDirectory) === undefined &&
                     !ModelRoute.demoted(target, at, connection.id, locationDirectory),
-                )
+                );
                 for (const candidate of candidates) {
-                  if (candidate.type !== "credential") continue
-                  yield* integrations.connection.activate(candidate.id)
+                  if (candidate.type !== "credential") continue;
+                  yield* integrations.connection.activate(candidate.id);
                   // The catalog source still carries the previous credential's account-scoped
                   // headers (the OpenAI plugin bakes chatgpt-account-id into the catalog
                   // headers at load time): re-derive them from the credential just activated,
                   // or the retry pairs the new credential's token with the old account (#870).
                   const value = yield* integrations.connection
                     .resolve(candidate)
-                    .pipe(Effect.orElseSucceed(() => undefined))
-                  const account = value?.metadata?.accountID
-                  const sourceEntries = Object.entries(sourceForLoad.headers ?? {})
+                    .pipe(Effect.orElseSucceed(() => undefined));
+                  const account = value?.metadata?.accountID;
+                  const sourceEntries = Object.entries(sourceForLoad.headers ?? {});
                   // Only a catalog that already carries the account header gets it rewritten:
                   // other providers' credentials can also expose an accountID metadata value
                   // (the OpenCode provider stores user.id there), and it must not leak into a
                   // chatgpt-account-id header on a non-ChatGPT catalog (#870).
-                  const hadAccountHeader = sourceEntries.some(([name]) => name.toLowerCase() === "chatgpt-account-id")
+                  const hadAccountHeader = sourceEntries.some(([name]) => name.toLowerCase() === "chatgpt-account-id");
                   const headers = Object.fromEntries(
                     sourceEntries.filter(([name]) => name.toLowerCase() !== "chatgpt-account-id"),
-                  )
+                  );
                   const refreshed =
                     hadAccountHeader && typeof account === "string"
                       ? { ...sourceForLoad, headers: { ...headers, "chatgpt-account-id": account } }
-                      : { ...sourceForLoad, headers }
+                      : { ...sourceForLoad, headers };
                   const retried = yield* Effect.result(
-                    load(
-                      refreshed,
-                      servedVariant,
-                      definition.targetCacheFormats?.[index]?.cacheFormat,
-                    ),
-                  )
-                  if (Result.isFailure(retried)) continue
+                    load(refreshed, servedVariant, definition.targetCacheFormats?.[index]?.cacheFormat),
+                  );
+                  if (Result.isFailure(retried)) continue;
                   // Attribution follows the credential load() actually served on, which is
                   // the candidate just activated unless a concurrent session switched again
                   // mid-load (#6).
-                  const nextTried = new Set(tried)
-                  nextTried.add(candidate.id)
+                  const nextTried = new Set(tried);
+                  nextTried.add(candidate.id);
                   if (retried.success.servingCredentialID !== undefined)
-                    nextTried.add(retried.success.servingCredentialID)
+                    nextTried.add(retried.success.servingCredentialID);
                   return makeResolved(
                     retried.success.resolved,
                     index,
                     undefined,
                     credentialFallback(retried.success.servingCredentialID, nextTried),
                     retried.success.servingCredentialID,
-                  )
+                  );
                 }
-                return undefined
-              })
+                return undefined;
+              });
           // A session that just moved off its origin races that origin rather than the next fallback.
           const home =
-            sessionID === undefined ? undefined : ModelRoute.hedgeHome(definition.id, sessionID, locationDirectory)
+            sessionID === undefined ? undefined : ModelRoute.hedgeHome(definition.id, sessionID, locationDirectory);
           const homeIndex =
-            home === undefined ? -1 : definition.targets.findIndex((item) => `${item.providerID}/${item.id}` === home)
+            home === undefined ? -1 : definition.targets.findIndex((item) => `${item.providerID}/${item.id}` === home);
           const origin =
             homeIndex >= 0 && homeIndex !== index
               ? () =>
@@ -1768,7 +1761,7 @@ export const layer = Layer.effect(
                     requestTokens,
                     cascade,
                   )
-              : undefined
+              : undefined;
           return makeResolved(
             current,
             index,
@@ -1777,11 +1770,11 @@ export const layer = Layer.effect(
             servingCredentialID,
             probeClaim,
             lastResortRecheckAt,
-          )
+          );
         }
-        if (lastError) return yield* Effect.fail(lastError)
-        return undefined
-      })
+        if (lastError) return yield* Effect.fail(lastError);
+        return undefined;
+      });
 
     // Re-enter through the nearest route that nests an exhausted route (#1014, PR2).
     // A parent nests the exhausted route when one of its expanded groups carries the
@@ -1803,28 +1796,28 @@ export const layer = Layer.effect(
       // Expanded node lists already contain every descendant, so an uncached
       // recursion re-traverses each descendant per ancestor and blows up
       // exponentially on deep hierarchies: memoize per (route, target).
-      const key = `${String(from.id)}>${targetID}`
-      if (cache.has(key)) return cache.get(key)
-      let depth: number | undefined
+      const key = `${String(from.id)}>${targetID}`;
+      if (cache.has(key)) return cache.get(key);
+      let depth: number | undefined;
       for (const node of from.nodes) {
-        if (!node.routeID) continue
-        if (node.routeID === targetID) depth = Math.max(depth ?? 0, 1)
+        if (!node.routeID) continue;
+        if (node.routeID === targetID) depth = Math.max(depth ?? 0, 1);
         else if (!seen.has(node.routeID)) {
-          const child = definitions.get(node.routeID)
-          if (!child) continue
+          const child = definitions.get(node.routeID);
+          if (!child) continue;
           const below = nestingDepth(
             definitions,
             child,
             targetID,
             cache,
             new Set([...seen, String(from.id), node.routeID]),
-          )
-          if (below !== undefined) depth = Math.max(depth ?? 0, below + 1)
+          );
+          if (below !== undefined) depth = Math.max(depth ?? 0, below + 1);
         }
       }
-      cache.set(key, depth)
-      return depth
-    }
+      cache.set(key, depth);
+      return depth;
+    };
 
     const cascadeToParent = (
       from: ModelRoute.Definition,
@@ -1836,47 +1829,47 @@ export const layer = Layer.effect(
     ): Effect.Effect<Resolved | undefined, Error> =>
       Effect.gen(function* () {
         for (const index of fromTried) {
-          if (from.targets[index]) cascade.triedRefs.add(cascadeRefKey(from, index, requestedVariant))
+          if (from.targets[index]) cascade.triedRefs.add(cascadeRefKey(from, index, requestedVariant));
         }
         if (!cascade.chain.some((entry) => String(entry.definition.id) === String(from.id)))
-          cascade.chain.push({ definition: from, tried: fromTried })
+          cascade.chain.push({ definition: from, tried: fromTried });
         // Fallback discovery is execution, not picker discovery (#230): a hidden
         // parent route still cascades, so candidates are the enabled records.
         const available = yield* models.all().pipe(
           Effect.map((list) => list.filter((model) => model.enabled)),
           Effect.catchCause(() => Effect.succeed([] as readonly Info[])),
-        )
-        const definitions = new Map<string, ModelRoute.Definition>()
+        );
+        const definitions = new Map<string, ModelRoute.Definition>();
         for (const candidate of available) {
-          if (candidate.providerID !== ModelRoute.PROVIDER_ID) continue
-          const definition = ModelRoute.definition(candidate)
-          if (definition) definitions.set(String(definition.id), definition)
+          if (candidate.providerID !== ModelRoute.PROVIDER_ID) continue;
+          const definition = ModelRoute.definition(candidate);
+          if (definition) definitions.set(String(definition.id), definition);
         }
-        const depthCache = new Map<string, number | undefined>()
+        const depthCache = new Map<string, number | undefined>();
         for (let position = cascade.chain.length - 1; position >= 0; position--) {
-          const nested = cascade.chain[position].definition
+          const nested = cascade.chain[position].definition;
           const parents = available
             .flatMap((candidate, order) => {
-              if (candidate.providerID !== ModelRoute.PROVIDER_ID) return []
-              const parent = ModelRoute.definition(candidate)
-              if (!parent || cascade.visitedRoutes.has(String(parent.id))) return []
+              if (candidate.providerID !== ModelRoute.PROVIDER_ID) return [];
+              const parent = ModelRoute.definition(candidate);
+              if (!parent || cascade.visitedRoutes.has(String(parent.id))) return [];
               // A parent that does not offer the requested variant must not be
               // entered: its leaves would silently run at their default
               // settings. The selected route's variant gate applies to every
               // route the cascade re-enters through (#1014 Codex P2).
-              if (requestedVariant && !candidate.variants.some((item) => item.id === requestedVariant)) return []
-              const depth = nestingDepth(definitions, parent, String(nested.id), depthCache)
-              return depth === undefined ? [] : [{ candidate, parent, depth, order }]
+              if (requestedVariant && !candidate.variants.some((item) => item.id === requestedVariant)) return [];
+              const depth = nestingDepth(definitions, parent, String(nested.id), depthCache);
+              return depth === undefined ? [] : [{ candidate, parent, depth, order }];
             })
-            .sort((a, b) => a.depth - b.depth || a.order - b.order)
+            .sort((a, b) => a.depth - b.depth || a.order - b.order);
           for (const { candidate, parent } of parents) {
-            if (cascade.visitedRoutes.has(String(parent.id))) continue
-            cascade.visitedRoutes.add(String(parent.id))
+            if (cascade.visitedRoutes.has(String(parent.id))) continue;
+            cascade.visitedRoutes.add(String(parent.id));
             const seed = new Set(
               parent.targets.flatMap((target, index) =>
                 cascade.triedRefs.has(cascadeRefKey(parent, index, requestedVariant)) ? [index] : [],
               ),
-            )
+            );
             // A parent whose remaining targets all fail to load is exhausted,
             // not fatal: the cascade continues upward instead of dying on the
             // failure (#1014 Codex P2).
@@ -1891,17 +1884,17 @@ export const layer = Layer.effect(
               cascade,
             ).pipe(
               Effect.catch((error) => {
-                cascade.loadErrors.push(error)
-                return Effect.succeed(undefined)
+                cascade.loadErrors.push(error);
+                return Effect.succeed(undefined);
               }),
-            )
-            if (resolved) return resolved
-            const above = yield* cascadeToParent(parent, seed, requestedVariant, sessionID, requestTokens, cascade)
-            if (above) return above
+            );
+            if (resolved) return resolved;
+            const above = yield* cascadeToParent(parent, seed, requestedVariant, sessionID, requestTokens, cascade);
+            if (above) return above;
           }
         }
-        return undefined
-      })
+        return undefined;
+      });
 
     // Cross-route substitution (#12228, Drewry's 2026-11-22 policy): when a route
     // and every parent that nests it are exhausted — the whole route is walled —
@@ -1930,51 +1923,51 @@ export const layer = Layer.effect(
     ): Effect.Effect<Resolved | undefined, Error> =>
       Effect.gen(function* () {
         if (!cascade.chain.some((entry) => String(entry.definition.id) === String(from.id)))
-          cascade.chain.push({ definition: from, tried: new Set() })
+          cascade.chain.push({ definition: from, tried: new Set() });
         // The class that governs is the session's own route's: the first route
         // the walk stood on (the chain's head), not whichever route happens to
         // be serving when the walk runs out — a parent of another class that
         // nests the session's route must not widen where the session may land.
-        const anchor = cascade.chain[0]?.definition ?? from
-        const routeClass = ModelRoute.routeClass(anchor)
-        if (routeClass === undefined) return undefined
+        const anchor = cascade.chain[0]?.definition ?? from;
+        const routeClass = ModelRoute.routeClass(anchor);
+        if (routeClass === undefined) return undefined;
         // Substitution discovery is execution, not picker discovery (#230), as
         // in the parent cascade: candidates are the enabled route records.
         const available = yield* models.all().pipe(
           Effect.map((list) => list.filter((model) => model.enabled)),
           Effect.catchCause(() => Effect.succeed([] as readonly Info[])),
-        )
+        );
         const candidates = available
           .flatMap((candidate, order) => {
-            if (candidate.providerID !== ModelRoute.PROVIDER_ID) return []
-            const substitute = ModelRoute.definition(candidate)
-            if (!substitute || cascade.visitedRoutes.has(String(substitute.id))) return []
-            if (ModelRoute.routeClass(substitute) !== routeClass) return []
+            if (candidate.providerID !== ModelRoute.PROVIDER_ID) return [];
+            const substitute = ModelRoute.definition(candidate);
+            if (!substitute || cascade.visitedRoutes.has(String(substitute.id))) return [];
+            if (ModelRoute.routeClass(substitute) !== routeClass) return [];
             // The selected route's variant gate applies to every route the
             // cascade enters (#1014 Codex P2), substitutes included.
-            if (requestedVariant && !candidate.variants.some((item) => item.id === requestedVariant)) return []
+            if (requestedVariant && !candidate.variants.some((item) => item.id === requestedVariant)) return [];
             const untried = substitute.targets.filter(
               (target, index) => !cascade.triedRefs.has(cascadeRefKey(substitute, index, requestedVariant)),
-            )
-            if (untried.length === 0) return []
+            );
+            if (untried.length === 0) return [];
             const record = untried.reduce(
               (total, target) => {
-                const entry = ModelRoute.measured(target)
-                return { answered: total.answered + entry.answered, attempts: total.attempts + entry.attempts }
+                const entry = ModelRoute.measured(target);
+                return { answered: total.answered + entry.answered, attempts: total.attempts + entry.attempts };
               },
               { answered: 0, attempts: 0 },
-            )
-            return [{ candidate, substitute, score: (record.answered + 1) / (record.attempts + 2), order }]
+            );
+            return [{ candidate, substitute, score: (record.answered + 1) / (record.attempts + 2), order }];
           })
-          .sort((a, b) => b.score - a.score || a.order - b.order)
+          .sort((a, b) => b.score - a.score || a.order - b.order);
         for (const { candidate, substitute } of candidates) {
-          if (cascade.visitedRoutes.has(String(substitute.id))) continue
-          cascade.visitedRoutes.add(String(substitute.id))
+          if (cascade.visitedRoutes.has(String(substitute.id))) continue;
+          cascade.visitedRoutes.add(String(substitute.id));
           const seed = new Set(
             substitute.targets.flatMap((target, index) =>
               cascade.triedRefs.has(cascadeRefKey(substitute, index, requestedVariant)) ? [index] : [],
             ),
-          )
+          );
           // A substitute whose remaining targets all fail to load is
           // exhausted, not fatal: the next candidate in measured order tries.
           const resolved = yield* resolveRouteWithin(
@@ -1988,10 +1981,10 @@ export const layer = Layer.effect(
             cascade,
           ).pipe(
             Effect.catch((error) => {
-              cascade.loadErrors.push(error)
-              return Effect.succeed(undefined)
+              cascade.loadErrors.push(error);
+              return Effect.succeed(undefined);
             }),
-          )
+          );
           if (resolved) {
             ModelRouteLog.record({
               kind: "decision",
@@ -2006,12 +1999,12 @@ export const layer = Layer.effect(
                 reason: "cross-route-substitution",
                 detail: { from: String(anchor.id), to: String(substitute.id), class: routeClass },
               },
-            })
-            return resolved
+            });
+            return resolved;
           }
         }
-        return undefined
-      })
+        return undefined;
+      });
 
     // Direct-model route attachment (#7073): a session launched on a bare
     // provider model carries no routing, so the runner's failover cascade —
@@ -2033,32 +2026,32 @@ export const layer = Layer.effect(
       parentID: string | undefined,
     ): Effect.Effect<Resolved, Error> =>
       Effect.gen(function* () {
-        const loaded = yield* load(selected, variant)
+        const loaded = yield* load(selected, variant);
         const available = yield* models.all().pipe(
           Effect.map((list) => list.filter((model) => model.enabled)),
           Effect.catchCause(() => Effect.succeed([] as readonly Info[])),
-        )
+        );
         const containing = available.flatMap((candidate) => {
-          if (candidate.providerID !== ModelRoute.PROVIDER_ID) return []
-          const route = ModelRoute.definition(candidate)
-          if (!route || route.targets.length < 2) return []
+          if (candidate.providerID !== ModelRoute.PROVIDER_ID) return [];
+          const route = ModelRoute.definition(candidate);
+          if (!route || route.targets.length < 2) return [];
           const index = route.targets.findIndex(
             (target) => target.providerID === selected.providerID && target.id === selected.id,
-          )
-          return index < 0 ? [] : [{ candidate, route, index }]
-        })
-        const first = containing[0]
-        if (!first) return loaded.resolved
-        const { candidate, route, index } = first
-        const requestedVariant = chosenVariant(selected, variant)
+          );
+          return index < 0 ? [] : [{ candidate, route, index }];
+        });
+        const first = containing[0];
+        if (!first) return loaded.resolved;
+        const { candidate, route, index } = first;
+        const requestedVariant = chosenVariant(selected, variant);
         const cascade: CascadeState = {
           kind: sessionID === undefined ? undefined : ModelRoute.sessionKind(parentID),
           triedRefs: new Set([cascadeRefKey(route, index, requestedVariant)]),
           visitedRoutes: new Set([String(route.id)]),
           chain: [],
           loadErrors: [],
-        }
-        const seed = new Set([index])
+        };
+        const seed = new Set([index]);
         return {
           ...loaded.resolved,
           routing: {
@@ -2071,14 +2064,14 @@ export const layer = Layer.effect(
             autonomy: route.autonomy,
             ...(loaded.servingCredentialID ? { credentialID: loaded.servingCredentialID } : {}),
             fallback: () => {
-              const branchTried = new Set(seed)
+              const branchTried = new Set(seed);
               const branchState: CascadeState = {
                 kind: cascade.kind,
                 triedRefs: new Set(cascade.triedRefs),
                 visitedRoutes: new Set(cascade.visitedRoutes),
                 chain: [...cascade.chain],
                 loadErrors: [...cascade.loadErrors],
-              }
+              };
               return resolveRouteWithin(
                 candidate,
                 route,
@@ -2090,8 +2083,8 @@ export const layer = Layer.effect(
                 branchState,
               ).pipe(
                 Effect.catch((error) => {
-                  branchState.loadErrors.push(error)
-                  return Effect.succeed(undefined)
+                  branchState.loadErrors.push(error);
+                  return Effect.succeed(undefined);
                 }),
                 Effect.flatMap((next) =>
                   next
@@ -2129,8 +2122,8 @@ export const layer = Layer.effect(
                         false,
                       ).pipe(
                         Effect.catch((error) => {
-                          branchState.loadErrors.push(error)
-                          return Effect.succeed(undefined)
+                          branchState.loadErrors.push(error);
+                          return Effect.succeed(undefined);
                         }),
                       ),
                 ),
@@ -2141,11 +2134,11 @@ export const layer = Layer.effect(
                       ? Effect.fail(branchState.loadErrors[0])
                       : Effect.succeed(undefined),
                 ),
-              )
+              );
             },
           },
-        } satisfies Resolved
-      })
+        } satisfies Resolved;
+      });
 
     const resolveSelected = (
       selected: Info,
@@ -2155,19 +2148,19 @@ export const layer = Layer.effect(
       parentID?: string,
     ) =>
       Effect.gen(function* () {
-        const definition = ModelRoute.definition(selected)
+        const definition = ModelRoute.definition(selected);
         if (selected.providerID !== ModelRoute.PROVIDER_ID && !definition)
-          return yield* attachDirectRoute(selected, variant, sessionID, requestTokens, parentID)
+          return yield* attachDirectRoute(selected, variant, sessionID, requestTokens, parentID);
         if (!definition || definition.targets.length === 0)
-          return yield* new RouteUnavailableError({ routeID: selected.id, providerID: selected.providerID })
+          return yield* new RouteUnavailableError({ routeID: selected.id, providerID: selected.providerID });
         const effortEnabled =
           definition.targetVariants.some((target) => target.effort !== undefined) ||
-          definition.nodes.some((node) => node.children.some((child) => child.effort !== undefined))
-        let requestedVariant = chosenVariant(selected, variant)
-        const requestedTier = variant === undefined || variant === "default" ? "medium" : String(variant)
-        const effortTier = ModelRouteExpansion.canonicalEffortTier(requestedTier)
+          definition.nodes.some((node) => node.children.some((child) => child.effort !== undefined));
+        let requestedVariant = chosenVariant(selected, variant);
+        const requestedTier = variant === undefined || variant === "default" ? "medium" : String(variant);
+        const effortTier = ModelRouteExpansion.canonicalEffortTier(requestedTier);
         if (effortTier !== undefined) {
-          const conflicting = ModelRoute.conflictingEffortTargets(definition, effortTier)
+          const conflicting = ModelRoute.conflictingEffortTargets(definition, effortTier);
           if (conflicting.length > 0)
             return yield* new UnsupportedTierError({
               routeID: selected.id,
@@ -2175,7 +2168,7 @@ export const layer = Layer.effect(
               tier: effortTier,
               reason: "conflicting-path-mappings",
               skipped: conflicting.flatMap((index) => {
-                const target = definition.targets[index]
+                const target = definition.targets[index];
                 return target
                   ? [
                       {
@@ -2184,27 +2177,27 @@ export const layer = Layer.effect(
                         reason: "conflicting effective D1 mappings across nested paths",
                       },
                     ]
-                  : []
+                  : [];
               }),
-            })
+            });
         }
         if (effortEnabled) {
-          const members: ModelRouteExpansion.EffortMember[] = []
+          const members: ModelRouteExpansion.EffortMember[] = [];
           for (const [index, target] of definition.targets.entries()) {
-            const source = yield* models.get(target.providerID, target.id)
+            const source = yield* models.get(target.providerID, target.id);
             const rungTable = {
               low: ModelRoute.effortForTarget(definition, index, "low") ?? false,
               medium: ModelRoute.effortForTarget(definition, index, "medium") ?? false,
               high: ModelRoute.effortForTarget(definition, index, "high") ?? false,
-            }
+            };
             members.push({
               door: String(target.providerID),
               model: String(target.id),
               variants: source?.variants.map((item) => String(item.id)) ?? [],
               effort: rungTable,
-            })
+            });
           }
-          const resolution = ModelRouteExpansion.resolveEffortTier(members, requestedTier)
+          const resolution = ModelRouteExpansion.resolveEffortTier(members, requestedTier);
           if (resolution._tag === "unsupported-tier")
             return yield* new UnsupportedTierError({
               routeID: selected.id,
@@ -2216,7 +2209,7 @@ export const layer = Layer.effect(
                 model: ID.make(model),
                 reason,
               })),
-            })
+            });
           for (const skipped of resolution.skipped)
             ModelRouteLog.record({
               kind: "decision",
@@ -2235,8 +2228,8 @@ export const layer = Layer.effect(
                   reason: skipped.reason,
                 },
               },
-            })
-          requestedVariant = VariantID.make(resolution.tier)
+            });
+          requestedVariant = VariantID.make(resolution.tier);
         }
         // Legacy routes retain their free-form variant behavior. D1 routes normalize only their opt-in tier table.
         if (requestedVariant && !selected.variants.some((item) => item.id === requestedVariant)) {
@@ -2247,12 +2240,12 @@ export const layer = Layer.effect(
               tier: ModelRouteExpansion.canonicalEffortTier(String(requestedVariant)),
               reason: "no-supported-members",
               skipped: [],
-            })
+            });
           return yield* new VariantUnavailableError({
             providerID: selected.providerID,
             modelID: selected.id,
             variant: requestedVariant,
-          })
+          });
         }
         const cascade: CascadeState = {
           kind: sessionID === undefined ? undefined : ModelRoute.sessionKind(parentID),
@@ -2260,8 +2253,8 @@ export const layer = Layer.effect(
           visitedRoutes: new Set([String(definition.id)]),
           chain: [],
           loadErrors: [],
-        }
-        const initialTried = new Set<number>()
+        };
+        const initialTried = new Set<number>();
         return yield* resolveRouteWithin(
           selected,
           definition,
@@ -2277,8 +2270,8 @@ export const layer = Layer.effect(
           // failure is recorded so it — not a bare RouteUnavailableError —
           // surfaces when no ancestor can serve the request either.
           Effect.catch((error) => {
-            cascade.loadErrors.push(error)
-            return Effect.succeed(undefined)
+            cascade.loadErrors.push(error);
+            return Effect.succeed(undefined);
           }),
           Effect.flatMap((resolved) =>
             resolved
@@ -2292,59 +2285,59 @@ export const layer = Layer.effect(
                 ? Effect.fail(cascade.loadErrors[0])
                 : Effect.fail(new RouteUnavailableError({ routeID: selected.id, providerID: selected.providerID })),
           ),
-        )
-      })
+        );
+      });
 
     return Service.of({
       resolve: Effect.fn("ModelResolver.resolve")(function* (requested, requestTokens, sessionID, parentID) {
-        let target = requested
+        let target = requested;
         if (target && Option.isSome(config)) {
-          const cfg = config.value
-          const entries = yield* cfg.entries()
-          const aliases = Config.latest(entries, "aliases")
+          const cfg = config.value;
+          const entries = yield* cfg.entries();
+          const aliases = Config.latest(entries, "aliases");
           if (aliases) {
             // Alias precedence is execution semantics (#230): a real model keeps
             // precedence over an alias whether or not it is picker-hidden.
-            const availableModels = (yield* models.all()).filter((model) => model.enabled)
+            const availableModels = (yield* models.all()).filter((model) => model.enabled);
             const exists = ({ providerID, modelID }: { providerID: string; modelID: string }) =>
-              availableModels.some((m) => m.providerID === providerID && m.id === modelID)
-            const refStr = ModelAlias.refString(target)
+              availableModels.some((m) => m.providerID === providerID && m.id === modelID);
+            const refStr = ModelAlias.refString(target);
             try {
-              const res = ModelAlias.resolveRef(aliases, refStr, exists)
+              const res = ModelAlias.resolveRef(aliases, refStr, exists);
               target = Ref.make({
                 providerID: Provider.ID.make(res.providerID),
                 id: ID.make(res.id),
                 ...(res.variant ? { variant: VariantID.make(res.variant) } : {}),
-              })
+              });
             } catch (error) {
               if (error instanceof ModelAlias.AliasCycleError || error instanceof ModelAlias.AliasMaxDepthError)
                 return yield* new AliasResolutionError({
                   providerID: target.providerID,
                   modelID: target.id,
                   detail: error.message,
-                })
+                });
             }
           }
         }
-        const selected = target ? yield* models.get(target.providerID, target.id) : yield* fallback()
-        if (!selected) return undefined
-        return yield* resolveSelected(selected, target?.variant, sessionID, requestTokens, parentID)
+        const selected = target ? yield* models.get(target.providerID, target.id) : yield* fallback();
+        if (!selected) return undefined;
+        return yield* resolveSelected(selected, target?.variant, sessionID, requestTokens, parentID);
       }),
       fallback,
       resolveModel: (selected, variant, sessionID, requestTokens, parentID) =>
         resolveSelected(selected, variant, sessionID, requestTokens, parentID),
       resolveImage: Effect.fn("ModelResolver.resolveImage")(function* (ref) {
-        return yield* loadMedia(ref, "image", isImageModel)
+        return yield* loadMedia(ref, "image", isImageModel);
       }),
       resolveVideo: Effect.fn("ModelResolver.resolveVideo")(function* (ref) {
-        return yield* loadMedia(ref, "video", isVideoModel)
+        return yield* loadMedia(ref, "video", isVideoModel);
       }),
       resolveDecision: Effect.fn("ModelResolver.resolveDecision")(function* (ref) {
-        return yield* loadMedia(ref, "decision", isDecisionModel)
+        return yield* loadMedia(ref, "decision", isDecisionModel);
       }),
-    })
+    });
   }),
-)
+);
 
 function hasConfiguredAuth(model: RuntimeInfo) {
   return [
@@ -2352,7 +2345,7 @@ function hasConfiguredAuth(model: RuntimeInfo) {
     model.settings?.gatewayApiKey,
     model.settings?.authToken,
     model.settings?.accessToken,
-  ].some((value) => typeof value === "string" && value !== "")
+  ].some((value) => typeof value === "string" && value !== "");
 }
 
 const API_KEY_AUTH_PACKAGES: ReadonlySet<string> = new Set([
@@ -2389,20 +2382,20 @@ const API_KEY_AUTH_PACKAGES: ReadonlySet<string> = new Set([
   "@opencode/ai/providers/xai",
   "@opencode/ai/providers/openrouter",
   "@opencode/ai/providers/azure",
-])
+]);
 
 function usesAPIKeyAuth(packageName: string | undefined) {
-  const name = Provider.packageName(packageName)
-  if (name === undefined) return false
+  const name = Provider.packageName(packageName);
+  if (name === undefined) return false;
   return (
     API_KEY_AUTH_PACKAGES.has(name) ||
     name.startsWith("@opencode/ai/providers/openai/") ||
     name.startsWith("@opencode/ai/providers/azure/")
-  )
+  );
 }
 
 export const node = makeLocationNode({
   service: Service,
   layer,
   deps: [Provider.node, Model.node, Integration.node, Npm.node, AISDK.node, ModelRouteLog.node],
-})
+});
