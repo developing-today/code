@@ -1,0 +1,136 @@
+//! Middle-item refusal isolation oracle for `EventsAdmission::admit_batch` (P-WR-02, issue #10192).
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use common::ingest::MemStorage;
+use ed25519_dalek::SigningKey;
+use id::admission::{
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
+    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
+};
+use id::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+    ScopeBindingAuthorizer, StaticSignerDirectory,
+};
+use id::chain::{ChainExt, Event, sign};
+use id::event_store::{EventStore, Ingest};
+use id::events_admission::{
+    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
+};
+use id::waiting::WaitingLimits;
+use id_core::id_shape::HashProfile;
+use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use p2panda_core::{Hash, SeqNum, SigningKey as ChainSigningKey};
+
+const RAW: HashProfile = HashProfile::RawBlake3_256;
+const TENANT_A: &str = "tenant-a";
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
+    let ck = ChainSigningKey::from_bytes(&[seed; 32]);
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(&ck, seq, backlink, None, ext).unwrap()
+}
+
+fn carrier(signer: &str, k: &SigningKey, event: &Event) -> Envelope {
+    let body = Body {
+        domain: EVENTS_DOMAIN.to_owned(),
+        context: TENANT_A.to_owned(),
+        subject: None,
+        graph: None,
+        predecessor: None,
+        signer_id: signer.to_owned(),
+        key: k.verifying_key().to_bytes(),
+        suite: SUITE_ED25519.to_owned(),
+        payload_id: PayloadId::of(RAW, &event.bytes).unwrap(),
+        payload_length: event.bytes.len() as u64,
+    };
+    Envelope::sign(body, event.bytes.clone(), k).unwrap()
+}
+
+fn ctx(principal: &str) -> AdmissionContext {
+    AdmissionContext::new(principal, TENANT_A, "admission:write").unwrap()
+}
+
+fn op(id: &str) -> OperationId {
+    OperationId::new(id).unwrap()
+}
+
+fn gate_alice() -> AdmissionGate {
+    let mut dir = StaticSignerDirectory::new();
+    dir.register("alice", key(11).verifying_key().to_bytes());
+    AdmissionGate::new(
+        GatePolicy::admitting([EVENTS_DOMAIN.to_owned()]),
+        dir,
+        ScopeBindingAuthorizer,
+    )
+}
+
+struct AlwaysAllow;
+impl Reauthorizer for AlwaysAllow {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _receipt: &AdmissionReceipt,
+        _context: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
+}
+
+#[test]
+fn middle_item_gate_refusal_does_not_block_valid_siblings() {
+    let pipeline = AdmissionPipeline::new(
+        gate_alice(),
+        Arc::new(AlwaysAllow),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
+    );
+    let admission = EventsAdmission::new(pipeline);
+    let alice = key(11);
+    let c = ctx("alice");
+    let ev1 = signed_event(81, 0, None);
+    let ev2 = signed_event(82, 0, None);
+    let ev3 = signed_event(83, 0, None);
+    let e1 = carrier("alice", &alice, &ev1);
+    let mut e2 = carrier("alice", &alice, &ev2);
+    e2.signature[0] ^= 0xff;
+    let e3 = carrier("alice", &alice, &ev3);
+    let items = [
+        BatchAdmissionItem::new(op("op-ok-1"), &e1, &c),
+        BatchAdmissionItem::new(op("op-bad-2"), &e2, &c),
+        BatchAdmissionItem::new(op("op-ok-3"), &e3, &c),
+    ];
+    let storage = MemStorage::new();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
+    let outcomes = admission.admit_batch(&mut store, &items, 1_000);
+    assert_eq!(outcomes.len(), 3);
+    assert!(matches!(outcomes[0], Ok(EventsAdmissionOutcome::Committed { .. })));
+    assert_eq!(outcomes[1].as_ref().unwrap_err().stage(), "gate");
+    assert!(matches!(outcomes[2], Ok(EventsAdmissionOutcome::Committed { .. })));
+}
