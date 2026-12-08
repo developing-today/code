@@ -158,6 +158,28 @@ class Host:
             f"serve not reachable within {self.timeout}s; see {self.log_path}"
         )
 
+    def module_hash(self, env: dict) -> str:
+        """The hash of the module this host runs, read with a player's capability.
+
+        A world with a module admits only joins that name its hash. The
+        script served the module itself, so the host's answer is the
+        module it was given.
+        """
+        done = subprocess.run(
+            [self.id_bin, "world", "stats", self.node, *self.addr_args()],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=self.timeout,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise Failure(f"world stats failed: {done.stderr.strip()}")
+        module_hash = json.loads(done.stdout).get("active_module_hash")
+        if not module_hash:
+            raise Failure("the host reports no active module")
+        return module_hash
+
     def invite(self, name: str) -> str:
         env = dict(os.environ, ID_WORLD_ADMIN_TOKEN=self.token)
         done = subprocess.run(
@@ -204,6 +226,7 @@ class Player:
         env.pop("ID_WORLD_ADMIN_TOKEN", None)
         self.transcript = open(home / f"join-{name}.jsonl", "w", encoding="utf-8")  # noqa: SIM115
         self.err_path = home / f"join-{name}.err"
+        module_hash = host.module_hash(env)
         self.proc = subprocess.Popen(
             [
                 host.id_bin,
@@ -211,6 +234,8 @@ class Player:
                 "join",
                 host.node,
                 *host.addr_args(),
+                "--module-hash",
+                module_hash,
                 "--command-mode",
                 "--json",
             ],
