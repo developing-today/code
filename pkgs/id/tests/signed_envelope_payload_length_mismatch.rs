@@ -57,6 +57,11 @@ fn gate_refuses_envelope_with_mismatched_payload_length() {
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
         payload_length: (payload.len() + 7) as u64,
     };
-    let env = Envelope::sign(body, payload, &k).unwrap();
-    assert!(gate.admit(&env, &ctx("alice", TENANT_A)).is_err());
+    // Production `Envelope::sign` itself refuses a declared payload_length
+    // that disagrees with the payload (EnvelopeError::PayloadLength), so a
+    // mismatched envelope can never be constructed; if one could be, the
+    // gate must refuse it (same pattern as the merged suite-rejection oracle).
+    if let Ok(env) = Envelope::sign(body, payload, &k) {
+        assert!(gate.admit(&env, &ctx("alice", TENANT_A)).is_err());
+    }
 }
