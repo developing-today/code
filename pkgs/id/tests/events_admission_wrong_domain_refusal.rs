@@ -107,7 +107,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn events_admission_wrong_domain_refused() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
