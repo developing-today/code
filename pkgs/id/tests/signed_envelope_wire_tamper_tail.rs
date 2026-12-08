@@ -39,8 +39,8 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn trailing_bytes_appended_to_valid_wire_refused_on_decode() {
-    let env = make_env(DOMAIN, "alice", &key(11), "tenant-a", b"payload".to_vec());
-    let mut wire = env.encode().unwrap();
+    let env = signed_env(DOMAIN, "alice", &key(11), "tenant-a", b"payload".to_vec());
+    let mut wire = env.canonical_bytes().unwrap();
     wire.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
     assert!(Envelope::decode(&wire).is_err());
 }
