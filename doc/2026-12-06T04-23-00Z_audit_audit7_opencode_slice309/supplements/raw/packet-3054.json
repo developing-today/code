@@ -37,7 +37,7 @@
       "A named test supplies promptFeedback.blockReason plus usage and asserts the typed terminal result; oracle: provider event sequence and final failure/finish reason.",
       "A named test supplies promptFeedback.blockReason without usage and asserts a terminal result rather than an incomplete stream; oracle: terminal event count and type."
     ],
-    "risk": {"level": "low", "flags": []},
+    "risk": { "level": "low", "flags": [] },
     "priority_reason": "Priority/normal: a bounded provider error-shape defect; no current production outage is established.",
     "timebox_minutes": 45,
     "max_attempts": 1000,
