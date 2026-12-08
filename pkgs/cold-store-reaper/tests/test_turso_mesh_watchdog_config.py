@@ -59,7 +59,7 @@ class MeshWatchdogConfigTests(unittest.TestCase):
         for gaps in itertools.product(("", " ", "\n  ", "\t"), repeat=4):
             declaration = (
                 f"type = lib.types.addCheck{gaps[0]}({gaps[1]}"
-                f"lib.types.listOf{gaps[2]}({gaps[3]}lib.types.enum [\"r2\"]))"
+                f'lib.types.listOf{gaps[2]}({gaps[3]}lib.types.enum ["r2"]))'
                 " (values: values != [ ]);"
             )
             with self.subTest(gaps=gaps):
@@ -69,7 +69,7 @@ class MeshWatchdogConfigTests(unittest.TestCase):
         # Oracle: deleting/replacing any type constructor is not formatting;
         # the source-contract check must continue rejecting these mutations.
         declaration = (
-            "type = lib.types.addCheck (lib.types.listOf (lib.types.enum [\"r2\"]))"
+            'type = lib.types.addCheck (lib.types.listOf (lib.types.enum ["r2"]))'
             " (values: values != [ ]);"
         )
         for old, new in (
