@@ -27,7 +27,10 @@ import type { BridgeStore } from "./bridge-store.ts";
 export const NONCE_TTL_MS = 5 * 60 * 1000;
 export const RESUME_TOKEN_TTL_MS = 24 * 3600 * 1000;
 
-export type AuthContext = "push" | "pull" | "heads" | "ws" | "export";
+/** The leg a proof authorizes. `b02-snapshot` is the tenant root
+ * key publishing B02 revocation policy (#19800): a distinct context,
+ * so an ordinary Bridge batch proof can never be replayed as policy. */
+export type AuthContext = "push" | "pull" | "heads" | "ws" | "export" | "b02-snapshot";
 
 const verifiedPeers = new WeakSet<object>();
 const verifiedBatches = new WeakSet<object>();

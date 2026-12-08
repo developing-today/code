@@ -31,9 +31,9 @@ jobs:
       run:
         working-directory: pkgs/pkarr-worker
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.0
           cache: npm
@@ -64,8 +64,8 @@ jobs:
           cp -R -- src "$release/src"
           cd "$release"
           npm ci --ignore-scripts --no-audit --no-fund
-          test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.6
-          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.169.0
+          test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.7
+          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.171.0
           ./node_modules/.bin/cf -q build
           jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null
           jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null
@@ -123,7 +123,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 
