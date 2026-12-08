@@ -109,7 +109,7 @@ impl Reauthorizer for AllowReauth {
 fn events_admission_wire_tamper_tail_refused_on_decode() {
     let ev = signed_event(55, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    let mut wire = env.encode().unwrap();
+    let mut wire = env.canonical_bytes().unwrap();
     wire.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
     assert!(Envelope::decode(&wire).is_err());
 }
