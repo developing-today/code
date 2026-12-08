@@ -51,8 +51,8 @@ fn static_signer_directory_replacement_invalidates_old_key() {
     );
     let c = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
 
-    let e_old = make_env(DOMAIN, "alice", &old_k, "tenant-a", b"old".to_vec());
-    let e_new = make_env(DOMAIN, "alice", &new_k, "tenant-a", b"new".to_vec());
+    let e_old = signed_env(DOMAIN, "alice", &old_k, "tenant-a", b"old".to_vec());
+    let e_new = signed_env(DOMAIN, "alice", &new_k, "tenant-a", b"new".to_vec());
     assert!(gate.admit(&e_old, &c).is_err());
     assert!(gate.admit(&e_new, &c).is_ok());
 }
