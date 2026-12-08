@@ -36,8 +36,23 @@ fn chain_key(seed: u8) -> ChainSigningKey {
     ChainSigningKey::from_bytes(&[seed; 32])
 }
 
-fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, payload: &[u8]) -> Event {
-    sign(k, 1, seq, backlink, payload, None).unwrap()
+fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, _payload: &[u8]) -> Event {
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(k, seq, backlink, None, ext).unwrap()
 }
 
 fn carrier(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
@@ -92,20 +107,22 @@ impl Reauthorizer for AllowReauth {
 #[test]
 fn events_admission_durable_refuses_rebind_across_restart() {
     let tmp = tempfile::tempdir().unwrap();
-    let ck = chain_key(44);
+    let ck = chain_key(41);
     let e0 = make_event(&ck, 0, None, b"dur-0");
-    let e1 = make_event(&ck, 1, Some(e0.hash()), b"dur-1");
-    let env0 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e0.encode_cbor().unwrap());
-    let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e1.encode_cbor().unwrap());
+    let e1 = make_event(&ck, 1, Some(e0.id), b"dur-1");
+    let env0 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e0.bytes.clone());
+    let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, e1.bytes.clone());
 
     {
         let admission = EventsAdmission::durable(tmp.path(), gate_alice(), Arc::new(AllowReauth));
-        let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
-        let out = admission.admit(op("ev-dur-rebind"), &env0, &ctx("alice", TENANT_A), &mut store, &e0).unwrap();
+        let storage = MemStorage::default();
+        let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
+        let out = admission.admit(&mut store, op("ev-dur-rebind"), &env0, &ctx("alice", TENANT_A), 0).unwrap();
         assert!(matches!(out, EventsAdmissionOutcome::Committed { .. }));
     }
 
     let admission = EventsAdmission::durable(tmp.path(), gate_alice(), Arc::new(AllowReauth));
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
-    assert!(admission.admit(op("ev-dur-rebind"), &env1, &ctx("alice", TENANT_A), &mut store, &e1).is_err());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
+    assert!(admission.admit(&mut store, op("ev-dur-rebind"), &env1, &ctx("alice", TENANT_A), 0).is_err());
 }
