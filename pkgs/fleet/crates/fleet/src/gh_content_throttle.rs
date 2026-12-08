@@ -849,11 +849,11 @@ fn record_success(settings: &Settings) -> Result<(), Refusal> {
     let conn = open_state(&settings.state_path)?;
     init_meta(&conn, SystemClock.now())?;
     txn(&conn, || {
-        let failures = meta_get(conn, "consecutive_failures")?
+        let failures = meta_get(&conn, "consecutive_failures")?
             .and_then(|v| v.trim().parse::<i64>().ok())
             .unwrap_or(0);
         if failures != 0 {
-            meta_set(conn, "consecutive_failures", "0")?;
+            meta_set(&conn, "consecutive_failures", "0")?;
         }
         Ok(())
     })
@@ -866,22 +866,22 @@ fn record_failure(settings: &Settings, now: f64) -> Result<Option<(i64, f64)>, R
         // Read meta directly, as the reference does: circuit_state
         // may itself transact (the expiry reset), and a nested
         // BEGIN IMMEDIATE would fail.
-        let mut open_until = meta_f64(conn, "circuit_open_until")?;
-        let mut failures = meta_get(conn, "consecutive_failures")?
+        let mut open_until = meta_f64(&conn, "circuit_open_until")?;
+        let mut failures = meta_get(&conn, "consecutive_failures")?
             .and_then(|v| v.trim().parse::<i64>().ok())
             .unwrap_or(0);
         if open_until > 0.0 && now >= open_until {
             open_until = 0.0;
             failures = 0;
-            meta_set(conn, "circuit_open_until", "0")?;
+            meta_set(&conn, "circuit_open_until", "0")?;
         }
         failures += 1;
-        meta_set(conn, "consecutive_failures", &failures.to_string())?;
-        meta_set(conn, "last_failure_epoch", &store_f64(now))?;
+        meta_set(&conn, "consecutive_failures", &failures.to_string())?;
+        meta_set(&conn, "last_failure_epoch", &store_f64(now))?;
         let mut opened = None;
         if failures >= BREAKER_FAILURES && open_until == 0.0 {
             open_until = now + BREAKER_OPEN_SECONDS;
-            meta_set(conn, "circuit_open_until", &store_f64(open_until))?;
+            meta_set(&conn, "circuit_open_until", &store_f64(open_until))?;
             opened = Some(open_until);
         }
         Ok((failures, opened))
