@@ -821,7 +821,10 @@ let
       pmDocs = pkgs.callPackage ../pm-stack/docs.nix { };
       codeDocs = pkgs.callPackage ../pkgs/code-book/docs.nix { };
       labDocs = pkgs.callPackage ../pkgs/lab/docs.nix { };
-      mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix { };
+      serverEverything = pkgs.callPackage ../pkgs/server-everything { };
+      mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix {
+        mcp-server-everything = serverEverything;
+      };
       idMailDeploy = pkgs.callPackage ../nixos/services/id-mail/worker/deploy.nix { };
       pkarrDeploy = pkgs.callPackage ../pkgs/pkarr-worker/deploy.nix {
         cf = pkgs.callPackage ../pkgs/cf { };
@@ -890,6 +893,7 @@ let
         code-docs = codeDocs;
         lab-docs = labDocs;
         mcpx-real-servers = mcpxRealServers;
+        mcp-server-everything = serverEverything;
         mcpx-container = mcpxContainer;
         identity-image = identityImage;
         identity-provider-image = identityProviderImage;
@@ -964,7 +968,7 @@ let
         id-mail-deploy = mkApp idMailDeploy "Deploy the mail Worker from this checkout (needs Bitwarden and sops access)";
         pkarr-deploy = mkApp pkarrDeploy "Deploy the pkarr Worker via the cf versions flow (needs Bitwarden and sops access)";
         developing-today-backup-deploy = mkApp developingTodayBackupDeploy "Deploy the developing-today-backup Worker (github-backup webhook receiver) via the wrangler versions flow (needs Bitwarden and sops access)";
-        cold-store-rehydrator-deploy = mkApp coldStoreRehydratorDeploy "Deploy the cold-store-rehydrator Worker from its flake bundle via the wrangler versions flow (needs Bitwarden and sops access)";
+        cold-store-rehydrator-deploy = mkApp coldStoreRehydratorDeploy "Upload and stage the cold-store-rehydrator Worker via cf; explicit version promotion requires staged parity";
         lab-ops-hub-deploy = mkApp labOpsHubDeploy "Deploy the lab-ops-hub Worker and push its crawler container image as one command (needs Bitwarden and sops access)";
         cf-container-hello-deploy = mkApp cfContainerHelloDeploy "Deploy the cf-container-hello Worker from its flake package (needs Bitwarden and sops access)";
         message-bridge-deploy = mkApp messageBridgeDeploy "Deploy the message-bridge Worker (Claude custom connector that sends and receives messages, plus history page) through the cf versions flow (tagged version, then deployment) and set its access token; --code-only uploads code with Cloudflare env vars (CI), --deploy-version <id> rolls back, --print-urls prints the connector URL (needs Bitwarden and sops access)";

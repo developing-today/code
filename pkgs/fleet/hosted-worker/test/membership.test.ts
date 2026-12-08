@@ -120,7 +120,7 @@ function admissionSetup() {
     {
       registry: "central",
       namespace: "shared",
-      owner_binding_id: BINDING_A,
+      owner_binding_id: BINDING_B,
       active: true,
       revision: 1,
     },
@@ -150,6 +150,21 @@ test("admission oracle: membership alone never admits — kv-admin is required i
     callerIsKvAdmin: false,
   });
   assert.deepEqual(decision.admitted === false && decision.code, "kv_admin_required");
+});
+
+test("admission oracle: an active member and kv-admin who does not own the namespace is refused", async () => {
+  const { log } = admissionSetup();
+  const nonOwner = new FixtureNamespaceOwnershipDirectory([
+    {
+      registry: "central",
+      namespace: "shared",
+      owner_binding_id: BINDING_A,
+      active: true,
+      revision: 1,
+    },
+  ]);
+  const decision = await evaluateGrantAdmission(log, nonOwner, ADMIT_REQUEST);
+  assert.equal(decision.admitted === false && decision.code, "namespace_owner_mismatch");
 });
 
 test("admission oracle: an inactive principal, absent member, and removed member are each refused with a typed code", async () => {

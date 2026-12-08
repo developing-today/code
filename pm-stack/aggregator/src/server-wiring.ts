@@ -88,7 +88,6 @@ export const promptAttachmentsStore = new PromptAttachmentsStore(cfg.promptAttac
 export const promptEnqueuer = cfg.promptQueue
   ? fleetPromptEnqueuer({ fleetBin: process.env.FLEET_BIN ?? "fleet", queue: cfg.promptQueue })
   : null;
-export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(cfg.roadmapAnnotationsFile);
 export const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
 export const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);
 export const sloJournal = new SloJournal(cfg.sloJournalFile);
@@ -109,10 +108,10 @@ export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
  * engine — built only when the operator opts in via
  * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
  * the detector stays dormant. It reads the same rollup store as the
- * spend cards, and the busiest-root and source-total seams read the
- * censuses spend ingestion records each tick (costAnomalyCensus).
- * Closure counts and charge activity are not supplied yet, so those
- * classes stay suppressed — never fabricated (see COST-ANOMALY.md). */
+ * spend cards, and the busiest-root, source-total and closure-count
+ * seams read the censuses spend ingestion records each tick
+ * (costAnomalyCensus). Charge activity is not supplied yet, so that
+ * class stays suppressed — never fabricated (see COST-ANOMALY.md). */
 export const costAnomalyCensus = new CostAnomalyCensusStore();
 export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
   readRollups: () => spendRollupStore.readAll(),
@@ -202,16 +201,23 @@ export async function coverageSnapshot(
   }
   return next;
 }
-// #6815: the four formerly laptop-local stores (actions, activity
-// ingestion, usage snapshots, aa-last-good) live in Turso when
-// PM_AGG_STORE_BACKEND=turso. Exactly one backend is active: with
-// "file" (the default) no remote exists and no database call is made.
+// #6815 / #1744 Move 1: the stores that support Turso use the single
+// explicit backend switch. Exactly one backend is active: with "file"
+// (the default) no remote exists and no database call is made.
 export const storeRemotes = cfg.storeBackend === "turso" ? createTursoRemotes(getTursoStoreClient) : null;
 export const actionsStore = new ActionsStore(cfg.actionsFile, undefined, storeRemotes?.actions);
 // #1744 (Move 1, step 2): dashboard comments join the same switch —
 // canonical in public.shared_comments under the turso backend.
 export const commentsStore = new CommentsStore(cfg.commentsFile, undefined, storeRemotes?.comments);
-export const viewsStore = new ViewsStore(cfg.viewsFile);
+// #1744 Move 1, step 2: the file remains the rollback backend; Turso
+// mode reads/writes only the append-only annotation and alias tables.
+export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(
+  cfg.roadmapAnnotationsFile,
+  storeRemotes?.roadmapAnnotations,
+);
+// #1744 (Move 1, step 2): saved views use agg_views only under the
+// Turso switch; file mode remains the development and rollback backend.
+export const viewsStore = new ViewsStore(cfg.viewsFile, storeRemotes?.views);
 export const conflictRulingsStore = new ConflictRulingsStore(cfg.conflictRulingsFile);
 export const eventsStore = new EventsStore(cfg.eventsFile);
 export const reportRecordsLocation = storeRemotes?.aaLastGood ?? defaultReportRecordsFile();

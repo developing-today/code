@@ -55,27 +55,46 @@ pub fn nav_answer(graph: &WireGraph, args: &NavArgs) -> anyhow::Result<WireRespo
 ///
 /// When the store cannot be read or its note graph cannot be projected.
 pub fn store_answer(events: &LocalEvents, args: &NavArgs) -> anyhow::Result<WireResponse> {
-    let graph: NavGraph = events.note_navigation()?;
-    Ok(navigation_wire::execute(
-        &graph,
-        &args.to_request(),
-        &|_| true,
-        &Bounds::default(),
-    ))
+    Ok(graph_answer(&events.note_navigation()?, args))
 }
+
+/// The answer `id nav` gives for these arguments over an already
+/// authorized graph: every node in it is one this node may see.
+#[must_use]
+pub fn graph_answer(graph: &NavGraph, args: &NavArgs) -> WireResponse {
+    navigation_wire::execute(graph, &args.to_request(), &|_| true, &Bounds::default())
+}
+
+/// What a host adds to the note graph before a navigation request runs:
+/// the `id` binary's board adapter adds a board's composed view.
+pub type NavExtend = Box<dyn Fn(NavGraph) -> anyhow::Result<NavGraph>>;
 
 /// The agent surface's graph (#7612): this node's note graph, projected
 /// fresh for every tool call, so an agent walks exactly what `id nav`
 /// walks over the same store.
 pub struct EventStoreNav {
     events: LocalEvents,
+    extend: Option<NavExtend>,
 }
 
 impl EventStoreNav {
     /// Serve the note graph of `events`.
     #[must_use]
     pub const fn new(events: LocalEvents) -> Self {
-        Self { events }
+        Self {
+            events,
+            extend: None,
+        }
+    }
+
+    /// Serve the note graph of `events` with what `extend` adds, run
+    /// again for every call so each call reads one fresh snapshot.
+    #[must_use]
+    pub fn with_extend(events: LocalEvents, extend: NavExtend) -> Self {
+        Self {
+            events,
+            extend: Some(extend),
+        }
     }
 }
 
@@ -87,22 +106,55 @@ impl std::fmt::Debug for EventStoreNav {
 
 impl McpNavSource for EventStoreNav {
     fn graph(&self) -> Result<NavGraph, String> {
-        self.events
+        let notes = self
+            .events
             .note_navigation()
-            .map_err(|e| format!("projecting the note graph: {e:#}"))
+            .map_err(|e| format!("projecting the note graph: {e:#}"))?;
+        match &self.extend {
+            Some(extend) => extend(notes).map_err(|e| format!("adding the board view: {e:#}")),
+            None => Ok(notes),
+        }
     }
 }
 
 /// Runs `id nav`.
 ///
+/// This crate has no board store, so `--board-store` is refused here; the
+/// `id` binary runs [`cmd_nav_with`] with its board adapter instead.
+///
 /// # Errors
 ///
 /// When the snapshot or the event store cannot be read, the graph cannot
-/// be built, or the answer is a refusal (after printing it).
+/// be built, `--board-store` is given, or the answer is a refusal (after
+/// printing it).
 pub async fn cmd_nav(event_store: Option<PathBuf>, args: &NavArgs) -> anyhow::Result<()> {
+    if args.board_store.is_some() {
+        bail!("--board-store needs the board adapter of the id binary");
+    }
+    cmd_nav_with(event_store, args, |notes, _| Ok(notes)).await
+}
+
+/// Runs `id nav`, letting `extend` add to the event store's note graph
+/// before the request runs. The `id` binary passes its board adapter, so
+/// `--board-store` boards join the graph the one executor walks.
+///
+/// # Errors
+///
+/// As [`cmd_nav`], and whatever `extend` returns.
+pub async fn cmd_nav_with<F>(
+    event_store: Option<PathBuf>,
+    args: &NavArgs,
+    extend: F,
+) -> anyhow::Result<()>
+where
+    F: FnOnce(NavGraph, &NavArgs) -> anyhow::Result<NavGraph>,
+{
     let answer = match &args.graph {
         Some(path) => nav_answer(&read_graph(path)?, args)?,
-        None => store_answer(&open_events(event_store).await?, args)?,
+        None => {
+            let notes = open_events(event_store).await?.note_navigation()?;
+            graph_answer(&extend(notes, args)?, args)
+        }
     };
     if args.json {
         println!("{}", navigation_wire::to_json(&answer));
@@ -153,11 +205,36 @@ mod tests {
         "hidden": ["secret"]
     }"#;
 
+    /// Parses on a 32 MiB-stack thread. Building and matching the full
+    /// `Cli` tree overflows the 2 MiB stack a test thread gets by
+    /// default (#20645); `cli::tests` uses the same workaround for its
+    /// parse tests.
+    fn parse_cli(full: &[&str]) -> Cli {
+        let owned: Vec<String> = full.iter().map(ToString::to_string).collect();
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || Cli::parse_from(owned.iter().map(String::as_str)))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    /// [`parse_cli`], for argv that must be refused.
+    fn try_parse_cli(full: &[&str]) -> Result<Cli, clap::Error> {
+        let owned: Vec<String> = full.iter().map(ToString::to_string).collect();
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || Cli::try_parse_from(owned.iter().map(String::as_str)))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
     fn parse(argv: &[&str]) -> NavArgs {
         let mut full = vec!["id", "nav"];
         full.extend_from_slice(argv);
         full.extend_from_slice(&["--graph", "fixture.json"]);
-        match Cli::parse_from(full).command {
+        match parse_cli(&full).command {
             Some(Command::Nav(nav)) => nav,
             other => panic!("expected nav, got {other:?}"),
         }
@@ -204,7 +281,7 @@ mod tests {
     fn parse_store(argv: &[&str]) -> NavArgs {
         let mut full = vec!["id", "nav"];
         full.extend_from_slice(argv);
-        match Cli::parse_from(full).command {
+        match parse_cli(&full).command {
             Some(Command::Nav(nav)) => nav,
             other => panic!("expected nav, got {other:?}"),
         }
@@ -337,5 +414,67 @@ mod tests {
             args.to_request().edge_kinds,
             Some(vec![String::from("contains"), String::from("edited-as")])
         );
+    }
+
+    #[test]
+    fn board_store_flags_hang_together() {
+        let hash = "a".repeat(64);
+        let args = parse_store(&[
+            "neighbors",
+            &hash,
+            "--board-store",
+            "boards.sqlite",
+            "--board",
+            &hash,
+            "--hide",
+            &hash,
+            "--mute",
+            "ab",
+        ]);
+        assert_eq!(args.board_store, Some(PathBuf::from("boards.sqlite")));
+        assert_eq!(args.board.as_deref(), Some(hash.as_str()));
+        assert_eq!(args.hide, vec![hash.clone()]);
+        assert_eq!(args.mute, vec![String::from("ab")]);
+        // The board flags change which graph is walked, never the request.
+        assert_eq!(
+            args.to_request(),
+            parse_store(&["neighbors", &hash]).to_request()
+        );
+
+        let refused: [&[&str]; 4] = [
+            &["neighbors", "x", "--board-store", "boards.sqlite"],
+            &["neighbors", "x", "--board", &hash],
+            &["neighbors", "x", "--hide", &hash],
+            &[
+                "neighbors",
+                "x",
+                "--graph",
+                "g.json",
+                "--board-store",
+                "boards.sqlite",
+                "--board",
+                &hash,
+            ],
+        ];
+        for argv in refused {
+            let mut full = vec!["id", "nav"];
+            full.extend_from_slice(argv);
+            assert!(try_parse_cli(&full).is_err(), "{argv:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn this_crate_refuses_a_board_store_it_cannot_read() {
+        let hash = "a".repeat(64);
+        let args = parse_store(&[
+            "neighbors",
+            &hash,
+            "--board-store",
+            "boards.sqlite",
+            "--board",
+            &hash,
+        ]);
+        let error = cmd_nav(None, &args).await.unwrap_err();
+        assert!(format!("{error:#}").contains("--board-store"), "{error:#}");
     }
 }
