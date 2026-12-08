@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId,
     OperationLedger, OutboxEvent, OutboxHook, Reauthorizer,
 };
 use id::admission_gate::{
@@ -120,7 +120,13 @@ fn commit_closure_error_skips_outbox_and_leaves_operation_retryable() {
     assert_eq!(err.stage(), "commit");
     assert_eq!(err.class(), "commit_failed");
     assert_eq!(outbox_calls.load(Ordering::SeqCst), 0);
-    assert!(ledger.entry(&op_id).is_none());
+    // A commit failure keeps the ledger entry Admitted: the outcome is
+    // unknown and the operation stays resumable (production contract in
+    // id-store's admission pipeline and its commit-failure unit test).
+    let entry = ledger
+        .entry(&op_id)
+        .expect("failed-commit operation is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Admitted);
 
     // Retrying the same OperationId after the transient commit failure succeeds cleanly.
     let outcome = admission
