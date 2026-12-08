@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_core::id_shape::HashProfile;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519, signature_preimage};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
@@ -16,7 +16,7 @@ fn body_value_roundtrip_and_signature_preimage_are_deterministic() {
     let body = Body {
         domain: "id/cbor/test".to_string(),
         context: "tenant-a".to_string(),
-        subject: Some("item:1".to_string()),
+        subject: Some(ContentId::of_bytes(RAW, b"item:1").unwrap()),
         graph: None,
         predecessor: None,
         signer_id: "alice".to_string(),
