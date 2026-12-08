@@ -47,10 +47,7 @@
           "Add conflicting-plugin recording-listener integration test and preserve legitimate owning hooks.",
           "Read #3050 and #1858 acceptance, PR1874, and current hooks source before editing."
         ],
-        "exclude": [
-          "No production deploys",
-          "Do not reopen #1858"
-        ]
+        "exclude": ["No production deploys", "Do not reopen #1858"]
       },
       "acceptance": [
         "Scoped non-owner rewrite cannot be silent; logging names plugin/provider or rewrite is blocked.",
@@ -71,21 +68,14 @@
         "https://github.com/developing-today-forks/opencode/issues/1858",
         "https://github.com/developing-today-forks/opencode/issues/3050"
       ],
-      "context_refs": [
-        "https://github.com/developing-today/code/issues/13879"
-      ],
+      "context_refs": ["https://github.com/developing-today/code/issues/13879"],
       "dedupe": {
         "checked_at": "2026-12-06T03:54:00Z",
         "basis": "Public searches for #1858/#1874/ownership/scoped-hook/recording-listener and current main; related #2210/#2318/#2838 do not repair hooks ownership."
       },
       "priority_reason": "High: silent routing ownership bypass for scoped unrelated plugins; source-reproduced current-main boundary issue.",
       "timebox_minutes": 45,
-      "labels": [
-        "kind/bug",
-        "priority/high",
-        "effort/s",
-        "queue/queued"
-      ],
+      "labels": ["kind/bug", "priority/high", "effort/s", "queue/queued"],
       "max_attempts": 1000
     },
     "park_kind": null,
@@ -95,12 +85,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/s",
-      "kind/bug",
-      "priority/high",
-      "queue/queued"
-    ],
+    "labels": ["effort/s", "kind/bug", "priority/high", "queue/queued"],
     "labels_synced_at": "2026-12-06T03:55:18Z"
   },
   "notes": [],
