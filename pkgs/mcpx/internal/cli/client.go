@@ -670,15 +670,36 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// The log is append-only across daemons in this state directory, so
+	// remember where this spawn's output begins: the fast-fail below may
+	// only act on lines this child wrote, never a predecessor's.
+	var logOffset int64
+	if st, err := logFile.Stat(); err == nil {
+		logOffset = st.Size()
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start daemon: %w", err)
 	}
+	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 
 	deadline := time.Now().Add(c.set.Duration("autostart.connectTimeout"))
 	for time.Now().Before(deadline) {
 		if c.Ping(ctx) {
 			return nil
+		}
+		// A daemon that has already exited can never become ready, and
+		// when it said why on its way out (an invalid config, a refused
+		// collision) the whole connect timeout is pure wait: the two
+		// e2e config-rejection tests each paid the full 20s for this
+		// (#10471). Fail fast on that evidence. A child that exited
+		// silently proves nothing — a wrapper may have handed the
+		// daemon to a grandchild that is still starting — so with no
+		// new log output the wait runs to the deadline as before.
+		if !daemon.ProcessAlive(pid) {
+			if tail := c.logTailSince(logPath, logOffset); tail != "" {
+				return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, tail)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -693,11 +714,23 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tail, _ := os.ReadFile(logPath)
+	return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, c.logTailSince(logPath, 0))
+}
+
+// logTailSince returns the daemon log's content from byte offset on,
+// trimmed and capped at the autostart.logTail setting. EnsureDaemon's
+// fast-fail passes the offset recorded at spawn so it only ever acts on
+// (or quotes) lines the child it started wrote.
+func (c *Client) logTailSince(logPath string, offset int64) string {
+	b, err := os.ReadFile(logPath)
+	if err != nil || int64(len(b)) <= offset {
+		return ""
+	}
+	tail := b[offset:]
 	if max := c.set.Bytes("autostart.logTail"); int64(len(tail)) > max {
 		tail = tail[int64(len(tail))-max:]
 	}
-	return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, strings.TrimSpace(string(tail)))
+	return strings.TrimSpace(string(tail))
 }
 
 // Profile is the caller's profile selection, threaded onto every discovery
