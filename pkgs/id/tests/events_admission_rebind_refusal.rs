@@ -2,14 +2,13 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
     Reauthorizer,
 };
 use id::admission_gate::{
@@ -17,7 +16,7 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
+use id::event_store::EventStore;
 use id::events_admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
@@ -124,7 +123,8 @@ impl Reauthorizer for ToggleReauth {
 
 #[test]
 fn rebinding_committed_operation_id_to_new_event_is_refused() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_alice_bob(),
         ToggleReauth::new(),
@@ -134,7 +134,7 @@ fn rebinding_committed_operation_id_to_new_event_is_refused() {
     let admission = EventsAdmission::new(pipeline);
 
     let ev1 = signed_event(11, 0, None);
-    let ev2 = signed_event(11, 1, Some(ev1.hash));
+    let ev2 = signed_event(11, 1, Some(ev1.id));
     let env1 = carrier("alice", 11, TENANT_A, ev1.bytes.clone());
     let env2 = carrier("alice", 11, TENANT_A, ev2.bytes.clone());
 
