@@ -43,7 +43,7 @@ Groups and verbs (spec §6.1 tree; status as built):
   format   convert | verify
   inventory list | show | search | audit
   key      generate | inspect | import | export | escrow | restore | rotate
-  publish  plan | apply --bundle <dir> --staging-dir <dir> | verify (status deferred, production-gated)
+  publish  plan | apply | status --bundle <dir> --staging-dir <dir> | verify (local only; live publication gated)
   dns      plan | render | verify (offline CAA + TLSA/DANE change-sets)
   batch    validate | plan | apply | status (reviewed, all-or-nothing)
   trust    export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
@@ -1820,7 +1820,7 @@ fn bundle_cmd(args: &[String], json_out: bool) -> Result<i32> {
     }
 }
 
-// ---------------------------------------------------------------- publish (slice 1: plan + verify read-only)
+// ---------------------------------------------------------------- publish (plan/status/verify read-only; apply local staging)
 
 fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let verb = args.first().map(|s| s.as_str()).unwrap_or("");
@@ -1880,31 +1880,61 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
             }
             Ok(emit(json_out, format!("{text}"), value))
         }
-        "verify" => {
-            let p = parse_args(rest, &["bundle", "published-dir", "host"], &["json"])?;
-            let dir = p
-                .get("bundle")
-                .map(|s| s.to_string())
-                .or_else(|| p.positional(0).map(|s| s.to_string()))
-                .ok_or_else(|| CertError::usage("publish verify needs a bundle directory"))?;
-            let pub_dir = p
-                .get("published-dir")
-                .map(|s| s.to_string())
-                .or_else(|| p.positional(1).map(|s| s.to_string()))
-                .ok_or_else(|| {
-                    CertError::usage(
-                        "publish verify needs --published-dir <mirror> (read-only local check)",
-                    )
-                })?;
-            let req = crate::model::PublishVerifyRequest {
-                bundle: PathBuf::from(&dir),
-                published_dir: PathBuf::from(&pub_dir),
-                host: p.get("host").map(|s| s.to_string()),
+        "verify" | "status" => {
+            let req = if verb == "status" {
+                // Declare and validate the entire offline status command before any I/O.
+                // No positional/live target, output file, or ambient staging destination.
+                let p = parse_args(rest, &["bundle", "staging-dir"], &["json"])?;
+                if !p.positionals.is_empty() {
+                    return Err(CertError::usage(
+                        "publish status accepts only --bundle <dir> and --staging-dir <local-dir> [--json]; live endpoint targets are not supported",
+                    ));
+                }
+                for flag in ["bundle", "staging-dir"] {
+                    let values = p.all(flag);
+                    if values.len() != 1 || values[0].is_empty() || values[0].starts_with('-') {
+                        return Err(CertError::usage(format!(
+                            "publish status requires exactly one --{flag} <dir>"
+                        )));
+                    }
+                }
+                crate::model::PublishVerifyRequest {
+                    bundle: PathBuf::from(p.require("bundle", "publish status")?),
+                    published_dir: PathBuf::from(p.require("staging-dir", "publish status")?),
+                    host: None,
+                }
+            } else {
+                let p = parse_args(rest, &["bundle", "published-dir", "host"], &["json"])?;
+                let dir = p
+                    .get("bundle")
+                    .map(|s| s.to_string())
+                    .or_else(|| p.positional(0).map(|s| s.to_string()))
+                    .ok_or_else(|| CertError::usage("publish verify needs a bundle directory"))?;
+                let pub_dir = p
+                    .get("published-dir")
+                    .map(|s| s.to_string())
+                    .or_else(|| p.positional(1).map(|s| s.to_string()))
+                    .ok_or_else(|| {
+                        CertError::usage(
+                            "publish verify needs --published-dir <mirror> (read-only local check)",
+                        )
+                    })?;
+                crate::model::PublishVerifyRequest {
+                    bundle: PathBuf::from(&dir),
+                    published_dir: PathBuf::from(&pub_dir),
+                    host: p.get("host").map(|s| s.to_string()),
+                }
             };
             let report = crate::publish::verify_bundle(&req)?;
             let mut text = format!(
-                "Publish verify: {} against {}\n",
-                report.bundle, report.published_dir
+                "Publish {}: {} against {}\n",
+                if verb == "status" {
+                    "staging status"
+                } else {
+                    "verify"
+                },
+                report.bundle,
+                report.published_dir
             );
             for c in &report.checks {
                 text.push_str(&format!(
@@ -1952,14 +1982,12 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 serde_json::to_value(&report).map_err(|e| CertError::engine(e.to_string()))?;
             Ok(emit(json_out, text, value))
         }
-        "status" | "stage" | "check" | "commit" | "rollback" | "render" => {
-            Err(CertError::policy(format!(
-                "publish {verb} is deferred to a later production-gated slice (per the #9155 gate map): \
+        "stage" | "check" | "commit" | "rollback" | "render" => Err(CertError::policy(format!(
+            "publish {verb} is deferred to a later production-gated slice (per the #9155 gate map): \
                  live endpoint publication remains unavailable; local staging apply has no network path"
-            )))
-        }
+        ))),
         other => Err(CertError::usage(format!(
-            "unknown publish verb '{other}' (plan | verify; apply | status are a later gated slice)"
+            "unknown publish verb '{other}' (plan | apply | status | verify; local only, live publication gated)"
         ))),
     }
 }
@@ -2280,8 +2308,8 @@ fn list_cmd(args: &[String], json_out: bool, want: BundleType) -> Result<i32> {
 
 const NOT_BUILT: &[(&str, &str)] = &[
     (
-        "publish status",
-        "live AIA/CDP publication status (production-gated; local staging apply is supported)",
+        "publish live publication/status",
+        "live AIA/CDP publication and status (production-gated; local staging apply/status are supported)",
     ),
     (
         "key escrow/restore",
@@ -2302,7 +2330,7 @@ fn explain_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let body = match topic {
         "overview" => {
             "fleet cert implements the §6.1 command tree's core: root, issuer, leaf, ocsp, \
-chain, revoke, crl, bundle, inventory (list | show | search | audit, read-only), publish (plan | verify read-only), trust (export | stage | ack | activate | retire | status — the §3.5 trust bundle and the broker-client trust store, BT-2), profile, algorithms, explain, doctor. Signing is library-first (§6.4): \
+chain, revoke, crl, bundle, inventory (list | show | search | audit, read-only), publish (plan | status | verify read-only, apply local staging only), trust (export | stage | ack | activate | retire | status — the §3.5 trust bundle and the broker-client trust store, BT-2), profile, algorithms, explain, doctor. Signing is library-first (§6.4): \
 the CLI is a thin shell over the fleet-cert crate. Cross-signing is policy data \
 (§§3.2/24.2), time is Gregorian calendar arithmetic (§5.4), and ML-DSA-44 is a \
 first-class algorithm with RFC 9881 identifiers. Topics: signer-source, \
@@ -2421,7 +2449,7 @@ fn doctor_cmd(_args: &[String], json_out: bool) -> Result<i32> {
         "  openssl (independent validator): {}\n",
         openssl.as_deref().unwrap_or("not found")
     ));
-    text.push_str("  built: root, issuer (create/renew/rotate/inspect/list), leaf (issue/renew/inspect/list), key (generate/inspect/import/export public/rotate), format (convert/verify: PEM/DER certificate+key, PKCS#12, JWK), chain, revoke, crl, bundle (inspect), inventory (list/show/search/audit read-only), publish (plan/verify read-only, apply to local staging), dns (plan/render/verify offline), batch (validate/plan/apply/status), trust (export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan), profile (list/show/validate/scaffold), algorithms (list/describe/benchmark/doctor), explain, doctor\n");
+    text.push_str("  built: root, issuer (create/renew/rotate/inspect/list), leaf (issue/renew/inspect/list), key (generate/inspect/import/export public/rotate), format (convert/verify: PEM/DER certificate+key, PKCS#12, JWK), chain, revoke, crl, bundle (inspect), inventory (list/show/search/audit read-only), publish (plan/status/verify read-only, apply to local staging), dns (plan/render/verify offline), batch (validate/plan/apply/status), trust (export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan), profile (list/show/validate/scaffold), algorithms (list/describe/benchmark/doctor), explain, doctor\n");
     text.push_str("  not built yet (tracked as child issues under #9157):\n");
     for (name, what) in NOT_BUILT {
         text.push_str(&format!("    {name} — {what}\n"));
@@ -2429,7 +2457,7 @@ fn doctor_cmd(_args: &[String], json_out: bool) -> Result<i32> {
     let value = json!({
         "engine_self_test": algo_results.iter().map(|(i, ok)| json!({"algorithm": i.name, "ok": ok})).collect::<Vec<_>>(),
         "openssl": openssl,
-        "built": ["root", "root-renew", "root-rotate", "root-replace", "issuer", "issuer-replace", "issuer-renew", "issuer-rotate", "leaf", "leaf-renew", "leaf-rotate", "key-generate/inspect", "format-convert/verify", "chain", "revoke", "crl", "bundle-inspect", "inventory-list/show/search/audit", "publish-plan/apply-staging/verify", "dns-plan/render/verify", "batch-validate/plan/apply/status", "trust-export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan", "profile-list/show/validate/scaffold", "algorithms-list/describe/benchmark/doctor", "explain", "doctor"],
+        "built": ["root", "root-renew", "root-rotate", "root-replace", "issuer", "issuer-replace", "issuer-renew", "issuer-rotate", "leaf", "leaf-renew", "leaf-rotate", "key-generate/inspect", "format-convert/verify", "chain", "revoke", "crl", "bundle-inspect", "inventory-list/show/search/audit", "publish-plan/apply-staging/status-staging/verify", "dns-plan/render/verify", "batch-validate/plan/apply/status", "trust-export/stage/ack/activate/retire/status/inspect/pin/verify/install-plan", "profile-list/show/validate/scaffold", "algorithms-list/describe/benchmark/doctor", "explain", "doctor"],
         "not_built": NOT_BUILT.iter().map(|(n, w)| json!({"surface": n, "scope": w})).collect::<Vec<_>>(),
     });
     let code = emit(json_out, text, value);
