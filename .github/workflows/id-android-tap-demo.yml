@@ -25,10 +25,10 @@ jobs:
     env:
       ID_TAP_DEMO_OUT: ${{ github.workspace }}/id-android-tap-demo
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Keep Gradle's dependency downloads between runs: Maven Central
       # rate-limits runners, and a warm cache asks it for nothing.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.gradle/caches
@@ -63,7 +63,7 @@ jobs:
         run: cat "$ID_TAP_DEMO_OUT/evidence.md" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "no evidence written"
       - name: Keep the screenshots and logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: id-android-tap-demo
           path: id-android-tap-demo/

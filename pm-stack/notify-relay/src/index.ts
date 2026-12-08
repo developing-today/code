@@ -427,9 +427,7 @@ export class PmNotify {
       state = await this.flushNotify(state, false);
       await this.save(state);
       const record =
-        [...state.notifyDeliveries]
-          .reverse()
-          .find((delivery) => delivery.eventId === parsed.value.eventId) ?? null;
+        [...state.notifyDeliveries].reverse().find((delivery) => delivery.eventId === parsed.value.eventId) ?? null;
       return json({
         ok: true,
         outcome: record?.outcome ?? "held",
