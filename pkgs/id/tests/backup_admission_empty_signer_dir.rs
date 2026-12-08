@@ -87,7 +87,10 @@ impl Reauthorizer for AllowReauth {
 fn backup_admission_empty_signer_directory_denies_all() {
     let mut store = BackupStore::new();
     let gate = AdmissionGate::new(
-        GatePolicy::admitting([BACKUP_DOMAIN.to_string()]),
+        GatePolicy::admitting([
+            BACKUP_UPLOAD_DOMAIN.to_string(),
+            BACKUP_DELETE_DOMAIN.to_string(),
+        ]),
         StaticSignerDirectory::new(),
         ScopeBindingAuthorizer,
     );
@@ -99,6 +102,10 @@ fn backup_admission_empty_signer_directory_denies_all() {
     );
     let admission = BackupAdmission::new(pipeline);
 
-    let env = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, upload_payload("snap-ed", b"data"));
-    assert!(admission.admit(&mut store, op("bk-ed-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    let alice = signing_key(11);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob = valid_blob(62);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
+    let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
+    assert!(admission.admit_upload(&mut store, op("bk-ed-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).is_err());
 }
