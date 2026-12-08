@@ -94,11 +94,17 @@ fn backup_admission_enforces_cross_tenant_isolation() {
     );
     let admission = BackupAdmission::new(pipeline);
 
-    let ea = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, upload_payload("snap-a", b"aaa"));
-    let eb = carrier_domain(BACKUP_DOMAIN, "alice", 11, "tenant-b", upload_payload("snap-b", b"bbb"));
+    let alice = signing_key(11);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob_a = valid_blob(62);
+    let blob_b = valid_blob(63);
+    let sig_a = sign_upload(&alice, &blob_a, 1).unwrap();
+    let sig_b = sign_upload(&alice, &blob_b, 2).unwrap();
+    let ea = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob_a);
+    let eb = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, "tenant-b", blob_b);
 
-    assert!(admission.admit(&mut store, op("bk-mt-b1"), &ea, &ctx("alice", "tenant-b")).is_err());
-    assert!(admission.admit(&mut store, op("bk-mt-b2"), &eb, &ctx("alice", TENANT_A)).is_err());
-    assert!(admission.admit(&mut store, op("bk-mt-ok1"), &ea, &ctx("alice", TENANT_A)).is_ok());
-    assert!(admission.admit(&mut store, op("bk-mt-ok2"), &eb, &ctx("alice", "tenant-b")).is_ok());
+    assert!(admission.admit_upload(&mut store, op("bk-mt-b1"), &ea, &alice_pub, 1, &sig_a, &ctx("alice", "tenant-b"), 1000).is_err());
+    assert!(admission.admit_upload(&mut store, op("bk-mt-b2"), &eb, &alice_pub, 2, &sig_b, &ctx("alice", TENANT_A), 1000).is_err());
+    assert!(admission.admit_upload(&mut store, op("bk-mt-ok1"), &ea, &alice_pub, 1, &sig_a, &ctx("alice", TENANT_A), 1000).is_ok());
+    assert!(admission.admit_upload(&mut store, op("bk-mt-ok2"), &eb, &alice_pub, 2, &sig_b, &ctx("alice", "tenant-b"), 1000).is_ok());
 }
