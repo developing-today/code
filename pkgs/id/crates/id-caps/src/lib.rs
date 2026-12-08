@@ -17,6 +17,7 @@ pub mod agent_delegation;
 pub mod agent_majority;
 pub mod agent_quota_ledger;
 pub mod app_level;
+pub mod cap_agreement;
 pub mod cap_baseline;
 pub mod cap_class;
 pub mod cap_diff;
