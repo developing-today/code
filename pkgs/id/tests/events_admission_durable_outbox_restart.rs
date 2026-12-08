@@ -131,7 +131,8 @@ fn events_admission_durable_outbox_recovers_after_restart() {
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
     {
-        let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+        let storage = MemStorage::default();
+        let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
         let mut p = AdmissionPipeline::new(
             gate_events(),
             Arc::new(AllowReauth),
@@ -152,6 +153,6 @@ fn events_admission_durable_outbox_recovers_after_restart() {
     );
     p.register_outbox(Arc::new(FlakyOut(HookId::new("ev-dob").unwrap(), Arc::new(AtomicBool::new(false)), cnt.clone())));
     let admission = EventsAdmission::new(p);
-    assert!(admission.pipeline().retry_outbox(&op("ev-dob-1")).unwrap().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
