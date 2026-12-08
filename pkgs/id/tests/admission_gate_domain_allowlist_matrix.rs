@@ -54,7 +54,17 @@ fn admission_gate_domain_allowlist_matrix_enforced() {
         assert!(gate.admit(&env, &c).is_ok());
     }
     for denied in ["id.gamma.v1", "id.alpha.v2", ""] {
-        let env = signed_env(denied, "alice", &k, "tenant-a", b"no".to_vec());
+        // Envelope::sign rejects an empty domain at sign time, so the
+        // empty-domain row is signed with a non-admitted domain and its
+        // body domain is set to "" afterwards (integrator fix, lane
+        // W3-1F; same construction as the wrong-suite oracle).
+        let env = if denied.is_empty() {
+            let mut e = signed_env("id.gamma.v1", "alice", &k, "tenant-a", b"no".to_vec());
+            e.body.domain = String::new();
+            e
+        } else {
+            signed_env(denied, "alice", &k, "tenant-a", b"no".to_vec())
+        };
         assert!(gate.admit(&env, &c).is_err());
     }
 }
