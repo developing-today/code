@@ -864,6 +864,15 @@ pub enum MetaRequest {
     /// (#2147), with live addresses. OPERATOR-ONLY, like
     /// [`MetaRequest::Publish`]: the live set is operator state.
     ListPublications,
+    /// Register complete content by hash, archiving a different destination.
+    /// No mutable staging filename is consulted or cleaned up (#20214).
+    /// Appended to preserve all existing postcard request discriminants.
+    PutReplacing {
+        /// Destination name.
+        filename: String,
+        /// Exact uploaded content to install.
+        hash: Hash,
+    },
 }
 
 impl MetaRequest {
@@ -872,6 +881,7 @@ impl MetaRequest {
         matches!(
             self,
             Self::Put { .. }
+                | Self::PutReplacing { .. }
                 | Self::Delete { .. }
                 | Self::Rename { .. }
                 | Self::Copy { .. }
@@ -1463,6 +1473,14 @@ impl MetaProtocol {
                     message: e.to_string(),
                 },
             },
+            MetaRequest::PutReplacing { filename, hash } => {
+                match ops.put_replacing(&filename, hash).await {
+                    Ok(()) => MetaResponse::Put { success: true },
+                    Err(e) => MetaResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
             MetaRequest::Get { filename } => {
                 get_file_lookup(self.store.tags().get(&filename).await)
             }
@@ -2660,6 +2678,13 @@ mod tests {
                     replace: false,
                 },
                 15,
+            ),
+            (
+                MetaRequest::PutReplacing {
+                    filename: s.clone(),
+                    hash: h,
+                },
+                19,
             ),
         ];
         for (req, idx) in &requests {
