@@ -110,6 +110,47 @@ build under the ID programme — it is not built into this deployment.
 
 ## Deployment record
 
-- 2026-12-07: first deployment. (Filled in on the landing PR with
-  the deployed commit, image digest, and the outside verification
-  results.)
+- 2026-12-07: first deployment, live at
+  https://id-explorer.developing-today.workers.dev.
+  - Landed by PR #20765 (merge `4d5a327a8`), with three fix PRs from
+    the first CI runs: #20771 (web build stage mirrors the whole
+    pkgs/id tree — the web build imports pkgs/id/browser and reads
+    pkgs/id/contract), #20772 (the workflow prefers the dedicated
+    CLOUDFLARE_CONTAINERS_TOKEN repository secret — the shared
+    CLOUDFLARE_API_TOKEN cannot mint registry push credentials),
+    #20773 (wrangler resolved from the package devDependencies).
+    First fully green pipeline run: Actions 47990777951 on merge
+    `dd14af7d0`; image `id-explorer:v1` in the account registry;
+    container application `id-explorer-idexplorercontainer`.
+  - Exposure: Cloudflare Access application "ID Explorer"
+    (`4ccb47c9-0137-41ab-8c82-3306fc06a135`) on the workers.dev
+    hostname, single policy "Drew only" (allow
+    drewrypope@gmail.com), in front of the id token gate
+    (ID_WEB_TOKEN Worker secret, passed to the container as its
+    ID_WEB_TOKEN env var; the value is stored by name in Bitwarden
+    as `id-explorer.web-token`). Sign-in: pass Access with the
+    Google account, then open the site once with `?token=<value>`
+    appended; the `id_token` cookie carries it from there.
+  - Verified from the outside (2026-12-08 ~05:20 UTC): GET /version
+    reports the deployed commit; an unauthenticated request to the
+    app is answered 401 by the token gate (and is now 302'd by
+    Access before it even gets there); with the cookie the explorer
+    UI serves (HTTP 200, "ID Default View"), the JS bundle
+    (/assets/main.<hash>.js, ~3.6 MB) and CSS serve, /sw.js serves,
+    and the /ws/tags WebSocket upgrades (101 Switching Protocols).
+  - iroh connectivity works: minutes after first boot the node's
+    peers page listed a peer discovered via gossip, last seen
+    seconds earlier — the container reaches the relay/discovery
+    network and participates. Expect a small peer count; the
+    network is small.
+  - Persistence — verified empirically, it does NOT persist: a
+    marker file created through the UI (`persistence-probe.txt`)
+    was gone after the container slept (sleepAfter 10m, instance
+    count 0) and cold-started again; the store read "No files
+    stored yet." Node identity and store reset on every container
+    restart, as the Persistence section above says. (The check ran
+    through a temporary Access service token + policy, both deleted
+    immediately after; the app is back to the single Drew-only
+    policy.)
+  - Follow-up filed: #20766, the multi-tenant design under epic
+    #2056 (see Target architecture above).
