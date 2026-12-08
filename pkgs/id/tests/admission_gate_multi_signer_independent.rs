@@ -51,7 +51,7 @@ fn three_registered_signers_admit_own_and_refuse_cross_signer_spoofing() {
     );
 
     for (name, seed) in signers {
-        let env = make_env(DOMAIN, name, &key(seed), "tenant-a", b"own".to_vec());
+        let env = signed_env(DOMAIN, name, &key(seed), "tenant-a", b"own".to_vec());
         let ok_ctx = AdmissionContext::new(name, "tenant-a", "admission:write").unwrap();
         assert!(gate.admit(&env, &ok_ctx).is_ok());
 
