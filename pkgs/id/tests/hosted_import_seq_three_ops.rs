@@ -169,7 +169,7 @@ fn hosted_three_sequential_operations_produce_distinct_receipts_and_ledger_entri
             .unwrap()
         else { panic!("expected Committed"); };
         assert!(ledger.entry(&op).is_some());
-        ids.push(receipt.envelope_id);
+        ids.push(*receipt.envelope_id());
     }
     assert_ne!(ids[0], ids[1]);
     assert_ne!(ids[1], ids[2]);
