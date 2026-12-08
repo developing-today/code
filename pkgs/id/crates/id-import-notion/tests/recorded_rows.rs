@@ -7,6 +7,120 @@ use id_import_notion::{
 };
 use tempfile::tempdir;
 
+fn recorded_manifest() -> Manifest {
+    let database: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/database.json")).unwrap();
+    let sources: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/rows_data_sources.json")).unwrap();
+    let rows: serde_json::Value = serde_json::from_str(include_str!("fixtures/rows.json")).unwrap();
+    let mut results = vec![database];
+    for source in ["source-alpha", "source-beta"] {
+        results.extend(rows[source].as_array().unwrap().iter().cloned());
+    }
+    let inventory = Inventory::from_recorded_responses(
+        &[serde_json::json!({"object":"list","results":results,"has_more":false})],
+        &BTreeMap::from([(
+            "db-alpha".into(),
+            sources["results"].as_array().unwrap().clone(),
+        )]),
+        vec!["db-alpha".into()],
+        BTreeMap::new(),
+        None,
+    )
+    .unwrap();
+    let mut manifest = Manifest::new(
+        "workspace-alpha".into(),
+        vec!["api".into()],
+        NOTION_API_VERSION.into(),
+        inventory,
+    )
+    .unwrap();
+    manifest
+        .assign_page_identities(&mut |id| Ok(format!("note-{id}")))
+        .unwrap();
+    manifest
+        .assign_database_identities(&mut |id| Ok(format!("note-{id}")))
+        .unwrap();
+    manifest
+}
+
+/// Oracle: the two-page offline corpus contains a target absent from the
+/// inline value. Refusal must leave the entire manifest (including any prior
+/// conversion and checkpoint) exactly equal to its pre-conversion snapshot.
+#[test]
+fn incomplete_relation_refuses_conversion_without_mutating_manifest() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/relation_property_pages.json")).unwrap();
+    let pages = fixture["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0]["response"]["has_more"], true);
+    assert_eq!(pages[0]["response"]["next_cursor"], "relation-next");
+    assert!(
+        pages[1]["request"]
+            .as_str()
+            .unwrap()
+            .contains("start_cursor=relation-next")
+    );
+    assert_eq!(pages[1]["response"]["has_more"], false);
+    assert!(pages[1]["response"]["next_cursor"].is_null());
+    assert_eq!(fixture["inline_value"]["relation"][0]["id"], "row-b1");
+    assert_eq!(
+        pages[1]["response"]["results"][0]["relation"]["id"],
+        "row-b2"
+    );
+
+    // Both a first conversion and replacement of an existing record must
+    // fail closed; unrelated row records must also remain untouched.
+    for previously_converted in [false, true] {
+        let mut manifest = recorded_manifest();
+        convert_row(&mut manifest, "row-a2").unwrap();
+        if previously_converted {
+            convert_row(&mut manifest, "row-a1").unwrap();
+        } else {
+            manifest
+                .record_progress("row-a1", Stage::Content, Outcome::Clean, None)
+                .unwrap();
+        }
+        manifest.inventory.objects.get_mut("row-a1").unwrap().source["properties"]["Linked"] =
+            fixture["inline_value"].clone();
+        let before = manifest.clone();
+        let err = convert_row(&mut manifest, "row-a1").unwrap_err();
+        let message = err.to_string();
+        for detail in [
+            "row-a1",
+            "linked",
+            "has_more",
+            "/v1/pages/row-a1/properties/linked",
+        ] {
+            assert!(message.contains(detail), "{message}");
+        }
+        assert_eq!(
+            manifest, before,
+            "previously_converted={previously_converted}"
+        );
+        assert_eq!(
+            manifest.objects["row-a1"].stage,
+            before.objects["row-a1"].stage
+        );
+    }
+}
+
+/// Oracle: absent and explicitly false completeness flags produce identical
+/// conversions, including typed targets and both externalisation reasons.
+#[test]
+fn complete_relation_with_absent_or_false_flag_has_identical_conversion() {
+    let mut explicit = recorded_manifest();
+    let expected = convert_row(&mut explicit, "row-a2").unwrap();
+    let mut absent = recorded_manifest();
+    absent.inventory.objects.get_mut("row-a2").unwrap().source["properties"]["Linked"]
+        .as_object_mut()
+        .unwrap()
+        .remove("has_more");
+    assert_eq!(convert_row(&mut absent, "row-a2").unwrap(), expected);
+    assert_eq!(expected.references.len(), 1);
+    assert_eq!(expected.externalised.len(), 2);
+}
+
 /// Design §8 check 8, second half, plus the check-2 relation subset,
 /// over the multi-source fixture database (db-alpha, sources alpha +
 /// beta): every row's claims validate against its own source's schema
