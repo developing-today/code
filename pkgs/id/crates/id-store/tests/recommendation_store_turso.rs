@@ -31,7 +31,7 @@ use id_store::recommendation_object::{
     Candidate, ParentSpec, RecommendationSnapshot, RetentionClass, RetentionPolicy,
 };
 use id_store::recommendation_store::{
-    MemoryBackend, Principal, RecommendationStore, RecordBackend, StoreError,
+    IdempotencyKey, MemoryBackend, Principal, RecommendationStore, RecordBackend, StoreError,
 };
 use id_store::recommendation_turso_store::TursoRecordBackend;
 use id_store::turso::{PipelineTransport, TursoError};
@@ -41,12 +41,15 @@ use id_store::turso::{PipelineTransport, TursoError};
 #[derive(Clone, Debug)]
 struct SqliteTransport {
     db: Arc<Mutex<rusqlite::Connection>>,
+    // One boundary response can be lost, before or after SQL execution.
+    boundary_fault: Arc<Mutex<Option<(&'static str, bool)>>>,
 }
 
 impl SqliteTransport {
     fn file(path: &PathBuf) -> Self {
         Self {
             db: Arc::new(Mutex::new(rusqlite::Connection::open(path).unwrap())),
+            boundary_fault: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -181,6 +184,17 @@ impl PipelineTransport for SqliteTransport {
             match item.get("type").and_then(Json::as_str) {
                 Some("execute") => {
                     let stmt = item.get("stmt").cloned().unwrap_or(Json::Null);
+                    let mut fault = self.boundary_fault.lock().unwrap();
+                    let inject = fault.as_ref().is_some_and(|(sql, _)| {
+                        stmt.get("sql").and_then(Json::as_str) == Some(*sql)
+                    });
+                    if inject {
+                        let (_, execute_first) = fault.take().unwrap();
+                        if execute_first {
+                            self.execute(&db, &stmt);
+                        }
+                        return Err(TursoError::Protocol("injected boundary failure".to_owned()));
+                    }
                     results.push(self.execute(&db, &stmt));
                 }
                 Some("close") => {
@@ -364,4 +378,234 @@ fn reopen_reads_back_the_same_snapshot_and_pages() {
         reopened.snapshot(&user("tenant-b"), &id),
         Err(StoreError::NotFound)
     );
+}
+
+#[test]
+fn receipt_failures_roll_back_every_mutation_and_survive_reopen() {
+    // Oracle: the complete pre-operation records (including generations) and
+    // counter are unchanged on failure, both live and after reopening. Retry
+    // commits once, and replay neither mutates records nor advances the counter.
+    for scenario in ["place", "release", "compare", "uncompare", "delete"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rec.db");
+        let transport = SqliteTransport::file(&path);
+        let mut store = RecommendationStore::open(
+            TursoRecordBackend::open(transport.clone()).unwrap(),
+            policy(),
+        );
+        let mut principal = user("tenant-a");
+        principal.admin = true;
+        let before = sign(spec("tenant-a", 100, RetentionClass::HotIntermediate));
+        let after = sign(spec("tenant-a", 101, RetentionClass::HotIntermediate));
+        let id = store
+            .admit_parent(&principal, before.envelope.clone())
+            .unwrap();
+        let after_id = store
+            .admit_parent(&principal, after.envelope.clone())
+            .unwrap();
+        let page = before
+            .sign_page(
+                before.first_cursor(),
+                "ranker",
+                &SigningKey::from_bytes(&[1; 32]),
+            )
+            .unwrap();
+        store.admit_page(&principal, page.envelope).unwrap();
+        if scenario == "release" || scenario == "delete" {
+            store
+                .set_legal_hold(
+                    &principal,
+                    &IdempotencyKey("setup".to_owned()),
+                    &id,
+                    scenario == "release",
+                    None,
+                )
+                .unwrap();
+        }
+        let comparison = if scenario == "uncompare" {
+            Some(
+                store
+                    .compare(
+                        &principal,
+                        &IdempotencyKey("setup".to_owned()),
+                        &id,
+                        &after_id,
+                    )
+                    .unwrap(),
+            )
+        } else {
+            None
+        };
+        let old_hold = store.legal_hold(&principal, &id).unwrap();
+        let key = IdempotencyKey(format!("failed-{scenario}"));
+        let mutate =
+            |store: &mut RecommendationStore<DurableBackend>| -> Result<String, StoreError> {
+                match scenario {
+                    "place" | "release" => store
+                        .set_legal_hold(
+                            &principal,
+                            &key,
+                            &id,
+                            scenario == "place",
+                            old_hold.generation,
+                        )
+                        .map(|result| result.to_string()),
+                    "compare" => store
+                        .compare(&principal, &key, &id, &after_id)
+                        .map(|result| format!("{result:?}")),
+                    "uncompare" => store
+                        .release_comparison(&principal, &key, comparison.as_ref().unwrap())
+                        .map(|result| result.to_string()),
+                    "delete" => store
+                        .delete(&principal, &key, &id)
+                        .map(|result| result.to_string()),
+                    _ => unreachable!(),
+                }
+            };
+        let backend = store.into_backend();
+        let original = backend.scan("").unwrap();
+        let counter = |transport: &SqliteTransport| -> i64 {
+            transport
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT value FROM recommendation_meta WHERE name = 'next_generation'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let original_counter = counter(&transport);
+        let mut store = RecommendationStore::open(backend, policy());
+        transport
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_receipt BEFORE INSERT ON recommendation_records
+             WHEN instr(NEW.key, '/i/') > 0
+             BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END;",
+            )
+            .unwrap();
+        assert_eq!(
+            mutate(&mut store),
+            Err(StoreError::Unavailable),
+            "{scenario}"
+        );
+        assert_eq!(
+            store.legal_hold(&principal, &id).unwrap(),
+            old_hold,
+            "{scenario}"
+        );
+        let backend = store.into_backend();
+        assert_eq!(backend.scan("").unwrap(), original, "{scenario}");
+        assert_eq!(counter(&transport), original_counter, "{scenario}");
+        drop(backend);
+        drop(transport);
+
+        let transport = SqliteTransport::file(&path);
+        let backend = TursoRecordBackend::open(transport.clone()).unwrap();
+        assert_eq!(backend.scan("").unwrap(), original, "reopen {scenario}");
+        assert_eq!(counter(&transport), original_counter, "reopen {scenario}");
+        transport
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER reject_receipt")
+            .unwrap();
+        let mut store = RecommendationStore::open(backend, policy());
+        let result = mutate(&mut store).unwrap();
+        let backend = store.into_backend();
+        let committed = backend.scan("").unwrap();
+        let receipt_suffix = format!("/i/{}", hex::encode(&key.0));
+        assert!(
+            committed
+                .iter()
+                .any(|(key, _)| key.ends_with(&receipt_suffix))
+        );
+        let committed_counter = counter(&transport);
+        let mut store = RecommendationStore::open(backend, policy());
+        assert_eq!(mutate(&mut store).unwrap(), result, "replay {scenario}");
+        assert_eq!(
+            store.into_backend().scan("").unwrap(),
+            committed,
+            "replay {scenario}"
+        );
+        assert_eq!(counter(&transport), committed_counter, "replay {scenario}");
+    }
+}
+
+#[test]
+fn transaction_rolls_back_prior_deletes_when_a_later_delete_fails() {
+    // Oracle: a real SQLite trigger aborts the second delete; the first record
+    // and its generation must be restored, not just the failing record.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rec.db");
+    let transport = SqliteTransport::file(&path);
+    let mut backend = TursoRecordBackend::open(transport.clone()).unwrap();
+    let first = backend.put("a", None, vec![1]).unwrap();
+    let second = backend.put("b", None, vec![2]).unwrap();
+    let original = backend.scan("").unwrap();
+    transport
+        .db
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_delete BEFORE DELETE ON recommendation_records
+         WHEN OLD.key = 'b' BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        backend.transaction(|backend| {
+            backend.delete("a", first)?;
+            backend.delete("b", second)
+        }),
+        Err(StoreError::Unavailable)
+    );
+    assert_eq!(backend.scan("").unwrap(), original);
+    drop(backend);
+    drop(transport);
+    assert_eq!(open_backend(&path).scan("").unwrap(), original);
+}
+
+#[test]
+fn ambiguous_boundaries_poison_the_backend_until_reopen() {
+    // Oracle: no operation may reuse an ambiguously terminated session. A lost
+    // COMMIT response can mean committed data; reopen observes SQLite's truth.
+    for (boundary, execute_first) in [
+        ("BEGIN", true),
+        ("COMMIT", false),
+        ("COMMIT", true),
+        ("ROLLBACK", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rec.db");
+        let transport = SqliteTransport::file(&path);
+        let mut backend = TursoRecordBackend::open(transport.clone()).unwrap();
+        *transport.boundary_fault.lock().unwrap() = Some((boundary, execute_first));
+        let result = backend.transaction(|backend| {
+            backend.put("a", None, vec![1])?;
+            if boundary == "ROLLBACK" {
+                Err(StoreError::Stale)
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result, Err(StoreError::Unavailable));
+        assert_eq!(backend.get("a"), Err(StoreError::Unavailable));
+        assert_eq!(backend.scan(""), Err(StoreError::Unavailable));
+        assert_eq!(
+            backend.put("b", None, vec![2]),
+            Err(StoreError::Unavailable)
+        );
+        assert_eq!(backend.delete("a", 1), Err(StoreError::Unavailable));
+        drop(backend);
+        drop(transport);
+        let reopened = open_backend(&path);
+        assert_eq!(
+            reopened.get("a").unwrap().is_some(),
+            boundary == "COMMIT" && execute_first
+        );
+    }
 }
