@@ -11,6 +11,8 @@
 // namespace. There is no unrestricted fallback: any failure to obtain
 // the restricted namespace fails closed before any object is touched.
 
+import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
+
 export const SUPPORTED_JURISDICTIONS = ["us", "eu", "fedramp"] as const;
 export type Jurisdiction = (typeof SUPPORTED_JURISDICTIONS)[number];
 
@@ -91,6 +93,37 @@ export interface ObjectNamespaceLike {
   jurisdiction(j: string): ObjectNamespaceLike;
   idFromName(name: string): unknown;
   get(id: unknown): { fetch(req: Request): Promise<Response> };
+}
+
+/** A Workers for Platforms dispatch namespace. Each script carries
+ * only its tenant's D1 binding. */
+export interface TenantWorkerNamespaceLike {
+  get(scriptName: string): { fetch(req: Request): Promise<Response> };
+}
+
+/** Select the tenant User Worker only from the D1 id read from the
+ * central tenancy registry. There is no shared-UserDO fallback when
+ * a D1 Worker is missing. */
+export function tenantWorkerStub(
+  ns: TenantWorkerNamespaceLike | undefined,
+  databaseId: string,
+): { fetch(req: Request): Promise<Response> } {
+  let scriptName: string;
+  try {
+    scriptName = tenantWorkerScriptName(databaseId);
+  } catch {
+    throw new FailClosed(503, "invalid_tenant_database_id", "tenant D1 database id is invalid; failing closed");
+  }
+  if (!ns || typeof ns.get !== "function") {
+    throw new FailClosed(503, "tenant_worker_unavailable", "tenant D1 Worker namespace is not configured; failing closed");
+  }
+  try {
+    const stub = ns.get(scriptName);
+    if (!stub || typeof stub.fetch !== "function") throw new Error("missing fetch stub");
+    return stub;
+  } catch {
+    throw new FailClosed(503, "tenant_worker_unavailable", "tenant D1 Worker binding is unavailable; failing closed");
+  }
 }
 
 // Obtain the stub for (bindingId, jurisdiction) from the restricted

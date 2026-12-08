@@ -29,7 +29,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | asteroids      | Real-time input at rendering rate                                                                                             |
 | space-invaders | Real-time input at rendering rate                                                                                             |
 | pacifism       | Real-time input at rendering rate                                                                                             |
-| decks          | Markdown slide parsing and bounded navigation; not a playing-card engine                                                                                   |
+| decks          | Markdown slide parsing and bounded navigation; not a playing-card engine                                                      |
 | cells          | Simulation at cellular scale                                                                                                  |
 | colony         | Simulation at cellular scale                                                                                                  |
 | orbit          | Simulation at orbital scale                                                                                                   |
@@ -42,25 +42,25 @@ order. The hidden-information group is the catalogue's most important
 gap: it is the one classic property with no witness in the current
 tree, and it is a security property, not a gameplay one.
 
-| App                                          | Property it will prove                                                           |
-| -------------------------------------------- | -------------------------------------------------------------------------------- |
-| four-function calculator                     | Pure computation at level 0; the first memo-cache citizen (IDEA-0474)            |
-| solitaire                                    | Single-player completeness: a full game with no second writer                    |
-| dice family (pig, yahtzee-style, backgammon) | Randomness audit: seed and journal make every roll auditable after the fact      |
-| poker (one variant)                          | Hidden information: a client cannot read what its capability does not grant      |
-| blackjack                                    | Hidden information (dealer state)                                                |
-| mastermind                                   | Hidden information (the codemaker's secret)                                      |
-| battleship                                   | Hidden information (fleet placement)                                             |
-| unit/currency converter                      | Fetch-impure computation with declared sources and capture lifetimes (IDEA-0473) |
-| programmer's calculator                      | Exact integer/bit semantics: the Wasm determinism witness (IDEA-0472)            |
-| go (9×9 first)                               | Turn-taking over shared state at board scale                                     |
-| reversi                                      | Turn-taking over shared state                                                    |
-| snake                                        | Real-time input at rendering rate                                                |
-| breakout                                     | Real-time input at rendering rate                                                |
-| pong                                         | Real-time input at rendering rate                                                |
+| App                                          | Property it will prove                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| four-function calculator                     | Pure computation at level 0; the first memo-cache citizen (IDEA-0474)                             |
+| solitaire                                    | Single-player completeness: a full game with no second writer                                     |
+| dice family (pig, yahtzee-style, backgammon) | Randomness audit: seed and journal make every roll auditable after the fact                       |
+| poker (one variant)                          | Hidden information: a client cannot read what its capability does not grant                       |
+| blackjack                                    | Hidden information (dealer state)                                                                 |
+| mastermind                                   | Hidden information (the codemaker's secret)                                                       |
+| battleship                                   | Hidden information (fleet placement)                                                              |
+| unit/currency converter                      | Fetch-impure computation with declared sources and capture lifetimes (IDEA-0473)                  |
+| programmer's calculator                      | Exact integer/bit semantics: the Wasm determinism witness (IDEA-0472)                             |
+| go (9×9 first)                               | Turn-taking over shared state at board scale                                                      |
+| reversi                                      | Turn-taking over shared state                                                                     |
+| snake                                        | Real-time input at rendering rate                                                                 |
+| breakout                                     | Real-time input at rendering rate                                                                 |
+| pong                                         | Real-time input at rendering rate                                                                 |
 | playing-card substrate                       | Deck representation and operations for card-game starters; the slide viewer is not this substrate |
-| war                                          | The smallest two-player card proof                                               |
-| personal calendar                            | Journal-pure state; recurrence rules as pure functions                           |
-| shared world calendar                        | Multi-writer scheduling: concurrent edits to one object set                      |
-| countdown/anniversary calendar               | Time as a declared input class — the level system must show it                   |
-| a turn game with spectator mode              | Spectators and replay: journal replay as the replay mechanism                    |
+| war                                          | The smallest two-player card proof                                                                |
+| personal calendar                            | Journal-pure state; recurrence rules as pure functions                                            |
+| shared world calendar                        | Multi-writer scheduling: concurrent edits to one object set                                       |
+| countdown/anniversary calendar               | Time as a declared input class — the level system must show it                                    |
+| a turn game with spectator mode              | Spectators and replay: journal replay as the replay mechanism                                     |
