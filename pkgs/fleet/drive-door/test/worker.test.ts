@@ -46,11 +46,29 @@ function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-const FILE_A = { id: "fileA", name: "0001.patch", mimeType: "text/plain", trashed: false, size: "42", modifiedTime: "2026-12-08T00:00:00.000Z", md5Checksum: "abc", parents: ["folder1"] };
-const FILE_B = { id: "fileB", name: "MANIFEST.json", mimeType: "application/json", trashed: false, size: "7", modifiedTime: "2026-12-08T00:01:00.000Z" };
+const FILE_A = {
+  id: "fileA",
+  name: "0001.patch",
+  mimeType: "text/plain",
+  trashed: false,
+  size: "42",
+  modifiedTime: "2026-12-08T00:00:00.000Z",
+  md5Checksum: "abc",
+  parents: ["folder1"],
+};
+const FILE_B = {
+  id: "fileB",
+  name: "MANIFEST.json",
+  mimeType: "application/json",
+  trashed: false,
+  size: "7",
+  modifiedTime: "2026-12-08T00:01:00.000Z",
+};
 
 /** Stub of the Google token endpoint + the Drive v3 surface. */
-function stubFetch(tokenAnswer: Response = jsonRes({ access_token: "test-access-token", expires_in: 3600 })): typeof fetch {
+function stubFetch(
+  tokenAnswer: Response = jsonRes({ access_token: "test-access-token", expires_in: 3600 }),
+): typeof fetch {
   return (async (input: unknown, init?: { headers?: unknown }) => {
     const url = String(input);
     if (url.startsWith("https://oauth2.googleapis.com/token")) return tokenAnswer;
@@ -99,7 +117,10 @@ describe("the two fail-closed gates", () => {
   });
 
   test("an unknown caller token answers 401", async () => {
-    const res = await handleFetch(authed("https://x/v1/roots", "wrong-token"), await envWith({ sa: await makeSaJson() }));
+    const res = await handleFetch(
+      authed("https://x/v1/roots", "wrong-token"),
+      await envWith({ sa: await makeSaJson() }),
+    );
     expect(res.status).toBe(401);
   });
 
@@ -168,7 +189,11 @@ describe("Drive reads through the stub", () => {
   test("a refused token exchange answers 502 google_auth_failed and caches nothing", async () => {
     resetTokenCache();
     const env = await envWith({ sa: await makeSaJson("other@test-project.iam.gserviceaccount.com") });
-    const res = await handleFetch(authed("https://x/v1/folders/folder1/children"), env, stubFetch(jsonRes({ error: "invalid_grant" }, 400)));
+    const res = await handleFetch(
+      authed("https://x/v1/folders/folder1/children"),
+      env,
+      stubFetch(jsonRes({ error: "invalid_grant" }, 400)),
+    );
     expect(res.status).toBe(502);
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("google_auth_failed");
