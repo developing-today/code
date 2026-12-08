@@ -90,7 +90,7 @@ fn declaration_validation_catches_all_structural_errors() {
     assert_eq!(no_sat.validate(), Err(IntranetError::NoSatisfyingMechanism));
 
     let mut req_point_empty = base.clone();
-    req_point_empty.required_points.insert(EnforcementPoint::Admin);
+    req_point_empty.required_points.insert(EnforcementPoint::CapabilityGrant);
     assert_eq!(
         req_point_empty.validate(),
         Err(IntranetError::RequiredPointWithoutMechanisms)
