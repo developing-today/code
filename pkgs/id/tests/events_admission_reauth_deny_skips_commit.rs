@@ -195,5 +195,5 @@ fn reauthorization_denial_blocks_commit_and_outbox() {
     assert_eq!(prep_calls.load(Ordering::SeqCst), 1);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 1);
     assert_eq!(outbox_calls.load(Ordering::SeqCst), 0);
-    assert!(!store.has(&event.id));
+    assert!(store.event_by_id(&event.id).unwrap().is_none());
 }
