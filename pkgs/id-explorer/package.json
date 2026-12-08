@@ -1,1 +1,12 @@
-{"dependencies":{"@cloudflare/containers":"^0.3.7"},"description":"id-explorer: the `id` web interface (pkgs/id, --features web) deployed as a Cloudflare Container behind a thin Worker on the fleet account.","name":"id-explorer","private":true,"scripts":{"deploy":"wrangler deploy"},"version":"0.1.0"}
+{
+  "dependencies": {
+    "@cloudflare/containers": "^0.3.7"
+  },
+  "description": "id-explorer: the `id` web interface (pkgs/id, --features web) deployed as a Cloudflare Container behind a thin Worker on the fleet account.",
+  "name": "id-explorer",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "version": "0.1.0"
+}
