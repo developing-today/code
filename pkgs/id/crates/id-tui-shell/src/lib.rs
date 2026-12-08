@@ -29,6 +29,7 @@ pub mod frames;
 pub mod keys;
 #[allow(clippy::option_if_let_else)]
 pub mod present;
+pub mod release;
 pub mod render;
 #[allow(clippy::missing_const_for_fn)]
 pub mod session;

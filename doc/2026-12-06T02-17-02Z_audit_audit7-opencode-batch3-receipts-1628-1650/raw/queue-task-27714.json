@@ -84,11 +84,7 @@
       "priority_reason": "Low-priority regression coverage follow-up: the implementation is present, but the regression suite does not pin several existing public worker response paths required by #1646.",
       "timebox_minutes": 20,
       "max_attempts": 1000,
-      "labels": [
-        "effort/xs",
-        "kind/test",
-        "priority/low"
-      ]
+      "labels": ["effort/xs", "kind/test", "priority/low"]
     },
     "park_kind": null,
     "wait_kind": null,
@@ -97,11 +93,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/xs",
-      "kind/test",
-      "priority/low"
-    ],
+    "labels": ["effort/xs", "kind/test", "priority/low"],
     "labels_synced_at": "2026-12-06T02:15:34Z"
   },
   "notes": [],
