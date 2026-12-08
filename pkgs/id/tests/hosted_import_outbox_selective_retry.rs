@@ -261,10 +261,10 @@ fn hosted_import_veto_then_durable_partial_outbox_selective_retry() {
             h2_count.clone(),
             h2_fail,
         );
-        assert!(restarted.pipeline().retry_outbox().is_empty());
+        assert!(restarted.pipeline().retry_outbox().unwrap().is_empty());
         assert_eq!(h1_count.load(Ordering::SeqCst), 1);
         assert_eq!(h2_count.load(Ordering::SeqCst), 1);
-        assert!(restarted.pipeline().retry_outbox().is_empty());
+        assert!(restarted.pipeline().retry_outbox().unwrap().is_empty());
         assert_eq!(h1_count.load(Ordering::SeqCst), 1);
         assert_eq!(h2_count.load(Ordering::SeqCst), 1);
     }
