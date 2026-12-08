@@ -37,6 +37,17 @@
 //!   line records the phases, the counting-guest total, and the replay
 //!   digest oracle (`hash_equal`). Sizes are parameterizable via
 //!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
+//! - `namespace_resolution` — cliff 5 of #18847: search plus layer
+//!   arbitration over a synthetic namespace in three registry layers,
+//!   all up and with the first layer failed; one `profile` line per size.
+//! - `graph_query_fanout` — cliff 2 of #18847: point, two-hop, path and
+//!   hot-object queries through `id_core::graph::query::run` over a
+//!   generated graph at growing sizes, under the deployment step budget
+//!   and without it; one `profile` line per size, shape and profile.
+//! - `blob_gc_partition` — cliff 4 of #18847: the real reference-generation
+//!   collector on two hosts plus the backstop, one host offline for half
+//!   the run, a GC pass mid-partition; one `profile` line per grace setting
+//!   counts referenced blobs that lost their last copy.
 //! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
 //!   one hot world with N subscribed members under a sustained chat
 //!   input stream at a stated rate for a stated duration. Inputs rotate
@@ -60,6 +71,17 @@
 //!   `FileJournal` in the bench directory, in the ack mode named by
 //!   `ID_BENCH_HWS_JOURNAL_ACK_MODE` (`batched` default, `sync`,
 //!   `async`), and the mode is printed as `journal_ack_mode=`.
+//! - `capacity_profile` — repeats the sustained in-process fan-out at 32,
+//!   256 and 320 recipients. Each profile line includes the host class,
+//!   p50/p95/p99 delivery latency, per-session and total backlog high-water
+//!   bytes, queue age, and an explicit observed capacity wall. Set
+//!   `ID_BENCH_MACHINE_CLASS` to name the runner class; each line explicitly
+//!   labels the measurement as `in_process_broadcast` and the backlog model
+//!   as encoded event bytes multiplied by recipient count.
+//! - `capacity_transport_iroh` — repeats the same 32/256/320 fan-out sizes
+//!   over real loopback Iroh client sessions, not the in-process broadcast
+//!   adapter. It reports client-observed and server-send latency, backlog,
+//!   refusals, thread count and host class separately from `capacity_profile`.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -131,6 +153,12 @@
 //!   beside the generator, but a `harness = false` bench target
 //!   never builds with `--test`, so this dispatch is how they
 //!   execute; it prints one `selfcheck ... ok` line per oracle.
+//! - `ticker_selfcheck` — the precise-ticker oracle checks (#15577):
+//!   the ticker delivers exactly the scheduled deadlines in order
+//!   and stops promptly when the driver drops the receiver. Same
+//!   shape as `stress_selfcheck`: check fns beside the ticker,
+//!   thin `#[tokio::test]` wrappers, and this dispatch is how they
+//!   execute on the `harness = false` bench target.
 //! - `frame_cost` — the scale program's frame-cost slice (#13085):
 //!   view (and layout) fuel and wall time for the Territory-class
 //!   guest at the stress tiers' hot-world event counts (10k / 100k /
@@ -210,12 +238,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode, parse_journal_ack_mode};
+use id::bench_only_filter::{UNKNOWN_ONLY_EXIT_CODE, only_rejection};
 use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
     CapabilityBounds, EmptyWorldProgram, JoinCapability, JournalAckMode, JournalEntry, Participant,
-    RestoredWorld, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits,
-    WorldProgram, WorldScopes,
+    RestoredWorld, SessionQueueMetrics, WorldCore, WorldEvent, WorldEventKind, WorldHandle,
+    WorldJournal, WorldLimits, WorldProgram, WorldScopes,
 };
 use id::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id::world_limits::RuntimeLimits;
@@ -764,8 +793,12 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     }
     let journal_histogram = merge_histograms(&journal_histograms);
     let command_histogram = merge_histograms(&command_histograms);
+    let host_capacity = hub.capacity_metrics();
+    let machine_class =
+        std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     println!(
-        "profile many_worlds journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={}",
+        "profile many_worlds host_class={} journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={} host_active_worlds={} host_sessions={} host_durable_appends={} host_append_p50_us={} host_append_p95_us={} host_append_p99_us={} host_outbound_queued_bytes={} host_outbound_delivered_bytes={} host_outbound_refused_frames={} host_outbound_sessions={} max_session_queued_bytes={} oldest_session_queue_age_ms={}",
+        machine_class,
         journal_histogram.count,
         histogram_mean_us(&journal_histogram),
         histogram_percentile_field(&journal_histogram, 0.50),
@@ -778,6 +811,18 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         histogram_percentile_field(&command_histogram, 0.99),
         queue_depth_max,
         checkpoints_during_load,
+        host_capacity.active_worlds,
+        host_capacity.sessions,
+        host_capacity.durable_appends_total,
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.50),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.95),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.99),
+        host_capacity.outbound.queued_bytes,
+        host_capacity.outbound.delivered_bytes,
+        host_capacity.outbound.refused_frames,
+        host_capacity.outbound_sessions_count,
+        host_capacity.max_session_queued_bytes,
+        host_capacity.oldest_session_queued_age_ms,
     );
     let burn = burn_budget.snapshot();
     let burn_after = burn_totals(&burn);
@@ -1164,6 +1209,49 @@ async fn spin_worlds(
     Ok(spins)
 }
 
+/// A victim-input tick schedule kept by a dedicated OS thread (#15577,
+/// slice 2).
+///
+/// The fuel-spin driver used to wake on `tokio::time::sleep_until`,
+/// whose wakeups ride the runtime's epoll-based park: on the AMD
+/// reference host those wakeups land ~1-2 ms late (p50 ~1.1 ms in a
+/// bare epoll probe, while a plain blocking sleep lands in ~0.1 ms),
+/// so the driver's own wake lateness — not the guest scheduler —
+/// dominates the victim end-to-end p99 and its run-to-run noise fails
+/// runs at the 1.10x bar. A dedicated thread sleeping with
+/// `std::thread::sleep` (nanosleep, ~0.1 ms on the same host) keeps
+/// the schedule instead; the async driver only awaits the tick
+/// channel, so wake lateness is now the channel handoff, not the
+/// epoll timer. The tick still carries its absolute deadline, the
+/// input path is unchanged, and the sample triple keeps its meaning.
+fn spawn_precise_ticker(
+    start: Instant,
+    ticks: u64,
+    interval_nanos: u64,
+) -> Result<(
+    tokio::sync::mpsc::UnboundedReceiver<Instant>,
+    std::thread::JoinHandle<()>,
+)> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let handle = std::thread::Builder::new()
+        .name("fuel-spin-ticker".to_owned())
+        .spawn(move || {
+            for tick in 0..ticks {
+                let deadline = start + Duration::from_nanos(tick * interval_nanos);
+                let now = Instant::now();
+                if deadline > now {
+                    std::thread::sleep(deadline - now);
+                }
+                if tx.send(deadline).is_err() {
+                    // The driver is gone (error path); stop ticking.
+                    break;
+                }
+            }
+        })
+        .map_err(|error| anyhow::anyhow!("spawn fuel-spin ticker thread: {error}"))?;
+    Ok((rx, handle))
+}
+
 /// Submit `ticks` victim inputs on absolute deadlines. Each sample is the
 /// triple the `many_worlds` driver records — (deadline-to-acknowledgement,
 /// wake lateness, input acknowledgement wait) — so a late acknowledgement
@@ -1171,6 +1259,12 @@ async fn spin_worlds(
 /// profile can separate the driver's own scheduling delay from the wait
 /// for the world to acknowledge. The two component percentiles are
 /// diagnostic and must not be added to estimate a combined percentile.
+///
+/// Ticks come from [`spawn_precise_ticker`], a dedicated thread keeping
+/// the schedule with a blocking sleep, instead of the runtime timer:
+/// the runtime's epoll-based wakeups land ~1-2 ms late on the reference
+/// host and that harness noise — not the guest scheduler — was failing
+/// runs at the 1.10x bar (#15577, slice 2).
 async fn drive_victim(
     victim: &BenchWorld,
     start: Instant,
@@ -1178,17 +1272,28 @@ async fn drive_victim(
     interval_nanos: u64,
 ) -> Result<Vec<(Duration, Duration, Duration)>> {
     let mut samples = Vec::with_capacity(usize::try_from(ticks)?);
-    for tick in 0..ticks {
-        let deadline = start + Duration::from_nanos(tick * interval_nanos);
-        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+    let (mut rx, ticker) = spawn_precise_ticker(start, ticks, interval_nanos)?;
+    let mut outcome = Ok(());
+    for _ in 0..ticks {
+        let Some(deadline) = rx.recv().await else {
+            outcome = Err(anyhow::anyhow!("fuel-spin ticker ended early"));
+            break;
+        };
         let input_started = Instant::now();
         let wake_lateness = input_started.saturating_duration_since(deadline);
-        victim
+        if let Err(error) = victim
             .handle
             .input(victim.token.clone(), b"inc".to_vec())
-            .await?;
+            .await
+        {
+            outcome = Err(error);
+            break;
+        }
         samples.push((deadline.elapsed(), wake_lateness, input_started.elapsed()));
     }
+    drop(rx);
+    let _ = ticker.join();
+    outcome?;
     Ok(samples)
 }
 
@@ -1413,8 +1518,41 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
         .map(|(_, charge)| charge.settled_fuel)
         .sum();
+    let spinner_yields: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.yields)
+        .sum();
+    let spinner_waits: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.waits)
+        .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
+    let spinner_max_turn_fuel_spent = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.max_turn_fuel_spent)
+        .max()
+        .unwrap_or(0);
+    let spinner_long_keys = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, charge)| {
+            key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim" && charge.long_call
+        })
+        .count();
+    let victim_charge = burn_snapshot.keys.get("fuel-spin-victim");
     println!(
-        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={}",
+        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} victim_turn_checks={} victim_turn_yields={} victim_max_turn_fuel_spent={} victim_long_call={} victim_settled_fuel={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_max_turn_fuel_spent={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1435,15 +1573,19 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
             .saturating_sub(metrics_start.checkpoints_total),
         burn_snapshot.max_concurrent,
         burn_snapshot.in_flight_max,
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.admitted),
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.admitted),
+        victim_charge.map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.turn_checks),
+        victim_charge.map_or(0, |charge| charge.yields),
+        victim_charge.map_or(0, |charge| charge.max_turn_fuel_spent),
+        victim_charge.is_some_and(|charge| charge.long_call),
+        victim_charge.map_or(0, |charge| charge.settled_fuel),
         spinner_settled_fuel,
+        spinner_yields,
+        spinner_waits,
+        spinner_turn_checks,
+        spinner_max_turn_fuel_spent,
+        spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
     Ok(())
@@ -1552,11 +1694,61 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
     let spinner_settled_fuel: u64 = burn_snapshot
         .keys
         .iter()
-        .filter(|(key, _)| key.starts_with("fuel-spin-persistent-"))
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
         .map(|(_, charge)| charge.settled_fuel)
         .sum();
+    let spinner_yields: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.yields)
+        .sum();
+    let spinner_waits: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.waits)
+        .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
+    let spinner_max_turn_fuel_spent = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.max_turn_fuel_spent)
+        .max()
+        .unwrap_or(0);
+    let spinner_long_keys = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, charge)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+                && charge.long_call
+        })
+        .count();
+    let victim_charge = burn_snapshot.keys.get("fuel-spin-persistent-victim");
     println!(
-        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={}",
+        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} victim_turn_checks={} victim_turn_yields={} victim_max_turn_fuel_spent={} victim_long_call={} victim_settled_fuel={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_max_turn_fuel_spent={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1577,15 +1769,19 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
             .saturating_sub(metrics_start.checkpoints_total),
         burn_snapshot.max_concurrent,
         burn_snapshot.in_flight_max,
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.admitted),
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.admitted),
+        victim_charge.map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.turn_checks),
+        victim_charge.map_or(0, |charge| charge.yields),
+        victim_charge.map_or(0, |charge| charge.max_turn_fuel_spent),
+        victim_charge.is_some_and(|charge| charge.long_call),
+        victim_charge.map_or(0, |charge| charge.settled_fuel),
         spinner_settled_fuel,
+        spinner_yields,
+        spinner_waits,
+        spinner_turn_checks,
+        spinner_max_turn_fuel_spent,
+        spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
     Ok(())
@@ -1857,10 +2053,10 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let run_id = format!("{}-{}", started, std::process::id());
-    // The canonical machine classes are #5894's: `fleet-laptop` (the
-    // reference class of BASELINES.md) and `ci-runner` (relative-only
-    // series). The workflow sets ci-runner explicitly; a bare local
-    // run is on the reference machine by fleet convention.
+    // The standard matrix classes are #5894's `fleet-laptop` (reference)
+    // and `ci-runner` (relative-only). #13088 also records the design-defined
+    // `server-class` for 100x feasibility runs; class labels are never
+    // compared across machines.
     let machine_class =
         std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     let git_sha = std::env::var("ID_BENCH_GIT_SHA")
@@ -1951,15 +2147,27 @@ mod roundtrip;
 use roundtrip::bench_session_roundtrip_ssh;
 #[cfg(feature = "web")]
 use roundtrip::bench_session_roundtrip_ws;
-use roundtrip::{bench_session_roundtrip_iroh, wan};
+use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan};
+
+/// Cliff 5 of #18847: namespace resolution across registry layers.
+#[path = "world_bench/namespace_resolution.rs"]
+mod namespace_resolution;
+
+/// Cliff 2 of #18847: graph query cost by graph size and query shape.
+#[path = "world_bench/graph_query_fanout.rs"]
+mod graph_query_fanout;
+
+/// Cliff 4 of #18847: blob GC safety under partition.
+#[path = "world_bench/blob_gc_partition.rs"]
+mod blob_gc_partition;
 
 /// Loadgen-core workloads (split from this file, #19013 S5).
 #[path = "world_bench/load_workloads.rs"]
 mod load_workloads;
 
 use load_workloads::{
-    bench_compaction, bench_fanout, bench_guest_replay, bench_hot_world_sustained,
-    bench_journal_append, bench_journal_replay_long,
+    bench_capacity_profile, bench_compaction, bench_fanout, bench_guest_replay,
+    bench_hot_world_sustained, bench_journal_append, bench_journal_replay_long,
 };
 
 fn main() -> Result<()> {
@@ -1980,31 +2188,9 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 17] = [
-        "journal_append_fsync",
-        "checkpoint_compaction",
-        "guest_replay",
-        "journal_replay_long",
-        "session_fanout",
-        "hot_world_sustained",
-        "session_roundtrip",
-        "session_roundtrip_wan_host",
-        "session_roundtrip_wan_client",
-        "many_worlds",
-        "fuel_spin_isolation",
-        "fuel_spin_persistent",
-        "stress_gen",
-        "stress_selfcheck",
-        "stress_mem",
-        "stress_join",
-        "frame_cost",
-    ];
-    if let Some(name) = only
-        && !BENCHMARKS.contains(&name)
-    {
-        eprintln!("error: unknown benchmark '{name}' in --only");
-        eprintln!("valid benchmark names: {}", BENCHMARKS.join(", "));
-        std::process::exit(2);
+    if let Some(message) = only_rejection(only) {
+        eprintln!("{message}");
+        std::process::exit(UNKNOWN_ONLY_EXIT_CODE);
     }
 
     let run = |name: &str| only.is_none() || only == Some(name);
@@ -2040,6 +2226,15 @@ fn main() -> Result<()> {
     if run("journal_replay_long") {
         bench_journal_replay_long(quick)?;
     }
+    if run("namespace_resolution") {
+        namespace_resolution::bench_namespace_resolution(quick)?;
+    }
+    if run("graph_query_fanout") {
+        graph_query_fanout::bench_graph_query_fanout(quick)?;
+    }
+    if run("blob_gc_partition") {
+        blob_gc_partition::bench_blob_gc_partition(quick)?;
+    }
     if run("session_fanout") {
         report(
             "session_fanout",
@@ -2050,6 +2245,17 @@ fn main() -> Result<()> {
     }
     if run("hot_world_sustained") {
         bench_hot_world_sustained(&dir, quick)?;
+    }
+    if run("capacity_profile") {
+        bench_capacity_profile(&dir, quick)?;
+    }
+    if run("capacity_transport_iroh") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(bench_capacity_transport_iroh(
+            &dir.join("capacity-transport-iroh"),
+        ))?;
     }
     if run("session_roundtrip") {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -2194,6 +2400,10 @@ fn main() -> Result<()> {
         stress::bench_stress_selfcheck()?;
     }
 
+    if run("ticker_selfcheck") {
+        bench_ticker_selfcheck()?;
+    }
+
     if run("stress_mem") {
         stress::bench_stress_mem(quick)?;
     }
@@ -2212,4 +2422,80 @@ fn main() -> Result<()> {
 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
+}
+
+/// Oracle: the precise ticker delivers exactly the scheduled
+/// deadlines, in schedule order, each kept by the blocking sleep —
+/// never early, and late by at most a generous bound (a broken
+/// ticker that slept the whole phase at once would breach it).
+async fn check_precise_ticker_delivers_the_schedule_in_order() {
+    let ticks = 10_u64;
+    let interval_nanos = 2_000_000_u64;
+    let start = Instant::now() + Duration::from_millis(5);
+    let (mut rx, ticker) =
+        spawn_precise_ticker(start, ticks, interval_nanos).expect("spawn ticker");
+    let mut received = Vec::new();
+    while let Some(deadline) = rx.recv().await {
+        let lateness = Instant::now().saturating_duration_since(deadline);
+        received.push((deadline, lateness));
+    }
+    let _ = ticker.join();
+    assert_eq!(received.len(), ticks as usize);
+    for (index, (deadline, lateness)) in received.iter().enumerate() {
+        let expected = start + Duration::from_nanos(index as u64 * interval_nanos);
+        assert_eq!(*deadline, expected);
+        assert!(
+            *lateness < Duration::from_millis(50),
+            "tick {index} late by {lateness:?}"
+        );
+    }
+    // Deadlines are strictly increasing by exactly one interval.
+    for window in received.windows(2) {
+        assert_eq!(
+            window[1].0 - window[0].0,
+            Duration::from_nanos(interval_nanos)
+        );
+    }
+}
+
+/// Oracle: dropping the receiver ends the ticker thread promptly
+/// instead of letting it sleep out the whole schedule.
+async fn check_precise_ticker_stops_when_the_driver_is_gone() {
+    let start = Instant::now() + Duration::from_millis(5);
+    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000).expect("spawn ticker");
+    drop(rx);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ticker.is_finished());
+    let _ = ticker.join();
+}
+
+/// Run the precise-ticker oracles as a bench dispatch
+/// (`--only ticker_selfcheck`): a `harness = false` bench target
+/// never builds with `--test`, so this is how they execute; it prints
+/// one `selfcheck ... ok` line per oracle.
+fn bench_ticker_selfcheck() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order());
+    println!("selfcheck precise_ticker_delivers_the_schedule_in_order ... ok");
+    runtime.block_on(check_precise_ticker_stops_when_the_driver_is_gone());
+    println!("selfcheck precise_ticker_stops_when_the_driver_is_gone ... ok");
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn precise_ticker_delivers_the_schedule_in_order() {
+        check_precise_ticker_delivers_the_schedule_in_order().await;
+    }
+
+    #[tokio::test]
+    async fn precise_ticker_stops_when_the_driver_is_gone() {
+        check_precise_ticker_stops_when_the_driver_is_gone().await;
+    }
 }

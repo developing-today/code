@@ -89,6 +89,13 @@ use crate::world_memo::{
     MemoEligibility, MemoKeyInput, MemoLookup, MemoStats, MemoValue, PureCallMemo, content_hash,
 };
 
+/// Actor-local undo record; never persisted or exposed to source submitters.
+#[derive(Debug)]
+pub(crate) struct PublicationRollback {
+    registry: FunctionRegistry,
+    pending: Option<Loaded>,
+}
+
 /// The participant a call's input is delivered as: a function call has no
 /// connection behind it, so every call is the host's own event.
 const CALL_PARTICIPANT: u64 = 0;
@@ -664,6 +671,37 @@ impl FunctionHost {
         Ok(accepted)
     }
 
+    /// Stage a publication while retaining the previous pending instance for
+    /// actor-side durable placement rollback. Active instances are never moved.
+    pub(crate) fn stage_publication(
+        &mut self,
+        user: &str,
+        name: &str,
+        artifact: &FunctionArtifact,
+        seed: u64,
+    ) -> Result<(PublishAccepted, PublicationRollback), RejectionReason> {
+        let registry = self.registry.clone();
+        let pending = self.slot_mut(user, name).pending.take();
+        match self.publish(user, name, artifact, seed) {
+            Ok(accepted) => Ok((accepted, PublicationRollback { registry, pending })),
+            Err(error) => {
+                self.slot_mut(user, name).pending = pending;
+                Err(error)
+            }
+        }
+    }
+
+    /// Undo only the staged publication, preserving live state and tick fuel.
+    pub(crate) fn rollback_publication(
+        &mut self,
+        user: &str,
+        name: &str,
+        rollback: PublicationRollback,
+    ) {
+        self.registry = rollback.registry;
+        self.slot_mut(user, name).pending = rollback.pending;
+    }
+
     /// Run the tick boundary for (user, name): crash recovery, then the
     /// real state handoff (§3.2, §3.3, §4).
     ///
@@ -1055,6 +1093,27 @@ impl FunctionHost {
             tick_budget: self.tick_budget,
             bindings,
         }
+    }
+
+    /// The content-addressed module bytes held by active and pending
+    /// versions. Durable world storage keeps these beside the checkpoint so
+    /// a restart can resolve hashes without relying on the evictable compile
+    /// cache.
+    pub(crate) fn checkpoint_modules(&self) -> Vec<(String, Vec<u8>)> {
+        let mut modules = BTreeMap::new();
+        for names in self.instances.values() {
+            for held in names.values() {
+                for loaded in [held.active.as_ref(), held.pending.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    modules
+                        .entry(loaded.module_hash.clone())
+                        .or_insert_with(|| loaded.module.clone());
+                }
+            }
+        }
+        modules.into_iter().collect()
     }
 
     /// Rebuild a host from `checkpoint` under `limits`, resolving each

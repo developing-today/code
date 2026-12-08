@@ -1,0 +1,15 @@
+import concurrent.futures,subprocess,json,pathlib
+root=pathlib.Path('/home/user/.local/share/opencode/tmp/opencode/any-n-27727/pr1938-1944')
+repo='developing-today-forks/opencode'
+def get(pair):
+ name,ep=pair
+ p=subprocess.run(['fleet','gh','api',ep],capture_output=True,text=True)
+ (root/(name+'.json')).write_text(p.stdout)
+ if p.returncode: (root/(name+'.stderr')).write_text(p.stderr)
+ return name,p.returncode,len(p.stdout)
+jobs=[]
+for n in [1938,1940,1944]:
+ for suffix,ep in [('pr',f'pulls/{n}'),('files-p1',f'pulls/{n}/files?per_page=100&page=1'),('comments-p1',f'issues/{n}/comments?per_page=100&page=1'),('reviews',f'pulls/{n}/reviews?per_page=100'),('review-comments-p1',f'pulls/{n}/comments?per_page=100&page=1')]:
+  jobs.append((f'{n}-{suffix}',f'repos/{repo}/{ep}'))
+with concurrent.futures.ThreadPoolExecutor(max_workers=8) as e:
+ for r in e.map(get,jobs): print(r,flush=True)
