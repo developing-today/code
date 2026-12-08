@@ -28,6 +28,10 @@ default = []
 anyhow = "1"
 base64 = "0.23"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
+flate2 = { version = "1", default-features = false, features = [
+  "rust_backend",
+] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false, features = [
   "web",
@@ -45,7 +49,7 @@ iroh = "1"
 iroh-base = "1"
 iroh-blobs = "0.103"
 libc = "0.2"
-redb = "=5.0.0"
+redb = "=5.0.1"
 rmp-serde = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

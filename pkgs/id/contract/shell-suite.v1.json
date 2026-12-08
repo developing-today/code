@@ -58,7 +58,7 @@
       "statement": {
         "presents": ["error", "event", "form_result_status", "records", "snapshot", "view"],
         "providers": [],
-        "sends": ["chat", "form_result", "input", "join", "paste", "records", "resize"],
+        "sends": ["chat", "form_result", "info", "input", "join", "paste", "records", "resize"],
         "workflow": ["chat", "form_result", "input", "join", "records"]
       }
     },
