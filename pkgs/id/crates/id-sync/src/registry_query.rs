@@ -42,9 +42,11 @@
 //! [`arbitrate`]: crate::discovery_resolver::arbitrate
 //! [`search_filtered`]: crate::discovery_resolver::search_filtered
 
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::announcement::{MAX_LIFETIME_SECONDS, Occupancy, Visibility};
+use crate::discovery_resolver::text_matches;
 use crate::registry::{RegistryEntry, RegistryList, SignedRegistryList};
 
 /// What one queried registry says about a row's world.
@@ -149,13 +151,7 @@ fn matches(entry: &RegistryEntry, query: &str, occupancy: Option<Occupancy>) -> 
     if occupancy.is_some_and(|wanted| announcement.occupancy != wanted) {
         return false;
     }
-    query.is_empty()
-        || announcement.name.to_lowercase().contains(query)
-        || announcement.description.to_lowercase().contains(query)
-        || announcement
-            .tags
-            .iter()
-            .any(|tag| tag.to_lowercase() == query)
+    text_matches(announcement, query)
 }
 
 /// What a view states about one queried list (§11 breakage 3).
@@ -323,20 +319,25 @@ pub(crate) fn search_where<'a>(
     now: u64,
 ) -> Vec<AttributedRow<'a>> {
     // The union of worlds: for each, the highest seq listed live.
+    // Each world's row in `shown`, so merging a world that many lists
+    // hold costs constant time, not a scan of every row so far.
     let mut shown: Vec<&RegistryEntry> = Vec::new();
+    let mut at: HashMap<[u8; 32], usize> = HashMap::new();
     for list in registries.iter().copied() {
         for entry in list.list.entries.iter().filter(|entry| shows(entry, now)) {
             let world_id = entry.announcement.announcement.world_id;
-            match shown
-                .iter_mut()
-                .find(|held| held.announcement.announcement.world_id == world_id)
-            {
-                Some(held) => {
-                    if entry.announcement.announcement.seq > held.announcement.announcement.seq {
-                        *held = entry;
+            match at.get(&world_id) {
+                Some(&row) => {
+                    if entry.announcement.announcement.seq
+                        > shown[row].announcement.announcement.seq
+                    {
+                        shown[row] = entry;
                     }
                 }
-                None => shown.push(entry),
+                None => {
+                    at.insert(world_id, shown.len());
+                    shown.push(entry);
+                }
             }
         }
     }
