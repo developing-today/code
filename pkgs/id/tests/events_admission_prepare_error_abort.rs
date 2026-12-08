@@ -7,7 +7,7 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
     Reauthorizer,
 };
 use id::admission_gate::{
@@ -15,9 +15,9 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
+use id::event_store::EventStore;
 use id::events_admission::{
-    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
+    EVENTS_DOMAIN, EventsAdmission, 
 };
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
@@ -111,21 +111,24 @@ struct ErrPrep(HookId);
 impl PrepareHook for ErrPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "err" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Err("prepare boom".to_string())
+    fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
+        // Production PrepareHook returns PrepareDecision (no Result):
+        // a veto is the contract's prepare-stage abort.
+        PrepareDecision::Veto { reason: "prepare boom".to_string() }
     }
 }
 
 #[test]
 fn events_admission_prepare_err_aborts_before_ingest() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let mut pipeline = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(ErrPrep(HookId::new("ep1").unwrap())));
+    pipeline.register_prepare(Arc::new(ErrPrep(HookId::new("ep1").unwrap())));
     let admission = EventsAdmission::new(pipeline);
 
     let ev = signed_event(31, 0, None);
