@@ -107,7 +107,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn five_event_replays_return_identical_already_committed_receipt() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
@@ -124,8 +125,8 @@ fn five_event_replays_return_identical_already_committed_receipt() {
         .unwrap();
     let first_id = match first {
         EventsAdmissionOutcome::Committed { receipt, ingest, .. } => {
-            assert!(matches!(ingest, Ingest::Accepted(_)));
-            receipt.envelope_id
+            assert!(matches!(ingest, Ingest::Accepted { .. }));
+            *receipt.envelope_id()
         }
         EventsAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
     };
@@ -136,7 +137,7 @@ fn five_event_replays_return_identical_already_committed_receipt() {
             .unwrap();
         match replay {
             EventsAdmissionOutcome::AlreadyCommitted { receipt } => {
-                assert_eq!(receipt.envelope_id, first_id);
+                assert_eq!(receipt.envelope_id(), &first_id);
             }
             EventsAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
