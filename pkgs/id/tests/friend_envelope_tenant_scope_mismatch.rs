@@ -51,7 +51,7 @@ fn signed_friend_kind(
         &hex_pub(from_key),
         &hex_pub(to_key),
         "world-home",
-        in_reply_to,
+        in_reply_to.as_deref(),
         at,
     )
     .unwrap()
