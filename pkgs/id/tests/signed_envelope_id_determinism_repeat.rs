@@ -39,12 +39,12 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn envelope_id_is_deterministic_across_wire_roundtrip() {
-    let env = make_env(DOMAIN, "alice", &key(11), "tenant-a", b"determinism".to_vec());
-    let id1 = env.id().unwrap();
-    let id2 = env.id().unwrap();
-    let wire = env.encode().unwrap();
+    let env = signed_env(DOMAIN, "alice", &key(11), "tenant-a", b"determinism".to_vec());
+    let id1 = env.id(RAW).unwrap();
+    let id2 = env.id(RAW).unwrap();
+    let wire = env.canonical_bytes().unwrap();
     let decoded = Envelope::decode(&wire).unwrap();
-    let id3 = decoded.id().unwrap();
+    let id3 = decoded.id(RAW).unwrap();
     assert_eq!(id1, id2);
     assert_eq!(id1, id3);
 }
