@@ -558,7 +558,9 @@ export function parseAlertsLedgerBackend(env: Record<string, string | undefined>
   const raw = (env.PM_AGG_ALERTS_BACKEND ?? "").trim();
   if (raw === "" || raw === "legacy") return "legacy";
   if (raw === "shared") return "shared";
-  throw new Error(`Invalid PM_AGG_ALERTS_BACKEND=${JSON.stringify(env.PM_AGG_ALERTS_BACKEND)}; expected "legacy" or "shared"`);
+  throw new Error(
+    `Invalid PM_AGG_ALERTS_BACKEND=${JSON.stringify(env.PM_AGG_ALERTS_BACKEND)}; expected "legacy" or "shared"`,
+  );
 }
 
 export class AlertsStore {
