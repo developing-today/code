@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
     Json, Router,
@@ -20,11 +21,12 @@ use id_core::layout::{SessionDescriptor, SessionStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::graph::{D5FrameRequest, compute_d5_frame, default_d5_dataset};
+use super::graph::{D5FrameRequest, compute_d5_frame};
 use super::{
-    DefaultHomeState, StreamEntry, blake3_bytes, blake3_hex, escape_json_for_script,
-    persistence_error_response, truncate_ellipsis,
+    DefaultHomeState, RecommendationEdge, StreamEntry, blake3_bytes, blake3_hex,
+    escape_json_for_script, persistence_error_response, truncate_ellipsis,
 };
+use crate::default_home_routes::viewers_media::{find_disk_web_wasm, is_valid_wasm_app_slug};
 use crate::{AppState, templates::html_escape};
 
 // =============================================================================
@@ -56,13 +58,13 @@ pub fn normalize_default_view(raw: Option<&str>) -> &'static str {
 
 fn sanitize_doc_id(raw: Option<&str>) -> String {
     let cleaned: String = raw
-        .unwrap_or("note-17070")
+        .unwrap_or("untitled")
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         .take(128)
         .collect();
     if cleaned.is_empty() {
-        "note-17070".to_owned()
+        "untitled".to_owned()
     } else {
         cleaned
     }
@@ -95,21 +97,24 @@ pub fn render_default_home_html_with_doc(
     let safe_doc_id = sanitize_doc_id(doc_id);
     let qotd = select_daily_qotd(state, "2026-11-30", false, false);
     let stream_entries = state.snapshot_stream();
-    let d5_frame = compute_d5_frame(
-        &D5FrameRequest {
-            viewer: Some("bob".to_owned()),
-            focus: Some("obj-root".to_owned()),
-            radius: Some(2),
-            budget: Some(50),
-            verbs: None,
-            authors: None,
-            since: None,
-            until: None,
-            within: None,
-            dataset: None,
-        },
-        &default_d5_dataset(),
-    );
+    let public_d5 = state.snapshot_d5_graph().public_only();
+    let d5_frame = public_d5.first_readable_focus("anon").map(|focus_id| {
+        compute_d5_frame(
+            &D5FrameRequest {
+                viewer: Some("anon".to_owned()),
+                focus: Some(focus_id),
+                radius: Some(2),
+                budget: Some(50),
+                verbs: None,
+                authors: None,
+                since: None,
+                until: None,
+                within: None,
+                dataset: None,
+            },
+            &public_d5,
+        )
+    });
 
     let mut stream_html = String::new();
     for entry in &stream_entries {
@@ -146,7 +151,11 @@ pub fn render_default_home_html_with_doc(
 
     let mut graph_nodes_html = String::new();
     let mut graph_svg_parts = String::new();
-    if let Some(nodes) = d5_frame.get("nodes").and_then(Value::as_array) {
+    if let Some(nodes) = d5_frame
+        .as_ref()
+        .and_then(|f| f.get("nodes"))
+        .and_then(Value::as_array)
+    {
         for n in nodes {
             let id = n.get("id").and_then(Value::as_str).unwrap_or("");
             let label = n.get("label").and_then(Value::as_str).unwrap_or("");
@@ -175,6 +184,9 @@ pub fn render_default_home_html_with_doc(
             );
         }
     }
+    if graph_nodes_html.is_empty() {
+        graph_nodes_html.push_str("<li class=\"empty-state\">No graph nodes yet.</li>\n");
+    }
 
     let qotd_banner = qotd
         .get("banner")
@@ -184,7 +196,7 @@ pub fn render_default_home_html_with_doc(
     let embed_pane_html = if zero_js_only {
         "<div id=\"child-pane-static\" data-containment=\"embed\">Embedded child pane (pure semantic fallback)</div>"
     } else {
-        "<roc-wasm-app id=\"child-embed-pane\" app=\"default-view\" src=\"/static/default-view-web.wasm\" mode=\"embed\" data-containment=\"embed\"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"
+        "<roc-wasm-app id=\"child-embed-pane\" app=\"default-view\" session-id=\"sess-embed-default-view\" caps=\"layout.self\" src=\"/static/default-view-web.wasm\" mode=\"embed\" data-containment=\"embed\"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"
     };
 
     let active_sessions: Vec<SessionDescriptor> = state
@@ -215,197 +227,411 @@ pub fn render_default_home_html_with_doc(
     let script_block = if zero_js_only {
         String::new()
     } else {
-        const SCRIPT_PREFIX: &str = "<script>\n(function () {\n  var pool = ";
-        const SCRIPT_MID: &str = ";\n  window.__idSessionPool = pool;\n  var activeDocId = ";
+        const SCRIPT_PREFIX: &str = "<script type=\"module\">\nimport { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';\n\nconst initialSessionsPayload = ";
+        const SCRIPT_MID: &str = ";\nconst activeDocId = ";
         const SCRIPT_SUFFIX: &str = r";
 
-  function renderTabs() {
-    var list = document.getElementById('open-tabs-list');
-    var bgBtn = document.getElementById('bg-count');
-    if (list) {
-      list.innerHTML = '';
-      for (var i = 0; i < pool.sessions.length; i++) {
-        var s = pool.sessions[i];
-        var li = document.createElement('li');
-        li.className = 'app-tab';
-        li.setAttribute('data-session-id', s.session_id);
-        li.setAttribute('data-slot-id', s.slot_id);
-        li.textContent = s.app_id + ' (' + s.session_id + ' #' + s.counter + ')';
-        list.appendChild(li);
-      }
-    }
-    if (bgBtn) {
-      bgBtn.textContent = 'Background (' + pool.sessions.length + ')';
-      bgBtn.setAttribute('data-bg-count', String(pool.sessions.length));
-    }
-  }
+const trackedSessions = new Map();
+const pendingOps = new Set();
+const BG_GAME_SID = 'bg-game-asteroids';
+let bgTickTimer = null;
+let pageUnloading = false;
+window.addEventListener('beforeunload', () => { pageUnloading = true; });
+window.addEventListener('pagehide', () => { pageUnloading = true; });
 
-  window.__tickSessions = function () {
-    for (var i = 0; i < pool.sessions.length; i++) {
-      pool.sessions[i].counter += 1;
+function trackOp(promise) {
+  pendingOps.add(promise);
+  promise.finally(() => pendingOps.delete(promise));
+  return promise;
+}
+
+function getPoolDescriptor(sid) {
+  return defaultSessionPool.listSessions().find((d) => d.sessionId === sid) ?? null;
+}
+
+function renderTabs() {
+  const list = document.getElementById('open-tabs-list');
+  const bgBtn = document.getElementById('bg-count');
+  const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+  if (list) {
+    list.innerHTML = '';
+    for (const meta of trackedSessions.values()) {
+      const desc = poolById.get(meta.session_id);
+      const count = (desc?.tickCount ?? 0) + meta.inputSteps;
+      const li = document.createElement('li');
+      li.className = 'app-tab';
+      li.setAttribute('data-session-id', meta.session_id);
+      li.setAttribute('data-slot-id', meta.slot_id);
+      li.textContent = `${meta.app_id} (${meta.session_id} #${count})`;
+      list.appendChild(li);
     }
-    renderTabs();
-    return pool.sessions.map(function (s) {
-      return { session_id: s.session_id, slot_id: s.slot_id, counter: s.counter, restartCount: s.restartCount };
-    });
-  };
+  }
+  if (bgBtn) {
+    bgBtn.textContent = `Background (${trackedSessions.size})`;
+    bgBtn.setAttribute('data-bg-count', String(trackedSessions.size));
+  }
+}
 
-  window.__idBgSession = { sessionId: 'bg-game-001', ticks: 1, running: true };
-  var bgTicksEl = document.getElementById('bg-ticks');
-  setInterval(function () {
-    if (window.__idBgSession && window.__idBgSession.running) {
-      window.__idBgSession.ticks += 1;
-      if (bgTicksEl) { bgTicksEl.textContent = String(window.__idBgSession.ticks); }
+function updateBgBadge() {
+  const bgTicksEl = document.getElementById('bg-ticks');
+  const desc = getPoolDescriptor(BG_GAME_SID);
+  if (bgTicksEl) {
+    bgTicksEl.textContent = String(desc?.tickCount ?? 0);
+  }
+}
+
+async function mountRealSession({
+  session_id,
+  slot_id = '',
+  app_id = 'default-view',
+  wasm_src = '/static/default-view-web.wasm',
+  status = 'foreground',
+  caps = ['layout.self', 'time.tick'],
+}) {
+  let meta = trackedSessions.get(session_id);
+  if (!meta) {
+    meta = {
+      session_id,
+      slot_id,
+      app_id,
+      wasm_src,
+      mounts: 0,
+      inputSteps: 0,
+    };
+    trackedSessions.set(session_id, meta);
+  }
+  const mounted = await defaultSessionPool.mount({
+    sessionId: session_id,
+    appId: app_id,
+    slotId: slot_id,
+    pageId: 'workspace',
+    mode: 'embed',
+    src: wasm_src,
+    allowedCaps: caps,
+  });
+  if (!mounted.reused) {
+    meta.mounts += 1;
+  } else if (meta.mounts === 0) {
+    meta.mounts = 1;
+  }
+  if (status === 'background') {
+    defaultSessionPool.background(session_id);
+  }
+  renderTabs();
+  return meta;
+}
+
+function waitForChildEmbedReady() {
+  const childEl = document.getElementById('child-embed-pane');
+  if (!childEl || childEl.sessionState === 'ready') {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    childEl.addEventListener('roc-wasm-ready', () => resolve(true), { once: true });
+    childEl.addEventListener('roc-wasm-error', () => resolve(false), { once: true });
+  });
+}
+
+const readyPromise = (async () => {
+  try {
+    await waitForChildEmbedReady();
+    const seeds = Array.isArray(initialSessionsPayload.sessions) ? initialSessionsPayload.sessions : [];
+    for (const s of seeds) {
+      if (pageUnloading) { return false; }
+      await mountRealSession({
+        session_id: s.session_id,
+        slot_id: s.slot_id || '',
+        app_id: s.app_id || 'default-view',
+        wasm_src: s.wasm_src || '/static/default-view-web.wasm',
+        status: s.status || 'foreground',
+        caps: ['layout.self', 'time.tick'],
+      });
     }
-  }, 35);
+    if (!pageUnloading) {
+      renderTabs();
+      updateBgBadge();
+    }
+    return true;
+  } catch (err) {
+    if (pageUnloading) { return false; }
+    throw err;
+  }
+})();
 
-  var launchBgBtn = document.getElementById('launch-bg-game-btn');
-  if (launchBgBtn) {
-    launchBgBtn.addEventListener('click', function () {
-      window.__idBgSession.running = true;
-      var badge = document.getElementById('bg-session-badge');
-      if (badge) { badge.setAttribute('data-bg-active', 'true'); }
-    });
-  }
-
-  var draftKey = 'id_draft_' + activeDocId;
-  window.__idDraftState = { offline: false, persisted: false, synced: false, content: 'Initial note content' };
-  var editorTa = document.getElementById('editor-textarea');
-  var offlineBtn = document.getElementById('simulate-offline-btn');
-  var reopenBtn = document.getElementById('reopen-online-btn');
-  var saveBtn = document.getElementById('save-btn');
-  var draftStatusEl = document.getElementById('draft-status');
-  if (offlineBtn) {
-    offlineBtn.addEventListener('click', function () {
-      window.__idDraftState.offline = true;
-      if (saveBtn) { saveBtn.disabled = true; }
-      if (draftStatusEl) { draftStatusEl.textContent = 'offline'; }
-    });
-  }
-  if (editorTa) {
-    editorTa.addEventListener('input', function () {
-      window.__idDraftState.content = editorTa.value;
-      if (window.__idDraftState.offline) {
-        window.__idDraftState.persisted = true;
-        try { localStorage.setItem(draftKey, editorTa.value); } catch (_e) {}
-        if (draftStatusEl) { draftStatusEl.textContent = 'offline-draft-saved'; }
-      } else if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.removeAttribute('disabled');
-      }
-    });
-  }
-  if (reopenBtn) {
-    reopenBtn.addEventListener('click', function () {
-      window.__idDraftState.offline = false;
-      var saved = null;
-      try { saved = localStorage.getItem(draftKey); } catch (_e) {}
-      if (saved !== null) {
-        if (editorTa) { editorTa.value = saved; }
-        window.__idDraftState.content = saved;
-        window.__idDraftState.persisted = true;
-      }
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.removeAttribute('disabled');
-      }
-      if (draftStatusEl) { draftStatusEl.textContent = 'reopened'; }
-    });
-  }
-  if (saveBtn) {
-    saveBtn.addEventListener('click', function () {
-      var val = editorTa ? editorTa.value : '';
-      fetch('/api/drafts/sync', {
+const launchBgBtn = document.getElementById('launch-bg-game-btn');
+if (launchBgBtn) {
+  launchBgBtn.addEventListener('click', () => {
+    trackOp((async () => {
+      await readyPromise;
+      await fetch('/api/sessions', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ docId: activeDocId, content: val })
-      }).then(function (resp) {
-        if (resp.ok) {
-          window.__idDraftState.synced = true;
-          try { localStorage.removeItem(draftKey); } catch (_e) {}
-          if (draftStatusEl) { draftStatusEl.textContent = 'synced'; }
-        }
-      }).catch(function () {});
-    });
-  }
-
-  var streamForm = document.getElementById('stream-compose-form');
-  if (streamForm) {
-    streamForm.addEventListener('submit', function (ev) {
-      var quickInput = document.getElementById('stream-input');
-      var formBody = document.getElementById('stream-body');
-      var quickVal = quickInput ? quickInput.value.trim() : '';
-      var bodyVal = formBody ? formBody.value.trim() : '';
-      if (quickVal && !bodyVal) {
-        ev.preventDefault();
-        fetch('/api/stream/post', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'accept': 'application/json' },
-          body: JSON.stringify({ kind: 'chat', author: 'user-ui', body: quickVal })
-        }).then(function () {
-          var ul = document.getElementById('stream-list');
-          if (ul) {
-            var li = document.createElement('li');
-            li.textContent = quickVal;
-            ul.appendChild(li);
-          }
-          if (quickInput) { quickInput.value = ''; }
-        }).catch(function () {});
-      }
-    });
-  }
-
-  function setMobilePage(pageName) {
-    document.body.setAttribute('data-active-page', pageName);
-    var btns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
-    for (var i = 0; i < btns.length; i++) {
-      var active = btns[i].getAttribute('data-target-page') === pageName;
-      btns[i].setAttribute('aria-current', active ? 'page' : 'false');
-    }
-  }
-
-  var launchBtn = document.getElementById('btn-launch-app');
-  if (launchBtn) {
-    launchBtn.addEventListener('click', function () {
-      var idNum = pool.nextId++;
-      pool.sessions.push({
-        session_id: 'sess-live-' + idNum,
-        slot_id: 'slot-' + idNum,
-        app_id: 'decks',
-        counter: 1,
-        restartCount: 0
+        body: JSON.stringify({
+          session_id: BG_GAME_SID,
+          app_id: 'asteroids',
+          slot_id: 'slot-bg-game',
+          page_id: 'background',
+          mode: 'embed',
+          status: 'background',
+        }),
+      }).catch(() => {});
+      await mountRealSession({
+        session_id: BG_GAME_SID,
+        slot_id: 'slot-bg-game',
+        app_id: 'asteroids',
+        wasm_src: '/apps/asteroids-web.wasm',
+        status: 'background',
+        caps: ['layout.self', 'time.tick'],
       });
-      renderTabs();
-    });
-  }
+      defaultSessionPool.tickBackground(Date.now(), {
+        onlyBackground: true,
+        respectInterval: false,
+      });
+      updateBgBadge();
+      const badge = document.getElementById('bg-session-badge');
+      if (badge) {
+        badge.setAttribute('data-bg-active', 'true');
+        badge.setAttribute('data-bg-session', BG_GAME_SID);
+      }
+      if (bgTickTimer === null) {
+        bgTickTimer = window.setInterval(() => {
+          defaultSessionPool.tickBackground(Date.now(), {
+            onlyBackground: true,
+            respectInterval: true,
+          });
+          updateBgBadge();
+        }, 100);
+      }
+    })());
+  });
+}
 
-  var navBtns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
-  for (var i = 0; i < navBtns.length; i++) {
-    navBtns[i].addEventListener('click', function (ev) {
-      setMobilePage(ev.currentTarget.getAttribute('data-target-page'));
-    });
-  }
+const draftKey = 'id_draft_' + activeDocId;
+window.__idDraftState = { offline: false, persisted: false, synced: false, content: 'Initial note content' };
+const editorTa = document.getElementById('editor-textarea');
+const offlineBtn = document.getElementById('simulate-offline-btn');
+const reopenBtn = document.getElementById('reopen-online-btn');
+const saveBtn = document.getElementById('save-btn');
+const draftStatusEl = document.getElementById('draft-status');
+if (offlineBtn) {
+  offlineBtn.addEventListener('click', () => {
+    window.__idDraftState.offline = true;
+    if (saveBtn) { saveBtn.disabled = true; }
+    if (draftStatusEl) { draftStatusEl.textContent = 'offline'; }
+  });
+}
+if (editorTa) {
+  editorTa.addEventListener('input', () => {
+    window.__idDraftState.content = editorTa.value;
+    if (window.__idDraftState.offline) {
+      window.__idDraftState.persisted = true;
+      try { localStorage.setItem(draftKey, editorTa.value); } catch (_e) {}
+      if (draftStatusEl) { draftStatusEl.textContent = 'offline-draft-saved'; }
+    } else if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.removeAttribute('disabled');
+    }
+  });
+}
+if (reopenBtn) {
+  reopenBtn.addEventListener('click', () => {
+    window.__idDraftState.offline = false;
+    let saved = null;
+    try { saved = localStorage.getItem(draftKey); } catch (_e) {}
+    if (saved !== null) {
+      if (editorTa) { editorTa.value = saved; }
+      window.__idDraftState.content = saved;
+      window.__idDraftState.persisted = true;
+    }
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.removeAttribute('disabled');
+    }
+    if (draftStatusEl) { draftStatusEl.textContent = 'reopened'; }
+  });
+}
+if (saveBtn) {
+  saveBtn.addEventListener('click', () => {
+    const val = editorTa ? editorTa.value : '';
+    fetch('/api/drafts/sync', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ docId: activeDocId, content: val }),
+    }).then((resp) => {
+      if (resp.ok) {
+        window.__idDraftState.synced = true;
+        try { localStorage.removeItem(draftKey); } catch (_e) {}
+        if (draftStatusEl) { draftStatusEl.textContent = 'synced'; }
+      }
+    }).catch(() => {});
+  });
+}
 
-  var drawerBtn = document.getElementById('btn-toggle-drawer');
-  if (drawerBtn) {
-    drawerBtn.addEventListener('click', function () {
-      var open = document.body.getAttribute('data-drawer-open') === 'true';
-      document.body.setAttribute('data-drawer-open', open ? 'false' : 'true');
-    });
-  }
+const streamForm = document.getElementById('stream-compose-form');
+if (streamForm) {
+  streamForm.addEventListener('submit', (ev) => {
+    const quickInput = document.getElementById('stream-input');
+    const formBody = document.getElementById('stream-body');
+    const quickVal = quickInput ? quickInput.value.trim() : '';
+    const bodyVal = formBody ? formBody.value.trim() : '';
+    if (quickVal && !bodyVal) {
+      ev.preventDefault();
+      fetch('/api/stream/post', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'accept': 'application/json' },
+        body: JSON.stringify({ kind: 'chat', author: 'user-ui', body: quickVal }),
+      }).then(() => {
+        const ul = document.getElementById('stream-list');
+        if (ul) {
+          const li = document.createElement('li');
+          li.textContent = quickVal;
+          ul.appendChild(li);
+        }
+        if (quickInput) { quickInput.value = ''; }
+      }).catch(() => {});
+    } else {
+      pageUnloading = true;
+    }
+  });
+}
 
-  renderTabs();
-})();
+function setMobilePage(pageName) {
+  document.body.setAttribute('data-active-page', pageName);
+  const btns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
+  for (let i = 0; i < btns.length; i++) {
+    const active = btns[i].getAttribute('data-target-page') === pageName;
+    btns[i].setAttribute('aria-current', active ? 'page' : 'false');
+  }
+}
+
+const launchBtn = document.getElementById('btn-launch-app');
+if (launchBtn) {
+  launchBtn.addEventListener('click', () => {
+    trackOp((async () => {
+      await readyPromise;
+      const resp = await fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          app_id: 'asteroids',
+          mode: 'embed',
+          status: 'background',
+        }),
+      });
+      const data = resp.ok ? await resp.json() : null;
+      const desc = data?.session;
+      const sid = desc?.session_id || `sess-live-${initialSessionsPayload.nextId++}`;
+      const slotId = desc?.slot_id || `slot-${trackedSessions.size + 1}`;
+      const appId = desc?.app_id || 'asteroids';
+      await mountRealSession({
+        session_id: sid,
+        slot_id: slotId,
+        app_id: appId,
+        wasm_src: '/apps/asteroids-web.wasm',
+        status: 'background',
+        caps: ['layout.self', 'time.tick'],
+      });
+    })());
+  });
+}
+
+const navBtns = document.querySelectorAll('#mobile-page-nav button[data-target-page]');
+for (let i = 0; i < navBtns.length; i++) {
+  navBtns[i].addEventListener('click', (ev) => {
+    setMobilePage(ev.currentTarget.getAttribute('data-target-page'));
+  });
+}
+
+const drawerBtn = document.getElementById('btn-toggle-drawer');
+if (drawerBtn) {
+  drawerBtn.addEventListener('click', () => {
+    const open = document.body.getAttribute('data-drawer-open') === 'true';
+    document.body.setAttribute('data-drawer-open', open ? 'false' : 'true');
+  });
+}
+
+window.__idWasmHost = Object.freeze({
+  ready: readyPromise,
+  whenIdle: async () => {
+    await readyPromise;
+    while (pendingOps.size > 0) {
+      await Promise.all([...pendingOps]);
+    }
+  },
+  isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+  tickSessions: () => {
+    defaultSessionPool.tickBackground(Date.now(), {
+      onlyBackground: false,
+      respectInterval: false,
+    });
+    const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+    for (const [sid, meta] of trackedSessions.entries()) {
+      if (defaultSessionPool.has(sid)) {
+        const desc = poolById.get(sid);
+        if ((desc?.tickCount ?? 0) === 0) {
+          defaultSessionPool.sendInput(sid, 1, 'j');
+          meta.inputSteps += 1;
+        }
+      }
+    }
+    renderTabs();
+    return window.__idWasmHost.listTrackedSessions();
+  },
+  listTrackedSessions: () => {
+    const poolById = new Map(defaultSessionPool.listSessions().map((d) => [d.sessionId, d]));
+    return Array.from(trackedSessions.values()).map((m) => {
+      const d = poolById.get(m.session_id);
+      return {
+        session_id: m.session_id,
+        slot_id: m.slot_id,
+        app_id: m.app_id,
+        inPool: defaultSessionPool.has(m.session_id),
+        status: d?.status ?? 'missing',
+        tickCount: d?.tickCount ?? 0,
+        counter: (d?.tickCount ?? 0) + m.inputSteps,
+        restartCount: Math.max(0, m.mounts - 1),
+        snapshot: defaultSessionPool.has(m.session_id) ? defaultSessionPool.getSnapshot(m.session_id) : null,
+      };
+    });
+  },
+  getBgGameSession: () => {
+    const d = getPoolDescriptor(BG_GAME_SID);
+    const m = trackedSessions.get(BG_GAME_SID);
+    if (!d) return null;
+    return {
+      sessionId: d.sessionId,
+      appId: d.appId,
+      status: d.status,
+      ticks: d.tickCount,
+      restartCount: m ? Math.max(0, m.mounts - 1) : 0,
+      snapshot: defaultSessionPool.getSnapshot(BG_GAME_SID),
+    };
+  },
+});
 </script>";
         let pool_sessions: Vec<Value> = active_sessions
             .iter()
             .map(|s| {
+                let wasm_src = if is_valid_wasm_app_slug(&s.app_id)
+                    && find_disk_web_wasm(&s.app_id).is_some()
+                {
+                    format!("/apps/{}-web.wasm", s.app_id)
+                } else {
+                    "/static/default-view-web.wasm".to_owned()
+                };
+                let status_str = match s.status {
+                    SessionStatus::Foreground => "foreground",
+                    SessionStatus::Background => "background",
+                    SessionStatus::Detached => "detached",
+                    SessionStatus::Destroyed => "destroyed",
+                };
                 json!({
                     "session_id": s.session_id,
                     "slot_id": s.slot_id.as_deref().unwrap_or(""),
                     "app_id": s.app_id,
-                    "counter": s.tick_count,
-                    "restartCount": 0
+                    "wasm_src": wasm_src,
+                    "status": status_str,
+                    "tick_count": s.tick_count
                 })
             })
             .collect();
@@ -415,8 +641,8 @@ pub fn render_default_home_html_with_doc(
         }))
         .unwrap_or_else(|_err| r#"{"nextId":2,"sessions":[]}"#.to_owned());
         let safe_pool_json = escape_json_for_script(&pool_json);
-        let doc_json =
-            serde_json::to_string(&safe_doc_id).unwrap_or_else(|_err| "\"note-17070\"".to_owned());
+        let doc_json = serde_json::to_string(&safe_doc_id)
+            .unwrap_or_else(|_err| "\"untitled\"".to_owned());
         let safe_doc_json = escape_json_for_script(&doc_json);
         let mut script = String::with_capacity(
             SCRIPT_PREFIX.len()
@@ -443,6 +669,53 @@ pub fn render_default_home_html_with_doc(
         );
     }
 
+    let now_ms = now_epoch_ms();
+    let ssr_recent = collect_recent_items(state);
+    let mut recent_list_html = String::new();
+    if ssr_recent.is_empty() {
+        recent_list_html.push_str("          <li class=\"empty-state\">No recent sessions or documents.</li>\n");
+    } else {
+        for item in &ssr_recent {
+            let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+            let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+            let _ = writeln!(
+                recent_list_html,
+                "          <li data-recent-id=\"{}\">{} ({})</li>",
+                html_escape(id),
+                html_escape(title),
+                html_escape(id),
+            );
+        }
+    }
+
+    let all_edges = state.snapshot_recommendation_edges();
+    let ssr_public_recs = select_capped_recommendations(&all_edges, None, None, false, now_ms);
+    let mut recs_list_html = String::new();
+    if ssr_public_recs.is_empty() {
+        recs_list_html.push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
+    } else {
+        for edge in &ssr_public_recs {
+            let _ = writeln!(
+                recs_list_html,
+                "          <li data-reco-id=\"{}\">{} &mdash; <small>{}</small></li>",
+                html_escape(&edge.object_id),
+                html_escape(&edge.title),
+                html_escape(&edge.reason),
+            );
+        }
+    }
+
+    let ssr_activity = collect_activity_items(state);
+    let mut activity_list_html = String::new();
+    if ssr_activity.is_empty() {
+        activity_list_html.push_str("          <li class=\"empty-state\">No recent activity.</li>\n");
+    } else {
+        for act in &ssr_activity {
+            let summary = act.get("summary").and_then(Value::as_str).unwrap_or("");
+            let _ = writeln!(activity_list_html, "          <li>{}</li>", html_escape(summary));
+        }
+    }
+
     format!(
         r##"<!doctype html>
 <html lang="en">
@@ -465,6 +738,8 @@ pub fn render_default_home_html_with_doc(
     #apps-launcher {{ display: flex; flex-wrap: wrap; gap: 8px; }}
     #open-tabs-list {{ display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }}
     .app-tab {{ padding: 4px 8px; border: 1px solid #64748b; background: #fff; font-size: 13px; }}
+    roc-wasm-app {{ display: block; max-width: 100%; max-height: 180px; overflow: auto; }}
+    #wasm-session-dock {{ display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; overflow: hidden; }}
     .stream-form {{ display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }}
     .stream-form input, .stream-form select, .stream-form button, #editor-container textarea {{ max-width: 100%; width: 100%; }}
     .stream-entry {{ border-bottom: 1px solid #e2e8f0; padding: 6px 0; }}
@@ -566,12 +841,13 @@ pub fn render_default_home_html_with_doc(
         </section>
         <section id="editor-container" data-doc-id="{doc_id}" data-hash="draft-hash-v1">
           <h2>Offline Draft Editor</h2>
+          <label for="editor-textarea">Draft note</label>
           <textarea id="editor-textarea" rows="4">Initial note content</textarea>
           <div>
             <button type="button" id="simulate-offline-btn">Simulate Offline</button>
             <button type="button" id="reopen-online-btn">Reopen Online</button>
             <button type="button" id="save-btn" disabled>Save Draft</button>
-            <span id="draft-status">clean</span>
+            <span id="draft-status" role="status">clean</span>
           </div>
         </section>
         <section id="explorer-panel">
@@ -587,17 +863,13 @@ pub fn render_default_home_html_with_doc(
       <aside id="region-discover" class="region-pane" data-region="right-sidebar" data-page="discover" aria-label="Recent, Recommendations and Activity">
         <h2>Recent documents</h2>
         <ul id="recent-list">
-          <li>Architecture Guide (doc-1)</li>
-          <li>D5 Graph Spec (doc-2)</li>
-        </ul>
+{recent_list_html}        </ul>
         <h2>Recommendations</h2>
         <ul id="recs-list">
-          <li>Spec Excerpt — <small>Quoted by Root Design Note</small></li>
-        </ul>
+{recs_list_html}        </ul>
         <h2>Live Activity</h2>
         <ul id="activity-list">
-          <li>bob replied to Root Design Note</li>
-        </ul>
+{activity_list_html}        </ul>
         <h3>Recent tags</h3>
         <ul id="recent-tags-list"><li>docs</li><li>m6</li></ul>
         <h3>Popular tags</h3>
@@ -619,7 +891,8 @@ pub fn render_default_home_html_with_doc(
       <button type="button" id="btn-launch-app">+ Launch App</button>
       <span id="bg-count" data-bg-count="{bg_count}">Background ({bg_count})</span>
       <button type="button" id="launch-bg-game-btn">Launch BG Game</button>
-      <span id="bg-session-badge" data-bg-session="bg-game-001">BG Ticks: <span id="bg-ticks">1</span></span>
+      <span id="bg-session-badge" data-bg-session="bg-game-asteroids">BG Ticks: <span id="bg-ticks">0</span></span>
+      <div id="wasm-session-dock" aria-label="Mounted WASM Sessions"></div>
       {embed_pane_html}
     </footer>
   </div>
@@ -1050,6 +1323,13 @@ async fn api_stream_reply(
             .routes_state()
             .layout_caps
             .push_stream_reply(target_id, reply.clone());
+        if let Err(resp) = state
+            .default_home
+            .persist_route_namespace(crate::default_home_routes::NS_LAYOUT_CAPS)
+            .await
+        {
+            return resp;
+        }
         return (
             StatusCode::OK,
             Json(json!({
@@ -1410,128 +1690,272 @@ fn parse_form_stream_payload(raw: &[u8]) -> StreamPostPayload {
 }
 
 // =============================================================================
-// Discover / Sidebar & Provenance Recommendations
+// Discover / Sidebar & Store-Backed Provenance Recommendations
 // =============================================================================
+
+const MAX_RECO_EDGES_PER_BATCH: usize = 256;
 
 #[derive(Debug, Deserialize)]
 struct ViewerQuery {
     viewer: Option<String>,
     subject: Option<String>,
     opt_out: Option<bool>,
+    now_ms: Option<u64>,
 }
 
-fn build_recommendations_payload(viewer: &str, subject: Option<&str>, opt_out: bool) -> Value {
-    let all_recs = [
-        (
-            &["alice", "bob"][..],
-            json!({
-                "object_id": "obj-quote-1",
-                "family": "recommendation",
-                "class": "recommendation",
-                "captured_at": "2026-11-30T10:00:00Z",
-                "version": 1,
-                "inputs_ref": "inputs:seed-v1",
-                "payload": {
-                    "title": "Spec Excerpt",
-                    "reason": "Quoted by Root Design Note",
-                    "rule_id": "graph-neighbor"
-                }
-            }),
-        ),
-        (
-            &["alice", "bob"][..],
-            json!({
-                "object_id": "obj-reply-1",
-                "family": "recommendation",
-                "class": "recommendation",
-                "captured_at": "2026-11-30T10:05:00Z",
-                "version": 2,
-                "inputs_ref": "inputs:seed-v2",
-                "payload": {
-                    "title": "Peer Review Comment",
-                    "reason": "Recent reply in workspace",
-                    "rule_id": "recent-reply"
-                }
-            }),
-        ),
-        (
-            &["alice"][..],
-            json!({
-                "object_id": "obj-private-secret",
-                "family": "recommendation",
-                "class": "recommendation",
-                "captured_at": "2026-11-30T10:10:00Z",
-                "version": 3,
-                "inputs_ref": "inputs:seed-v3",
-                "payload": {
-                    "title": "Confidential Private Memo",
-                    "reason": "Private doc",
-                    "rule_id": "private"
-                }
-            }),
-        ),
-    ];
+#[derive(Debug, Deserialize)]
+struct IngestRecoEdgeInput {
+    subject_id: Option<String>,
+    object_id: String,
+    title: Option<String>,
+    reason: Option<String>,
+    rule_id: Option<String>,
+    signal: Option<String>,
+    author: Option<String>,
+    readable_by: Option<Vec<String>>,
+    is_public: Option<bool>,
+    #[serde(rename = "private")]
+    is_private: Option<bool>,
+    captured_at: Option<String>,
+    inputs_ref: Option<String>,
+    age_hours: Option<u32>,
+    expires_at_ms: Option<u64>,
+    cohort_k: Option<usize>,
+    top1_pct: Option<bool>,
+    score: Option<f64>,
+}
 
-    let envelopes: Vec<Value> = all_recs
-        .into_iter()
-        .filter(|(readers, _)| readers.contains(&viewer))
-        .map(|(_, env)| env)
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum IngestRecoEdgesRequest {
+    Batch { edges: Vec<IngestRecoEdgeInput> },
+    Single(Box<IngestRecoEdgeInput>),
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+fn format_epoch_secs_rfc3339(secs: u64) -> String {
+    let days_since_epoch = i64::try_from(secs / 86_400).unwrap_or(0);
+    let secs_of_day = secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (proleptic Gregorian calendar).
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = u64::try_from(z - era * 146_097).unwrap_or(0);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = i64::try_from(yoe).unwrap_or(0) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn now_rfc3339_utc() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format_epoch_secs_rfc3339(secs)
+}
+
+fn score_to_millis(score: f64) -> u32 {
+    let clamped = if score.is_finite() {
+        score.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    format!("{:.0}", clamped * 1000.0)
+        .parse::<u32>()
+        .unwrap_or(500)
+        .min(1000)
+}
+
+fn viewer_can_read(edge: &RecommendationEdge, viewer: Option<&str>) -> bool {
+    if let Some(readers) = &edge.readable_by {
+        return viewer.is_some_and(|v| readers.iter().any(|r| r == v));
+    }
+    if edge.is_public {
+        return true;
+    }
+    edge.author
+        .as_deref()
+        .is_some_and(|a| viewer.is_some_and(|v| v == a))
+}
+
+fn collect_recent_items(state: &DefaultHomeState) -> Vec<Value> {
+    let mut recent = Vec::new();
+    let sessions = state
+        .sessions
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    for s in sessions
+        .iter()
+        .filter(|s| s.status != SessionStatus::Destroyed)
+    {
+        recent.push(json!({
+            "id": s.session_id,
+            "title": format!("{} ({})", s.app_id, s.page_id),
+            "app_id": s.app_id,
+        }));
+    }
+    let scopes = state
+        .scoped_hashes
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    for (scope_id, map) in scopes.iter() {
+        for (hash, rec) in map {
+            recent.push(json!({
+                "id": hash,
+                "title": rec.alias,
+                "scope": scope_id,
+            }));
+        }
+    }
+    recent
+}
+
+fn collect_activity_items(state: &DefaultHomeState) -> Vec<Value> {
+    let entries = state.snapshot_stream();
+    entries
+        .iter()
+        .rev()
+        .take(10)
+        .map(|e| {
+            json!({
+                "id": e.id,
+                "kind": e.kind,
+                "author": e.author,
+                "summary": format!("{}: {}", e.author, truncate_ellipsis(&e.body, 80)),
+            })
+        })
+        .collect()
+}
+
+fn build_sidebar_data(state: &DefaultHomeState, envelopes: &[Value]) -> Value {
+    json!({
+        "recent": collect_recent_items(state),
+        "recommendations": envelopes,
+        "activity": collect_activity_items(state),
+    })
+}
+
+fn select_capped_recommendations<'a>(
+    edges: &'a [RecommendationEdge],
+    viewer: Option<&str>,
+    subject: Option<&str>,
+    opt_out: bool,
+    now_ms: u64,
+) -> Vec<&'a RecommendationEdge> {
+    let mut surviving: Vec<&'a RecommendationEdge> = edges
+        .iter()
+        .filter(|edge| {
+            // Unconditionally drop self-recommendation edges whether `?subject=` is scoped or omitted.
+            if edge.subject_id.as_deref().map(str::trim) == Some(edge.object_id.trim()) {
+                return false;
+            }
+            if let Some(subj) = subject
+                && (edge.subject_id.as_deref() != Some(subj) || edge.object_id == subj)
+            {
+                return false;
+            }
+            if !viewer_can_read(edge, viewer) {
+                return false;
+            }
+            if edge.age_hours > 48 {
+                return false;
+            }
+            if edge.expires_at_ms.is_some_and(|exp| exp <= now_ms) {
+                return false;
+            }
+            if edge.signal == "similar-user" && (edge.cohort_k < 5 || opt_out) {
+                return false;
+            }
+            true
+        })
         .collect();
 
-    let subject_id = subject.unwrap_or("obj-root");
-    let raw_candidates: [(&str, &str, bool, u32, usize, bool); 11] = [
-        ("private-secret-99", "cooccur", false, 2, 10, false),
-        (subject_id, "cooccur", true, 1, 12, false),
-        ("expired-old-1", "cooccur", true, 72, 9, false),
-        ("low-k-anon-1", "similar-user", true, 3, 3, false),
-        ("sim-valid-1", "similar-user", true, 4, 8, false),
-        ("co-valid-1", "cooccur", true, 5, 15, false),
-        ("co-valid-2", "cooccur", true, 6, 11, false),
-        ("co-valid-3", "cooccur", true, 7, 14, false),
-        ("co-valid-4", "cooccur", true, 8, 9, false),
-        ("pop-top1-a", "cooccur", true, 2, 50, true),
-        ("pop-top1-b", "cooccur", true, 2, 45, true),
-    ];
+    surviving.sort_by(|a, b| {
+        b.score_millis
+            .cmp(&a.score_millis)
+            .then_with(|| a.version.cmp(&b.version))
+    });
 
-    let mut normal_items: Vec<Value> = Vec::new();
-    let mut top1_items: Vec<Value> = Vec::new();
-    for (oid, signal, is_public, age_hours, cohort_k, top1_pct) in raw_candidates {
-        if !is_public && viewer != "alice" {
-            continue;
-        }
-        if oid == subject_id {
-            continue;
-        }
-        if age_hours > 48 {
-            continue;
-        }
-        if signal == "similar-user" && (cohort_k < 5 || opt_out) {
-            continue;
-        }
-        let item = json!({
-            "object_id": oid,
-            "signal": signal,
-            "cohort_k": cohort_k,
-            "age_hours": age_hours,
-            "top1_pct": top1_pct,
-        });
-        if top1_pct {
-            top1_items.push(item);
-        } else {
-            normal_items.push(item);
-        }
-    }
-    // Enforce <= 20% top-1% popularity slot cap (at most floor(normal / 4) top1 items)
-    let max_top1 = normal_items.len() / 4;
-    let mut items = normal_items;
-    for top_item in top1_items.into_iter().take(max_top1) {
-        items.push(top_item);
-    }
+    let (top1, mut normal): (Vec<&'a RecommendationEdge>, Vec<&'a RecommendationEdge>) =
+        surviving.into_iter().partition(|edge| edge.top1_pct);
 
+    // Enforce <= 20% top-1% popularity slot cap (at most floor(normal / 4) top1 edges).
+    let max_top1 = normal.len() / 4;
+    normal.extend(top1.into_iter().take(max_top1));
+    normal.sort_by(|a, b| {
+        b.score_millis
+            .cmp(&a.score_millis)
+            .then_with(|| a.version.cmp(&b.version))
+    });
+    normal
+}
+
+fn build_recommendations_payload(
+    state: &DefaultHomeState,
+    viewer: Option<&str>,
+    subject: Option<&str>,
+    opt_out: bool,
+    now_ms: u64,
+) -> Value {
+    let all_edges = state.snapshot_recommendation_edges();
+    let ranked = select_capped_recommendations(&all_edges, viewer, subject, opt_out, now_ms);
+
+    let mut by_version = ranked.clone();
+    by_version.sort_by_key(|e| e.version);
+    let envelopes: Vec<Value> = by_version
+        .iter()
+        .map(|edge| {
+            json!({
+                "object_id": edge.object_id,
+                "family": "recommendation",
+                "class": "recommendation",
+                "captured_at": edge.captured_at,
+                "version": edge.version,
+                "inputs_ref": edge.inputs_ref,
+                "payload": {
+                    "title": edge.title,
+                    "reason": edge.reason,
+                    "rule_id": edge.rule_id,
+                }
+            })
+        })
+        .collect();
+
+    let items: Vec<Value> = ranked
+        .iter()
+        .map(|edge| {
+            json!({
+                "object_id": edge.object_id,
+                "signal": edge.signal,
+                "cohort_k": edge.cohort_k,
+                "age_hours": edge.age_hours,
+                "top1_pct": edge.top1_pct,
+                "score": f64::from(edge.score_millis) / 1000.0,
+            })
+        })
+        .collect();
+
+    let sidebar = build_sidebar_data(state, &envelopes);
     json!({
         "ok": true,
         "viewer": viewer,
-        "subject_id": subject_id,
+        "subject_id": subject,
         "envelopes": envelopes,
         "items": items,
         "retentionPolicies": {
@@ -1540,31 +1964,205 @@ fn build_recommendations_payload(viewer: &str, subject: Option<&str>, opt_out: b
             "search-history": { "window_days": 90, "floor_count": 20, "query_text_enabled": false },
             "snapshot-audit": { "window_days": 365, "floor_count": 50 }
         },
-        "sidebar": {
-            "recent": [{ "id": "obj-root", "title": "Root Design Note" }],
-            "recommendations": envelopes,
-            "activity": [{ "id": "act-1", "summary": "bob replied to Root Design Note" }]
-        }
+        "sidebar": sidebar
     })
 }
 
-async fn api_recommendations(Query(query): Query<ViewerQuery>) -> impl IntoResponse {
-    let viewer = query.viewer.as_deref().unwrap_or("bob");
+async fn api_recommendations_edges_post(
+    State(state): State<AppState>,
+    Json(req): Json<IngestRecoEdgesRequest>,
+) -> impl IntoResponse {
+    let raw_edges = match req {
+        IngestRecoEdgesRequest::Batch { edges } => edges,
+        IngestRecoEdgesRequest::Single(edge) => vec![*edge],
+    };
+    if raw_edges.is_empty() || raw_edges.len() > MAX_RECO_EDGES_PER_BATCH {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "invalid_edges_batch" })),
+        );
+    }
+    for edge in &raw_edges {
+        let oid = edge.object_id.trim();
+        if oid.is_empty() || oid.len() > 256 {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "invalid_object_id" })),
+            );
+        }
+    }
+
+    let mut created = Vec::with_capacity(raw_edges.len());
+    for input in raw_edges {
+        let object_id = input.object_id.trim().to_owned();
+        let subject_id = input
+            .subject_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let title = input
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| object_id.clone(), str::to_owned);
+        let reason = input
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| "related workspace item".to_owned(), str::to_owned);
+        let rule_id = input
+            .rule_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| "graph-neighbor".to_owned(), str::to_owned);
+        let signal = input
+            .signal
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| "cooccur".to_owned(), str::to_owned);
+        let author = input
+            .author
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let readable_by = input.readable_by.map(|list| {
+            list.into_iter()
+                .map(|r| r.trim().to_owned())
+                .filter(|r| !r.is_empty())
+                .collect::<Vec<_>>()
+        });
+        let is_public = if input.is_private == Some(true) {
+            false
+        } else if let Some(explicit) = input.is_public {
+            explicit
+        } else {
+            readable_by.is_none()
+        };
+        let captured_at = input
+            .captured_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(now_rfc3339_utc, str::to_owned);
+        let inputs_ref = input
+            .inputs_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || {
+                    let digest = blake3_hex(
+                        format!(
+                            "{}:{}:{}:{}",
+                            subject_id.as_deref().unwrap_or(""),
+                            object_id,
+                            signal,
+                            rule_id
+                        )
+                        .as_bytes(),
+                    );
+                    let short = digest.get(..16).unwrap_or(&digest);
+                    format!("inputs:blake3:{short}")
+                },
+                str::to_owned,
+            );
+        let age_hours = input.age_hours.unwrap_or(0);
+        let expires_at_ms = input.expires_at_ms;
+        let cohort_k = input.cohort_k.unwrap_or(10);
+        let top1_pct = input.top1_pct.unwrap_or(false);
+        let score_millis = score_to_millis(input.score.unwrap_or(0.5));
+
+        match state
+            .default_home
+            .add_recommendation_edge_persisted(move |version| RecommendationEdge {
+                version,
+                subject_id,
+                object_id,
+                title,
+                reason,
+                rule_id,
+                signal,
+                author,
+                readable_by,
+                is_public,
+                captured_at,
+                inputs_ref,
+                age_hours,
+                expires_at_ms,
+                cohort_k,
+                top1_pct,
+                score_millis,
+            })
+            .await
+        {
+            Ok(edge) => created.push(edge),
+            Err(err) => return persistence_error_response(&err),
+        }
+    }
+    let total = state.default_home.snapshot_recommendation_edges().len();
+    (
+        StatusCode::CREATED,
+        Json(json!({ "ok": true, "edges": created, "count": total })),
+    )
+}
+
+async fn api_recommendations(
+    State(state): State<AppState>,
+    Query(query): Query<ViewerQuery>,
+) -> impl IntoResponse {
+    let viewer = query
+        .viewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let subject = query
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let opt_out = query.opt_out.unwrap_or(false);
+    let now_ms = query.now_ms.unwrap_or_else(now_epoch_ms);
     (
         StatusCode::OK,
         Json(build_recommendations_payload(
+            &state.default_home,
             viewer,
-            query.subject.as_deref(),
+            subject,
             opt_out,
+            now_ms,
         )),
     )
 }
 
-async fn api_home_sidebar(Query(query): Query<ViewerQuery>) -> impl IntoResponse {
-    let viewer = query.viewer.as_deref().unwrap_or("bob");
+async fn api_home_sidebar(
+    State(state): State<AppState>,
+    Query(query): Query<ViewerQuery>,
+) -> impl IntoResponse {
+    let viewer = query
+        .viewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let subject = query
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let opt_out = query.opt_out.unwrap_or(false);
-    let full = build_recommendations_payload(viewer, query.subject.as_deref(), opt_out);
+    let now_ms = query.now_ms.unwrap_or_else(now_epoch_ms);
+    let full = build_recommendations_payload(
+        &state.default_home,
+        viewer,
+        subject,
+        opt_out,
+        now_ms,
+    );
     let sidebar = full.get("sidebar").cloned().unwrap_or_else(|| json!({}));
     (
         StatusCode::OK,
@@ -1588,4 +2186,21 @@ pub(super) fn router() -> Router<AppState> {
         .route("/ws/stream", get(ws_stream_handler))
         .route("/api/home/sidebar", get(api_home_sidebar))
         .route("/api/recommendations", get(api_recommendations))
+        .route(
+            "/api/recommendations/edges",
+            post(api_recommendations_edges_post),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DefaultHomeState, render_default_home_html};
+
+    #[test]
+    fn draft_editor_has_a_label_and_live_status() {
+        let html = render_default_home_html(&DefaultHomeState::new(), "explore_graph", true);
+
+        assert!(html.contains(r#"<label for="editor-textarea">Draft note</label>"#));
+        assert!(html.contains(r#"<span id="draft-status" role="status">clean</span>"#));
+    }
 }

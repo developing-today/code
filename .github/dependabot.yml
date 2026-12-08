@@ -116,6 +116,27 @@ updates:
     open-pull-requests-limit: 0
     ignore:
       - dependency-name: "decode-uri-component"
+  # pkgs/desktop-commander needs its own entry for one ignore (#20537):
+  # it is exclude-paths'd out of the shared npm entry above
+  # (tarball-built, vendored lock + npmDepsHash), so no entry's ignore
+  # reaches its security-update jobs, and Dependabot keeps failing
+  # security_update_not_possible for glob there (alert #1016). The
+  # vulnerable glob 7.x is transitive only, through exceljs@4.4.0
+  # (archiver-utils glob@^7.1.4/^7.2.3, rimraf@2.7.1 glob@^7.1.3); there
+  # is no patched glob 7.x — the fix is the major jump to 14.0.6, outside
+  # every blocking range, and Dependabot's only update path would
+  # downgrade exceljs 4.4.0 to 0.3.0. The manifest's direct glob is
+  # already ^14.0.7. open-pull-requests-limit: 0 keeps this entry from
+  # opening version-update PRs for the tarball-built directory — it
+  # exists only to carry the ignore to security updates, same shape as
+  # the pkgs/grok-cli entry above (#15492).
+  - package-ecosystem: "npm"
+    directory: "/pkgs/desktop-commander"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "glob"
   # atlas-search/worker is split out of the shared npm entry: its test
   # pool (@cloudflare/vitest-pool-workers 0.23, the latest release)
   # requires vitest ^4.1.0, and the grouped bump has twice proposed
