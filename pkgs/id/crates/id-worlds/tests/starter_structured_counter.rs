@@ -1,4 +1,5 @@
 #![cfg(feature = "sandbox")]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_worlds::sandbox::{Sandbox, SandboxLimits};
 use id_worlds::world_presentation::{WorldSurface, parse_surface};
