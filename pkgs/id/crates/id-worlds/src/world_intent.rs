@@ -183,6 +183,40 @@ pub struct IntentResolver {
     last: BTreeMap<String, serde_json::Value>,
 }
 
+/// Host-private resolver state needed to continue mapped intents after a
+/// durable world actor restart. This checkpoint is stored outside the public
+/// world journal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntentResolverCheckpoint {
+    entities: BTreeMap<String, EntityConfig>,
+    open: u64,
+    slots: Vec<IntentResolverSlotCheckpoint>,
+    last: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IntentResolverSlotCheckpoint {
+    entity: String,
+    channel: Channel,
+    action: serde_json::Value,
+}
+
+/// A malformed host-private resolver checkpoint.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum IntentResolverCheckpointError {
+    /// A slot names an entity absent from the resolver configuration.
+    #[error("intent resolver checkpoint slot names unknown entity {entity:?}")]
+    UnknownSlotEntity { entity: String },
+    /// A checkpoint repeats a slot for one entity/channel pair.
+    #[error("intent resolver checkpoint repeats {entity:?}/{channel:?}")]
+    DuplicateSlot { entity: String, channel: Channel },
+    /// A remembered action names an entity absent from the resolver configuration.
+    #[error("intent resolver checkpoint remembers unknown entity {entity:?}")]
+    UnknownLastEntity { entity: String },
+}
+
 impl IntentResolver {
     /// A resolver whose first open tick is `open`.
     pub const fn new(open: u64) -> Self {
@@ -192,6 +226,62 @@ impl IntentResolver {
             slots: BTreeMap::new(),
             last: BTreeMap::new(),
         }
+    }
+
+    /// Capture host-private resolver state for durable world storage.
+    #[must_use]
+    pub fn checkpoint(&self) -> IntentResolverCheckpoint {
+        IntentResolverCheckpoint {
+            entities: self.entities.clone(),
+            open: self.open,
+            slots: self
+                .slots
+                .iter()
+                .map(|((entity, channel), action)| IntentResolverSlotCheckpoint {
+                    entity: entity.clone(),
+                    channel: *channel,
+                    action: action.clone(),
+                })
+                .collect(),
+            last: self.last.clone(),
+        }
+    }
+
+    /// Restore host-private resolver state, refusing inconsistent slots and
+    /// remembered actions rather than silently dropping them.
+    pub fn from_checkpoint(
+        checkpoint: IntentResolverCheckpoint,
+    ) -> Result<Self, IntentResolverCheckpointError> {
+        let mut slots = BTreeMap::new();
+        for slot in checkpoint.slots {
+            if !checkpoint.entities.contains_key(&slot.entity) {
+                return Err(IntentResolverCheckpointError::UnknownSlotEntity {
+                    entity: slot.entity,
+                });
+            }
+            let key = (slot.entity.clone(), slot.channel);
+            if slots.insert(key, slot.action).is_some() {
+                return Err(IntentResolverCheckpointError::DuplicateSlot {
+                    entity: slot.entity,
+                    channel: slot.channel,
+                });
+            }
+        }
+        if let Some(entity) = checkpoint
+            .last
+            .keys()
+            .find(|entity| !checkpoint.entities.contains_key(*entity))
+        {
+            return Err(IntentResolverCheckpointError::UnknownLastEntity {
+                entity: entity.clone(),
+            });
+        }
+        Ok(Self {
+            entities: checkpoint.entities,
+            open: checkpoint.open,
+            slots,
+            last: checkpoint.last,
+        })
     }
 
     /// Configure (or reconfigure) an entity.
@@ -533,6 +623,33 @@ mod tests {
         // A repeat is not a new effective action: it never refreshes itself.
         assert_eq!(resolver.last_action("sonic"), Some(&right()));
         assert_eq!(resolver.last_action("tails"), Some(&left()));
+    }
+
+    #[test]
+    fn resolver_checkpoint_preserves_open_tick_slots_and_last_actions() {
+        // Oracle: a host restart must resume the resolver's tick id, pending
+        // human/function slots, and repeat fallback from the last closed tick.
+        let mut before = resolver();
+        before
+            .submit(Channel::Human, "alice", &doc(10, "sonic", right()))
+            .unwrap();
+        before.close();
+        before
+            .submit(Channel::Function, "alice", &doc(11, "tails", left()))
+            .unwrap();
+
+        let encoded = serde_json::to_vec(&before.checkpoint()).unwrap();
+        let checkpoint: IntentResolverCheckpoint = serde_json::from_slice(&encoded).unwrap();
+        let mut after = IntentResolver::from_checkpoint(checkpoint).unwrap();
+        assert_eq!(after.open_tick(), 11);
+        assert_eq!(after.last_action("sonic"), Some(&right()));
+
+        let tick = after.close();
+        assert_eq!(tick.tick_id, 11);
+        assert_eq!(tick.effective[0].source, IntentSource::FallbackRepeat);
+        assert_eq!(tick.effective[0].action, Some(right()));
+        assert_eq!(tick.effective[1].source, IntentSource::Function);
+        assert_eq!(tick.effective[1].action, Some(left()));
     }
 
     #[test]

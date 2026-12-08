@@ -134,6 +134,40 @@ func TestEnsureDaemonNeverReadyStillTimesOut(t *testing.T) {
 	}
 }
 
+// A daemon that exits with an explanation (an invalid config is the
+// common case) can never become ready, so EnsureDaemon fails fast on
+// the log evidence instead of waiting out the whole connect timeout
+// (#10471: the e2e config-rejection tests each paid the full 20s).
+func TestEnsureDaemonExitedWithLogFailsFast(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fakebin.sh")
+	script := "#!/bin/sh\necho 'boom: config is invalid' >&2\nexit 1\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(daemon.PathsAt(filepath.Join(dir, "state"), filepath.Join(dir, "cache")), "")
+	for path, raw := range map[string]string{
+		"autostart.connectTimeout": "30s",
+		"autostart.pollInterval":   "50ms",
+		"autostart.bin":            bin,
+	} {
+		if err := c.set.SetRuntime(path, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	err := c.EnsureDaemon(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "daemon did not become ready") {
+		t.Fatalf("err = %v, want the did-not-become-ready error", err)
+	}
+	if !strings.Contains(err.Error(), "boom: config is invalid") {
+		t.Fatalf("err should quote the daemon's own explanation, got: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("took %v for a daemon that already exited, want a prompt fail-fast", elapsed)
+	}
+}
+
 // A cancelled context against a remote endpoint reports the cancellation,
 // not the generic "no daemon there" error.
 func TestEnsureDaemonRemoteCancelledContext(t *testing.T) {
