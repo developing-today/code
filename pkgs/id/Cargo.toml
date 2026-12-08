@@ -50,6 +50,7 @@ members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -75,6 +76,7 @@ default-members = [
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
+  "crates/id-transport-nats",
   "crates/id-cli",
   "crates/id-import-notion",
   "crates/id-import-atproto",
@@ -113,6 +115,9 @@ dht = ["id-sync/dht", "id-cli/dht"]
 # Rust client, pinned to the harness server version (harness.rs). Off by
 # default so normal builds do not link the client native tb_client library.
 currency-poc-tb = ["dep:tigerbeetle"]
+# Explicitly opt in to the durable currency-registry Postgres adapter.
+# Ordinary `id` builds keep Postgres out of their dependency graph.
+currency-registry-postgres = ["id-currency-registry/postgres"]
 
 [dependencies]
 num-bigint = { version = "0.5.1", optional = true }
@@ -165,7 +170,14 @@ chrono = "0.4"
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
-distributed-topic-tracker = "0.3"
+# Pinned exactly (#20583): distributed-topic-tracker 0.3.8 moved to
+# iroh-gossip 0.103, but the workspace gossip stays on 0.101 until
+# iroh-docs (latest 0.101, whose Docs::spawn takes the 0.101 Gossip type)
+# releases a 0.103-based build — mixing the two gossip versions leaves
+# DTT's AutoDiscoveryGossip trait unimplemented for our Gossip type.
+# 0.3.6 is the last release on iroh-gossip 0.101. Unpin once iroh-docs
+# moves past 0.101.
+distributed-topic-tracker = "=0.3.6"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 futures-util = { version = "0.3", features = ["sink"] }
@@ -196,7 +208,7 @@ p2panda-auth = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e
 # declared there now, with the same features.
 postcard = { version = "1", features = ["alloc"] }
 rand = "0.10"
-redb = "=5.0.0"
+redb = "=5.0.1"
 rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -267,6 +279,9 @@ id-core = { path = "crates/id-core", default-features = false, features = [
 id-caps = { path = "crates/id-caps", default-features = false, features = [
   "test-provider",
 ] }
+# The NATS JetStream-shaped ordered-stream adapter (slice 9110-08, #10215);
+# its contract tests live in tests/nats_stream_contract.rs. Dev only.
+id-transport-nats = { path = "crates/id-transport-nats" }
 # The versioned config contract (slice 9111-01, #10178); its invariant
 # tests live in tests/config_invariants.rs.
 id-config = { path = "crates/id-config" }
@@ -274,7 +289,7 @@ id-config = { path = "crates/id-config" }
 id-sync = { path = "crates/id-sync", default-features = false, features = [
   "test-utils",
 ] }
-wat = "=1.263.0"
+wat = "=1.264.0"
 # Self-signed broker certificates for the serve-proxy leg TLS tests
 # (#14918 slice 1). Dev only; already in the lock via quinn/iroh.
 rcgen = "0.14"
