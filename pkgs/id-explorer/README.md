@@ -83,6 +83,31 @@ written to disk.
 - `deploy.mjs` / `deploy.sh` — the release verbs (strict command
   line, #3352 pattern from pkgs/cf-container-hello).
 
+## Target architecture — hosted multi-tenant explorer (Drew, 2026-12-07)
+
+This deployment is **phase 1**: a single-tenant container running a
+stock `id` node, token-gated. Drew's product spec for the service
+this becomes (recorded 2026-12-07; the follow-up design issue under
+the ID programme epic carries the spec in full):
+
+- The server partitions all data by user ID (multi-tenant).
+- A new browser connection gets a random identity stored in a
+  cookie (anonymous-first accounts).
+- Anyone can access all PUBLIC id items.
+- Each user gets PRIVATE storage up to 20 GB.
+- Accounts can be MERGED (e.g. an anonymous cookie account merged
+  into a signed-in account).
+- SSO sign-in attaches to accounts: Google first, other providers
+  later.
+
+Phase 1 is deliberately shaped so the multi-tenant service can
+replace the single-tenant container **without a URL change**: the
+public name is the Worker (`id-explorer` on workers.dev), not the
+container; the container behind it is disposable and holds no data
+of record; no phase-1 state needs migrating (the node is fresh and
+ephemeral by design). The multi-user service is a separate design +
+build under the ID programme — it is not built into this deployment.
+
 ## Deployment record
 
 - 2026-12-07: first deployment. (Filled in on the landing PR with
