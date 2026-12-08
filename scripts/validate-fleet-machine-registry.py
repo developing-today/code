@@ -79,6 +79,7 @@ import argparse
 import re
 import sys
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -127,6 +128,32 @@ REQUIRED_FIELDS = {
 }
 
 
+def server_url_ok(value):
+    """True for a plain `http(s)://host:port[/path]` endpoint (code#20506).
+
+    The watchdog hands this value to a shell on the target host; it is
+    quoted there, and this keeps the declaration to the shape it names:
+    a scheme, a host, a port, and no whitespace, quotes, or shell syntax.
+    """
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[A-Za-z0-9.:/\[\]_~%-]+", value
+    ):
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and port is not None
+        and not parts.query
+        and not parts.fragment
+        and parts.username is None
+    )
+
+
 def validate(doc):
     """Return a list of violation strings; empty means the doc is valid."""
     errors = []
@@ -170,6 +197,11 @@ def validate(doc):
             or not access.get("opencode_server")
         ):
             errors.append(f"{where}: access must name ssh and opencode_server")
+        elif not server_url_ok(access["opencode_server"]):
+            errors.append(
+                f"{where}: access.opencode_server must be an http(s) URL with a "
+                f"host and port and nothing else"
+            )
         caps = rec["capabilities"]
         if not isinstance(caps, dict) or set(caps) != CAPABILITIES:
             errors.append(
