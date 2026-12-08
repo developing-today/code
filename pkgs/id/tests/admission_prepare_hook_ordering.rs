@@ -92,12 +92,9 @@ impl PrepareHook for RecordingPrepare {
     fn namespace(&self) -> &str {
         "order"
     }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.label.clone());
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("order", &self.label, self.label.as_bytes().to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+        PrepareDecision::Annotate(vec![Annotation::new("order", &self.label, self.label.as_bytes().to_vec()).unwrap()])
     }
 }
 
