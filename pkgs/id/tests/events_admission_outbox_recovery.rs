@@ -3,13 +3,13 @@
 mod common;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    OutboxEvent, OutboxHook, 
     Reauthorizer,
 };
 use id::admission_gate::{
@@ -144,7 +144,8 @@ impl OutboxHook for FlakyOutbox {
 
 #[test]
 fn events_outbox_failure_recovers_via_retry_outbox() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let fail = Arc::new(AtomicBool::new(true));
     let count = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
@@ -167,7 +168,7 @@ fn events_outbox_failure_recovers_via_retry_outbox() {
         .unwrap();
     match out {
         EventsAdmissionOutcome::Committed { pending_outbox, ingest, .. } => {
-            assert!(matches!(ingest, Ingest::Accepted(_)));
+            assert!(matches!(ingest, Ingest::Accepted { .. }));
             assert_eq!(pending_outbox, vec![HookId::new("notify").unwrap()]);
         }
         EventsAdmissionOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
@@ -175,6 +176,6 @@ fn events_outbox_failure_recovers_via_retry_outbox() {
     assert_eq!(count.load(Ordering::SeqCst), 0);
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
