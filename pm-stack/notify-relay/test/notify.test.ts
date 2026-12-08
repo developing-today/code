@@ -307,11 +307,18 @@ describe("POST /notify (Durable Object wiring)", () => {
       new Request("https://pm-notify.example.workers.dev/mirror/subscriptions", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${TEST_SECRET}` },
-        body: JSON.stringify({ snapshotSeq: 1, subscriptions: [sub()] }),
+        body: JSON.stringify({
+          snapshotSeq: 1,
+          subscriptions: [sub({ quiet: { start: "22:00", end: "06:00", tz: "UTC", enabled: false } })],
+        }),
       }),
       env,
     );
 
+    // Quiet disabled on this subscription: the fixture window
+    // (22:00-06:00 UTC) otherwise holds needs-user events when the
+    // suite runs overnight, and the flush records a quiet hold
+    // instead of the send-failed attempt this oracle pins (#20532).
     const state = values.get("relay-state") as {
       pendingNotify: { eventId: string; lastAttemptAt: number | null }[];
       notifyDeliveries: { eventId: string; outcome: string }[];

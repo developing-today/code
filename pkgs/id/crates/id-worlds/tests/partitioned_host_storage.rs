@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use id_worlds::host::{HostFile, WorldRecord};
+use id_worlds::host::{HostFile, HostLifecycle, WorldRecord};
 use proptest::prelude::*;
 use tempfile::tempdir;
 
@@ -441,4 +441,63 @@ fn catalog_registration_and_handoff_resolve_regions_through_the_catalog() {
         )),
         "the journal should record the shard's stored jurisdiction"
     );
+}
+
+/// Oracle (#3898): the lifecycle's bind_jurisdiction and bind_region save,
+/// so a fresh lifecycle on the same root resolves the owner through the
+/// saved map; a refused binding leaves the file on disk unchanged.
+#[test]
+fn lifecycle_bindings_are_saved_and_refusals_change_nothing_on_disk() {
+    let root = tempdir().expect("temporary host root");
+    let file = catalog_with(
+        root.path(),
+        &[("arena", None), ("shard-a", None), ("shard-us", None)],
+    );
+    file.save(root.path()).unwrap();
+
+    let lifecycle = HostLifecycle::open(root.path()).unwrap();
+    lifecycle.bind_jurisdiction("arena", "eu").unwrap();
+    lifecycle.bind_jurisdiction("arena", "eu").unwrap();
+    lifecycle.bind_jurisdiction("shard-a", "eu").unwrap();
+    lifecycle.bind_jurisdiction("shard-us", "us").unwrap();
+    lifecycle
+        .bind_region("arena", "region-a", "shard-a")
+        .unwrap();
+    lifecycle
+        .bind_region("arena", "region-a", "shard-a")
+        .unwrap();
+
+    let before = fs::read(HostFile::path_for(root.path())).unwrap();
+    assert!(lifecycle.bind_jurisdiction("arena", "us").is_err());
+    assert!(
+        lifecycle
+            .bind_region("arena", "region-a", "shard-us")
+            .is_err()
+    );
+    assert!(
+        lifecycle
+            .bind_region("arena", "region-b", "shard-us")
+            .is_err()
+    );
+    assert!(
+        lifecycle
+            .bind_region("arena", "region-c", "missing")
+            .is_err()
+    );
+    assert_eq!(fs::read(HostFile::path_for(root.path())).unwrap(), before);
+
+    drop(lifecycle);
+    let reopened = HostLifecycle::open(root.path()).unwrap();
+    let saved = reopened.snapshot();
+    assert_eq!(saved.worlds["arena"].jurisdiction(), Some("eu"));
+    assert_eq!(
+        saved.worlds["arena"].region_shard("region-a"),
+        Some("shard-a")
+    );
+    assert_eq!(saved.worlds["arena"].region_shard("region-b"), None);
+    assert_eq!(saved.owner_jurisdiction("arena", "region-a").unwrap(), "eu");
+    let recovered = saved
+        .recover_handoff_operations_from_catalog("arena", Vec::new(), 3, [owner("region-a")])
+        .unwrap();
+    assert_eq!(recovered.coordinator().world_jurisdiction(), Some("eu"));
 }
