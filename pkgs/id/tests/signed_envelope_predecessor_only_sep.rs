@@ -56,7 +56,7 @@ fn distinct_predecessor_values_produce_distinct_envelope_ids() {
     };
     let e1 = Envelope::sign(b1.clone(), payload.clone(), &k).unwrap();
     let mut b2 = b1;
-    b2.predecessor = Some(e1.id().unwrap());
+    b2.predecessor = Some(e1.id(RAW).unwrap());
     let e2 = Envelope::sign(b2, payload, &k).unwrap();
-    assert_ne!(e1.id().unwrap(), e2.id().unwrap());
+    assert_ne!(e1.id(RAW).unwrap(), e2.id(RAW).unwrap());
 }
