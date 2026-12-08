@@ -56,10 +56,7 @@ export interface MembershipAuditEvent {
   recordedAt: string;
 }
 
-export type MembershipMutationErrorCode =
-  | "conflict"
-  | "stale_revision"
-  | "invalid_event";
+export type MembershipMutationErrorCode = "conflict" | "stale_revision" | "invalid_event";
 
 export class MembershipMutationError extends Error {
   constructor(
@@ -73,10 +70,7 @@ export class MembershipMutationError extends Error {
 
 function checkedBinding(raw: string, where: string): string {
   if (!BINDING_ID_RE.test(raw)) {
-    throw new MembershipMutationError(
-      "invalid_event",
-      `membership event: ${where} is not a minted binding id`,
-    );
+    throw new MembershipMutationError("invalid_event", `membership event: ${where} is not a minted binding id`);
   }
   return raw;
 }
@@ -85,48 +79,27 @@ function normalizeEventGroupId(raw: string): string {
   try {
     return normalizeGroupId(raw);
   } catch {
-    throw new MembershipMutationError(
-      "invalid_event",
-      "membership event: group_id is not a normalized group id",
-    );
+    throw new MembershipMutationError("invalid_event", "membership event: group_id is not a normalized group id");
   }
 }
 
 function checkedEvent(event: MembershipAuditEvent): MembershipAuditEvent {
   if (typeof event.mutationId !== "string" || event.mutationId.length === 0) {
-    throw new MembershipMutationError(
-      "invalid_event",
-      "membership event: mutation_id is required",
-    );
+    throw new MembershipMutationError("invalid_event", "membership event: mutation_id is required");
   }
   if (event.operation !== "add" && event.operation !== "remove") {
-    throw new MembershipMutationError(
-      "invalid_event",
-      "membership event: operation must be add or remove",
-    );
+    throw new MembershipMutationError("invalid_event", "membership event: operation must be add or remove");
   }
   if (!Number.isSafeInteger(event.revision) || event.revision < 1) {
-    throw new MembershipMutationError(
-      "invalid_event",
-      "membership event: revision must be a positive safe integer",
-    );
+    throw new MembershipMutationError("invalid_event", "membership event: revision must be a positive safe integer");
   }
-  if (
-    !Number.isFinite(Date.parse(event.recordedAt)) ||
-    !event.recordedAt.endsWith("Z")
-  ) {
-    throw new MembershipMutationError(
-      "invalid_event",
-      "membership event: recorded_at must be a UTC timestamp",
-    );
+  if (!Number.isFinite(Date.parse(event.recordedAt)) || !event.recordedAt.endsWith("Z")) {
+    throw new MembershipMutationError("invalid_event", "membership event: recorded_at must be a UTC timestamp");
   }
   return {
     mutationId: event.mutationId,
     actorBindingId: checkedBinding(event.actorBindingId, "actor binding_id"),
-    subjectBindingId: checkedBinding(
-      event.subjectBindingId,
-      "subject binding_id",
-    ),
+    subjectBindingId: checkedBinding(event.subjectBindingId, "subject binding_id"),
     groupId: normalizeEventGroupId(event.groupId),
     operation: event.operation,
     revision: event.revision,
@@ -197,15 +170,9 @@ export class AppendOnlyMembershipLog {
     return this.events.map((event) => ({ ...event }));
   }
 
-  async lookupGroupMembership(
-    bindingId: string,
-    groupId: string,
-  ): Promise<GroupMembershipRecord | null> {
+  async lookupGroupMembership(bindingId: string, groupId: string): Promise<GroupMembershipRecord | null> {
     if (!BINDING_ID_RE.test(bindingId)) {
-      throw new MembershipLookupError(
-        "unavailable",
-        "membership lookup: binding_id is not a minted binding id",
-      );
+      throw new MembershipLookupError("unavailable", "membership lookup: binding_id is not a minted binding id");
     }
     const normalized = normalizeGroupId(groupId);
     const record = this.current.get(`${normalized}\n${bindingId}`);
@@ -225,10 +192,31 @@ export interface NamespaceOwnershipRecord {
 }
 
 export interface NamespaceOwnershipDirectory {
-  lookupNamespaceOwner(
-    registry: string,
-    namespace: string,
-  ): Promise<NamespaceOwnershipRecord | null>;
+  lookupNamespaceOwner(registry: string, namespace: string): Promise<NamespaceOwnershipRecord | null>;
+}
+
+/** Audited owner changes use the same append-only/revision contract as
+ * membership. A revoke retains the prior owner in the record for audit. */
+export interface NamespaceOwnershipAuditEvent {
+  mutationId: string;
+  actorBindingId: string;
+  registry: string;
+  namespace: string;
+  ownerBindingId: string;
+  operation: "assign" | "revoke";
+  revision: number;
+  recordedAt: string;
+}
+
+/** Production authority required by grant admission and group-door reads.
+ * Fixtures deliberately do not implement this interface. */
+export interface KvTenancyAuthority extends NamespaceOwnershipDirectory {
+  lookupGroupMembership(bindingId: string, groupId: string): Promise<GroupMembershipRecord | null>;
+  appendMembership(event: MembershipAuditEvent, expectedRevision: number): Promise<MembershipAuditEvent>;
+  appendNamespaceOwnership(
+    event: NamespaceOwnershipAuditEvent,
+    expectedRevision: number,
+  ): Promise<NamespaceOwnershipAuditEvent>;
 }
 
 export interface FixtureNamespaceOwnership {
@@ -242,22 +230,16 @@ export interface FixtureNamespaceOwnership {
 /** Fixture ownership directory — tests and local development only, the
  * same standing as the tenancy fixtures: it is not an authoritative
  * production source and must never enable grant admission. */
-export class FixtureNamespaceOwnershipDirectory
-  implements NamespaceOwnershipDirectory
-{
+export class FixtureNamespaceOwnershipDirectory implements NamespaceOwnershipDirectory {
   private readonly records = new Map<string, NamespaceOwnershipRecord>();
 
   constructor(fixture: readonly FixtureNamespaceOwnership[] = []) {
     for (const record of fixture) {
       if (!BINDING_ID_RE.test(record.owner_binding_id)) {
-        throw new Error(
-          "namespace ownership fixture: owner binding_id is not a minted binding id",
-        );
+        throw new Error("namespace ownership fixture: owner binding_id is not a minted binding id");
       }
       if (!Number.isSafeInteger(record.revision) || record.revision < 1) {
-        throw new Error(
-          "namespace ownership fixture: revision must be a positive safe integer",
-        );
+        throw new Error("namespace ownership fixture: revision must be a positive safe integer");
       }
       this.records.set(`${record.registry}\n${record.namespace}`, {
         registry: record.registry,
@@ -269,10 +251,7 @@ export class FixtureNamespaceOwnershipDirectory
     }
   }
 
-  async lookupNamespaceOwner(
-    registry: string,
-    namespace: string,
-  ): Promise<NamespaceOwnershipRecord | null> {
+  async lookupNamespaceOwner(registry: string, namespace: string): Promise<NamespaceOwnershipRecord | null> {
     const record = this.records.get(`${registry}\n${namespace}`);
     return record === undefined ? null : { ...record };
   }
@@ -285,7 +264,8 @@ export type GrantAdmissionRefusalCode =
   | "membership_absent"
   | "membership_inactive"
   | "namespace_owner_unknown"
-  | "namespace_owner_inactive";
+  | "namespace_owner_inactive"
+  | "namespace_owner_mismatch";
 
 export type GrantAdmissionDecision =
   | {
@@ -332,10 +312,7 @@ export async function evaluateGrantAdmission(
   }
   let membership: GroupMembershipRecord | null;
   try {
-    membership = await tenancy.lookupGroupMembership(
-      request.callerBindingId,
-      request.groupId,
-    );
+    membership = await tenancy.lookupGroupMembership(request.callerBindingId, request.groupId);
   } catch (error) {
     if (error instanceof MembershipLookupError) {
       return {
@@ -360,10 +337,19 @@ export async function evaluateGrantAdmission(
       message: "grant admission: the caller's membership is not active",
     };
   }
-  const ownershipRecord = await ownership.lookupNamespaceOwner(
-    request.registry,
-    request.namespace,
-  );
+  let ownershipRecord: NamespaceOwnershipRecord | null;
+  try {
+    ownershipRecord = await ownership.lookupNamespaceOwner(request.registry, request.namespace);
+  } catch (error) {
+    if (error instanceof MembershipLookupError) {
+      return {
+        admitted: false,
+        code: "membership_unavailable",
+        message: `grant admission: namespace ownership lookup failed closed (${error.code})`,
+      };
+    }
+    throw error;
+  }
   if (ownershipRecord === null) {
     return {
       admitted: false,
@@ -376,6 +362,13 @@ export async function evaluateGrantAdmission(
       admitted: false,
       code: "namespace_owner_inactive",
       message: "grant admission: the namespace ownership record is not active",
+    };
+  }
+  if (ownershipRecord.ownerBindingId !== request.callerBindingId) {
+    return {
+      admitted: false,
+      code: "namespace_owner_mismatch",
+      message: "grant admission: the caller does not own the namespace",
     };
   }
   return { admitted: true, membership, ownership: ownershipRecord };

@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantJurisdiction } from "../src/tenant-routing.ts";
+import {
+  createD1TenantJurisdictionResolver,
+  routeTenantStore,
+  type TenantJurisdiction,
+} from "../src/tenant-routing.ts";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "../src/tenant-store/d1.ts";
 import type { AsyncSqlDb } from "../src/tenant-store/libsql-http.ts";
 
@@ -30,7 +34,9 @@ function centralTenancy(jurisdiction: TenantJurisdiction = "eu"): Database {
   const db = new Database(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   const migrations = join(import.meta.dir, "../../../pkgs/id/hosted-worker/tenancy/migrations");
-  for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(migrations)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(migrations, file), "utf8"));
   }
   db.prepare("INSERT INTO account (account_id, sub, created_at, state, tier) VALUES (?, ?, ?, 'active', 'free')").run(
@@ -38,17 +44,14 @@ function centralTenancy(jurisdiction: TenantJurisdiction = "eu"): Database {
     "provider-1",
     "2026-01-01T00:00:00Z",
   );
-  db.prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, ?, ?, 'active', ?)").run(
-    "binding-1",
-    "account-1",
-    "a".repeat(64),
-    "2026-01-01T00:00:00Z",
-  );
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, ?, ?, 'active', ?)",
+  ).run("binding-1", "account-1", "a".repeat(64), "2026-01-01T00:00:00Z");
   db.prepare(
     `INSERT INTO tenant_db (
       tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction,
       backend, state, schema_version, created_at, database_id
-    ) VALUES (?, 'user_hosted', NULL, NULL, ?, 'd1', 'active', 3, ?, ?)`
+    ) VALUES (?, 'user_hosted', NULL, NULL, ?, 'd1', 'active', 3, ?, ?)`,
   ).run("binding-1", jurisdiction, "2026-01-01T00:00:00Z", `d1-${jurisdiction}`);
   return db;
 }

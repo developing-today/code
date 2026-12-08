@@ -1,15 +1,15 @@
 {
-  "name": "mcpx-opencode-plugin",
+  "name": "mcpx-opencode-plugin-v2",
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "biome lint mcpx/",
+    "lint": "biome lint v2/",
     "typecheck": "tsc --noEmit",
-    "check": "biome lint mcpx/ && tsc --noEmit"
+    "check": "biome lint v2/ && tsc --noEmit"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@opencode-ai/plugin": "1.19.6",
+    "@biomejs/biome": "2.6.10",
+    "@opencode/plugin": "2.4.4",
     "@types/bun": "1.4.5",
     "typescript": "7.0.2"
   }

@@ -1,17 +1,15 @@
 /**
- * Plugin options, harness-free core (#1861): the single home for the
- * Options type, the v1-way resolver and its helpers, consumed by both
- * OpenCode adapters. v2 resolves through resolveOptions below; v1
- * (mcpx-session.ts) imports the shared Options type and truthy parse
- * and applies its own adapter defaults on top (full env by default,
- * TUNING.bin / TUNING.missCooldownMs fallbacks, headless detection) --
- * those defaults are adapter decisions, not core semantics.
+ * Plugin options, harness-free core (#1861): the shared Options type and
+ * resolver helpers consumed by the OpenCode V2 adapter and other harnesses.
+ * The V2 adapter applies its own defaults (full environment, binary and
+ * miss-cooldown fallbacks); those are adapter decisions,
+ * not core semantics. The V1 OpenCode adapter has been retired (#2841).
  *
  * Settings guard: TestThePluginReadsNoUndeclaredSetting scans plugin/**,
  * so the v2 tree reads only names the registry or the script-env contract
  * declares — the MCPX_PLUGIN_* names in internal/settings/plugin.go, plus
  * MCPX_DAEMON_ENDPOINT / MCPX_ENDPOINT / MCPX_SOCKET from scriptenv.go,
- * the same names v1 reads. The reads are
+ * the names shared by the V2 adapter. The reads are
  * property accesses (env.MCPX_PLUGIN_BIN and friends), never quoted
  * literals: TestTheScriptEnvironmentIsWhatTheCodeSets treats a quoted
  * MCPX_* name as a variable the plugin SETS into a child's environment,
@@ -33,8 +31,6 @@ export type Options = {
   backend?: "auto" | "v1" | "cli";
   /** Default scope for a daemon choice made this session. */
   remember?: "session" | "until-gone" | "indefinite";
-  /** How much to inject into shell environments. */
-  env?: "minimal" | "standard" | "full";
   instructions?: boolean;
   toolTiming?: boolean;
   /**
@@ -48,10 +44,10 @@ export type Options = {
   tools?: boolean;
   /** Offer mcpx_daemon_status and mcpx_daemon_select. Default: when unclear. */
   daemonTools?: boolean;
+  /** Refuse daemon selection when this surface is bound to its configured endpoint. Env: MCPX_PLUGIN_PINNED_ENDPOINT. */
+  pinnedEndpoint?: boolean;
   /** Report ambiguity on tool results. Default on. */
   annotate?: boolean;
-  /** Override the "is anyone looking at this" guess. */
-  headless?: boolean;
   /**
    * Model-facing mcpx tool names (mcpx_exec, ...) hidden from every
    * session this plugin serves (#5122): the user-facing writer for the
@@ -111,15 +107,8 @@ export const truthy = (v: unknown): boolean | undefined => {
  * v1 applied to its discovery ladder), carried beside the options
  * because tools.ts's ladder is its only consumer in this tree.
  *
- * Still unresolved here, deliberately: env / headless. The v2 core
- * has no consumer for them yet — env sized v1's shell.env payload
- * (the v2 environment route sends the full env by design, §3), and
- * headless gated v1's toasts (the v2 context slice has no TUI
- * channel). Resolving a setting nothing reads would be the
- * declared-but-unread bug in a new costume. (instructions was on
- * this list until the tools slice: the context hook now gates its
- * paragraph on it, exactly as v1's system transform did, so it is
- * resolved above.)
+ * The V2 environment route always sends the session environment. The
+ * retired V1 env-size and headless/toast options have no V2 consumer.
  */
 export type ResolvedOptions = Options & { discoveryRetryMs?: number };
 
@@ -136,10 +125,10 @@ export function resolveOptions(raw: Options | undefined, env: Record<string, str
         : splitArgs(env.MCPX_PLUGIN_BIN_ARGS),
     backend: (str(o.backend) ?? str(env.MCPX_PLUGIN_BACKEND) ?? "auto") as Options["backend"],
     remember: (str(o.remember) ?? str(env.MCPX_PLUGIN_REMEMBER) ?? "session") as Options["remember"],
-    env: (str(o.env) ?? str(env.MCPX_PLUGIN_ENV)) as Options["env"],
     tools: o.tools ?? truthy(env.MCPX_PLUGIN_TOOLS) ?? false,
     instructions: o.instructions ?? truthy(env.MCPX_PLUGIN_INSTRUCTIONS) ?? false,
     daemonTools: o.daemonTools ?? truthy(env.MCPX_PLUGIN_DAEMON_TOOLS),
+    pinnedEndpoint: o.pinnedEndpoint ?? truthy(env.MCPX_PLUGIN_PINNED_ENDPOINT) ?? false,
     annotate: o.annotate ?? truthy(env.MCPX_PLUGIN_ANNOTATE) ?? true,
     toolTiming: o.toolTiming ?? truthy(env.MCPX_PLUGIN_TOOL_TIMING) ?? false,
     answerSampling: o.answerSampling ?? true,

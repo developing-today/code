@@ -200,6 +200,7 @@ The free-integer range is the current numeric contract. If a future
 decision changes its bounds or the label projections, it must preserve
 all in-range stored values; a new category name does not create a new
 validity set or renumber existing tasks.
+
 - Within one urgency value, ordering is the exact-integer peer
   rank (PRI-03, #9511) — rank orders peers, it never jumps across
   urgency values.

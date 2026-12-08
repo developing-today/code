@@ -63,16 +63,6 @@ func pluginSettings() []Setting {
 				"did around it.",
 		},
 		{
-			Path: "plugin.env", Kind: KindEnum, Default: defaults.PluginEnv,
-			Enum:  []string{"minimal", "standard", "full"},
-			Scope: ScopePlugin,
-			Name:  "Injected environment", Short: "how much session context is put into each command's environment",
-			Long: "Full gives a called tool everything the editor knows -- session, " +
-				"parent session, worktree, harness version -- which is what makes " +
-				"session-scoped pooling work. Minimal is for when that is more " +
-				"than you want leaving the process.",
-		},
-		{
 			Path: "plugin.instructions", Kind: KindBool, Default: defaults.Flag(defaults.PluginInstructions),
 			Scope: ScopePlugin,
 			Name:  "System prompt", Short: "add mcpx usage guidance to the system prompt",
@@ -97,19 +87,6 @@ func pluginSettings() []Setting {
 			Scope: ScopePlugin,
 			Name:  "Annotate tool output", Short: "add mcpx's own notes to a tool result",
 		},
-		// The two below default to "auto" because the plugin works the answer
-		// out at boot. The other spellings are the ones the plugin's truthy()
-		// accepts; listing fewer would let a value the plugin honours make
-		// every mcpx command refuse to start.
-		{
-			Path: "plugin.headless", Kind: KindEnum, Default: defaults.PluginHeadless,
-			Enum:  pluginTriState,
-			Scope: ScopePlugin,
-			Name:  "Headless", Short: "suppress toasts, because nobody is looking at a screen",
-			Long: "Auto decides from the process shape: `opencode tui` runs the " +
-				"plugin in a worker and the interface on the main thread, while " +
-				"run, serve and CI run it on the main thread with nothing attached.",
-		},
 		{
 			Path: "plugin.daemonTools", Kind: KindEnum, Default: defaults.PluginDaemonTools,
 			Enum:  pluginTriState,
@@ -117,6 +94,12 @@ func pluginSettings() []Setting {
 			Name:  "Daemon tools", Short: "offer the tools that list and choose between daemons",
 			Long: "Auto offers them when plugin.tools is on or when discovery found " +
 				"more than one daemon and somebody may want to choose.",
+		},
+		{
+			Path: "plugin.pinnedEndpoint", Kind: KindBool, Default: defaults.Flag(defaults.PluginPinnedEndpoint),
+			Scope: ScopePlugin,
+			Name:  "Pin the daemon endpoint", Short: "refuse daemon selection for a surface-bound session",
+			Long: "When a trusted process or session supplies a per-surface endpoint, refuse daemon_select and daemon_pick so the session cannot switch to another identity.",
 		},
 		{
 			Path: "plugin.disabledTools", Kind: KindList, Default: "",

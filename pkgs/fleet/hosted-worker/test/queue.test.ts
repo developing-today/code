@@ -1899,10 +1899,7 @@ test("reprioritize accepts every integer 1 through 999 unchanged and rejects 0 a
   for (const priority of [0, 1000]) {
     const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority });
     assert.equal(res["ok"], false);
-    assert.equal(
-      res["error"],
-      `priority: ${priority} is out of range (priority must be an integer between 1 and 999)`,
-    );
+    assert.equal(res["error"], `priority: ${priority} is out of range (priority must be an integer between 1 and 999)`);
   }
 });
 

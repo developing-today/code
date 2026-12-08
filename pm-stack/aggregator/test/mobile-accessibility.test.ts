@@ -41,7 +41,7 @@ function palette(selector: string): Record<string, string> {
 }
 
 function generatedMarkupPayloads(): string[] {
-  const alphabet = ["<", ">", "&", "\"", "'", "/", "x", "0"];
+  const alphabet = ["<", ">", "&", '"', "'", "/", "x", "0"];
   let state = 0x4d4f4234;
   return Array.from({ length: 128 }, (_, index) => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -80,8 +80,8 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(button).toContain("ui-button-primary");
     expect(button).toContain("Apply filter");
     expect(operation).toContain('name="operation_key" value="op-mobile-1"');
-    expect(operation).toContain('data-once');
-    expect(operation).toContain('data-once-submit');
+    expect(operation).toContain("data-once");
+    expect(operation).toContain("data-once-submit");
     expect(operation).toContain("ui-button-primary");
     expect(confirm).toContain('aria-haspopup="dialog"');
     expect(confirm).toContain('aria-labelledby="confirm-key-1-title"');
@@ -111,7 +111,10 @@ describe("MOB-04 shared accessible interaction components", () => {
       submitLabel: "Apply",
     });
     const iconButton = renderUi("uiButton", { label: "Open filters", icon: "☰", iconOnly: true });
-    const forbidden = renderUi("uiButton", { label: "Delete key", disabledReason: "Your role cannot delete project keys." });
+    const forbidden = renderUi("uiButton", {
+      label: "Delete key",
+      disabledReason: "Your role cannot delete project keys.",
+    });
     const status = renderUi("uiStatusRegion");
     const alert = (UI.uiAlertRegion as (message?: string) => string)("Update failed");
     const result = renderUi("uiResult", {
@@ -123,8 +126,8 @@ describe("MOB-04 shared accessible interaction components", () => {
     });
     const skip = renderUi("uiSkipLink");
 
-    expect(card.indexOf('<h2><a ')).toBeGreaterThanOrEqual(0);
-    expect(card.indexOf('<h2><a ')).toBeLessThan(card.indexOf("Owner: operations"));
+    expect(card.indexOf("<h2><a ")).toBeGreaterThanOrEqual(0);
+    expect(card.indexOf("<h2><a ")).toBeLessThan(card.indexOf("Owner: operations"));
     expect(card).toContain('href="/work/item-1"');
     expect(filter).toMatch(/<form[^>]*method="get"/);
     expect(filter).toContain('<label for="work-filter">Work view</label>');
@@ -144,7 +147,7 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(result).toContain("Pending");
     expect(result).toContain("Partial");
     expect(result).not.toContain("Done");
-    expect(result).toContain('<ol');
+    expect(result).toContain("<ol");
     expect(skip).toContain('href="#main"');
     expect(skip).toContain("Skip to main content");
   });
@@ -209,7 +212,7 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(dialog).toContain("Project key public-7");
     expect(dialog).toContain("Remove this key from the project");
     expect(dialog).toContain('data-ui-dialog-open="confirm-key-2"');
-    expect(dialog).toContain('data-ui-dialog-cancel');
+    expect(dialog).toContain("data-ui-dialog-cancel");
     expect(dialog).toContain("Remove key");
   });
 

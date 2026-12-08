@@ -56,7 +56,10 @@ export interface GroupMembershipRecord {
 export type MembershipLookupErrorCode = "unavailable" | "stale" | "ambiguous";
 
 export class MembershipLookupError extends Error {
-  constructor(readonly code: MembershipLookupErrorCode, message: string) {
+  constructor(
+    readonly code: MembershipLookupErrorCode,
+    message: string,
+  ) {
     super(message);
     this.name = "MembershipLookupError";
   }
@@ -71,6 +74,27 @@ export interface TenancyDirectory {
    * authoritative implementation; fixture membership is only for tests
    * and local development until the audited tenancy backend is wired. */
   lookupGroupMembership(bindingId: string, groupId: string): Promise<GroupMembershipRecord | null>;
+}
+
+/** Keeps the established identity and service-token sources while
+ * replacing fixture membership reads with the authoritative backend. */
+export class MembershipBackedTenancyDirectory implements TenancyDirectory {
+  constructor(
+    private readonly identities: TenancyDirectory,
+    private readonly membership: Pick<TenancyDirectory, "lookupGroupMembership">,
+  ) {}
+
+  resolveSubject(issuer: string, subject: string): Promise<SubjectRecord | null> {
+    return this.identities.resolveSubject(issuer, subject);
+  }
+
+  findServiceToken(tokenSha256Hex: string): Promise<ServiceTokenRecord | null> {
+    return this.identities.findServiceToken(tokenSha256Hex);
+  }
+
+  lookupGroupMembership(bindingId: string, groupId: string): Promise<GroupMembershipRecord | null> {
+    return this.membership.lookupGroupMembership(bindingId, groupId);
+  }
 }
 
 interface FixtureSubject {

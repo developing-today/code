@@ -12,14 +12,12 @@ Written on 2026-11-23 from the programme's epics. A row's status is read from it
 | Unification slice 3: the verb contract v2                        | in-progress | Every verb says its routes and what it does in a degraded mode, in the tool and not in each caller.                                   | #8581        |
 | Unification slice 5: a local coordination replica                | in-progress | Work goes on when the database cannot be reached.                                                                                     | #8583        |
 | Queue fleet reliability                                          | in-progress | A lane worker for every queue and certified shift reports, so the fleet runs for a week at a time without an operator's repairs.      | #1233        |
-| Ready pull requests are merged                                   | in-progress | A pull request that is ready is merged by the sweep, not left standing.                                                               | #12280       |
 
 ## Next
 
 | Title                                                                | Status      | Intent                                                                                                                                                      | Links                      |
 | -------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
 | Unification slice 7: label de-mirroring and the final reconciliation | planned     | The last of the old mirrors goes, and what is left is checked against the one home per fact.                                                                | #8585                      |
-| Queue: resume by session, claim any task, manual-only items          | planned     | A task can be picked up where a session left it, and some are only ever started by hand.                                                                    | #9178                      |
 | Pool and routing intelligence                                        | in-progress | Lanes on every queue, live dispatch and babysitting, a steward for quota, a reviewer of the reviewers, and model choices measured against our own sessions. | #1334, #1340, #1342, #2732 |
 | Orchestration and dispatch                                           | shaped      | The design family for sweeps, review jobs and dispatch, under one tracking home.                                                                            | #12950                     |
 | More machines as job nodes                                           | in-progress | Machines join a pool and placement is designed around it. The PM stack's side of this is a second machine under its own key (#13492).                       | #2179                      |

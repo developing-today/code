@@ -91,7 +91,9 @@ def _change_key(change: object) -> tuple[str, str, str]:
     name = changed.get("name")
     path = change.get("path")
     if kind not in ledger.CHANGED_KINDS:
-        raise GateError(f"changed.kind must be one of {ledger.CHANGED_KINDS}, got {kind!r}")
+        raise GateError(
+            f"changed.kind must be one of {ledger.CHANGED_KINDS}, got {kind!r}"
+        )
     if not isinstance(name, str) or not name.strip():
         raise GateError("changed.name must be a non-empty string")
     if not isinstance(path, str) or not path.strip():
@@ -120,7 +122,9 @@ def validate_manifest(manifest: object) -> dict:
     if not isinstance(manifest, dict):
         raise GateError("manifest must be a JSON object")
     if set(manifest) - {"host", "user", "expressed"}:
-        raise GateError(f"manifest has unknown fields: {sorted(set(manifest) - {'host', 'user', 'expressed'})}")
+        raise GateError(
+            f"manifest has unknown fields: {sorted(set(manifest) - {'host', 'user', 'expressed'})}"
+        )
     for field in ("host", "user"):
         value = manifest.get(field)
         if not isinstance(value, str) or not value.strip():
@@ -190,7 +194,9 @@ def decide(
         candidate = expressed.get(key)
         if candidate is not None and candidate["probe"] == record["probe"]:
             entry["decision"] = "absorbed"
-            entry["reason"] = "candidate expresses the recorded change with the same probe"
+            entry["reason"] = (
+                "candidate expresses the recorded change with the same probe"
+            )
         elif candidate is not None:
             entry["decision"] = "hold"
             entry["reason"] = (
@@ -201,7 +207,9 @@ def decide(
             )
         elif key in reapply_keys:
             entry["decision"] = "reapply"
-            entry["reason"] = "candidate does not express the change; the reapply plan names it"
+            entry["reason"] = (
+                "candidate does not express the change; the reapply plan names it"
+            )
         else:
             entry["decision"] = "hold"
             entry["reason"] = (
@@ -238,11 +246,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_check = sub.add_parser("check", help="decide open entries against a candidate manifest")
-    p_check.add_argument("--ledger-dir", type=pathlib.Path, default=ledger.DEFAULT_LEDGER_DIR)
+    p_check = sub.add_parser(
+        "check", help="decide open entries against a candidate manifest"
+    )
+    p_check.add_argument(
+        "--ledger-dir", type=pathlib.Path, default=ledger.DEFAULT_LEDGER_DIR
+    )
     p_check.add_argument("--manifest", type=pathlib.Path, required=True)
     p_check.add_argument("--reapply-plan", type=pathlib.Path)
-    p_check.add_argument("--report", type=pathlib.Path, help="also write the JSON report here")
+    p_check.add_argument(
+        "--report", type=pathlib.Path, help="also write the JSON report here"
+    )
 
     args = parser.parse_args(argv)
     try:

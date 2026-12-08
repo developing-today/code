@@ -603,6 +603,7 @@ of silently showing canned data. `bun run dev` sets the switch for you.
 | `PM_AGG_REGISTRY_FILE`      | `./registry.json`                                            | Durable session identity registry (#906) — merged records persist across restarts                                                                                                                           |
 | `PM_AGG_ACTIVITY_FILE`      | `~/.local/state/pm-aggregator/activity-ingestion.json`       | Activity-ingestion store (#3321) — per-source checkpoints, dedupe seen sets, source status, and gap records for watchdog/Kaneo/GitHub writers                                                               |
 | `PM_AGG_STORE_BACKEND`      | `file`                                                       | Backing store for the #6815 stores plus dashboard comments (#1744): `file` (local JSON, dev/test/rollback) or `turso` (canonical in Turso). Any other value refuses to start; see "Store backend" below     |
+| `PM_AGG_ALERTS_BACKEND`     | `legacy`                                                     | Alert incidents/events/send ledger: `legacy` keeps `alerts.*`; `shared` opts into `public.agg_alerts_*` after a verified slice-3 backfill. Invalid values fail closed.                                      |
 | `PM_AGG_STORE_WRITER`       | `pm-aggregator.service`                                      | Writer identity recorded on remote rows (`agg_store_documents.writer`), so the single writer of a store is visible in the data                                                                              |
 | `PM_PUSH_REGISTRY_BACKEND`  | `turso` (unset)                                              | Push registry backend (CF-5e, #15561): `d1` routes the five `push_*` registry tables to D1 `fleet-platform`; anything else keeps Turso. Rendered as `d1` by `install.sh`; see "Push registry backend" below |
 | `BWS_BIN`                   | first of `/run/current-system/sw/bin/bws`, `~/tools/bin/bws` | Bitwarden Secrets Manager binary used to resolve the Turso store token by NAME only                                                                                                                         |
@@ -683,21 +684,23 @@ content, and reads the appended record back before reporting success.
 
 ### Store backend: Turso (#6815)
 
-Four stores that used to live only as laptop-local JSON under the
-aggregator's state dir are canonical in Turso. Dashboard comments
-joined the same switch under #1744 (Move 1, step 2). The
-`PM_AGG_STORE_BACKEND` switch picks exactly one active backend:
+The four #6815 stores (actions, activity ingestion, usage snapshots,
+and AA last-good), dashboard comments, roadmap annotations, and saved
+views use the same `PM_AGG_STORE_BACKEND` switch. It picks exactly one
+active backend:
 
-| Store              | `file` backend                                           | `turso` backend                                |
-| ------------------ | -------------------------------------------------------- | ---------------------------------------------- |
-| Dashboard actions  | `actions.json` (`PM_AGG_ACTIONS_FILE`)                   | `agg_actions` (contract `20261105_0001`)       |
-| Activity ingestion | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)       | `agg_activity_ingestion` + `agg_activity_gaps` |
-| Usage snapshots    | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`) | `agg_usage_snapshots`                          |
-| AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
-| Dashboard comments | `comments.json` (`PM_AGG_COMMENTS_FILE`)                 | `shared_comments` (contract `20261122_0001`)   |
+| Store               | `file` backend                                                 | `turso` backend                                              |
+| ------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| Dashboard actions   | `actions.json` (`PM_AGG_ACTIONS_FILE`)                         | `agg_actions` (contract `20261105_0001`)                     |
+| Activity ingestion  | `activity-ingestion.json` (`PM_AGG_ACTIVITY_FILE`)             | `agg_activity_ingestion` + `agg_activity_gaps`               |
+| Usage snapshots     | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`)       | `agg_usage_snapshots`                                        |
+| AA last-good        | `aa-last-good.json` (collector)                                | `agg_store_documents` key `aa-last-good`                     |
+| Dashboard comments  | `comments.json` (`PM_AGG_COMMENTS_FILE`)                       | `shared_comments` (contract `20261122_0001`)                 |
+| Roadmap annotations | `roadmap-annotations.json` (`PM_AGG_ROADMAP_ANNOTATIONS_FILE`) | `agg_roadmap_annotations` + `agg_roadmap_annotation_aliases` |
+| Saved views         | `views.json` (`PM_AGG_VIEWS_FILE`)                             | `agg_views` (contract `20261129_0002`)                       |
 
-Roadmap annotations remain on the file backend until a separate reader and
-writer cutover. To copy a stable `roadmap-annotations.json` snapshot into
+Before switching a deployment to `turso`, copy a stable
+`roadmap-annotations.json` snapshot into
 `agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, inspect it
 first with the default dry-run:
 
@@ -708,8 +711,80 @@ bun run scripts/backfill-roadmap-annotations-to-turso.ts --annotations PATH
 Pause the aggregator before applying, then add `--apply` to that command. The
 importer retains the source file, refuses conflicting immutable IDs or aliases
 before any write, and checks both tables with a fresh readback. A partial
-transport failure is safe to retry. This does not change
-`PM_AGG_STORE_BACKEND` or cut over live reads or writes.
+transport failure is safe to retry. The runtime store follows the same switch:
+`file` reads and writes the JSON store; `turso` reads and appends through the
+shared tables. There is no dual-write or silent local-file fallback. The code
+change adds this backend path but does not claim a live backfill or deployment.
+After Turso accepts new annotations, changing back to `file` requires a
+verified remote-to-file restore first; the retained pre-cutover JSON is not
+automatically kept current.
+
+Saved views follow the same guarded cutover. Before selecting `turso`, run
+`bun run scripts/backfill-views-to-turso.ts --views PATH` to validate and
+preview the `views.json` import. Pause the aggregator, apply with `--apply`,
+and require the importer's fresh readback to verify every source row before
+changing `PM_AGG_STORE_BACKEND`. The backfill is idempotent for identical IDs
+and refuses conflicting content. In `turso` mode all reads and mutations use
+`agg_views`; the local file is neither read nor written. Once Turso accepts
+new view changes, restore a fresh verified export of `agg_views` to
+`views.json` before switching back to `file`—the retained pre-cutover file
+will be stale. Pause the aggregator, preview with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE"`,
+then write and verify the replacement with
+`bun run scripts/export-views-from-turso.ts --output "$PM_AGG_VIEWS_FILE" --apply --replace`.
+This code change adds the backend path but does not claim a live backfill or
+deployment.
+
+### Alert ledger: shared-schema opt-in (#1744 slice 3)
+
+Alert incidents, incident events, and notification-send history have a
+per-store selector because their current source is the existing `alerts.*`
+Turso ledger, not a JSON file. `PM_AGG_ALERTS_BACKEND` defaults to `legacy`;
+`shared` selects `public.agg_alerts_incidents`,
+`public.agg_alerts_incident_events`, and
+`public.agg_alerts_notification_sends`. This selector is independent of
+`PM_AGG_STORE_BACKEND`, so enabling another store cannot cut alerts over
+before this ledger has been copied and verified. Push endpoints, preferences,
+and Web Push key material remain on the push-registry backend.
+
+Before selecting `shared`, pause the aggregator and capture the current
+legacy ledger to a mode-0600 file:
+
+```sh
+bun scripts/export-alerts-from-legacy.ts --output PATH --apply
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH
+```
+
+Review the dry-run report; then apply the backfill while the aggregator is
+paused. The importer verifies a fresh readback and refuses conflicting IDs or
+content. Only after `verified: true` should the operator set
+`PM_AGG_ALERTS_BACKEND=shared`. This PR adds the path and tools but performs no
+live copy or backend switch.
+
+```sh
+bun scripts/backfill-alerts-to-turso.ts --alerts PATH --apply
+```
+
+To roll back after shared writes, pause the aggregator, export the current
+shared rows, and backfill them to the legacy tables before selecting
+`PM_AGG_ALERTS_BACKEND=legacy`:
+
+```sh
+bun scripts/export-alerts-from-turso.ts --output PATH --apply
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH
+```
+
+The restore dry-run reports conflicts without writes. If the shared export is
+the authoritative snapshot and matches the intended rollback point, pause the
+aggregator and apply with `--replace`; that explicitly clears the legacy alert
+tables, reimports incidents before child ledgers, and verifies a fresh
+readback before any backend change. If apply fails, leave the backend on
+`shared` and rerun the restore from the validated export. The source export
+remains mode 0600 for a later retry or comparison.
+
+```sh
+bun scripts/backfill-alerts-from-turso.ts --alerts PATH --apply --replace
+```
 
 Rules the implementation holds to:
 
@@ -723,16 +798,23 @@ Rules the implementation holds to:
   aggregator stores; the collector writes only its `aa-last-good`
   document and is recorded as writer `fleet-feed-collector`
   (`PM_AGG_STORE_WRITER`). Rows carry that identity.
-- **Local files are a cache.** With `turso` active, any remaining
+- **Local files are not implicit fallbacks.** With `turso` active, any remaining
   local copy (`actions.json`, `activity-ingestion.json`,
-  `snapshots/`, `aa-last-good.json`, `comments.json`) is a rebuildable cache, not the
-  source of truth: a fresh state dir boots empty and reconstructs from
-  Turso (covered by `test/store-remote-backends.test.ts`).
+  `snapshots/`, `aa-last-good.json`, `comments.json`, `views.json`) is a rebuildable
+  cache, not the source of truth: a fresh state dir boots empty and
+  reconstructs from Turso (covered by `test/store-remote-backends.test.ts`
+  and `test/views-backend-1744.test.ts`).
+  `roadmap-annotations.json` is retained as a pre-cutover rollback snapshot;
+  it is not read or written in Turso mode and must be restored from a verified
+  remote export before switching back to `file` after remote writes.
+  The same rule applies to `views.json`; after a Turso view mutation, restore
+  the current remote rows before switching back.
 - **Schema is consumed, not redesigned.** `agg_actions` follows the
   #3142 contract in migration `20261105_0001`; the additive
   `20261116_0001_aggregator_remote_stores` adds the activity, snapshot
-  and document tables, and `20261122_0001_shared_comments` (#1744) adds
-  the comments table. Those PostgreSQL files are the contract; the
+  and document tables, `20261122_0001_shared_comments` (#1744) adds
+  the comments table, and `20261129_0002_agg_views` adds saved views.
+  Those PostgreSQL files are the contract; the
   live Turso tables mirror them, and `src/turso-stores.ts`
   (`storeStatement`) translates the statements in
   `src/remote-stores.ts` to SQLite.

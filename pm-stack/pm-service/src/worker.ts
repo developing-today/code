@@ -73,11 +73,7 @@ import {
   type BrowserOAuthCompositionOptions,
   type BrowserOAuthEnvironment,
 } from "./browser-oauth-composition.ts";
-import {
-  createD1TenantJurisdictionResolver,
-  routeTenantStore,
-  type TenantStoreRoute,
-} from "./tenant-routing.ts";
+import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantStoreRoute } from "./tenant-routing.ts";
 
 export { BoardDO };
 
@@ -245,15 +241,11 @@ export async function handlePmServiceFetch(
   }
   let tenantRoute: TenantStoreRoute;
   try {
-    tenantRoute = await routeTenantStore(
-      principal.bindingId,
-      createD1TenantJurisdictionResolver(env.TENANCY_DB),
-      {
-        us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
-        eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
-        fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
-      },
-    );
+    tenantRoute = await routeTenantStore(principal.bindingId, createD1TenantJurisdictionResolver(env.TENANCY_DB), {
+      us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
+      eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
+      fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
+    });
   } catch {
     return withSessionCookie(json({ error: "pm-service tenant routing is unavailable" }, 503));
   }
@@ -279,9 +271,7 @@ export async function handlePmServiceFetch(
             boardId,
           }),
         ),
-      ).fetch(
-        new Request(`https://board-do/subscribe${new URL(req.url).search}`, req),
-      ),
+      ).fetch(new Request(`https://board-do/subscribe${new URL(req.url).search}`, req)),
     );
   }
   const db = tenantRoute.store;

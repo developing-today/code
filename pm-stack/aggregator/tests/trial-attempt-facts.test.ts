@@ -280,10 +280,7 @@ describe("projectTrialAttemptFacts", () => {
   test("no assigned root disappears from its arm denominator, attempted or not", () => {
     const projection = projectTrialAttemptFacts(
       registration,
-      [
-        assignment(),
-        assignment({ assignmentId: "asg-control-2", rootTaskId: "root-3", sessionId: "ses-3" }),
-      ],
+      [assignment(), assignment({ assignmentId: "asg-control-2", rootTaskId: "root-3", sessionId: "ses-3" })],
       [attempt()],
     );
     expect(projection.assignedRoots).toBe(2);

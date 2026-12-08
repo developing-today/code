@@ -22,11 +22,13 @@ export function renderTrialReportMarkdown(report: TrialReport): string {
   lines.push(`# Trial report: ${report.trialId} (revision ${report.revision})`);
   lines.push("");
   lines.push(`- D1 overlay: ${report.d1Overlay}`);
-  lines.push(`- Evidence: D3 schema ${report.evidenceVersions.d3SchemaVersion}` +
-    (report.evidenceVersions.aaBatchVersion ? `, AA batch ${report.evidenceVersions.aaBatchVersion}` : "") +
-    (report.evidenceVersions.changeMarkerIds.length
-      ? `, change markers ${report.evidenceVersions.changeMarkerIds.join(", ")}`
-      : ""));
+  lines.push(
+    `- Evidence: D3 schema ${report.evidenceVersions.d3SchemaVersion}` +
+      (report.evidenceVersions.aaBatchVersion ? `, AA batch ${report.evidenceVersions.aaBatchVersion}` : "") +
+      (report.evidenceVersions.changeMarkerIds.length
+        ? `, change markers ${report.evidenceVersions.changeMarkerIds.join(", ")}`
+        : ""),
+  );
   lines.push(`- Disposition: ${report.disposition}${report.stopped ? " (stopped)" : ""}`);
   if (report.stopReasons.length) lines.push(`- Stop reasons: ${report.stopReasons.join("; ")}`);
   lines.push(`- Recommendation: ${report.recommendation}`);
