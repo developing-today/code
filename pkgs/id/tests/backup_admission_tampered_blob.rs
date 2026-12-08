@@ -98,7 +98,7 @@ fn tampered_backup_blob_is_refused_at_gate() {
     let alice_pub = alice.verifying_key().to_bytes();
     let b1 = valid_blob(21);
     let b2 = valid_blob(22);
-    let sig = sign_upload(&alice, 1, &b1);
+    let sig = sign_upload(&alice, &b1, 1).unwrap();
     let mut env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, b1);
     env.payload = b2;
 
@@ -107,5 +107,5 @@ fn tampered_backup_blob_is_refused_at_gate() {
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(err.class(), "payload");
-    assert!(store.get(&key_hash(&alice_pub)).is_none());
+    assert!(store.record(&alice_pub).is_none());
 }
