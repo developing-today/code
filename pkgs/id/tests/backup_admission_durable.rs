@@ -104,7 +104,7 @@ fn committed_upload_survives_restart_as_already_committed() {
         .unwrap()
     {
         BackupAdmissionOutcome::AlreadyCommitted { receipt } => {
-            assert_eq!(receipt.envelope_id, first_receipt.envelope_id);
+            assert_eq!(receipt.envelope_id(), first_receipt.envelope_id());
         }
         other => panic!("expected AlreadyCommitted after restart, got {other:?}"),
     }
