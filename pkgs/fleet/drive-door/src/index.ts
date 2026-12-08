@@ -82,25 +82,30 @@ async function gate(env: Env, request: Request): Promise<Response | null> {
 
 const DRIVE_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
+/** The outcome of one Drive read: a value, or the error response to serve. */
+type DriveOutcome<T> = { ok: true; value: T } | { ok: false; response: Response };
+
 /** Run one Drive read with a minted token, mapping failures to 502. */
 async function withDrive<T>(
   env: Env,
   fetchFn: typeof fetch,
   run: (fetchFn: typeof fetch, token: string) => Promise<T>,
-): Promise<T | Response> {
+): Promise<DriveOutcome<T>> {
   let key: ServiceAccountKey;
   try {
     key = parseServiceAccountKey(env.GOOGLE_SA_KEY_JSON as string);
   } catch (e) {
-    if (e instanceof GoogleAuthError) return json({ error: "credential_invalid", detail: e.message }, 503);
+    if (e instanceof GoogleAuthError) return { ok: false, response: json({ error: "credential_invalid", detail: e.message }, 503) };
     throw e;
   }
   try {
     const token = await accessToken(key, fetchFn);
-    return await run(fetchFn, token);
+    return { ok: true, value: await run(fetchFn, token) };
   } catch (e) {
-    if (e instanceof GoogleAuthError) return json({ error: "google_auth_failed", stage: e.stage, detail: e.message }, 502);
-    if (e instanceof DriveApiError) return json({ error: "drive_api_failed", status: e.status, detail: e.message }, 502);
+    if (e instanceof GoogleAuthError)
+      return { ok: false, response: json({ error: "google_auth_failed", stage: e.stage, detail: e.message }, 502) };
+    if (e instanceof DriveApiError)
+      return { ok: false, response: json({ error: "drive_api_failed", status: e.status, detail: e.message }, 502) };
     throw e;
   }
 }
@@ -140,19 +145,20 @@ export async function handleFetch(request: Request, env: Env, fetchFn: typeof fe
 
     if (folderMatch) {
       const out = await withDrive(env, fetchFn, (f, token) => listChildren(f, token, id));
-      return out instanceof Response ? out : json({ folder: id, files: out });
+      return out.ok ? json({ folder: id, files: out.value }) : out.response;
     }
     if (contentMatch) {
       const out = await withDrive(env, fetchFn, (f, token) => downloadFile(f, token, id));
-      if (out instanceof Response) return out;
+      if (!out.ok) return out.response;
+      const upstream = out.value;
       const headers = new Headers();
-      headers.set("content-type", out.headers.get("content-type") ?? "application/octet-stream");
-      const length = out.headers.get("content-length");
+      headers.set("content-type", upstream.headers.get("content-type") ?? "application/octet-stream");
+      const length = upstream.headers.get("content-length");
       if (length) headers.set("content-length", length);
-      return new Response(out.body, { status: 200, headers });
+      return new Response(upstream.body, { status: 200, headers });
     }
     const out = await withDrive(env, fetchFn, (f, token) => getFile(f, token, id));
-    return out instanceof Response ? out : json(out);
+    return out.ok ? json(out.value) : out.response;
   }
 
   return json({ error: "not found" }, 404);
