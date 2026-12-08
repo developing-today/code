@@ -45,7 +45,9 @@ function token(): string {
   } catch {
     // fall through to the named failure below
   }
-  console.error(`could not resolve the caller token by name (${TOKEN_NAME}); set DRIVE_DOOR_TOKEN or fix the broker route`);
+  console.error(
+    `could not resolve the caller token by name (${TOKEN_NAME}); set DRIVE_DOOR_TOKEN or fix the broker route`,
+  );
   process.exit(1);
 }
 
