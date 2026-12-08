@@ -98,8 +98,8 @@ fn backup_admission_refuses_upload_operation_id_rebind_with_different_blob() {
     let alice_pub = alice.verifying_key().to_bytes();
     let b1 = valid_blob(43);
     let b2 = valid_blob(44);
-    let s1 = sign_upload(&alice, 1, &b1);
-    let s2 = sign_upload(&alice, 2, &b2);
+    let s1 = sign_upload(&alice, &b1, 1).unwrap();
+    let s2 = sign_upload(&alice, &b2, 2).unwrap();
     let e1 = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, b1);
     let e2 = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, b2);
 
