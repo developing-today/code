@@ -212,7 +212,10 @@ export function projectTrialAttemptFacts(
     // required to equal the root assignment's session.
     requireText(observation.sessionId, "sessionId");
     if (!Number.isFinite(Date.parse(observation.startedAt))) {
-      throw new TrialAttemptFactError("invalid_attempt", `attempt ${observation.attemptId} startedAt must be a timestamp`);
+      throw new TrialAttemptFactError(
+        "invalid_attempt",
+        `attempt ${observation.attemptId} startedAt must be a timestamp`,
+      );
     }
     validateUsage(observation);
     validateCost(observation);
@@ -297,8 +300,7 @@ export function projectTrialAttemptFacts(
   }
 
   facts.sort(
-    (left, right) =>
-      left.startedAt.localeCompare(right.startedAt) || left.attemptId.localeCompare(right.attemptId),
+    (left, right) => left.startedAt.localeCompare(right.startedAt) || left.attemptId.localeCompare(right.attemptId),
   );
 
   const byArm: TrialArmFactSummary[] = registration.arms.map((arm) => {
@@ -365,7 +367,10 @@ export function totalCostUsd(summary: TrialArmFactSummary, basis: TrialCostBasis
     );
   }
   if (basis === "unknown") {
-    throw new TrialAttemptFactError("cost_basis_conflict", "unknown cost has no total; count unknownCostAttempts instead");
+    throw new TrialAttemptFactError(
+      "cost_basis_conflict",
+      "unknown cost has no total; count unknownCostAttempts instead",
+    );
   }
   return summary.costByBasisUsd[basis];
 }

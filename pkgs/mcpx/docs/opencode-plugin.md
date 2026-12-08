@@ -8,7 +8,7 @@ id:           the-opencode-plugin
 since:        pre-release
 created:      2026-09-29T17:00:00-05:00
 last-updated: 2026-09-29T17:00:00-05:00
-status:       proposed
+status:       historical V1 design; the V1 adapter was retired by PR #19876
 note:         findings + design sketch
 ```
 
@@ -17,6 +17,9 @@ v1 and v2 (§1–2), sketches the v1 design that follows from it (§3), and
 separates the parts that are about opencode from the parts that are about
 connecting _any_ agent harness to mcpx (§5), because the same plugin is
 wanted for codex, claude, pi and manus.
+
+> Historical record only: the V1 adapter described here is no longer shipped.
+> The supported native integration is the [OpenCode V2 plugin](opencode-plugin-v2.md).
 
 ---
 
@@ -454,7 +457,7 @@ Only (1) and (2) are required. Everything else degrades.
 - **Why.** One `mcpx stats` then covers the harness and mcpx on one timeline.
 - **How.** `POST /v1/log` over the socket, 0.09 ms. No spawn fallback.
 - **When it degrades.** No daemon: the record is dropped
-  (`plugin/opencode/mcpx-session.ts:783`). Dropping is correct — a timing is
+  ([retired V1 session adapter:783](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L783)). Dropping is correct — a timing is
   not worth 23 ms on every tool call, and certainly not worth failing one.
 
 ### The socket client

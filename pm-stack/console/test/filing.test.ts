@@ -11,7 +11,10 @@
 import { describe, expect, test } from "bun:test";
 import { executeQueueVerb, nativeQueueEnv } from "../../../pkgs/fleet/hosted-worker/src/queue.ts";
 import { FixtureQueueStore } from "../../../pkgs/fleet/hosted-worker/src/queue-store.ts";
-import { PRIORITY_SCALE as QUEUE_SCALE } from "../../../pkgs/fleet/hosted-worker/src/queue-validate.ts";
+import {
+  PRIORITY_MAX as QUEUE_PRIORITY_MAX,
+  PRIORITY_MIN as QUEUE_PRIORITY_MIN,
+} from "../../../pkgs/fleet/hosted-worker/src/queue-validate.ts";
 import { OpError } from "../src/errors.ts";
 import {
   blockerSaid,
@@ -60,9 +63,13 @@ const everything: FilingOptions = {
 };
 
 describe("how soon and how much it matters are the queue's one claim number", () => {
-  test("left alone it is the top of the queue; each step of either moves it one place down the queue's own scale", () => {
-    // The scale a packet may state, as the queue's own validation has it.
-    expect([...SCALE] as number[]).toEqual(QUEUE_SCALE);
+  test("left alone it is the top of the queue; each step of either moves it one place down the queue's numeric range", () => {
+    // The validator accepts integer priorities in a range, not a closed set
+    // of urgency bands. Every value emitted by this console's choice grid
+    // must satisfy that current queue contract.
+    expect(QUEUE_PRIORITY_MIN).toBe(1);
+    expect(QUEUE_PRIORITY_MAX).toBe(999);
+    expect([...SCALE].every((priority) => priority >= QUEUE_PRIORITY_MIN && priority <= QUEUE_PRIORITY_MAX)).toBe(true);
     expect(claimPriority(DEFAULT_OPTIONS.urgency, DEFAULT_OPTIONS.importance)).toBe(10);
     // Worked by hand: the place is the sum of the two steps.
     expect(URGENCIES.map((u) => IMPORTANCES.map((i) => claimPriority(u[0], i[0])))).toEqual([

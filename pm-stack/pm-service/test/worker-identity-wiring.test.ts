@@ -203,7 +203,9 @@ describe("pm-service identity wiring (#12832 slice 7a)", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("board-live");
     expect(boardDo.fetches).toBe(1);
-    expect(boardDo.ids).toEqual([boardDoName({ bindingId: PRINCIPAL.bindingId, jurisdiction: "us", boardId: "board-1" })]);
+    expect(boardDo.ids).toEqual([
+      boardDoName({ bindingId: PRINCIPAL.bindingId, jurisdiction: "us", boardId: "board-1" }),
+    ]);
     expect(response.headers.get("set-cookie")).toContain("__Host-pm_session=sess-1");
   });
 });

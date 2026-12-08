@@ -68,6 +68,11 @@
 
 use std::collections::HashMap;
 
+use id_core::admission_gate::{AdmissionAuthorizer, AdmissionContext, AdmissionRejection};
+use id_core::canonical_cbor::{CborError, Value as CborValue, encode_canonical};
+use id_core::id_shape::HashProfile;
+use id_core::signed_envelope::{Body as AdmissionBody, Envelope};
+use id_store::admission::{AdmissionPipeline, LifecycleRejection, OperationId, PipelineOutcome};
 use sha2::{Digest, Sha256};
 
 use crate::currency_poc::ledger::{
@@ -77,6 +82,30 @@ use crate::grants::{
     GrantState, KeyRegistry, KeyState, RegisterRejection, RegistryEntry, WindowSnapshot,
     family_fingerprints,
 };
+
+/// Signed admission domain for one verified grant presentation.
+pub const GRANT_PRESENTATION_DOMAIN: &str = "id/grant-presentation/v1";
+pub const GRANT_PRESENTATION_PROFILE: HashProfile = HashProfile::RawBlake3_256;
+
+struct GrantRegistrationAuthorizer;
+
+impl AdmissionAuthorizer for GrantRegistrationAuthorizer {
+    fn authorize(
+        &self,
+        context: &AdmissionContext,
+        body: &AdmissionBody,
+    ) -> Result<(), AdmissionRejection> {
+        if body.context == context.tenant_scope()
+            && context.authorization_scope() == "grant:register"
+        {
+            Ok(())
+        } else {
+            Err(AdmissionRejection::Unauthorized {
+                problem: "grant registration requires the authenticated storefront scope and grant:register authority".to_owned(),
+            })
+        }
+    }
+}
 
 /// Revocation-policy ladder (§5.1), snapshotted onto the grant record
 /// at registration. Enforcement is §5, a later phase — this phase
@@ -112,6 +141,44 @@ pub enum VerifyError {
 /// Implementations hold the raw key only for the call's duration.
 pub trait StorefrontVerifier {
     fn verify(&self, storefront_id: &str, raw_key: &str) -> Result<VerifiedKey, VerifyError>;
+}
+
+/// The authenticated, signed intent that accompanies a registration.
+/// The signed payload binds the request and a key fingerprint; the raw
+/// key itself is never included in the envelope or admission ledger.
+#[derive(Debug, Clone)]
+pub struct GrantAdmissionIntent {
+    pub envelope: Envelope,
+    pub context: AdmissionContext,
+}
+
+/// Canonical bytes a producer signs for a grant registration. The
+/// fingerprint binds the presented key without retaining the raw key.
+///
+/// # Errors
+///
+/// Returns an encoding error if the canonical payload cannot be formed.
+pub fn grant_presentation_payload(
+    storefront_id: &str,
+    raw_key: &str,
+    registering_id: &str,
+    grantee_id: &str,
+    grant_id: &str,
+    now: u64,
+) -> Result<Vec<u8>, CborError> {
+    let fingerprint = crate::grants::fingerprint_of_raw(storefront_id, raw_key);
+    let text = |value: &str| CborValue::Text(value.to_owned());
+    let fields = vec![
+        (text("v"), CborValue::UInt(1)),
+        (text("storefront_id"), text(storefront_id)),
+        (text("fingerprint"), text(&fingerprint)),
+        (text("registering_id"), text(registering_id)),
+        (text("grantee_id"), text(grantee_id)),
+        (text("grant_id"), text(grant_id)),
+        (text("registered_at"), CborValue::UInt(now)),
+    ];
+    // The canonical encoder sorts map keys by their encoded bytes.
+    encode_canonical(&CborValue::Map(fields))
 }
 
 /// Grant terms for one verified product, from source configuration
@@ -222,7 +289,7 @@ impl GrantStore {
     /// inside the same operation, so a conflict writes nothing —
     /// no registry row, no grant record — and the existing grant is
     /// untouched (§2.2).
-    pub fn insert_presented(
+    fn insert_presented(
         &mut self,
         fingerprints: &[String],
         grant: GrantRecord,
@@ -480,6 +547,9 @@ pub struct RegistrationRequest {
     pub grant_id: String,
     /// Registration time, seconds (caller-supplied clock).
     pub now: u64,
+    /// Signed/authenticated admission evidence for the sanitized
+    /// registration intent.
+    pub admission: GrantAdmissionIntent,
 }
 
 /// How a registration ended.
@@ -541,6 +611,16 @@ pub enum RegistrationError {
         storefront_id: String,
         product_id: String,
     },
+    /// The signed intent was not the canonical payload for this
+    /// registration request.
+    AdmissionPayloadMismatch,
+    /// The fixed gate, replay ledger, hook, reauthorization, or commit
+    /// stage refused the intent.
+    AdmissionRejected { source: LifecycleRejection },
+    /// The operation ledger says an intent committed, but its grant
+    /// record is absent. This is an invariant failure, never a new
+    /// registration opportunity.
+    AdmissionStoreInconsistent { grant_id: String },
 }
 
 /// The registration service (§2.3 + §2.5) over a [`LedgerBackend`].
@@ -550,6 +630,7 @@ pub struct RegistrationService<'a, L: LedgerBackend> {
     config: HashMap<String, StorefrontConfig>,
     verifier: &'a dyn StorefrontVerifier,
     adverse: &'a dyn AdverseEventQuery,
+    admission: AdmissionPipeline,
 }
 
 impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
@@ -565,6 +646,7 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
         config: HashMap<String, StorefrontConfig>,
         verifier: &'a dyn StorefrontVerifier,
         adverse: &'a dyn AdverseEventQuery,
+        admission: AdmissionPipeline,
     ) -> Self {
         Self {
             store,
@@ -572,6 +654,7 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
             config,
             verifier,
             adverse,
+            admission,
         }
     }
 
@@ -591,9 +674,10 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
     }
 
     /// Run one §2.3 registration. Steps in order: verify (before
-    /// anything is recorded) → publisher-revocation + one-grant
-    /// enforcement inside the intent write → ledger transfer →
-    /// confirm (with the intent-window attestation re-check).
+    /// anything is recorded) → fixed signed-intent gate, replay,
+    /// prepare, and commit-time reauthorization → atomic registry/grant
+    /// intent write → ledger transfer → confirm (with the
+    /// intent-window attestation re-check).
     pub fn register(
         &mut self,
         request: &RegistrationRequest,
@@ -628,6 +712,25 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
         let fingerprint =
             crate::grants::fingerprint_of_raw(&request.storefront_id, &request.raw_key);
 
+        let expected_payload = grant_presentation_payload(
+            &request.storefront_id,
+            &request.raw_key,
+            &request.registering_id,
+            &request.grantee_id,
+            &request.grant_id,
+            request.now,
+        )
+        .map_err(|_error| RegistrationError::AdmissionPayloadMismatch)?;
+        if request.admission.envelope.body.domain != GRANT_PRESENTATION_DOMAIN
+            || request.admission.envelope.body.context != request.storefront_id
+            || request.admission.envelope.body.signer_id != request.registering_id
+            || request.admission.context.principal() != request.registering_id
+            || request.admission.context.tenant_scope() != request.storefront_id
+            || request.admission.envelope.payload != expected_payload
+        {
+            return Err(RegistrationError::AdmissionPayloadMismatch);
+        }
+
         // Steps 3+4a: intent-first creation. The store's atomic
         // insert runs the §2.3 step-3 publisher-revocation check and
         // the §2.2 primary-key rule; a conflict rejects with the
@@ -650,18 +753,89 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
             registered_at: request.now,
             pending_since: None,
         };
-        match self.store.insert_presented(&fingerprints, grant.clone()) {
-            Ok(_) => {}
-            Err(InsertPresentedError::Rejection(rejection)) => {
-                let re_presentation_attempt = rejection.is_re_presentation_attempt();
-                return Ok(RegistrationOutcome::Rejected {
-                    rejection,
-                    re_presentation_attempt,
-                });
+        if self
+            .store
+            .grant(&grant.grant_id)
+            .is_some_and(|existing| !same_registration_intent(existing, &grant))
+        {
+            return Err(RegistrationError::DuplicateGrantId {
+                grant_id: grant.grant_id,
+            });
+        }
+        let operation_id = OperationId::new(format!("grant-register-v1:{}", request.grant_id))
+            .map_err(|source| RegistrationError::AdmissionRejected { source })?;
+        let mut intent_result: Option<Result<(), InsertPresentedError>> = None;
+        let pipeline_result = self.admission.run(
+            operation_id,
+            &request.admission.envelope,
+            &request.admission.context,
+            |_commit| {
+                if self
+                    .store
+                    .grant(&grant.grant_id)
+                    .is_some_and(|existing| same_registration_intent(existing, &grant))
+                {
+                    intent_result = Some(Ok(()));
+                    return Ok(());
+                }
+                match self.store.insert_presented(&fingerprints, grant.clone()) {
+                    Ok(_) => {
+                        intent_result = Some(Ok(()));
+                        Ok(())
+                    }
+                    Err(error) => {
+                        intent_result = Some(Err(error));
+                        Err("grant intent rejected by registry".to_owned())
+                    }
+                }
+            },
+        );
+        let pipeline_outcome = match pipeline_result {
+            Ok(outcome) => outcome,
+            Err(source) => {
+                match intent_result {
+                    Some(Err(InsertPresentedError::Rejection(rejection))) => {
+                        let re_presentation_attempt = rejection.is_re_presentation_attempt();
+                        return Ok(RegistrationOutcome::Rejected {
+                            rejection,
+                            re_presentation_attempt,
+                        });
+                    }
+                    Some(Err(InsertPresentedError::DuplicateGrantId { grant_id })) => {
+                        return Err(RegistrationError::DuplicateGrantId { grant_id });
+                    }
+                    _ => {}
+                }
+                return Err(RegistrationError::AdmissionRejected { source });
             }
-            Err(InsertPresentedError::DuplicateGrantId { grant_id }) => {
-                return Err(RegistrationError::DuplicateGrantId { grant_id });
+        };
+
+        // The operation ledger makes a completed intent replay read-only.
+        // If a process stopped after intent commit but before the ledger
+        // transfer, the existing Presented record resumes below.
+        let grant = match pipeline_outcome {
+            PipelineOutcome::Committed { .. } => {
+                self.store.grant(&grant.grant_id).cloned().ok_or_else(|| {
+                    RegistrationError::AdmissionStoreInconsistent {
+                        grant_id: grant.grant_id.clone(),
+                    }
+                })?
             }
+            PipelineOutcome::AlreadyCommitted { .. } => {
+                self.store.grant(&grant.grant_id).cloned().ok_or_else(|| {
+                    RegistrationError::AdmissionStoreInconsistent {
+                        grant_id: grant.grant_id.clone(),
+                    }
+                })?
+            }
+        };
+        if grant.state == GrantState::PendingHold {
+            return Ok(RegistrationOutcome::PendingHold(grant));
+        }
+        if grant.state != GrantState::Presented {
+            return Err(RegistrationError::DuplicateGrantId {
+                grant_id: grant.grant_id,
+            });
         }
 
         // Step 4b: the ledger transfer under the deterministic id.
@@ -814,6 +988,23 @@ impl<'a, L: LedgerBackend> RegistrationService<'a, L> {
     }
 }
 
+fn same_registration_intent(existing: &GrantRecord, requested: &GrantRecord) -> bool {
+    existing.grant_id == requested.grant_id
+        && existing.fingerprint == requested.fingerprint
+        && existing.storefront_id == requested.storefront_id
+        && existing.grantee_id == requested.grantee_id
+        && existing.registering_id == requested.registering_id
+        && existing.currency_ledger == requested.currency_ledger
+        && existing.amount == requested.amount
+        && existing.source == requested.source
+        && existing.product_id == requested.product_id
+        && existing.window == requested.window
+        && existing.revocation_policy == requested.revocation_policy
+        && existing.hold_account == requested.hold_account
+        && existing.transfer_id == requested.transfer_id
+        && existing.registered_at == requested.registered_at
+}
+
 /// One reconciler scan's outcome (§2.5 step 4: the backlog is an
 /// operator-visible metric, so the scan reports its counts).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -831,10 +1022,97 @@ mod tests {
     use super::*;
     use crate::currency_poc::ledger::InMemoryLedger;
     use crate::grants::fingerprint_of_raw;
+    use ed25519_dalek::{Signer as _, SigningKey};
+    use id_core::admission_gate::{
+        AdmissionGate, AdmissionReceipt, GatePolicy, StaticSignerDirectory,
+    };
+    use id_core::signed_envelope::{Body, PayloadId, SUITE_ED25519};
+    use id_store::admission::{
+        HookId, MemoryOperationLedger, MemoryOutboxJournal, PrepareDecision, PrepareHook,
+        PrepareInput, Reauthorizer,
+    };
     use std::cell::RefCell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const LEDGER_ID: u32 = 978;
     const AMOUNT: u128 = 500;
+    const GRANT_SIGNER_SEED: u8 = 41;
+
+    struct TestReauthorizer {
+        allowed: Arc<AtomicBool>,
+    }
+
+    impl Reauthorizer for TestReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            if self.allowed.load(Ordering::SeqCst) {
+                1
+            } else {
+                0
+            }
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            if self.allowed.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err(AdmissionRejection::Policy {
+                    problem: "grant signer revoked before intent commit".to_owned(),
+                })
+            }
+        }
+    }
+
+    struct RevokeDuringPrepare {
+        id: HookId,
+        allowed: Arc<AtomicBool>,
+    }
+
+    impl PrepareHook for RevokeDuringPrepare {
+        fn id(&self) -> &HookId {
+            &self.id
+        }
+
+        fn namespace(&self) -> &str {
+            "grant-test"
+        }
+
+        fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+            self.allowed.store(false, Ordering::SeqCst);
+            PrepareDecision::Proceed
+        }
+    }
+
+    fn admission_pipeline(revoke_during_prepare: bool) -> AdmissionPipeline {
+        let key = SigningKey::from_bytes(&[GRANT_SIGNER_SEED; 32]);
+        let mut directory = StaticSignerDirectory::new();
+        directory.register("grantee-1", key.verifying_key().to_bytes());
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([GRANT_PRESENTATION_DOMAIN.to_owned()]),
+            directory,
+            GrantRegistrationAuthorizer,
+        );
+        let allowed = Arc::new(AtomicBool::new(true));
+        let mut pipeline = AdmissionPipeline::new(
+            gate,
+            Arc::new(TestReauthorizer {
+                allowed: Arc::clone(&allowed),
+            }),
+            Arc::new(MemoryOperationLedger::new()),
+            Arc::new(MemoryOutboxJournal::new()),
+        );
+        if revoke_during_prepare {
+            pipeline.register_prepare(Arc::new(RevokeDuringPrepare {
+                id: HookId::new("revoke-grant-signer").unwrap(),
+                allowed,
+            }));
+        }
+        pipeline
+    }
 
     /// Verifier double: exact raw-key → product mapping; the key
     /// "CHANNEL-DOWN" simulates an unreachable authoritative channel.
@@ -908,6 +1186,27 @@ mod tests {
     }
 
     fn request(grant_id: &str, raw_key: &str, now: u64) -> RegistrationRequest {
+        let signing_key = SigningKey::from_bytes(&[GRANT_SIGNER_SEED; 32]);
+        let payload =
+            grant_presentation_payload("steam", raw_key, "grantee-1", "grantee-1", grant_id, now)
+                .unwrap();
+        let envelope = Envelope::sign(
+            Body {
+                domain: GRANT_PRESENTATION_DOMAIN.to_owned(),
+                context: "steam".to_owned(),
+                subject: None,
+                graph: None,
+                predecessor: None,
+                signer_id: "grantee-1".to_owned(),
+                key: signing_key.verifying_key().to_bytes(),
+                suite: SUITE_ED25519.to_owned(),
+                payload_id: PayloadId::of(GRANT_PRESENTATION_PROFILE, &payload).unwrap(),
+                payload_length: payload.len() as u64,
+            },
+            payload,
+            &signing_key,
+        )
+        .unwrap();
         RegistrationRequest {
             storefront_id: "steam".to_string(),
             raw_key: raw_key.to_string(),
@@ -915,6 +1214,10 @@ mod tests {
             grantee_id: "grantee-1".to_string(),
             grant_id: grant_id.to_string(),
             now,
+            admission: GrantAdmissionIntent {
+                envelope,
+                context: AdmissionContext::new("grantee-1", "steam", "grant:register").unwrap(),
+            },
         }
     }
 
@@ -928,6 +1231,7 @@ mod tests {
             config(),
             verifier,
             adverse,
+            admission_pipeline(false),
         )
     }
 
@@ -1144,7 +1448,14 @@ mod tests {
             inner: InMemoryLedger::new(),
             lost: false,
         };
-        let mut svc = RegistrationService::new(GrantStore::new(), ledger, config(), &v, &adverse);
+        let mut svc = RegistrationService::new(
+            GrantStore::new(),
+            ledger,
+            config(),
+            &v,
+            &adverse,
+            admission_pipeline(false),
+        );
         let outcome = svc
             .register(&request("grant-1", "AAAAA-11111-BBBBB", 1_000))
             .unwrap();
@@ -1222,7 +1533,14 @@ mod tests {
             inner: InMemoryLedger::new(),
             dropped: false,
         };
-        let mut svc = RegistrationService::new(GrantStore::new(), ledger, config(), &v, &adverse);
+        let mut svc = RegistrationService::new(
+            GrantStore::new(),
+            ledger,
+            config(),
+            &v,
+            &adverse,
+            admission_pipeline(false),
+        );
         let outcome = svc
             .register(&request("grant-1", "AAAAA-11111-BBBBB", 1_000))
             .unwrap();
@@ -1403,7 +1721,14 @@ mod tests {
             inner: InMemoryLedger::new(),
             lost: false,
         };
-        let mut svc = RegistrationService::new(GrantStore::new(), ledger, config(), &v, &adverse);
+        let mut svc = RegistrationService::new(
+            GrantStore::new(),
+            ledger,
+            config(),
+            &v,
+            &adverse,
+            admission_pipeline(false),
+        );
         let outcome = svc
             .register(&request("grant-1", "AAAAA-11111-BBBBB", 1_000))
             .unwrap();
@@ -1431,7 +1756,14 @@ mod tests {
         // dropped; the ledger — the external system — persists and
         // moves into the new service.
         let RegistrationService { ledger, .. } = svc;
-        let mut svc2 = RegistrationService::new(restored, ledger, config(), &v, &adverse);
+        let mut svc2 = RegistrationService::new(
+            restored,
+            ledger,
+            config(),
+            &v,
+            &adverse,
+            admission_pipeline(false),
+        );
         let report = svc2.reconcile(1_000 + 3_600, 60);
         assert_eq!(report.confirmed, 1);
         assert_eq!(
@@ -1460,7 +1792,14 @@ mod tests {
             inner: InMemoryLedger::new(),
             dropped: false,
         };
-        let mut svc = RegistrationService::new(GrantStore::new(), ledger, config(), &v, &adverse);
+        let mut svc = RegistrationService::new(
+            GrantStore::new(),
+            ledger,
+            config(),
+            &v,
+            &adverse,
+            admission_pipeline(false),
+        );
         let outcome = svc
             .register(&request("grant-1", "AAAAA-11111-BBBBB", 1_000))
             .unwrap();
@@ -1468,7 +1807,14 @@ mod tests {
         let snapshot = svc.store().snapshot();
         let RegistrationService { ledger, .. } = svc;
         let restored = GrantStore::restore(snapshot).unwrap();
-        let mut svc2 = RegistrationService::new(restored, ledger, HashMap::new(), &v, &adverse);
+        let mut svc2 = RegistrationService::new(
+            restored,
+            ledger,
+            HashMap::new(),
+            &v,
+            &adverse,
+            admission_pipeline(false),
+        );
         let report = svc2.reconcile(1_000 + 3_600, 60);
         assert_eq!(
             report,
@@ -1486,6 +1832,93 @@ mod tests {
             svc2.ledger()
                 .inner
                 .lookup_transfer(transfer_id_for_grant("grant-1"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn refused_signature_leaves_registry_grants_and_ledger_unchanged() {
+        let v = verifier();
+        let adverse = no_adverse();
+        let mut svc = service(&v, &adverse);
+        let mut req = request("grant-refused", "AAAAA-11111-BBBBB", 1_000);
+        req.admission.envelope.signature[0] ^= 1;
+
+        let error = svc.register(&req).unwrap_err();
+
+        assert!(matches!(
+            error,
+            RegistrationError::AdmissionRejected {
+                source: LifecycleRejection::Gate(_)
+            }
+        ));
+        assert_eq!(svc.store().grant_count(), 0);
+        assert_eq!(svc.store().registry().len(), 0);
+        assert!(
+            svc.ledger()
+                .lookup_transfer(transfer_id_for_grant("grant-refused"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn signed_presentation_replay_is_read_only_and_does_not_double_issue() {
+        let v = verifier();
+        let adverse = no_adverse();
+        let mut svc = service(&v, &adverse);
+        let req = request("grant-replay", "AAAAA-11111-BBBBB", 1_000);
+
+        let first = svc.register(&req).unwrap();
+        let replay = svc.register(&req).unwrap();
+
+        let first_grant = match first {
+            RegistrationOutcome::PendingHold(grant) => grant,
+            other => panic!("expected PendingHold, got {other:?}"),
+        };
+        let replayed_grant = match replay {
+            RegistrationOutcome::PendingHold(grant) => grant,
+            other => panic!("expected replayed PendingHold, got {other:?}"),
+        };
+        assert_eq!(replayed_grant, first_grant);
+        assert_eq!(svc.store().grant_count(), 1);
+        assert_eq!(svc.store().registry().len(), 1);
+        assert_eq!(
+            svc.ledger()
+                .account_balance(hold_account_for(LEDGER_ID))
+                .unwrap()
+                .credits_posted,
+            AMOUNT
+        );
+    }
+
+    #[test]
+    fn commit_time_policy_revocation_during_prepare_leaves_store_unchanged() {
+        let v = verifier();
+        let adverse = no_adverse();
+        let mut svc = RegistrationService::new(
+            GrantStore::new(),
+            InMemoryLedger::new(),
+            config(),
+            &v,
+            &adverse,
+            admission_pipeline(true),
+        );
+
+        let error = svc
+            .register(&request("grant-revoked", "AAAAA-11111-BBBBB", 1_000))
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            RegistrationError::AdmissionRejected {
+                source: LifecycleRejection::Reauthorization(_)
+            }
+        ));
+        assert_eq!(svc.store().grant_count(), 0);
+        assert_eq!(svc.store().registry().len(), 0);
+        assert!(
+            svc.ledger()
+                .lookup_transfer(transfer_id_for_grant("grant-revoked"))
                 .is_none()
         );
     }

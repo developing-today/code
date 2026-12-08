@@ -287,12 +287,14 @@ def gh_executor(repo):
 
 
 def fetch_existing(repo):
-    """Open issues in the alert repo, as {number, title, body, state}."""
+    """All open issues, including alerts older than the first API page."""
     out = _run(
         [
             "gh",
             "api",
             f"repos/{repo}/issues?state=open&per_page=100",
+            "--paginate",
+            "--slurp",
         ]
     )
     return [
@@ -302,7 +304,8 @@ def fetch_existing(repo):
             "body": issue.get("body") or "",
             "state": issue.get("state", "open"),
         }
-        for issue in json.loads(out)
+        for page in json.loads(out)
+        for issue in page
         if "pull_request" not in issue
     ]
 

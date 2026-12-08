@@ -65,8 +65,7 @@ test("membership oracle: replaying a mutation id with a different payload is a t
   const log = new AppendOnlyMembershipLog([event()]);
   assert.throws(
     () => log.append(event({ operation: "remove" })),
-    (error: unknown) =>
-      error instanceof MembershipMutationError && error.code === "conflict",
+    (error: unknown) => error instanceof MembershipMutationError && error.code === "conflict",
   );
   assert.equal(log.auditEvents().length, 1);
 });
@@ -78,8 +77,7 @@ test("membership oracle: a stale or repeated revision is refused and the log is 
   ]);
   assert.throws(
     () => log.append(event({ mutationId: "mut-3", revision: 2, recordedAt: T2 })),
-    (error: unknown) =>
-      error instanceof MembershipMutationError && error.code === "stale_revision",
+    (error: unknown) => error instanceof MembershipMutationError && error.code === "stale_revision",
   );
   assert.equal(log.auditEvents().length, 2);
 });
@@ -122,7 +120,7 @@ function admissionSetup() {
     {
       registry: "central",
       namespace: "shared",
-      owner_binding_id: BINDING_A,
+      owner_binding_id: BINDING_B,
       active: true,
       revision: 1,
     },
@@ -151,10 +149,22 @@ test("admission oracle: membership alone never admits — kv-admin is required i
     ...ADMIT_REQUEST,
     callerIsKvAdmin: false,
   });
-  assert.deepEqual(
-    decision.admitted === false && decision.code,
-    "kv_admin_required",
-  );
+  assert.deepEqual(decision.admitted === false && decision.code, "kv_admin_required");
+});
+
+test("admission oracle: an active member and kv-admin who does not own the namespace is refused", async () => {
+  const { log } = admissionSetup();
+  const nonOwner = new FixtureNamespaceOwnershipDirectory([
+    {
+      registry: "central",
+      namespace: "shared",
+      owner_binding_id: BINDING_A,
+      active: true,
+      revision: 1,
+    },
+  ]);
+  const decision = await evaluateGrantAdmission(log, nonOwner, ADMIT_REQUEST);
+  assert.equal(decision.admitted === false && decision.code, "namespace_owner_mismatch");
 });
 
 test("admission oracle: an inactive principal, absent member, and removed member are each refused with a typed code", async () => {
@@ -184,20 +194,14 @@ test("admission oracle: a membership lookup failure refuses closed as membership
     },
   };
   const decision = await evaluateGrantAdmission(broken, ownership, ADMIT_REQUEST);
-  assert.equal(
-    decision.admitted === false && decision.code,
-    "membership_unavailable",
-  );
+  assert.equal(decision.admitted === false && decision.code, "membership_unavailable");
 });
 
 test("admission oracle: an unknown or inactive namespace ownership record refuses admission", async () => {
   const { log } = admissionSetup();
   const noOwner = new FixtureNamespaceOwnershipDirectory([]);
   const unknown = await evaluateGrantAdmission(log, noOwner, ADMIT_REQUEST);
-  assert.equal(
-    unknown.admitted === false && unknown.code,
-    "namespace_owner_unknown",
-  );
+  assert.equal(unknown.admitted === false && unknown.code, "namespace_owner_unknown");
 
   const inactiveOwner = new FixtureNamespaceOwnershipDirectory([
     {
@@ -209,8 +213,5 @@ test("admission oracle: an unknown or inactive namespace ownership record refuse
     },
   ]);
   const inactive = await evaluateGrantAdmission(log, inactiveOwner, ADMIT_REQUEST);
-  assert.equal(
-    inactive.admitted === false && inactive.code,
-    "namespace_owner_inactive",
-  );
+  assert.equal(inactive.admitted === false && inactive.code, "namespace_owner_inactive");
 });

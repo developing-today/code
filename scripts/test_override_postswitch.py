@@ -48,7 +48,10 @@ def make_record(**overrides):
 
 def make_result(record, outcome="pass", observed="1.2.0", probe=None):
     return {
-        "changed": {"kind": record["changed"]["kind"], "name": record["changed"]["name"]},
+        "changed": {
+            "kind": record["changed"]["kind"],
+            "name": record["changed"]["name"],
+        },
         "path": record["path"],
         "probe": probe if probe is not None else dict(record["probe"]),
         "outcome": outcome,
@@ -81,7 +84,8 @@ class DecideTests(unittest.TestCase):
     def test_failed_probe_keeps_entry_open_and_advances_cycle(self):
         record = make_record()
         report = post.decide(
-            [record], make_manifest([make_result(record, outcome="fail", observed="1.1.0")])
+            [record],
+            make_manifest([make_result(record, outcome="fail", observed="1.1.0")]),
         )
         self.assertEqual(report["closed"], 0)
         self.assertEqual(report["kept_open"], 1)
@@ -102,7 +106,8 @@ class DecideTests(unittest.TestCase):
     def test_escalation_after_three_cycles(self):
         record = make_record(cycles_open=2)
         report = post.decide(
-            [record], make_manifest([make_result(record, outcome="fail", observed="1.1.0")])
+            [record],
+            make_manifest([make_result(record, outcome="fail", observed="1.1.0")]),
         )
         decision = report["decisions"][0]
         self.assertEqual(decision["new_cycles_open"], 3)
@@ -112,7 +117,8 @@ class DecideTests(unittest.TestCase):
     def test_no_escalation_before_three_cycles(self):
         record = make_record(cycles_open=1)
         report = post.decide(
-            [record], make_manifest([make_result(record, outcome="fail", observed="1.1.0")])
+            [record],
+            make_manifest([make_result(record, outcome="fail", observed="1.1.0")]),
         )
         self.assertFalse(report["decisions"][0]["escalated"])
         self.assertEqual(report["escalations"], [])
@@ -133,9 +139,14 @@ class DecideTests(unittest.TestCase):
 
     def test_probe_mismatch_does_not_close(self):
         record = make_record()
-        other_probe = {"kind": "version", "target": "power-guard --version", "expected": "9.9.9"}
+        other_probe = {
+            "kind": "version",
+            "target": "power-guard --version",
+            "expected": "9.9.9",
+        }
         report = post.decide(
-            [record], make_manifest([make_result(record, probe=other_probe, observed="9.9.9")])
+            [record],
+            make_manifest([make_result(record, probe=other_probe, observed="9.9.9")]),
         )
         decision = report["decisions"][0]
         self.assertEqual(decision["decision"], "keep-open")
@@ -188,12 +199,21 @@ class CliTests(unittest.TestCase):
                 ),
             )
             rc = post.main(
-                ["verify", "--ledger-dir", str(ledger_dir), "--manifest", str(manifest_path), "--apply"]
+                [
+                    "verify",
+                    "--ledger-dir",
+                    str(ledger_dir),
+                    "--manifest",
+                    str(manifest_path),
+                    "--apply",
+                ]
             )
             self.assertEqual(rc, 2)
             entries = {r["changed"]["name"]: r for r in ledger.load_ledger(ledger_dir)}
             self.assertEqual(entries["power-guard.service"]["status"], "closed")
-            self.assertIn("probe passed", entries["power-guard.service"]["closed_reason"])
+            self.assertIn(
+                "probe passed", entries["power-guard.service"]["closed_reason"]
+            )
             self.assertEqual(entries["restic"].get("status", "open"), "open")
             self.assertEqual(entries["restic"]["cycles_open"], 1)
 
@@ -201,9 +221,17 @@ class CliTests(unittest.TestCase):
         record = make_record()
         with tempfile.TemporaryDirectory() as tmp:
             ledger_dir = self._write_ledger(tmp, [record])
-            manifest_path = self._write_manifest(tmp, make_manifest([make_result(record)]))
+            manifest_path = self._write_manifest(
+                tmp, make_manifest([make_result(record)])
+            )
             rc = post.main(
-                ["verify", "--ledger-dir", str(ledger_dir), "--manifest", str(manifest_path)]
+                [
+                    "verify",
+                    "--ledger-dir",
+                    str(ledger_dir),
+                    "--manifest",
+                    str(manifest_path),
+                ]
             )
             self.assertEqual(rc, 0)
             # No --apply: the ledger file is untouched.
@@ -216,7 +244,13 @@ class CliTests(unittest.TestCase):
             ledger_dir = self._write_ledger(tmp, [record])
             manifest_path = self._write_manifest(tmp, {"host": "amd-6"})
             rc = post.main(
-                ["verify", "--ledger-dir", str(ledger_dir), "--manifest", str(manifest_path)]
+                [
+                    "verify",
+                    "--ledger-dir",
+                    str(ledger_dir),
+                    "--manifest",
+                    str(manifest_path),
+                ]
             )
             self.assertEqual(rc, 1)
 

@@ -29,6 +29,8 @@ export default defineConfig({
       // read from D1. Keep in sync with the vars in wrangler.jsonc.
       LEDGER_PAGES: bindings.text("on"),
       LEDGER_STORE: bindings.text("d1"),
+      // #14968: the hosted /dns reader consumes the aggregator's D1 snapshot.
+      DNS_PAGES: bindings.text("on"),
       // The queue transport watch (#13503 slice 2): the broker's
       // public route the object probes itself. Keep in sync with
       // wrangler.jsonc. The Access token that may ask it is a pair of

@@ -23,6 +23,7 @@
     "DECISION_PAGES": "on",
     "LEDGER_PAGES": "on",
     "LEDGER_STORE": "d1",
+    "DNS_PAGES": "on",
     // The queue transport watch (#13503 slice 2): the broker's public
     // route, which the object probes itself on the scheduled tick.
     // The Access service token that may ask it is a pair of Worker

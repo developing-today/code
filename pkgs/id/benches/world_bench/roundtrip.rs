@@ -187,6 +187,187 @@ pub(super) async fn bench_session_roundtrip_iroh(
     Ok(samples)
 }
 
+/// Measure host fan-out through the real loopback Iroh session transport
+/// (#19835). The server accepts the same `/id-world/1` protocol as a
+/// deployed host; N independently connected guest sessions join one world,
+/// then one client publishes paced chat events while every session receives
+/// each event concurrently. This is deliberately separate from the
+/// in-process broadcast profile: it includes QUIC framing, session drivers,
+/// world broadcast, and client reads.
+pub(super) async fn bench_capacity_transport_iroh(root: &Path) -> Result<()> {
+    use id::world::{WorldLimits, WorldScopes};
+    use id::world_hub::{HubLimits, WorldHub};
+    use id::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
+    use iroh::endpoint::{RelayMode, presets};
+    use iroh::protocol::Router;
+    use iroh::{Endpoint, EndpointAddr, TransportAddr};
+    use tokio::task::JoinSet;
+
+    async fn loopback_endpoint() -> Result<Endpoint> {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .context("bind a capacity-profile loopback Iroh endpoint")
+    }
+
+    async fn await_capacity_frame(
+        client: &mut WorldClient,
+        kind: &str,
+        needle: &str,
+        started: Instant,
+    ) -> Result<Duration> {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(30), client.recv_json())
+                .await
+                .with_context(|| format!("timed out waiting for Iroh {kind} frame"))??
+                .context("Iroh session closed before the awaited frame")?;
+            reject_roundtrip_server_error("iroh-capacity", kind, needle, &frame)?;
+            if frame.get("type").and_then(serde_json::Value::as_str) == Some(kind)
+                && (needle.is_empty() || frame.to_string().contains(needle))
+            {
+                return Ok(started.elapsed());
+            }
+        }
+    }
+
+    let host_class =
+        std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "unclassified".to_owned());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let rounds = 20_u64;
+    let chat_interval = chat_pacing::session_chat_interval();
+
+    for recipients in [32_usize, 256, 320] {
+        let profile_root = root.join(format!("iroh-capacity-{recipients}"));
+        std::fs::create_dir_all(&profile_root)?;
+        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+        let mut limits = WorldLimits::default();
+        // This is a benchmark-only fixture setting. Production participant
+        // limits are not changed by the measurement.
+        limits.participants = recipients;
+        let opener = Arc::new(DurableBenchOpener {
+            root: profile_root,
+            limits,
+            runtime: RuntimeLimits::default(),
+            blobs,
+            counter_hash: module_hash(COUNTER_WASM),
+        });
+        let hub = WorldHub::new(
+            opener,
+            Some("bench-capacity-transport".to_owned()),
+            "lobby",
+            HubLimits::default(),
+        );
+        let lobby = hub.open_default().await?;
+        let host_endpoint = loopback_endpoint().await?;
+        let router = Router::builder(host_endpoint.clone())
+            .accept(WORLD_ALPN, WorldProtocol::new(hub.clone()))
+            .spawn();
+        let addr = EndpointAddr::from_parts(
+            host_endpoint.id(),
+            host_endpoint.bound_sockets().iter().map(|socket| {
+                let ip = if socket.ip().is_unspecified() {
+                    std::net::Ipv4Addr::LOCALHOST.into()
+                } else {
+                    socket.ip()
+                };
+                TransportAddr::Ip(std::net::SocketAddr::new(ip, socket.port()))
+            }),
+        );
+        // Give every simulated recipient its own endpoint identity. Reusing
+        // one endpoint for hundreds of connections to the same peer hits
+        // Iroh's per-peer transport cap and does not model independent
+        // participants.
+        let mut client_endpoints = Vec::with_capacity(recipients);
+        let mut clients = Vec::with_capacity(recipients);
+        for index in 0..recipients {
+            let client_endpoint = loopback_endpoint().await?;
+            let mut client = WorldClient::connect(&client_endpoint, addr.clone()).await?;
+            let (_, capability) = lobby
+                .world()
+                .issue(
+                    format!("capacity-transport-{recipients}-{index}"),
+                    WorldScopes::GUEST,
+                )
+                .await?;
+            client
+                .send_json(&serde_json::json!({
+                    "type": "join",
+                    "capability": capability.expose(),
+                    "after": null,
+                }))
+                .await?;
+            await_capacity_frame(&mut client, "snapshot", "", Instant::now()).await?;
+            client_endpoints.push(client_endpoint);
+            clients.push(client);
+        }
+
+        let mut fanout_samples = Vec::with_capacity(rounds as usize);
+        for round in 0..rounds {
+            if round > 0 {
+                tokio::time::sleep(chat_interval).await;
+            }
+            let text = format!("capacity-transport-{recipients}-round-{round}");
+            let started = Instant::now();
+            let mut sender = clients.remove(0);
+            let mut waiters = JoinSet::new();
+            for mut client in clients.drain(..) {
+                let expected = text.clone();
+                waiters.spawn(async move {
+                    let elapsed =
+                        await_capacity_frame(&mut client, "event", &expected, started).await?;
+                    Ok::<_, anyhow::Error>((client, elapsed))
+                });
+            }
+            sender
+                .send_json(&serde_json::json!({"type": "chat", "text": text}))
+                .await?;
+            let mut max_latency =
+                await_capacity_frame(&mut sender, "event", &text, started).await?;
+            let mut connected = Vec::with_capacity(recipients);
+            connected.push(sender);
+            while let Some(result) = waiters.join_next().await {
+                let (client, latency) = result.context("Iroh capacity reader task panicked")??;
+                max_latency = max_latency.max(latency);
+                connected.push(client);
+            }
+            clients = connected;
+            fanout_samples.push(max_latency);
+        }
+
+        let capacity = hub.capacity_metrics();
+        let send_latency = &capacity.outbound.send_latency;
+        let capacity_wall = if capacity.outbound.refused_frames == 0 {
+            format!("none_observed_through_{recipients}")
+        } else {
+            "transport_refusal_observed".to_owned()
+        };
+        println!(
+            "profile capacity_transport recipients={recipients} host_class={host_class} threads={threads} transport=iroh_loopback_direct rounds={rounds} client_fanout_p50_us={:.0} client_fanout_p95_us={:.0} client_fanout_p99_us={:.0} server_send_p50_us={} server_send_p95_us={} server_send_p99_us={} max_session_backlog_bytes={} oldest_queue_age_ms={} delivered_frames={} delivered_bytes={} refused_frames={} capacity_wall={capacity_wall}",
+            super::percentile(&fanout_samples, 0.50) * 1_000.0,
+            super::percentile(&fanout_samples, 0.95) * 1_000.0,
+            super::percentile(&fanout_samples, 0.99) * 1_000.0,
+            send_latency.p50_us().unwrap_or(0),
+            send_latency.p95_us().unwrap_or(0),
+            send_latency.p99_us().unwrap_or(0),
+            capacity.max_session_queued_bytes,
+            capacity.oldest_session_queued_age_ms,
+            capacity.outbound.delivered_frames,
+            capacity.outbound.delivered_bytes,
+            capacity.outbound.refused_frames,
+        );
+        drop(clients);
+        drop(lobby);
+        for endpoint in client_endpoints {
+            endpoint.close().await;
+        }
+        router.shutdown().await?;
+        host_endpoint.close().await;
+        drop(hub);
+    }
+    Ok(())
+}
+
 /// The ssh-exec transport adapter for `session_roundtrip` (#18619):
 /// serve the same hub shape as the other adapters (the bench's durable
 /// opener, default world `lobby`) with the real world SSH server on an
