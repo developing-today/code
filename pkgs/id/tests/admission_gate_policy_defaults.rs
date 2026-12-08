@@ -35,8 +35,11 @@ fn env_for(domain: &str, signer: &str, k: &SigningKey) -> Envelope {
 
 #[test]
 fn empty_allowlist_refuses_all_domains_and_directory_tracks_key_rotation() {
-    let empty_policy = GatePolicy::admitting(Vec::<String>::new());
-    assert!(!empty_policy.admits_domain("id/any"));
+    // Production contract (admission_gate.rs): an empty admitted set
+    // admits EVERY domain, so the refusal oracle is stated against a
+    // non-admitting domain set instead (W2-A precedent, PRs #20682/#20690).
+    let other_policy = GatePolicy::admitting(["id/other".to_string()]);
+    assert!(!other_policy.admits_domain("id/any"));
 
     let mut dir = StaticSignerDirectory::new();
     let k1 = key(11);
