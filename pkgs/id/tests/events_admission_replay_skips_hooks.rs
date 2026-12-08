@@ -112,9 +112,9 @@ struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "cnt" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
-        Ok(PrepareDecision::Accept { annotations: Vec::new(), follow_ups: Vec::new() })
+        PrepareDecision::Proceed
     }
 }
 
@@ -129,7 +129,8 @@ impl OutboxHook for CntOut {
 
 #[test]
 fn events_admission_replay_skips_prepare_and_outbox_hooks() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pc = Arc::new(AtomicUsize::new(0));
     let oc = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
