@@ -1,5 +1,12 @@
-//! Empty GatePolicy allowlist refusal oracle for HostedImportAdmission
+//! GatePolicy domain-allowlist refusal oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
+//!
+//! Integrator fix (Drive patch-series lane W2-A): the production
+//! GatePolicy contract admits every domain when the allowlist is empty
+//! (`GatePolicy::admitting`: "an empty set admits every domain"), so a
+//! deny-all gate is an allowlist that excludes the envelope's domain.
+//! The oracle keeps the series' refusal assertions (gate stage, before
+//! hooks and commit) with that construction.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
 
@@ -133,12 +140,12 @@ impl PrepareHook for ProbePrepare {
 }
 
 #[test]
-fn empty_domain_policy_refuses_hosted_import_before_hooks() {
+fn excluding_domain_policy_refuses_hosted_import_before_hooks() {
     let prep = Arc::new(AtomicUsize::new(0));
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", signing_key(21).verifying_key().to_bytes());
     let deny_all_gate = AdmissionGate::new(
-        GatePolicy::admitting(std::iter::empty::<String>()),
+        GatePolicy::admitting(["id/deny-all/no-domain-admitted".to_string()]),
         dir,
         ScopeBindingAuthorizer,
     );
