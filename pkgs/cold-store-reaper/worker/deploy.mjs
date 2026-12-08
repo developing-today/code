@@ -259,6 +259,10 @@ if (deployVersion !== null) {
 
 const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: here, encoding: "utf8" }).trim();
 const tag = `git-${sha.slice(0, 12)}`;
+// #15793/#20534: cloudflare.config.ts stamps the VERSION var from
+// GITHUB_SHA at build time; hand it the same sha this upload tags, so
+// /version names the commit each uploaded version was built from.
+env.GITHUB_SHA = sha;
 const message = `stage ${sha} via GitHub Actions / cf Workers Versions API`;
 
 // `cf build` writes Build Output from the same typed settings used for
