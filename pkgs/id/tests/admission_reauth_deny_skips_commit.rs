@@ -94,8 +94,6 @@ impl Reauthorizer for FlexReauth {
     }
 }
 
-use id::admission_gate::AdmissionRejection;
-
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
     fn policy_epoch(&self) -> u64 { 1 }
@@ -104,7 +102,7 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { reason: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
     }
 }
 
@@ -123,17 +121,17 @@ fn reauthorizer_denial_skips_commit_and_outbox() {
     let c_clone = committed.clone();
     let o_cnt = Arc::new(AtomicUsize::new(0));
     let mut p = AdmissionPipeline::new(
-        gate(),
+        gate_alice(),
         Arc::new(DenyReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
+    p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
 
-    let env = carrier("alice", 11, TENANT_A, b"deny".to_vec());
-    assert!(p.admit(op("st-rd-1"), &env, &ctx("alice", TENANT_A), |_| {
+    let env = signed_env("alice", &key(11), TENANT_A, b"deny".to_vec());
+    assert!(p.run(op("st-rd-1"), &env, &ctx("alice", TENANT_A), |_| {
         c_clone.store(true, Ordering::SeqCst);
-        Ok::<_, String>(())
+        Ok(())
     }).is_err());
     assert!(!committed.load(Ordering::SeqCst));
     assert_eq!(o_cnt.load(Ordering::SeqCst), 0);
