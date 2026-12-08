@@ -26,7 +26,8 @@ fn clock_skew_and_expiry_boundaries_control_degraded_flag() {
         sequence: 1,
     }
     .sign(&key);
-    let sel_ok = select_freshest(&[within_skew], &subject, now).unwrap();
+    let ads_within = [within_skew];
+    let sel_ok = select_freshest(&ads_within, &subject, now).unwrap();
     assert!(!sel_ok.degraded);
 
     // Issued 1 second beyond CLOCK_SKEW_SECONDS is degraded.
@@ -38,7 +39,8 @@ fn clock_skew_and_expiry_boundaries_control_degraded_flag() {
         sequence: 2,
     }
     .sign(&key);
-    let sel_skew = select_freshest(&[past_skew], &subject, now).unwrap();
+    let ads_past = [past_skew];
+    let sel_skew = select_freshest(&ads_past, &subject, now).unwrap();
     assert!(sel_skew.degraded);
 
     // At exact expires_at, ad is degraded; 1 second earlier it is fresh.
