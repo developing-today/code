@@ -782,6 +782,7 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
     });
   } catch (e) {
     log.leg("enqueue");
+    log.fail(e);
     // #4917: compensate an issue THIS request created (never an attach
     // target) on either enqueue failure shape.
     const createdIssueNumber = body.issueNumber === undefined ? (issue?.number ?? null) : null;
