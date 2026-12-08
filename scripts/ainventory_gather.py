@@ -341,6 +341,9 @@ def main():
     aa_meas, aa_price, new_models = [], [], []
     seen_releases = {}
     unchanged = 0
+    unresolved_identity = 0
+    release_level_skipped = 0
+    processed_variants = 0
     for v in aa:
         canonical = resolve_identity(
             [v["release_name"], v["release_slug"]], identity_index
@@ -360,10 +363,13 @@ def main():
             prev = seen_releases[v["release_slug"]]
             if (v["intelligence_index"] or 0) > (prev["best_intelligence_index"] or 0):
                 prev["best_intelligence_index"] = v["intelligence_index"]
+            unresolved_identity += 1
             continue
         ident = canonical_key(canonical)
         if v["effort"] is None:
+            release_level_skipped += 1
             continue  # release-level entry duplicates the featured variant
+        processed_variants += 1
         cur = cur_ii.get((ident, norm(v["effort"])))
         if cur is None or abs((cur["value_num"] or 0) - v["intelligence_index"]) > 0.05:
             aa_meas.append(
@@ -587,8 +593,22 @@ def main():
         "ingest_batch_id": batch_id,
         "inserted": inserted,
         "generated_at": today,
+        # Coverage is diagnostic only: a processable variant is not proof the
+        # complete upstream response or downstream pipeline is healthy.
+        "health": {
+            "aa_measurement_coverage": (
+                "empty_response"
+                if not aa
+                else "nonempty_response_zero_processable_variants"
+                if processed_variants == 0
+                else "processable_variants_present"
+            )
+        },
         "counts": {
             "aa_variants_pulled": len(aa),
+            "aa_variant_unresolved_identity": unresolved_identity,
+            "aa_variant_release_level_skipped": release_level_skipped,
+            "aa_variant_processed": processed_variants,
             "aa_measurement_would_insert": len(aa_meas),
             "aa_measurement_unchanged": unchanged,
             "aa_price_would_insert": len(aa_price),
