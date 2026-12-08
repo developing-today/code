@@ -35,10 +35,12 @@ echo "=== term-parity: paint-primary fixtures vs the actual Roc Term contract (#
 bash scripts/term-parity-test.sh
 echo "=== roc-cap-demo: capability-dependent library + app, both negative tests (#5957) ==="
 bash examples/roc-cap-demo/roc-cap-demo-test.sh
+echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
+roc test packages/id-currency-quote/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
 if command -v cargo >/dev/null 2>&1; then
   bash examples/roc-import-policy/roc-import-policy-test.sh
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
-echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term; roc-cap-demo positive + negative tests)"
+echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term; roc-cap-demo positive + negative tests; id-currency-quote captured-rate importer)"
