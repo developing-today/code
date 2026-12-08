@@ -113,29 +113,29 @@ fn replay_after_outbox_retry_skips_commit_and_outbox() {
     let o_cnt = Arc::new(AtomicUsize::new(0));
     let c_cnt = Arc::new(AtomicUsize::new(0));
     let mut p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), o_cnt.clone())));
-    let env = carrier("alice", 11, TENANT_A, b"r-after-retry".to_vec());
+    p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), o_cnt.clone())));
+    let env = signed_env("alice", &key(11), TENANT_A, b"r-after-retry".to_vec());
 
     let c1 = c_cnt.clone();
-    let _ = p.admit(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
+    let _ = p.run(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
         c1.fetch_add(1, Ordering::SeqCst);
         Ok::<_, String>(())
     }).unwrap();
     fail.store(false, Ordering::SeqCst);
-    let _ = p.retry_outbox(&op("st-rar-1")).unwrap();
+    let _ = p.retry_outbox().unwrap();
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 
     let c2 = c_cnt.clone();
-    let replay = p.admit(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
+    let replay = p.run(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
         c2.fetch_add(1, Ordering::SeqCst);
         Ok::<_, String>(())
     }).unwrap();
-    assert!(!replay.is_fresh_commit());
+    assert!(matches!(replay, PipelineOutcome::AlreadyCommitted { .. }));
     assert_eq!(c_cnt.load(Ordering::SeqCst), 1);
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }
