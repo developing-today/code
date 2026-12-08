@@ -50,6 +50,7 @@ import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const STORE = { store: A, backend: "do_sqlite" as const };
@@ -515,7 +516,9 @@ function makeDO(env: Record<string, unknown> = {}, sql = fakeSql()) {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return { doA: new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never), sql };
+  const doA = new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never);
+  installEmptyB02Snapshot(sql, A);
+  return { doA, sql };
 }
 
 function routed(path: string, init: RequestInit = {}, irohHex: string | null = null): Request {
