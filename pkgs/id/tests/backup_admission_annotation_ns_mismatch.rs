@@ -89,11 +89,8 @@ struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "own" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("foreign", "k", b"v".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("foreign", "k", b"v".to_vec()).unwrap()])
     }
 }
 
