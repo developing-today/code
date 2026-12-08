@@ -69,6 +69,20 @@ test("a Worker said to be deployed from Actions has a workflow that deploys it a
   }
 });
 
+test("every in-service PM Worker deploys from Actions, including pm-notify", () => {
+  const pmWorkers = listed.workers.filter((worker) => worker.name.startsWith("pm-") && worker.state === "in service");
+  expect(pmWorkers.map((worker) => [worker.name, worker.deploy]).filter(([, deploy]) => deploy !== "actions")).toEqual(
+    [],
+  );
+
+  const notify = pmWorkers.find((worker) => worker.name === "pm-notify");
+  expect(notify).toMatchObject({ deploy: "actions", workflow: "pm-notify-deploy.yml" });
+  const wrapper = readFileSync(join(ROOT, ".github", "workflows", "pm-notify-deploy.yml"), "utf8");
+  expect(wrapper).toContain("pm-stack/notify-relay/**");
+  expect(wrapper).toContain("uses: ./.github/workflows/cf-worker-versions-release.yml");
+  expect(wrapper).toContain("worker: pm-notify");
+});
+
 test("what is not deployed has no address, and what is in service has one", () => {
   for (const w of listed.workers) {
     expect([w.name, w.state === "in service", w.address !== null]).toEqual([

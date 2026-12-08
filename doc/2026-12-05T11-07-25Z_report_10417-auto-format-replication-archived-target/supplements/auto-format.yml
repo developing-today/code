@@ -1,0 +1,122 @@
+name: auto-format
+
+# Replicated from the format auto-fix workflow proven in
+# developing-today/code (PoC: developing-today/code#2015; replication
+# tracked in developing-today/code#10417), adapted to this repo's own
+# formatters. The PoC's invariants are kept:
+#   1. Formatting never gates a merge: this workflow is not a required
+#      check and never runs as a PR gate; it only repairs main after
+#      the fact.
+#   2. A pass is never cancelled mid-commit: cancel-in-progress is
+#      false, and a queued pass simply finds nothing left to do.
+#   3. A success marker prevents re-processing and loops: the bot's
+#      own "style(treefmt): auto-format on main" commit is the marker.
+#      Each pass formats only the files changed since the last bot
+#      commit (falling back to the last 25 hours when there is none),
+#      so a bot commit is never re-processed and cannot loop.
+#   4. Bot commits go directly to the default branch with the clear
+#      message "style(treefmt): auto-format on main".
+#
+# Formatters (this repo's sources): prettier for js/mjs/json/md/yaml,
+# black for py, clang-format for c/cpp/h. Files with other extensions
+# are ignored.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-format-main
+  cancel-in-progress: false
+
+jobs:
+  format:
+    name: auto-format on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install formatters
+        run: |
+          npm install --global prettier@3
+          python3 -m pip install --quiet black
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang-format
+
+      - name: Format changed files and commit any fixes
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          max_attempts=3
+          for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+            git fetch origin main
+            git reset --hard origin/main
+            head_sha="$(git rev-parse HEAD)"
+            marker_sha="$(git log --format=%H --grep='^style(treefmt): auto-format on main$' -n 1 || true)"
+            changed_file="$(mktemp)"
+            if [[ -n "${marker_sha:-}" ]] && git merge-base --is-ancestor "$marker_sha" HEAD; then
+              if [[ "$marker_sha" == "$head_sha" ]]; then
+                echo "main is at the last auto-format commit ($head_sha); nothing to do."
+                exit 0
+              fi
+              git diff --name-only --diff-filter=ACMR "$marker_sha...$head_sha" > "$changed_file"
+            else
+              git log --since="25 hours ago" --pretty=format: --name-only \
+                | sort -u | while IFS= read -r f; do
+                    if [[ -n "$f" && -f "$f" ]]; then
+                      printf '%s\n' "$f"
+                    fi
+                  done > "$changed_file"
+            fi
+            mapfile -t changed_files < "$changed_file"
+            rm -f "$changed_file"
+            if ((${#changed_files[@]} == 0)); then
+              echo "No changed files to format."
+              exit 0
+            fi
+            printf 'Formatting %s file(s):\n' "${#changed_files[@]}"
+            printf '  %s\n' "${changed_files[@]}"
+            for f in "${changed_files[@]}"; do
+              case "$f" in
+                *.js|*.mjs|*.cjs|*.json|*.md|*.yml|*.yaml) prettier --write "$f" ;;
+                *.py) black --quiet "$f" ;;
+                *.c|*.h|*.cpp|*.hpp|*.cc) clang-format -i "$f" ;;
+                *) echo "no formatter for $f; skipping" ;;
+              esac
+            done
+            # Stage every tracked change the formatters made, not just
+            # the listed files (a formatter may rewrite companions).
+            # The checkout was clean before formatting, so every tracked
+            # modification present now is the formatters'.
+            git add -u
+            if git diff --cached --quiet; then
+              echo "Formatters made no changes."
+              exit 0
+            fi
+            git commit -m "style(treefmt): auto-format on main"
+            if git push origin HEAD:main; then
+              echo "Pushed auto-format commit."
+              exit 0
+            fi
+            echo "Push failed; checking whether main advanced during this pass."
+            git fetch origin main
+            main_sha="$(git rev-parse origin/main)"
+            if [[ "$main_sha" == "$head_sha" ]]; then
+              echo "::error::Auto-format push failed and main did not advance; not retrying the same revision."
+              exit 1
+            fi
+            echo "main advanced during the format pass ($head_sha -> $main_sha); retrying against the latest main (attempt $attempt/$max_attempts)."
+          done
+          echo "::warning title=Auto-format retries exhausted::main kept advancing during all $max_attempts format passes; the next scheduled run will retry."
+          exit 75

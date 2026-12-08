@@ -1,0 +1,23 @@
+name: pm-notify automatic deploy
+
+# Route the machine notification Worker through the shared wrangler versions
+# release gate. It verifies /version and /status before recording the commit.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pm-stack/notify-relay/**"
+      - ".github/workflows/pm-notify-deploy.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: pm-notify
+      operation: deploy
+      record_workflow: pm-notify-deploy.yml
+    secrets: inherit

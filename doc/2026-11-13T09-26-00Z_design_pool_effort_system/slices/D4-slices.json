@@ -169,7 +169,13 @@
         "terminal_evidence": {
           "verdict": "merged_verified",
           "issue_closed_at": "2026-12-04T20:50:54Z",
-          "merged_prs": [{"number": 19815, "merged_at": "2026-12-04T20:50:52Z", "merge_commit": "3c5f45a328346d2a7a4f465643ff62d621883b1d"}],
+          "merged_prs": [
+            {
+              "number": 19815,
+              "merged_at": "2026-12-04T20:50:52Z",
+              "merge_commit": "3c5f45a328346d2a7a4f465643ff62d621883b1d"
+            }
+          ],
           "evidence_url": "https://github.com/developing-today/code/issues/19789#issuecomment-7424887042",
           "note": "Issue closeout reports six focused assignment tests and the focused typecheck passed; the workspace typecheck also found two existing errors in unrelated test files."
         }
@@ -185,8 +191,8 @@
         "terminal_evidence": {
           "verdict": "merged_verified",
           "issue_closed_at": "2026-12-04T21:21:31Z",
-          "merged_prs": [{"number": 19839, "merged_at": "2026-12-04T21:20:08Z"}],
-          "closed_unmerged_attempts": [{"number": 19838, "state": "closed", "merged_at": null}],
+          "merged_prs": [{ "number": 19839, "merged_at": "2026-12-04T21:20:08Z" }],
+          "closed_unmerged_attempts": [{ "number": 19838, "state": "closed", "merged_at": null }],
           "evidence_url": "https://github.com/developing-today/code/pull/19839#issuecomment-7424538474",
           "note": "PR #19839 records 9 passing attempt-facts tests on its exact head via Fleet run 47426414192. Live issue/PR readback identifies #19839 as the merged implementation; #19838 is a closed unmerged attempt and the queue task's old progress still references it."
         }
@@ -203,7 +209,7 @@
         "terminal_evidence": {
           "verdict": "merged_verified",
           "issue_closed_at": "2026-12-04T23:47:06Z",
-          "merged_prs": [{"number": 19858, "merged_at": "2026-12-04T23:36:30Z"}],
+          "merged_prs": [{ "number": 19858, "merged_at": "2026-12-04T23:36:30Z" }],
           "evidence_url": "https://github.com/developing-today/code/issues/19792#issuecomment-7427470315",
           "note": "Issue closeout reports 13/0 trial-analysis tests locally. Fleet handle fp_b070b4e24d956c2cd67290d73010090c remains queued without a run ID; no Fleet pass is claimed. The D6 technical-only quality gate remains."
         }
@@ -219,7 +225,13 @@
         "terminal_evidence": {
           "verdict": "merged_verified",
           "issue_closed_at": "2026-12-05T00:02:39Z",
-          "merged_prs": [{"number": 19807, "merged_at": "2026-12-05T00:02:37Z", "merge_commit": "9f0f556de8ccfe6b1471e51f28c38005bcdbd4cc"}],
+          "merged_prs": [
+            {
+              "number": 19807,
+              "merged_at": "2026-12-05T00:02:37Z",
+              "merge_commit": "9f0f556de8ccfe6b1471e51f28c38005bcdbd4cc"
+            }
+          ],
           "evidence_url": "https://github.com/developing-today/code/issues/19790#issuecomment-7427798419",
           "note": "The issue closeout reports the test moved from 3/5 to 5/5 and was reverified from pushed branch bytes before merge. Fleet handle fp_8749502232cb2d328b1c3bcb4dc28390 remains queued without a run ID; no Fleet pass is claimed."
         }
@@ -235,9 +247,17 @@
         "terminal_evidence": {
           "verdict": "merged_verified",
           "issue_closed_at": "2026-12-05T00:01:39Z",
-          "merged_prs": [{"number": 19939, "merged_at": "2026-12-05T00:01:37Z"}],
+          "merged_prs": [{ "number": 19939, "merged_at": "2026-12-05T00:01:37Z" }],
           "evidence_url": "https://github.com/developing-today/code/pull/19939",
-          "follow_up_issues": [{"issue_number": 19940, "state": "closed", "closed_at": "2026-12-05T00:06:08Z", "closing_pr": {"number": 19941, "state": "merged", "merged_at": "2026-12-05T00:06:06Z"}, "evidence_url": "https://github.com/developing-today/code/issues/19940#issuecomment-7427870878"}],
+          "follow_up_issues": [
+            {
+              "issue_number": 19940,
+              "state": "closed",
+              "closed_at": "2026-12-05T00:06:08Z",
+              "closing_pr": { "number": 19941, "state": "merged", "merged_at": "2026-12-05T00:06:06Z" },
+              "evidence_url": "https://github.com/developing-today/code/issues/19940#issuecomment-7427870878"
+            }
+          ],
           "note": "PR #19939 reports 13 passing report tests. Follow-on issue #19940 (not a PR) closed via PR #19941, whose issue record reports 16 passing coverage-report tests. A prior wake note mislabeled #19940 as a PR; live readback confirms #19939 closes D4-S5 and #19941 closes follow-on issue #19940."
         }
       }
