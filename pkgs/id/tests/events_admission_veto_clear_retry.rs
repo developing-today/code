@@ -112,18 +112,19 @@ struct TogglePrep(HookId, Arc<AtomicBool>);
 impl PrepareHook for TogglePrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "ev-veto" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
-            Ok(PrepareDecision::Veto("hold".to_string()))
+            PrepareDecision::Veto { reason: "hold".to_string() }
         } else {
-            Ok(PrepareDecision::Accept { annotations: Vec::new(), follow_ups: Vec::new() })
+            PrepareDecision::Proceed
         }
     }
 }
 
 #[test]
 fn events_admission_prepare_veto_blocks_then_clears_for_commit() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let veto = Arc::new(AtomicBool::new(true));
     let mut pipeline = AdmissionPipeline::new(
         gate_events(),
