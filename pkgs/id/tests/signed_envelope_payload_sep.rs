@@ -42,5 +42,5 @@ fn distinct_payloads_produce_distinct_envelope_ids() {
     let k = key(44);
     let e1 = signed_env(DOMAIN, "alice", &k, TENANT_A, b"payload-one".to_vec());
     let e2 = signed_env(DOMAIN, "alice", &k, TENANT_A, b"payload-two".to_vec());
-    assert_ne!(e1.envelope_id().unwrap(), e2.envelope_id().unwrap());
+    assert_ne!(e1.id(RAW).unwrap(), e2.id(RAW).unwrap());
 }
