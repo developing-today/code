@@ -2,9 +2,7 @@
   "pr": 1925,
   "url": "https://github.com/developing-today-forks/opencode/pull/1925",
   "verdict": "audit:complete",
-  "spawning_issues": [
-    1892
-  ],
+  "spawning_issues": [1892],
   "issue_url": "https://github.com/developing-today-forks/opencode/issues/1892",
   "reason": "Both native mcpx descriptions now name built-in comms and msg/topics/sessions, no-argument discovery appends the namespace, and namespace=comms is answered locally without asking daemon/CLI for a built-in namespace they cannot serve. Tests assert descriptions, each entry point, listing discoverability and zero daemon types calls for comms. Message delivery code is unchanged. Plain-tool msg was explicitly evaluated and rejected with rationale in the PR, satisfying the issue's 'consider' wording. The issue final criteria allow discoverability from prompt OR tool surface. Preimplementation triage expressly delegates the separate base-prompt pointer to1887; that is not a missing requirement of this PR.",
   "acceptance_coverage": [
@@ -20,9 +18,7 @@
     "https://github.com/developing-today-forks/opencode/issues/1892#issuecomment-6703181243",
     "https://github.com/developing-today-forks/opencode/issues/1892#issuecomment-6704699072"
   ],
-  "related_separately_owned_work": [
-    "https://github.com/developing-today-forks/opencode/issues/1887"
-  ],
+  "related_separately_owned_work": ["https://github.com/developing-today-forks/opencode/issues/1887"],
   "remainder": [],
   "uncertainty": "Separate1887 comments reference follow-on prompt PR2201, but that PR was not inspected or audited and no independent completion claim is made for it. Complete here is the explicitly allocated tool-surface scope and final OR acceptance, not a claim that1925 edited the base prompt.",
   "merge_commit_sha": "e88c40ec137f4769cd06628c89658be96f377944"

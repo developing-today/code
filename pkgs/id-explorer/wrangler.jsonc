@@ -1,0 +1,43 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // id-explorer: the `id` web interface (pkgs/id) in a Cloudflare
+  // Container on the fleet account. Deployed by
+  // .github/workflows/id-explorer-deploy.yml (image build + push) and
+  // this package's deploy.mjs (Worker release), following the
+  // cf-container-hello / lab-ops-hub container pattern.
+  "name": "id-explorer",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  // VERSION is deliberately not set here: the deploy stamps it per
+  // release with the deployed commit (#15793 pattern), and the
+  // Worker's /version route reports it.
+  "vars": {
+    // Cloudflare Access verification coordinate for src/index.ts:
+    // the team domain that issues this app's JWTs (read off the
+    // Access login page). The second coordinate, ACCESS_AUD (the
+    // "ID Explorer" application's audience tag, Access app
+    // 4ccb47c9-0137-41ab-8c82-3306fc06a135), is deliberately NOT a
+    // literal here: deploy.mjs resolves it from the Access app
+    // record on every deploy and passes it as a deploy-time var,
+    // failing the deploy if it cannot. Public identifiers, not
+    // secrets.
+    "ACCESS_TEAM_DOMAIN": "snowy-sun-58a9.cloudflareaccess.com"
+  },
+  "containers": [
+    {
+      "class_name": "IdExplorerContainer",
+      "image": "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/id-explorer:v1",
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" }
+    ]
+  },
+  "migrations": [
+    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" }
+  ]
+}
