@@ -122,7 +122,7 @@ impl PrepareHook for ThirdNeverRuns {
     fn priority(&self) -> i32 { 3 }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
-        PrepareDecision::Continue
+        PrepareDecision::Proceed
     }
 }
 
