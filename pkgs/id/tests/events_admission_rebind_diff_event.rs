@@ -112,7 +112,7 @@ fn events_admission_refuses_rebind_with_different_event() {
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
-    let ck = chain_key(42);
+    let ck = chain_key(41);
     let ev1 = make_event(&ck, 0, None);
     let ev2 = make_event(&ck, 1, Some(ev1.id));
     let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev1.bytes.clone());
