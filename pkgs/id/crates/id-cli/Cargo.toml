@@ -7,7 +7,13 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = ["world-state", "sandbox-exec"]
-world-state = ["id-core/world-state", "id-worlds/world-state"]
+world-state = [
+  "id-core/world-state",
+  "id-worlds/world-state",
+  "dep:id-platform-gemini",
+  "dep:id-platform-gopher",
+  "dep:id-platform-html",
+]
 sandbox-exec = [
   "world-state",
   "id-core/sandbox-exec",
@@ -28,9 +34,9 @@ id-core = { path = "../id-core", default-features = false }
 id-directory = { path = "../id-directory", default-features = false }
 id-events = { path = "../id-events", default-features = false }
 id-groups = { path = "../id-groups", default-features = false }
-id-platform-gemini = { path = "../id-platform-gemini" }
-id-platform-gopher = { path = "../id-platform-gopher" }
-id-platform-html = { path = "../id-platform-html" }
+id-platform-gemini = { path = "../id-platform-gemini", optional = true }
+id-platform-gopher = { path = "../id-platform-gopher", optional = true }
+id-platform-html = { path = "../id-platform-html", optional = true }
 id-store = { path = "../id-store", default-features = false }
 id-sync = { path = "../id-sync", default-features = false }
 id-web = { path = "../id-web", default-features = false, optional = true }
