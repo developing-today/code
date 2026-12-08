@@ -27,6 +27,13 @@ impl<O: WorldOpener> HostedOpener<O> {
         Self { storage, host }
     }
 
+    /// Unscoped storage keeps legacy admission; configured storage hides
+    /// catalog mismatches without inferring authority from journal metadata.
+    fn catalog_matches(&self, name: &str) -> Option<bool> {
+        self.host
+            .catalog_partition_matches(name, self.storage.partition())
+    }
+
     /// The host file this opener records into.
     #[must_use]
     pub const fn host(&self) -> &Arc<HostLifecycle> {
@@ -49,17 +56,20 @@ impl<O> std::fmt::Debug for HostedOpener<O> {
 impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
         Box::pin(async move {
-            if !create && !self.storage.exists(name) {
+            // A foreign (or unassigned) catalog record is unknown even to
+            // an admin create, before any lifecycle write or storage open.
+            if self.catalog_matches(name) == Some(false)
+                || (self.catalog_matches(name).is_none() && !create)
+                || (!create && !self.storage.exists(name))
+            {
                 return Ok(None);
             }
             // Record the wake (or the create) before opening, and take it
             // back if the open fails, so the host file never shows a
             // world live that is not.
-            let admission = if create {
-                self.host.admit_create(name)?
-            } else {
-                self.host.admit_wake(name)?
-            };
+            let admission = self
+                .host
+                .admit_open(name, create, self.storage.partition())?;
             let opened = self.storage.open(name, create).await;
             if !matches!(opened, Ok(Some(_)))
                 && let Err(undo) = self.host.undo_wake(name, admission)
@@ -71,11 +81,19 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn exists(&self, name: &str) -> bool {
-        self.storage.exists(name)
+        self.catalog_matches(name) == Some(true) && self.storage.exists(name)
     }
 
     fn list(&self) -> Vec<String> {
-        self.storage.list()
+        self.storage
+            .list()
+            .into_iter()
+            .filter(|name| self.catalog_matches(name) == Some(true))
+            .collect()
+    }
+
+    fn partition(&self) -> Option<&str> {
+        self.storage.partition()
     }
 
     fn durable(&self) -> bool {
@@ -83,7 +101,9 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn stored_bytes(&self, name: &str) -> Option<u64> {
-        self.storage.stored_bytes(name)
+        (self.catalog_matches(name) == Some(true))
+            .then(|| self.storage.stored_bytes(name))
+            .flatten()
     }
 
     fn closed(&self, name: &str) {
@@ -94,7 +114,8 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
     }
 
     fn pinned(&self, name: &str) -> bool {
-        self.host.pinned(name) || self.storage.pinned(name)
+        self.catalog_matches(name) == Some(true)
+            && (self.host.pinned(name) || self.storage.pinned(name))
     }
 }
 

@@ -374,6 +374,55 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 let _ = send_error(service.frame_meter(), io, message).await;
             }
         }
+        ClientFrame::DiscoverUpdates {
+            admin_token,
+            offered,
+        } => {
+            // Also gate here: direct world sessions must not reveal whether
+            // an active bundle exists before checking admin authority.
+            if service.authorize_admin(admin_token.as_deref()).is_err() {
+                audit_admin_frame(
+                    world_name,
+                    "DiscoverUpdates",
+                    "refused",
+                    serde_json::json!({}),
+                );
+                let _ = send_error(service.frame_meter(), io, "admin denied").await;
+                return;
+            }
+            io.mark_authorized();
+            let result = service.discover_updates(&offered).await;
+            audit_admin_frame(
+                world_name,
+                "DiscoverUpdates",
+                if result.is_ok() {
+                    "accepted"
+                } else {
+                    "refused"
+                },
+                serde_json::json!({}),
+            );
+            match result {
+                Ok(discovery) => {
+                    let _ = send_json(
+                        service.frame_meter(),
+                        io,
+                        &ServerFrame::UpdatesDiscovered {
+                            candidates: discovery.candidates,
+                            unverified: discovery
+                                .unverified
+                                .into_iter()
+                                .map(|(index, error)| (index, error.to_string()))
+                                .collect(),
+                        },
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    let _ = send_error(service.frame_meter(), io, &error.to_string()).await;
+                }
+            }
+        }
         ClientFrame::EventHistoryAdmin { admin_token } => {
             let result = event_history_admin_session(service, io, &admin_token).await;
             audit_admin_frame(
