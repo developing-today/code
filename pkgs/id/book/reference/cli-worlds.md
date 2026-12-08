@@ -154,19 +154,23 @@ Failures: a world with no installed module fails with `world has no installed mo
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.
 
+A host with an active module admits only joins that name it. Over iroh the command first asks the host which module the world runs and checks that module's signed release: the publisher must be on the host's trust list, the bundle and release proof signatures must verify, and the manifest must name the module the host runs. The join then names the module hash and the release identity, and the host rechecks both. Over SSH the gateway binds the join to its active module itself.
+
 ```
 id world join <NODE> --capability <CAP> [OPTIONS]
 ```
 
-| Flag             | Argument                                             | Default                              | Meaning                                                                                                                                                            |
-| ---------------- | ---------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `<NODE>`         | 64 hex characters, or an SSH target with `--via ssh` | required                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                  |
-| `--capability`   | capability string                                    | required (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                           |
-| `--after`        | integer (sequence)                                   | — (none)                             | Replay events after this sequence instead of receiving a full snapshot.                                                                                            |
-| `--command-mode` | switch                                               | off                                  | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat. |
-| `--json`         | switch                                               | off                                  | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                     |
-| `--via`          | `iroh\|ssh`                                          | `iroh`                               | How to reach the host: an iroh QUIC stream to the node ID, or an exec channel on the host's world SSH server, for networks and jump hosts that only pass SSH.      |
-| `--ssh-host-key` | fingerprint, `SHA256:...`                            | — (none)                             | With `--via ssh`: the host key fingerprint `id serve` prints. Without it, the key must be in `~/.ssh/known_hosts`.                                                 |
+| Flag                 | Argument                                             | Default                              | Meaning                                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
+| `--capability`       | capability string                                    | required (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `--after`            | integer (sequence)                                   | — (none)                             | Replay events after this sequence instead of receiving a full snapshot.                                                                                                 |
+| `--command-mode`     | switch                                               | off                                  | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat.      |
+| `--json`             | switch                                               | off                                  | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                          |
+| `--via`              | `iroh\|ssh`                                          | `iroh`                               | How to reach the host: an iroh QUIC stream to the node ID, or an exec channel on the host's world SSH server, for networks and jump hosts that only pass SSH.           |
+| `--ssh-host-key`     | fingerprint, `SHA256:...`                            | — (none)                             | With `--via ssh`: the host key fingerprint `id serve` prints. Without it, the key must be in `~/.ssh/known_hosts`.                                                      |
+| `--module-hash`      | module hash                                          | — (none)                             | Bind the join to this module instead of verifying the world's signed release first. For a module you trust some other way, such as a raw module you installed yourself. |
+| `--release-identity` | SHA-256 of the signed manifest, hex                  | — (none)                             | With `--module-hash`: the release identity to bind the join to as well.                                                                                                 |
 
 Example — join in command mode with JSONL responses, over SSH:
 
@@ -182,7 +186,7 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     --capability toy-cap-0001 --after 40
 ```
 
-Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`.
+Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
 
 ## `ssh-tunnel`
 

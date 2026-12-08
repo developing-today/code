@@ -3,6 +3,7 @@
 No daemon/network: the injected runner substitutes fake executables only after
 checking the independent production argv. The subprocess capture is real.
 """
+
 import contextlib
 import importlib.util
 import io
@@ -13,7 +14,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location("live_jobs_parity", Path(__file__).with_name("live_jobs_parity.py"))
+SPEC = importlib.util.spec_from_file_location(
+    "live_jobs_parity", Path(__file__).with_name("live_jobs_parity.py")
+)
 h = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(h)
 
@@ -27,13 +30,23 @@ class JobsParityTests(unittest.TestCase):
         self.legacy_fake = self.fake("legacy", b'{"jobs":[]}\n')
         self.legacy = Path(h.__file__).resolve().parents[1] / "laptop-agent-legacy.py"
         self.output = self.root / "evidence"
-        self.argv = ["--fleet", str(self.fleet), "--legacy", str(self.legacy),
-                     "--output-dir", str(self.output), "--timeout", "1"]
+        self.argv = [
+            "--fleet",
+            str(self.fleet),
+            "--legacy",
+            str(self.legacy),
+            "--output-dir",
+            str(self.output),
+            "--timeout",
+            "1",
+        ]
         self.calls = []
 
     def fake(self, name, stdout, stderr=b"", status=0):
         path = self.root / name
-        path.write_text(f"#!{h.sys.executable}\nimport sys\nsys.stdout.buffer.write({stdout!r})\nsys.stderr.buffer.write({stderr!r})\nsys.exit({status})\n")
+        path.write_text(
+            f"#!{h.sys.executable}\nimport sys\nsys.stdout.buffer.write({stdout!r})\nsys.stderr.buffer.write({stderr!r})\nsys.exit({status})\n"
+        )
         path.chmod(0o700)
         return path
 
@@ -43,7 +56,13 @@ class JobsParityTests(unittest.TestCase):
             self.assertEqual(argv, [h.sys.executable, "-I", str(self.legacy), "jobs"])
             argv = [str(self.legacy_fake)]
         elif label in ("version", "capabilities"):
-            self.assertEqual(argv, [str(self.fleet), "--version" if label == "version" else "capabilities"])
+            self.assertEqual(
+                argv,
+                [
+                    str(self.fleet),
+                    "--version" if label == "version" else "capabilities",
+                ],
+            )
         else:
             self.assertEqual(argv, [str(self.fleet), "laptop-agent", "jobs"])
         return h.command(argv, directory, label, timeout)
@@ -59,7 +78,9 @@ class JobsParityTests(unittest.TestCase):
         self.assertEqual(report["legacy_sha256"], h.digest(self.legacy))
         self.assertEqual(len(self.calls), 5)
         self.assertEqual(report["outcome"], "passed")
-        self.assertEqual(Path(report["commands"][3]["stdout"]).read_bytes(), b'{"jobs":[]}\n')
+        self.assertEqual(
+            Path(report["commands"][3]["stdout"]).read_bytes(), b'{"jobs":[]}\n'
+        )
         self.assertEqual(json.loads((self.output / "report.json").read_text()), report)
 
     def test_semantic_json_oracle_is_not_byte_parity(self):
@@ -70,10 +91,11 @@ class JobsParityTests(unittest.TestCase):
 
     def test_failure_model_nonzero_invalid_json_and_difference(self):
         for name, out, code, expected in (
-                ("nonzero", b'{"jobs":[]}', 3, "unverified"),
-                ("invalid", b'not JSON', 0, "failed"),
-                ("different", b'{"jobs":[1]}', 0, "failed"),
-                ("boolean", b'{"jobs":false}', 0, "failed")):
+            ("nonzero", b'{"jobs":[]}', 3, "unverified"),
+            ("invalid", b"not JSON", 0, "failed"),
+            ("different", b'{"jobs":[1]}', 0, "failed"),
+            ("boolean", b'{"jobs":false}', 0, "failed"),
+        ):
             with self.subTest(name=name):
                 self.argv[5] = str(self.root / name)
                 self.fake("fleet", out, b"diagnostic\n", code)
@@ -81,13 +103,28 @@ class JobsParityTests(unittest.TestCase):
                 self.assertEqual(report["semantic_json"], expected)
                 self.assertEqual(report["byte_parity"], "failed")
                 self.assertEqual(report["commands"][3]["status"], code)
-                self.assertEqual(Path(report["commands"][3]["stderr"]).read_bytes(), b"diagnostic\n")
+                self.assertEqual(
+                    Path(report["commands"][3]["stderr"]).read_bytes(), b"diagnostic\n"
+                )
 
     def test_strict_usage_oracle_no_effects(self):
-        for extra in (["--unknown"], ["exec"], ["kill"], ["--time", "1"],
-                      ["--timeout"], ["--timeout=0"], ["--timeout=301"],
-                      ["--fleet=relative"], ["--legacy=relative"], ["--output-dir=relative"]):
-            with self.subTest(extra=extra), patch.object(h.subprocess, "run") as run, contextlib.redirect_stderr(io.StringIO()):
+        for extra in (
+            ["--unknown"],
+            ["exec"],
+            ["kill"],
+            ["--time", "1"],
+            ["--timeout"],
+            ["--timeout=0"],
+            ["--timeout=301"],
+            ["--fleet=relative"],
+            ["--legacy=relative"],
+            ["--output-dir=relative"],
+        ):
+            with (
+                self.subTest(extra=extra),
+                patch.object(h.subprocess, "run") as run,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
                 with self.assertRaises(SystemExit) as exc:
                     h.main(self.argv + extra)
                 self.assertEqual(exc.exception.code, 2)
@@ -112,6 +149,7 @@ class JobsParityTests(unittest.TestCase):
             kwargs["stdout"].write(b"partial")
             kwargs["stderr"].write(b"timeout diagnostic")
             raise subprocess.TimeoutExpired(argv, 1)
+
         with patch.object(h.subprocess, "run", side_effect=timeout):
             report = self.report()
         self.assertEqual(report["semantic_json"], "unverified")
@@ -125,6 +163,7 @@ class JobsParityTests(unittest.TestCase):
         for change in ("unstable", "metadata"):
             with self.subTest(change=change):
                 self.argv[5] = str(self.root / change)
+
                 def runner(argv, directory, label, timeout):
                     if label == "legacy-after" and change == "unstable":
                         self.fake("legacy", b'{"jobs":[1]}')
@@ -132,6 +171,7 @@ class JobsParityTests(unittest.TestCase):
                     if label == "capabilities" and change == "metadata":
                         record["status"] = 1
                     return record
+
                 report = h.run(h.parse(self.argv), runner)
                 self.assertEqual(report["outcome"], "unverified")
                 if change == "unstable":
@@ -143,6 +183,7 @@ class JobsParityTests(unittest.TestCase):
             record = self.runner(*args)
             self.fleet.write_bytes(b"changed")
             return record
+
         report = h.run(h.parse(self.argv), runner)
         self.assertFalse(report["provenance_unchanged"])
         self.assertEqual(report["semantic_json"], "unverified")
