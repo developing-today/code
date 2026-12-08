@@ -42,8 +42,16 @@ fn identical_payload_bytes_produce_distinct_ids_under_distinct_hash_profiles() {
         e_raw.id(HashProfile::RawBlake3_256).unwrap(),
         e_atlas.id(HashProfile::RawBlake3_256).unwrap()
     );
-    assert_ne!(
-        e_raw.id(HashProfile::RawBlake3_256).unwrap(),
-        e_raw.id(HashProfile::AtlasChunkSha256Utf8).unwrap()
+    // The Atlas profile is defined over UTF-8 text only, so it
+    // cannot id an envelope (whose canonical bytes are binary):
+    // production refuses with `invalid_profile_parameters` rather
+    // than aliasing the raw-profile id — the separation holds by
+    // refusal, not by a second digest.
+    assert_eq!(
+        e_raw
+            .id(HashProfile::AtlasChunkSha256Utf8)
+            .unwrap_err()
+            .class(),
+        "invalid_profile_parameters"
     );
 }
