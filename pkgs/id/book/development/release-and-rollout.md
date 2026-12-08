@@ -8,12 +8,12 @@ The `id` server binary has no tag-and-publish release process of its own. Native
 
 The server packages and native shell executables live in the `packages` set of `pkgs/id/flake.nix`. The server packages are version `0.1.0`; the two native shells are separate outputs so the default `id` package does not acquire their UI dependencies.
 
-| Package | Executable | Notes |
-| --- | --- | --- |
-| `id-web` | `id` | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
-| `id-lib` | `id` | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md). |
-| `id-native-shell` | `id-native-shell` | Separate Linux Bevy shell package; not part of the default `id` package. |
-| `id-tui-shell` | `id-tui-shell` | Separate Linux terminal shell package; not part of the default `id` package. |
+| Package           | Executable        | Notes                                                                                                       |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `id-web`          | `id`              | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
+| `id-lib`          | `id`              | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md).                     |
+| `id-native-shell` | `id-native-shell` | Separate Linux Bevy shell package; not part of the default `id` package.                                    |
+| `id-tui-shell`    | `id-tui-shell`    | Separate Linux terminal shell package; not part of the default `id` package.                                |
 
 Build either package from `pkgs/id/`:
 
