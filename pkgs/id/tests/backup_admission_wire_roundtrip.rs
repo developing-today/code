@@ -97,7 +97,7 @@ fn backup_admission_admits_wire_roundtripped_upload_carrier_and_replays() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(45);
-    let sig = sign_upload(&alice, 1, &blob);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
     let orig = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
     let decoded = Envelope::decode(&orig.canonical_bytes().unwrap()).unwrap();
 
