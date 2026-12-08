@@ -111,26 +111,25 @@ struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "own" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("foreign", "k", "v").unwrap()],
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("foreign", "k", b"v".to_vec()).unwrap()])
     }
 }
 
 #[test]
 fn events_admission_foreign_annotation_namespace_refused() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let mut pipeline = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(BadNsPrep(HookId::new("bns1").unwrap())));
+    pipeline.register_prepare(Arc::new(BadNsPrep(HookId::new("bns1").unwrap())));
     let admission = EventsAdmission::new(pipeline);
 
-    let ev = signed_event(32, 0, None);
+    let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     assert!(admission.admit(&mut store, op("ev-bns-1"), &env, &ctx("alice", TENANT_A), 0).is_err());
 }
