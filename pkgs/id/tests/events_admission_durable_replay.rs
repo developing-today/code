@@ -119,7 +119,7 @@ fn durable_events_admission_resolves_replay_across_restart() {
             .admit(&mut store, op("op-ev-dur"), &env, &ctx("alice", TENANT_A), 0)
             .unwrap();
         match out {
-            EventsAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
+            EventsAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
             EventsAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
         }
     };
@@ -129,7 +129,7 @@ fn durable_events_admission_resolves_replay_across_restart() {
         .admit(&mut store, op("op-ev-dur"), &env, &ctx("alice", TENANT_A), 0)
         .unwrap();
     match replay {
-        EventsAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), id1),
+        EventsAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(*receipt.envelope_id(), id1),
         EventsAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
 }
