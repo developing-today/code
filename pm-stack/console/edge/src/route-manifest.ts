@@ -90,9 +90,9 @@ const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\
 function routePatternMatches(pattern: string, pathname: string): boolean {
   if (pattern === "/") return pathname === "/";
   if (!pattern.startsWith("/")) return false;
-  const pieces = pattern.split(/(<[^/<>]+>)/g).map((piece) =>
-    /^<[^/<>]+>$/.test(piece) ? "[^/]+" : escapeRegExp(piece),
-  );
+  const pieces = pattern
+    .split(/(<[^/<>]+>)/g)
+    .map((piece) => (/^<[^/<>]+>$/.test(piece) ? "[^/]+" : escapeRegExp(piece)));
   return new RegExp(`^${pieces.join("")}/?$`).test(pathname);
 }
 

@@ -227,12 +227,17 @@ describe("broker notes and cancels", () => {
     expect((calls[0].body.progress as { dispatch_note: string }).dispatch_note).toContain("lane assignment failed");
   });
 
-  test("cancelTask posts /cancel with the reason", async () => {
+  test("cancelTask posts /cancel with the required terminal resolution", async () => {
     const calls = stubBroker(() => ({ ok: true, row: { ...row7, status: "cancelled" } }));
     const client = new QueueClient("http://broker.test", "tok-1");
     await client.cancelTask(7, "dispatch launch failed: boom");
     expect(calls[0].url).toContain("/cancel");
-    expect(calls[0].body).toMatchObject({ task_id: 7, reason: "dispatch launch failed: boom" });
+    expect(calls[0].body).toMatchObject({
+      task_id: 7,
+      reason: "dispatch launch failed: boom",
+      resolution: "wontfix",
+      substatus: "decided_by_agent",
+    });
   });
 
   test("a transport failure is a QueueError, not a silent success", async () => {
