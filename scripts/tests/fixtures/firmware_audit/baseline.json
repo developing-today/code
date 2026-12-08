@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "machines": [
+    {
+      "hostname": "SYNTHETIC-core-01",
+      "expected": {
+        "system.bios.version": "fixture-bios-1",
+        "system.bmc.firmware_version": "fixture-bmc-1",
+        "settings.virtualization": false,
+        "settings.boot_delay": 0,
+        "settings.boot_order": ["NVMe", "PXE"]
+      },
+      "exceptions": [
+        {
+          "field": "settings.boot_delay",
+          "value": 5,
+          "reason": "Synthetic vendor-specific delay exception; not a real fleet baseline."
+        }
+      ]
+    }
+  ]
+}
