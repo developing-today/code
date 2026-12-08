@@ -125,8 +125,8 @@ fn events_admission_signer_key_replacement_invalidates_old_key() {
     );
     let admission = EventsAdmission::new(pipeline);
 
-    let ev1 = signed_event(34, 0, None);
-    let ev2 = signed_event(35, 0, None);
+    let ev1 = signed_event(11, 0, None);
+    let ev2 = signed_event(44, 0, None);
     let e_old = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev1.bytes.clone());
     let e_new = carrier_domain(EVENTS_DOMAIN, "alice", 44, TENANT_A, ev2.bytes.clone());
 
