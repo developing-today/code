@@ -90,7 +90,9 @@ describe("alerts ledger backend selection (#1744 slice 3)", () => {
       };
       const previousOutput = join(dir, "previous-export.json");
       await writeFile(previousOutput, "previous verified export\n", { mode: 0o600 });
-      await expect(writeAlertsSnapshot(previousOutput, invalidSnapshot, true)).rejects.toThrow("names unknown incident");
+      await expect(writeAlertsSnapshot(previousOutput, invalidSnapshot, true)).rejects.toThrow(
+        "names unknown incident",
+      );
       expect(await readFile(previousOutput, "utf8")).toBe("previous verified export\n");
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -123,7 +125,9 @@ describe("alerts ledger backend selection (#1744 slice 3)", () => {
     expect(ledger.statements.some((sql) => /insert into public\.agg_alerts_incidents/i.test(sql))).toBe(true);
     expect(ledger.statements.some((sql) => /insert into public\.agg_alerts_incident_events/i.test(sql))).toBe(true);
     expect(ledger.statements.some((sql) => /insert into public\.agg_alerts_notification_sends/i.test(sql))).toBe(true);
-    expect(ledger.statements.some((sql) => /alerts\.(incidents|incident_events|notification_sends)/i.test(sql))).toBe(false);
+    expect(ledger.statements.some((sql) => /alerts\.(incidents|incident_events|notification_sends)/i.test(sql))).toBe(
+      false,
+    );
     expect(ledger.statements.some((sql) => /push_(endpoints|preferences|sends)|p256dh|auth/i.test(sql))).toBe(false);
     expect(pushRegistry.statements.some((sql) => /push_sends/i.test(sql))).toBe(true);
   });
@@ -206,9 +210,7 @@ describe("alerts ledger backend selection (#1744 slice 3)", () => {
       replace: true,
       help: false,
     });
-    expect(() => parseRestoreArgs(["--alerts", "shared-alerts.json", "--unexpected"])).toThrow(
-      "unexpected argument",
-    );
+    expect(() => parseRestoreArgs(["--alerts", "shared-alerts.json", "--unexpected"])).toThrow("unexpected argument");
     expect(() => parseRestoreArgs(["--alerts", "shared-alerts.json", "--replace"])).toThrow(
       "--replace requires --apply",
     );
