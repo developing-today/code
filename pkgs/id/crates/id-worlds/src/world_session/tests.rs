@@ -40,6 +40,26 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct AllowIngressThenDenyCommit(Arc<AtomicUsize>);
+
+    impl id_sync::envelope_net::EnvelopeBoundaryGate for AllowIngressThenDenyCommit {
+        fn check_envelope(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                id_core::boundary_surfaces::FrameworkOutcome::Allow
+            } else {
+                id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                }
+            }
+        }
+    }
+
     /// In-memory transport: tests push frames in and read frames out.
     struct ChannelIo {
         inbound: mpsc::Receiver<Inbound>,
@@ -1800,6 +1820,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_envelope_policy_change_between_ingress_and_actor_commit_is_refused() {
+        // Oracle: the real Iroh protocol accepts the first boundary check,
+        // then the serialized world actor observes a newly denied policy at
+        // commit. The request is refused and no incoming friend is retained.
+        use id_sync::envelope_net::{ENVELOPE_ALPN, EnvelopeProtocol, deliver};
+        use id_sync::envelope_outbox::Outcome;
+        use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
+
+        async fn endpoint() -> Endpoint {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .bind()
+                .await
+                .unwrap()
+        }
+
+        fn loopback_addr(endpoint: &Endpoint) -> EndpointAddr {
+            EndpointAddr::from_parts(
+                endpoint.id(),
+                endpoint.bound_sockets().iter().map(|addr| {
+                    let ip = if addr.ip().is_unspecified() {
+                        std::net::Ipv4Addr::LOCALHOST.into()
+                    } else {
+                        addr.ip()
+                    };
+                    TransportAddr::Ip(std::net::SocketAddr::new(ip, addr.port()))
+                }),
+            )
+        }
+
+        let mut recipient_core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let (bo_secret, _) = recipient_core.directory_mut().sign_up("Bo").unwrap();
+        let bo_id = recipient_core.directory().account_for(&bo_secret).unwrap();
+        let bo = crate::directory_auth::Caller::from_secret(&bo_secret);
+        let checks = Arc::new(AtomicUsize::new(0));
+        let gate: Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate> =
+            Arc::new(AllowIngressThenDenyCommit(Arc::clone(&checks)));
+        let service = WorldService::new(WorldHandle::spawn(recipient_core), None)
+            .with_envelope_boundary_gate(Arc::clone(&gate));
+        let hub = WorldHub::single(service);
+
+        let server = endpoint().await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(
+                ENVELOPE_ALPN,
+                EnvelopeProtocol::new(hub.clone()).with_boundary_gate(Arc::clone(&gate)),
+            )
+            .spawn();
+        let client = endpoint().await;
+
+        let mut sender = crate::directory::Directory::new();
+        let (sender_secret, _) = sender.sign_up("Sender").unwrap();
+        let sender_id = sender.account_for(&sender_secret).unwrap();
+        let envelope = sender
+            .prepare_request_friend(&sender_secret, &bo_id, "lobby", unix_ms())
+            .unwrap()
+            .0;
+
+        let outcome = deliver(&client, loopback_addr(&server), &envelope).await;
+        assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
+        assert_eq!(
+            checks.load(Ordering::SeqCst),
+            2,
+            "ingress allow, actor deny"
+        );
+
+        let lease = hub.lease(None, None).await.unwrap();
+        let view = lease
+            .service()
+            .directory(bo, crate::directory_view::DirectoryAction::View)
+            .await
+            .unwrap()
+            .view;
+        let bo_view = view
+            .accounts
+            .iter()
+            .find(|account| account.id == bo_id)
+            .unwrap();
+        assert_eq!(bo_view.incoming.as_deref(), Some(&[][..]));
+        assert!(!view.accounts.iter().any(|account| account.id == sender_id));
+
+        router.shutdown().await.unwrap();
+        client.close().await;
+        server.close().await;
+    }
+
+    #[tokio::test]
     async fn a_signed_moderator_sets_isolation_and_a_forged_request_does_not() {
         let key = SigningKey::from_bytes(&[9; 32]);
         let moderator = hex_encode(&key.verifying_key().to_bytes());
@@ -2988,6 +3095,52 @@ mod tests {
         assert_eq!(default.next().await.unwrap()["message"], "unknown world");
     }
 
+    // Oracle (#20629 session authority): authority is strictly per-world and
+    // there is no session coordinator — a capability issued by one world is
+    // refused by every other world in BOTH directions, and state produced
+    // under one world's authority never appears under another's. A
+    // coordinator (or any cross-world authority bleed) would break at least
+    // one of these assertions.
+    #[tokio::test]
+    async fn session_authority_is_per_world_with_no_coordinator() {
+        let (hub, _) = memory_hub(crate::world_hub::HubLimits::default());
+        let in_arena = invite_into(&hub, "arena", "ann").await;
+        let in_bazaar = invite_into(&hub, "bazaar", "bob").await;
+
+        // Each world's capability is refused by the other world.
+        let mut wrong = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        wrong
+            .say(serde_json::json!({"type":"join","capability": in_arena,"world":"bazaar"}))
+            .await;
+        assert_eq!(wrong.next().await.unwrap()["message"], "join denied");
+        let mut wrong = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        wrong
+            .say(serde_json::json!({"type":"join","capability": in_bazaar,"world":"arena"}))
+            .await;
+        assert_eq!(wrong.next().await.unwrap()["message"], "join denied");
+
+        // Activity under arena's authority is invisible under bazaar's:
+        // bazaar's snapshot carries none of arena's events, and arena's
+        // snapshot carries exactly its own.
+        let mut arena = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        arena
+            .say(serde_json::json!({"type":"join","capability": in_arena,"world":"arena"}))
+            .await;
+        assert_eq!(arena.next().await.unwrap()["type"], "snapshot");
+        arena
+            .say(serde_json::json!({"type":"chat","text":"arena only"}))
+            .await;
+        assert_eq!(arena.next().await.unwrap()["type"], "event");
+
+        let mut bazaar = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        bazaar
+            .say(serde_json::json!({"type":"join","capability": in_bazaar,"world":"bazaar"}))
+            .await;
+        let snapshot = bazaar.next().await.unwrap();
+        assert_eq!(snapshot["snapshot"]["world_id"], "bazaar");
+        assert_eq!(snapshot["snapshot"]["events"].as_array().unwrap().len(), 0);
+    }
+
     #[tokio::test]
     async fn only_an_admin_creates_or_lists_worlds() {
         let (hub, _) = memory_hub(crate::world_hub::HubLimits::default());
@@ -3581,6 +3734,67 @@ mod tests {
     }
 
     #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn a_module_upload_deadline_grows_with_its_size() {
+        use super::super::install::{
+            MODULE_UPLOAD_IDLE, MODULE_UPLOAD_MIN_BYTES_PER_SEC, module_upload_deadline,
+        };
+        assert_eq!(
+            module_upload_deadline(1),
+            MODULE_UPLOAD_IDLE + Duration::from_secs(1)
+        );
+        assert_eq!(
+            module_upload_deadline(MODULE_UPLOAD_MIN_BYTES_PER_SEC * 10),
+            MODULE_UPLOAD_IDLE + Duration::from_secs(10)
+        );
+        // The largest module still has a bound, under 18 minutes.
+        let largest = module_upload_deadline(MAX_WORLD_MODULE_BYTES);
+        assert_eq!(largest, MODULE_UPLOAD_IDLE + Duration::from_secs(1024));
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test(start_paused = true)]
+    async fn a_trickled_module_upload_ends_at_its_deadline() {
+        // #5685 row 4 (slow input): a client that sends one byte just
+        // inside every idle window used to hold its upload slot forever.
+        // The whole upload now ends by its deadline: here 64 bytes get
+        // the 30 s idle bound plus one second.
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let svc = WorldService::new(world, Some("admin".to_owned()));
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "install_begin",
+            "admin_token": "admin",
+            "total_bytes": 64,
+            "module_hash": null,
+            "seed": 12,
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "upload_ready");
+        let started = tokio::time::Instant::now();
+        // The byte lands well inside the 30 s idle window, so only the
+        // deadline can end the upload.
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        peer.say(serde_json::json!({
+            "type": "install_chunk",
+            "offset": 0,
+            "data_hex": "00",
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        let ended = started.elapsed();
+        assert_eq!(reply["type"], "error", "{reply}");
+        assert_eq!(
+            reply["message"], "module upload exceeded its deadline",
+            "{reply}"
+        );
+        assert!(
+            (Duration::from_secs(31)..Duration::from_secs(32)).contains(&ended),
+            "the upload ended after {ended:?}"
+        );
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn admin_upload_rejects_duplicate_json_keys_in_chunk_and_install_end() {
         // Regression test for issue #6523: install_module_session parsed
@@ -3897,10 +4111,13 @@ mod tests {
         assert_eq!(a.next().await.unwrap()["type"], "snapshot");
         assert_eq!(w.next().await.unwrap()["type"], "snapshot");
 
-        // A join-only participant cannot speak; only they hear about it.
+        // Oracle: a join-only participant cannot speak; the scope preflight
+        // rejects before dispatch, and only they hear about it.
         w.say(serde_json::json!({"type":"chat","text":"psst"}))
             .await;
-        assert_eq!(w.next().await.unwrap()["message"], "world event rejected");
+        let refusal = w.next().await.unwrap();
+        assert_eq!(refusal["type"], "error", "{refusal}");
+        assert_eq!(refusal["message"], "join denied", "{refusal}");
 
         // Chat reaches the guest; the join-only watcher hears the next
         // non-chat event instead, past a gap in sequence numbers.
@@ -4127,14 +4344,15 @@ mod tests {
         assert_eq!(frame["event"]["sequence"], 2, "{frame}");
         assert!(!frame.to_string().contains("secret"));
 
-        // A reader may not speak.
+        // Oracle: HISTORY permits reading, not speaking. The CHAT scope
+        // preflight refuses this frame before dispatch.
         reading
             .say(serde_json::json!({"type":"chat","text":"hi"}))
             .await;
-        assert_eq!(
-            reading.next().await.unwrap()["message"],
-            "world event rejected"
-        );
+        let refusal = reading.next().await.unwrap();
+        assert_eq!(refusal["type"], "error", "{refusal}");
+        assert_eq!(refusal["message"], "join denied", "{refusal}");
+        assert_eq!(world.snapshot(guest).await.unwrap().current_sequence, 2);
     }
 
     // ---- Design #835 phase 3 (#8036): joined builder/moderator frames ----
@@ -4758,6 +4976,129 @@ mod tests {
         // same program.
         wasm.extend_from_slice(b"\x00\x05\x04test");
         wasm
+    }
+
+    /// Oracle: verified same-line/newer identities are the only candidates;
+    /// unauthorized replies are identical regardless of world/install existence,
+    /// and discovery preserves the module, provenance, sequence and history.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn session_admin_program_update_discovery_is_read_only_and_admin_gated() {
+        use crate::world::InstallPolicy;
+
+        let author = SigningKey::from_bytes(&[61; 32]);
+        let other_author = SigningKey::from_bytes(&[62; 32]);
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        let mut tampered = counter_release(&author, "counter", 3, counter_v2_payload()).record();
+        tampered.manifest = tampered.manifest.replace("counter", "countex");
+        let offered = vec![
+            v2.record(),
+            counter_release(&author, "counter", 1, counter_v2_payload()).record(),
+            counter_release(&author, "other", 3, counter_v2_payload()).record(),
+            counter_release(&other_author, "counter", 3, counter_v2_payload()).record(),
+            tampered,
+            v2.record(),
+            counter_release(&author, "counter", 0, counter_v2_payload()).record(),
+        ];
+        for policy in [InstallPolicy::Pinned, InstallPolicy::Tracking] {
+            let (service, world, guest, _) = counted_bundle_world(&author, policy).await;
+            let hash_before = service.active_module_hash().await;
+            let provenance_before = service.active_module_provenance().await;
+            let sequence_before = world
+                .snapshot(guest.clone())
+                .await
+                .unwrap()
+                .current_sequence;
+            let history_before = admin_history(service.clone()).await;
+
+            // Omission, null, invalid/guest and oversized credentials must all
+            // fail before looking up even a nonexistent named world.
+            for token in [
+                None,
+                Some(serde_json::Value::Null),
+                Some(serde_json::json!("")),
+                Some(serde_json::json!("wrong")),
+                Some(serde_json::json!(guest.expose())),
+                Some(serde_json::json!("x".repeat(MAX_ADMIN_TOKEN_BYTES + 1))),
+            ] {
+                for name in ["lobby", "does-not-exist"] {
+                    let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+                    let mut frame = serde_json::json!({
+                        "type": "discover_updates", "world": name, "offered": offered,
+                    });
+                    if let Some(token) = token.clone() {
+                        frame["admin_token"] = token;
+                    }
+                    peer.say(frame).await;
+                    assert_eq!(
+                        peer.next().await.unwrap(),
+                        serde_json::json!({
+                            "type": "error", "message": "admin denied",
+                        })
+                    );
+                    assert!(peer.next().await.is_none());
+                    peer.close().await;
+                }
+            }
+            let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "discover_updates", "admin_token": "admin", "offered": offered,
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "updates_discovered");
+            assert_eq!(reply["candidates"], serde_json::json!([v2.identity()]));
+            let unverified = reply["unverified"].as_array().unwrap();
+            assert_eq!(unverified.len(), 1);
+            assert_eq!(unverified[0][0], 4);
+            assert!(
+                unverified[0][1]
+                    .as_str()
+                    .unwrap()
+                    .contains("bundle_signature")
+            );
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+            assert_eq!(service.active_module_hash().await, hash_before);
+            assert_eq!(service.active_module_provenance().await, provenance_before);
+            assert_eq!(
+                world
+                    .snapshot(guest.clone())
+                    .await
+                    .unwrap()
+                    .current_sequence,
+                sequence_before
+            );
+            assert_eq!(admin_history(service.clone()).await, history_before);
+            assert!(shows_count(&world, &guest, 2).await);
+        }
+
+        // Even an existing world with no bundle must not disclose that fact
+        // until the admin authenticates.
+        let raw_world =
+            WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let raw_service = WorldService::new(raw_world, Some("admin".to_owned()));
+        for token in [None, Some("wrong"), Some("admin")] {
+            let mut peer = Peer::connect(raw_service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "discover_updates", "admin_token": token, "offered": [],
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "error");
+            if token == Some("admin") {
+                assert!(
+                    reply["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("not a bundle install")
+                );
+            } else {
+                assert_eq!(reply["message"], "admin denied");
+            }
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+        }
     }
 
     /// #8546 acceptance: a pinned install is only reported on until the
