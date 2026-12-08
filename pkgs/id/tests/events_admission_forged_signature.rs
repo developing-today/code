@@ -107,7 +107,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn forged_carrier_signature_is_refused_by_events_admission() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let ledger = Arc::new(MemoryOperationLedger::new());
     let pipeline = AdmissionPipeline::new(
         gate_events(),
