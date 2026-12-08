@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, FileOutboxJournal, HookId, MemoryOperationLedger,
-    MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
+    MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
     PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_core::admission_gate::{
@@ -134,7 +134,8 @@ fn prepare_veto_blocks_then_succeeds_once_cleared() {
         .run(op("op-maint"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
-    assert!(ledger.entry(&op("op-maint")).is_none());
+    let vetoed = ledger.entry(&op("op-maint")).expect("vetoed op records a ledger entry");
+    assert_eq!(vetoed.state, OpState::Rejected);
 
     veto.store(false, Ordering::SeqCst);
     let ok = pipeline
