@@ -137,7 +137,7 @@ fn predecessor_linked_friend_envelopes_commit_with_distinct_ids() {
     let env2 = carrier_with_pred(
         "alice",
         &alice,
-        Some(r1.envelope_id),
+        Some(*r1.envelope_id()),
         serde_json::to_vec(&signed_friend(&alice, &bob, 31)).unwrap(),
     );
     let FriendEnvelopeAdmissionOutcome::Committed { receipt: r2, .. } = admission
@@ -146,7 +146,7 @@ fn predecessor_linked_friend_envelopes_commit_with_distinct_ids() {
     else {
         panic!("expected Committed for chained envelope");
     };
-    assert_ne!(r1.envelope_id, r2.envelope_id);
+    assert_ne!(r1.envelope_id(), r2.envelope_id());
 
     let replay = admission
         .admit(OperationId::new("fe-pred-2").unwrap(), &env2, &ctx("alice"), |_| Ok(()))
