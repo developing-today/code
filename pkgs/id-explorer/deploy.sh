@@ -9,7 +9,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 export CLOUDFLARE_ACCOUNT_ID="234b866b99ce2b142d7963d8d139cbfa"
 CLOUDFLARE_API_TOKEN="$(fleet secrets get cloudflare.api-token-account-wide)"
 export CLOUDFLARE_API_TOKEN
-if [[ "${1:-}" == "secret" ]]; then
+if [[ ${1:-} == "secret" ]]; then
   ID_WEB_TOKEN_VALUE="$(fleet secrets get id-explorer.web-token)"
   export ID_WEB_TOKEN_VALUE
 fi
