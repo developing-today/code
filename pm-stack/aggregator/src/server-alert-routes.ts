@@ -7,7 +7,7 @@ import { raiseNeedsUser, validateNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet, raiseDecisionSet, validateDecisionSet } from "./decisions.ts";
 import { setStackHealth, validateStackHealth } from "./stack-health.ts";
 import { validateHealthHook, type HealthHookRecord } from "./health-hook.ts";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
   getAlertsStore,
   requestAlertTick,
@@ -53,7 +53,34 @@ export async function alertsIntakeAuthorized(req: Request): Promise<boolean> {
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function handleAlertIntakeRoutes(req: Request, path: string): Promise<Response | null> {
+export async function handleAlertIntakeRoutes(
+  req: Request,
+  path: string,
+  storeGetter: typeof getAlertsStore = getAlertsStore,
+): Promise<Response | null> {
+  // #14084 S4: the app compares this shared key and endpoint marks at
+  // startup, then posts an already-authorized subscription if needed.
+  // Return only hashes: the endpoint and its encryption keys stay private.
+  if (path === "/api/push/status") {
+    if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+    try {
+      const store = await storeGetter();
+      if (!store) return json({ error: "alerts store unavailable" }, 503);
+      const subscriptions = await store.listSubscriptions();
+      const response = json({
+        key: VAPID_PUBLIC_KEY,
+        devices: subscriptions.length,
+        known: subscriptions.map((subscription) =>
+          createHash("sha256").update(subscription.endpoint).digest("base64url").slice(0, 16),
+        ),
+      });
+      response.headers.set("cache-control", "no-store");
+      return response;
+    } catch {
+      return json({ error: "alerts store unavailable" }, 503);
+    }
+  }
+
   // --- Alert throat (#3676): subscription API -------------------------
   // #13979: method gating precedes the store check so a removed GET
   // stays a 405 even when the alerts store is unavailable (fixtures /
