@@ -5,8 +5,8 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionRejection, GatePolicy, ScopeBindingAuthorizer,
     StaticSignerDirectory,
 };
-use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Body, Envelope, LogicalGraphId, PayloadId, SUITE_ED25519};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
 const DOMAIN: &str = "id/atlas";
@@ -43,13 +43,13 @@ fn distinct_subject_and_graph_fields_produce_distinct_envelope_ids() {
     let payload = b"same-payload".to_vec();
     let pid = PayloadId::of(RAW, &payload).unwrap();
 
-    let make = |subject: Option<&str>, graph: Option<&str>| {
+    let make = |subject: Option<ContentId>, graph: Option<LogicalGraphId>| {
         Envelope::sign(
             Body {
                 domain: DOMAIN.to_string(),
                 context: TENANT_A.to_string(),
-                subject: subject.map(ToOwned::to_owned),
-                graph: graph.map(ToOwned::to_owned),
+                subject,
+                graph,
                 predecessor: None,
                 signer_id: "alice".to_string(),
                 key: alice.verifying_key().to_bytes(),
@@ -63,10 +63,12 @@ fn distinct_subject_and_graph_fields_produce_distinct_envelope_ids() {
         .unwrap()
     };
 
+    let subj = ContentId::of_bytes(RAW, b"subj-1").unwrap();
+    let graph = LogicalGraphId::new([0x67; 32]);
     let base = make(None, None);
-    let with_subj = make(Some("subj-1"), None);
-    let with_graph = make(None, Some("graph-1"));
-    let with_both = make(Some("subj-1"), Some("graph-1"));
+    let with_subj = make(Some(subj), None);
+    let with_graph = make(None, Some(graph));
+    let with_both = make(Some(subj), Some(graph));
 
     let id_base = base.id(RAW).unwrap();
     let id_subj = with_subj.id(RAW).unwrap();
@@ -79,7 +81,7 @@ fn distinct_subject_and_graph_fields_produce_distinct_envelope_ids() {
     assert_ne!(id_subj, id_both);
 
     let decoded = Envelope::decode(&with_both.canonical_bytes().unwrap()).unwrap();
-    assert_eq!(decoded.body.subject.as_deref(), Some("subj-1"));
-    assert_eq!(decoded.body.graph.as_deref(), Some("graph-1"));
+    assert_eq!(decoded.body.subject, Some(subj));
+    assert_eq!(decoded.body.graph, Some(graph));
     assert_eq!(decoded.id(RAW).unwrap(), id_both);
 }
