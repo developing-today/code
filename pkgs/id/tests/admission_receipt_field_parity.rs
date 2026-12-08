@@ -54,7 +54,7 @@ fn admit_and_admit_canonical_produce_identical_receipt_fields() {
     let r_direct = gate.admit(&env, &ctx("alice", TENANT_A)).unwrap();
     let r_wire = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
 
-    assert_eq!(r_direct.envelope_id, r_wire.envelope_id);
+    assert_eq!(r_direct.envelope_id(), r_wire.envelope_id());
     assert_eq!(r_direct.signer_id(), r_wire.signer_id());
     assert_eq!(r_direct.tenant_scope(), r_wire.tenant_scope());
     assert_eq!(r_direct.signer_id(), "alice");
