@@ -23,6 +23,26 @@
 //! that lease, behavior here is unchanged: a replica serves whoever its
 //! verified journal already authorizes; it never admits anyone the
 //! journal does not know.
+//!
+//! ## Scope decision for hosted read replicas (#20628)
+//!
+//! Decided (2026-12-07, lane 2312-LH): a read-serving replica of a
+//! *world* IS in scope — replication does not stay backup-only. The
+//! v2 Q3 custody work (#13747) settled replication of world
+//! *segments* as a backup mechanism and explicitly left world-level
+//! read serving open; this module is the answer that landed with
+//! F12.13 phases 4–5 (#806): a replica restores the verified journal
+//! and serves spectator reads over the existing world session
+//! protocol while refusing every mutation, so p2p and hosted
+//! behaviour stay identical (phase-14 principles, #1240). The
+//! promotion question is likewise decided (lane 2312-LN, PR #20651):
+//! a replica is never promoted — recovery after host loss is a new
+//! writer restore. What #20628 still owns after these decisions:
+//! hosted-side placement of replicas, and surfacing a replica's
+//! [`ReplicaCursor`] to members as the staleness contract (the
+//! cursor a replica stands at is exact: a replica restored from a
+//! verified journal prefix stands at that prefix and nothing past
+//! it).
 
 use std::collections::BTreeSet;
 
@@ -211,6 +231,23 @@ pub fn restore_replica_entries_with_runtime(
 /// (exactly like the writer's restore path), then spawn the read-only
 /// actor. Spectator reads serve from the restored state; every local
 /// mutation and program side effect is refused.
+///
+/// Promotion posture (#20628, decided): a replica is NEVER promoted to
+/// writer — not in place, not by a flag flip, not as an automatic
+/// failover. The posture is structural, not a policy check: the serving
+/// handle's read-only mode is fixed at spawn
+/// ([`WorldHandle::spawn_read_only`]), the replica actor carries no
+/// journal to append to, and its core is restored in replica mode
+/// ([`WorldCore::restore_replica`]), so no code path in this module can
+/// turn a serving replica into a writer. After host loss, recovery is a
+/// NEW writer incarnation, not a promotion: the operator explicitly
+/// stops the replica (and confirms the old writer is down — that
+/// operator action is the fencing), then restores the same verified
+/// journal bytes through the writer restore path
+/// ([`WorldCore::restore`], which restores without replica mode) and
+/// spawns a fresh writer actor. The single-writer invariant therefore
+/// never depends on a replica changing its mind: at every instant a
+/// world has at most one writer incarnation, and a replica is never it.
 ///
 /// # Errors
 ///
@@ -823,6 +860,73 @@ mod tests {
         replica.shutdown().await.unwrap();
     }
 
+    /// Oracle for the #20628 scope decision: a replica restored from a
+    /// verified prefix of the writer journal stands exactly at that
+    /// prefix — the cursor it advertises is the prefix's sequence, its
+    /// records hold only the prefix's inputs, and it serves reads at
+    /// that sequence while the writer's later inputs stay invisible.
+    #[tokio::test]
+    async fn replica_from_a_verified_prefix_stands_at_the_prefix_cursor() {
+        use crate::world::WorldJournal;
+        use crate::world_store::FileJournal;
+
+        let world_id = "replica-prefix-test";
+        let dir = tempfile::TempDir::new().unwrap();
+        let journal_path = dir.path().join("writer.jsonl");
+        let mut journal = FileJournal::open(&journal_path, world_id).unwrap().0;
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (ann, ann_token) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        journal.append(&core.issued_entry(ann.id).unwrap()).unwrap();
+        let writer = WorldHandle::spawn_durable(
+            core,
+            Box::new(Counter { count: 0 }),
+            Some(Box::new(journal)),
+        );
+        writer
+            .input(ann_token.clone(), b"a".to_vec())
+            .await
+            .unwrap();
+        writer
+            .input(ann_token.clone(), b"b".to_vec())
+            .await
+            .unwrap();
+        let (writer_sequence, _) = writer.records();
+        assert_eq!(writer_sequence, 2);
+        writer.shutdown().await.unwrap();
+
+        let journal_bytes = std::fs::read(&journal_path).unwrap();
+        // Six entries: the header, the issued capability, and each
+        // input's append stamp ahead of its committed event (#13938
+        // item 1). The verified prefix through the first input's event
+        // is the first four lines.
+        let prefix_len: usize = journal_bytes
+            .split_inclusive(|byte| *byte == b'\n')
+            .take(4)
+            .map(|line| line.len())
+            .sum();
+        let restored = restore_replica_journal(
+            world_id,
+            WorldLimits::default(),
+            &journal_bytes[..prefix_len],
+            &crate::directory::Directory::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let (replica, cursor) = serve_replica(restored, Box::new(Counter { count: 0 })).unwrap();
+        assert!(replica.is_read_only());
+        assert_eq!(cursor.entries, 4);
+        assert_eq!(cursor.sequence, 1);
+        let (replica_sequence, replica_records) = replica.records();
+        assert_eq!(replica_sequence, 1);
+        assert_eq!(replica_records["count"], 1);
+        let snapshot = replica.snapshot(ann_token.clone()).await.unwrap();
+        assert_eq!(snapshot.current_sequence, 1);
+        assert_eq!(snapshot.events.len(), 1);
+        replica.shutdown().await.unwrap();
+    }
+
     /// Every mutating handle path refuses on a replica; every read path
     /// serves. The journal bytes are unchanged by serving.
     #[tokio::test]
@@ -1034,6 +1138,98 @@ mod tests {
         assert!(replica.subscribe().try_recv().is_err());
         assert_eq!(journal(&entries), journal_bytes);
         replica.shutdown().await.unwrap();
+    }
+
+    /// Oracle for the #20628 promotion posture: a serving replica never
+    /// becomes the writer. It refuses input while serving; recovery after
+    /// the writer is gone is a NEW writer incarnation — the operator
+    /// stops the replica, restores the same verified journal bytes
+    /// through the writer restore path (no replica mode), and spawns a
+    /// fresh writer, which then commits past the replica's cursor.
+    #[tokio::test]
+    async fn replica_is_never_promoted_recovery_is_a_new_writer_restore() {
+        use crate::world::WorldJournal;
+        use crate::world_store::FileJournal;
+
+        let world_id = "replica-promotion-test";
+        let dir = tempfile::TempDir::new().unwrap();
+        let journal_path = dir.path().join("writer.jsonl");
+        let mut journal = FileJournal::open(&journal_path, world_id).unwrap().0;
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (ann, ann_token) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        journal.append(&core.issued_entry(ann.id).unwrap()).unwrap();
+        let writer = WorldHandle::spawn_durable(
+            core,
+            Box::new(Counter { count: 0 }),
+            Some(Box::new(journal)),
+        );
+        writer
+            .input(ann_token.clone(), b"a".to_vec())
+            .await
+            .unwrap();
+        writer
+            .input(ann_token.clone(), b"b".to_vec())
+            .await
+            .unwrap();
+        let (writer_sequence, _) = writer.records();
+        assert_eq!(writer_sequence, 2);
+        let journal_bytes = std::fs::read(&journal_path).unwrap();
+        writer.shutdown().await.unwrap();
+
+        // The replica serves the verified journal read-only and refuses
+        // the input a promotion would have to accept.
+        let restored = restore_replica_journal(
+            world_id,
+            WorldLimits::default(),
+            &journal_bytes,
+            &crate::directory::Directory::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(restored.core.replica_mode);
+        let (replica, cursor) = serve_replica(restored, Box::new(Counter { count: 0 })).unwrap();
+        assert!(replica.is_read_only());
+        assert_eq!(cursor.sequence, writer_sequence);
+        assert!(
+            replica
+                .input(ann_token.clone(), b"promote me".to_vec())
+                .await
+                .is_err(),
+            "a serving replica refuses input: it cannot be promoted in place"
+        );
+        let (replica_sequence, replica_records) = replica.records();
+        assert_eq!(replica_sequence, writer_sequence);
+        assert_eq!(replica_records["count"], 2);
+        // The operator action that fences the single-writer invariant:
+        // the replica stops serving BEFORE any new writer exists.
+        replica.shutdown().await.unwrap();
+
+        // Recovery is a fresh restore through the writer path from the
+        // same verified bytes — a new incarnation, not a promotion.
+        let entries = parse_replica_journal(&journal_bytes, world_id).unwrap();
+        let restored_writer =
+            WorldCore::restore(world_id, WorldLimits::default(), entries).unwrap();
+        assert!(
+            !restored_writer.core.replica_mode,
+            "the writer restore path restores without replica mode"
+        );
+        let mut program = Counter { count: 0 };
+        for event in &restored_writer.replay {
+            program.update(event).unwrap();
+        }
+        let recovered =
+            WorldHandle::spawn_restored(restored_writer.core, Box::new(program), None, None);
+        assert!(!recovered.is_read_only());
+        recovered
+            .input(ann_token.clone(), b"c".to_vec())
+            .await
+            .unwrap();
+        let (recovered_sequence, recovered_records) = recovered.records();
+        assert_eq!(recovered_sequence, writer_sequence + 1);
+        assert_eq!(recovered_records["count"], 3);
+        recovered.shutdown().await.unwrap();
     }
 
     /// Without the directory facts, the friend-delegated spectator stops at
