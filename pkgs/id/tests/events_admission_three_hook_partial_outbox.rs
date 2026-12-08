@@ -188,5 +188,5 @@ fn middle_outbox_hook_failure_leaves_only_middle_pending() {
         EventsAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected fresh commit"),
     }
     assert_eq!(*delivered.lock().unwrap(), vec!["h1", "h3"]);
-    assert!(store.has(&event.id));
+    assert!(store.event_by_id(&event.id).unwrap().is_some());
 }
