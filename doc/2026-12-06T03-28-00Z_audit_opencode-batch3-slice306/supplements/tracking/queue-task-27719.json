@@ -26,26 +26,8 @@
       "launched_by": "agent-next-25-local",
       "stage": "source_snapshot",
       "pr_ids": [
-        1789,
-        1791,
-        1796,
-        1798,
-        1801,
-        1802,
-        1807,
-        1808,
-        1810,
-        1812,
-        1813,
-        1814,
-        1815,
-        1816,
-        1826,
-        1827,
-        1829,
-        1830,
-        1832,
-        1833
+        1789, 1791, 1796, 1798, 1801, 1802, 1807, 1808, 1810, 1812, 1813, 1814, 1815, 1816, 1826, 1827, 1829, 1830,
+        1832, 1833
       ],
       "note": "Fetching full PR body and changed-file patches via fleet gh before comparisons.",
       "verdict_counts": {
@@ -73,26 +55,8 @@
         "1813": "Follow-through context code#6117; no direct spawning issue for endpoint constants"
       },
       "next_snapshot_prs": [
-        1835,
-        1836,
-        1837,
-        1838,
-        1839,
-        1840,
-        1842,
-        1843,
-        1844,
-        1846,
-        1847,
-        1850,
-        1851,
-        1853,
-        1854,
-        1856,
-        1859,
-        1860,
-        1861,
-        1863
+        1835, 1836, 1837, 1838, 1839, 1840, 1842, 1843, 1844, 1846, 1847, 1850, 1851, 1853, 1854, 1856, 1859, 1860,
+        1861, 1863
       ],
       "last_checkpoint": {
         "stage": "receipt_posted_and_read_back",
@@ -112,26 +76,8 @@
       },
       "next_task": 27720,
       "next_range": [
-        1835,
-        1836,
-        1837,
-        1838,
-        1839,
-        1840,
-        1842,
-        1843,
-        1844,
-        1846,
-        1847,
-        1850,
-        1851,
-        1853,
-        1854,
-        1856,
-        1859,
-        1860,
-        1861,
-        1863
+        1835, 1836, 1837, 1838, 1839, 1840, 1842, 1843, 1844, 1846, 1847, 1850, 1851, 1853, 1854, 1856, 1859, 1860,
+        1861, 1863
       ],
       "tracker": {
         "state": "open",
@@ -178,33 +124,13 @@
         "parent_issue": 13879,
         "repo": "developing-today-forks/opencode",
         "pr_numbers": [
-          1789,
-          1791,
-          1796,
-          1798,
-          1801,
-          1802,
-          1807,
-          1808,
-          1810,
-          1812,
-          1813,
-          1814,
-          1815,
-          1816,
-          1826,
-          1827,
-          1829,
-          1830,
-          1832,
-          1833
+          1789, 1791, 1796, 1798, 1801, 1802, 1807, 1808, 1810, 1812, 1813, 1814, 1815, 1816, 1826, 1827, 1829, 1830,
+          1832, 1833
         ],
         "parent_task": 27718,
         "criterion": "20 exact PRs each have a source-backed PR-versus-spawning-issue ledger row on code#13879, with later-completion and filed-gap links where applicable.",
         "done_check": "Read back the posted ledger and assert the set of PR numbers equals slice.pr_numbers with no duplicates; every row has a verdict and evidence source.",
-        "owned_paths": [
-          "audit-7/lane-4/opencode-batch3-receipts-1789-1833"
-        ]
+        "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-1789-1833"]
       },
       "risk": {
         "level": "low",
@@ -213,13 +139,7 @@
       "timebox_minutes": 45,
       "max_attempts": 1000,
       "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-305",
-      "labels": [
-        "effort/l",
-        "kind/tracker",
-        "priority/low",
-        "queue/queued",
-        "status/in-review"
-      ],
+      "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
       "evidence": [
         "Task 21608 original payload lists these 20 exact PRs immediately after slice 304.",
         "Slice 304 task 27718 records the preceding exact 20 receipt IDs and its latest tracker readback shows no receipt row for this slice.",
@@ -242,13 +162,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/l",
-      "kind/tracker",
-      "priority/low",
-      "queue/queued",
-      "status/in-review"
-    ],
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
     "labels_synced_at": "2026-12-06T03:15:51Z"
   },
   "notes": [],
