@@ -1,0 +1,747 @@
+{
+  "contractVersion": "forecast-contract/v1",
+  "generatedAt": "2026-12-08T17:09:01.525Z",
+  "contracts": [
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:meta",
+      "scope": "quota pool meta (Meta Model API/Muse API High Usage)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool meta"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "meta",
+      "provider": "Meta Model API",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2026-11-23T00:00:00.000Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:anthropic:claude-pro",
+      "scope": "quota pool anthropic:claude-pro (Anthropic/Claude Pro)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool anthropic:claude-pro"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "anthropic:claude-pro",
+      "provider": "Anthropic",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2026-12-02T18:59:59.521Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:_openai.main",
+      "scope": "quota pool _openai.main (OpenAI/ChatGPT (Main \u2014 drewrypope))",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool _openai.main"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "_openai.main",
+      "provider": "OpenAI",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2027-10-30T18:01:00.000Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:_openai.alt",
+      "scope": "quota pool _openai.alt (OpenAI/ChatGPT (Alternate \u2014 popesdrew))",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_remaining_amount",
+          "text": "remaining amount unavailable for pool _openai.alt"
+        },
+        {
+          "code": "missing_limit",
+          "text": "limit unavailable for pool _openai.alt"
+        },
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool _openai.alt"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool _openai.alt"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "_openai.alt",
+      "provider": "OpenAI",
+      "unit": "tokens",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "remaining amount",
+          "limit",
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:opencode-go.drewrypope",
+      "scope": "quota pool opencode-go.drewrypope (OpenCode Go/drewrypope account)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool opencode-go.drewrypope"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool opencode-go.drewrypope"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "opencode-go.drewrypope",
+      "provider": "OpenCode Go",
+      "unit": "usd",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:opencode-go.popesdrew",
+      "scope": "quota pool opencode-go.popesdrew (OpenCode Go/popesdrew account)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool opencode-go.popesdrew"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "opencode-go.popesdrew",
+      "provider": "OpenCode Go",
+      "unit": "usd",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2026-12-03T17:35:00.000Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:opencode-go.developing-today-0",
+      "scope": "quota pool opencode-go.developing-today-0 (OpenCode Go/developing-today-0 account)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_remaining_amount",
+          "text": "remaining amount unavailable for pool opencode-go.developing-today-0"
+        },
+        {
+          "code": "missing_limit",
+          "text": "limit unavailable for pool opencode-go.developing-today-0"
+        },
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool opencode-go.developing-today-0"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool opencode-go.developing-today-0"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "opencode-go.developing-today-0",
+      "provider": "OpenCode Go",
+      "unit": "tokens",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "remaining amount",
+          "limit",
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:cline-pass",
+      "scope": "quota pool cline-pass (ClinePass/Cline Pass (Annual))",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool cline-pass"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool cline-pass"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "cline-pass",
+      "provider": "ClinePass",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:_commandcode",
+      "scope": "quota pool _commandcode (Command Code/GO)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool _commandcode"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool _commandcode"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "_commandcode",
+      "provider": "Command Code",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:_antigravity.gemini",
+      "scope": "quota pool _antigravity.gemini (Antigravity/Gemini pool)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool _antigravity.gemini"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "_antigravity.gemini",
+      "provider": "Antigravity",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2026-12-12T21:58:46.000Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:_antigravity.claude-gpt",
+      "scope": "quota pool _antigravity.claude-gpt (Antigravity/Claude+GPT pool)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool _antigravity.claude-gpt"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "_antigravity.claude-gpt",
+      "provider": "Antigravity",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2026-12-12T21:58:46.000Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:opendesign",
+      "scope": "quota pool opendesign (Open Design/Go)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool opendesign"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "opendesign",
+      "provider": "Open Design",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2026-12-08T19:44:41.320Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:deepseek",
+      "scope": "quota pool deepseek (DeepSeek/API (PAYG))",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_remaining_amount",
+          "text": "remaining amount unavailable for pool deepseek"
+        },
+        {
+          "code": "missing_limit",
+          "text": "limit unavailable for pool deepseek"
+        },
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool deepseek"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool deepseek"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "deepseek",
+      "provider": "DeepSeek",
+      "unit": "tokens",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "remaining amount",
+          "limit",
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:mistral",
+      "scope": "quota pool mistral (Mistral AI/API + Vibe (monthly credits))",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool mistral"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "mistral",
+      "provider": "Mistral AI",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": "2026-12-01T00:00:00.000Z",
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:openrouter",
+      "scope": "quota pool openrouter (OpenRouter/Free tier (monthly))",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool openrouter"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool openrouter"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "openrouter",
+      "provider": "OpenRouter",
+      "unit": "other",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:opencode-go.0x111dev",
+      "scope": "quota pool opencode-go.0x111dev (OpenCode Go/0x111dev account)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_remaining_amount",
+          "text": "remaining amount unavailable for pool opencode-go.0x111dev"
+        },
+        {
+          "code": "missing_limit",
+          "text": "limit unavailable for pool opencode-go.0x111dev"
+        },
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool opencode-go.0x111dev"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool opencode-go.0x111dev"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "opencode-go.0x111dev",
+      "provider": "OpenCode Go",
+      "unit": "tokens",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "remaining amount",
+          "limit",
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    },
+    {
+      "contractVersion": "forecast-contract/v1",
+      "type": "quota_exhaustion",
+      "subjectRef": "quota:google",
+      "scope": "quota pool google (Google AI Studio/)",
+      "asOf": "2026-12-08T17:09:01.525Z",
+      "modelVersion": "quota-wall/v1",
+      "confidence": "unavailable",
+      "reasons": [
+        {
+          "code": "missing_remaining_amount",
+          "text": "remaining amount unavailable for pool google"
+        },
+        {
+          "code": "missing_limit",
+          "text": "limit unavailable for pool google"
+        },
+        {
+          "code": "missing_next_reset",
+          "text": "next reset unavailable for pool google"
+        },
+        {
+          "code": "missing_measured_burn_rate",
+          "text": "measured burn rate unavailable for pool google"
+        },
+        {
+          "code": "quota_rate_unavailable",
+          "text": "quota rate unavailable: no exhaustion date is published and the pool is not shown as safe"
+        }
+      ],
+      "limitations": [],
+      "status": "quota_rate_unavailable",
+      "poolId": "google",
+      "provider": "Google AI Studio",
+      "unit": "tokens",
+      "remainingAmount": 10,
+      "limitAmount": 100,
+      "nextReset": null,
+      "inputWindow": {
+        "from": null,
+        "to": "2026-12-08T17:09:01.525Z"
+      },
+      "inputCoverage": {
+        "rateKnown": false,
+        "missing": [
+          "remaining amount",
+          "limit",
+          "next reset",
+          "measured burn rate"
+        ]
+      },
+      "exhaustion": null
+    }
+  ]
+}

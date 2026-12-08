@@ -3016,7 +3016,7 @@ def _release_args(rest):
         flag = next(
             (
                 f
-                for f in ("--version", "--commit", "--bump")
+                for f in _RELEASE_VALUE_FLAGS
                 if arg == f or arg.startswith(f + "=")
             ),
             None,
@@ -3031,6 +3031,8 @@ def _release_args(rest):
         value = next(it, None) if arg == flag else arg[len(flag) + 1 :]
         if not value:
             return None, f"{flag} needs a value"
+        if value in _RELEASE_VALUE_FLAGS or value in _GLOBAL_BOOL_FLAGS:
+            return None, f"{flag} needs a value, got option {value!r}"
         options[flag] = value
     if app is None:
         return None, "release needs an app name"
@@ -3083,6 +3085,23 @@ NOT_IMPLEMENTED = (
 )
 
 
+# Every option token the global parser recognises, value-taking or
+# boolean. A value-taking flag must never consume a *recognised* option
+# as its value (#21049 follow-on): `--state-dir --dry-run` would
+# otherwise store "--dry-run" as the state directory and silently
+# disable the rollback's dry-run guard.
+_GLOBAL_VALUE_FLAGS = (
+    "--registry",
+    "--state-dir",
+    "--profile-base",
+    "--unit-dir",
+    "--scope",
+    "--repo",
+)
+_GLOBAL_BOOL_FLAGS = ("--dry-run",)
+_RELEASE_VALUE_FLAGS = ("--version", "--commit", "--bump")
+
+
 def main(argv):
     registry_path = os.environ.get("DEPLOY_REGISTRY")
     explicit_state = None
@@ -3091,6 +3110,7 @@ def main(argv):
     # "--flag PATH" or "--flag=PATH" form, each at most once: a second
     # occurrence is the typo-flag class of issue #6376, never a silent
     # override of the first.
+    known_options = _GLOBAL_VALUE_FLAGS + _GLOBAL_BOOL_FLAGS
     flag_values = {}
     args = []
     it = iter(argv)
@@ -3098,14 +3118,7 @@ def main(argv):
         flag = next(
             (
                 f
-                for f in (
-                    "--registry",
-                    "--state-dir",
-                    "--profile-base",
-                    "--unit-dir",
-                    "--scope",
-                    "--repo",
-                )
+                for f in _GLOBAL_VALUE_FLAGS
                 if arg == f or arg.startswith(f + "=")
             ),
             None,
@@ -3119,6 +3132,14 @@ def main(argv):
         value = next(it, None) if arg == flag else arg[len(flag) + 1 :]
         if not value:
             print(f"deploy: {flag} needs a path", file=sys.stderr)
+            return 2
+        if value in known_options:
+            # A following option is a missing value, never a value: the
+            # spaced form cannot carry a recognized option token.
+            print(
+                f"deploy: {flag} needs a path, got option {value!r}",
+                file=sys.stderr,
+            )
             return 2
         flag_values[flag] = value
     if "--registry" in flag_values:
