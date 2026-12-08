@@ -604,7 +604,12 @@ def summarize_cap(sessions, active_ids, now_ms):
 
 
 def summarize_queue_bound_roots(
-    sessions, active_ids, now_ms, per_queue, read_errors, binding_gaps=(),
+    sessions,
+    active_ids,
+    now_ms,
+    per_queue,
+    read_errors,
+    binding_gaps=(),
 ):
     """Advisory set census from existing snapshots; never a launch/compliance gate.
 
@@ -617,8 +622,13 @@ def summarize_queue_bound_roots(
     bindings = {}
     for queue, (claimed, handed_off, _shaped) in per_queue.items():
         if read_errors.get(queue):
-            gaps.append({"reason": "unreadable_queue", "queue": queue,
-                         "errors": read_errors[queue]})
+            gaps.append(
+                {
+                    "reason": "unreadable_queue",
+                    "queue": queue,
+                    "errors": read_errors[queue],
+                }
+            )
         for row in claimed + handed_off:
             if not isinstance(row, dict):
                 gaps.append({"reason": "malformed_binding", "queue": queue})
@@ -636,7 +646,8 @@ def summarize_queue_bound_roots(
             # rows on another execution lane; only opencode bindings count.
             if sid:
                 bindings.setdefault(sid, {}).setdefault(queue, set()).add(
-                    progress.get("lane") == "opencode")
+                    progress.get("lane") == "opencode"
+                )
             elif progress.get("lane") == "opencode":
                 gaps.append({"reason": "missing_binding", **evidence})
 
@@ -671,8 +682,13 @@ def summarize_queue_bound_roots(
             continue
         queues = bindings.get(sid, {})
         if len(queues) > 1:
-            gaps.append({"reason": "ambiguous_binding", "session_id": sid,
-                         "queues": sorted(queues)})
+            gaps.append(
+                {
+                    "reason": "ambiguous_binding",
+                    "session_id": sid,
+                    "queues": sorted(queues),
+                }
+            )
         elif not queues or not any(next(iter(queues.values()))):
             gaps.append({"reason": "missing_binding", "session_id": sid})
         elif active_ids is not None:
@@ -683,9 +699,11 @@ def summarize_queue_bound_roots(
         "not_compliance_proof": True,
         "binding_source": "claimed_and_handed_off_progress.session_id",
         "queues": {
-            queue: {"known_bound_active_roots": len(ids),
-                    "active_session_ids": sorted(ids),
-                    "active_roots": len(ids) if complete else None}
+            queue: {
+                "known_bound_active_roots": len(ids),
+                "active_session_ids": sorted(ids),
+                "active_roots": len(ids) if complete else None,
+            }
             for queue, ids in known.items()
         },
         "evidence_gaps": gaps,
@@ -928,16 +946,23 @@ def _fetch_rows(queue, status):
     rows = []
     for row in data:
         if not isinstance(row, dict):
-            _BINDING_GAPS.append({"reason": "malformed_binding", "queue": queue,
-                                  "status": status})
+            _BINDING_GAPS.append(
+                {"reason": "malformed_binding", "queue": queue, "status": status}
+            )
             continue
         # Only rows of the requested status are claimant business;
         # when the row carries a status, anything else is skipped.
         if row.get("status") not in (None, status):
             continue
         if row.get("progress") is not None and not isinstance(row["progress"], dict):
-            _BINDING_GAPS.append({"reason": "malformed_binding", "queue": queue,
-                                  "status": status, "task_id": row.get("id")})
+            _BINDING_GAPS.append(
+                {
+                    "reason": "malformed_binding",
+                    "queue": queue,
+                    "status": status,
+                    "task_id": row.get("id"),
+                }
+            )
         rows.append(normalize_row(row))
     return rows
 
@@ -1277,7 +1302,10 @@ def main():
         ),
     }
     out["queue_bound_active_claimant_roots"] = summarize_queue_bound_roots(
-        sessions, active_ids, now_ms, per_queue,
+        sessions,
+        active_ids,
+        now_ms,
+        per_queue,
         {q: out["queues"][q]["read_errors"] for q in QUEUES},
         sorted(_BINDING_GAPS, key=lambda gap: (gap["queue"], gap["status"])),
     )

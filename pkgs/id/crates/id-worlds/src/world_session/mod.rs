@@ -13,6 +13,20 @@
 //!
 //! Authorization is the capability alone. A transport may know who the peer
 //! is (an Iroh node ID); that never grants world authority.
+//!
+//! Session authority (#20629, decided): there is NO session coordinator.
+//! Authority is strictly per-world: a session is resolved to exactly one
+//! world before this driver runs (`run_world_session` serves one session
+//! against its resolved world), and the join capability that authorizes it
+//! is issued by, and only honored by, that world — a capability from one
+//! world is refused in every other world. A multi-node session is therefore
+//! one session per participating world, each under its own host's authority;
+//! cross-world effects travel as explicit frames between authorities and
+//! land only where the target world's own policy admits them (e.g. the
+//! admin-gated `cross_world_write` setting on the target world). No host,
+//! hub, or session layer may exercise one world's authority inside another,
+//! which is what keeps hosted and p2p worlds indistinguishable to the
+//! session layer: both present the same per-world capability contract.
 
 use std::time::Duration;
 
@@ -78,7 +92,10 @@ mod signing;
 mod view;
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
-pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
+pub(crate) use install::{
+    ACTOR_DENIED, download_module_admin_session, download_module_session, install_module_session,
+    install_module_session_joined,
+};
 pub(crate) use read_only::ReadOnlyIo;
 
 use audit::{admin_frame_name, audit_admin_frame};
@@ -99,7 +116,7 @@ pub(crate) use types::{
     CAPS_CEILING_NOTICE, ClientFrame, HoverEvent, InputEnvironment, InputRefusalReason,
     MAX_CAPABILITY_BYTES, MAX_CONCURRENT_MODULE_UPLOADS, MAX_RESUME_TOKEN_BYTES,
     PRESENTATION_POLICY_CURRENT, PRESENTATION_POLICY_SAVED, PointerButton, PointerEvent,
-    SEMANTIC_EVENT_CLASSES, ScreenRegion, ServerFrame, invite_bounds,
+    SEMANTIC_EVENT_CLASSES, ScreenRegion, ServerFrame, frame_admin_token, invite_bounds,
 };
 pub use types::{
     INVITE_DEFAULT_SECS, INVITE_MAX_SECS, Inbound, InstallError, InviteError, InviteResponse,
@@ -198,25 +215,6 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
 
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
-    }
-}
-
-/// The admin secret a first frame carries, if it is an administrative one.
-/// Most admin frames can create the world they name; history reads cannot.
-pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
-    match frame {
-        ClientFrame::Invite { admin_token, .. }
-        | ClientFrame::Compile { admin_token, .. }
-        | ClientFrame::CreateWorld { admin_token }
-        | ClientFrame::ListWorlds { admin_token } => Some(admin_token),
-        // A joined builder's install_begin omits the token (design #835
-        // phase 3); only a supplied one is an admin credential.
-        ClientFrame::InstallBegin { admin_token, .. } => admin_token.as_deref(),
-        ClientFrame::EventHistoryAdmin { admin_token } => Some(admin_token),
-        ClientFrame::DiscoverUpdates { admin_token, .. } => admin_token.as_deref(),
-        ClientFrame::SetExecutionProfile { admin_token, .. } => Some(admin_token),
-        ClientFrame::SetPresentationPolicy { admin_token, .. } => Some(admin_token),
-        _ => None,
     }
 }
 
@@ -401,11 +399,9 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         _ => {}
     }
-    if matches!(
-        &frame,
-        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
-    ) && !frame_admin_token(&frame)
-        .is_some_and(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES && hub.admin_ok(token))
+    if frame.is_prelookup_admin_no_create()
+        && !frame_admin_token(&frame)
+            .is_some_and(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES && hub.admin_ok(token))
     {
         audit_admin_frame(
             world.as_deref().unwrap_or("hub"),
@@ -417,10 +413,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         return;
     }
     let admin = frame_admin_token(&frame).filter(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES);
-    let create_token = if matches!(
-        &frame,
-        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
-    ) {
+    let create_token = if frame.is_prelookup_admin_no_create() {
         None
     } else {
         admin
@@ -836,93 +829,6 @@ async fn event_history_admin_session<I: SessionIo>(
             None => return Ok(()),
         }
     }
-}
-
-async fn download_module_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    requested_hash: &str,
-) -> Result<(), &'static str> {
-    let Some(active_hash) = service.active_module_hash().await else {
-        return Err("world has no installed module");
-    };
-    if requested_hash != active_hash {
-        return Err("requested module is not the active world module");
-    }
-    let bytes = service
-        .module_bytes(&active_hash)
-        .await
-        .map_err(|_| "module bytes are unavailable")?;
-    send_module_bytes(service, io, active_hash, &bytes).await
-}
-
-/// The admin module download (#807): any module the host holds in its blob
-/// store, by hash, active or not - so `id world apply` can install the
-/// module a manifest names when another module is currently active.
-async fn download_module_admin_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    admin_token: &str,
-    requested_hash: &str,
-) -> Result<(), &'static str> {
-    if admin_token.len() > MAX_ADMIN_TOKEN_BYTES
-        || service.authorize_admin(Some(admin_token)).is_err()
-    {
-        return Err("admin denied");
-    }
-    // The admin credential validated: this session is authorized, so its
-    // outbound chunks charge the authorized bucket, not the pre-auth one.
-    io.mark_authorized();
-    let bytes = service
-        .stored_module_bytes(requested_hash)
-        .await
-        .map_err(|_| "the host does not hold a module with that hash")?;
-    send_module_bytes(service, io, requested_hash.to_owned(), &bytes).await
-}
-
-/// Stream one module's bytes as a begin/chunk/end transfer naming `module_hash`.
-async fn send_module_bytes<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    module_hash: String,
-    bytes: &[u8],
-) -> Result<(), &'static str> {
-    if !send_json(
-        service.frame_meter(),
-        io,
-        &ServerFrame::ModuleBegin {
-            module_hash: module_hash.clone(),
-            total_bytes: bytes.len(),
-        },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    for (index, chunk) in bytes.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
-        if !send_json(
-            service.frame_meter(),
-            io,
-            &ServerFrame::ModuleChunk {
-                offset: index * MAX_WORLD_MODULE_CHUNK_BYTES,
-                data_hex: encode_hex(chunk),
-            },
-        )
-        .await
-        {
-            return Err("connection closed");
-        }
-    }
-    if !send_json(
-        service.frame_meter(),
-        io,
-        &ServerFrame::ModuleEnd { module_hash },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    Ok(())
 }
 
 async fn joined<I: SessionIo>(
@@ -1466,8 +1372,7 @@ async fn handle_client_frame<I: SessionIo>(
         if world.authorize(token.clone(), required).await.is_err() {
             return send_error(service.frame_meter(), io, "join denied").await;
         }
-        let _ = hub.capacity_metrics();
-        if hub.overload_report().actions.refuse_new_guest_work {
+        if hub.refresh_overload().actions.refuse_new_guest_work {
             return send_json(
                 service.frame_meter(),
                 io,
@@ -1684,7 +1589,16 @@ async fn handle_client_frame<I: SessionIo>(
                 }
             }
         }
-        ClientFrame::Chat { text, .. } => world.chat(token.clone(), text).await,
+        ClientFrame::Chat { text, .. } => match world.chat(token.clone(), text).await {
+            // The participant's own chat bucket refused the message
+            // (#20616): answer with the structured refusal so a client
+            // can tell its own rate limit from a rejected event or a
+            // host-wide overload, and when a retry can succeed.
+            Err(error) if error.is::<crate::abuse::RefusalError>() => {
+                return send_chat_refusal(service.frame_meter(), io, &error).await;
+            }
+            other => other,
+        },
         ClientFrame::Resize { width, height } => {
             if width == 0 || height == 0 || width > 500 || height > 200 {
                 return send_error(
@@ -2338,7 +2252,8 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::DownloadModule { .. }
         | ClientFrame::DownloadModuleAdmin { .. }
         | ClientFrame::EventHistoryAdmin { .. }
-        | ClientFrame::DiscoverUpdates { .. } => {
+        | ClientFrame::DiscoverUpdates { .. }
+        | ClientFrame::ApplyUpdate { .. } => {
             if frame_admin_token(&frame).is_some() {
                 audit_admin_frame(
                     world_name,
@@ -2421,6 +2336,30 @@ async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<
         }
     }
     sent
+}
+
+/// Answer a chat the participant's abuse bucket refused (#20616) with
+/// code `rate_limited`, the refusal's reason and retry delay in the
+/// message, and `retryable` set when the refusal offers a retry.
+async fn send_chat_refusal<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    error: &anyhow::Error,
+) -> bool {
+    let retryable = error
+        .downcast_ref::<crate::abuse::RefusalError>()
+        .map(|refusal| refusal.0.retry_after_ms.is_some());
+    let message = format!("chat {error}");
+    send_json(
+        meter,
+        io,
+        &ServerFrame::Error {
+            message: &message,
+            code: Some("rate_limited"),
+            retryable,
+        },
+    )
+    .await
 }
 
 async fn send_error<I: SessionIo>(meter: &WorldMetrics, io: &mut I, message: &str) -> bool {
