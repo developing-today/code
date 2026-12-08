@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
-import { UserDO } from "../src/user-do.ts";
+import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "../src/persistent-account-directory.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
@@ -241,6 +241,164 @@ test("normal kv and blob PUTs still succeed end to end through the front door", 
   assert.equal(usage.storage_bytes, 15);
 });
 
+test("activated D1 tenants dispatch only to the Worker bound to their registry database id", async () => {
+  const dbA = "11111111-2222-3333-4444-555555555555";
+  const dbB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const bindingB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const tokenB = "front-door-test-caller-b";
+  const calls: Array<{ script: string; binding: string | null; database: string | null; authorization: string | null }> = [];
+  const workers = {
+    get(script: string) {
+      return {
+        async fetch(req: Request) {
+          calls.push({
+            script,
+            binding: req.headers.get(HDR_BINDING),
+            database: req.headers.get("x-tenant-database-id"),
+            authorization: req.headers.get("authorization"),
+          });
+          return new Response(script);
+        },
+      };
+    },
+  };
+  const { env, calls: staticCalls } = makeEnv({}, registryDb((bindingId) => ({
+    binding_id: bindingId,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: bindingId === A ? dbA : dbB,
+    tenant_worker_activation: JSON.stringify({
+      databaseId: bindingId === A ? dbA : dbB,
+      scriptName: `tenant-d1-${bindingId === A ? dbA : dbB}`,
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-06T00:00:00.000Z",
+    }),
+  })));
+  Object.assign(env, {
+    FRONT_DOOR_CALLERS: JSON.stringify([
+      { token: CALLER_TOKEN, bindingId: A, jurisdiction: "us" },
+      { token: tokenB, bindingId: bindingB, jurisdiction: "us" },
+    ]),
+    TENANT_WORKERS: workers,
+  });
+
+  const requestFor = (path: string, bindingId: string, token: string) =>
+    new Request("https://hosted.example" + path, {
+      headers: {
+        "x-binding-id": bindingId,
+        "x-jurisdiction": "us",
+        authorization: `Bearer ${token}`,
+        "x-tenant-database-id": "attacker-controlled",
+      },
+    });
+  const responseA = await worker.fetch(requestFor("/v1/state", A, CALLER_TOKEN), env as never);
+  const responseB = await worker.fetch(requestFor("/v1/state", bindingB, tokenB), env as never);
+  assert.equal(await responseA.text(), `tenant-d1-${dbA}`);
+  assert.equal(await responseB.text(), `tenant-d1-${dbB}`);
+  assert.deepEqual(calls, [
+    { script: `tenant-d1-${dbA}`, binding: A, database: dbA, authorization: null },
+    { script: `tenant-d1-${dbB}`, binding: bindingB, database: dbB, authorization: null },
+  ]);
+  assert.equal(staticCalls.stub, 0, "D1 tenants never fall back to the shared UserDO namespace");
+});
+
+test("a D1 tenant stays on the existing UserDO until central activation proof exists", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: "11111111-2222-3333-4444-555555555555",
+    tenant_worker_activation: null,
+  })));
+  const response = await worker.fetch(front("/v1/state"), env);
+  assert.equal(response.status, 200);
+  assert.equal(calls.stub, 1, "the previous shared UserDO remains authoritative until activation is recorded");
+});
+
+test("a D1 activation proof for another database fails closed before either namespace", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: "11111111-2222-3333-4444-555555555555",
+    tenant_worker_activation: JSON.stringify({
+      databaseId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      scriptName: "tenant-d1-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-06T00:00:00.000Z",
+    }),
+  })));
+  const response = await worker.fetch(front("/v1/state"), env as never);
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "invalid_tenancy_registry_record");
+  assert.equal(calls.stub, 0);
+});
+
+test("a D1 tenant fails closed when its per-tenant Worker namespace is missing", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: "11111111-2222-3333-4444-555555555555",
+    tenant_worker_activation: JSON.stringify({
+      databaseId: "11111111-2222-3333-4444-555555555555",
+      scriptName: "tenant-d1-11111111-2222-3333-4444-555555555555",
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-06T00:00:00.000Z",
+    }),
+  })));
+  const response = await worker.fetch(front("/v1/state"), env as never);
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "tenant_worker_unavailable");
+  assert.equal(calls.stub, 0);
+});
+
+test("an active D1 registry row without its database id fails closed", async () => {
+  const { env, calls } = makeEnv({}, registryDb(() => ({
+    binding_id: A,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: "active",
+    tenant_backend: "d1",
+    tenant_database_id: null,
+  })));
+  const response = await worker.fetch(front("/v1/state"), env as never);
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "tenant_d1_database_missing");
+  assert.equal(calls.stub, 0);
+});
+
+test("a tenant Worker rejects a missing or mismatched registry database id before DO access", async () => {
+  const expected = "11111111-2222-3333-4444-555555555555";
+  const { env, calls } = makeEnv();
+  Object.assign(env, { TENANT_DB_ID: expected, TENANT_DB: {} });
+  const request = (databaseId: string | null) => {
+    const headers = new Headers({ [HDR_BINDING]: A, [HDR_JURISDICTION]: "us", [HDR_ROUTED]: "restricted" });
+    if (databaseId !== null) headers.set("x-tenant-database-id", databaseId);
+    return new Request("https://tenant.example/v1/state", { headers });
+  };
+  for (const databaseId of [null, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]) {
+    const response = await worker.fetch(request(databaseId), env as never);
+    assert.equal(response.status, 503);
+    assert.equal(((await response.json()) as { error: string }).error, "tenant_worker_mismatch");
+  }
+  assert.equal(calls.stub, 0);
+});
+
 test("with no ceiling, normal writes pass and the hard body bound still applies to declared length", async () => {
   const { env, calls } = makeEnv();
   assert.equal((await worker.fetch(front("/v1/kv/k", { method: "PUT", body: "x" }), env)).status, 200);
@@ -271,7 +429,15 @@ test("the front door consults the central registry and refuses a missing binding
 
 test("the front door resolves account and binding state from the central tenancy schema", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../tenancy/migrations/0001_tenancy_baseline.sql", import.meta.url), "utf8"));
+  for (const name of [
+    "0001_tenancy_baseline.sql",
+    "0002_identity_link.sql",
+    "0003_d1_database_id.sql",
+    "0004_event_log_residency.sql",
+    "0005_tenant_worker_activation.sql",
+  ]) {
+    db.exec(readFileSync(new URL(`../tenancy/migrations/${name}`, import.meta.url), "utf8"));
+  }
   db.prepare(
     "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct-1', 'subject-1', NULL, '2026-11-26T00:00:00Z', 'active', 'standard')",
   ).run();
@@ -534,7 +700,15 @@ test("the front door refuses every data-plane request for a tenant being deleted
 
 test("the front door reads the tenant's lifecycle from the central tenancy schema (#15538)", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../tenancy/migrations/0001_tenancy_baseline.sql", import.meta.url), "utf8"));
+  for (const name of [
+    "0001_tenancy_baseline.sql",
+    "0002_identity_link.sql",
+    "0003_d1_database_id.sql",
+    "0004_event_log_residency.sql",
+    "0005_tenant_worker_activation.sql",
+  ]) {
+    db.exec(readFileSync(new URL(`../tenancy/migrations/${name}`, import.meta.url), "utf8"));
+  }
   db.prepare(
     "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct-1', 'subject-1', NULL, '2026-11-26T00:00:00Z', 'active', 'standard')",
   ).run();
@@ -550,7 +724,7 @@ test("the front door reads the tenant's lifecycle from the central tenancy schem
     assert.equal(calls.stub, 1);
 
     db.prepare(
-      "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES (?, 'user_hosted', 'us', 'd1', 'suspended', 3, '2026-11-26T00:00:00Z')",
+      "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES (?, 'user_hosted', 'us', 'turso', 'suspended', 3, '2026-11-26T00:00:00Z')",
     ).run(A);
     response = await worker.fetch(front("/v1/bridge/push", { method: "POST", body: "{}" }), env);
     assert.equal(response.status, 403);
