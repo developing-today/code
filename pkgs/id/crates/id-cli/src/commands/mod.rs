@@ -85,6 +85,7 @@ pub mod send;
 pub mod serve;
 #[cfg(feature = "web")]
 pub mod serve_publications;
+pub mod shell_listing;
 pub mod tag;
 pub mod talk;
 pub mod text;
@@ -112,8 +113,8 @@ pub use list::{cmd_list, cmd_list_remote};
 pub use login::cmd_login;
 #[cfg(feature = "sandbox-exec")]
 pub use match_audit::cmd_match_audit;
-pub use mcp::cmd_mcp;
-pub use nav::cmd_nav;
+pub use mcp::{cmd_mcp, cmd_mcp_with};
+pub use nav::{NavExtend, cmd_nav, cmd_nav_with};
 pub use peers::{PeersOptions, cmd_peers};
 pub use petname::cmd_petname;
 pub use publish::{cmd_publications, cmd_publish, cmd_unpublish};
@@ -125,9 +126,10 @@ pub use registry::cmd_registry;
 pub use repl::{ReplContext, ReplContextInner};
 pub use send::cmd_send;
 pub use serve::{
-    ServeInfo, ServeOptions, build_access_policy, cmd_serve, create_serve_lock, get_serve_info,
-    is_process_alive, remove_serve_lock,
+    ServeInfo, ServeOptions, build_access_policy, cmd_serve, cmd_serve_with_protocol,
+    create_serve_lock, get_serve_info, is_process_alive, remove_serve_lock,
 };
+pub use shell_listing::cmd_shell_listing;
 pub use tag::{cmd_migrate_tags, cmd_tag};
 pub use talk::cmd_talk;
 pub use walk::cmd_walk;
