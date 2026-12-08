@@ -277,12 +277,11 @@ struct HubInner {
     /// lock, never before it, so the two locks cannot deadlock.
     account_worlds: StdMutex<AccountWorldQuota>,
     /// Storage bytes charged to accounts for the per-account
-    /// storage quota (#1067, F12.10). Contract half only: the hub
-    /// owns this ledger and the explicit charge/release API below,
-    /// and a later write-path slice measures world bytes into it.
-    /// `0` max means unbounded, so an unconfigured hub behaves
-    /// exactly as before.
-    account_storage: StdMutex<AccountStorageQuota>,
+    /// storage quota (#1067, F12.10, #8546). Shared with leased
+    /// [`WorldService`] instances so apply-time update checks share the
+    /// hub's single ledger. `0` max means unbounded, so an unconfigured
+    /// hub behaves exactly as before.
+    account_storage: Arc<StdMutex<AccountStorageQuota>>,
     /// One sustained pressure controller for this host's shared capacity.
     overload: StdMutex<OverloadController>,
     /// When a guest frame last fed the controller a sample (#20616):
@@ -555,9 +554,9 @@ impl WorldHub {
                 account_worlds: StdMutex::new(AccountWorldQuota::new(
                     limits.max_worlds_per_account,
                 )),
-                account_storage: StdMutex::new(AccountStorageQuota::new(
+                account_storage: Arc::new(StdMutex::new(AccountStorageQuota::new(
                     limits.max_storage_bytes_per_account,
-                )),
+                ))),
                 overload: StdMutex::new(OverloadController::default()),
                 overload_sampled_at: StdMutex::new(None),
             }),
@@ -843,6 +842,9 @@ impl WorldHub {
                 service
                     .world()
                     .install_portal_delivery(self.portal_delivery());
+                if self.storage_limit_per_account() > 0 {
+                    service.install_storage_quota(self.storage_quota());
+                }
                 guard.armed = false;
                 Ok(WorldLease {
                     service: service.clone(),
@@ -1099,6 +1101,11 @@ impl WorldHub {
             .account_storage
             .lock()
             .map_or(0, |storage| storage.max_bytes())
+    }
+
+    /// The hub's shared per-account storage quota ledger (#1067, #8546).
+    pub(crate) fn storage_quota(&self) -> Arc<StdMutex<AccountStorageQuota>> {
+        Arc::clone(&self.inner.account_storage)
     }
 
     /// Worlds in storage plus any open ones, sorted by name. A
