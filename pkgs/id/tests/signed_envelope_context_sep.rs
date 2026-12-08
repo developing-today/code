@@ -43,5 +43,5 @@ fn distinct_tenant_contexts_produce_distinct_envelope_ids() {
     let payload = b"same-bytes".to_vec();
     let e1 = signed_env(DOMAIN, "alice", &k, TENANT_A, payload.clone());
     let e2 = signed_env(DOMAIN, "alice", &k, TENANT_B, payload);
-    assert_ne!(e1.envelope_id().unwrap(), e2.envelope_id().unwrap());
+    assert_ne!(e1.id(RAW).unwrap(), e2.id(RAW).unwrap());
 }
