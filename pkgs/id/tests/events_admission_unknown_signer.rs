@@ -37,7 +37,22 @@ fn chain_key(seed: u8) -> ChainSigningKey {
 }
 
 fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, payload: &[u8]) -> Event {
-    sign(k, 1, seq, backlink, payload, None).unwrap()
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(k, seq, backlink, Some(payload), ext).unwrap()
 }
 
 fn carrier(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
@@ -99,12 +114,13 @@ fn events_admission_refuses_unknown_signer_before_ingest() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = EventsAdmission::new(pipeline);
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
     let ev = make_event(&chain_key(42), 0, None, b"ev-unk");
-    let env = carrier(EVENTS_DOMAIN, "charlie", &key(49), TENANT_A, ev.encode_cbor().unwrap());
+    let env = carrier(EVENTS_DOMAIN, "charlie", &key(49), TENANT_A, ev.bytes.clone());
 
-    let res = admission.admit(op("ev-unk-1"), &env, &ctx("charlie", TENANT_A), &mut store, &ev);
+    let res = admission.admit(&mut store, op("ev-unk-1"), &env, &ctx("charlie", TENANT_A), 0);
     assert!(res.is_err());
-    assert!(ledger.get(&op("ev-unk-1")).unwrap().is_none());
+    assert!(ledger.entry(&op("ev-unk-1")).is_none());
 }
