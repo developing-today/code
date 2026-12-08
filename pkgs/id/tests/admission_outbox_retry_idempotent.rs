@@ -108,7 +108,7 @@ fn retry_outbox_after_clean_delivery_is_idempotent_noop() {
     let count = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
@@ -119,7 +119,7 @@ fn retry_outbox_after_clean_delivery_is_idempotent_noop() {
     assert_eq!(count.load(Ordering::SeqCst), 1);
 
     for _ in 0..3 {
-        let pending = pipeline.retry_outbox(&op("st-ob-noop-1")).unwrap();
+        let pending = pipeline.retry_outbox().unwrap();
         assert!(pending.is_empty());
     }
     assert_eq!(count.load(Ordering::SeqCst), 1);
