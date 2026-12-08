@@ -1044,9 +1044,8 @@ function initWorld(): void {
               ? "The publisher key changed; accept the new key before connecting."
               : "This tab has not accepted this publisher key.";
         if (connectOnceButton) {
-          connectOnceButton.textContent = acceptedPublisher === release.publisher
-            ? "Connect once"
-            : "Accept publisher and connect once";
+          connectOnceButton.textContent =
+            acceptedPublisher === release.publisher ? "Connect once" : "Accept publisher and connect once";
         }
         summary.textContent = `${publisherState} Publisher key: ${release.publisher}. Verified release ${release.moduleHash.slice(0, 12)}…; message set: ${classes}`;
       }
