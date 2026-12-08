@@ -44,7 +44,7 @@ fn wire_byte_flips_are_rejected_at_decode_or_gate() {
     dir.register("alice", k.verifying_key().to_bytes());
     let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
     let env = signed_env(DOMAIN, "alice", &k, TENANT_A, b"wire-integrity-check".to_vec());
-    let wire = env.encode().unwrap();
+    let wire = env.canonical_bytes().unwrap();
 
     for offset in [0, wire.len() / 4, wire.len() / 2, (wire.len() * 3) / 4, wire.len() - 1] {
         let mut mutated = wire.clone();
