@@ -509,6 +509,18 @@ pub const HOST_KEY_NAME: &str = "host.key";
 
 /// Restore the export at `path` into `root/<world>`, the world the
 /// export names, without recording it.
+///
+/// Cross-host import semantics (#20627, decided): a world ID the
+/// target root already records is REFUSED — reject is the only
+/// collision outcome. Fork-to-a-new-identity is not offered: the
+/// export's signed frames verify against the journal's `Created`
+/// identity, so a renamed restore would be a different world wearing
+/// the old world's signed history. Overwrite-under-operator-
+/// confirmation is not offered either: it would destroy the resident
+/// world's journal in place and fight the deletion-tombstone
+/// contract below. An operator who means to replace a world archives
+/// or deletes it first (deletion leaves the tombstone, which then
+/// refuses stale exports on its own terms) and imports after.
 pub(super) async fn restore_export_dir(
     root: &Path,
     file: &HostFile,

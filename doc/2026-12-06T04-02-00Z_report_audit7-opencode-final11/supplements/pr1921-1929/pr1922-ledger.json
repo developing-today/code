@@ -2,9 +2,7 @@
   "pr": 1922,
   "url": "https://github.com/developing-today-forks/opencode/pull/1922",
   "verdict": "audit:complete",
-  "spawning_issues": [
-    1889
-  ],
+  "spawning_issues": [1889],
   "issue_url": "https://github.com/developing-today-forks/opencode/issues/1889",
   "reason": "The only changed file is subagent.ts, as required. Description adds directory inheritance; model/route inheritance with agent-configured-model precedence and explicit override; default depth5 and max_depth qualification; unprompted synthetic-turn completion/error delivery; and foreground/detached question-stall warning with record-and-continue guidance. The context hook additionally traverses parent/fork links, guards cycles and emits current depth/remaining nesting count; lookup failure safely omits the line. This implements all final acceptance bullets, not merely static default-depth wording.",
   "acceptance_coverage": [

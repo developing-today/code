@@ -85,7 +85,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const incidentEvents = rawEvents.map((row) => ({
     ...row,
     id: typeof row.id === "number" ? row.id : Number(row.id),
-    detail: typeof row.detail === "string" ? JSON.parse(row.detail) as unknown : row.detail,
+    detail: typeof row.detail === "string" ? (JSON.parse(row.detail) as unknown) : row.detail,
   }));
   const sends = notificationSends.map((row) => ({
     ...row,
@@ -104,21 +104,25 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
       throw new Error("restored legacy alert export did not match the validated source rows");
     }
   }
-  console.log(JSON.stringify({
-    mode: args.apply ? "apply" : "dry-run",
-    output: args.output,
-    incidents: envelope.incidents.length,
-    incident_events: envelope.incident_events.length,
-    notification_sends: envelope.notification_sends.length,
-  }));
+  console.log(
+    JSON.stringify({
+      mode: args.apply ? "apply" : "dry-run",
+      output: args.output,
+      incidents: envelope.incidents.length,
+      incident_events: envelope.incident_events.length,
+      notification_sends: envelope.notification_sends.length,
+    }),
+  );
   return 0;
 }
 
 if (import.meta.main) {
-  main().then((code) => {
-    process.exitCode = code;
-  }).catch((error: unknown) => {
-    console.error(`export-alerts-from-legacy: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
-  });
+  main()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error: unknown) => {
+      console.error(`export-alerts-from-legacy: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    });
 }
