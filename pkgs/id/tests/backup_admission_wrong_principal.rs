@@ -80,8 +80,7 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn backup_admission_refuses_wrong_principal_on_upload_and_delete() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut store = BackupStore::open(tmp.path()).unwrap();
+    let mut store = BackupStore::new();
     let pipeline = AdmissionPipeline::new(
         gate_alice(),
         Arc::new(AllowReauth),
@@ -90,20 +89,29 @@ fn backup_admission_refuses_wrong_principal_on_upload_and_delete() {
     );
     let admission = BackupAdmission::new(pipeline);
 
-    let owner = key(53);
-    let blob = create_backup(&owner.to_bytes(), PASSPHRASE).unwrap();
-    let kh = key_hash(&owner.verifying_key().to_bytes());
-    let upload_sig = sign_upload(&owner, &blob);
+    let alice = key(51);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob = create_backup(PASSPHRASE.as_bytes(), &key(53).to_bytes())
+        .unwrap()
+        .envelope;
+    let kh = key_hash(&alice_pub);
+    let upload_sig = sign_upload(&alice, &blob, 1).unwrap();
     let up_env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", &key(51), TENANT_A, blob.clone());
 
-    assert!(admission.admit_upload(op("bk-wp-up"), &up_env, &ctx("mallory", TENANT_A), &mut store, &kh, &blob, &upload_sig).is_err());
-    assert!(store.get(&kh).unwrap().is_none());
+    assert!(admission
+        .admit_upload(&mut store, op("bk-wp-up"), &up_env, &alice_pub, 1, &upload_sig, &ctx("mallory", TENANT_A), 1000)
+        .is_err());
+    assert!(store.record(&alice_pub).is_none());
 
-    let _ = admission.admit_upload(op("bk-ok-up"), &up_env, &ctx("alice", TENANT_A), &mut store, &kh, &blob, &upload_sig).unwrap();
-    let del_msg = delete_message(&kh);
-    let del_sig = sign_delete(&owner, &kh);
+    let _ = admission
+        .admit_upload(&mut store, op("bk-ok-up"), &up_env, &alice_pub, 1, &upload_sig, &ctx("alice", TENANT_A), 1000)
+        .unwrap();
+    let del_msg = delete_message(&kh, 1);
+    let del_sig = sign_delete(&alice, 1);
     let del_env = carrier(BACKUP_DELETE_DOMAIN, "alice", &key(51), TENANT_A, del_msg);
 
-    assert!(admission.admit_delete(op("bk-wp-del"), &del_env, &ctx("mallory", TENANT_A), &mut store, &kh, &del_sig).is_err());
-    assert!(store.get(&kh).unwrap().is_some());
+    assert!(admission
+        .admit_delete(&mut store, op("bk-wp-del"), &del_env, &alice_pub, 1, &del_sig, &ctx("mallory", TENANT_A))
+        .is_err());
+    assert!(store.record(&alice_pub).is_some());
 }
