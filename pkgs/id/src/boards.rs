@@ -112,6 +112,8 @@ mod discovery;
 pub use discovery::*;
 mod feed;
 pub use feed::*;
+mod navigation;
+pub use navigation::*;
 mod projection;
 pub use projection::*;
 mod receipts;
@@ -159,6 +161,12 @@ impl ArtifactHash {
     /// Return the canonical hexadecimal representation.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl std::fmt::Display for ArtifactHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
