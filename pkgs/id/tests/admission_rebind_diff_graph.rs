@@ -14,7 +14,7 @@ use id_core::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{Body, Envelope, LogicalGraphId, PayloadId, SUITE_ED25519};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
 const DOMAIN: &str = "id/atlas";
@@ -97,20 +97,20 @@ impl Reauthorizer for FlexReauth {
 #[test]
 fn pipeline_reusing_operation_id_with_different_graph_refused() {
     let p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
     let k = key(11);
     let payload = b"same".to_vec();
     let pid = PayloadId::of(RAW, &payload).unwrap();
-    let make = |gr: &str| {
+    let make = |gr: u8| {
         let body = Body {
             domain: DOMAIN.to_string(),
             context: TENANT_A.to_string(),
             subject: None,
-            graph: Some(gr.to_string()),
+            graph: Some(LogicalGraphId::new([gr; 32])),
             predecessor: None,
             signer_id: "alice".to_string(),
             key: k.verifying_key().to_bytes(),
@@ -120,9 +120,9 @@ fn pipeline_reusing_operation_id_with_different_graph_refused() {
         };
         Envelope::sign(body, payload.clone(), &k).unwrap()
     };
-    let e1 = make("graph-1");
-    let e2 = make("graph-2");
+    let e1 = make(1);
+    let e2 = make(2);
 
-    let _ = p.admit(op("st-gr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    assert!(p.admit(op("st-gr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).is_err());
+    let _ = p.run(op("st-gr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    assert!(p.run(op("st-gr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
 }
