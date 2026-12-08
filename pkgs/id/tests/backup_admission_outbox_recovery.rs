@@ -126,7 +126,7 @@ fn backup_upload_outbox_failure_recovers_on_retry() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(3);
-    let sig = sign_upload(&alice, 1, &blob);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     let out = admission
@@ -150,6 +150,6 @@ fn backup_upload_outbox_failure_recovers_on_retry() {
     assert_eq!(count.load(Ordering::SeqCst), 0);
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
