@@ -136,12 +136,12 @@ fn incomplete_ceremony_resumes_with_same_key() {
 
     let mut resumed = incomplete.resume();
     assert_eq!(resumed.stage(), CeremonyStage::KeyHeld);
-    resumed.attest_variant(CustodyVariant::UserHeld).unwrap();
+    resumed.attest_variant(CustodyVariant::B).unwrap();
     let typed = {
         let shown = resumed.show_codes(&mut entropy).unwrap();
         shown.codes.code(shown.challenge).canonical().to_owned()
     };
     resumed.prove_transcription(&typed).unwrap();
-    let published_id = resumed.publish(AdvisoryDay::from_unix_secs(DAY)).unwrap();
+    let published_id = resumed.publish(AdvisoryDay::containing(DAY)).unwrap();
     assert_eq!(published_id, expected_id);
 }
