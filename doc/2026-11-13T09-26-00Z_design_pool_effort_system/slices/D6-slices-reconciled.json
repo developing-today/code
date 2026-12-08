@@ -36,42 +36,18 @@
   "shared_contracts_needed": [
     {
       "id": "decision-leg-vocabulary",
-      "owners": [
-        "D5",
-        "D6"
-      ],
-      "blocks": [
-        "D6-S1",
-        "D6-S2",
-        "D6-S3",
-        "D6-S4",
-        "D6-S5"
-      ]
+      "owners": ["D5", "D6"],
+      "blocks": ["D6-S1", "D6-S2", "D6-S3", "D6-S4", "D6-S5"]
     },
     {
       "id": "outcome-feedback-storage",
-      "owners": [
-        "D3",
-        "D6"
-      ],
-      "blocks": [
-        "D6-S6",
-        "D6-S8",
-        "D6-S14",
-        "D6-S15",
-        "D6-S19",
-        "D6-S24",
-        "D3-S11"
-      ]
+      "owners": ["D3", "D6"],
+      "blocks": ["D6-S6", "D6-S8", "D6-S14", "D6-S15", "D6-S19", "D6-S24", "D3-S11"]
     },
     {
       "id": "trailer-join-under-squash",
-      "owners": [
-        "D6"
-      ],
-      "blocks": [
-        "D6-S9"
-      ]
+      "owners": ["D6"],
+      "blocks": ["D6-S9"]
     }
   ],
   "slices": [
@@ -82,10 +58,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.1-4.2",
-        "Q2"
-      ],
+      "design_refs": ["D6 §4.1-4.2", "Q2"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -113,9 +86,7 @@
         "packages/core/src/database/migration/<ts>_decision_record.ts (new)",
         "packages/core/src/database/schema.gen.ts (regenerated)"
       ],
-      "tests": [
-        "packages/core/test/database/decision-record.test.ts (new)"
-      ],
+      "tests": ["packages/core/test/database/decision-record.test.ts (new)"],
       "oracle": "Migration applies on a copy of the DB; the eight §4.2 invariants hold on fixtures; the append-only triggers abort UPDATE and DELETE.",
       "dependencies": [
         {
@@ -148,9 +119,7 @@
       "version": "V2",
       "tier": "important",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.2 prompt rule"
-      ],
+      "design_refs": ["D6 §4.2 prompt rule"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -167,12 +136,8 @@
           "note": "Decision config exists (D5-S01); it carries no prompt id/version/sha256."
         }
       ],
-      "owned_paths": [
-        "packages/core/src/database/migration/<ts>_decision_record.ts (shared with S1)"
-      ],
-      "tests": [
-        "packages/core/test/database/decision-prompt-version.test.ts (new)"
-      ],
+      "owned_paths": ["packages/core/src/database/migration/<ts>_decision_record.ts (shared with S1)"],
+      "tests": ["packages/core/test/database/decision-prompt-version.test.ts (new)"],
       "oracle": "Same (prompt_id, version) with a different sha256 is refused and the LLM leg records not-configured.",
       "dependencies": [
         {
@@ -186,10 +151,7 @@
       ],
       "status": "blocked-on-D5-executor-contract",
       "blocked_reason": "No decider prompt is loaded by any current executor; the prompt id source belongs to D5.",
-      "statements": [
-        "brief §6 mark record for time-since-inject",
-        "supp §9 prompt with version and date"
-      ],
+      "statements": ["brief §6 mark record for time-since-inject", "supp §9 prompt with version and date"],
       "deferred_actions": [],
       "publication": null
     },
@@ -200,10 +162,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.2 write path",
-        "§7.3"
-      ],
+      "design_refs": ["D6 §4.2 write path", "§7.3"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -220,12 +179,8 @@
           "note": "Only route_decision exists beside route_attempt; there is no decision_record, decision_leg or decision_prompt_version table or migration."
         }
       ],
-      "owned_paths": [
-        "packages/core/src/decision/record.ts (new)"
-      ],
-      "tests": [
-        "packages/core/test/decision/record.test.ts (new)"
-      ],
+      "owned_paths": ["packages/core/src/decision/record.ts (new)"],
+      "tests": ["packages/core/test/decision/record.test.ts (new)"],
       "oracle": "One transaction writes prompt version, record and all legs; a crash mid-decision leaves no rows.",
       "dependencies": [
         {
@@ -255,9 +210,7 @@
       "version": "V2",
       "tier": "important",
       "kind": "test",
-      "design_refs": [
-        "D6 §4.2 invariants"
-      ],
+      "design_refs": ["D6 §4.2 invariants"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -267,12 +220,8 @@
           "note": "Only route_decision exists beside route_attempt; there is no decision_record, decision_leg or decision_prompt_version table or migration."
         }
       ],
-      "owned_paths": [
-        "packages/core/src/decision/record-guard.ts (new)"
-      ],
-      "tests": [
-        "packages/core/test/decision/record-guard.property.test.ts (new)"
-      ],
+      "owned_paths": ["packages/core/src/decision/record-guard.ts (new)"],
+      "tests": ["packages/core/test/decision/record-guard.property.test.ts (new)"],
       "oracle": "The eight invariants are checked on generated decisions; mutation is rejected.",
       "dependencies": [
         {
@@ -286,10 +235,7 @@
       ],
       "status": "blocked-on-D5-executor-contract",
       "blocked_reason": "Follows S1/S3.",
-      "statements": [
-        "supp §4 invalid-JSON path",
-        "AD7 append-only"
-      ],
+      "statements": ["supp §4 invalid-JSON path", "AD7 append-only"],
       "deferred_actions": [],
       "publication": null
     },
@@ -300,9 +246,7 @@
       "version": "V2",
       "tier": "important",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.7"
-      ],
+      "design_refs": ["D6 §4.7"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -319,12 +263,8 @@
           "note": "route.decision.list is limit-only; readers (aggregator, D3) use server APIs, not opencode.db."
         }
       ],
-      "owned_paths": [
-        "packages/core/src/decision/record.ts (shared with S3)"
-      ],
-      "tests": [
-        "packages/core/test/decision/record-privacy.test.ts (new)"
-      ],
+      "owned_paths": ["packages/core/src/decision/record.ts (shared with S3)"],
+      "tests": ["packages/core/test/decision/record-privacy.test.ts (new)"],
       "oracle": "Writer has no request-body parameter; secrets and error bodies never reach decision rows; CHECK bounds reject oversize JSON.",
       "dependencies": [
         {
@@ -334,10 +274,7 @@
       ],
       "status": "blocked-on-D5-executor-contract",
       "blocked_reason": "Bounds live in the writer and DDL of S1/S3.",
-      "statements": [
-        "supp §3 caller/callee gauges (privacy half)",
-        "privacy and size (inferred)"
-      ],
+      "statements": ["supp §3 caller/callee gauges (privacy half)", "privacy and size (inferred)"],
       "deferred_actions": [],
       "publication": null
     },
@@ -348,11 +285,7 @@
       "version": "V2",
       "tier": "important",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.3",
-        "Q1",
-        "Q9"
-      ],
+      "design_refs": ["D6 §4.3", "Q1", "Q9"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -369,13 +302,8 @@
           "note": "#2072 hot-list attribution projection; not the D6 outcome ledger."
         }
       ],
-      "owned_paths": [
-        "pkgs/fleet (fleet outcome rate verb, new)",
-        "fleet-platform Turso table (new)"
-      ],
-      "tests": [
-        "fleet CLI argument-contract tests (new)"
-      ],
+      "owned_paths": ["pkgs/fleet (fleet outcome rate verb, new)", "fleet-platform Turso table (new)"],
+      "tests": ["fleet CLI argument-contract tests (new)"],
       "oracle": "Two gauges are never netted; the current view is latest per (decision, role, rater); writes are idempotent by fbk_ id through the outbox.",
       "dependencies": [
         {
@@ -404,12 +332,7 @@
       "version": "V2",
       "tier": "crucial",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.5",
-        "§4.9 projection rule",
-        "Q4",
-        "Q5"
-      ],
+      "design_refs": ["D6 §4.5", "§4.9 projection rule", "Q4", "Q5"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -438,17 +361,12 @@
         "pm-stack/aggregator/src/outcome-labels.ts (new loader/validator)",
         "pm-stack/aggregator/test/outcome-labels.test.ts (new)"
       ],
-      "tests": [
-        "pm-stack/aggregator/test/outcome-labels.test.ts (new)"
-      ],
+      "tests": ["pm-stack/aggregator/test/outcome-labels.test.ts (new)"],
       "oracle": "The file carries a version and exactly the 34 labels in the D6 §4.5 table (the prose says thirty-three; the table has 34: 12 lifecycle, 7 impact, 15 judgement) with polarity, group, definition, detection and automatic rule; names are unique; positive and neutral labels carry no severity; the default project:true set is caused-incident, data-loss, pr-reverted, misunderstood, duplicate-work; provisional thresholds are marked provisional; an unknown label is refused with the registry version in the error.",
       "dependencies": [],
       "status": "ready",
       "blocked_reason": "",
-      "statements": [
-        "supp §5 outcome vocabulary (every label)",
-        "brief §6 group by any tag or label (registry half)"
-      ],
+      "statements": ["supp §5 outcome vocabulary (every label)", "brief §6 group by any tag or label (registry half)"],
       "deferred_actions": [
         "Label meanings are D6-owned on both sides of the D3 boundary, so this slice needs no storage decision. Thresholds for rework (14 days, 50 % overlap) and the Q4 bands stay provisional until V3 data exists."
       ],
@@ -468,10 +386,7 @@
       "version": "V2",
       "tier": "important",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.5 automatic rules",
-        "§4.9"
-      ],
+      "design_refs": ["D6 §4.5 automatic rules", "§4.9"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -481,12 +396,8 @@
           "note": "Schedules are registered here; no outcome sweep is listed."
         }
       ],
-      "owned_paths": [
-        "pkgs/fleet (fleet outcome sweep verb, new)"
-      ],
-      "tests": [
-        "sweep fixture tests over recorded gh JSON (new)"
-      ],
+      "owned_paths": ["pkgs/fleet (fleet outcome sweep verb, new)"],
+      "tests": ["sweep fixture tests over recorded gh JSON (new)"],
       "oracle": "Each automatic rule fires on its fixture and only there; reruns write no duplicates.",
       "dependencies": [
         {
@@ -500,11 +411,7 @@
       ],
       "status": "blocked-on-shared-storage-contract",
       "blocked_reason": "Needs a sink table; see D6-S6.",
-      "statements": [
-        "supp §5 outcome vocabulary",
-        "supp §5 feedback from PRs and issues",
-        "standing rule gh only"
-      ],
+      "statements": ["supp §5 outcome vocabulary", "supp §5 feedback from PRs and issues", "standing rule gh only"],
       "deferred_actions": [],
       "publication": null
     },
@@ -515,10 +422,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.8",
-        "Q3"
-      ],
+      "design_refs": ["D6 §4.8", "Q3"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -535,12 +439,8 @@
           "note": "Squash and merge commits are both allowed, and most recent first-parent commits on main are squash merges, so per-commit trailers do not survive unless they are in the squash message."
         }
       ],
-      "owned_paths": [
-        "fleet worktree hook (path to confirm)"
-      ],
-      "tests": [
-        "hook test (new)"
-      ],
+      "owned_paths": ["fleet worktree hook (path to confirm)"],
+      "tests": ["hook test (new)"],
       "oracle": "Trailers survive the merge method actually used on main.",
       "dependencies": [
         {
@@ -550,10 +450,7 @@
       ],
       "status": "blocked-source-contract",
       "blocked_reason": "The design assumes merge commits only; current main mostly squash-merges. Decide whether trailers go in the squash message or the PR body is the join of record before building the hook.",
-      "statements": [
-        "supp §5 linkage item to decision",
-        "standing rule merge commits"
-      ],
+      "statements": ["supp §5 linkage item to decision", "standing rule merge commits"],
       "deferred_actions": [],
       "publication": null
     },
@@ -564,9 +461,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.6 link table"
-      ],
+      "design_refs": ["D6 §4.6 link table"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -576,19 +471,13 @@
           "note": "session_v2 has parent_id and a JSON metadata column; no task key is written into metadata today."
         }
       ],
-      "owned_paths": [
-        "launcher path to confirm"
-      ],
-      "tests": [
-        "launcher test (new)"
-      ],
+      "owned_paths": ["launcher path to confirm"],
+      "tests": ["launcher test (new)"],
       "oracle": "A claimed task's session carries metadata.task equal to the queue task ref.",
       "dependencies": [],
       "status": "needs-source-check",
       "blocked_reason": "session_v2.metadata exists, but the launcher that starts claimed sessions was not located in this pass.",
-      "statements": [
-        "supp §5 linkage task to session"
-      ],
+      "statements": ["supp §5 linkage task to session"],
       "deferred_actions": [],
       "publication": null
     },
@@ -599,10 +488,7 @@
       "version": "V2",
       "tier": "important",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.6 metrics table",
-        "Q12"
-      ],
+      "design_refs": ["D6 §4.6 metrics table", "Q12"],
       "current_sources": [
         {
           "repo": "developing-today-forks/opencode",
@@ -612,12 +498,8 @@
           "note": "session.activity is aggregate-only (see D3 current_source_contracts session-read)."
         }
       ],
-      "owned_paths": [
-        "pm-stack/aggregator/src/session-metrics.ts (new)"
-      ],
-      "tests": [
-        "pm-stack/aggregator/test/session-metrics.test.ts (new)"
-      ],
+      "owned_paths": ["pm-stack/aggregator/src/session-metrics.ts (new)"],
+      "tests": ["pm-stack/aggregator/test/session-metrics.test.ts (new)"],
       "oracle": "Pure functions over row fixtures produce each §4.6 metric with n.",
       "dependencies": [
         {
@@ -627,10 +509,7 @@
       ],
       "status": "blocked-source-contract",
       "blocked_reason": "Row-level session and message events are not readable through the current API; same blocker as D3-S1.",
-      "statements": [
-        "brief §5 per-session data",
-        "supp §5 per-session metrics"
-      ],
+      "statements": ["brief §5 per-session data", "supp §5 per-session metrics"],
       "deferred_actions": [],
       "publication": null
     },
@@ -641,10 +520,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.9",
-        "Q6"
-      ],
+      "design_refs": ["D6 §4.9", "Q6"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -654,12 +530,8 @@
           "note": "trail_add appears only in design docs in code and nowhere in the fork; its shipping repo is unknown."
         }
       ],
-      "owned_paths": [
-        "unknown until Q6"
-      ],
-      "tests": [
-        "tool test (new)"
-      ],
+      "owned_paths": ["unknown until Q6"],
+      "tests": ["tool test (new)"],
       "oracle": "The tool calls the same writer as fleet outcome report.",
       "dependencies": [
         {
@@ -669,9 +541,7 @@
       ],
       "status": "blocked-open-question",
       "blocked_reason": "Q6 is unresolved: no repo in scope ships trail_add.",
-      "statements": [
-        "supp §5 every session can report"
-      ],
+      "statements": ["supp §5 every session can report"],
       "deferred_actions": [],
       "publication": null
     },
@@ -682,10 +552,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "docs",
-      "design_refs": [
-        "D6 §2.3",
-        "Appendix A"
-      ],
+      "design_refs": ["D6 §2.3", "Appendix A"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -695,13 +562,8 @@
           "note": "7,981 bytes against the 8,000-byte budget; the design measured 7,493, so its ~260-byte pointer no longer fits."
         }
       ],
-      "owned_paths": [
-        "AGENTS.md",
-        "doc/agents/outcome-reporting.md (new)"
-      ],
-      "tests": [
-        "scripts/research_workflow.py check"
-      ],
+      "owned_paths": ["AGENTS.md", "doc/agents/outcome-reporting.md (new)"],
+      "tests": ["scripts/research_workflow.py check"],
       "oracle": "Budget check passes with the pointer in place.",
       "dependencies": [
         {
@@ -711,10 +573,7 @@
       ],
       "status": "blocked-dependency",
       "blocked_reason": "The commands it documents do not exist, and the index has no room without trimming other guidance.",
-      "statements": [
-        "supp §5 every session can report",
-        "AGENTS.md budget"
-      ],
+      "statements": ["supp §5 every session can report", "AGENTS.md budget"],
       "deferred_actions": [],
       "publication": null
     },
@@ -725,9 +584,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.10"
-      ],
+      "design_refs": ["D6 §4.10"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -737,12 +594,8 @@
           "note": "renderItem exists; no review panel."
         }
       ],
-      "owned_paths": [
-        "pm-stack/aggregator/src (item view)"
-      ],
-      "tests": [
-        "render tests (new)"
-      ],
+      "owned_paths": ["pm-stack/aggregator/src (item view)"],
+      "tests": ["render tests (new)"],
       "oracle": "Label picker reads the registry; writes go through the shared writer.",
       "dependencies": [
         {
@@ -756,9 +609,7 @@
       ],
       "status": "blocked-on-shared-storage-contract",
       "blocked_reason": "Needs the sink.",
-      "statements": [
-        "supp §8 review one item and standalone"
-      ],
+      "statements": ["supp §8 review one item and standalone"],
       "deferred_actions": [],
       "publication": null
     },
@@ -769,10 +620,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.10",
-        "Appendix B"
-      ],
+      "design_refs": ["D6 §4.10", "Appendix B"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -782,12 +630,8 @@
           "note": "Ranking pattern exists; no /review page or review_set table."
         }
       ],
-      "owned_paths": [
-        "pm-stack/aggregator/src (review page, new)"
-      ],
-      "tests": [
-        "review-set tests (new)"
-      ],
+      "owned_paths": ["pm-stack/aggregator/src (review page, new)"],
+      "tests": ["review-set tests (new)"],
       "oracle": "Membership is append-only; current membership is the latest action per item.",
       "dependencies": [
         {
@@ -801,9 +645,7 @@
       ],
       "status": "blocked-on-shared-storage-contract",
       "blocked_reason": "Needs the sink.",
-      "statements": [
-        "supp §8 sets and multiple sets"
-      ],
+      "statements": ["supp §8 sets and multiple sets"],
       "deferred_actions": [],
       "publication": null
     },
@@ -814,9 +656,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.10"
-      ],
+      "design_refs": ["D6 §4.10"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -840,19 +680,13 @@
           "note": "Weekly history exists."
         }
       ],
-      "owned_paths": [
-        "pm-stack/aggregator/src/search-view.ts"
-      ],
-      "tests": [
-        "pm-stack/aggregator/test (new filter tests)"
-      ],
+      "owned_paths": ["pm-stack/aggregator/src/search-view.ts"],
+      "tests": ["pm-stack/aggregator/test (new filter tests)"],
       "oracle": "Each filter returns exactly the terminal fixtures it names.",
       "dependencies": [],
       "status": "needs-source-check",
       "blocked_reason": "Independent of D6 storage, but the terminal definition and the roadmap annotation source were not verified in this pass. Candidate for the next ready slice.",
-      "statements": [
-        "supp §8 search terminal items"
-      ],
+      "statements": ["supp §8 search terminal items"],
       "deferred_actions": [],
       "publication": null
     },
@@ -863,10 +697,7 @@
       "version": "V2",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.10 reprioritize rule",
-        "Q14"
-      ],
+      "design_refs": ["D6 §4.10 reprioritize rule", "Q14"],
       "current_sources": [
         {
           "repo": "developing-today/code",
@@ -890,19 +721,13 @@
           "note": "events and task_history (from_priority, to_priority, actor) already record the change."
         }
       ],
-      "owned_paths": [
-        "pm-stack/aggregator/src/queue-view.ts (priority control only)"
-      ],
-      "tests": [
-        "queue-view test (new)"
-      ],
+      "owned_paths": ["pm-stack/aggregator/src/queue-view.ts (priority control only)"],
+      "tests": ["queue-view test (new)"],
       "oracle": "The /queue control calls the existing verb and shows the recorded actor and reason.",
       "dependencies": [],
       "status": "superseded-in-part",
       "blocked_reason": "The verb, audit rows and GitHub sync the design asked for already exist; only a /queue UI control remains, and label-adding needs D6-S7/S8.",
-      "statements": [
-        "supp §8 review queued work, reprioritize, add labels"
-      ],
+      "statements": ["supp §8 review queued work, reprioritize, add labels"],
       "deferred_actions": [],
       "publication": null
     },
@@ -913,17 +738,10 @@
       "version": "V3",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §5.1",
-        "§7.3"
-      ],
+      "design_refs": ["D6 §5.1", "§7.3"],
       "current_sources": [],
-      "owned_paths": [
-        "D3 export manifest"
-      ],
-      "tests": [
-        "export fixture tests"
-      ],
+      "owned_paths": ["D3 export manifest"],
+      "tests": ["export fixture tests"],
       "oracle": "Every D6 table appears in the manifest with its schema_version.",
       "dependencies": [
         {
@@ -941,9 +759,7 @@
       ],
       "status": "deferred-V3",
       "blocked_reason": "V3 and blocked on D3 export and D6 tables.",
-      "statements": [
-        "brief §9 extend the stats pipeline"
-      ],
+      "statements": ["brief §9 extend the stats pipeline"],
       "deferred_actions": [],
       "publication": null
     },
@@ -954,16 +770,10 @@
       "version": "V3",
       "tier": "useful",
       "kind": "test",
-      "design_refs": [
-        "D6 §5.1"
-      ],
+      "design_refs": ["D6 §5.1"],
       "current_sources": [],
-      "owned_paths": [
-        "CI on main"
-      ],
-      "tests": [
-        "drift check"
-      ],
+      "owned_paths": ["CI on main"],
+      "tests": ["drift check"],
       "oracle": "CI on main reports any label in one of the three places and not the others.",
       "dependencies": [
         {
@@ -977,9 +787,7 @@
       ],
       "status": "deferred-V3",
       "blocked_reason": "Only one of the three places (the registry) can exist now; the S7 validator covers the registry's own shape.",
-      "statements": [
-        "standing rule CI on main"
-      ],
+      "statements": ["standing rule CI on main"],
       "deferred_actions": [],
       "publication": null
     },
@@ -990,18 +798,10 @@
       "version": "V3",
       "tier": "useful",
       "kind": "implement",
-      "design_refs": [
-        "D6 §4.7",
-        "Q8",
-        "Q11"
-      ],
+      "design_refs": ["D6 §4.7", "Q8", "Q11"],
       "current_sources": [],
-      "owned_paths": [
-        "retention job (path to confirm)"
-      ],
-      "tests": [
-        "retention fixture tests"
-      ],
+      "owned_paths": ["retention job (path to confirm)"],
+      "tests": ["retention fixture tests"],
       "oracle": "Blob samples older than 14 days are removed; the measured size is recorded.",
       "dependencies": [
         {
@@ -1015,9 +815,7 @@
       ],
       "status": "deferred-V3",
       "blocked_reason": "Nothing to measure until rows exist.",
-      "statements": [
-        "privacy and size (inferred)"
-      ],
+      "statements": ["privacy and size (inferred)"],
       "deferred_actions": [],
       "publication": null
     }
