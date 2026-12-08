@@ -31,9 +31,25 @@ Only D3-S5 is issue-ready: [#20124](https://github.com/developing-today/code/iss
 
 The producer issues #9373 and #9374 are closed and their versioned ledgers are already read by the aggregator; their D3 fact-store integration remains tied to the row-level source contract. D3-S3/S7 are deferred because AA price data is host-local and unversioned and D1 pool overlays are still in progress. D3-S11 names the shared boundary explicitly: D3 owns outcome/link storage shapes, D6 owns outcome meanings and capture, and D5/D6 own `decision_record`; the existing #2072 `outcome-attribution.ts` shape is separate. D3-S14 remains contingent until a concrete consumer path exists. No D3 issue was opened for live research, provider probes, or unversioned local data.
 
+## D6 current-source map
+
+[`slices/D6-slices-reconciled.json`](../slices/D6-slices-reconciled.json) maps the 20 D6 slice IDs that the preserved outcomes-and-review design names (S1-S17, S19, S23, S24) against code main `4244cd6d4f47495758279b1aafc1f2456599a1aa` and OpenCode fork main `c1f71845d2deca77f6c99d8d8c1f83fa97edd2c0`. The design says it wrote `slices/D6-slices.json`, but that file is not on the #19507 head, so the list is rebuilt from the design text; S18 and S20-S22 are never named and are not invented.
+
+Only D6-S7, the outcome label registry, is issue-ready: [#20677](https://github.com/developing-today/code/issues/20677) and live task `27869` were created together in `repo-health-code-pilot`. Label meanings are D6-owned on both sides of the D3 boundary, so the registry needs no storage decision. The design prose says thirty-three labels; its table lists 34, and the issue follows the table.
+
+What the current sources changed:
+
+- **Decision record (S1-S5):** the fork has `route_decision` and `route_attempt` only. D5-S02's `pool-walk.ts` records a different leg-outcome vocabulary from D6's `decision_leg.outcome`, and no D5 executor slice that writes records exists. These wait on one D5/D6 leg vocabulary.
+- **Feedback and outcome storage (S6, S8, S14, S15, S19, S24):** D3's map claims `fact_outcome`/`fact_link`/`fact_feedback` storage; the D6 design defines its own Turso tables. One storage contract must be chosen, and D3-S11 waits on the same choice.
+- **Reprioritize (S17):** `repo-queue reprioritize`, its broker validation, `task_history` priority rows and GitHub sync already exist. Only a `/queue` control remains.
+- **Trailers (S9):** main mostly squash-merges, so the design's merge-commit premise is out of date.
+- **AGENTS.md pointer (S13):** the index is 7,981 of 8,000 bytes, so the pointer no longer fits, and the commands it would document do not exist.
+- **`outcome_report` tool (S12):** no in-scope repo ships `trail_add`, so Q6 stays open.
+- **Search filters (S16):** independent of D6 storage and the likely next ready slice once the terminal definition and roadmap annotation source are checked.
+
 ## Remaining work
 
-This is one staged slice, not completion of #20096 or #9399. The other 306 source rows remain outside this receipt, including rows whose historical references need live-state review. D2-S5 is mapped and queue-covered; the other D2 probes, trial, and dependent slices remain deferred as recorded in the map. Next reconcile D6 against a settled D3/D5 outcome contract, then continue the remaining statement reconciliation. Keep #19507 open/draft and #9399 open under its epic guard until their remaining acceptance criteria are met.
+This is one staged slice, not completion of #20096 or #9399. The other 306 source rows remain outside this receipt, including rows whose historical references need live-state review. D2-S5 is mapped and queue-covered; the other D2 probes, trial, and dependent slices remain deferred as recorded in the map. D6 is now mapped; its remaining slices wait on the D5/D6 leg vocabulary and the D3/D6 storage contract recorded in the D6 map. Next continue the remaining statement reconciliation. Keep #19507 open/draft and #9399 open under its epic guard until their remaining acceptance criteria are met.
 
 ## Verification
 
@@ -45,6 +61,8 @@ This is one staged slice, not completion of #20096 or #9399. The other 306 sourc
 - A source comparison verifies all 366 IDs are unique, the receipt's IDs and exact phrases match the source inventory, and all receipt mappings point to D1/D4 issue and queue records.
 - D2 source paths were read at the three heads recorded above; D2-S5 issue #3189 is linked to live task 27619.
 - D3 API and producer paths were read at the source heads in the map; D3-S5 issue #20124 is linked to live task 27626.
+- `python3 -m json.tool doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D6-slices-reconciled.json`
+- D6 source paths were read at the two heads in the D6 map; D6-S7 issue #20677 is linked to live task 27869.
 - `git diff --check`
 
 No runtime code, provider calls, settings, or historical design branch were changed.

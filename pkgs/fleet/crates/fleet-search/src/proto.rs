@@ -29,11 +29,15 @@ use std::collections::BTreeMap;
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
-    Shareable,
+    #[serde(rename = "shareable")]
+    Public,
     #[default]
-    Personal,
-    LocalOnly,
-    SecretBearing,
+    #[serde(rename = "personal")]
+    Internal,
+    #[serde(rename = "local-only")]
+    Private,
+    #[serde(rename = "secret-bearing")]
+    Sensitive,
 }
 
 impl Sensitivity {
@@ -43,30 +47,30 @@ impl Sensitivity {
     /// and `name` below.
     pub fn from_cli_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "public" | "shareable" => Some(Sensitivity::Shareable),
-            "internal" | "personal" => Some(Sensitivity::Personal),
-            "private" | "local-only" => Some(Sensitivity::LocalOnly),
-            "sensitive" | "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "public" | "shareable" => Some(Sensitivity::Public),
+            "internal" | "personal" => Some(Sensitivity::Internal),
+            "private" | "local-only" => Some(Sensitivity::Private),
+            "sensitive" | "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
 
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "shareable" => Some(Sensitivity::Shareable),
-            "personal" => Some(Sensitivity::Personal),
-            "local-only" => Some(Sensitivity::LocalOnly),
-            "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "shareable" => Some(Sensitivity::Public),
+            "personal" => Some(Sensitivity::Internal),
+            "local-only" => Some(Sensitivity::Private),
+            "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Sensitivity::Shareable => "shareable",
-            Sensitivity::Personal => "personal",
-            Sensitivity::LocalOnly => "local-only",
-            Sensitivity::SecretBearing => "secret-bearing",
+            Sensitivity::Public => "shareable",
+            Sensitivity::Internal => "personal",
+            Sensitivity::Private => "local-only",
+            Sensitivity::Sensitive => "secret-bearing",
         }
     }
 }
@@ -220,6 +224,16 @@ fn default_embedder() -> String {
     "auto".to_string()
 }
 
+fn default_shard_top_k() -> usize {
+    100
+}
+fn default_global_top_k() -> usize {
+    100
+}
+fn default_rrf_k() -> usize {
+    10
+}
+
 /// A search job submission — the complete one-shot CLI search
 /// surface translated to the wire (atlas-proto's `SearchRequest`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -245,6 +259,14 @@ pub struct SearchRequest {
     /// design maximum of 400 (the CLI validates before submitting).
     #[serde(default = "default_pool")]
     pub pool: usize,
+    /// #5774: supported retrieval controls, flattened with atlas-proto's names.
+    /// Defaults mirror query-parameters-v1.json; CLI parity tests pin the mirror.
+    #[serde(default = "default_shard_top_k")]
+    pub shard_top_k: usize,
+    #[serde(default = "default_global_top_k")]
+    pub global_top_k: usize,
+    #[serde(default = "default_rrf_k")]
+    pub rrf_k: usize,
     #[serde(default)]
     pub group_by_session: bool,
     #[serde(default)]
@@ -297,6 +319,9 @@ impl Default for SearchRequest {
             corpora: Vec::new(),
             k: default_k(),
             pool: default_pool(),
+            shard_top_k: default_shard_top_k(),
+            global_top_k: default_global_top_k(),
+            rrf_k: default_rrf_k(),
             group_by_session: false,
             expand: 0,
             with_message: false,
@@ -413,10 +438,10 @@ mod tests {
     #[test]
     fn sensitivity_names_match_atlas_proto() {
         for (name, want) in [
-            ("shareable", Sensitivity::Shareable),
-            ("personal", Sensitivity::Personal),
-            ("local-only", Sensitivity::LocalOnly),
-            ("secret-bearing", Sensitivity::SecretBearing),
+            ("shareable", Sensitivity::Public),
+            ("personal", Sensitivity::Internal),
+            ("local-only", Sensitivity::Private),
+            ("secret-bearing", Sensitivity::Sensitive),
         ] {
             assert_eq!(Sensitivity::from_name(name), Some(want));
             assert_eq!(want.name(), name);
@@ -432,7 +457,7 @@ mod tests {
         // pool=100 / scan on the wire.
         let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
         assert_eq!(req.mode, SearchMode::Hybrid);
-        assert_eq!(req.ceiling, Sensitivity::Personal);
+        assert_eq!(req.ceiling, Sensitivity::Internal);
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
         assert_eq!(req.vector_backend, VectorBackend::Scan);

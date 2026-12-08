@@ -26,6 +26,7 @@ use crate::{
 };
 
 mod announce;
+mod join;
 mod journal;
 mod manifest_apply;
 mod owner;
@@ -649,6 +650,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
         WorldCommand::Contract {
             check: None,
             check_suite: None,
+            ..
         } => {
             print!("{}", id_worlds::shell_contract::SHELL_CONTRACT_JSON);
             Ok(())
@@ -656,6 +658,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
         WorldCommand::Contract {
             check: Some(path),
             check_suite: None,
+            ..
         } => {
             let text = if path.as_os_str() == "-" {
                 std::io::read_to_string(std::io::stdin()).context("read transcript")?
@@ -670,14 +673,22 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
         WorldCommand::Contract {
             check: None,
             check_suite: Some(path),
+            json,
         } => {
-            let report = check_suite_file(&path)?;
+            let report = check_suite_file(&path, json)?;
             println!("{report}");
+            if json {
+                let value: serde_json::Value = serde_json::from_str(&report)?;
+                if value["passed"] != true {
+                    bail!("JSON conformance run contains a failed or unrecorded shell");
+                }
+            }
             Ok(())
         }
         WorldCommand::Contract {
             check: Some(_),
             check_suite: Some(_),
+            ..
         } => {
             bail!("--check and --check-suite cannot be combined");
         }
@@ -709,15 +720,21 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 world,
                 addrs,
                 no_relay,
-                ..
+                module_hash,
+                release_identity,
             } = args;
             let (endpoint, mut client) = connect(&node, &addrs, no_relay, world.as_deref()).await?;
+            let given = join::given_module(module_hash, release_identity);
+            let module = match join::bound_module(&mut client, &capability, given).await {
+                Ok(module) => module,
+                Err(error) => {
+                    client.close();
+                    endpoint.close().await;
+                    return Err(error);
+                }
+            };
             client
-                .send_json(&serde_json::json!({
-                    "type": "join",
-                    "capability": capability,
-                    "after": 0,
-                }))
+                .send_json(&join::join_frame(&capability, Some(0), module.as_ref()))
                 .await?;
             let deadline =
                 tokio::time::Instant::now() + std::time::Duration::from_secs(seconds.max(1));
@@ -1006,22 +1023,27 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 no_relay,
                 via,
                 ssh_host_key,
-                ..
+                module_hash,
+                release_identity,
             } = args;
-            let join = serde_json::json!({
-                "type": "join",
-                "capability": capability,
-                "after": after,
-            });
-            // The same routed bytes on every transport.
-            let first = id_worlds::world_net::route_frame(&join, world.as_deref());
+            let given = join::given_module(module_hash, release_identity);
             match via {
                 WorldVia::Iroh => {
                     if ssh_host_key.is_some() {
                         bail!("--ssh-host-key needs --via ssh");
                     }
-                    let (endpoint, client) =
+                    let (endpoint, mut client) =
                         connect(&node, &addrs, no_relay, world.as_deref()).await?;
+                    let module = match join::bound_module(&mut client, &capability, given).await {
+                        Ok(module) => module,
+                        Err(error) => {
+                            client.close();
+                            endpoint.close().await;
+                            return Err(error);
+                        }
+                    };
+                    let join = join::join_frame(&capability, after, module.as_ref());
+                    let first = id_worlds::world_net::route_frame(&join, world.as_deref());
                     let (conn, send, recv) = client.into_parts();
                     let (replay, presenter) = terminal_probe(command_mode).await;
                     let presenter = if json { None } else { presenter };
@@ -1044,6 +1066,10 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     if !addrs.is_empty() || no_relay {
                         bail!("--addr and --no-relay apply to --via iroh only");
                     }
+                    // The SSH gateway binds the join to its active
+                    // module itself; a given module is still named.
+                    let join = join::join_frame(&capability, after, given.as_ref());
+                    let first = id_worlds::world_net::route_frame(&join, world.as_deref());
                     join_over_ssh(&node, ssh_host_key, &first, command_mode, json, &capability)
                         .await
                 }
@@ -1914,29 +1940,77 @@ fn check_contract(text: &str) -> Result<String> {
 ///
 /// Fails on an unreadable or invalid manifest, or with the full
 /// report as the error when any shell fails the suite.
-fn check_suite_file(path: &std::path::Path) -> Result<String> {
-    use id_worlds::shell_contract::{SessionSource, ShellSuite, SuiteEntry, check_suite};
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("read suite manifest {}", path.display()))?;
-    let suite = ShellSuite::parse(&text).map_err(anyhow::Error::msg)?;
+fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String> {
+    use id_worlds::shell_contract::{
+        PublicShellSuite, SessionSource, ShellSuite, SuiteEntry, check_suite,
+    };
+    let manifest_bytes =
+        std::fs::read(path).with_context(|| format!("read suite manifest {}", path.display()))?;
+    let text = std::str::from_utf8(&manifest_bytes)
+        .with_context(|| format!("suite manifest {} is not UTF-8", path.display()))?;
+    let manifest_value: serde_json::Value =
+        id_core::json_unique::from_slice_without_duplicate_keys(&manifest_bytes)
+            .context("parse suite manifest for report")?;
     let contract =
         id_worlds::shell_contract::ShellContract::embedded().map_err(anyhow::Error::msg)?;
+    let (suite, profile) = if manifest_value["suite"] == "id-shell-conformance-suite" {
+        let public = PublicShellSuite::parse(&text, contract).map_err(anyhow::Error::msg)?;
+        (public.as_shell_suite(), "strict-public/v1")
+    } else {
+        (
+            ShellSuite::parse(&text).map_err(anyhow::Error::msg)?,
+            "legacy",
+        )
+    };
     let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let loaded: Vec<Option<Result<String, String>>> = suite
+    let workflow_evidence_report = if profile == "strict-public/v1" {
+        let relative = manifest_value["workflow_evidence"]
+            .as_str()
+            .context("strict public suite has no workflow_evidence path")?;
+        let evidence_bytes = std::fs::read(base.join(relative))
+            .with_context(|| format!("read workflow evidence {relative}"))?;
+        let evidence_text = std::str::from_utf8(&evidence_bytes)
+            .with_context(|| format!("workflow evidence {relative} is not UTF-8"))?;
+        let evidence = id_worlds::shell_contract::PublicWorkflowEvidence::parse(evidence_text)
+            .map_err(anyhow::Error::msg)?;
+        Some(serde_json::json!({
+            "path": relative,
+            "digest": {"algorithm": "blake3", "value": blake3::hash(&evidence_bytes).to_hex().to_string()},
+            "checks": evidence.cases.iter().map(|case| serde_json::json!({
+                "id": case.id,
+                "outcome": "unverified",
+                "expected": case.expected,
+                "evidence": case.evidence,
+            })).collect::<Vec<_>>(),
+        }))
+    } else {
+        None
+    };
+    let loaded: Vec<Option<Result<Vec<u8>, String>>> = suite
         .shells
         .iter()
         .map(|shell| {
             shell.session.as_ref().map(|relative| {
                 let full = base.join(relative);
-                std::fs::read_to_string(&full)
-                    .map_err(|error| format!("read {}: {error}", full.display()))
+                std::fs::read(&full).map_err(|error| format!("read {}: {error}", full.display()))
+            })
+        })
+        .collect();
+    let transcript_texts: Vec<Option<Result<String, String>>> = loaded
+        .iter()
+        .map(|loaded| {
+            loaded.as_ref().map(|loaded| match loaded {
+                Ok(bytes) => std::str::from_utf8(bytes)
+                    .map(str::to_owned)
+                    .map_err(|error| format!("transcript is not UTF-8: {error}")),
+                Err(error) => Err(error.clone()),
             })
         })
         .collect();
     let entries: Vec<SuiteEntry<'_>> = suite
         .shells
         .iter()
-        .zip(&loaded)
+        .zip(&transcript_texts)
         .map(|(shell, loaded)| SuiteEntry {
             name: &shell.name,
             statement: shell.statement.as_ref(),
@@ -1982,6 +2056,83 @@ fn check_suite_file(path: &std::path::Path) -> Result<String> {
         contract.version,
         contract.revision
     ));
+    if json_report {
+        let contract_json = id_worlds::shell_contract::SHELL_CONTRACT_JSON;
+        let contract_value: serde_json::Value = serde_json::from_str(contract_json)
+            .context("parse embedded shell contract for report")?;
+        let contract_digest = blake3::hash(contract_json.as_bytes()).to_hex().to_string();
+        let source_hash = {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(include_bytes!("world.rs"));
+            hasher.update(include_bytes!("../../../id-worlds/src/shell_contract.rs"));
+            hasher.finalize().to_hex().to_string()
+        };
+        let shells = suite
+            .shells
+            .iter()
+            .zip(&loaded)
+            .zip(&verdicts)
+            .map(|((shell, session), verdict)| {
+                let manifest_shell = manifest_value["shells"]
+                    .as_array()
+                    .and_then(|entries| entries.iter().find(|entry| entry["name"] == shell.name));
+                let session_evidence = match (&shell.session, session) {
+                    (Some(path), Some(Ok(bytes))) => serde_json::json!({
+                        "kind": "recorded-session",
+                        "path": path,
+                        "blake3": blake3::hash(bytes).to_hex().to_string(),
+                    }),
+                    (Some(path), Some(Err(error))) => serde_json::json!({
+                        "kind": "recorded-session",
+                        "path": path,
+                        "read_error": error,
+                    }),
+                    _ => serde_json::Value::Null,
+                };
+                serde_json::json!({
+                    "name": shell.name,
+                    "artifact": manifest_shell.map(|entry| entry["artifact"].clone()).unwrap_or(serde_json::Value::Null),
+                    "target": manifest_shell.map(|entry| entry["target"].clone()).unwrap_or(serde_json::Value::Null),
+                    "statement": manifest_shell.map(|entry| entry["statement"].clone()).unwrap_or(serde_json::Value::Null),
+                    "exclusions": manifest_shell.map(|entry| entry["exclusions"].clone()).unwrap_or(serde_json::Value::Null),
+                    "evidence": session_evidence,
+                    "checks": [{
+                        "id": "capability-statement-and-session",
+                        "outcome": if !verdict.passed() { "fail" } else if verdict.recorded { "pass" } else { "unrecorded" },
+                        "recorded": verdict.recorded,
+                        "frames": verdict.frames,
+                        "failures": verdict.failures,
+                    }],
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut report = serde_json::json!({
+            "schema": "id-shell-conformance-report",
+            "schema_version": 1,
+            "profile": profile,
+            "kit": {
+                "name": "id-world-contract-checker",
+                "version": env!("CARGO_PKG_VERSION"),
+                "source_digest": {"algorithm": "blake3", "value": source_hash},
+            },
+            "contract": {
+                "name": contract_value["contract"],
+                "version": contract_value["version"],
+                "revision": contract_value["revision"],
+                "digest": {"algorithm": "blake3", "value": contract_digest},
+            },
+            "manifest": {
+                "path": path.file_name().and_then(|name| name.to_str()).unwrap_or("suite.json"),
+                "digest": {"algorithm": "blake3", "value": blake3::hash(&manifest_bytes).to_hex().to_string()},
+            },
+            "checks": shells,
+            "passed": failed == 0 && recorded == suite.shells.len(),
+        });
+        if let Some(workflow_evidence) = workflow_evidence_report {
+            report["workflow_evidence"] = workflow_evidence;
+        }
+        return serde_json::to_string_pretty(&report).context("serialize conformance report");
+    }
     let report = lines.join("\n");
     if failed > 0 {
         bail!("{report}");
@@ -2140,12 +2291,10 @@ mod tests {
     #[cfg(all(feature = "world-state", not(feature = "sandbox-exec")))]
     #[tokio::test]
     async fn template_create_is_visible_and_reports_execution_unavailable() {
-        use clap::Parser;
-
         // Oracle: in a state-only package build, Clap still recognizes the
         // execution command and dispatch returns a capability-unavailable
         // error before reading the template or bundle paths.
-        let parsed = crate::cli::Cli::try_parse_from([
+        let parsed = crate::cli::try_parse_on_big_stack([
             "id",
             "world",
             "template-create",
@@ -2225,8 +2374,13 @@ mod tests {
             "surface": screen_surface.clone()
         }))
         .unwrap();
-        let screen: id_worlds::world_presentation::ScreenSurface =
-            serde_json::from_value(screen_surface).unwrap();
+        // The wire discriminator belongs to WorldSurface, not ScreenSurface.
+        // Oracle: the screen's full ANSI rendering, followed by an empty diff.
+        let id_worlds::world_presentation::WorldSurface::Screen(screen) =
+            serde_json::from_value(screen_surface).unwrap()
+        else {
+            panic!("expected a screen surface");
+        };
         let mut screen_presenter = id_worlds::world_terminal::TierPresenter::new(
             id_worlds::world_terminal::TerminalProfile {
                 cursor_position_report: true,
@@ -2239,20 +2393,25 @@ mod tests {
             render_view_frame(&mut screen_presenter, &screen_frame),
             screen.render_ansi()
         );
-        assert_eq!(render_view_frame(&mut screen_presenter, &screen_frame), Some(String::new()));
+        assert_eq!(
+            render_view_frame(&mut screen_presenter, &screen_frame),
+            Some(String::new())
+        );
 
         let text_frame = serde_json::to_vec(&serde_json::json!({
             "type": "view",
             "surface": {"kind": "text", "version": 1, "width": 80, "lines": ["hello", "world"]}
         }))
         .unwrap();
-        let mut text_presenter =
-            id_worlds::world_terminal::TierPresenter::new(Default::default());
+        let mut text_presenter = id_worlds::world_terminal::TierPresenter::new(Default::default());
         assert_eq!(
             render_view_frame(&mut text_presenter, &text_frame),
             Some("hello\r\nworld\r\n".to_owned())
         );
-        assert_eq!(render_view_frame(&mut text_presenter, &text_frame), Some(String::new()));
+        assert_eq!(
+            render_view_frame(&mut text_presenter, &text_frame),
+            Some(String::new())
+        );
 
         let widget_frame = serde_json::to_vec(&serde_json::json!({
             "type": "view",
@@ -2260,7 +2419,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(render_view_frame(&mut text_presenter, &widget_frame), None);
-        assert_eq!(render_view_frame(&mut text_presenter, br#"{"type":"event"}"#), None);
+        assert_eq!(
+            render_view_frame(&mut text_presenter, br#"{"type":"event"}"#),
+            None
+        );
         assert_eq!(render_view_frame(&mut text_presenter, b"not json"), None);
     }
 
@@ -2630,7 +2792,7 @@ mod tests {
             ]}"#,
         )
         .unwrap();
-        let report = check_suite_file(&manifest).unwrap();
+        let report = check_suite_file(&manifest, false).unwrap();
         assert!(report.contains("recorded: PASS"), "{report}");
         assert!(report.contains("pending: UNRECORDED"), "{report}");
         // A shell with no capability statement fails the whole run, loudly.
@@ -2639,9 +2801,288 @@ mod tests {
             r#"{"suite": "shell-suite", "version": 1, "shells": [{"name": "silent", "statement": null, "session": null}]}"#,
         )
         .unwrap();
-        let error = check_suite_file(&manifest).unwrap_err().to_string();
+        let error = check_suite_file(&manifest, false).unwrap_err().to_string();
         assert!(error.contains("silent: FAIL"), "{error}");
         assert!(error.contains("no capability statement"), "{error}");
+    }
+
+    #[test]
+    fn the_json_suite_report_binds_the_manifest_contract_and_recorded_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = "{\"from\": \"client\", \"frame\": {\"type\": \"join\", \"capability\": \"c\"}}\n{\"from\": \"server\", \"frame\": {\"type\": \"snapshot\", \"snapshot\": {}}}\n";
+        std::fs::write(dir.path().join("session.jsonl"), session).unwrap();
+        let manifest_text = r#"{"suite":"shell-suite","version":1,"shells":[
+            {"name":"external","artifact":{"name":"external-shell","version":"0.1.0","digest":"blake3:fixture"},"target":"x86_64-unknown-linux-gnu","exclusions":["rich_rendering"],"statement":{"sends":["join"],"presents":["snapshot"],"providers":[],"workflow":["join"]},"session":"session.jsonl"}
+        ]}"#;
+        let manifest = dir.path().join("suite.json");
+        std::fs::write(&manifest, manifest_text).unwrap();
+
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        assert_eq!(report["schema"], "id-shell-conformance-report");
+        assert_eq!(report["schema_version"], 1);
+        assert_eq!(report["profile"], "legacy");
+        assert_eq!(report["passed"], true);
+        assert_eq!(report["contract"]["version"], contract.version);
+        assert_eq!(report["contract"]["revision"], contract.revision);
+        assert_eq!(
+            report["contract"]["digest"]["value"],
+            blake3::hash(id_worlds::shell_contract::SHELL_CONTRACT_JSON.as_bytes())
+                .to_hex()
+                .to_string()
+        );
+        assert_eq!(
+            report["manifest"]["digest"]["value"],
+            blake3::hash(manifest_text.as_bytes()).to_hex().to_string()
+        );
+        assert_eq!(report["checks"][0]["artifact"]["name"], "external-shell");
+        assert_eq!(report["checks"][0]["target"], "x86_64-unknown-linux-gnu");
+        assert_eq!(report["checks"][0]["statement"]["workflow"][0], "join");
+        assert_eq!(report["checks"][0]["exclusions"][0], "rich_rendering");
+        assert_eq!(
+            report["checks"][0]["evidence"]["blake3"],
+            blake3::hash(session.as_bytes()).to_hex().to_string()
+        );
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "pass");
+        assert_eq!(report["kit"]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(report["kit"]["source_digest"]["algorithm"], "blake3");
+        assert_eq!(
+            report["kit"]["source_digest"]["value"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
+
+        let no_session = manifest_text.replace("\"session\":\"session.jsonl\"", "\"session\":null");
+        std::fs::write(&manifest, no_session).unwrap();
+        let incomplete: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(incomplete["passed"], false);
+        assert_eq!(
+            incomplete["checks"][0]["checks"][0]["outcome"],
+            "unrecorded"
+        );
+        assert!(incomplete["checks"][0]["evidence"].is_null());
+
+        let malformed_session = "{\"from\":\"server\",\"frame\":{\"type\":\"teleport\"}}\n";
+        std::fs::write(dir.path().join("session.jsonl"), malformed_session).unwrap();
+        std::fs::write(&manifest, manifest_text).unwrap();
+        let rejected: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(rejected["passed"], false);
+        assert_eq!(rejected["checks"][0]["checks"][0]["outcome"], "fail");
+        assert!(
+            !rejected["checks"][0]["checks"][0]["failures"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_strict_public_profile_checks_pins_before_reporting() {
+        let dir = tempfile::tempdir().unwrap();
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        let digest = blake3::hash(id_worlds::shell_contract::SHELL_CONTRACT_JSON.as_bytes())
+            .to_hex()
+            .to_string();
+        let manifest = dir.path().join("external-suite.json");
+        let value = serde_json::json!({
+            "suite": "id-shell-conformance-suite",
+            "version": 1,
+            "contract": {
+                "version": contract.version,
+                "revision": contract.revision,
+                "digest": format!("blake3:{digest}"),
+            },
+            "workflow_evidence": "workflow-evidence.json",
+            "shells": [{
+                "name": "external",
+                "artifact": {
+                    "name": "external-shell",
+                    "version": "0.1.0",
+                    "digest": format!("blake3:{}", "b".repeat(64)),
+                },
+                "target": "x86_64-unknown-linux-gnu",
+                "statement": {
+                    "sends": ["join"],
+                    "presents": ["snapshot"],
+                    "providers": [],
+                    "workflow": ["join"],
+                },
+                "exclusions": ["rendering"],
+                "session": null,
+            }]
+        });
+        std::fs::write(&manifest, value.to_string()).unwrap();
+        std::fs::write(
+            dir.path().join("workflow-evidence.json"),
+            r#"{"schema":"id-shell-workflow-evidence","version":1,"oracle":"independent fixture","cases":[{"id":"join","expected":["join is accepted"],"evidence":["runtime-test"]}]}"#,
+        )
+        .unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["profile"], "strict-public/v1");
+        assert_eq!(
+            report["workflow_evidence"]["checks"][0]["outcome"],
+            "unverified"
+        );
+        assert_eq!(
+            report["checks"][0]["artifact"]["digest"],
+            format!("blake3:{}", "b".repeat(64))
+        );
+        assert_eq!(
+            report["passed"], false,
+            "unrecorded public evidence is not a pass"
+        );
+
+        let mut false_pin = value;
+        false_pin["contract"]["revision"] = serde_json::json!(contract.revision + 1);
+        std::fs::write(&manifest, false_pin.to_string()).unwrap();
+        assert!(
+            check_suite_file(&manifest, true)
+                .unwrap_err()
+                .to_string()
+                .contains("contract pin does not match")
+        );
+    }
+
+    #[test]
+    fn the_public_shell_external_fixture_and_negative_cases_match_the_oracle() {
+        let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contract/examples/public-shell");
+        let manifest_bytes = std::fs::read(fixture_dir.join("suite.json")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = temp.path().join("suite.json");
+        std::fs::write(&manifest, &manifest_bytes).unwrap();
+        std::fs::copy(
+            fixture_dir.join("workflow-evidence.json"),
+            temp.path().join("workflow-evidence.json"),
+        )
+        .unwrap();
+        for session in [
+            "join-read-act.jsonl",
+            "reconnect.jsonl",
+            "stale-state-and-handoff.jsonl",
+        ] {
+            std::fs::create_dir_all(temp.path().join("sessions")).unwrap();
+            std::fs::copy(
+                fixture_dir.join("sessions").join(session),
+                temp.path().join("sessions").join(session),
+            )
+            .unwrap();
+        }
+
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["profile"], "strict-public/v1");
+        assert_eq!(report["passed"], true);
+        assert_eq!(
+            report["workflow_evidence"]["checks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert!(
+            report["workflow_evidence"]["digest"]["value"]
+                .as_str()
+                .unwrap()
+                .len()
+                == 64
+        );
+        assert_eq!(report["checks"].as_array().unwrap().len(), 3);
+        for check in report["checks"].as_array().unwrap() {
+            assert_eq!(check["checks"][0]["outcome"], "pass");
+            assert_eq!(check["evidence"]["kind"], "recorded-session");
+            assert_eq!(check["evidence"]["blake3"].as_str().unwrap().len(), 64);
+        }
+
+        let original: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+        let negatives: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(fixture_dir.join("negative-cases.json")).unwrap(),
+        )
+        .unwrap();
+        let negative_ids: Vec<&str> = negatives["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|case| case["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            negative_ids,
+            [
+                "overclaim",
+                "missing-recording",
+                "bad-frame",
+                "incompatible-pin",
+                "broken-continuity"
+            ]
+        );
+
+        // An overclaim: the contract has no `pixels` server frame.
+        let mut overclaim = original.clone();
+        overclaim["shells"][0]["statement"]["presents"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!("pixels"));
+        std::fs::write(&manifest, overclaim.to_string()).unwrap();
+        // JSON mode reports the failure in the report itself; the CLI caller
+        // is what bails on `passed != true`, so assert on the report.
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "fail");
+        assert!(
+            report["checks"][0]["checks"][0]["failures"][0]
+                .as_str()
+                .unwrap()
+                .contains("contract v1.22 does not name"),
+            "{report}"
+        );
+
+        // Missing recording: JSON mode emits a failed report, never a pass.
+        let mut missing = original.clone();
+        missing["shells"][0]["session"] = serde_json::Value::Null;
+        std::fs::write(&manifest, missing.to_string()).unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "unrecorded");
+
+        // Bad frame: malformed JSON in a recorded transcript fails the shell.
+        std::fs::write(
+            temp.path().join("sessions/join-read-act.jsonl"),
+            "not-json\n",
+        )
+        .unwrap();
+        std::fs::write(&manifest, &manifest_bytes).unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "fail");
+
+        // An incompatible contract revision is rejected before checking sessions.
+        let mut pin = original.clone();
+        pin["contract"]["revision"] = serde_json::json!(23);
+        std::fs::write(&manifest, pin.to_string()).unwrap();
+        let error = check_suite_file(&manifest, true).unwrap_err().to_string();
+        assert!(error.contains("contract pin does not match"), "{error}");
+
+        // Broken continuity: a joined-phase action cannot precede the opening join.
+        std::fs::write(
+            temp.path().join("sessions/join-read-act.jsonl"),
+            "{\"from\":\"client\",\"frame\":{\"type\":\"chat\",\"text\":\"early\"}}\n",
+        )
+        .unwrap();
+        std::fs::write(&manifest, &manifest_bytes).unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["checks"][0]["checks"][0]["outcome"], "fail");
+        assert!(temp.path().exists());
     }
 
     #[test]
