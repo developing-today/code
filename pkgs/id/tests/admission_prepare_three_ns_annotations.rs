@@ -94,34 +94,36 @@ impl Reauthorizer for FlexReauth {
     }
 }
 
-use id::admission::Annotation;
-
 struct TagPrep(HookId, &'static str, &'static str);
 impl PrepareHook for TagPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { self.1 }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new(self.1, "k", self.2).unwrap()],
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new(self.1, "k", self.2.as_bytes().to_vec()).unwrap()])
     }
 }
 
 #[test]
 fn multiple_prepare_hooks_preserve_annotations_on_commit_and_replay() {
+    let ledger = Arc::new(MemoryOperationLedger::new());
     let mut p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
-        Arc::new(MemoryOperationLedger::new()),
+        gate_alice(),
+        FlexReauth::new(1),
+        ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.add_prepare_hook(Arc::new(TagPrep(HookId::new("p1").unwrap(), "ns1", "v1")));
-    p.add_prepare_hook(Arc::new(TagPrep(HookId::new("p2").unwrap(), "ns2", "v2")));
-    p.add_prepare_hook(Arc::new(TagPrep(HookId::new("p3").unwrap(), "ns3", "v3")));
+    p.register_prepare(Arc::new(TagPrep(HookId::new("p1").unwrap(), "ns1", "v1")));
+    p.register_prepare(Arc::new(TagPrep(HookId::new("p2").unwrap(), "ns2", "v2")));
+    p.register_prepare(Arc::new(TagPrep(HookId::new("p3").unwrap(), "ns3", "v3")));
 
-    let env = carrier("alice", 11, TENANT_A, b"ann3".to_vec());
-    let first = p.admit(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    let replay = p.admit(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    assert_eq!(first.record().annotations.len(), 3);
-    assert_eq!(replay.record().annotations, first.record().annotations);
+    let env = signed_env("alice", &key(11), TENANT_A, b"ann3".to_vec());
+    let first = p.run(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let PipelineOutcome::Committed { annotations: first_annotations, .. } = first else {
+        panic!("expected Committed");
+    };
+    assert_eq!(first_annotations.len(), 3);
+    let replay = p.run(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    assert!(matches!(replay, PipelineOutcome::AlreadyCommitted { .. }));
+    let recorded = ledger.entry(&op("st-ann3-1")).unwrap();
+    assert_eq!(recorded.annotations, first_annotations);
 }
