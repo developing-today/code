@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, HookId, MemoryOperationLedger,
-    MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
+    MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
     PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_core::admission_gate::{
@@ -137,5 +137,9 @@ fn revocation_runs_after_prepare_and_blocks_commit_and_ledger() {
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(prep_n.load(Ordering::SeqCst), 1);
     assert!(!commit_ran);
-    assert!(ledger.entry(&op("op-rev")).is_none());
+    // Production contract: a reauthorization rejection records the entry as
+    // OpState::Rejected (it is what makes the operation resumable), it does not
+    // erase it. The commit step still never ran.
+    let entry = ledger.entry(&op("op-rev")).expect("reauth rejection must record a ledger entry");
+    assert_eq!(entry.state, OpState::Rejected);
 }
