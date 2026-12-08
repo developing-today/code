@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // id-explorer: the `id` web interface (pkgs/id) in a Cloudflare
+  // Container on the fleet account. Deployed by
+  // .github/workflows/id-explorer-deploy.yml (image build + push) and
+  // this package's deploy.mjs (Worker release), following the
+  // cf-container-hello / lab-ops-hub container pattern.
+  "name": "id-explorer",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  // VERSION is deliberately not set here: the deploy stamps it per
+  // release with the deployed commit (#15793 pattern), and the
+  // Worker's /version route reports it.
+  "containers": [
+    {
+      "class_name": "IdExplorerContainer",
+      "image": "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/id-explorer:v1",
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" }
+    ]
+  },
+  "migrations": [
+    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" }
+  ]
+}
