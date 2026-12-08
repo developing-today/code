@@ -98,7 +98,7 @@ fn forged_carrier_signature_blocks_backup_upload_and_delete() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(11);
-    let up_sig = sign_upload(&alice, 1, &blob);
+    let up_sig = sign_upload(&alice, &blob, 1).unwrap();
     let mut env_up = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
     env_up.signature[0] ^= 0xff;
 
@@ -107,11 +107,11 @@ fn forged_carrier_signature_blocks_backup_upload_and_delete() {
         .unwrap_err();
     assert_eq!(e1.stage(), "gate");
     assert_eq!(e1.class(), "bad_signature");
-    assert!(store.get(&key_hash(&alice_pub)).is_none());
+    assert!(store.record(&alice_pub).is_none());
 
-    let del_msg = delete_message(&alice_pub, 1);
+    let del_msg = delete_message(&key_hash(&alice_pub), 1);
     let del_sig = sign_delete(&alice, 1);
-    let mut env_del = carrier(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_A, del_msg.to_vec());
+    let mut env_del = carrier(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_A, del_msg);
     env_del.signature[63] ^= 0xff;
 
     let e2 = admission
