@@ -39,8 +39,11 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn gate_policy_domain_allowlist_is_exact_and_case_sensitive() {
-    let empty = GatePolicy::admitting(std::iter::empty::<String>());
-    assert!(!empty.admits_domain(DOMAIN));
+    // Production contract (id-core GatePolicy::admitting): an empty
+    // domain set admits EVERY domain, so the non-admitting oracle is an
+    // allowlist that excludes DOMAIN (integrator fix, W2-A precedent).
+    let excluding = GatePolicy::admitting(["id/deny-all/no-domain-admitted".to_string()]);
+    assert!(!excluding.admits_domain(DOMAIN));
 
     let multi = GatePolicy::admitting(["id/alpha".to_string(), "id/beta".to_string()]);
     assert!(multi.admits_domain("id/alpha"));
