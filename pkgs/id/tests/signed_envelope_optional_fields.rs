@@ -4,10 +4,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_core::id_shape::{HashProfile, ProfileDispatch};
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Body, Envelope, LogicalGraphId, PayloadId, SUITE_ED25519};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
+const GRAPH: LogicalGraphId = LogicalGraphId::new([0x62; 32]);
 
 #[test]
 fn optional_body_fields_roundtrip_and_are_covered_by_signature() {
@@ -32,8 +34,8 @@ fn optional_body_fields_roundtrip_and_are_covered_by_signature() {
     let full_body = Body {
         domain: "id/opt/test".to_string(),
         context: "tenant-a".to_string(),
-        subject: Some("doc:42".to_string()),
-        graph: Some("graph:main".to_string()),
+        subject: Some(ContentId::of_bytes(RAW, b"doc:42").unwrap()),
+        graph: Some(GRAPH),
         predecessor: Some(first_id),
         signer_id: "alice".to_string(),
         key: key.verifying_key().to_bytes(),
@@ -45,13 +47,16 @@ fn optional_body_fields_roundtrip_and_are_covered_by_signature() {
     full.verify(&dispatch).unwrap();
     let decoded = Envelope::decode(&full.canonical_bytes().unwrap()).unwrap();
     assert_eq!(decoded, full);
-    assert_eq!(decoded.body.subject.as_deref(), Some("doc:42"));
-    assert_eq!(decoded.body.graph.as_deref(), Some("graph:main"));
+    assert_eq!(
+        decoded.body.subject,
+        Some(ContentId::of_bytes(RAW, b"doc:42").unwrap())
+    );
+    assert_eq!(decoded.body.graph, Some(GRAPH));
     assert_eq!(decoded.body.predecessor, Some(first_id));
 
     // Mutating any optional field invalidates the signature.
     let mut bad_subj = full.clone();
-    bad_subj.body.subject = Some("doc:99".to_string());
+    bad_subj.body.subject = Some(ContentId::of_bytes(RAW, b"doc:99").unwrap());
     assert_eq!(bad_subj.verify(&dispatch).unwrap_err().class(), "bad_signature");
 
     let mut bad_graph = full.clone();
