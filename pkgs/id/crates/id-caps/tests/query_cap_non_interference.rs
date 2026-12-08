@@ -170,10 +170,15 @@ where
                 let next1 = p1.next_cursor.clone();
                 let next2 = p2.next_cursor.clone();
                 pages.push(p1);
-                if next1.is_none() {
+                let Some(next_cursor) = next1 else {
                     return Ok(pages);
+                };
+                if let Some(prev_cursor) = c1.as_ref()
+                    && next_cursor == *prev_cursor
+                {
+                    return Err(format!("page {page_idx}: cursor failed to advance"));
                 }
-                c1 = next1;
+                c1 = Some(next_cursor);
                 c2 = next2;
             }
         }
@@ -664,6 +669,83 @@ fn ceiling_query_cap_paired_world_non_interference() {
     assert_eq!(e1.to_string(), e2.to_string());
 }
 
+#[test]
+fn ceiling_query_cap_cursor_isolation_across_graphs_types_and_attenuation() {
+    let s = Snapshot::new(vec![
+        assertion(7, 1, 0, text_term("a"), text_term("p"), text_term("1")),
+        assertion(7, 2, 0, text_term("b"), text_term("p"), text_term("2")),
+        assertion(8, 1, 0, text_term("a"), text_term("p"), text_term("1")),
+        assertion(8, 2, 0, text_term("b"), text_term("p"), text_term("2")),
+    ]);
+    let q = Query {
+        patterns: vec![TriplePattern {
+            graph: None,
+            subject: Some(TermPattern::Var(var("s"))),
+            predicate: Some(TermPattern::Exact(text_term("p"))),
+            object: Some(TermPattern::Var(var("o"))),
+        }],
+        projection: vec![var("s"), var("o")],
+        limit: Some(1),
+        cursor: None,
+    };
+
+    let ceiling = freshness(10);
+    let snap_f = freshness(7);
+
+    let cap7 = CeilingQueryCap::issue(graph(7), &q, ceiling.clone(), 1_000);
+    let cap8 = CeilingQueryCap::issue(graph(8), &q, ceiling, 1_000);
+
+    let page1 = serve_within_ceiling(&cap7, &q, &s, &snap_f, &Profile::INITIAL, 500).unwrap();
+    let cursor7 = page1.next_cursor.expect("page 1 must return cursor");
+
+    // 1. Cross-graph cursor replay (graph 7 cursor -> graph 8 CeilingQueryCap) fails closed!
+    let mut q_with_c7 = q.clone();
+    q_with_c7.cursor = Some(cursor7.clone());
+    assert_eq!(
+        serve_within_ceiling(&cap8, &q_with_c7, &s, &snap_f, &Profile::INITIAL, 500),
+        Err(CeilingServeError::Query(QueryError::CursorExpired))
+    );
+
+    // 2. Forged generation-0 cursor fails closed!
+    let forged_gen0 = Cursor::new(s.graph_frontier(&graph(7)), q.digest(), 0, 1);
+    let mut q_gen0 = q.clone();
+    q_gen0.cursor = Some(forged_gen0);
+    assert_eq!(
+        serve_within_ceiling(&cap7, &q_gen0, &s, &snap_f, &Profile::INITIAL, 500),
+        Err(CeilingServeError::Query(QueryError::CursorExpired))
+    );
+
+    // 3. Cross-cap-type cursor replay (QueryCap(graph 7) <-> CeilingQueryCap(graph 7)) fails closed!
+    let regular_cap7 = QueryCap::issue_for_snapshot(graph(7), &q, &s, 1_000);
+    let regular_page1 = serve(&regular_cap7, &q, &s, &Profile::INITIAL, 500).unwrap();
+    let regular_cursor = regular_page1.next_cursor.expect("regular page 1 cursor");
+    assert_ne!(regular_cursor, cursor7);
+
+    let mut q_from_regular = q.clone();
+    q_from_regular.cursor = Some(regular_cursor);
+    assert_eq!(
+        serve_within_ceiling(&cap7, &q_from_regular, &s, &snap_f, &Profile::INITIAL, 500),
+        Err(CeilingServeError::Query(QueryError::CursorExpired))
+    );
+
+    let mut q_from_ceiling = q.clone();
+    q_from_ceiling.cursor = Some(cursor7.clone());
+    assert_eq!(
+        serve(&regular_cap7, &q_from_ceiling, &s, &Profile::INITIAL, 500),
+        Err(ServeError::Query(QueryError::CursorExpired))
+    );
+
+    // 4. Attenuated CeilingQueryCap for the same graph resumes the cursor seamlessly!
+    let attenuated = cap7.attenuate(900, freshness(8)).unwrap();
+    let mut q_resume = q;
+    q_resume.cursor = Some(cursor7);
+    let page2 =
+        serve_within_ceiling(&attenuated, &q_resume, &s, &snap_f, &Profile::INITIAL, 500).unwrap();
+    assert_eq!(page2.rows.len(), 1);
+    assert!(page2.complete);
+    assert!(page2.next_cursor.is_none());
+}
+
 // ---------------------------------------------------------------------
 // 2. Negative / Sanity Oracle Meta-Tests.
 
@@ -706,6 +788,119 @@ fn negative_oracle_catches_real_leaks() {
         })
         .is_err()
     );
+
+    // 3. A stuck cursor that fails to advance is rejected immediately on page 1.
+    let q_one = Query {
+        limit: Some(1),
+        ..q
+    };
+    let cap_two = QueryCap::issue_for_snapshot(graph(7), &q_one, &s2_extra_vis, 1_000);
+    let first_page = serve(&cap_two, &q_one, &s2_extra_vis, &Profile::INITIAL, 500).unwrap();
+    assert!(first_page.next_cursor.is_some());
+    let stuck_err = assert_cap_serve_ni1(
+        &q_one,
+        &s2_extra_vis,
+        &s2_extra_vis,
+        graph(7),
+        |_query, _snap| Ok::<QueryPage, ServeError>(first_page.clone()),
+    )
+    .unwrap_err();
+    assert_eq!(stuck_err, "page 1: cursor failed to advance");
+}
+
+#[test]
+fn worst_case_five_assertion_three_wildcard_pagination_terminates_with_ni1() {
+    // Deterministic worst-case boundary for the proptest envelope:
+    // 5 visible assertions x 3 unconstrained wildcard patterns at limit = 1
+    // and max_steps = 10_000 yields exactly 5^3 = 125 (< 128) full pages with
+    // cross-world cursor resume and strict cursor advancement on every page.
+    let visible: Vec<StoredAssertion> = (0_u8..5)
+        .map(|i| assertion(7, i + 1, 0, term(1, i), term(2, i % 3), term(3, i)))
+        .collect();
+
+    let mut a1 = visible.clone();
+    for i in 0_u8..12 {
+        a1.push(assertion(
+            8 + (i % 5),
+            50 + i,
+            u32::from(i % 3),
+            term(1, i % 4),
+            term(2, i % 3),
+            term(3, i % 4),
+        ));
+    }
+
+    let mut a2 = Vec::new();
+    for i in 0_u8..20 {
+        a2.push(assertion(
+            8 + (i % 5),
+            80 + i,
+            u32::from(i % 3),
+            term(1, (i + 1) % 4),
+            term(2, (i + 2) % 3),
+            term(3, (i + 3) % 4),
+        ));
+    }
+    a2.extend(visible);
+
+    let s1 = Snapshot::new(a1);
+    let s2 = Snapshot::new(a2);
+
+    let q = Query {
+        patterns: vec![
+            TriplePattern {
+                graph: Some(graph(7)),
+                subject: None,
+                predicate: None,
+                object: None,
+            },
+            TriplePattern {
+                graph: Some(graph(7)),
+                subject: Some(TermPattern::Var(var("x"))),
+                predicate: None,
+                object: None,
+            },
+            TriplePattern {
+                graph: Some(graph(7)),
+                subject: None,
+                predicate: Some(TermPattern::Var(var("y"))),
+                object: None,
+            },
+        ],
+        projection: vec![var("x"), var("y")],
+        limit: Some(1),
+        cursor: None,
+    };
+    let profile = Profile {
+        page_default: 3,
+        row_ceiling: 4,
+        max_steps: 10_000,
+    };
+
+    let cap = QueryCap::issue_for_snapshot(graph(7), &q, &s1, 1_000);
+    let path_cap = QueryPathCap::from_cap(&cap);
+
+    let pages_serve = assert_cap_serve_ni1(&q, &s1, &s2, graph(7), |query, snap| {
+        serve(&cap, query, snap, &profile, 500)
+    })
+    .expect("125-page worst-case serve must terminate cleanly with zero NI-1 leaks");
+    assert_eq!(pages_serve.len(), 125);
+    for (idx, page) in pages_serve.iter().enumerate() {
+        assert_eq!(page.rows.len(), 1);
+        if idx + 1 < 125 {
+            assert!(!page.complete);
+            assert!(page.next_cursor.is_some());
+        } else {
+            assert!(page.complete);
+            assert!(page.next_cursor.is_none());
+        }
+    }
+
+    let pages_path = assert_cap_serve_ni1(&q, &s1, &s2, graph(7), |query, snap| {
+        serve_path(&path_cap, query, snap, &profile, 500)
+    })
+    .expect("125-page worst-case serve_path must terminate cleanly with zero NI-1 leaks");
+    assert_eq!(pages_path, pages_serve);
 }
 
 // ---------------------------------------------------------------------
@@ -775,7 +970,10 @@ proptest! {
 
     #[test]
     fn proptest_query_cap_paired_world_non_interference(
-        visible in prop::collection::vec(spec_strategy(7..=7), 0..14),
+        // Bound visible assertions to <= 5 so even worst-case 3 unconstrained
+        // wildcard patterns at limit = 1 and max_steps = 10_000 produce at most
+        // 5^3 = 125 (< 128) pages and terminate deterministically across seeds.
+        visible in prop::collection::vec(spec_strategy(7..=7), 0..=5),
         hidden1 in prop::collection::vec(spec_strategy(8..=12), 0..18),
         hidden2 in prop::collection::vec(spec_strategy(8..=12), 0..22),
         patterns in prop::collection::vec(cap_pattern_strategy(), 1..=3),
