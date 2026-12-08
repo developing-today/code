@@ -140,7 +140,7 @@ fn multi_signer_directory_admits_matching_and_refuses_cross_signer() {
             } else {
                 let err = res.unwrap_err();
                 assert_eq!(err.stage(), "gate");
-                assert_eq!(err.class(), "unauthorized");
+                assert_eq!(err.class(), "signer_binding");
             }
         }
     }
