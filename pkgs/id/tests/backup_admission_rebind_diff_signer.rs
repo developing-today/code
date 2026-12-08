@@ -4,16 +4,15 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::backup::{
-    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupAdmissionOutcome,
-    BackupStore, create_backup, delete_message, key_hash, sign_delete, sign_upload,
+    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupStore, create_backup,
+    sign_upload,
 };
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -90,7 +89,10 @@ fn backup_admission_reusing_operation_id_with_different_signer_refused() {
     dir.register("alice", SigningKey::from_bytes(&[11u8; 32]).verifying_key().to_bytes());
     dir.register("bob", SigningKey::from_bytes(&[22u8; 32]).verifying_key().to_bytes());
     let gate = AdmissionGate::new(
-        GatePolicy::admitting([BACKUP_DOMAIN.to_string()]),
+        GatePolicy::admitting([
+            BACKUP_UPLOAD_DOMAIN.to_string(),
+            BACKUP_DELETE_DOMAIN.to_string(),
+        ]),
         dir,
         ScopeBindingAuthorizer,
     );
@@ -102,10 +104,20 @@ fn backup_admission_reusing_operation_id_with_different_signer_refused() {
     );
     let admission = BackupAdmission::new(pipeline);
 
-    let payload = upload_payload("snap-rs", b"payload");
-    let ea = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, payload.clone());
-    let eb = carrier_domain(BACKUP_DOMAIN, "bob", 22, TENANT_A, payload);
+    let blob = valid_blob(7);
+    let alice = signing_key(11);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let bob = signing_key(22);
+    let bob_pub = bob.verifying_key().to_bytes();
+    let sa = sign_upload(&alice, &blob, 1).unwrap();
+    let sb = sign_upload(&bob, &blob, 1).unwrap();
+    let ea = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob.clone());
+    let eb = carrier(BACKUP_UPLOAD_DOMAIN, "bob", 22, TENANT_A, blob);
 
-    assert!(admission.admit(&mut store, op("bk-rs-1"), &ea, &ctx("alice", TENANT_A)).is_ok());
-    assert!(admission.admit(&mut store, op("bk-rs-1"), &eb, &ctx("bob", TENANT_A)).is_err());
+    assert!(admission
+        .admit_upload(&mut store, op("bk-rs-1"), &ea, &alice_pub, 1, &sa, &ctx("alice", TENANT_A), 1000)
+        .is_ok());
+    assert!(admission
+        .admit_upload(&mut store, op("bk-rs-1"), &eb, &bob_pub, 1, &sb, &ctx("bob", TENANT_A), 2000)
+        .is_err());
 }
