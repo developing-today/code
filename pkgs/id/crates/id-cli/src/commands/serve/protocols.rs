@@ -11,7 +11,6 @@ use std::fs;
 #[cfg(feature = "sandbox-exec")]
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr};
-#[cfg(any(feature = "sandbox-exec", test))]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -181,8 +180,13 @@ impl ServeAppDriver {
     }
 
     #[cfg(feature = "sandbox-exec")]
-    fn compiled_sandbox(&self) -> Option<&Sandbox> {
-        let wasm_path = self.template.wasm_path.as_ref()?;
+    fn compiled_sandbox_result(&self) -> Result<&Sandbox, String> {
+        let Some(wasm_path) = self.template.wasm_path.as_ref() else {
+            return Err(format!(
+                "missing program/{}.wasm for app '{}'",
+                self.template.app_id, self.template.app_id
+            ));
+        };
         let result = self.template.compiled.get_or_init(|| {
             let canonical_app_dir = fs::canonicalize(&self.template.app_dir).map_err(|err| {
                 format!("canonicalize {}: {err}", self.template.app_dir.display())
@@ -224,6 +228,14 @@ impl ServeAppDriver {
                 .map_err(|err| format!("compile {}: {err}", canonical_wasm.display()))
         });
         match result {
+            Ok(sandbox) => Ok(sandbox),
+            Err(reason) => Err(reason.clone()),
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn compiled_sandbox(&self) -> Option<&Sandbox> {
+        match self.compiled_sandbox_result() {
             Ok(sandbox) => Some(sandbox),
             Err(reason) => {
                 warn!(
@@ -894,6 +906,248 @@ pub(super) async fn bind_protocol_listeners(
     })
 }
 
+/// Resolve the apps directory for `id serve`.
+///
+/// Honors explicit `--apps-dir` or non-empty `ID_APPS_DIR` fail-closed;
+/// otherwise probes `./apps`, `./pkgs/id/apps`, and ancestors of `current_exe`.
+pub(super) fn resolve_default_apps_root(explicit: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = explicit {
+        return dir;
+    }
+    if let Some(env_dir) = std::env::var_os("ID_APPS_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(env_dir);
+    }
+    for cand in [PathBuf::from("apps"), PathBuf::from("pkgs/id/apps")] {
+        if cand.is_dir() {
+            return cand;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(5) {
+            for sub in ["apps", "pkgs/id/apps"] {
+                let cand = ancestor.join(sub);
+                if cand.is_dir() {
+                    return cand;
+                }
+            }
+        }
+    }
+    PathBuf::from("apps")
+}
+
+#[cfg(feature = "web")]
+#[derive(Debug)]
+struct NativeAppSlot {
+    #[cfg(feature = "sandbox-exec")]
+    template: AppTemplate,
+    #[cfg(feature = "sandbox-exec")]
+    driver: ServeAppDriver,
+    platforms: std::collections::BTreeSet<String>,
+}
+
+/// Wasmtime-backed [`id_web::default_home::NativeAppExecutor`] wired into
+/// `id-web`'s `DefaultHomeState` by `id serve` for `/native/{app}`,
+/// `/embed/{app}`, and `/compat/{gopher,gemini}/{app}/*`.
+#[cfg(feature = "web")]
+#[derive(Debug)]
+pub(super) struct ServeNativeAppExecutor {
+    apps: BTreeMap<String, NativeAppSlot>,
+}
+
+#[cfg(feature = "web")]
+impl ServeNativeAppExecutor {
+    pub(super) fn from_discovered(discovered_apps: &[DiscoveredApp]) -> Self {
+        let mut apps = BTreeMap::new();
+        for app in discovered_apps {
+            let mut platforms = std::collections::BTreeSet::new();
+            for plat in [PLATFORM_HTML, PLATFORM_GOPHER, PLATFORM_GEMINI] {
+                if app_supports_platform(app, plat) {
+                    platforms.insert(plat.to_owned());
+                }
+            }
+            if platforms.is_empty() {
+                continue;
+            }
+            #[cfg(feature = "sandbox-exec")]
+            let template = AppTemplate::from_discovered(app);
+            #[cfg(feature = "sandbox-exec")]
+            let driver = template.instantiate_driver();
+            apps.insert(
+                app.manifest.app.id.clone(),
+                NativeAppSlot {
+                    #[cfg(feature = "sandbox-exec")]
+                    template,
+                    #[cfg(feature = "sandbox-exec")]
+                    driver,
+                    platforms,
+                },
+            );
+        }
+        Self { apps }
+    }
+}
+
+#[cfg(feature = "web")]
+impl id_web::default_home::NativeAppExecutor for ServeNativeAppExecutor {
+    fn supports_app(&self, app_id: &str, platform_id: &str) -> bool {
+        self.apps
+            .get(app_id)
+            .is_some_and(|slot| slot.platforms.contains(platform_id))
+    }
+
+    fn render_view(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+    ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
+        let slot = self.apps.get(app_id)?;
+        if !slot.platforms.contains(platform_id) {
+            return None;
+        }
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let sandbox = match slot.driver.compiled_sandbox_result() {
+                Ok(sb) => sb,
+                Err(err) => return Some(Err(err)),
+            };
+            let mut guard = slot
+                .driver
+                .instance
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if guard.is_none() {
+                match sandbox.instantiate(1) {
+                    Ok(inst) => *guard = Some(inst),
+                    Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
+                }
+            }
+            let Some(inst) = guard.as_mut() else {
+                return Some(Err("wasmtime instance unavailable".to_owned()));
+            };
+            match inst.view() {
+                Ok(bytes) => {
+                    let raw_view = String::from_utf8(bytes)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                    Some(Ok(id_web::default_home::NativeAppView {
+                        app_id: slot.template.app_id.clone(),
+                        title: slot.template.name.clone(),
+                        raw_view,
+                    }))
+                }
+                Err(err) => Some(Err(format!("wasmtime view failed: {err}"))),
+            }
+        }
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            Some(Err(
+                "wasmtime sandbox feature disabled in this build".to_owned()
+            ))
+        }
+    }
+
+    fn apply_input(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+        input: &str,
+    ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
+        let slot = self.apps.get(app_id)?;
+        if !slot.platforms.contains(platform_id) {
+            return None;
+        }
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let sandbox = match slot.driver.compiled_sandbox_result() {
+                Ok(sb) => sb,
+                Err(err) => return Some(Err(err)),
+            };
+            let clean = sanitize_control_chars(input);
+            let mut guard = slot
+                .driver
+                .instance
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if guard.is_none() {
+                match sandbox.instantiate(1) {
+                    Ok(inst) => *guard = Some(inst),
+                    Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
+                }
+            }
+            let Some(inst) = guard.as_mut() else {
+                return Some(Err("wasmtime instance unavailable".to_owned()));
+            };
+            if let Err(err) = inst.update(1, clean.as_bytes()) {
+                return Some(Err(format!("wasmtime update failed: {err}")));
+            }
+            match inst.view() {
+                Ok(bytes) => {
+                    let raw_view = String::from_utf8(bytes)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                    Some(Ok(id_web::default_home::NativeAppView {
+                        app_id: slot.template.app_id.clone(),
+                        title: slot.template.name.clone(),
+                        raw_view,
+                    }))
+                }
+                Err(err) => Some(Err(format!("wasmtime view failed: {err}"))),
+            }
+        }
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            let _ = input;
+            Some(Err(
+                "wasmtime sandbox feature disabled in this build".to_owned()
+            ))
+        }
+    }
+
+    fn render_with_transient_input(
+        &self,
+        app_id: &str,
+        platform_id: &str,
+        input: &str,
+    ) -> Option<Result<id_web::default_home::NativeAppView, String>> {
+        let slot = self.apps.get(app_id)?;
+        if !slot.platforms.contains(platform_id) {
+            return None;
+        }
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let sandbox = match slot.driver.compiled_sandbox_result() {
+                Ok(sb) => sb,
+                Err(err) => return Some(Err(err)),
+            };
+            let clean = sanitize_control_chars(input);
+            let mut inst = match sandbox.instantiate(1) {
+                Ok(inst) => inst,
+                Err(err) => return Some(Err(format!("wasmtime instantiate failed: {err}"))),
+            };
+            if let Err(err) = inst.update(1, clean.as_bytes()) {
+                return Some(Err(format!("wasmtime update failed: {err}")));
+            }
+            match inst.view() {
+                Ok(bytes) => {
+                    let raw_view = String::from_utf8(bytes)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                    Some(Ok(id_web::default_home::NativeAppView {
+                        app_id: slot.template.app_id.clone(),
+                        title: slot.template.name.clone(),
+                        raw_view,
+                    }))
+                }
+                Err(err) => Some(Err(format!("wasmtime view failed: {err}"))),
+            }
+        }
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            let _ = input;
+            Some(Err(
+                "wasmtime sandbox feature disabled in this build".to_owned()
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1556,5 +1810,84 @@ mod tests {
         assert!(projected_screen.contains("OK"));
         assert!(projected_screen.contains("DONE"));
         assert!(!projected_screen.contains("\"kind\":\"screen\""));
+    }
+
+    #[cfg(all(feature = "web", feature = "sandbox-exec"))]
+    #[test]
+    fn serve_native_app_executor_runs_real_wasmtime_apps_and_fails_closed_on_unknown() {
+        use id_web::default_home::NativeAppExecutor as _;
+
+        let apps_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("apps");
+        let discovered = discover_apps(&apps_root);
+        let executor = ServeNativeAppExecutor::from_discovered(&discovered.apps);
+
+        assert!(executor.supports_app("sheets", PLATFORM_HTML));
+        assert!(executor.supports_app("docs-viewer", PLATFORM_GOPHER));
+        assert!(executor.supports_app("docs-viewer", PLATFORM_GEMINI));
+        assert!(!executor.supports_app("nonexistent-app", PLATFORM_HTML));
+        assert!(
+            executor
+                .render_view("nonexistent-app", PLATFORM_HTML)
+                .is_none()
+        );
+
+        // The apps' program/*.wasm files are untracked Roc build artifacts (each program
+        // directory's .gitignore carries `*.wasm`); they are built by each program's
+        // build.sh under the Roc toolchain, so in a plain cargo-test checkout they are
+        // absent and real Wasmtime execution cannot run (code#20604, same class as
+        // code#20577 in id-web). Sections whose program artifact is missing are skipped
+        // with a note instead of failing, and the executor must fail closed with the
+        // missing-program error; where the artifacts are built, every section runs.
+        let has_wasm = |app_id: &str| {
+            apps_root
+                .join(app_id)
+                .join("program")
+                .join(format!("{app_id}.wasm"))
+                .exists()
+        };
+
+        if has_wasm("sheets") {
+            let sheets_after = executor
+                .apply_input("sheets", PLATFORM_HTML, "SET A1 42")
+                .expect("sheets discovered")
+                .expect("sheets wasmtime exec");
+            assert!(sheets_after.raw_view.contains("SET_OK A1=42"));
+            assert!(sheets_after.raw_view.contains("92"));
+        } else {
+            eprintln!(
+                "skipping sheets: apps/sheets/program/sheets.wasm not built in this checkout"
+            );
+            let sheets_err = executor
+                .apply_input("sheets", PLATFORM_HTML, "SET A1 42")
+                .expect("sheets discovered")
+                .expect_err("sheets without its program artifact must fail closed");
+            assert!(
+                sheets_err.contains("missing program/sheets.wasm"),
+                "got {sheets_err:?}"
+            );
+        }
+
+        if has_wasm("docs-viewer") {
+            let docs_next = executor
+                .render_with_transient_input("docs-viewer", PLATFORM_GOPHER, "next")
+                .expect("docs-viewer discovered")
+                .expect("docs-viewer wasmtime exec");
+            assert!(docs_next.raw_view.contains("Portable Document Export"));
+        } else {
+            eprintln!(
+                "skipping docs-viewer: apps/docs-viewer/program/docs-viewer.wasm not built in this checkout"
+            );
+            let docs_err = executor
+                .render_with_transient_input("docs-viewer", PLATFORM_GOPHER, "next")
+                .expect("docs-viewer discovered")
+                .expect_err("docs-viewer without its program artifact must fail closed");
+            assert!(
+                docs_err.contains("missing program/docs-viewer.wasm"),
+                "got {docs_err:?}"
+            );
+        }
     }
 }
