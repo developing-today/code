@@ -176,6 +176,6 @@ fn hosted_import_three_outbox_hooks_all_fail_then_drain_in_single_retry() {
     assert!(counts.iter().all(|c| c.load(Ordering::SeqCst) == 0));
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert!(counts.iter().all(|c| c.load(Ordering::SeqCst) == 1));
 }
