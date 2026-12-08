@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, userStub } from "../src/routing.ts";
+import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, tenantWorkerStub, userStub } from "../src/routing.ts";
+import { tenantWorkerBindings, tenantWorkerScriptName } from "../src/tenant-worker-binding.ts";
 import {
   createHostedAccountRecord,
   HostedAccountDirectory,
@@ -261,6 +262,52 @@ test("userStub fails closed when restriction is unavailable", () => {
   assert.throws(
     () => userStub(ns, BINDING, "us"),
     (e: unknown) => e instanceof FailClosed && e.status === 503,
+  );
+});
+
+test("a tenant D1 id selects its own Workers for Platforms script and binding", async () => {
+  const dbA = "11111111-2222-3333-4444-555555555555";
+  const dbB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const calls: string[] = [];
+  const workers = {
+    get(name: string) {
+      calls.push(name);
+      return { fetch: async () => new Response(name) };
+    },
+  };
+
+  const a = await tenantWorkerStub(workers, dbA).fetch(new Request("https://tenant.example/v1/state"));
+  const b = await tenantWorkerStub(workers, dbB).fetch(new Request("https://tenant.example/v1/state"));
+  assert.equal(await a.text(), tenantWorkerScriptName(dbA));
+  assert.equal(await b.text(), tenantWorkerScriptName(dbB));
+  assert.deepEqual(calls, [tenantWorkerScriptName(dbA), tenantWorkerScriptName(dbB)]);
+  assert.deepEqual(tenantWorkerBindings(dbA, "us", "tenant-us"), [
+    { type: "d1", name: "TENANT_DB", database_id: dbA },
+    { type: "plain_text", name: "TENANT_DB_ID", text: dbA },
+    { type: "durable_object_namespace", name: "USERS", class_name: "UserDO" },
+    { type: "r2_bucket", name: "BLOBS_US", bucket_name: "tenant-us" },
+  ]);
+  assert.deepEqual(tenantWorkerBindings(dbB, "eu", "tenant-eu"), [
+    { type: "d1", name: "TENANT_DB", database_id: dbB },
+    { type: "plain_text", name: "TENANT_DB_ID", text: dbB },
+    { type: "durable_object_namespace", name: "USERS", class_name: "UserDO" },
+    { type: "r2_bucket", name: "BLOBS_EU", bucket_name: "tenant-eu" },
+  ]);
+});
+
+test("tenant D1 dispatch fails closed for a missing namespace or invalid database id", () => {
+  assert.throws(
+    () => tenantWorkerStub(undefined, "11111111-2222-3333-4444-555555555555"),
+    (e: unknown) => e instanceof FailClosed && e.code === "tenant_worker_unavailable",
+  );
+  assert.throws(
+    () => tenantWorkerStub({ get: () => ({ fetch: async () => new Response("wrong") }) }, "not-a-database-id"),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_tenant_database_id",
+  );
+  assert.throws(() => tenantWorkerBindings("", "us", "tenant-us"), Error);
+  assert.throws(
+    () => tenantWorkerBindings("11111111-2222-3333-4444-555555555555", "us", " "),
+    /jurisdiction's blob bucket binding/,
   );
 });
 

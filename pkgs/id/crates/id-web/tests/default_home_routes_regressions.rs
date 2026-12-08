@@ -837,6 +837,14 @@ async fn iteration3_security_crypto_regressions_h1_to_m3() {
     assert_eq!(game_rec["acceptedBy"], "bob");
 
     // M1: D5 edge endpoints omitted from req.nodes are still ACL-filtered
+    for obj in [
+        json!({ "id": "pub-focus", "title": "Root Note", "body": "Public focus", "owner": "alice", "object_policy": "public" }),
+        json!({ "id": "pub-post", "title": "Public Post", "body": "Public source", "owner": "alice", "object_policy": "public" }),
+        json!({ "id": "priv-doc", "title": "Secret", "body": "Private body", "owner": "bob", "object_policy": "private", "managers": ["bob"] }),
+    ] {
+        let (s, _, _) = post_json(&router, "/api/core-graph/object", obj).await;
+        assert_eq!(s, StatusCode::OK);
+    }
     let (s, j, _) = post_json(
         &router,
         "/api/d5/graph/query",
@@ -902,6 +910,7 @@ async fn iteration3_security_crypto_regressions_h1_to_m3() {
         json!({
             "id": "col-m3-comma",
             "owner": "bob",
+            "actor": "bob",
             "managers": ["bob"],
             "members": ["m3-a", "m3-b,c", "m3-a,b", "m3-c"]
         }),
@@ -1347,6 +1356,7 @@ async fn d5_labels_drop_line_separators_and_bidi_controls() {
 #[tokio::test]
 async fn d5_frame_is_built_over_the_core_graph_and_respects_read_authority() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
 
     // An outsider sees the public note but not the private object it embeds.
     let (s, j, _) = post_json(
@@ -1554,6 +1564,7 @@ async fn graph_app_page_carries_the_organising_panel_without_a_form() {
 #[tokio::test]
 async fn starting_a_collection_never_replaces_one() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
     let start = |id: &str| {
         json!({
             "id": id,
@@ -1913,6 +1924,7 @@ async fn zettelkasten_reply_thread_works_end_to_end_in_the_core_app() {
 #[tokio::test]
 async fn core_graph_collections_are_organised_only_by_their_owner_or_managers() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
     let forbidden = json!({ "ok": false, "error": "write_forbidden" });
 
     // Someone who is not bob's collection's owner or manager cannot add to it,
@@ -1975,6 +1987,7 @@ async fn core_graph_collections_are_organised_only_by_their_owner_or_managers() 
 #[tokio::test]
 async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
 
     let frame_ids = |j: &Value| -> Vec<String> {
         j["frame"]["nodes"]
@@ -2068,6 +2081,16 @@ async fn core_graph_changes_show_what_changed_to_what_the_viewer_may_read() {
     assert_eq!(start["changes"], json!([]));
     assert_eq!(start["next"], 0);
 
+    // Provision Bob's collection via the public REST API and record the cursor.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({ "id": "col-mixed", "owner": "bob", "actor": "bob", "managers": ["bob"], "members": [] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let base = changes("bob", 0, 50).await["next"].as_u64().unwrap();
+
     // Bob makes a public note, a private note, edits the public one, adds
     // the private one to his collection, and links the public one.
     for (id, policy) in [("ch-pub", "public"), ("ch-priv", "private")] {
@@ -2105,7 +2128,7 @@ async fn core_graph_changes_show_what_changed_to_what_the_viewer_may_read() {
 
     // The outsider sees the public note's changes and the collection's new
     // member, but not the private note, its link, or which member was added.
-    let j = changes("outsider", 0, 50).await;
+    let j = changes("outsider", base, 50).await;
     assert_eq!(
         seen(&j),
         [
@@ -2115,27 +2138,28 @@ async fn core_graph_changes_show_what_changed_to_what_the_viewer_may_read() {
         ]
     );
     assert!(!j.to_string().contains("ch-priv"), "{j}");
-    assert_eq!(j["next"], 5);
+    assert_eq!(j["next"], base + 5);
     assert_eq!(j["truncated"], false);
 
     // Bob sees everything, once (adding a member twice is one change).
-    let j = changes("bob", 0, 50).await;
+    let j = changes("bob", base, 50).await;
     assert_eq!(seen(&j).len(), 5, "{j}");
     assert!(seen(&j).contains(&("ch-l".to_owned(), "linked".to_owned())));
 
     // Paging: the cursor picks up after the last change returned.
-    let first = changes("bob", 0, 2).await;
+    let first = changes("bob", base, 2).await;
     assert_eq!(seen(&first).len(), 2);
-    assert_eq!(first["next"], 2);
-    let rest = changes("bob", 2, 50).await;
+    assert_eq!(first["next"], base + 2);
+    let rest = changes("bob", base + 2, 50).await;
     assert_eq!(seen(&rest).len(), 3);
-    assert_eq!(rest["next"], 5);
-    assert_eq!(changes("bob", 5, 50).await["changes"], json!([]));
+    assert_eq!(rest["next"], base + 5);
+    assert_eq!(changes("bob", base + 5, 50).await["changes"], json!([]));
 }
 
 #[tokio::test]
 async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
     let backlinks = |viewer: &str| {
         let uri = format!("/api/core-graph/backlinks?id=pub-item&viewer={viewer}");
         let router = router.clone();
@@ -2254,6 +2278,7 @@ async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
     .await;
     assert_eq!(s, StatusCode::OK, "{export}");
     let (into, _into_dir) = make_router().await;
+    provision_core_graph_fixture(&into).await;
     let (s, j, _) = post_json(
         &into,
         "/api/d5/import",
@@ -2279,6 +2304,8 @@ async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
 async fn d5_import_takes_a_bundle_in_as_the_importers_private_copy() {
     let (from, _from_dir) = make_router().await;
     let (into, _into_dir) = make_router().await;
+    provision_core_graph_fixture(&from).await;
+    provision_core_graph_fixture(&into).await;
 
     let strings = |v: &Value| -> Vec<String> {
         let mut out: Vec<String> = v
@@ -2419,6 +2446,7 @@ async fn d5_import_takes_a_bundle_in_as_the_importers_private_copy() {
 #[tokio::test]
 async fn d5_export_carries_only_what_the_viewer_sees_as_a_d4_bundle() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
 
     let ids = |j: &Value| -> Vec<String> {
         j["object_ids"]

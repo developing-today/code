@@ -74,6 +74,7 @@ on:
           - developing-today-backup
           - pm-dispatch-hosted
           - fleet-conductor-hosted
+          - drive-door
           - pm-notify
       operation:
         description: "deploy this commit, or roll back to an existing version"
@@ -187,11 +188,11 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Skipped the release: set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to release Workers from the repo." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.secrets.outputs.ready == 'true'
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.secrets.outputs.ready == 'true'
         with:
           node-version: 24
@@ -199,13 +200,13 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'pm-notify'
       - name: Set up Python for cf-container-hello tests
         if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'cf-container-hello'
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
       - name: Set up Python for lab-ops-hub tests
         if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'lab-ops-hub'
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -267,6 +268,11 @@ jobs:
               health_url="https://fleet-conductor-hosted.developing-today.workers.dev/health"
               health_marker='"service":"fleet-conductor-hosted"'
               version_url="https://fleet-conductor-hosted.developing-today.workers.dev/version" ;;
+            drive-door)
+              dir="pkgs/fleet/drive-door"; build="bun test && bun run typecheck"
+              health_url="https://drive-door.developing-today.workers.dev/health"
+              health_marker='"service":"drive-door"'
+              version_url="https://drive-door.developing-today.workers.dev/version" ;;
             pm-notify)
               dir="pm-stack/notify-relay"; build="bun test && bun run typecheck"
               health_url="https://pm-notify.developing-today.workers.dev/status"
@@ -518,7 +524,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
       - name: Write, commit, and push the record (push-race retrying, #15041)

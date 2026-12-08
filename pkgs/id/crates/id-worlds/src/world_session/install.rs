@@ -13,21 +13,64 @@ use super::*;
 /// capabilities alike.
 pub(crate) const ACTOR_DENIED: &str = "actor_denied";
 
+/// How long an upload may sit with no frame arriving.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) const MODULE_UPLOAD_IDLE: Duration = Duration::from_secs(30);
+
+/// The slowest upload rate a module may arrive at, in module bytes per
+/// second (#5685 row 4). With [`MODULE_UPLOAD_IDLE`] it sets the whole
+/// upload's deadline: a 16 MiB module gets about 17.5 minutes.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) const MODULE_UPLOAD_MIN_BYTES_PER_SEC: usize = 16 * 1024;
+
+/// The whole upload's deadline for a module of `total_bytes`, counted
+/// from when the upload starts: the idle bound plus the time the module
+/// takes at [`MODULE_UPLOAD_MIN_BYTES_PER_SEC`]. Without it a client
+/// sending one byte just inside every idle window held an upload slot
+/// for as long as it liked, and two such clients blocked every install.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn module_upload_deadline(total_bytes: usize) -> Duration {
+    let secs = total_bytes.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC);
+    MODULE_UPLOAD_IDLE + Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX))
+}
+
+/// Wait for the next upload frame: at most [`MODULE_UPLOAD_IDLE`], and
+/// never past the upload's `deadline`.
+#[cfg(feature = "sandbox-exec")]
+async fn next_upload_frame<I: SessionIo>(
+    io: &mut I,
+    deadline: tokio::time::Instant,
+    idle_error: &'static str,
+) -> Result<Inbound, &'static str> {
+    let idle_until = tokio::time::Instant::now() + MODULE_UPLOAD_IDLE;
+    let until = idle_until.min(deadline);
+    tokio::time::timeout_at(until, io.recv())
+        .await
+        .map_err(|_elapsed| {
+            if until < idle_until {
+                "module upload exceeded its deadline"
+            } else {
+                idle_error
+            }
+        })
+}
+
 /// Receive one upload's chunks and its terminating `install_end`,
 /// exactly as the install paths have always framed them. Shared by
 /// the pre-join admin install and the joined builder install so the
 /// upload safeguards (offsets, chunk bounds, strict frame parsing)
 /// cannot drift apart.
+/// Every frame waits at most [`MODULE_UPLOAD_IDLE`], and the whole
+/// upload, `install_end` included, ends by [`module_upload_deadline`].
 #[cfg(feature = "sandbox-exec")]
 async fn receive_module_upload<I: SessionIo>(
     io: &mut I,
     total_bytes: usize,
 ) -> Result<Vec<u8>, &'static str> {
+    let deadline = tokio::time::Instant::now() + module_upload_deadline(total_bytes);
     let mut bytes = Vec::with_capacity(total_bytes);
     while bytes.len() < total_bytes {
-        let incoming = tokio::time::timeout(Duration::from_secs(30), io.recv())
-            .await
-            .map_err(|_| "timed out receiving module")?;
+        let incoming = next_upload_frame(io, deadline, "timed out receiving module").await?;
         let Inbound::Text(text) = incoming else {
             return Err("invalid module chunk frame");
         };
@@ -49,9 +92,8 @@ async fn receive_module_upload<I: SessionIo>(
         bytes.extend_from_slice(&chunk);
     }
 
-    let incoming = tokio::time::timeout(Duration::from_secs(30), io.recv())
-        .await
-        .map_err(|_| "timed out waiting for install completion")?;
+    let incoming =
+        next_upload_frame(io, deadline, "timed out waiting for install completion").await?;
     if !matches!(incoming, Inbound::Text(ref text) if matches!(parse_json_without_duplicate_keys(text).and_then(|value| serde_json::from_value::<ClientFrame>(value)), Ok(ClientFrame::InstallEnd)))
     {
         return Err("expected install_end frame");
@@ -261,7 +303,6 @@ pub(crate) async fn install_module_session<I: SessionIo>(
                 None,
                 signature,
                 None,
-                super::service::InstallAct::Install,
             )
             .await
             .map_err(|error| match error {
@@ -292,4 +333,93 @@ pub(crate) async fn install_module_session<I: SessionIo>(
         }
         Ok(())
     }
+}
+
+pub(crate) async fn download_module_session<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    requested_hash: &str,
+) -> Result<(), &'static str> {
+    let Some(active_hash) = service.active_module_hash().await else {
+        return Err("world has no installed module");
+    };
+    if requested_hash != active_hash {
+        return Err("requested module is not the active world module");
+    }
+    let bytes = service
+        .module_bytes(&active_hash)
+        .await
+        .ok()
+        .ok_or("module bytes are unavailable")?;
+    send_module_bytes(service, io, active_hash, &bytes).await
+}
+
+/// The admin module download (#807): any module the host holds in its blob
+/// store, by hash, active or not - so `id world apply` can install the
+/// module a manifest names when another module is currently active.
+pub(crate) async fn download_module_admin_session<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    admin_token: &str,
+    requested_hash: &str,
+) -> Result<(), &'static str> {
+    if admin_token.len() > MAX_ADMIN_TOKEN_BYTES
+        || service.authorize_admin(Some(admin_token)).is_err()
+    {
+        return Err("admin denied");
+    }
+    // The admin credential validated: this session is authorized, so its
+    // outbound chunks charge the authorized bucket, not the pre-auth one.
+    io.mark_authorized();
+    let bytes = service
+        .stored_module_bytes(requested_hash)
+        .await
+        .ok()
+        .ok_or("the host does not hold a module with that hash")?;
+    send_module_bytes(service, io, requested_hash.to_owned(), &bytes).await
+}
+
+/// Stream one module's bytes as a begin/chunk/end transfer naming `module_hash`.
+async fn send_module_bytes<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    module_hash: String,
+    bytes: &[u8],
+) -> Result<(), &'static str> {
+    if !send_json(
+        service.frame_meter(),
+        io,
+        &ServerFrame::ModuleBegin {
+            module_hash: module_hash.clone(),
+            total_bytes: bytes.len(),
+        },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    for (index, chunk) in bytes.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
+        if !send_json(
+            service.frame_meter(),
+            io,
+            &ServerFrame::ModuleChunk {
+                offset: index * MAX_WORLD_MODULE_CHUNK_BYTES,
+                data_hex: encode_hex(chunk),
+            },
+        )
+        .await
+        {
+            return Err("connection closed");
+        }
+    }
+    if !send_json(
+        service.frame_meter(),
+        io,
+        &ServerFrame::ModuleEnd { module_hash },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    Ok(())
 }
