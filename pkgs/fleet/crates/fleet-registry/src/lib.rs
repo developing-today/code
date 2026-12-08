@@ -316,7 +316,7 @@ impl Domain {
 pub const DOMAINS: &[Domain] = &[
     Domain {
         name: "queue",
-        summary: "Repo work queue: enqueue, claim, and complete tasks through the queue broker.",
+        summary: "Repo work queue: enqueue, claim, and complete tasks through the queue broker; session inspect reads stored placement and coordinator claim diagnostics without dispatch.",
         capabilities: &[Capability::Queue],
         primary: Capability::Queue,
         aliases: &["repo-queue"],
