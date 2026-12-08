@@ -39,7 +39,7 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn envelope_decode_rejects_corrupt_cbor_garbage_matrix() {
-    let cases: [&[u8]; 5] = [b"", b"ÿ", b"not-cbor-at-all", b"¡aa", b""];
+    let cases: [&[u8]; 5] = [b"", b"\xFF", b"not-cbor-at-all", b"\xA1aa\x01", b"\x80\x80\x80"];
     for (idx, raw) in cases.iter().enumerate() {
         assert!(Envelope::decode(raw).is_err(), "garbage case {idx} must fail decode");
     }
