@@ -365,4 +365,258 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Migrate a hosted world atomically between data roots or across hosts
+    /// (#20627, Q2 handoff atomicity): quiesce/drain source + signed export,
+    /// verify + atomic import on target, then archive source on commit or
+    /// roll back on failure.
+    #[command(subcommand)]
+    Migrate(HostMigrateCommand),
+}
+
+/// Subcommands for `id host migrate` (#20627).
+#[derive(Subcommand, Debug)]
+pub enum HostMigrateCommand {
+    /// Run a complete 3-phase atomic migration between two data roots on
+    /// this machine: prepare (quiesce/drain + signed export), apply on
+    /// target (verify + atomic import + optional start), and commit
+    /// (archive source) or automatic rollback on failure.
+    Run {
+        /// The source data root.
+        from_root: PathBuf,
+        /// The world to migrate.
+        world: String,
+        /// The destination data root.
+        to_root: PathBuf,
+        /// Custom export archive path (defaults to `<from_root>/.migrations/<world>-<id>.idexport`).
+        #[arg(long)]
+        bundle: Option<PathBuf>,
+        /// Keep the signed export archive after successful commit.
+        #[arg(long)]
+        keep_bundle: bool,
+        /// Start the migrated world on the running target host before
+        /// committing the source archival.
+        #[arg(long)]
+        start_target: bool,
+        /// Idempotently resume an interrupted migration recorded in
+        /// `<from_root>/.migrations/<world>.json`.
+        #[arg(long)]
+        resume: bool,
+        /// The actor recorded on source and target lifecycle transitions.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the migration outcome as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Phase 1 (source host): quiesce/drain a world, write its pinned
+    /// signed export archive to `file`, and save the handoff receipt JSON.
+    Prepare {
+        /// The source data root.
+        root: PathBuf,
+        /// The world to migrate out.
+        world: String,
+        /// The export archive file to write; it must not exist.
+        file: PathBuf,
+        /// Path for the JSON handoff receipt (defaults to `<file>.receipt.json`).
+        #[arg(long)]
+        receipt: Option<PathBuf>,
+        /// The actor recorded on the drain transition.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the migration receipt as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Phase 2 (target host): verify the signed export against `--receipt`,
+    /// enforce collision=REJECT and tombstone refusal, atomically import
+    /// and adopt as an unpinned world, and optionally start it.
+    Apply {
+        /// The destination data root.
+        root: PathBuf,
+        /// The signed export archive file.
+        file: PathBuf,
+        /// The Phase 1 JSON receipt file.
+        #[arg(long)]
+        receipt: PathBuf,
+        /// Start the imported world on the running target host.
+        #[arg(long)]
+        start: bool,
+        /// Succeed idempotently if this exact migration ID already landed
+        /// on the target root.
+        #[arg(long)]
+        resume: bool,
+        /// The actor recorded on the target adoption/start.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the apply result as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Phase 3a (source host): after verified target apply, archive the
+    /// drained source world so it cannot restart into split-brain.
+    Commit {
+        /// The source data root.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The Phase 1 JSON receipt file.
+        #[arg(long)]
+        receipt: PathBuf,
+        /// The actor recorded on the archive transition.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the commit result as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Phase 3b (source host): after target failure, restore the source
+    /// world's prior wake mode and restart it live if it was live before
+    /// Phase 1. Refused once committed/archived.
+    Rollback {
+        /// The source data root.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The Phase 1 JSON receipt file.
+        #[arg(long)]
+        receipt: PathBuf,
+        /// The actor recorded on the rollback transition.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the rollback result as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{HostCommand, HostMigrateCommand};
+    use crate::cli::Command;
+
+    #[test]
+    fn parse_host_migrate_run_flags() {
+        let cli = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "migrate",
+            "run",
+            "/src",
+            "alpha",
+            "/dst",
+            "--bundle",
+            "/tmp/alpha.idexport",
+            "--keep-bundle",
+            "--start-target",
+            "--resume",
+            "--actor",
+            "alice",
+            "--json",
+        ]);
+        match cli.command {
+            Some(Command::Host(HostCommand::Migrate(HostMigrateCommand::Run {
+                from_root,
+                world,
+                to_root,
+                bundle,
+                keep_bundle,
+                start_target,
+                resume,
+                actor,
+                json,
+            }))) => {
+                assert_eq!(from_root, PathBuf::from("/src"));
+                assert_eq!(world, "alpha");
+                assert_eq!(to_root, PathBuf::from("/dst"));
+                assert_eq!(bundle, Some(PathBuf::from("/tmp/alpha.idexport")));
+                assert!(keep_bundle);
+                assert!(start_target);
+                assert!(resume);
+                assert_eq!(actor, "alice");
+                assert!(json);
+            }
+            other => panic!("unexpected parsed command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_host_migrate_staged_subcommands() {
+        let prep = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "migrate",
+            "prepare",
+            "/src",
+            "alpha",
+            "/tmp/a.idexport",
+            "--receipt",
+            "/tmp/a.receipt.json",
+        ]);
+        assert!(matches!(
+            prep.command,
+            Some(Command::Host(HostCommand::Migrate(
+                HostMigrateCommand::Prepare { .. }
+            )))
+        ));
+
+        let apply = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "migrate",
+            "apply",
+            "/dst",
+            "/tmp/a.idexport",
+            "--receipt",
+            "/tmp/a.receipt.json",
+            "--start",
+            "--resume",
+        ]);
+        assert!(matches!(
+            apply.command,
+            Some(Command::Host(HostCommand::Migrate(
+                HostMigrateCommand::Apply {
+                    start: true,
+                    resume: true,
+                    ..
+                }
+            )))
+        ));
+
+        let commit = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "migrate",
+            "commit",
+            "/src",
+            "alpha",
+            "--receipt",
+            "/tmp/a.receipt.json",
+        ]);
+        assert!(matches!(
+            commit.command,
+            Some(Command::Host(HostCommand::Migrate(
+                HostMigrateCommand::Commit { .. }
+            )))
+        ));
+
+        let rollback = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "migrate",
+            "rollback",
+            "/src",
+            "alpha",
+            "--receipt",
+            "/tmp/a.receipt.json",
+        ]);
+        assert!(matches!(
+            rollback.command,
+            Some(Command::Host(HostCommand::Migrate(
+                HostMigrateCommand::Rollback { .. }
+            )))
+        ));
+    }
 }

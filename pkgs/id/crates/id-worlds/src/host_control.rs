@@ -164,6 +164,60 @@ pub enum ControlRequest {
         /// Who asked, recorded in the host file.
         actor: String,
     },
+    /// Phase 1 of Q2 live world migration (#20627): quiesce/drain the world
+    /// so zero further mutations can land on this host, write a pinned
+    /// signed export archive (to `path`, or a collision-free default under
+    /// `<root>/.migrations/`), and return a [`crate::host_migration::MigrationReceipt`].
+    MigratePrepare {
+        /// The world to migrate out of this host.
+        world: String,
+        /// Optional absolute path of the export archive to write.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Phase 2 of Q2 live world migration (#20627): verify, restore, adopt,
+    /// and optionally start a migration export atomically on this target host
+    /// (rolling target back completely if start fails).
+    MigrateApply {
+        /// Pinned Phase 1 receipt naming the export file, source key, and head.
+        receipt: crate::host_migration::MigrationReceipt,
+        /// When true, start the imported world live on this host.
+        #[serde(default)]
+        start: bool,
+        /// When true, allow idempotent crash-recovery resume for this `migration_id`.
+        #[serde(default)]
+        resume: bool,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Phase 3a of Q2 live world migration (#20627): after verified target
+    /// import, archive the drained source world so it cannot accidentally
+    /// restart into split-brain. Idempotent if already archived at the same head.
+    MigrateCommit {
+        /// The world.
+        world: String,
+        /// Expected blake3 journal digest from the Phase 1 receipt.
+        journal_digest: String,
+        /// Expected journal entry count from the Phase 1 receipt.
+        head_entries: u64,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Phase 3b of Q2 live world migration (#20627): target import failed;
+    /// restore the source world's prior wake mode and restart it to `Live`
+    /// when `restart_live` is true. Refused if already committed/archived.
+    MigrateRollback {
+        /// The world.
+        world: String,
+        /// Expected blake3 journal digest from the Phase 1 receipt.
+        journal_digest: String,
+        /// Whether to bring the world back to `Live` (true if prepared from live).
+        restart_live: bool,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
 }
 
 /// The host's answer, sent as one JSON line.
@@ -297,6 +351,52 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
                 .and_then(|manifest| export_body(&manifest, &path)),
             Err(error) => Err(error),
         },
+        ControlRequest::MigratePrepare { world, path, actor } => {
+            crate::host_migration::prepare_source(supervisor, &world, path.as_deref(), &actor)
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|receipt| serde_json::to_value(receipt).map_err(Into::into))
+        }
+        ControlRequest::MigrateApply {
+            receipt,
+            start,
+            resume,
+            actor,
+        } => crate::host_migration::apply_to_supervisor_resumable(
+            supervisor, &receipt, start, resume, &actor,
+        )
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|outcome| serde_json::to_value(outcome).map_err(Into::into)),
+        ControlRequest::MigrateCommit {
+            world,
+            journal_digest,
+            head_entries,
+            actor,
+        } => crate::host_migration::commit_source(
+            supervisor,
+            &world,
+            &journal_digest,
+            head_entries,
+            &actor,
+        )
+        .map_err(anyhow::Error::from)
+        .and_then(|res| serde_json::to_value(res).map_err(Into::into)),
+        ControlRequest::MigrateRollback {
+            world,
+            journal_digest,
+            restart_live,
+            actor,
+        } => crate::host_migration::rollback_source(
+            supervisor,
+            &world,
+            &journal_digest,
+            restart_live,
+            &actor,
+        )
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|res| serde_json::to_value(res).map_err(Into::into)),
     };
     match result {
         Ok(body) => ControlResponse::done(body),
@@ -814,6 +914,88 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<ControlRequest>(&line).unwrap(),
             unlimited
+        );
+
+        let prep = ControlRequest::MigratePrepare {
+            world: "w".to_owned(),
+            path: Some(PathBuf::from("/tmp/w.idexport")),
+            actor: "ops".to_owned(),
+        };
+        let prep_line = serde_json::to_string(&prep).unwrap();
+        assert_eq!(
+            prep_line,
+            r#"{"op":"migrate_prepare","world":"w","path":"/tmp/w.idexport","actor":"ops"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&prep_line).unwrap(),
+            prep
+        );
+
+        let prep_default = ControlRequest::MigratePrepare {
+            world: "w".to_owned(),
+            path: None,
+            actor: "ops".to_owned(),
+        };
+        let prep_default_line = serde_json::to_string(&prep_default).unwrap();
+        assert_eq!(
+            prep_default_line,
+            r#"{"op":"migrate_prepare","world":"w","actor":"ops"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&prep_default_line).unwrap(),
+            prep_default
+        );
+
+        let apply = ControlRequest::MigrateApply {
+            receipt: crate::host_migration::MigrationReceipt {
+                version: crate::host_migration::MIGRATION_RECEIPT_VERSION,
+                migration_id: "aa".repeat(16),
+                world: "w".to_owned(),
+                head_entries: 4,
+                journal_digest: "ab".repeat(32),
+                source_key: "cd".repeat(32),
+                header_version: 1,
+                export_nonce: "ef".repeat(16),
+                export_path: PathBuf::from("/tmp/w.idexport"),
+                source_prior_state: LifecycleState::Live,
+                source_prior_wake: WakeMode::Connect,
+                created_at_secs: 1_700_000_000,
+            },
+            start: true,
+            resume: false,
+            actor: "ops".to_owned(),
+        };
+        let apply_line = serde_json::to_string(&apply).unwrap();
+        assert!(apply_line.contains(r#""op":"migrate_apply""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&apply_line).unwrap(),
+            apply
+        );
+
+        let commit = ControlRequest::MigrateCommit {
+            world: "w".to_owned(),
+            journal_digest: "ab".repeat(32),
+            head_entries: 4,
+            actor: "ops".to_owned(),
+        };
+        let commit_line = serde_json::to_string(&commit).unwrap();
+        assert!(commit_line.contains(r#""op":"migrate_commit""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&commit_line).unwrap(),
+            commit
+        );
+
+        let rollback = ControlRequest::MigrateRollback {
+            world: "w".to_owned(),
+            journal_digest: "ab".repeat(32),
+            restart_live: true,
+            actor: "ops".to_owned(),
+        };
+        let rollback_line = serde_json::to_string(&rollback).unwrap();
+        assert!(rollback_line.contains(r#""op":"migrate_rollback""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&rollback_line).unwrap(),
+            rollback
         );
     }
 }

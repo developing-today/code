@@ -177,6 +177,62 @@ impl NodeControl {
                 let manifest = self.host.import(&path, source, &actor).await?;
                 export_body(&manifest, &path)
             }
+            ControlRequest::MigratePrepare { world, path, actor } => {
+                let receipt = crate::host_migration::prepare_node_control(
+                    &self.host,
+                    &self.hub,
+                    self.signing_key.as_ref(),
+                    &world,
+                    path.as_deref(),
+                    &actor,
+                )
+                .await?;
+                Ok(serde_json::to_value(receipt)?)
+            }
+            ControlRequest::MigrateApply {
+                receipt,
+                start,
+                resume,
+                actor,
+            } => {
+                let outcome = crate::host_migration::apply_node_control(
+                    &self.host, &self.hub, &receipt, start, resume, &actor,
+                )
+                .await?;
+                Ok(serde_json::to_value(outcome)?)
+            }
+            ControlRequest::MigrateCommit {
+                world,
+                journal_digest,
+                head_entries,
+                actor,
+            } => {
+                let result = crate::host_migration::commit_node_control(
+                    &self.host,
+                    &world,
+                    &journal_digest,
+                    head_entries,
+                    &actor,
+                )?;
+                Ok(serde_json::to_value(result)?)
+            }
+            ControlRequest::MigrateRollback {
+                world,
+                journal_digest,
+                restart_live,
+                actor,
+            } => {
+                let result = crate::host_migration::rollback_node_control(
+                    &self.host,
+                    &self.hub,
+                    &world,
+                    &journal_digest,
+                    restart_live,
+                    &actor,
+                )
+                .await?;
+                Ok(serde_json::to_value(result)?)
+            }
         }
     }
 
