@@ -3095,6 +3095,52 @@ mod tests {
         assert_eq!(default.next().await.unwrap()["message"], "unknown world");
     }
 
+    // Oracle (#20629 session authority): authority is strictly per-world and
+    // there is no session coordinator — a capability issued by one world is
+    // refused by every other world in BOTH directions, and state produced
+    // under one world's authority never appears under another's. A
+    // coordinator (or any cross-world authority bleed) would break at least
+    // one of these assertions.
+    #[tokio::test]
+    async fn session_authority_is_per_world_with_no_coordinator() {
+        let (hub, _) = memory_hub(crate::world_hub::HubLimits::default());
+        let in_arena = invite_into(&hub, "arena", "ann").await;
+        let in_bazaar = invite_into(&hub, "bazaar", "bob").await;
+
+        // Each world's capability is refused by the other world.
+        let mut wrong = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        wrong
+            .say(serde_json::json!({"type":"join","capability": in_arena,"world":"bazaar"}))
+            .await;
+        assert_eq!(wrong.next().await.unwrap()["message"], "join denied");
+        let mut wrong = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        wrong
+            .say(serde_json::json!({"type":"join","capability": in_bazaar,"world":"arena"}))
+            .await;
+        assert_eq!(wrong.next().await.unwrap()["message"], "join denied");
+
+        // Activity under arena's authority is invisible under bazaar's:
+        // bazaar's snapshot carries none of arena's events, and arena's
+        // snapshot carries exactly its own.
+        let mut arena = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        arena
+            .say(serde_json::json!({"type":"join","capability": in_arena,"world":"arena"}))
+            .await;
+        assert_eq!(arena.next().await.unwrap()["type"], "snapshot");
+        arena
+            .say(serde_json::json!({"type":"chat","text":"arena only"}))
+            .await;
+        assert_eq!(arena.next().await.unwrap()["type"], "event");
+
+        let mut bazaar = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        bazaar
+            .say(serde_json::json!({"type":"join","capability": in_bazaar,"world":"bazaar"}))
+            .await;
+        let snapshot = bazaar.next().await.unwrap();
+        assert_eq!(snapshot["snapshot"]["world_id"], "bazaar");
+        assert_eq!(snapshot["snapshot"]["events"].as_array().unwrap().len(), 0);
+    }
+
     #[tokio::test]
     async fn only_an_admin_creates_or_lists_worlds() {
         let (hub, _) = memory_hub(crate::world_hub::HubLimits::default());
@@ -3684,6 +3730,67 @@ mod tests {
                 .unwrap()
                 .as_deref()
                 .is_some_and(|view| view.contains("count=1"))
+        );
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn a_module_upload_deadline_grows_with_its_size() {
+        use super::super::install::{
+            MODULE_UPLOAD_IDLE, MODULE_UPLOAD_MIN_BYTES_PER_SEC, module_upload_deadline,
+        };
+        assert_eq!(
+            module_upload_deadline(1),
+            MODULE_UPLOAD_IDLE + Duration::from_secs(1)
+        );
+        assert_eq!(
+            module_upload_deadline(MODULE_UPLOAD_MIN_BYTES_PER_SEC * 10),
+            MODULE_UPLOAD_IDLE + Duration::from_secs(10)
+        );
+        // The largest module still has a bound, under 18 minutes.
+        let largest = module_upload_deadline(MAX_WORLD_MODULE_BYTES);
+        assert_eq!(largest, MODULE_UPLOAD_IDLE + Duration::from_secs(1024));
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test(start_paused = true)]
+    async fn a_trickled_module_upload_ends_at_its_deadline() {
+        // #5685 row 4 (slow input): a client that sends one byte just
+        // inside every idle window used to hold its upload slot forever.
+        // The whole upload now ends by its deadline: here 64 bytes get
+        // the 30 s idle bound plus one second.
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let svc = WorldService::new(world, Some("admin".to_owned()));
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "install_begin",
+            "admin_token": "admin",
+            "total_bytes": 64,
+            "module_hash": null,
+            "seed": 12,
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "upload_ready");
+        let started = tokio::time::Instant::now();
+        // The byte lands well inside the 30 s idle window, so only the
+        // deadline can end the upload.
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        peer.say(serde_json::json!({
+            "type": "install_chunk",
+            "offset": 0,
+            "data_hex": "00",
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        let ended = started.elapsed();
+        assert_eq!(reply["type"], "error", "{reply}");
+        assert_eq!(
+            reply["message"], "module upload exceeded its deadline",
+            "{reply}"
+        );
+        assert!(
+            (Duration::from_secs(31)..Duration::from_secs(32)).contains(&ended),
+            "the upload ended after {ended:?}"
         );
     }
 
