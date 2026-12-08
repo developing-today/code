@@ -131,7 +131,8 @@ impl OutboxHook for CntOut {
 
 #[test]
 fn events_admission_reauthorizer_denial_skips_ingest_and_outbox() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let o_cnt = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
         gate_events(),
@@ -139,7 +140,7 @@ fn events_admission_reauthorizer_denial_skips_ingest_and_outbox() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
+    pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
     let admission = EventsAdmission::new(pipeline);
 
     let ev = signed_event(51, 0, None);
