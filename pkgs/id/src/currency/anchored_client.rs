@@ -27,28 +27,34 @@
 //! credit this account's holder account with exactly its amount (§4, anchored
 //! binding: the §3 join for one object replaces the fold check).
 //!
-//! Not yet covered here: `supply` and `snapshot` for the anchored binding.
+//! `supply` reads the issuer and burn accounts from the ledger. `snapshot`
+//! signs, as the issuer, the anchored `token.snapshot` the gateway builds from
+//! its executed objects and the ledger (§1.7, §3), so every §4 function has an
+//! anchored form.
 
 use std::collections::BTreeMap;
 
-use id_currency_registry::{AccountKind, account_spec};
+use id_currency_registry::{AccountKind, Store, account_spec};
 
 use p2panda_core::{Hash, SeqNum, SigningKey};
 
 use crate::chain::Event;
+use crate::currency::anchored_root::AccountMap;
 use crate::currency::gateway::{
     Convert, CurrencyOp, CurrencyRequest, GatewayError, Issue, RegisterCurrency, Transfer,
     sign_request,
 };
 use crate::currency::gateway_poc::{GraphLog, Receipt, SignedReceipt, verify_receipt};
 use crate::currency::gateway_service::{
-    ConversionPresentation, ConversionResponse, GatewayService, IntentStore, ServiceError,
+    AnchoredRefusal, ConversionPresentation, ConversionResponse, GatewayService, IntentStore,
+    ServiceError,
 };
 use crate::currency::graph::{
     CurrencyBinding, CurrencyDefinition, CurrencyId, RECEIPT_KIND, SupplyCap, TRANSFER_KIND,
     TokenError, TokenIssue, TokenReceipt, TokenTransfer, sign_definition, sign_issue, sign_receipt,
     sign_transfer,
 };
+use crate::currency::snapshot::{TokenSnapshot, sign_snapshot};
 use crate::currency::{IssuerId, author_id, issuer_id};
 use crate::currency_poc::ledger::{AccountBalance, LedgerBackend, Transfer as LedgerTransfer};
 use crate::directory_auth::Signed;
@@ -110,9 +116,25 @@ pub trait GatewayTransport {
 
     /// A ledger account's posted totals, if the ledger holds the account.
     fn account_totals(&self, account: u128) -> Option<AccountBalance>;
+
+    /// The unsigned anchored `token.snapshot` body for a currency, built from
+    /// the gateway's executed objects and the ledger read at `ledger_pos`.
+    /// `named` maps the ledger accounts the gateway does not derive, such as
+    /// the fee account (deployment configuration, spec §3).
+    ///
+    /// # Errors
+    ///
+    /// The gateway's refusal: the check could not run, or it found a
+    /// disagreement.
+    fn anchored_snapshot(
+        &self,
+        currency: &[u8; 32],
+        named: &AccountMap,
+        ledger_pos: u128,
+    ) -> Result<TokenSnapshot, AnchoredRefusal>;
 }
 
-impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I> {
+impl<B: LedgerBackend, I: IntentStore, R: Store> GatewayTransport for GatewayService<B, I, R> {
     fn send(
         &mut self,
         signed: &Signed,
@@ -162,6 +184,15 @@ impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I>
     fn account_totals(&self, account: u128) -> Option<AccountBalance> {
         self.backend().account_balance(account)
     }
+
+    fn anchored_snapshot(
+        &self,
+        currency: &[u8; 32],
+        named: &AccountMap,
+        ledger_pos: u128,
+    ) -> Result<TokenSnapshot, AnchoredRefusal> {
+        GatewayService::anchored_snapshot(self, currency, named, ledger_pos)
+    }
 }
 
 /// Why an anchored call failed.
@@ -193,6 +224,10 @@ pub enum AnchoredError {
     /// A presented payment's graph object does not verify.
     #[error(transparent)]
     Chain(#[from] crate::chain::ChainError),
+    /// The gateway built no anchored snapshot: the check could not run, or
+    /// it found a disagreement between the graph side and the ledger.
+    #[error("the gateway built no anchored snapshot: {0:?}")]
+    Snapshot(AnchoredRefusal),
 }
 
 /// One mutating request and the graph object it presents, kept so a retry
@@ -675,6 +710,51 @@ impl AnchoredCurrencyClient {
         Ok(response)
     }
 
+    /// Sign the anchored snapshot of `currency` as its issuer (spec §4
+    /// `snapshot`, anchored binding; §1.7, §3). The gateway builds the body
+    /// from its executed objects and the ledger read at `ledger_pos`, and
+    /// refuses when the graph side and the ledger disagree, so a signed
+    /// snapshot only ever asserts a clean join. The signed event joins this
+    /// account's chain; publish it beside the currency's other objects.
+    ///
+    /// The issuer signs, as on the graph binding. Whether a central
+    /// deployment signs with a service ID instead, and how often, stays an
+    /// open question of the spec (§7). The ledger position is a caller input
+    /// because the ledger seam has no position read yet.
+    ///
+    /// # Errors
+    ///
+    /// [`TokenError::IssuerMismatch`] (as [`AnchoredError::Token`]) when this
+    /// account did not define the currency, [`AnchoredError::Snapshot`] when
+    /// the gateway builds no snapshot, or a body or chain error.
+    pub fn snapshot(
+        &mut self,
+        gateway: &impl GatewayTransport,
+        currency: &CurrencyId,
+        named: &AccountMap,
+        ledger_pos: u128,
+    ) -> Result<TokenSnapshot, AnchoredError> {
+        if issuer_id(&self.account_key) != currency.issuer() {
+            return Err(TokenError::IssuerMismatch.into());
+        }
+        let snapshot = gateway
+            .anchored_snapshot(currency.compact_hash().as_bytes(), named, ledger_pos)
+            .map_err(AnchoredError::Snapshot)?;
+        let body = snapshot.body()?;
+        let (seq, backlink) = self.next_position()?;
+        let event = sign_snapshot(
+            &self.account_key,
+            seq,
+            backlink,
+            currency,
+            &snapshot,
+            vec![],
+        )?;
+        self.bodies.insert(event.id, body);
+        self.chain.push(event);
+        Ok(snapshot)
+    }
+
     /// A holder's spendable ledger balance (spec §4 `balance`, anchored: a
     /// ledger read). `None` when the gateway knows no such currency or holder
     /// account.
@@ -899,6 +979,231 @@ mod tests {
             ),
             Err(AnchoredError::IdempotencyConflict)
         ));
+    }
+
+    /// The deployment config naming `currency`'s fee account, the one ledger
+    /// account the gateway does not derive for the anchored check.
+    fn fee_named(svc: &Service, currency: &CurrencyId) -> AccountMap {
+        let ledger = svc
+            .ledger_of(currency.compact_hash().as_bytes())
+            .expect("the gateway knows the currency");
+        let fee = account_spec(
+            ledger,
+            AccountKind::Fee,
+            id_currency_registry::PLATFORM_OWNER_ID,
+            "",
+        )
+        .id;
+        AccountMap::from([(
+            fee,
+            crate::currency::anchored_root::LedgerIdentity::Named([0xfe; 32]),
+        )])
+    }
+
+    #[test]
+    fn the_issuer_signs_the_anchored_snapshot_the_gateway_builds() {
+        // Oracle: spec §1.7 and §3 — after an issue of 100 to Alice and her
+        // payment of 30 to Bob, the ledger and the executed graph objects
+        // both hold Alice 70 and Bob 30, so the two roots are the same
+        // balance root, and the snapshot carries the ledger position read.
+        use crate::currency::snapshot::{SNAPSHOT_KIND, balance_root};
+
+        let mut svc = service();
+        let mut issuer = client(&mut svc, 1, 11);
+        let mut alice = client(&mut svc, 2, 22);
+        let currency = issuer
+            .define_currency(&mut svc, id("define"), "Coins", "C", 0, 1_000, NOW)
+            .unwrap();
+        issuer
+            .issue(
+                &mut svc,
+                id("issue"),
+                &currency,
+                account_id(22),
+                100,
+                None,
+                NOW,
+            )
+            .unwrap();
+        alice
+            .pay(
+                &mut svc,
+                id("pay"),
+                &currency,
+                account_id(33),
+                30,
+                None,
+                NOW,
+            )
+            .unwrap();
+        let named = fee_named(&svc, &currency);
+
+        let snapshot = issuer.snapshot(&svc, &currency, &named, 7).unwrap();
+        let expected = balance_root(
+            &currency.compact_hash(),
+            &[(account_id(22), 70), (account_id(33), 30)],
+        );
+        assert_eq!(snapshot.currency, currency.compact_hash());
+        assert_eq!((snapshot.issued, snapshot.burned), (100, 0));
+        assert_eq!(snapshot.balance_root, expected);
+        assert_eq!(snapshot.ledger_pos, Some(7));
+        assert_eq!(snapshot.ledger_accounts_root, Some(expected));
+
+        let signed = issuer.chain().last().expect("the snapshot is on the chain");
+        assert_eq!(issuer.chain().len(), 3);
+        assert_eq!(signed.header.extensions.kind, SNAPSHOT_KIND);
+        assert_eq!(author_id(signed), account_id(11));
+        let body = issuer.body(&signed.id).expect("the body is kept");
+        assert_eq!(TokenSnapshot::from_body(body).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn only_the_issuer_signs_and_a_refused_check_signs_nothing() {
+        let mut svc = service();
+        let mut issuer = client(&mut svc, 1, 11);
+        let mut alice = client(&mut svc, 2, 22);
+        let currency = issuer
+            .define_currency(&mut svc, id("define"), "Coins", "C", 0, 1_000, NOW)
+            .unwrap();
+        issuer
+            .issue(
+                &mut svc,
+                id("issue"),
+                &currency,
+                account_id(22),
+                100,
+                None,
+                NOW,
+            )
+            .unwrap();
+        let named = fee_named(&svc, &currency);
+
+        assert!(matches!(
+            alice.snapshot(&svc, &currency, &named, 7),
+            Err(AnchoredError::Token(TokenError::IssuerMismatch))
+        ));
+        assert!(alice.chain().is_empty());
+
+        // Without the fee account named, the root check finds an unmapped
+        // account and the gateway builds no snapshot.
+        assert!(matches!(
+            issuer.snapshot(&svc, &currency, &AccountMap::new(), 7),
+            Err(AnchoredError::Snapshot(AnchoredRefusal::Roots(_)))
+        ));
+        assert_eq!(issuer.chain().len(), 2);
+    }
+
+    #[test]
+    fn worked_example_a_issues_one_hundred_self_tokens_to_another_id() {
+        // Oracle: #2041 §8, anchored variant — Alice defines
+        // "alice-credits" at scale 2 capped at 10000 and gives Bob 100.00.
+        let mut svc = service();
+        let mut alice = client(&mut svc, 1, 7);
+        let bob = account_id(9);
+        let currency = alice
+            .define_currency(
+                &mut svc,
+                id("define"),
+                "alice-credits",
+                "AC",
+                2,
+                10_000,
+                NOW,
+            )
+            .unwrap();
+        assert_eq!(currency.issuer(), account_id(7));
+        alice
+            .issue(
+                &mut svc,
+                id("welcome"),
+                &currency,
+                bob,
+                10_000,
+                Some("welcome".to_owned()),
+                NOW,
+            )
+            .unwrap();
+
+        assert_eq!(alice.balance(&svc, &currency, &bob), Some(10_000));
+        assert_eq!(
+            alice.supply(&svc, &currency),
+            Some(AnchoredSupply {
+                issued: 10_000,
+                burned: 0,
+                supply: 10_000,
+            })
+        );
+        let named = fee_named(&svc, &currency);
+        let snapshot = alice.snapshot(&svc, &currency, &named, 1).unwrap();
+        assert_eq!((snapshot.issued, snapshot.burned), (10_000, 0));
+        assert_ne!(snapshot.frontier.len(), 0);
+    }
+
+    #[test]
+    fn game_prize_pool_awards_and_the_winner_accepts_the_award() {
+        // Oracle: #2041 §9, anchored variant — issue once to the pool,
+        // award the winner with match provenance, and the winner finds the
+        // award on the ledger as a payment matching the match ID.
+        let mut svc = service();
+        let mut game = client(&mut svc, 1, 7);
+        let mut winner = client(&mut svc, 2, 9);
+        let pool = account_id(7);
+        let currency = game
+            .define_currency(
+                &mut svc,
+                id("define"),
+                "season-coins",
+                "SC",
+                0,
+                1_000_000,
+                NOW,
+            )
+            .unwrap();
+        game.issue(
+            &mut svc,
+            id("pool"),
+            &currency,
+            pool,
+            1_000_000,
+            Some("season pool".to_owned()),
+            NOW,
+        )
+        .unwrap();
+        let award = game
+            .award(
+                &mut svc,
+                id("match:example-42"),
+                &currency,
+                account_id(9),
+                250,
+                "match:example-42".to_owned(),
+                NOW,
+            )
+            .unwrap();
+
+        assert_eq!(game.balance(&svc, &currency, &pool), Some(999_750));
+        assert_eq!(game.balance(&svc, &currency, &account_id(9)), Some(250));
+        assert_eq!(
+            game.supply(&svc, &currency),
+            Some(AnchoredSupply {
+                issued: 1_000_000,
+                burned: 0,
+                supply: 1_000_000,
+            })
+        );
+        let (event, body) = presented(&game, award.graph_object);
+        let accepted = winner
+            .accept_payment(
+                &svc,
+                (&event, &body),
+                &currency,
+                250,
+                Some("example-42"),
+                |_, _| Some("prize recorded".to_owned()),
+            )
+            .unwrap()
+            .expect("the award is on the ledger");
+        assert_eq!(accepted.payment, award.graph_object);
     }
 
     /// The payment event and body Alice's chain holds for `paid`.

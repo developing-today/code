@@ -31,11 +31,12 @@
 //! no production path constructs one of those fixtures.
 //!
 //! The versioned format registry starts with raw bytes and canonical
-//! RFC 4648 Base16-lower and Base64URL-no-pad output. Other encodings,
-//! ID display profiles, key pairs and formats, CLI or MCP registration,
-//! persistence and provider writes remain later slices. The existing
-//! `fleet secrets get/list` resolver is untouched, and the module is
-//! linked only into builds with the `generate` feature (full).
+//! RFC 4648 Base16-lower, Base64URL-no-pad and standard padded Base64
+//! output. Other encodings, ID display profiles, key pairs and formats,
+//! CLI or MCP registration, persistence and provider writes remain later
+//! slices. The existing `fleet secrets get/list` resolver is untouched.
+//! The module is linked only into builds with the `generate` feature
+//! (full).
 
 use std::fmt;
 
@@ -168,7 +169,7 @@ impl Algorithm {
         match (self, format) {
             (
                 Algorithm::RandomBytes { .. },
-                Format::Raw | Format::Base16Lower | Format::Base64UrlNoPad,
+                Format::Raw | Format::Base16Lower | Format::Base64UrlNoPad | Format::Base64StdPad,
             ) => true,
             (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
@@ -190,6 +191,10 @@ pub enum Format {
     /// no `=` padding: the explicit `base64url-nopad` profile
     /// (GEN-03 slice 2, #18919).
     Base64UrlNoPad,
+    /// RFC 4648 §4 Base64 (`A–Z`, `a–z`, `0–9`, `+`, `/`) with
+    /// required `=` padding: the explicit `base64-std-pad` profile
+    /// (GEN-006 slice 2, #20148).
+    Base64StdPad,
 }
 
 impl Format {
@@ -199,6 +204,7 @@ impl Format {
             Format::Raw => "raw",
             Format::Base16Lower => "base16-lower",
             Format::Base64UrlNoPad => "base64url-nopad",
+            Format::Base64StdPad => "base64-std-pad",
         }
     }
 
@@ -206,7 +212,9 @@ impl Format {
     pub const fn encoding_registry_version(self) -> Option<u16> {
         match self {
             Format::Raw => None,
-            Format::Base16Lower | Format::Base64UrlNoPad => Some(ENCODING_REGISTRY_VERSION),
+            Format::Base16Lower | Format::Base64UrlNoPad | Format::Base64StdPad => {
+                Some(ENCODING_REGISTRY_VERSION)
+            }
         }
     }
 }
@@ -533,6 +541,7 @@ pub fn generate(
         Format::Raw => bytes,
         Format::Base16Lower => encode_base16_lower(&bytes),
         Format::Base64UrlNoPad => Zeroizing::new(encode_base64url_nopad(&bytes).into_bytes()),
+        Format::Base64StdPad => encode_base64_standard_padded(&bytes),
     };
     let material = match request.classification {
         Classification::Secret => Material::Secret(SecretBytes(bytes)),
@@ -557,6 +566,33 @@ fn encode_base16_lower(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
     for byte in bytes {
         out.push(HEX[usize::from(byte >> 4)]);
         out.push(HEX[usize::from(byte & 0x0f)]);
+    }
+    out
+}
+
+/// Encode bytes as canonical RFC 4648 §4 Base64 with required padding.
+/// The output buffer is zeroizing because it may contain secret text.
+fn encode_base64_standard_padded(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len().div_ceil(3) * 4));
+    for chunk in bytes.chunks(3) {
+        let first = u32::from(chunk[0]);
+        let second = chunk.get(1).copied().map_or(0, u32::from);
+        let third = chunk.get(2).copied().map_or(0, u32::from);
+        let bits = (first << 16) | (second << 8) | third;
+
+        out.push(ALPHABET[((bits >> 18) & 0x3f) as usize]);
+        out.push(ALPHABET[((bits >> 12) & 0x3f) as usize]);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[((bits >> 6) & 0x3f) as usize]);
+        } else {
+            out.push(b'=');
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[(bits & 0x3f) as usize]);
+        } else {
+            out.push(b'=');
+        }
     }
     out
 }
@@ -1505,6 +1541,66 @@ mod tests {
         assert_eq!(artifact.format(), Format::Base64UrlNoPad);
     }
 
+    /// Acceptance oracle: the exact RFC 4648 §4 vector [0xfb, 0xff]
+    /// uses the standard alphabet and required padding; the decoder
+    /// below is independent of the production encoder.
+    #[test]
+    fn random_bytes_base64_std_pad_matches_rfc4648_fixture() {
+        let mut entropy = InputEntropy {
+            material: vec![0xfb, 0xff],
+            draws: 0,
+        };
+        let artifact = generate(
+            &encoded_random_bytes_request(2, Format::Base64StdPad),
+            &mut entropy,
+            None,
+        )
+        .expect("standard padded Base64 is supported for random bytes");
+        let encoded = artifact.secret().expect("secret output").expose();
+        assert_eq!(encoded, b"+/8=");
+        assert_eq!(
+            decode_base64_standard_padded(encoded).unwrap(),
+            [0xfb, 0xff]
+        );
+        assert_eq!(artifact.format(), Format::Base64StdPad);
+        assert_eq!(artifact.receipt()["format"], "base64-std-pad");
+        assert_eq!(artifact.format().encoding_registry_version(), Some(1));
+        assert_eq!(artifact.algorithm(), Algorithm::RandomBytes { len: 2 });
+        assert_eq!(artifact.classification(), Classification::Secret);
+        assert_eq!(artifact.receipt()["length"], 4);
+        assert!(decode_base64_standard_padded(b"-_8=").is_err());
+        assert!(decode_base64_standard_padded(b"+/8").is_err());
+        assert!(decode_base64_standard_padded(b"+/9=").is_err());
+        assert_eq!(
+            entropy.draws, 2,
+            "one draw for the two input bytes and one for the id"
+        );
+        assert_no_material(&format!("{:?}", artifact), encoded);
+        assert_no_material(&artifact.receipt().to_string(), encoded);
+    }
+
+    proptest! {
+        /// Invariant: standard Base64 output is canonical and decodes to
+        /// exactly the source bytes. The decoder below is independent of
+        /// the production encoder and rejects bad alphabet/padding bits.
+        #[test]
+        fn random_bytes_base64_std_pad_round_trip_is_canonical(source in proptest::collection::vec(any::<u8>(), 1..128)) {
+            let mut entropy = InputEntropy { material: source.clone(), draws: 0 };
+            let artifact = generate(
+                &encoded_random_bytes_request(source.len(), Format::Base64StdPad),
+                &mut entropy,
+                None,
+            ).expect("standard padded Base64 is supported for random bytes");
+            let encoded = artifact.secret().expect("secret output").expose();
+            let decoded = decode_base64_standard_padded(encoded);
+            prop_assert_eq!(decoded, Ok(source.clone()));
+            prop_assert_eq!(encoded.len(), source.len().div_ceil(3) * 4);
+            prop_assert_eq!(artifact.format().as_str(), "base64-std-pad");
+            prop_assert_eq!(artifact.format().encoding_registry_version(), Some(ENCODING_REGISTRY_VERSION));
+            prop_assert_eq!(artifact.algorithm(), Algorithm::RandomBytes { len: source.len() });
+        }
+    }
+
     proptest! {
         /// Invariant: canonical Base16 decodes exactly to the generated bytes.
         /// Oracle: this test's independent nibble encoder and decoder.
@@ -2191,6 +2287,59 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Independent RFC 4648 §4 decoder used only as the acceptance
+    /// oracle. It enforces the standard alphabet, final `=` padding,
+    /// whole four-byte quanta, and zero unused bits in padded quanta.
+    fn decode_base64_standard_padded(text: &[u8]) -> Result<Vec<u8>, &'static str> {
+        fn value(c: u8) -> Result<u32, &'static str> {
+            match c {
+                b'A'..=b'Z' => Ok(u32::from(c - b'A')),
+                b'a'..=b'z' => Ok(u32::from(c - b'a') + 26),
+                b'0'..=b'9' => Ok(u32::from(c - b'0') + 52),
+                b'+' => Ok(62),
+                b'/' => Ok(63),
+                _ => Err("byte outside the standard Base64 alphabet"),
+            }
+        }
+
+        if text.len() % 4 != 0 {
+            return Err("encoded length is not a multiple of four");
+        }
+        let mut out = Vec::with_capacity(text.len() / 4 * 3);
+        for (chunk_index, chunk) in text.chunks_exact(4).enumerate() {
+            let final_chunk = chunk_index + 1 == text.len() / 4;
+            let padding = match chunk {
+                [_, _, b'=', b'='] if final_chunk => 2,
+                [_, _, _, b'='] if final_chunk => 1,
+                [_, _, b'=', _] | [_, _, _, b'='] if !final_chunk => {
+                    return Err("padding appears before the final quantum");
+                }
+                [_, _, b'=', _] => return Err("padding must occupy the final two positions"),
+                _ => 0,
+            };
+            let data_len = 4 - padding;
+            let a = value(chunk[0])?;
+            let b = value(chunk[1])?;
+            let c = if data_len > 2 { value(chunk[2])? } else { 0 };
+            let d = if data_len > 3 { value(chunk[3])? } else { 0 };
+            if padding == 2 && b & 0x0f != 0 {
+                return Err("nonzero unused bits before double padding");
+            }
+            if padding == 1 && c & 0x03 != 0 {
+                return Err("nonzero unused bits before padding");
+            }
+            let bits = (a << 18) | (b << 12) | (c << 6) | d;
+            out.push((bits >> 16) as u8);
+            if padding < 2 {
+                out.push((bits >> 8) as u8);
+            }
+            if padding == 0 {
+                out.push(bits as u8);
+            }
+        }
+        Ok(out)
     }
 
     #[test]
