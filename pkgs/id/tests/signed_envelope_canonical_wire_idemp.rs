@@ -47,6 +47,6 @@ fn double_canonical_wire_roundtrip_is_byte_and_id_identical() {
     let d2 = Envelope::decode(&w2).unwrap();
 
     assert_eq!(w1, w2);
-    assert_eq!(env.envelope_id().unwrap(), d1.envelope_id().unwrap());
-    assert_eq!(d1.envelope_id().unwrap(), d2.envelope_id().unwrap());
+    assert_eq!(env.id(RAW).unwrap(), d1.id(RAW).unwrap());
+    assert_eq!(d1.id(RAW).unwrap(), d2.id(RAW).unwrap());
 }
