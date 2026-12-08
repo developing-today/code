@@ -215,6 +215,7 @@ pub mod bench_only_filter;
 pub mod blob_gate;
 #[cfg(feature = "world-state")]
 pub mod boards;
+pub mod composition;
 pub use id_core::connectivity;
 pub use id_store::admission;
 pub use id_store::chain;
