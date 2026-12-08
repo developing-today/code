@@ -53,7 +53,10 @@ impl PrepareHook for OrderPrepare {
         "ns/order"
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        self.order.lock().unwrap().push(self.id.as_str().to_string());
+        self.order
+            .lock()
+            .unwrap()
+            .push(self.id.as_str().to_string());
         PrepareDecision::Proceed
     }
 }
@@ -187,7 +190,7 @@ fn backup_hooks_order_deterministically_and_outbox_retries_after_commit() {
     assert!(store.record(&alice_pub).is_some());
 
     fail.store(false, Ordering::SeqCst);
-    assert!(adm.pipeline().retry_outbox().is_empty());
+    assert!(adm.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
 }
 
@@ -225,8 +228,27 @@ fn prepare_veto_blocks_both_upload_and_delete_without_mutating_store() {
     assert_eq!(err.stage(), "prepare");
     assert!(store.record(&alice_pub).is_none());
 
-    // Seed store directly and verify veto also protects delete.
-    store.upload(&alice_pub, &blob, 1, &sig, 1000).unwrap();
+    // Seed through a separate non-vetoing admission pipeline. External
+    // integration tests cannot and must not call BackupStore's private
+    // mutation primitive directly.
+    let seed_admission = BackupAdmission::new(AdmissionPipeline::new(
+        gate(),
+        Arc::new(AlwaysOk),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
+    ));
+    seed_admission
+        .admit_upload(
+            &mut store,
+            OperationId::new("op-bh-seed-up").unwrap(),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx(),
+            1000,
+        )
+        .unwrap();
     let del_payload = delete_message(&key_hash(&alice_pub), 1);
     let del_sig = sign_delete(&alice, 1);
     let del_env = carrier(BACKUP_DELETE_DOMAIN, &alice, del_payload);

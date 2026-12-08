@@ -1682,6 +1682,29 @@ mod tests {
     }
 
     #[test]
+    fn claim_session_identity_precedence() {
+        // Oracle: explicit flag (unchanged) > nonblank Fleet >
+        // nonblank OpenCode > absent, for every combination below.
+        for explicit in [None, Some(""), Some("ses_explicit")] {
+            for fleet in [None, Some(" \t"), Some(" ses_fleet ")] {
+                for opencode in [None, Some("\n"), Some(" ses_opencode ")] {
+                    let expected = match (explicit, fleet, opencode) {
+                        (Some(id), _, _) => Some(id),
+                        (_, Some(" ses_fleet "), _) => Some("ses_fleet"),
+                        (_, _, Some(" ses_opencode ")) => Some("ses_opencode"),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        resolve_claim_session_id(explicit, fleet, opencode),
+                        expected,
+                        "explicit={explicit:?}, fleet={fleet:?}, opencode={opencode:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn claim_bind_path_requires_explicit_bind_single_claim_and_session() {
         // #5757-A oracle: /claim-flow is chosen ONLY for an
         // explicit --bind with a session to bind, a single claim,
