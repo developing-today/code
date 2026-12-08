@@ -42,7 +42,7 @@ fn signed_friend_kind(
     from_key: &SigningKey,
     to_key: &SigningKey,
     kind: EnvelopeKind,
-    in_reply_to: Option<String>,
+    request: Option<String>,
     at: u64,
 ) -> FriendEnvelope {
     FriendEnvelope::signed(
@@ -51,7 +51,7 @@ fn signed_friend_kind(
         &hex_pub(from_key),
         &hex_pub(to_key),
         "world-home",
-        in_reply_to,
+        request.as_deref(),
         at,
     )
     .unwrap()
@@ -133,7 +133,7 @@ fn friend_accept_envelope_commits_with_reply_reference() {
     let FriendEnvelopeAdmissionOutcome::Committed { envelope, .. } = admission
         .admit(OperationId::new("fe-accept-1").unwrap(), &env, &ctx(), |decoded| {
             assert_eq!(decoded.kind, EnvelopeKind::FriendAccept);
-            assert_eq!(decoded.in_reply_to.as_deref(), Some(req.id.as_str()));
+            assert_eq!(decoded.request.as_deref(), Some(req.id.as_str()));
             Ok(())
         })
         .unwrap()
@@ -141,5 +141,5 @@ fn friend_accept_envelope_commits_with_reply_reference() {
         panic!("expected Committed");
     };
     assert_eq!(envelope.kind, EnvelopeKind::FriendAccept);
-    assert_eq!(envelope.in_reply_to, Some(req.id));
+    assert_eq!(envelope.request, Some(req.id));
 }
