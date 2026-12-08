@@ -164,6 +164,12 @@ impl ArtifactHash {
     }
 }
 
+impl std::fmt::Display for ArtifactHash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl<'de> Deserialize<'de> for ArtifactHash {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
