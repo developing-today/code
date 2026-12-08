@@ -111,10 +111,8 @@ struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "evtag" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("evtag", "src", "edge").unwrap()],
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("evtag", "src", b"edge".to_vec()).unwrap()])
     }
 }
 
@@ -123,30 +121,36 @@ fn events_admission_durable_annotations_survive_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let ldir = tmp.path().join("ledger");
     let odir = tmp.path().join("outbox");
-    let ev = signed_event(37, 0, None);
+    let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
     {
-        let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+        let storage = MemStorage::default();
+        let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
         let mut p = AdmissionPipeline::new(
             gate_events(),
             Arc::new(AllowReauth),
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.add_prepare_hook(Arc::new(TagPrep(HookId::new("tp1").unwrap())));
+        p.register_prepare(Arc::new(TagPrep(HookId::new("tp1").unwrap())));
         let adm = EventsAdmission::new(p);
         let _ = adm.admit(&mut store, op("ev-da-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
     }
 
-    let mut store2 = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage2 = MemStorage::default();
+    let mut store2 = EventStore::open_with(&storage2, WaitingLimits::default(), 0).unwrap();
+    let ledger2 = Arc::new(FileOperationLedger::new(&ldir));
     let p2 = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
-        Arc::new(FileOperationLedger::new(&ldir)),
+        ledger2.clone(),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
     let adm2 = EventsAdmission::new(p2);
     let replay = adm2.admit(&mut store2, op("ev-da-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
-    assert!(replay.record().annotations.iter().any(|a| a.namespace == "evtag" && a.key == "src"));
+    assert!(matches!(replay, EventsAdmissionOutcome::AlreadyCommitted { .. }));
+    // The annotations persist in the durable ledger's record of the op.
+    let entry = ledger2.entry(&op("ev-da-1")).expect("ledger entry after restart");
+    assert!(entry.annotations.iter().any(|a| a.namespace() == "evtag" && a.key() == "src"));
 }
