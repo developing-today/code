@@ -62,7 +62,7 @@ Worlds are useless without shells, and the design separates the two with a contr
 - Six frame classes: event, ephemeral, query, control, admin, delegation.
 - A client/server frame vocabulary that includes join, records, documents, caps, invite, directory, `list_worlds`, `create_world`, isolation, cross-world and file-scope admin frames, and compile/install frames.
 
-The conformance side is `shell-suite.v1.json`, which names four shells — terminal, browser, native, hardware — with each shell's presented and sent frame sets. Only the native shell declares a provider in the suite: `client.file.read`. Two golden session transcripts, `sessions/terminal.jsonl` (5 frames) and `sessions/native.jsonl` (7 frames), record join, snapshot, resize and view sequences, including scene and audio surface payloads, for the suite to check shells against.
+The conformance side is `shell-suite.v1.json`, which names six shells — terminal, browser, native, hardware, tui and android — with each shell's presented and sent frame sets. Only the native shell declares a provider in the suite: `client.file.read`. Two golden session transcripts, `sessions/terminal.jsonl` (5 frames) and `sessions/native.jsonl` (7 frames), record join, snapshot, resize and view sequences, including scene and audio surface payloads, for the suite to check shells against.
 
 The design chapters for the shells themselves, and for the agents that join worlds through the MCP bridge, are [Design: shells and client surfaces](shells-surfaces.md) and [Design: agents in worlds and the MCP bridge](agents-mcp.md).
 

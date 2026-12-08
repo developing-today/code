@@ -32,9 +32,17 @@ export const MANIFEST = {
     { name: "Queued next", short_name: "Next", url: "/console/#next" },
   ],
 };
+/** The laptop's own HTTPS name on the tailnet. When the canonical
+ * address cannot answer a read, the page reads the same path from here
+ * (public/tailnet-fallback.js; the page is told it by its
+ * pm-tailnet-origin meta tag, which test/http.test.ts holds to this).
+ * The page's policy allows connecting to it, and to nothing else that
+ * is not this site: without that, the browser refuses the read before
+ * it is made. */
+export const TAILNET_ORIGIN = "https://amd-6.raptor-pumpkinseed.ts.net";
+
 export const SECURITY = {
-  "Content-Security-Policy":
-    "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "Content-Security-Policy": `default-src 'self'; connect-src 'self' ${TAILNET_ORIGIN}; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
   // This site is only ever HTTPS: a browser that has been here does not
