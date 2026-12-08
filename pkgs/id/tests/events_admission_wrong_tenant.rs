@@ -36,8 +36,23 @@ fn chain_key(seed: u8) -> ChainSigningKey {
     ChainSigningKey::from_bytes(&[seed; 32])
 }
 
-fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, payload: &[u8]) -> Event {
-    sign(k, 1, seq, backlink, payload, None).unwrap()
+fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>) -> Event {
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(k, seq, backlink, None, ext).unwrap()
 }
 
 fn carrier(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
@@ -99,12 +114,13 @@ fn events_admission_refuses_wrong_tenant_before_ingest() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = EventsAdmission::new(pipeline);
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
-    let ev = make_event(&chain_key(42), 0, None, b"ev-wt");
-    let env = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev.encode_cbor().unwrap());
+    let ev = make_event(&chain_key(42), 0, None);
+    let env = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev.bytes.clone());
 
-    let res = admission.admit(op("ev-wt-1"), &env, &ctx("alice", TENANT_B), &mut store, &ev);
+    let res = admission.admit(&mut store, op("ev-wt-1"), &env, &ctx("alice", TENANT_B), 1000);
     assert!(res.is_err());
-    assert!(ledger.get(&op("ev-wt-1")).unwrap().is_none());
+    assert!(ledger.entry(&op("ev-wt-1")).is_none());
 }
