@@ -77,9 +77,15 @@ fn mutating_any_signed_field_payload_or_signature_fails_verification() {
 
     let mut bad_payload = base.clone();
     bad_payload.payload = b"hell0".to_vec();
-    assert_eq!(bad_payload.verify(&dispatch).unwrap_err().class(), "payload");
+    assert_eq!(
+        bad_payload.verify(&dispatch).unwrap_err().class(),
+        "digest_mismatch"
+    );
 
     let mut bad_len = base;
     bad_len.payload.push(0);
-    assert_eq!(bad_len.verify(&dispatch).unwrap_err().class(), "payload");
+    assert_eq!(
+        bad_len.verify(&dispatch).unwrap_err().class(),
+        "payload_length"
+    );
 }
