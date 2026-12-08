@@ -32,18 +32,23 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
+    time::Instant,
 };
 
 use iroh_base::EndpointId;
 use iroh_blobs::{
     Hash,
     provider::events::{
-        AbortReason, ConnectMode, EventMask, EventSender, ObserveMode, ProviderMessage, RequestMode,
+        AbortReason, ConnectMode, EventMask, EventSender, ObserveMode, ProviderMessage,
+        RequestMode, RequestUpdate,
     },
 };
 
-use id_core::access::AccessPolicy;
+use id_core::{
+    abuse::{AbuseEvaluator, AbusePolicy, BudgetPolicy},
+    access::AccessPolicy,
+};
 use id_events::event_store::{BlockList, BlockLookup};
 
 /// The two questions the gate asks of the world graph. The trait is
@@ -239,17 +244,41 @@ pub fn blob_events_with_blocks<A: WorldAccess>(
     blocks: Option<Arc<dyn BlockList>>,
     local_readers: BTreeSet<EndpointId>,
 ) -> EventSender {
+    blob_events_with_blocks_and_range_budgets(
+        access,
+        policy,
+        writes,
+        blocks,
+        local_readers,
+        BudgetPolicy::default(),
+    )
+}
+
+/// [`blob_events_with_blocks`], with an explicit range-serving budget
+/// policy. Each transmitted chunk is charged atomically to the peer and
+/// every authorized world that references the requested blob.
+pub fn blob_events_with_blocks_and_range_budgets<A: WorldAccess>(
+    access: Arc<A>,
+    policy: BlobPolicy,
+    writes: AccessPolicy,
+    blocks: Option<Arc<dyn BlockList>>,
+    local_readers: BTreeSet<EndpointId>,
+    range_budget_policy: BudgetPolicy,
+) -> EventSender {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<ProviderMessage>(64);
     let mask = EventMask {
         connected: ConnectMode::Notify,
-        get: RequestMode::Intercept,
-        get_many: RequestMode::Intercept,
+        get: RequestMode::InterceptLog,
+        get_many: RequestMode::InterceptLog,
         push: RequestMode::Intercept,
         observe: ObserveMode::Intercept,
-        ..EventMask::DEFAULT
+        throttle: iroh_blobs::provider::events::ThrottleMode::Intercept,
     };
     tokio::spawn(async move {
         let mut peers: HashMap<u64, EndpointId> = HashMap::new();
+        let range_requests = Arc::new(Mutex::new(HashMap::<(u64, u64), RangeBudgetContext>::new()));
+        let mut range_budgets =
+            AbuseEvaluator::with_budgets(AbusePolicy::default(), [0; 32], range_budget_policy);
         while let Some(msg) = rx.recv().await {
             match msg {
                 ProviderMessage::ClientConnectedNotify(m) => {
@@ -259,9 +288,14 @@ pub fn blob_events_with_blocks<A: WorldAccess>(
                 }
                 ProviderMessage::ConnectionClosed(m) => {
                     peers.remove(&m.connection_id);
+                    range_requests
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .retain(|(connection_id, _), _| *connection_id != m.connection_id);
                 }
                 ProviderMessage::GetRequestReceived(m) => {
-                    let verdict = admit(peers.get(&m.connection_id), |id| {
+                    let peer = peers.get(&m.connection_id).copied();
+                    let mut verdict = admit(peer.as_ref(), |id| {
                         decide_gated(
                             &*access,
                             &policy,
@@ -272,10 +306,55 @@ pub fn blob_events_with_blocks<A: WorldAccess>(
                             Request::Fetch,
                         )
                     });
-                    let _ = m.tx.send(verdict).await;
+                    let key = (m.connection_id, m.request_id);
+                    let mut track_updates = false;
+                    if verdict.is_ok() {
+                        if let Some(id) = peer {
+                            let local = local_readers.contains(&id);
+                            let worlds = if local {
+                                Vec::new()
+                            } else {
+                                access
+                                    .worlds_referencing(&m.request.hash)
+                                    .into_iter()
+                                    .filter(|world| access.is_current_member(world, &id))
+                                    .collect()
+                            };
+                            let mut worlds_by_hash = HashMap::new();
+                            worlds_by_hash.insert(m.request.hash, worlds);
+                            track_updates = insert_range_budget_context(
+                                &range_requests,
+                                key,
+                                RangeBudgetContext::new(id, worlds_by_hash, local),
+                            );
+                            if !track_updates {
+                                verdict = Err(AbortReason::RateLimited);
+                            }
+                        }
+                    }
+                    let response = m.tx.send(verdict).await;
+                    if response.is_ok() && track_updates {
+                        let requests = Arc::clone(&range_requests);
+                        let mut updates = m.rx;
+                        tokio::spawn(async move {
+                            while let Ok(Some(update)) = updates.recv().await {
+                                update_range_transfer_state(&requests, key, update);
+                            }
+                            requests
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .remove(&key);
+                        });
+                    } else if track_updates {
+                        range_requests
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .remove(&key);
+                    }
                 }
                 ProviderMessage::GetManyRequestReceived(m) => {
-                    let verdict = admit(peers.get(&m.connection_id), |id| {
+                    let peer = peers.get(&m.connection_id).copied();
+                    let mut verdict = admit(peer.as_ref(), |id| {
                         m.request.hashes.iter().all(|hash| {
                             decide_gated(
                                 &*access,
@@ -288,7 +367,51 @@ pub fn blob_events_with_blocks<A: WorldAccess>(
                             )
                         })
                     });
-                    let _ = m.tx.send(verdict).await;
+                    let key = (m.connection_id, m.request_id);
+                    let mut track_updates = false;
+                    if verdict.is_ok() {
+                        if let Some(id) = peer {
+                            let local = local_readers.contains(&id);
+                            let mut worlds_by_hash = HashMap::new();
+                            if !local {
+                                for hash in &m.request.hashes {
+                                    let worlds = access
+                                        .worlds_referencing(hash)
+                                        .into_iter()
+                                        .filter(|world| access.is_current_member(world, &id))
+                                        .collect();
+                                    worlds_by_hash.insert(*hash, worlds);
+                                }
+                            }
+                            track_updates = insert_range_budget_context(
+                                &range_requests,
+                                key,
+                                RangeBudgetContext::new(id, worlds_by_hash, local),
+                            );
+                            if !track_updates {
+                                verdict = Err(AbortReason::RateLimited);
+                            }
+                        }
+                    }
+                    let response = m.tx.send(verdict).await;
+                    if response.is_ok() && track_updates {
+                        let requests = Arc::clone(&range_requests);
+                        let mut updates = m.rx;
+                        tokio::spawn(async move {
+                            while let Ok(Some(update)) = updates.recv().await {
+                                update_range_transfer_state(&requests, key, update);
+                            }
+                            requests
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .remove(&key);
+                        });
+                    } else if track_updates {
+                        range_requests
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .remove(&key);
+                    }
                 }
                 ProviderMessage::ObserveRequestReceived(m) => {
                     let verdict = admit(peers.get(&m.connection_id), |id| {
@@ -308,11 +431,147 @@ pub fn blob_events_with_blocks<A: WorldAccess>(
                     let verdict = admit(peers.get(&m.connection_id), |id| writes.can_write(id));
                     let _ = m.tx.send(verdict).await;
                 }
+                ProviderMessage::Throttle(m) => {
+                    let request = {
+                        let requests = range_requests
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        requests
+                            .get(&(m.connection_id, m.request_id))
+                            .map(|context| {
+                                if context.local {
+                                    None
+                                } else {
+                                    Some((context.endpoint, context.transfer_state.clone()))
+                                }
+                            })
+                    };
+                    let verdict = match request {
+                        Some(None) => Ok(()),
+                        Some(Some((endpoint, mut transfer_state))) => loop {
+                            // Clone out of the watch guard before matching: a
+                            // scrutinee temporary lives to the end of the match,
+                            // and the guard is not `Send` across the await below.
+                            let state = transfer_state.borrow().clone();
+                            match state {
+                                RangeTransferState::Active(worlds) => {
+                                    let now_ms = range_budget_now_ms();
+                                    range_budgets.prune_budget_state(now_ms);
+                                    break range_budgets
+                                        .check_range_budget(
+                                            *endpoint.as_bytes(),
+                                            &worlds,
+                                            m.size,
+                                            now_ms,
+                                        )
+                                        .map_err(|_| AbortReason::RateLimited);
+                                }
+                                RangeTransferState::Pending | RangeTransferState::Between => {
+                                    if transfer_state.changed().await.is_err() {
+                                        break Err(AbortReason::RateLimited);
+                                    }
+                                }
+                            }
+                        },
+                        None => Err(AbortReason::RateLimited),
+                    };
+                    let _ = m.tx.send(verdict).await;
+                }
                 _ => {}
             }
         }
     });
     EventSender::new(tx, mask)
+}
+
+#[derive(Clone, Debug)]
+enum RangeTransferState {
+    Pending,
+    Active(Vec<String>),
+    Between,
+}
+
+#[derive(Debug)]
+struct RangeBudgetContext {
+    endpoint: EndpointId,
+    worlds_by_hash: HashMap<Hash, Vec<String>>,
+    fallback_worlds: Vec<String>,
+    local: bool,
+    transfer_state: tokio::sync::watch::Receiver<RangeTransferState>,
+    transfer_state_tx: tokio::sync::watch::Sender<RangeTransferState>,
+}
+
+impl RangeBudgetContext {
+    fn new(endpoint: EndpointId, worlds_by_hash: HashMap<Hash, Vec<String>>, local: bool) -> Self {
+        let fallback_worlds = worlds_by_hash
+            .values()
+            .flat_map(|worlds| worlds.iter().cloned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let (transfer_state_tx, transfer_state) =
+            tokio::sync::watch::channel(RangeTransferState::Pending);
+        Self {
+            endpoint,
+            worlds_by_hash,
+            fallback_worlds,
+            local,
+            transfer_state,
+            transfer_state_tx,
+        }
+    }
+}
+
+fn insert_range_budget_context(
+    requests: &Arc<Mutex<HashMap<(u64, u64), RangeBudgetContext>>>,
+    key: (u64, u64),
+    context: RangeBudgetContext,
+) -> bool {
+    const MAX_CONTEXTS: usize = 4096;
+    let mut requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if requests.len() >= MAX_CONTEXTS && !requests.contains_key(&key) {
+        return false;
+    }
+    requests.insert(key, context);
+    true
+}
+
+fn update_range_transfer_state(
+    requests: &Arc<Mutex<HashMap<(u64, u64), RangeBudgetContext>>>,
+    key: (u64, u64),
+    update: RequestUpdate,
+) {
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(context) = requests.get(&key) else {
+        return;
+    };
+    match update {
+        RequestUpdate::Started(started) => {
+            let worlds = context
+                .worlds_by_hash
+                .get(&started.hash)
+                .unwrap_or(&context.fallback_worlds)
+                .clone();
+            context
+                .transfer_state_tx
+                .send_replace(RangeTransferState::Active(worlds));
+        }
+        RequestUpdate::Completed(_) | RequestUpdate::Aborted(_) => {
+            context
+                .transfer_state_tx
+                .send_replace(RangeTransferState::Between);
+        }
+        RequestUpdate::Progress(_) => {}
+    }
+}
+
+fn range_budget_now_ms() -> u64 {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    u64::try_from(EPOCH.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
