@@ -38,16 +38,16 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 }
 
 #[test]
-fn empty_gate_policy_allowlist_refuses_all_envelopes() {
+fn excluding_gate_policy_allowlist_refuses_all_envelopes() {
     let k = key(11);
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
     let gate = AdmissionGate::new(
-        GatePolicy::admitting(Vec::<String>::new()),
+        GatePolicy::admitting(["id/deny-all/no-domain-admitted".to_string()]),
         dir,
         ScopeBindingAuthorizer,
     );
-    let env = make_env(DOMAIN, "alice", &k, "tenant-a", b"hello".to_vec());
+    let env = signed_env(DOMAIN, "alice", &k, "tenant-a", b"hello".to_vec());
     let c = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     assert!(gate.admit(&env, &c).is_err());
 }
