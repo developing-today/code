@@ -46,6 +46,9 @@
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::error::{Error, Result};
+use crate::shards::Tier;
+
 /// The schema version this reader projects.
 pub const CURRENT_SCHEMA_VERSION: u64 = 1;
 /// Initial profile input budget: 1 MiB.
@@ -55,6 +58,135 @@ pub const MAX_DEPTH: usize = 32;
 /// The most restrictive V1 sensitivity ladder value: the fail-closed
 /// resolution for missing, ill-typed or unknown sensitivity.
 pub const MOST_RESTRICTIVE_SENSITIVITY: &str = "secret-bearing";
+const ITEM_KIND_VALUES: [&str; 3] = ["prose", "code", "config"];
+
+/// Typed inputs shared by every producer of an Atlas staged item
+/// envelope. Producer-specific legacy values are kept in `extras`;
+/// only fields registered by the item profile are written to
+/// `fields`.
+#[derive(Debug, Clone, Copy)]
+pub struct ItemMetadataV1Input<'a> {
+    /// Stable identity inputs; the writer combines these with a
+    /// versioned domain separator before hashing.
+    pub unit_id: &'a str,
+    pub source: &'a str,
+    /// The exact text stored in the staged item row.
+    pub text: &'a str,
+    /// Closed V1 item kind (`prose`, `code`, or `config`).
+    pub kind: &'a str,
+    /// Closed V1 sensitivity rung.
+    pub sensitivity: &'a str,
+    /// Descriptive chunker name. V1 deliberately leaves this string
+    /// open so chunking implementations can evolve additively.
+    pub chunking_strategy: &'a str,
+    pub chunk_count: usize,
+    pub producer: &'a str,
+    pub staged_at: &'a str,
+}
+
+/// Map the legacy physical staging tier onto the canonical V1
+/// disclosure ladder. Staging continues to store the legacy tier
+/// spelling in its dedicated column.
+pub fn canonical_sensitivity_for_tier(tier: Tier) -> &'static str {
+    match tier {
+        Tier::Public => "shareable",
+        Tier::Internal => "personal",
+        Tier::Secret => "secret-bearing",
+    }
+}
+
+/// Write one registered V1 item envelope while preserving the
+/// producer's prior metadata bag unchanged in `extras`.
+pub fn write_item_metadata_v1(
+    input: ItemMetadataV1Input<'_>,
+    legacy_metadata: &Value,
+) -> Result<String> {
+    if input.unit_id.is_empty() || input.source.is_empty() {
+        return Err(Error::fatal(
+            "metadata writer: item identity and source must be non-empty",
+        ));
+    }
+    if !ITEM_KIND_VALUES.contains(&input.kind) {
+        return Err(Error::fatal(format!(
+            "metadata writer: unknown V1 item kind {:?}",
+            input.kind
+        )));
+    }
+    if !SENSITIVITY_VALUES.contains(&input.sensitivity) {
+        return Err(Error::fatal(format!(
+            "metadata writer: unknown V1 sensitivity {:?}",
+            input.sensitivity
+        )));
+    }
+    let Value::Object(extras) = legacy_metadata else {
+        return Err(Error::fatal(
+            "metadata writer: producer legacy metadata must be an object",
+        ));
+    };
+
+    let stable_identity = format!("atlas-item-id/v1\n{}\n{}", input.unit_id, input.source);
+    let mut chunking = Map::new();
+    chunking.insert(
+        "strategy".to_string(),
+        Value::String(input.chunking_strategy.to_string()),
+    );
+    chunking.insert(
+        "chunk_count".to_string(),
+        Value::from(input.chunk_count as u64),
+    );
+    let mut provenance = Map::new();
+    provenance.insert(
+        "producer".to_string(),
+        Value::String(input.producer.to_string()),
+    );
+    provenance.insert(
+        "staged_at".to_string(),
+        Value::String(input.staged_at.to_string()),
+    );
+    let mut fields = Map::new();
+    fields.insert(
+        "identity".to_string(),
+        Value::String(exact_byte_id(stable_identity.as_bytes())),
+    );
+    fields.insert(
+        "content_hash".to_string(),
+        Value::String(exact_byte_id(input.text.as_bytes())),
+    );
+    fields.insert(
+        "source".to_string(),
+        Value::String(input.source.to_string()),
+    );
+    fields.insert("kind".to_string(), Value::String(input.kind.to_string()));
+    fields.insert(
+        "sensitivity".to_string(),
+        Value::String(input.sensitivity.to_string()),
+    );
+    fields.insert("chunking".to_string(), Value::Object(chunking));
+    fields.insert("provenance".to_string(), Value::Object(provenance));
+
+    Ok(serde_json::json!({
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "fields": fields,
+        "extras": extras,
+    })
+    .to_string())
+}
+
+/// Return the preserved producer bag for a clean V1 envelope or a
+/// legacy unversioned row. Malformed, unsupported, or lossy metadata
+/// is never treated as an unchanged source record.
+pub fn compatibility_extras(exact_bytes: &[u8]) -> Option<Map<String, Value>> {
+    let projection = project_metadata(exact_bytes);
+    match projection.status {
+        Compatibility::LegacyUnversioned => Some(projection.extras),
+        Compatibility::Current if projection.reports.is_empty() => Some(projection.extras),
+        Compatibility::Current
+        | Compatibility::UnsupportedVersion
+        | Compatibility::MalformedVersion
+        | Compatibility::BudgetExceeded
+        | Compatibility::MalformedDocument => None,
+    }
+}
 
 const KIND_VALUES: [&str; 3] = ["prose", "code", "config"];
 const SENSITIVITY_VALUES: [&str; 4] = ["shareable", "personal", "local-only", "secret-bearing"];
@@ -711,9 +843,10 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    const FIXTURES: &str = include_str!(
-        "../../../../../doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/atlas-metadata-v1.json"
-    );
+    // In-package copy of the design-doc fixture at
+    // doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/atlas-metadata-v1.json
+    // (byte-identical; the doc/ path escapes the Nix package source tree — #20631).
+    const FIXTURES: &str = include_str!("../../../fixtures/atlas-metadata-v1.json");
 
     fn reference_id(bytes: &[u8]) -> String {
         let digest = Sha256::digest(bytes);
@@ -964,7 +1097,7 @@ mod tests {
         ) {
             let before = bytes.clone();
             let projection = project_metadata(&bytes);
-            prop_assert_eq!(bytes, before);
+            prop_assert_eq!(bytes.as_slice(), before.as_slice());
             prop_assert_eq!(projection.artifact_id, reference_id(&bytes));
         }
 

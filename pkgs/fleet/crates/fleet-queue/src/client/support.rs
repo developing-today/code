@@ -1339,6 +1339,23 @@ pub(super) fn resolve_opencode_base_url(
     "http://127.0.0.1:13420".to_string()
 }
 
+/// Claim identity precedence (#16904): an explicit flag wins unchanged;
+/// otherwise use the first nonblank session exported by the launcher.
+/// Pure so tests never mutate the process environment.
+pub(super) fn resolve_claim_session_id<'a>(
+    explicit: Option<&'a str>,
+    fleet: Option<&'a str>,
+    opencode: Option<&'a str>,
+) -> Option<&'a str> {
+    explicit.or_else(|| {
+        [fleet, opencode]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|id| !id.is_empty())
+    })
+}
+
 /// OpenCode credential file for the claim-stamp lookup (#9409),
 /// resolved consistently with the claimant tooling: the
 /// `OPENCODE_AUTH_FILE` override wins, then the production state
