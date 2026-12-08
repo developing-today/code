@@ -2428,8 +2428,8 @@ mod tests {
         let ticks = 10_u64;
         let interval_nanos = 2_000_000_u64;
         let start = Instant::now() + Duration::from_millis(5);
-        let (mut rx, ticker) = spawn_precise_ticker(start, ticks, interval_nanos)
-            .expect("spawn ticker");
+        let (mut rx, ticker) =
+            spawn_precise_ticker(start, ticks, interval_nanos).expect("spawn ticker");
         let mut received = Vec::new();
         while let Some(deadline) = rx.recv().await {
             let lateness = Instant::now().saturating_duration_since(deadline);
@@ -2459,8 +2459,7 @@ mod tests {
     #[tokio::test]
     async fn precise_ticker_stops_when_the_driver_is_gone() {
         let start = Instant::now() + Duration::from_millis(5);
-        let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000)
-            .expect("spawn ticker");
+        let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000).expect("spawn ticker");
         drop(rx);
         std::thread::sleep(Duration::from_millis(200));
         assert!(ticker.is_finished());
