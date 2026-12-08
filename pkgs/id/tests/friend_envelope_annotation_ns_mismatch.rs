@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    OpState, OperationId, OperationLedger, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -153,7 +153,14 @@ fn foreign_annotation_namespace_refused_before_commit() {
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "hook_contract");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
-    assert!(ledger.entry(&op_id).is_none());
+    // The pipeline records the operation in the ledger before prepare
+    // hooks run; a hook-contract refusal aborts before commit without
+    // rejecting the operation, so the entry rests Admitted (resumable),
+    // per the production contract in id-store's admission pipeline.
+    let entry = ledger
+        .entry(&op_id)
+        .expect("refused operation is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Admitted);
 }
 
 #[test]
