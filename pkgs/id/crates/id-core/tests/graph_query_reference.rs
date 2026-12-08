@@ -47,6 +47,7 @@ mod term;
 mod cursor;
 
 #[path = "../src/graph/query.rs"]
+#[allow(dead_code)]
 mod query;
 
 use std::collections::BTreeSet;
@@ -528,10 +529,12 @@ fn resume_after_revocation_serves_nothing_from_the_revoked_graph() {
 
     let mut resumed = knows(None);
     resumed.cursor = first.next_cursor.clone();
-    let page = run(&resumed, &snapshot, &after, &Profile::INITIAL).unwrap();
-    assert!(page.rows.is_empty());
-    assert!(page.complete);
-    assert!(page.next_cursor.is_none());
+    // Revoking graph 7 changes the caller's visible frontier, so the
+    // pre-revocation cursor now fails closed as expired.
+    assert_eq!(
+        run(&resumed, &snapshot, &after, &Profile::INITIAL),
+        Err(QueryError::CursorExpired)
+    );
 
     let mut resumed_named = knows(Some(graph(7)));
     resumed_named.cursor = first_named.next_cursor.clone();
@@ -884,7 +887,7 @@ proptest! {
             prop_assert!(page.rows.len() <= limit as usize);
             prop_assert_eq!(page.cost.returned as usize, page.rows.len());
             prop_assert_eq!(page.cost.scanned, want.page_steps[i]);
-            prop_assert_eq!(page.snapshot, snapshot.frontier());
+            prop_assert_eq!(page.snapshot, snapshot.visible_frontier(&policy));
             if !last {
                 prop_assert_eq!(page.rows.len(), limit as usize);
             }
