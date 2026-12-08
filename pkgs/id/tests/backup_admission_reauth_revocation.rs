@@ -4,16 +4,15 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::backup::{
-    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupAdmissionOutcome,
-    BackupStore, create_backup, delete_message, key_hash, sign_delete, sign_upload,
+    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupStore, create_backup,
+    sign_upload,
 };
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -91,7 +90,7 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized("revoked".to_string()))
+        Err(AdmissionRejection::Unauthorized { problem: "revoked".to_string() })
     }
 }
 
@@ -109,11 +108,11 @@ fn backup_admission_reauth_revocation_blocks_upload() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(42);
-    let up_sig = sign_upload(&alice, 1, &blob);
+    let up_sig = sign_upload(&alice, &blob, 1).unwrap();
     let up_env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     assert!(admission
         .admit_upload(&mut store, op("bk-rev-up"), &up_env, &alice_pub, 1, &up_sig, &ctx("alice", TENANT_A), 1000)
         .is_err());
-    assert!(store.get(&key_hash(&alice_pub)).is_none());
+    assert!(store.record(&alice_pub).is_none());
 }
