@@ -94,6 +94,16 @@ describe("plugin.bin (MCPX_PLUGIN_BIN)", () => {
   // not cover under the nightly stress suite's parallel load — the
   // sibling bin-args.test.ts timed out at 5000.01ms in run 46433738642
   // (#17221, fixed in #17229). Same remedy: an explicit 30s.
+  //
+  // That 30s was then not enough on the macOS nightly stress run
+  // 48083895056 (head b3186db, #20999): the first case timed out at
+  // 30002.38ms while the same run's other three cases answered in
+  // 46.85 / 11.99 / 6.77ms, i.e. the assertion never disputed the
+  // behaviour — the cold start alone exceeded the budget. The cold
+  // start also happens to be per-process, so only this case carries
+  // the larger budget; the rest stay tight so a real regression in
+  // spawn cost still trips quickly.
+  const COLD_START_TIMEOUT_MS = 90_000;
   test("cli runs the configured executable: alpha answers when MCPX_PLUGIN_BIN names alpha", async () => {
     const content = await discoverWithEnv({
       MCPX_PLUGIN_BACKEND: "cli",
@@ -101,7 +111,7 @@ describe("plugin.bin (MCPX_PLUGIN_BIN)", () => {
     });
     expect(content).toContain("stub-alpha answering:");
     expect(content).not.toContain("stub-beta");
-  }, 30_000);
+  }, COLD_START_TIMEOUT_MS);
 
   test("pointing the same setting at beta makes beta answer instead — the setting alone decides", async () => {
     const content = await discoverWithEnv({

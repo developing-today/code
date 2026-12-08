@@ -1,14 +1,19 @@
-//! The shared content throttle gate for `fleet gh` issue comments
-//! (developing-today/code#18375, a slice of #2227).
+//! The shared content throttle gate for `fleet gh` content
+//! creation (developing-today/code#18375 + the #2227 remainder
+//! slice: the other write shapes and breaker recording).
 //!
 //! `fleet gh issue comment` is the highest-volume content write the
-//! fleet makes, and until this slice it reached GitHub without
-//! passing the pacing throttle that `gh-post` goes through: it wrote
-//! the shared content ledger (`gh_content_ledger`) but never asked
-//! the throttle for a slot. This module gives every issue-comment
-//! shape `fleet gh` sends — the rotation path, `--raw`, and a POST
-//! to `repos/{owner}/{repo}/issues/{n}/comments` through `api` — the
-//! same gate.
+//! fleet makes, and until #18375 it reached GitHub without passing
+//! the pacing throttle that `gh-post` goes through: it wrote the
+//! shared content ledger (`gh_content_ledger`) but never asked the
+//! throttle for a slot. #18375 gave every issue-comment shape the
+//! gate; this slice extends the same gate to every content-creation
+//! shape the ledger classifies — issue and PR creation, PR
+//! comments, review submits, releases, gists, and the `api` POST
+//! routes that create those same objects — and records
+//! rate-limit-class failures into the shared circuit breaker (the
+//! reference's `record_failure` / `record_success`), which #18375
+//! explicitly left to a later slice.
 //!
 //! The contract is the Python reference
 //! (`pkgs/gh-fleet/content-throttle/content_throttle.py`), and both
@@ -33,15 +38,24 @@
 //!   allow, and refuses visibly (exit 6) once the wait has run past
 //!   the maximum (default 1800 s, `CONTENT_THROTTLE_MAX_WAIT`).
 //! - An open circuit refuses (exit 7) in both modes, before any
-//!   request. Recording rate-limit failures into the breaker stays
-//!   with `gh-post` and a later slice.
+//!   request. The breaker is live in both modes (it reacts to
+//!   GitHub's own refusals, not to the pacing budgets): a gated
+//!   call the rotation classifies as rate-limited releases its
+//!   slot as `rate_limited` and records a failure; five
+//!   consecutive failures open the circuit for 15 minutes and
+//!   append the reference's alert record to
+//!   `content-throttle-alerts.jsonl`. A created call records a
+//!   success, resetting the consecutive count. The rotation path
+//!   classifies from the final attempt's captured output; the
+//!   `--raw` path inherits stderr, so raw calls can record
+//!   successes but never failures — the same capture limit the
+//!   ledger's raw outcomes already carry.
 //! - Any state or ledger failure refuses (exit 5): never an
-//!   unthrottled comment.
+//!   unthrottled create.
 //!
-//! Comments are never `bulk` and `fleet gh` never asks for priority,
+//! No shape is ever `bulk` and `fleet gh` never asks for priority,
 //! as in the reference's `create_comment` called without
-//! `--priority`. Issue and PR creation and the other write shapes
-//! stay later slices of #2227.
+//! `--priority`.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -75,7 +89,11 @@ const IN_FLIGHT_EXPIRY_SECONDS: f64 = 180.0;
 const WAITING_EXPIRY_SECONDS: f64 = 1800.0;
 const DEFAULT_MAX_WAIT_SECONDS: f64 = 1800.0;
 const MAX_SLEEP_STEP_SECONDS: f64 = 5.0;
-const SLOT_KIND: &str = "issue_comment";
+/// Consecutive rate-limit failures that open the circuit, and how
+/// long it stays open (the reference's BREAKER_FAILURES /
+/// BREAKER_OPEN_SECONDS).
+const BREAKER_FAILURES: i64 = 5;
+const BREAKER_OPEN_SECONDS: f64 = 900.0;
 
 /// The reference's schema, byte for byte, so both writers share one
 /// state file.
@@ -159,6 +177,10 @@ impl Settings {
 
     fn warn_log_path(&self) -> PathBuf {
         sibling(&self.state_path, "content-throttle-warn.jsonl")
+    }
+
+    fn alerts_log_path(&self) -> PathBuf {
+        sibling(&self.state_path, "content-throttle-alerts.jsonl")
     }
 }
 
@@ -247,36 +269,56 @@ fn infra(e: impl std::fmt::Display) -> Refusal {
     Refusal::Infra(e.to_string())
 }
 
-/// The repo of a call this gate meters — an issue comment in any
-/// of `fleet gh`'s forms — or None for every other call.
-pub fn target(args: &[String]) -> Option<String> {
-    if let Some(classified) = gh_content_ledger::classify(args) {
-        if classified.kind == gh_content_ledger::CreateKind::IssueComment {
-            return Some(classified.repo);
-        }
+/// The `(repo, kind)` of a call this gate meters — any
+/// content-creation shape the ledger classifies, in any of
+/// `fleet gh`'s forms — or None for every other call. The kind is
+/// the ledger's kind string, which is the reference's vocabulary.
+/// `api` POSTs classify as the ledger's catch-all `Other`; they
+/// are gated only when their endpoint is one of the creation
+/// routes below, so in-place POSTs (labels, assignees, …) stay
+/// ledger-only, exactly as before this slice.
+pub fn target(args: &[String]) -> Option<(String, &'static str)> {
+    let classified = gh_content_ledger::classify(args)?;
+    if classified.kind != gh_content_ledger::CreateKind::Other {
+        return Some((classified.repo, classified.kind.as_ledger_kind()));
     }
-    if args.first().is_some_and(|a| a == "api") {
-        let endpoint = gh_content_ledger::api_post_endpoint(args)?;
-        if is_issue_comment_endpoint(&endpoint) {
-            return gh_content_ledger::api_repo(&endpoint);
-        }
-    }
-    None
+    let endpoint = gh_content_ledger::api_post_endpoint(args)?;
+    let kind = api_create_kind(&endpoint)?;
+    Some((classified.repo, kind))
 }
 
-/// `repos/{owner}/{repo}/issues/{number}/comments`, the REST route
-/// that files an issue (or PR conversation) comment.
-fn is_issue_comment_endpoint(endpoint: &str) -> bool {
+/// The creation kind of a REST POST endpoint, or None when the
+/// endpoint is not a content-creation route. Mirrors the verb
+/// shapes `classify` names: `repos/{o}/{r}/issues` files an issue,
+/// `.../issues/{n}/comments` an issue comment, `.../pulls` a PR,
+/// `.../pulls/{n}/comments` a PR comment, `.../pulls/{n}/reviews`
+/// a review, `.../releases` a release, and `gists` a gist.
+fn api_create_kind(endpoint: &str) -> Option<&'static str> {
     let path = endpoint.split('?').next().unwrap_or(endpoint);
     let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
-    segs.len() == 6
-        && segs[0] == "repos"
-        && !segs[1].is_empty()
-        && !segs[2].is_empty()
-        && segs[3] == "issues"
-        && !segs[4].is_empty()
-        && segs[4].bytes().all(|b| b.is_ascii_digit())
-        && segs[5] == "comments"
+    let is_number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match segs.as_slice() {
+        ["gists"] => Some("gist"),
+        ["repos", o, r, "issues"] if !o.is_empty() && !r.is_empty() => Some("issue"),
+        ["repos", o, r, "issues", n, "comments"]
+            if !o.is_empty() && !r.is_empty() && is_number(n) =>
+        {
+            Some("issue_comment")
+        }
+        ["repos", o, r, "pulls"] if !o.is_empty() && !r.is_empty() => Some("pr"),
+        ["repos", o, r, "pulls", n, "comments"]
+            if !o.is_empty() && !r.is_empty() && is_number(n) =>
+        {
+            Some("pr_comment")
+        }
+        ["repos", o, r, "pulls", n, "reviews"]
+            if !o.is_empty() && !r.is_empty() && is_number(n) =>
+        {
+            Some("review")
+        }
+        ["repos", o, r, "releases"] if !o.is_empty() && !r.is_empty() => Some("release"),
+        _ => None,
+    }
 }
 
 /// A granted slot. Released with the call's outcome; a slot dropped
@@ -621,10 +663,15 @@ fn plan(
     Ok((binding.1.max(0.0), binding.0))
 }
 
-/// Reserve a slot for one issue comment to `repo` and wait until it
-/// is granted, per the mode. Nothing is sent to GitHub before this
-/// returns `Ok`.
-pub fn acquire(settings: &Settings, clock: &mut dyn Clock, repo: &str) -> Result<Slot, Refusal> {
+/// Reserve a slot for one content creation of `kind` in `repo` and
+/// wait until it is granted, per the mode. Nothing is sent to
+/// GitHub before this returns `Ok`.
+pub fn acquire(
+    settings: &Settings,
+    clock: &mut dyn Clock,
+    repo: &str,
+    kind: &str,
+) -> Result<Slot, Refusal> {
     let conn = open_state(&settings.state_path)?;
     let ledger = gh_content_ledger::open_ledger(&settings.ledger_path)
         .map_err(|e| infra(format!("ledger unavailable: {e}")))?;
@@ -636,12 +683,14 @@ pub fn acquire(settings: &Settings, clock: &mut dyn Clock, repo: &str) -> Result
         conn.execute(
             "INSERT INTO slots(job, kind, repo, priority, bulk, state, created_epoch) \
              VALUES(?,?,?,0,0,'waiting',?)",
-            rusqlite::params![settings.job, SLOT_KIND, repo, now],
+            rusqlite::params![settings.job, kind, repo, now],
         )?;
         Ok(conn.last_insert_rowid())
     })?;
     let started = now;
-    let outcome = wait_for_grant(&conn, &ledger, settings, clock, slot_id, repo, started);
+    let outcome = wait_for_grant(
+        &conn, &ledger, settings, clock, slot_id, repo, kind, started,
+    );
     if let Err(refusal) = &outcome {
         if !matches!(refusal, Refusal::Infra(_)) {
             let at = clock.now();
@@ -668,6 +717,7 @@ fn wait_for_grant(
     clock: &mut dyn Clock,
     slot_id: i64,
     repo: &str,
+    kind: &str,
     started: f64,
 ) -> Result<(), Refusal> {
     loop {
@@ -678,7 +728,7 @@ fn wait_for_grant(
             return grant(conn, slot_id, now, None);
         }
         if mode(conn, settings) == Mode::Warn {
-            append_warn(settings, now, repo, wait, binding)?;
+            append_warn(settings, now, repo, kind, wait, binding)?;
             let detail = format!("warn-only: would wait {wait:.1}s ({binding})");
             return grant(conn, slot_id, now, Some(&detail));
         }
@@ -712,6 +762,7 @@ fn append_warn(
     settings: &Settings,
     now: f64,
     repo: &str,
+    kind: &str,
     wait: f64,
     binding: &str,
 ) -> Result<(), Refusal> {
@@ -720,7 +771,7 @@ fn append_warn(
         "ts": iso(now),
         "mode": "warn",
         "job": settings.job,
-        "kind": SLOT_KIND,
+        "kind": kind,
         "repo": repo,
         "priority": false,
         "bulk": false,
@@ -736,7 +787,7 @@ fn append_warn(
         .map_err(|e| infra(format!("cannot write {}: {e}", path.display())))
 }
 
-/// Gate `args` when it is an issue comment: `Ok(None)` for every
+/// Gate `args` when it is a content creation: `Ok(None)` for every
 /// other call, a granted slot otherwise. `fleet gh` calls this
 /// before the ledger reservation and before any GitHub request.
 pub fn gate(args: &[String]) -> Result<Option<Slot>, Refusal> {
@@ -749,7 +800,7 @@ pub fn gate_with(
     args: &[String],
 ) -> Result<Option<Slot>, Refusal> {
     match target(args) {
-        Some(repo) => acquire(settings, clock, &repo).map(Some),
+        Some((repo, kind)) => acquire(settings, clock, &repo, kind).map(Some),
         None => Ok(None),
     }
 }
@@ -757,6 +808,121 @@ pub fn gate_with(
 /// The outcome a finished call releases its slot with.
 pub fn outcome_of(exit_code: i32) -> &'static str {
     if exit_code == 0 { "created" } else { "failed" }
+}
+
+/// The outcome of a finished call whose failure the caller could
+/// classify: a rate-limited failure releases as `rate_limited`
+/// (and feeds the breaker via `record_outcome`); anything else is
+/// `outcome_of`.
+pub fn outcome_of_failure(exit_code: i32, rate_limited: bool) -> &'static str {
+    if exit_code != 0 && rate_limited {
+        "rate_limited"
+    } else {
+        outcome_of(exit_code)
+    }
+}
+
+/// Record a gated call's outcome in the circuit breaker, the
+/// reference's `record_success` / `record_failure`: a `created`
+/// call resets the consecutive-failure count; a `rate_limited`
+/// call increments it and, at `BREAKER_FAILURES` with the circuit
+/// shut, opens the circuit for `BREAKER_OPEN_SECONDS` and appends
+/// the reference's alert record. Any other outcome records
+/// nothing. Returns `(failures, open_until)` when this recording
+/// opened the circuit. The breaker is live in both modes.
+pub fn record_outcome(
+    settings: &Settings,
+    outcome: &str,
+    now: f64,
+) -> Result<Option<(i64, f64)>, Refusal> {
+    match outcome {
+        "created" => {
+            record_success(settings)?;
+            Ok(None)
+        }
+        "rate_limited" => record_failure(settings, now),
+        _ => Ok(None),
+    }
+}
+
+fn record_success(settings: &Settings) -> Result<(), Refusal> {
+    let conn = open_state(&settings.state_path)?;
+    init_meta(&conn, SystemClock.now())?;
+    txn(&conn, || {
+        let failures = meta_get(&conn, "consecutive_failures")?
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        if failures != 0 {
+            meta_set(&conn, "consecutive_failures", "0")?;
+        }
+        Ok(())
+    })
+}
+
+fn record_failure(settings: &Settings, now: f64) -> Result<Option<(i64, f64)>, Refusal> {
+    let conn = open_state(&settings.state_path)?;
+    init_meta(&conn, now)?;
+    let (failures, opened) = txn(&conn, || {
+        // Read meta directly, as the reference does: circuit_state
+        // may itself transact (the expiry reset), and a nested
+        // BEGIN IMMEDIATE would fail.
+        let mut open_until = meta_f64(&conn, "circuit_open_until")?;
+        let mut failures = meta_get(&conn, "consecutive_failures")?
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        if open_until > 0.0 && now >= open_until {
+            open_until = 0.0;
+            failures = 0;
+            meta_set(&conn, "circuit_open_until", "0")?;
+        }
+        failures += 1;
+        meta_set(&conn, "consecutive_failures", &failures.to_string())?;
+        meta_set(&conn, "last_failure_epoch", &store_f64(now))?;
+        let mut opened = None;
+        if failures >= BREAKER_FAILURES && open_until == 0.0 {
+            open_until = now + BREAKER_OPEN_SECONDS;
+            meta_set(&conn, "circuit_open_until", &store_f64(open_until))?;
+            opened = Some(open_until);
+        }
+        Ok((failures, opened))
+    })?;
+    if let Some(open_until) = opened {
+        append_alert(settings, now, failures, open_until)?;
+    }
+    Ok(opened.map(|open_until| (failures, open_until)))
+}
+
+fn append_alert(
+    settings: &Settings,
+    now: f64,
+    failures: i64,
+    open_until: f64,
+) -> Result<(), Refusal> {
+    use std::io::Write;
+    let record = serde_json::json!({
+        "ts": iso(now),
+        "event": "circuit_open",
+        "failures": failures,
+        "open_until": iso(open_until),
+        "note": "content creation stopped for 15 minutes (hatch#13 circuit breaker)",
+    });
+    let path = settings.alerts_log_path();
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut f| writeln!(f, "{record}"))
+        .map_err(|e| infra(format!("cannot write {}: {e}", path.display())))
+}
+
+/// The stderr brief for a circuit this recording just opened, in
+/// the reference's words.
+pub fn circuit_open_notice(failures: i64, open_until: f64) -> String {
+    format!(
+        "content-throttle: CIRCUIT OPEN after {failures} consecutive rate-limit \
+         failures; no content creation until {}",
+        iso(open_until)
+    )
 }
 
 /// Run one call through the whole gate, in the reference's order:
@@ -784,20 +950,39 @@ pub fn run_gated(
             Ok(None) => {}
             Err(e) => eprintln!(
                 "fleet gh: content-ledger finalize failed ({e}); \
-                 the comment stands, the ledger is short one outcome"
+                 the create stands, the ledger is short one outcome"
             ),
         }
     }
     if let Some(slot) = slot {
         let id = slot.id();
-        if let Err(e) = slot.release(outcome_of(code), clock.now()) {
+        let outcome = outcome_of(code);
+        if let Err(e) = slot.release(outcome, clock.now()) {
             eprintln!(
                 "fleet gh: WARNING: throttle slot {id} release failed ({e}); \
                  it expires on its own"
             );
         }
+        note_outcome(settings, outcome, clock.now());
     }
     Ok(code)
+}
+
+/// Record a finished call's outcome in the breaker, loudly when
+/// the recording opens the circuit, as a warning when the
+/// recording itself fails (the call's own result stands either
+/// way — the posture of the ledger finalize above).
+pub fn note_outcome(settings: &Settings, outcome: &str, now: f64) {
+    match record_outcome(settings, outcome, now) {
+        Ok(Some((failures, open_until))) => {
+            eprintln!("fleet gh: {}", circuit_open_notice(failures, open_until));
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!(
+            "fleet gh: WARNING: circuit-breaker recording failed ({e}); \
+             the failure count is short one outcome"
+        ),
+    }
 }
 
 #[cfg(test)]

@@ -28,7 +28,10 @@
   webhookGatewaySinkDeploy,
   pmAggregator,
   pmProjector,
+  bash,
+  coreutils,
   sigtermWitness,
+  pmAggregatorBackendReady,
   pmTunnel,
   irohRelay,
   irohDnsServer,
@@ -366,7 +369,7 @@
     args = [ ];
     environment = {
       HATCH_PERSONAL_REPO = "dezren39/hatch-personal";
-      HATCH_PERSONAL_REV = "ae79c332a78a7ba39b6dacd0f30228384d58dfdc";
+      HATCH_PERSONAL_REV = "16a9729afa6ba7ba89ef80b37f0feaf9d53a75d7";
       HATCH_WORKER_PATH = "workspace/webhook-gateway";
     };
     secrets = [ ]; # resolved by the deploy app itself at deploy time
@@ -448,6 +451,7 @@
     environment = {
       PM_AGG_PORT = "4870"; # services.pm-stack.aggregatorPort default
       PM_PROJECTOR_URL = "http://127.0.0.1:7801";
+      PM_CORE_PROJECTOR_PORT = "7802"; # private loopback embedded listener
       PM_CORE_PROJECTOR_DATABASE_URL = "file:/home/user/.local/state/pm-projector/projector.db";
       # The package bundles kaneo-projects.json; the module pins the
       # reader at the bundled copy the same way.
@@ -504,6 +508,21 @@
       "${sigtermWitness}/bin/sigterm-witness"
       "--log"
       "/home/user/.local/state/pm-aggregator/sigterm-witness.log"
+      "${coreutils}/bin/env"
+      "PM_AGG_HOSTS=127.0.0.1"
+      "PM_AGG_PORT=14870"
+      "PM_AGG_FRESHNESS_PORT=14871"
+    ];
+    execStartPost = [
+      {
+        argv = [
+          "${bash}/bin/bash"
+          "${pmAggregatorBackendReady}"
+          "14870"
+          "30"
+        ];
+        ignoreFailure = false;
+      }
     ];
     # File contents stay on the laptop; the generation carries only
     # their paths. The BWS token is read by the app from its existing
@@ -513,6 +532,7 @@
     ports = [
       4870 # dashboard HTTP
       4871 # freshness /publish IPC, loopback
+      7802 # embedded projector listener, loopback
     ];
     restart = "on-failure";
     healthCheck = "http://127.0.0.1:4870/health";
