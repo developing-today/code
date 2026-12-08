@@ -84,7 +84,7 @@ impl Reauthorizer for AllowReauth {
 }
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use id::admission::{FileOperationLedger, FileOutboxJournal, HookId, OutboxEvent, OutboxHook};
+use id::admission::{FileOperationLedger, FileOutboxJournal, OutboxEvent, OutboxHook};
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
@@ -106,7 +106,11 @@ fn backup_admission_durable_outbox_recovers_after_restart() {
     let odir = tmp.path().join("outbox");
     let fail = Arc::new(AtomicBool::new(true));
     let cnt = Arc::new(AtomicUsize::new(0));
-    let env = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, upload_payload("snap-dob", b"xyz"));
+    let alice = signing_key(11);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob = valid_blob(62);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
+    let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     {
         let mut store = BackupStore::new();
@@ -116,9 +120,9 @@ fn backup_admission_durable_outbox_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
         let adm = BackupAdmission::new(p);
-        let _ = adm.admit(&mut store, op("bk-dob-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+        let _ = adm.admit_upload(&mut store, op("bk-dob-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap();
         assert_eq!(cnt.load(Ordering::SeqCst), 0);
     }
 
@@ -129,8 +133,9 @@ fn backup_admission_durable_outbox_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail, cnt.clone())));
-    let report = p2.retry_outbox(&op("bk-dob-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail, cnt.clone())));
+    let adm2 = BackupAdmission::new(p2);
+    let remaining = adm2.pipeline().retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
