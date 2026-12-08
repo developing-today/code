@@ -303,7 +303,6 @@ pub(crate) async fn install_module_session<I: SessionIo>(
                 None,
                 signature,
                 None,
-                super::service::InstallAct::Install,
             )
             .await
             .map_err(|error| match error {
@@ -334,4 +333,93 @@ pub(crate) async fn install_module_session<I: SessionIo>(
         }
         Ok(())
     }
+}
+
+pub(crate) async fn download_module_session<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    requested_hash: &str,
+) -> Result<(), &'static str> {
+    let Some(active_hash) = service.active_module_hash().await else {
+        return Err("world has no installed module");
+    };
+    if requested_hash != active_hash {
+        return Err("requested module is not the active world module");
+    }
+    let bytes = service
+        .module_bytes(&active_hash)
+        .await
+        .ok()
+        .ok_or("module bytes are unavailable")?;
+    send_module_bytes(service, io, active_hash, &bytes).await
+}
+
+/// The admin module download (#807): any module the host holds in its blob
+/// store, by hash, active or not - so `id world apply` can install the
+/// module a manifest names when another module is currently active.
+pub(crate) async fn download_module_admin_session<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    admin_token: &str,
+    requested_hash: &str,
+) -> Result<(), &'static str> {
+    if admin_token.len() > MAX_ADMIN_TOKEN_BYTES
+        || service.authorize_admin(Some(admin_token)).is_err()
+    {
+        return Err("admin denied");
+    }
+    // The admin credential validated: this session is authorized, so its
+    // outbound chunks charge the authorized bucket, not the pre-auth one.
+    io.mark_authorized();
+    let bytes = service
+        .stored_module_bytes(requested_hash)
+        .await
+        .ok()
+        .ok_or("the host does not hold a module with that hash")?;
+    send_module_bytes(service, io, requested_hash.to_owned(), &bytes).await
+}
+
+/// Stream one module's bytes as a begin/chunk/end transfer naming `module_hash`.
+async fn send_module_bytes<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    module_hash: String,
+    bytes: &[u8],
+) -> Result<(), &'static str> {
+    if !send_json(
+        service.frame_meter(),
+        io,
+        &ServerFrame::ModuleBegin {
+            module_hash: module_hash.clone(),
+            total_bytes: bytes.len(),
+        },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    for (index, chunk) in bytes.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
+        if !send_json(
+            service.frame_meter(),
+            io,
+            &ServerFrame::ModuleChunk {
+                offset: index * MAX_WORLD_MODULE_CHUNK_BYTES,
+                data_hex: encode_hex(chunk),
+            },
+        )
+        .await
+        {
+            return Err("connection closed");
+        }
+    }
+    if !send_json(
+        service.frame_meter(),
+        io,
+        &ServerFrame::ModuleEnd { module_hash },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    Ok(())
 }
