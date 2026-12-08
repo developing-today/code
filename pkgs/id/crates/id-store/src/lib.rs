@@ -37,6 +37,7 @@ pub use id_core::stream_record;
 
 pub mod admission;
 pub mod array_query;
+pub mod blob_object_store;
 pub mod bucket_broker;
 pub mod bucket_locator;
 pub mod chain;
@@ -51,6 +52,7 @@ pub mod gc;
 pub mod grant_authority;
 pub mod graph_gc;
 pub mod graph_index;
+pub mod graph_journal_store;
 pub mod identity;
 pub mod issuer_rotation;
 pub mod location_index;
