@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, HookId, MAX_ANNOTATIONS_PER_HOOK, MAX_ANNOTATIONS_TOTAL,
-    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent,
+    MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent,
     OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
@@ -198,5 +198,12 @@ fn hosted_total_annotation_budget_admits_exact_and_rejects_overflow() {
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "hook_contract");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
-    assert!(ledger_over.entry(&op_over).is_none());
+    // The pipeline records the operation in the ledger before prepare
+    // hooks run; a hook-contract refusal aborts before commit without
+    // rejecting the operation, so the entry rests Admitted (resumable),
+    // per the production contract in id-store's admission pipeline.
+    let entry = ledger_over
+        .entry(&op_over)
+        .expect("refused operation is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Admitted);
 }
