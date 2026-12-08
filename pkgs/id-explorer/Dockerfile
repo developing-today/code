@@ -12,11 +12,14 @@
 # Cloudflare's container platform starts reliably.
 
 # --- Stage 1: web assets (Bun) ---------------------------------------------
+# The web build reaches outside web/: it imports pkgs/id/browser,
+# reads pkgs/id/contract, and reads crates/id-web templates — so this
+# stage mirrors the whole pkgs/id tree, like the Rust stage below.
 FROM oven/bun:1.3 AS web
-WORKDIR /web
-COPY pkgs/id/web/package.json pkgs/id/web/bun.lock ./
+WORKDIR /src
+COPY pkgs/id/ ./
+WORKDIR /src/web
 RUN bun install --frozen-lockfile
-COPY pkgs/id/web/ ./
 # The checkout may carry a stale host-built dist; rebuild from source.
 RUN rm -rf dist && bun run build
 
@@ -27,7 +30,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake pkg-config perl \
  && rm -rf /var/lib/apt/lists/*
 COPY pkgs/id/ ./
-COPY --from=web /web/dist ./web/dist
+COPY --from=web /src/web/dist ./web/dist
 # rustup reads pkgs/id/rust-toolchain.toml (channel 1.99.1) automatically.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
