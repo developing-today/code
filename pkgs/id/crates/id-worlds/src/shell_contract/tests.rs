@@ -58,6 +58,8 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::ProgramChanged { .. } => "program_changed",
         ServerFrame::EventHistoryBegin { .. } => "event_history_begin",
         ServerFrame::UpdatesDiscovered { .. } => "updates_discovered",
+        ServerFrame::UpdateApplied { .. } => "update_applied",
+        ServerFrame::UpdateApprovalRequired { .. } => "update_approval_required",
         ServerFrame::EventHistoryEvent { .. } => "event_history_event",
         ServerFrame::Error { .. } => "error",
         ServerFrame::ProviderRequest { .. } => "provider_request",
@@ -98,6 +100,8 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "revoked",
     "program_changed",
     "updates_discovered",
+    "update_applied",
+    "update_approval_required",
     "event_history_begin",
     "event_history_event",
     "error",
@@ -253,10 +257,35 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         participant_id: 1,
         kind: crate::world::WorldEventKind::Chat("x".to_owned()),
     };
-    for frame in [
+    let update_summary = crate::program_update::UpdateSummary {
+        from: crate::program_bundle::ProgramIdentity {
+            author: "00".repeat(32),
+            name: "counter".to_owned(),
+            version: 1,
+            content_hash: "11".repeat(32),
+        },
+        to: crate::program_bundle::ProgramIdentity {
+            author: "00".repeat(32),
+            name: "counter".to_owned(),
+            version: 2,
+            content_hash: "22".repeat(32),
+        },
+        changelog: crate::program_update::NO_CHANGELOG.to_owned(),
+        policy: crate::world::InstallPolicy::Tracking,
+        breaches: vec![],
+    };
+    for frame in vec![
         ServerFrame::UpdatesDiscovered {
             candidates: vec![],
             unverified: vec![],
+        },
+        ServerFrame::UpdateApplied {
+            module_hash: "22".repeat(32),
+            sequence: 2,
+            summary: update_summary.clone(),
+        },
+        ServerFrame::UpdateApprovalRequired {
+            summary: update_summary,
         },
         ServerFrame::FormResultStatus {
             form_id: "form-1",

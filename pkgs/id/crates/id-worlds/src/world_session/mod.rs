@@ -92,7 +92,10 @@ mod signing;
 mod view;
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
-pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
+pub(crate) use install::{
+    ACTOR_DENIED, download_module_admin_session, download_module_session, install_module_session,
+    install_module_session_joined,
+};
 pub(crate) use read_only::ReadOnlyIo;
 
 use audit::{admin_frame_name, audit_admin_frame};
@@ -113,7 +116,7 @@ pub(crate) use types::{
     CAPS_CEILING_NOTICE, ClientFrame, HoverEvent, InputEnvironment, InputRefusalReason,
     MAX_CAPABILITY_BYTES, MAX_CONCURRENT_MODULE_UPLOADS, MAX_RESUME_TOKEN_BYTES,
     PRESENTATION_POLICY_CURRENT, PRESENTATION_POLICY_SAVED, PointerButton, PointerEvent,
-    SEMANTIC_EVENT_CLASSES, ScreenRegion, ServerFrame, invite_bounds,
+    SEMANTIC_EVENT_CLASSES, ScreenRegion, ServerFrame, frame_admin_token, invite_bounds,
 };
 pub use types::{
     INVITE_DEFAULT_SECS, INVITE_MAX_SECS, Inbound, InstallError, InviteError, InviteResponse,
@@ -212,25 +215,6 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
 
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
-    }
-}
-
-/// The admin secret a first frame carries, if it is an administrative one.
-/// Most admin frames can create the world they name; history reads cannot.
-pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
-    match frame {
-        ClientFrame::Invite { admin_token, .. }
-        | ClientFrame::Compile { admin_token, .. }
-        | ClientFrame::CreateWorld { admin_token }
-        | ClientFrame::ListWorlds { admin_token } => Some(admin_token),
-        // A joined builder's install_begin omits the token (design #835
-        // phase 3); only a supplied one is an admin credential.
-        ClientFrame::InstallBegin { admin_token, .. } => admin_token.as_deref(),
-        ClientFrame::EventHistoryAdmin { admin_token } => Some(admin_token),
-        ClientFrame::DiscoverUpdates { admin_token, .. } => admin_token.as_deref(),
-        ClientFrame::SetExecutionProfile { admin_token, .. } => Some(admin_token),
-        ClientFrame::SetPresentationPolicy { admin_token, .. } => Some(admin_token),
-        _ => None,
     }
 }
 
@@ -415,11 +399,9 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         _ => {}
     }
-    if matches!(
-        &frame,
-        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
-    ) && !frame_admin_token(&frame)
-        .is_some_and(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES && hub.admin_ok(token))
+    if frame.is_prelookup_admin_no_create()
+        && !frame_admin_token(&frame)
+            .is_some_and(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES && hub.admin_ok(token))
     {
         audit_admin_frame(
             world.as_deref().unwrap_or("hub"),
@@ -431,10 +413,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         return;
     }
     let admin = frame_admin_token(&frame).filter(|token| token.len() <= MAX_ADMIN_TOKEN_BYTES);
-    let create_token = if matches!(
-        &frame,
-        ClientFrame::EventHistoryAdmin { .. } | ClientFrame::DiscoverUpdates { .. }
-    ) {
+    let create_token = if frame.is_prelookup_admin_no_create() {
         None
     } else {
         admin
@@ -850,93 +829,6 @@ async fn event_history_admin_session<I: SessionIo>(
             None => return Ok(()),
         }
     }
-}
-
-async fn download_module_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    requested_hash: &str,
-) -> Result<(), &'static str> {
-    let Some(active_hash) = service.active_module_hash().await else {
-        return Err("world has no installed module");
-    };
-    if requested_hash != active_hash {
-        return Err("requested module is not the active world module");
-    }
-    let bytes = service
-        .module_bytes(&active_hash)
-        .await
-        .map_err(|_| "module bytes are unavailable")?;
-    send_module_bytes(service, io, active_hash, &bytes).await
-}
-
-/// The admin module download (#807): any module the host holds in its blob
-/// store, by hash, active or not - so `id world apply` can install the
-/// module a manifest names when another module is currently active.
-async fn download_module_admin_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    admin_token: &str,
-    requested_hash: &str,
-) -> Result<(), &'static str> {
-    if admin_token.len() > MAX_ADMIN_TOKEN_BYTES
-        || service.authorize_admin(Some(admin_token)).is_err()
-    {
-        return Err("admin denied");
-    }
-    // The admin credential validated: this session is authorized, so its
-    // outbound chunks charge the authorized bucket, not the pre-auth one.
-    io.mark_authorized();
-    let bytes = service
-        .stored_module_bytes(requested_hash)
-        .await
-        .map_err(|_| "the host does not hold a module with that hash")?;
-    send_module_bytes(service, io, requested_hash.to_owned(), &bytes).await
-}
-
-/// Stream one module's bytes as a begin/chunk/end transfer naming `module_hash`.
-async fn send_module_bytes<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    module_hash: String,
-    bytes: &[u8],
-) -> Result<(), &'static str> {
-    if !send_json(
-        service.frame_meter(),
-        io,
-        &ServerFrame::ModuleBegin {
-            module_hash: module_hash.clone(),
-            total_bytes: bytes.len(),
-        },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    for (index, chunk) in bytes.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
-        if !send_json(
-            service.frame_meter(),
-            io,
-            &ServerFrame::ModuleChunk {
-                offset: index * MAX_WORLD_MODULE_CHUNK_BYTES,
-                data_hex: encode_hex(chunk),
-            },
-        )
-        .await
-        {
-            return Err("connection closed");
-        }
-    }
-    if !send_json(
-        service.frame_meter(),
-        io,
-        &ServerFrame::ModuleEnd { module_hash },
-    )
-    .await
-    {
-        return Err("connection closed");
-    }
-    Ok(())
 }
 
 async fn joined<I: SessionIo>(
@@ -2360,7 +2252,8 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::DownloadModule { .. }
         | ClientFrame::DownloadModuleAdmin { .. }
         | ClientFrame::EventHistoryAdmin { .. }
-        | ClientFrame::DiscoverUpdates { .. } => {
+        | ClientFrame::DiscoverUpdates { .. }
+        | ClientFrame::ApplyUpdate { .. } => {
             if frame_admin_token(&frame).is_some() {
                 audit_admin_frame(
                     world_name,
