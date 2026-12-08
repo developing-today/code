@@ -130,7 +130,7 @@ sufficient to leak:
 
 Fail-closed defaults run through the model. Unknown, missing, or malformed
 sensitivity — in a classification record, a staged artifact, or a chunk's
-stored value — resolves to `SecretBearing`, the most restrictive level.
+stored value — resolves to `Sensitive`, the most restrictive level.
 When several classification records cover one chunk, the effective
 classification composes conservatively: the sensitivity is the maximum
 over the records, and an exclusion, once recorded by any of them, sticks.
