@@ -135,7 +135,7 @@ impl PrepareHook for FollowUpPrepare {
         input
             .follow_ups
             .request(self.follow_up_op.clone(), self.follow_up_env.clone());
-        PrepareDecision::Continue
+        PrepareDecision::Proceed
     }
 }
 
