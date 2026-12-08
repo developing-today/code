@@ -7,7 +7,7 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
     Reauthorizer,
 };
 use id::admission_gate::{
@@ -15,9 +15,9 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
+use id::event_store::EventStore;
 use id::events_admission::{
-    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
+    EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
 };
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
@@ -123,7 +123,8 @@ impl OutboxHook for FlakyOutbox {
 
 #[test]
 fn events_admission_outbox_failure_recovers_on_retry() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let fail = Arc::new(AtomicBool::new(true));
     let count = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
@@ -144,6 +145,6 @@ fn events_admission_outbox_failure_recovers_on_retry() {
     }
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox(&op("ev-ob-1")).unwrap().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
