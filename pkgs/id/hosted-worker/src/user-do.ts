@@ -40,6 +40,9 @@ import {
 } from "./bridge-auth.ts";
 import {
   admitHostedBridgeBatch,
+  B02_SNAPSHOT_MAX_BYTES,
+  BridgeRevocationRegistry,
+  parseB02SnapshotWire,
   type BridgeOutboxHook,
   type BridgePrepareHook,
 } from "./bridge-admission.ts";
@@ -76,12 +79,16 @@ import {
 } from "./migration-fence.ts";
 import {
   MAX_SNAPSHOT_BYTES,
+  clearMigrationContinuity,
   clearMigratedTables,
+  migrationContinuityEmpty,
   migratedTablesEmpty,
   parseSnapshot,
+  readMigrationContinuity,
   readMigratedTables,
   readStagedTarget,
   snapshotDigest,
+  writeMigrationContinuity,
   writeMigratedTables,
   type MigrationSnapshot,
   type StagedTarget,
@@ -190,6 +197,10 @@ interface DOState {
   getWebSockets?(): WsSocketLike[];
 }
 interface Env extends BlobsEnv {
+  /** WFP tenant script's immutable D1 identity. Such scripts serve
+   * only after migration activation records a verified state digest
+   * for this exact database id. */
+  TENANT_DB_ID?: string;
   /** Slice B (#9955): per-user storage ceiling in bytes, as a
    * string var. Absent/empty = no ceiling. A malformed value
    * fails writes closed (see ceilingBytes). */
@@ -465,8 +476,9 @@ export class UserDO {
 
   /** Admit one request against the cap, or refuse it with a
    * retryable 429 until the window resets. A refused request does
-   * not use up the window. */
-  private admitRequest(cap: { ceiling: number; windowMs: number }) {
+   * not use up the window. Fenced sources still enforce the cap but
+   * leave the snapshot's window unchanged. */
+  private admitRequest(cap: { ceiling: number; windowMs: number }, persist = true) {
     const now = Date.now();
     const current = this.requestWindow(cap.windowMs, now);
     if (current.count >= cap.ceiling) {
@@ -478,8 +490,10 @@ export class UserDO {
         retryAfterSeconds,
       );
     }
-    this.setMeta("request_window_start_ms", String(current.start));
-    this.setMeta("request_window_count", String(current.count + 1));
+    if (persist) {
+      this.setMeta("request_window_start_ms", String(current.start));
+      this.setMeta("request_window_count", String(current.count + 1));
+    }
   }
 
   private setMeta(key: string, value: string) {
@@ -526,7 +540,9 @@ export class UserDO {
   }
 
   private persistStep(step: LadderStep) {
-    if (this.meta("budget_step") !== step) this.setMeta("budget_step", step);
+    // Read-only budget inspection must not rewrite snapshot continuity
+    // after a source freeze (including after the source is sealed).
+    if (this.sourceFence() === null && this.meta("budget_step") !== step) this.setMeta("budget_step", step);
   }
 
   /** The current ladder step over stored bytes, with hysteresis
@@ -785,13 +801,46 @@ export class UserDO {
 
   /** Refuse every client route while this object is a staged target. */
   private assertServing(): void {
-    if (this.stagedTarget() === null) return;
-    throw new RetryableRefusal(
-      503,
-      "target_not_serving",
-      "this store is being moved here and serves once the move completes",
-      FENCE_RETRY_AFTER_SECONDS,
-    );
+    if (this.stagedTarget() !== null) {
+      throw new RetryableRefusal(
+        503,
+        "target_not_serving",
+        "this store is being moved here and serves once the move completes",
+        FENCE_RETRY_AFTER_SECONDS,
+      );
+    }
+    const databaseId = this.env.TENANT_DB_ID;
+    if (databaseId === undefined) return;
+    let activated: unknown = null;
+    try {
+      activated = JSON.parse(this.meta("migration_activated") ?? "null");
+    } catch {
+      // Treat unreadable readiness state like absent proof.
+    }
+    const record = activated as {
+      tenant_database_id?: unknown;
+      digest?: unknown;
+      migration_id?: unknown;
+      routing_epoch?: unknown;
+    } | null;
+    if (
+      record === null ||
+      record.tenant_database_id !== databaseId ||
+      typeof record.migration_id !== "string" ||
+      !/^[A-Za-z0-9._:-]{1,128}$/.test(record.migration_id) ||
+      typeof record.routing_epoch !== "number" ||
+      !Number.isSafeInteger(record.routing_epoch) ||
+      record.routing_epoch < 1 ||
+      typeof record.digest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(record.digest)
+    ) {
+      throw new RetryableRefusal(
+        503,
+        "tenant_worker_not_activated",
+        "this tenant Worker has no verified state-transfer activation for its bound D1 database",
+        FENCE_RETRY_AFTER_SECONDS,
+      );
+    }
   }
 
   /** Import a source snapshot into this fresh object and stage it
@@ -825,6 +874,7 @@ export class UserDO {
       snap.client_side_encryption,
       snap.schema_version,
       snap.tables,
+      snap.continuity,
     );
     if (claimed !== snap.digest) {
       throw new FailClosed(422, "snapshot_digest_mismatch", "the snapshot does not match its digest");
@@ -842,8 +892,8 @@ export class UserDO {
     if (this.sourceFence() !== null) {
       throw new FailClosed(409, "target_is_fenced_source", "a fenced source cannot be a migration target");
     }
-    if (!migratedTablesEmpty(sql)) {
-      throw new FailClosed(409, "target_not_empty", "a migration target must start empty");
+    if (!migratedTablesEmpty(sql) || !migrationContinuityEmpty(sql)) {
+      throw new FailClosed(409, "target_not_empty", "a migration target must start without user data or continuity state");
     }
     const record: StagedTarget = {
       v: 1,
@@ -854,8 +904,10 @@ export class UserDO {
     };
     try {
       writeMigratedTables(sql, snap.tables);
+      writeMigrationContinuity(sql, snap.continuity ?? {});
     } catch (error) {
       clearMigratedTables(sql);
+      clearMigrationContinuity(sql);
       throw new FailClosed(422, "snapshot_unwritable", `the snapshot could not be written: ${String(error)}`);
     }
     this.setMeta("migration_target", JSON.stringify(record));
@@ -864,9 +916,11 @@ export class UserDO {
       identity.clientSideEncryption,
       SCHEMA_VERSION,
       readMigratedTables(sql),
+      readMigrationContinuity(sql),
     );
     if (written !== snap.digest) {
       clearMigratedTables(sql);
+      clearMigrationContinuity(sql);
       sql.exec("DELETE FROM meta WHERE key = 'migration_target'");
       throw new FailClosed(500, "snapshot_verify_failed", "the imported data does not match the snapshot digest");
     }
@@ -1057,6 +1111,7 @@ export class UserDO {
         throw new FailClosed(500, "fence_breached", "a mutation committed after the freeze; failing closed");
       }
       const tables = readMigratedTables(this.state.storage.sql);
+      const continuity = readMigrationContinuity(this.state.storage.sql);
       const snapshot: MigrationSnapshot = {
         v: 1,
         migration_id: request.migrationId,
@@ -1066,7 +1121,8 @@ export class UserDO {
         schema_version: SCHEMA_VERSION,
         watermark: current.watermark,
         tables,
-        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables),
+        ...(Object.keys(continuity).length === 0 ? {} : { continuity }),
+        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables, continuity),
       };
       return json(snapshot);
     }
@@ -1075,7 +1131,14 @@ export class UserDO {
       if (staged === null) {
         const done = this.meta("migration_activated");
         if (done !== null && (JSON.parse(done) as { migration_id?: string }).migration_id === request.migrationId) {
-          return json({ activated: JSON.parse(done), idempotent: true });
+          const activated = JSON.parse(done) as { tenant_database_id?: string };
+          if (
+            this.env.TENANT_DB_ID !== undefined &&
+            activated.tenant_database_id !== this.env.TENANT_DB_ID
+          ) {
+            throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+          }
+          return json({ activated, idempotent: true });
         }
         throw new FailClosed(409, "not_staged", "this object is not a staged migration target");
       }
@@ -1084,6 +1147,13 @@ export class UserDO {
       }
       if (request.routingEpoch <= staged.routing_epoch) {
         throw new FailClosed(409, "stale_epoch", "activation needs the switch epoch, newer than the import");
+      }
+      const tenantDatabaseId = (body as { tenant_database_id?: unknown } | null)?.tenant_database_id;
+      if (
+        this.env.TENANT_DB_ID !== undefined &&
+        (typeof tenantDatabaseId !== "string" || tenantDatabaseId !== this.env.TENANT_DB_ID)
+      ) {
+        throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
       }
       // Blob bytes are copied by the coordinator; the target serves
       // only once every reference it holds can be read here.
@@ -1122,11 +1192,17 @@ export class UserDO {
         identity.clientSideEncryption,
         SCHEMA_VERSION,
         readMigratedTables(this.state.storage.sql),
+        readMigrationContinuity(this.state.storage.sql),
       );
       if (now !== staged.digest) {
         throw new FailClosed(500, "staged_target_changed", "the staged data changed before activation; failing closed");
       }
-      const activated = { migration_id: staged.migration_id, routing_epoch: request.routingEpoch };
+      const activated = {
+        migration_id: staged.migration_id,
+        routing_epoch: request.routingEpoch,
+        digest: staged.digest,
+        ...(this.env.TENANT_DB_ID === undefined ? {} : { tenant_database_id: this.env.TENANT_DB_ID }),
+      };
       setMeta("migration_activated", JSON.stringify(activated));
       this.state.storage.sql.exec("DELETE FROM meta WHERE key = 'migration_target'");
       return json({ activated, idempotent: false });
@@ -1142,6 +1218,7 @@ export class UserDO {
         throw new FailClosed(409, "not_staged", "this object is not staged for this migration");
       }
       clearMigratedTables(this.state.storage.sql);
+      clearMigrationContinuity(this.state.storage.sql);
       this.state.storage.sql.exec("DELETE FROM meta WHERE key = 'migration_target'");
       return json({ discarded: staged.migration_id });
     }
@@ -1407,7 +1484,11 @@ export class UserDO {
       },
       beforeBatchCommit: () => this.commitPoint(),
       afterBatchCommit: (outcomes) => {
-        if (outcomes.some((outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork")) {
+        if (
+          outcomes.some(
+            (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+          )
+        ) {
           this.commit();
         }
       },
@@ -1525,14 +1606,23 @@ export class UserDO {
     await this.ready;
     try {
       const { bindingId, jurisdiction, clientSideEncryption } = this.guard(req);
-      this.state.storage.sql.exec(
-        "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
-      );
       const url = new URL(req.url);
+      const isMigration = url.pathname.startsWith("/v1/migration/");
+      // Coordinator traffic and requests rejected by a staged or
+      // unactivated target are not tenant requests. Frozen/sealed
+      // sources also keep continuity immutable: reads and rejected
+      // writes must not invalidate the snapshot's activation digest.
+      const sourceFenced = this.sourceFence() !== null;
+      const targetStaged = this.stagedTarget() !== null;
+      const targetActivated = this.env.TENANT_DB_ID === undefined || this.meta("migration_activated") !== null;
+      if (!isMigration && !sourceFenced && !targetStaged && targetActivated) {
+        this.state.storage.sql.exec(
+          "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+        );
+      }
       const isUsage = url.pathname === "/v1/usage" && req.method === "GET";
       // Migration control is never capped: a capped tenant must still
       // be able to move (#3404).
-      const isMigration = url.pathname.startsWith("/v1/migration/");
       if (isMigration) {
         return await this.migrationControl(req, url, { bindingId, jurisdiction, clientSideEncryption });
       }
@@ -1551,7 +1641,7 @@ export class UserDO {
       // toward the window either; the export proof checks are
       // unchanged.
       const capExempt = req.method === "GET" && CAP_EXEMPT_PATHS.has(url.pathname);
-      if (requestCap !== null && !capExempt) this.admitRequest(requestCap);
+      if (requestCap !== null && !capExempt) this.admitRequest(requestCap, !sourceFenced);
       // #15483: the placement fact, then the request's own contract
       // preconditions. A caller that presents a placement generation
       // must present the current one (#5867 §2.3); one that names a
@@ -1689,6 +1779,26 @@ export class UserDO {
         this.requireIroh(req);
         const { nonce, expiresAt } = issueNonce(this.bridgeStore(), Date.now());
         return json({ nonce, expires_at: new Date(expiresAt).toISOString() });
+      }
+      // B02 revocation policy (#19800): the tenant's bound root ID
+      // key is the only publisher. It signs the exact snapshot body
+      // under the distinct `b02-snapshot` proof context; the snapshot
+      // names this binding, a monotonic sequence and a validity
+      // window, and replaces the tenant's projection in one write.
+      if (url.pathname === "/v1/bridge/b02-snapshot" && req.method === "POST") {
+        const irohHex = this.requireIroh(req);
+        const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
+        if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
+        await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
+        const snapshot = parseB02SnapshotWire(body);
+        this.commitPoint();
+        const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
+        return json({
+          installed: result.installed,
+          sequence: result.sequence,
+          records: snapshot.records.length,
+          expires_at_ms: snapshot.expiresAtMs,
+        });
       }
       if (url.pathname === "/v1/bridge/heads" && req.method === "GET") {
         const irohHex = this.requireIroh(req);
