@@ -127,7 +127,7 @@ fn durable_sync_shared_survives_restart_as_already_committed() {
     let adm2 = SyncAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk), rev);
     match adm2.admit_shared(&shared, op, &env, &ctx("peer-a"), 200).unwrap() {
         SyncAdmissionOutcome::AlreadyCommitted { receipt } => {
-            assert_eq!(receipt.envelope_id, first_receipt.envelope_id);
+            assert_eq!(receipt.envelope_id(), first_receipt.envelope_id());
         }
         other => panic!("expected AlreadyCommitted after restart, got {other:?}"),
     }
