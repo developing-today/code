@@ -111,6 +111,6 @@ fn meta_wrong_principal_context_refused_at_gate() {
         })
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
-    assert_eq!(err.class(), "unauthorized");
+    assert_eq!(err.class(), "signer_binding");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
 }
