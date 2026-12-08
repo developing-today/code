@@ -84,15 +84,15 @@ impl Reauthorizer for AllowReauth {
 }
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use id::admission::{HookId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput};
+use id::admission::{OutboxEvent, OutboxHook};
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "cnt" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
-        Ok(PrepareDecision::Accept { annotations: Vec::new(), follow_ups: Vec::new() })
+        PrepareDecision::Proceed
     }
 }
 
@@ -123,7 +123,7 @@ fn backup_admission_replay_skips_prepare_and_outbox_hooks() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(63);
-    let sig = sign_upload(&alice, 1, &blob);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     let _ = admission.admit_upload(&mut store, op("bk-rsh-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap();
