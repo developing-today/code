@@ -124,7 +124,8 @@ impl Reauthorizer for ToggleReauth {
 
 #[test]
 fn undecodable_event_payloads_are_refused_at_carrier_gate() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let ledger = Arc::new(MemoryOperationLedger::new());
     let pipeline = AdmissionPipeline::new(
         gate_alice_bob(),
