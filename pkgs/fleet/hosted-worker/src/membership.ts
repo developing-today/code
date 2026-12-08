@@ -195,6 +195,30 @@ export interface NamespaceOwnershipDirectory {
   lookupNamespaceOwner(registry: string, namespace: string): Promise<NamespaceOwnershipRecord | null>;
 }
 
+/** Audited owner changes use the same append-only/revision contract as
+ * membership. A revoke retains the prior owner in the record for audit. */
+export interface NamespaceOwnershipAuditEvent {
+  mutationId: string;
+  actorBindingId: string;
+  registry: string;
+  namespace: string;
+  ownerBindingId: string;
+  operation: "assign" | "revoke";
+  revision: number;
+  recordedAt: string;
+}
+
+/** Production authority required by grant admission and group-door reads.
+ * Fixtures deliberately do not implement this interface. */
+export interface KvTenancyAuthority extends NamespaceOwnershipDirectory {
+  lookupGroupMembership(bindingId: string, groupId: string): Promise<GroupMembershipRecord | null>;
+  appendMembership(event: MembershipAuditEvent, expectedRevision: number): Promise<MembershipAuditEvent>;
+  appendNamespaceOwnership(
+    event: NamespaceOwnershipAuditEvent,
+    expectedRevision: number,
+  ): Promise<NamespaceOwnershipAuditEvent>;
+}
+
 export interface FixtureNamespaceOwnership {
   registry: string;
   namespace: string;
@@ -240,7 +264,8 @@ export type GrantAdmissionRefusalCode =
   | "membership_absent"
   | "membership_inactive"
   | "namespace_owner_unknown"
-  | "namespace_owner_inactive";
+  | "namespace_owner_inactive"
+  | "namespace_owner_mismatch";
 
 export type GrantAdmissionDecision =
   | {
@@ -312,7 +337,19 @@ export async function evaluateGrantAdmission(
       message: "grant admission: the caller's membership is not active",
     };
   }
-  const ownershipRecord = await ownership.lookupNamespaceOwner(request.registry, request.namespace);
+  let ownershipRecord: NamespaceOwnershipRecord | null;
+  try {
+    ownershipRecord = await ownership.lookupNamespaceOwner(request.registry, request.namespace);
+  } catch (error) {
+    if (error instanceof MembershipLookupError) {
+      return {
+        admitted: false,
+        code: "membership_unavailable",
+        message: `grant admission: namespace ownership lookup failed closed (${error.code})`,
+      };
+    }
+    throw error;
+  }
   if (ownershipRecord === null) {
     return {
       admitted: false,
@@ -325,6 +362,13 @@ export async function evaluateGrantAdmission(
       admitted: false,
       code: "namespace_owner_inactive",
       message: "grant admission: the namespace ownership record is not active",
+    };
+  }
+  if (ownershipRecord.ownerBindingId !== request.callerBindingId) {
+    return {
+      admitted: false,
+      code: "namespace_owner_mismatch",
+      message: "grant admission: the caller does not own the namespace",
     };
   }
   return { admitted: true, membership, ownership: ownershipRecord };
