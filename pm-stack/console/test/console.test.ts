@@ -232,6 +232,10 @@ describe("who is the owner", () => {
     new Request("https://pm.security.cab/console/api/me", {
       headers: { host: "pm.security.cab", "cf-ray": "1", ...headers },
     });
+  const tailnet = (headers: Record<string, string> = {}) =>
+    new Request("https://amd-6.raptor-pumpkinseed.ts.net/console/api/me", {
+      headers: { host: "amd-6.raptor-pumpkinseed.ts.net:443", ...headers },
+    });
   // The tunnel connects from this machine, so an edge request's peer is loopback too.
   const at = (keys: { fetchImpl: ReturnType<typeof keyServer>["fetchImpl"] }) => ({
     fetchImpl: keys.fetchImpl,
@@ -290,6 +294,23 @@ describe("who is the owner", () => {
       sub: "",
     });
     expect(() => authorize({ common_name: "other.devices.central" }, "cloudflare-access", cfg)).toThrow(AuthError);
+  });
+
+  test("Tailscale Serve identifies only a configured owner on its loopback proxy", async () => {
+    expect(await identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).toEqual({
+      via: "tailscale-serve",
+      email: OWNER,
+    });
+    await expect(
+      identify(tailnet({ "Tailscale-User-Login": "guest@example.net" }), cfg, { peer: "127.0.0.1" }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(identify(edge({ "Tailscale-User-Login": OWNER }), cfg, { peer: "127.0.0.1" })).rejects.toThrow(
+      /sign-in required/,
+    );
+    await expect(identify(tailnet({ "Tailscale-User-Login": OWNER }), cfg, { peer: "100.99.113.103" })).rejects.toThrow(
+      /sign-in required/,
+    );
+    await expect(identify(tailnet(), cfg, { peer: "127.0.0.1" })).rejects.toThrow(/sign-in required/);
   });
 
   test("only a connection from this machine that crossed no proxy is local", async () => {
