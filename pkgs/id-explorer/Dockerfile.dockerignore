@@ -1,0 +1,9 @@
+# Build context is the repo root; the image needs only pkgs/id.
+*
+!pkgs
+pkgs/*
+!pkgs/id
+pkgs/id/target
+pkgs/id/web/node_modules
+pkgs/id/web/dist
+pkgs/id/.git

@@ -189,7 +189,9 @@ export function validateOutcomeLabels(data: unknown): OutcomeLabelRegistry {
   const root = requireRecord(data, "the registry root");
 
   if (root.version === undefined) {
-    fail("outcome-labels registry has no version: every observation records the registry version, so a version is required");
+    fail(
+      "outcome-labels registry has no version: every observation records the registry version, so a version is required",
+    );
   }
   if (!Number.isInteger(root.version) || (root.version as number) < 1) {
     fail(`outcome-labels registry: version must be a positive integer, got ${JSON.stringify(root.version)}`);
@@ -206,7 +208,9 @@ export function validateOutcomeLabels(data: unknown): OutcomeLabelRegistry {
   for (const rawLevel of scale.levels) {
     const row = requireRecord(rawLevel, "severityScale level");
     if (!Number.isInteger(row.level) || (row.level as number) < 0 || (row.level as number) > 5) {
-      fail(`outcome-labels registry: severity level must be an integer on the 0–5 scale, got ${JSON.stringify(row.level)}`);
+      fail(
+        `outcome-labels registry: severity level must be an integer on the 0–5 scale, got ${JSON.stringify(row.level)}`,
+      );
     }
     if (seenLevels.has(row.level as number)) {
       fail(`outcome-labels registry: duplicate severity level ${row.level}`);
@@ -219,14 +223,20 @@ export function validateOutcomeLabels(data: unknown): OutcomeLabelRegistry {
     });
   }
   if (seenLevels.size !== 6) {
-    fail(`outcome-labels registry: severityScale must define every level 0–5, got ${[...seenLevels].sort().join(", ")}`);
+    fail(
+      `outcome-labels registry: severityScale must define every level 0–5, got ${[...seenLevels].sort().join(", ")}`,
+    );
   }
 
   const window = requireRecord(root.reworkWindow, "reworkWindow");
   if (typeof window.days !== "number" || !(window.days > 0)) {
     fail("outcome-labels registry: reworkWindow.days must be a positive number");
   }
-  if (typeof window.fileOverlapPercent !== "number" || window.fileOverlapPercent < 0 || window.fileOverlapPercent > 100) {
+  if (
+    typeof window.fileOverlapPercent !== "number" ||
+    window.fileOverlapPercent < 0 ||
+    window.fileOverlapPercent > 100
+  ) {
     fail("outcome-labels registry: reworkWindow.fileOverlapPercent must be a number between 0 and 100");
   }
   if (typeof window.sameLinkedIssue !== "boolean" || typeof window.provisional !== "boolean") {
