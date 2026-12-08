@@ -296,9 +296,9 @@ def run_batch(
     affected_by_pr: dict[int, Iterable[str]] = dict(affected or {})
     # Snapshot once: bisect probes and landing must use the same tested heads.
     heads = {
-        pr: json.loads(
-            gh(["pr", "view", str(pr), "--json", "headRefOid"], cwd=repo)
-        )["headRefOid"]
+        pr: json.loads(gh(["pr", "view", str(pr), "--json", "headRefOid"], cwd=repo))[
+            "headRefOid"
+        ]
         for pr in prs
     }
 
@@ -377,15 +377,26 @@ def run_batch(
             # GitHub may have accepted an earlier PR: record that prefix, but
             # never call a partially landed or head-changed batch green.
             append_batch_record(
-                log_path, batch, prs, batch_command(prs, affected_by_pr), "red",
-                tested_heads=heads, merged_prs=merged, failed_pr=pr,
+                log_path,
+                batch,
+                prs,
+                batch_command(prs, affected_by_pr),
+                "red",
+                tested_heads=heads,
+                merged_prs=merged,
+                failed_pr=pr,
             )
             raise
         merged.append(pr)
     if not red:
         append_batch_record(
-            log_path, batch, prs, batch_command(prs, affected_by_pr), "green",
-            tested_heads=heads, merged_prs=merged,
+            log_path,
+            batch,
+            prs,
+            batch_command(prs, affected_by_pr),
+            "green",
+            tested_heads=heads,
+            merged_prs=merged,
         )
     return "red" if red else "green"
 
