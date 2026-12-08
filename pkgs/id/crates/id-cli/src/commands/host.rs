@@ -10,10 +10,11 @@ use id_worlds::host::{
 use id_worlds::host_migration::{
     self, CommitResult, MigrationOutcome, MigrationPhase, MigrationReceipt, RollbackResult,
 };
+use id_worlds::host_replica::{self, HostReplicaRegistry, HostedReplicaStatus, RemovedReplica};
 use id_worlds::host_snapshots::{SnapshotPolicy, parse_duration_secs};
 
 use crate::cli::HostCommand;
-use crate::cli::host::HostMigrateCommand;
+use crate::cli::host::{HostMigrateCommand, HostReplicaCommand};
 
 /// Run one `id host` subcommand.
 ///
@@ -222,6 +223,7 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             Ok(())
         }
         HostCommand::Migrate(subcommand) => migrate_act(subcommand).await,
+        HostCommand::Replica(subcommand) => replica_act(subcommand).await,
     }
 }
 
@@ -1738,6 +1740,260 @@ async fn migrate_act(command: HostMigrateCommand) -> Result<()> {
     }
 }
 
+async fn replica_place_live_or_offline(
+    root: &std::path::Path,
+    name: Option<&str>,
+    file: &std::path::Path,
+    source: &str,
+    refresh: bool,
+) -> Result<HostedReplicaStatus> {
+    let resolved =
+        std::path::absolute(file).with_context(|| format!("resolving {}", file.display()))?;
+    let pinned = host_replica::parse_source_key_hex(source)?;
+    #[cfg(unix)]
+    {
+        use id_worlds::host_control::{ControlRequest, try_request};
+        let req = ControlRequest::ReplicaPlace {
+            name: name.map(str::to_owned),
+            path: resolved.clone(),
+            source: source.to_owned(),
+            refresh,
+        };
+        if let Some(answer) = try_request(root, &req).await? {
+            if !answer.ok {
+                anyhow::bail!(
+                    "{}",
+                    answer
+                        .error
+                        .unwrap_or_else(|| "the host refused replica_place".to_owned())
+                );
+            }
+            let status: HostedReplicaStatus =
+                serde_json::from_value(answer.body.unwrap_or_default())
+                    .context("decoding hosted replica status from host")?;
+            return Ok(status);
+        }
+    }
+    let mut registry = HostReplicaRegistry::open(root)?;
+    registry
+        .place_from_export(name, &resolved, pinned, refresh)
+        .await
+        .map_err(anyhow::Error::from)
+}
+
+async fn replica_status_raw_live_or_offline(
+    root: &std::path::Path,
+    name: &str,
+    writer_entries: Option<u64>,
+    writer_sequence: Option<u64>,
+) -> Result<HostedReplicaStatus> {
+    #[cfg(unix)]
+    {
+        use id_worlds::host_control::{ControlRequest, try_request};
+        let req = ControlRequest::ReplicaStatus {
+            name: name.to_owned(),
+            writer_entries,
+            writer_sequence,
+        };
+        if let Some(answer) = try_request(root, &req).await? {
+            if !answer.ok {
+                anyhow::bail!(
+                    "{}",
+                    answer
+                        .error
+                        .unwrap_or_else(|| "the host refused replica_status".to_owned())
+                );
+            }
+            let decoded: HostedReplicaStatus =
+                serde_json::from_value(answer.body.unwrap_or_default())
+                    .context("decoding hosted replica status from host")?;
+            return Ok(decoded);
+        }
+    }
+    HostReplicaRegistry::open(root)?
+        .status_with_writer_coords(name, writer_entries, writer_sequence)
+        .map_err(anyhow::Error::from)
+}
+
+async fn replica_status_live_or_offline(
+    root: &std::path::Path,
+    name: &str,
+    writer_root: Option<&std::path::Path>,
+    writer_entries: Option<u64>,
+    writer_sequence: Option<u64>,
+) -> Result<HostedReplicaStatus> {
+    let mut status =
+        replica_status_raw_live_or_offline(root, name, writer_entries, writer_sequence).await?;
+    if let Some(wroot) = writer_root {
+        let head = host_replica::read_writer_head(wroot, status.world_id())?;
+        status = status.with_writer_head(head);
+    }
+    Ok(status)
+}
+
+async fn replica_list_live_or_offline(root: &std::path::Path) -> Result<Vec<HostedReplicaStatus>> {
+    #[cfg(unix)]
+    {
+        use id_worlds::host_control::{ControlRequest, try_request};
+        if let Some(answer) = try_request(root, &ControlRequest::ReplicaList).await? {
+            if !answer.ok {
+                anyhow::bail!(
+                    "{}",
+                    answer
+                        .error
+                        .unwrap_or_else(|| "the host refused replica_list".to_owned())
+                );
+            }
+            let list: Vec<HostedReplicaStatus> =
+                serde_json::from_value(answer.body.unwrap_or_default())
+                    .context("decoding hosted replica list from host")?;
+            return Ok(list);
+        }
+    }
+    HostReplicaRegistry::open(root)?
+        .list()
+        .map_err(anyhow::Error::from)
+}
+
+async fn replica_remove_live_or_offline(
+    root: &std::path::Path,
+    name: &str,
+) -> Result<RemovedReplica> {
+    #[cfg(unix)]
+    {
+        use id_worlds::host_control::{ControlRequest, try_request};
+        let req = ControlRequest::ReplicaRemove {
+            name: name.to_owned(),
+        };
+        if let Some(answer) = try_request(root, &req).await? {
+            if !answer.ok {
+                anyhow::bail!(
+                    "{}",
+                    answer
+                        .error
+                        .unwrap_or_else(|| "the host refused replica_remove".to_owned())
+                );
+            }
+            let removed: RemovedReplica = serde_json::from_value(answer.body.unwrap_or_default())
+                .context("decoding hosted replica removal from host")?;
+            return Ok(removed);
+        }
+    }
+    HostReplicaRegistry::open(root)?
+        .remove(name)
+        .map_err(anyhow::Error::from)
+}
+
+fn replica_status_line(status: &HostedReplicaStatus) -> String {
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "replica {} world={} gen={} is_replica={} policy={} entries={} sequence={} header={}",
+        status.name,
+        status.status.world_id,
+        status.generation,
+        status.status.is_replica,
+        status.status.promotion_policy,
+        status.status.cursor.entries,
+        status.status.cursor.sequence,
+        status.status.cursor.header_version
+    );
+    if let Some(source) = status.status.source_key_hex.as_deref() {
+        let _ = write!(out, " source={source}");
+    }
+    if let Some(lag) = status.lag.as_ref() {
+        let _ = write!(
+            out,
+            " lag_state={} writer_entries={} lag_entries={} ahead_entries={}",
+            lag.state, lag.writer_entries, lag.lag_entries, lag.ahead_entries
+        );
+        if let Some(behind_seq) = lag.behind_sequence {
+            let _ = write!(out, " behind_sequence={behind_seq}");
+        }
+    }
+    out.push('\n');
+    out
+}
+
+fn replica_list_lines(list: &[HostedReplicaStatus]) -> String {
+    if list.is_empty() {
+        return "no hosted replicas\n".to_owned();
+    }
+    let mut out = String::new();
+    for item in list {
+        out.push_str(&replica_status_line(item));
+    }
+    out
+}
+
+fn replica_remove_line(removed: &RemovedReplica) -> String {
+    format!(
+        "removed replica {} world={} entries={} sequence={}\n",
+        removed.name, removed.world_id, removed.cursor.entries, removed.cursor.sequence
+    )
+}
+
+async fn replica_act(command: HostReplicaCommand) -> Result<()> {
+    match command {
+        HostReplicaCommand::Place {
+            root,
+            file,
+            source,
+            name,
+            refresh,
+            json,
+        } => {
+            let status =
+                replica_place_live_or_offline(&root, name.as_deref(), &file, &source, refresh)
+                    .await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status)?);
+            } else {
+                print!("{}", replica_status_line(&status));
+            }
+        }
+        HostReplicaCommand::Status {
+            root,
+            name,
+            writer_root,
+            writer_entries,
+            writer_sequence,
+            json,
+        } => {
+            let status = replica_status_live_or_offline(
+                &root,
+                &name,
+                writer_root.as_deref(),
+                writer_entries,
+                writer_sequence,
+            )
+            .await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status)?);
+            } else {
+                print!("{}", replica_status_line(&status));
+            }
+        }
+        HostReplicaCommand::List { root, json } => {
+            let list = replica_list_live_or_offline(&root).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else {
+                print!("{}", replica_list_lines(&list));
+            }
+        }
+        HostReplicaCommand::Remove { root, name, json } => {
+            let removed = replica_remove_live_or_offline(&root, &name).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&removed)?);
+            } else {
+                print!("{}", replica_remove_line(&removed));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -3066,5 +3322,605 @@ mod tests {
                 LifecycleState::Asleep
             );
         }
+    }
+
+    #[tokio::test]
+    async fn replica_cli_offline_place_status_lag_refresh_list_remove_and_tamper() {
+        use ed25519_dalek::SigningKey;
+        use id_worlds::world::{ReplicaLagState, WorldLimits, WorldScopes};
+        use id_worlds::world_export::export_world_to_file;
+        use id_worlds::world_limits::RuntimeLimits;
+        use id_worlds::world_session::{WorldService, encode_hex};
+        use id_worlds::world_store::open_world;
+
+        let writer_root = tempfile::TempDir::new().unwrap();
+        let replica_root = tempfile::TempDir::new().unwrap();
+        let exports_dir = tempfile::TempDir::new().unwrap();
+
+        let key = SigningKey::from_bytes(&[0x42; 32]);
+        let source_hex = encode_hex(key.verifying_key().as_bytes());
+
+        // Seed writer world "alpha" with 1 chat message and export snapshot 1.
+        let alpha_dir = writer_root.path().join("alpha");
+        let (service, _) = open_world(
+            &alpha_dir,
+            "alpha",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann.clone(), "msg-1").await.unwrap();
+        let export_v1 = exports_dir.path().join("alpha-v1.idexport");
+        let manifest_v1 = export_world_to_file(&service, &key, &export_v1)
+            .await
+            .unwrap();
+
+        // Advance writer with 2 more chat messages and export snapshot 2.
+        service.world().chat(ann.clone(), "msg-2").await.unwrap();
+        service.world().chat(ann, "msg-3").await.unwrap();
+        let export_v2 = exports_dir.path().join("alpha-v2.idexport");
+        let manifest_v2 = export_world_to_file(&service, &key, &export_v2)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        assert!(manifest_v2.entries > manifest_v1.entries);
+
+        // Seed second world "beta" for sorted list check.
+        let beta_dir = writer_root.path().join("beta");
+        let (beta_svc, _) = open_world(
+            &beta_dir,
+            "beta",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let export_beta = exports_dir.path().join("beta.idexport");
+        export_world_to_file(&beta_svc, &key, &export_beta)
+            .await
+            .unwrap();
+        beta_svc.world().shutdown().await.unwrap();
+
+        // Empty list output.
+        let empty = replica_list_live_or_offline(replica_root.path())
+            .await
+            .unwrap();
+        assert_eq!(empty.len(), 0);
+        assert_eq!(replica_list_lines(&empty), "no hosted replicas\n");
+
+        // Place v1 under custom alias "alpha-ro".
+        let placed = replica_place_live_or_offline(
+            replica_root.path(),
+            Some("alpha-ro"),
+            &export_v1,
+            &source_hex,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(placed.name, "alpha-ro");
+        assert_eq!(placed.world_id(), "alpha");
+        assert_eq!(placed.generation, 1);
+        assert_eq!(placed.cursor().entries, manifest_v1.entries);
+        assert_eq!(placed.cursor().sequence, 1);
+        let placed_json = serde_json::to_value(&placed).unwrap();
+        assert_eq!(placed_json["is_replica"], true);
+        assert_eq!(placed_json["promotion_policy"], "never_promote");
+        assert_eq!(placed_json["source_key_hex"], source_hex);
+
+        // Duplicate place without --refresh refuses cleanly.
+        let dup_err = replica_place_live_or_offline(
+            replica_root.path(),
+            Some("alpha-ro"),
+            &export_v1,
+            &source_hex,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{dup_err:#}").contains("already exists"),
+            "unexpected duplicate error: {dup_err:#}"
+        );
+
+        // Status with --writer-root reports Behind with exact lag.
+        let behind = replica_status_live_or_offline(
+            replica_root.path(),
+            "alpha-ro",
+            Some(writer_root.path()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let behind_lag = behind.lag.as_ref().unwrap();
+        assert_eq!(behind_lag.state, ReplicaLagState::Behind);
+        assert_eq!(
+            behind_lag.lag_entries,
+            manifest_v2.entries - manifest_v1.entries
+        );
+        assert_eq!(behind_lag.behind_sequence, Some(2));
+        let text = replica_status_line(&behind);
+        assert!(text.contains("is_replica=true"), "{text}");
+        assert!(text.contains("policy=never_promote"), "{text}");
+        assert!(text.contains("lag_state=behind"), "{text}");
+
+        // Status with explicit --writer-entries 0 reports AheadOrDiverged (zero underflow).
+        let ahead =
+            replica_status_live_or_offline(replica_root.path(), "alpha-ro", None, Some(0), Some(0))
+                .await
+                .unwrap();
+        assert_eq!(
+            ahead.lag.as_ref().unwrap().state,
+            ReplicaLagState::AheadOrDiverged
+        );
+
+        // Tampered export refresh fails and preserves v1 intact.
+        let tampered_path = exports_dir.path().join("alpha-tampered.idexport");
+        let mut tampered_bytes = std::fs::read(&export_v2).unwrap();
+        let mid = tampered_bytes.len() / 2;
+        tampered_bytes[mid] ^= 0xff;
+        std::fs::write(&tampered_path, &tampered_bytes).unwrap();
+        assert!(
+            replica_place_live_or_offline(
+                replica_root.path(),
+                Some("alpha-ro"),
+                &tampered_path,
+                &source_hex,
+                true,
+            )
+            .await
+            .is_err()
+        );
+        let still_v1 =
+            replica_status_live_or_offline(replica_root.path(), "alpha-ro", None, None, None)
+                .await
+                .unwrap();
+        assert_eq!(still_v1.cursor(), placed.cursor());
+        assert_eq!(still_v1.generation, 1);
+
+        // Valid v2 refresh advances generation 1 -> 2 and catches up to writer_root.
+        let refreshed = replica_place_live_or_offline(
+            replica_root.path(),
+            Some("alpha-ro"),
+            &export_v2,
+            &source_hex,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(refreshed.generation, 2);
+        assert_eq!(refreshed.cursor().entries, manifest_v2.entries);
+        assert_eq!(refreshed.cursor().sequence, 3);
+        let caught_up = replica_status_live_or_offline(
+            replica_root.path(),
+            "alpha-ro",
+            Some(writer_root.path()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            caught_up.lag.as_ref().unwrap().state,
+            ReplicaLagState::CaughtUp
+        );
+        assert_eq!(caught_up.lag.as_ref().unwrap().lag_entries, 0);
+        assert_eq!(caught_up.lag.as_ref().unwrap().behind_sequence, Some(0));
+
+        // Place beta via cmd_host(HostCommand::Replica(...)) and verify sorted list.
+        cmd_host(HostCommand::Replica(HostReplicaCommand::Place {
+            root: replica_root.path().to_path_buf(),
+            file: export_beta,
+            source: source_hex.clone(),
+            name: None,
+            refresh: false,
+            json: true,
+        }))
+        .await
+        .unwrap();
+        let list = replica_list_live_or_offline(replica_root.path())
+            .await
+            .unwrap();
+        let names: Vec<&str> = list.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha-ro", "beta"]);
+
+        // Remove alpha-ro; removing missing replica returns error.
+        let removed = replica_remove_live_or_offline(replica_root.path(), "alpha-ro")
+            .await
+            .unwrap();
+        assert!(removed.removed);
+        assert_eq!(removed.world_id, "alpha");
+        assert!(replica_remove_line(&removed).contains("removed replica alpha-ro"));
+        assert!(
+            replica_remove_live_or_offline(replica_root.path(), "alpha-ro")
+                .await
+                .is_err()
+        );
+
+        // Full cmd_host(HostCommand::Replica(...)) / replica_act round-trip covering
+        // duplicate Place { refresh: false } refusal, Place { refresh: true } advance,
+        // Status, List, Remove, and duplicate Remove refusal.
+        let act_root = tempfile::TempDir::new().unwrap();
+        cmd_host(HostCommand::Replica(HostReplicaCommand::Place {
+            root: act_root.path().to_path_buf(),
+            file: export_v1.clone(),
+            source: source_hex.clone(),
+            name: Some("act-ro".to_owned()),
+            refresh: false,
+            json: true,
+        }))
+        .await
+        .unwrap();
+        assert!(
+            cmd_host(HostCommand::Replica(HostReplicaCommand::Place {
+                root: act_root.path().to_path_buf(),
+                file: export_v1,
+                source: source_hex.clone(),
+                name: Some("act-ro".to_owned()),
+                refresh: false,
+                json: true,
+            }))
+            .await
+            .is_err(),
+            "duplicate replica_act Place with refresh=false must fail"
+        );
+        cmd_host(HostCommand::Replica(HostReplicaCommand::Place {
+            root: act_root.path().to_path_buf(),
+            file: export_v2,
+            source: source_hex,
+            name: Some("act-ro".to_owned()),
+            refresh: true,
+            json: false,
+        }))
+        .await
+        .unwrap();
+        let act_status = HostReplicaRegistry::open(act_root.path())
+            .unwrap()
+            .status("act-ro")
+            .unwrap();
+        assert_eq!(act_status.generation, 2);
+        assert_eq!(act_status.cursor().entries, manifest_v2.entries);
+        assert_eq!(act_status.cursor().sequence, 3);
+        cmd_host(HostCommand::Replica(HostReplicaCommand::Status {
+            root: act_root.path().to_path_buf(),
+            name: "act-ro".to_owned(),
+            writer_root: Some(writer_root.path().to_path_buf()),
+            writer_entries: None,
+            writer_sequence: None,
+            json: true,
+        }))
+        .await
+        .unwrap();
+        cmd_host(HostCommand::Replica(HostReplicaCommand::List {
+            root: act_root.path().to_path_buf(),
+            json: false,
+        }))
+        .await
+        .unwrap();
+        cmd_host(HostCommand::Replica(HostReplicaCommand::Remove {
+            root: act_root.path().to_path_buf(),
+            name: "act-ro".to_owned(),
+            json: true,
+        }))
+        .await
+        .unwrap();
+        assert!(
+            cmd_host(HostCommand::Replica(HostReplicaCommand::Remove {
+                root: act_root.path().to_path_buf(),
+                name: "act-ro".to_owned(),
+                json: false,
+            }))
+            .await
+            .is_err(),
+            "second replica_act Remove must fail"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn replica_cli_live_socket_supervisor_and_node_control() {
+        use std::sync::Arc;
+
+        use ed25519_dalek::SigningKey;
+        use id_worlds::host::{HostLifecycle, open_in_root};
+        use id_worlds::host_control::{bind, serve};
+        use id_worlds::host_opener::HostedOpener;
+        use id_worlds::node_control::NodeControl;
+        use id_worlds::world::{ReplicaLagState, WorldLimits, WorldScopes};
+        use id_worlds::world_export::export_world_to_file;
+        use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
+        use id_worlds::world_limits::RuntimeLimits;
+        use id_worlds::world_session::{WorldService, encode_hex};
+        use id_worlds::world_store::open_world;
+
+        struct SimpleOpener(std::path::PathBuf);
+        impl WorldOpener for SimpleOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                Box::pin(async move {
+                    if !self.exists(name) {
+                        if !create {
+                            return Ok(None);
+                        }
+                        std::fs::create_dir_all(self.0.join(name))?;
+                    }
+                    let (service, _) = open_in_root(&self.0, name).await?;
+                    Ok(Some(service))
+                })
+            }
+            fn exists(&self, name: &str) -> bool {
+                self.0.join(name).join("journal.jsonl").is_file()
+            }
+            fn list(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn durable(&self) -> bool {
+                true
+            }
+        }
+
+        let writer_root = tempfile::TempDir::new().unwrap();
+        let exports_dir = tempfile::TempDir::new().unwrap();
+        let key = SigningKey::from_bytes(&[0x55; 32]);
+        let source_hex = encode_hex(key.verifying_key().as_bytes());
+
+        let (service, _) = open_world(
+            &writer_root.path().join("gamma"),
+            "gamma",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, bob) = service
+            .world()
+            .issue("bob", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(bob, "live-hello").await.unwrap();
+        let export_path = exports_dir.path().join("gamma.idexport");
+        let manifest = export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+
+        // 1. Live Supervisor over host.sock
+        let sup_root = tempfile::TempDir::new().unwrap();
+        let mut supervisor = Supervisor::open(sup_root.path()).await.unwrap();
+        let listener = bind(sup_root.path()).unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let server = async {
+            serve(&mut supervisor, &listener, async {
+                let _ = rx.await;
+            })
+            .await
+            .unwrap();
+        };
+        let client = async {
+            let placed = replica_place_live_or_offline(
+                sup_root.path(),
+                Some("gamma-sup"),
+                &export_path,
+                &source_hex,
+                false,
+            )
+            .await
+            .unwrap();
+            assert_eq!(placed.name, "gamma-sup");
+            assert_eq!(placed.cursor().entries, manifest.entries);
+
+            let status = replica_status_live_or_offline(
+                sup_root.path(),
+                "gamma-sup",
+                None,
+                Some(manifest.entries + 2),
+                Some(2),
+            )
+            .await
+            .unwrap();
+            assert_eq!(status.lag.as_ref().unwrap().state, ReplicaLagState::Behind);
+            assert_eq!(status.lag.as_ref().unwrap().lag_entries, 2);
+
+            let list = replica_list_live_or_offline(sup_root.path()).await.unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].name, "gamma-sup");
+
+            let removed = replica_remove_live_or_offline(sup_root.path(), "gamma-sup")
+                .await
+                .unwrap();
+            assert!(removed.removed);
+            let _ = tx.send(());
+        };
+        tokio::join!(server, client);
+        supervisor.shutdown().await.unwrap();
+
+        // 2. Live NodeControl over host.sock (including same-root writer collision refusal)
+        let nc_root = tempfile::TempDir::new().unwrap();
+        let (local_svc, _) = open_world(
+            &nc_root.path().join("local_w"),
+            "local_w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        local_svc.world().shutdown().await.unwrap();
+        let host = Arc::new(HostLifecycle::open(nc_root.path()).unwrap());
+        let opener = Arc::new(HostedOpener::new(
+            SimpleOpener(nc_root.path().to_path_buf()),
+            Arc::clone(&host),
+        ));
+        let hub = WorldHub::new(opener, None, "local_w", HubLimits::default());
+        let control = NodeControl::new(hub, Arc::clone(&host), None);
+        let listener = bind(nc_root.path()).unwrap();
+        let (tx2, rx2) = tokio::sync::oneshot::channel::<()>();
+        let nc_server = async {
+            control
+                .serve(&listener, async {
+                    let _ = rx2.await;
+                })
+                .await
+                .unwrap();
+        };
+        let nc_client = async {
+            // Attempting to place replica with name colliding with writable "local_w" MUST fail.
+            let col_err = replica_place_live_or_offline(
+                nc_root.path(),
+                Some("local_w"),
+                &export_path,
+                &source_hex,
+                false,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                format!("{col_err:#}").contains("writable world collision"),
+                "expected collision error, got: {col_err:#}"
+            );
+
+            // Distinct world "gamma" succeeds via NodeControl.
+            let placed = replica_place_live_or_offline(
+                nc_root.path(),
+                None,
+                &export_path,
+                &source_hex,
+                false,
+            )
+            .await
+            .unwrap();
+            assert_eq!(placed.name, "gamma");
+            let list = replica_list_live_or_offline(nc_root.path()).await.unwrap();
+            assert_eq!(list.len(), 1);
+            let _ = replica_remove_live_or_offline(nc_root.path(), "gamma")
+                .await
+                .unwrap();
+            let _ = tx2.send(());
+        };
+        tokio::join!(nc_server, nc_client);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn replica_cli_helpers_dispatch_over_host_sock_not_offline_fallback() {
+        use std::sync::{Arc, Mutex};
+
+        use id_worlds::host_control::{ControlResponse, bind};
+        use id_worlds::host_replica::{HostedReplicaStatus, REPLICA_DIR_NAME, RemovedReplica};
+        use id_worlds::world::{ReplicaCursor, ReplicaStatus};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dummy_export = root.path().join("dummy.idexport");
+        std::fs::write(&dummy_export, b"not-a-real-export").unwrap();
+        let source_hex = "ab".repeat(32);
+        let cursor = ReplicaCursor {
+            entries: 9,
+            sequence: 4,
+            header_version: 19,
+        };
+        let sock_status = HostedReplicaStatus {
+            name: "sock-ro".to_owned(),
+            generation: 77,
+            status: ReplicaStatus::new("sock_world", cursor)
+                .with_source_key_hex(&source_hex)
+                .with_journal_digest("cd".repeat(32)),
+            lag: None,
+        };
+        let sock_removed = RemovedReplica {
+            name: "sock-ro".to_owned(),
+            world_id: "sock_world".to_owned(),
+            cursor,
+            removed: true,
+        };
+
+        let listener = bind(root.path()).unwrap();
+        let seen_ops: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_ops_srv = Arc::clone(&seen_ops);
+        let status_srv = sock_status.clone();
+        let removed_srv = sock_removed.clone();
+
+        let server = async move {
+            for _ in 0..4 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (read_half, mut write_half) = stream.into_split();
+                let mut reader = BufReader::new(read_half);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let op = req["op"].as_str().unwrap().to_owned();
+                seen_ops_srv.lock().unwrap().push(op.clone());
+
+                let body = match op.as_str() {
+                    "replica_place" | "replica_status" => {
+                        serde_json::to_value(&status_srv).unwrap()
+                    }
+                    "replica_list" => serde_json::to_value(vec![status_srv.clone()]).unwrap(),
+                    "replica_remove" => serde_json::to_value(&removed_srv).unwrap(),
+                    other => panic!("unexpected control op: {other}"),
+                };
+                let resp = ControlResponse {
+                    ok: true,
+                    error: None,
+                    body: Some(body),
+                };
+                let mut encoded = serde_json::to_string(&resp).unwrap();
+                encoded.push('\n');
+                write_half.write_all(encoded.as_bytes()).await.unwrap();
+                write_half.shutdown().await.unwrap();
+            }
+        };
+
+        let client = async {
+            let placed = replica_place_live_or_offline(
+                root.path(),
+                Some("sock-ro"),
+                &dummy_export,
+                &source_hex,
+                false,
+            )
+            .await
+            .unwrap();
+            assert_eq!(placed.generation, 77);
+            assert_eq!(placed.name, "sock-ro");
+
+            let status =
+                replica_status_live_or_offline(root.path(), "sock-ro", None, Some(10), Some(4))
+                    .await
+                    .unwrap();
+            assert_eq!(status.generation, 77);
+
+            let list = replica_list_live_or_offline(root.path()).await.unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].generation, 77);
+
+            let removed = replica_remove_live_or_offline(root.path(), "sock-ro")
+                .await
+                .unwrap();
+            assert!(removed.removed);
+            assert_eq!(removed.name, "sock-ro");
+        };
+
+        tokio::join!(server, client);
+        assert_eq!(
+            *seen_ops.lock().unwrap(),
+            vec![
+                "replica_place",
+                "replica_status",
+                "replica_list",
+                "replica_remove"
+            ]
+        );
+        // Proves none of the 4 calls fell back to offline disk mutation.
+        assert!(!root.path().join(REPLICA_DIR_NAME).exists());
     }
 }

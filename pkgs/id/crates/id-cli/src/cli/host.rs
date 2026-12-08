@@ -371,6 +371,12 @@ pub enum HostCommand {
     /// roll back on failure.
     #[command(subcommand)]
     Migrate(HostMigrateCommand),
+    /// Manage hosted read-only world replicas under `<root>/.replicas` (#20628):
+    /// place or atomically refresh verified exports, inspect `ReplicaCursor`
+    /// staleness/lag, list placements, or remove a replica. Replicas are
+    /// structurally read-only and never promoted in place.
+    #[command(subcommand)]
+    Replica(HostReplicaCommand),
 }
 
 /// Subcommands for `id host migrate` (#20627).
@@ -489,12 +495,77 @@ pub enum HostMigrateCommand {
     },
 }
 
+/// Subcommands for `id host replica` (#20628).
+#[derive(Subcommand, Debug)]
+pub enum HostReplicaCommand {
+    /// Place or atomically refresh a hosted read-only replica from a signed
+    /// `id-world-export/1` archive. Refuses collisions with writable,
+    /// tombstoned, or migrating worlds in the same data root.
+    Place {
+        /// The host data root.
+        root: PathBuf,
+        /// The signed `id-world-export/1` snapshot archive.
+        file: PathBuf,
+        /// Hex-encoded Ed25519 verifying key that signed the export (64 hex digits).
+        #[arg(long, alias = "source-key")]
+        source: String,
+        /// Optional local placement name (defaults to the export's verified world ID).
+        #[arg(long)]
+        name: Option<String>,
+        /// Atomically refresh an existing placement (preserving prior valid state on error).
+        #[arg(long)]
+        refresh: bool,
+        /// Print the placed replica status as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect a hosted read-only replica's verified `ReplicaCursor`,
+    /// `is_replica: true`, `promotion_policy: "never_promote"`, and optional
+    /// lag against a writer head.
+    Status {
+        /// The host data root.
+        root: PathBuf,
+        /// The replica placement name (or replicated world ID).
+        name: String,
+        /// Optional writer data root on this machine to compute lag against.
+        #[arg(long)]
+        writer_root: Option<PathBuf>,
+        /// Optional writer journal entry count to compute lag against remotely.
+        #[arg(long, conflicts_with = "writer_root")]
+        writer_entries: Option<u64>,
+        /// Optional writer committed sequence paired with `--writer-entries`.
+        #[arg(long, requires = "writer_entries", conflicts_with = "writer_root")]
+        writer_sequence: Option<u64>,
+        /// Print the replica status as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List every hosted read-only replica placed in this data root.
+    List {
+        /// The host data root.
+        root: PathBuf,
+        /// Print the replica list as JSON instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a hosted read-only replica from this data root.
+    Remove {
+        /// The host data root.
+        root: PathBuf,
+        /// The replica placement name to remove.
+        name: String,
+        /// Print the removal confirmation as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use std::path::PathBuf;
 
-    use super::{HostCommand, HostMigrateCommand};
+    use super::{HostCommand, HostMigrateCommand, HostReplicaCommand};
     use crate::cli::Command;
 
     #[test]
@@ -616,6 +687,129 @@ mod tests {
             rollback.command,
             Some(Command::Host(HostCommand::Migrate(
                 HostMigrateCommand::Rollback { .. }
+            )))
+        ));
+    }
+
+    #[test]
+    fn parse_host_replica_subcommands() {
+        let key = "a".repeat(64);
+        let place = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "replica",
+            "place",
+            "/replicas-root",
+            "/tmp/alpha.idexport",
+            "--source-key",
+            &key,
+            "--name",
+            "alpha-ro",
+            "--refresh",
+            "--json",
+        ]);
+        match place.command {
+            Some(Command::Host(HostCommand::Replica(HostReplicaCommand::Place {
+                root,
+                file,
+                source,
+                name,
+                refresh,
+                json,
+            }))) => {
+                assert_eq!(root, PathBuf::from("/replicas-root"));
+                assert_eq!(file, PathBuf::from("/tmp/alpha.idexport"));
+                assert_eq!(source, key);
+                assert_eq!(name.as_deref(), Some("alpha-ro"));
+                assert!(refresh);
+                assert!(json);
+            }
+            other => panic!("unexpected parse: {other:?}"),
+        }
+
+        let status_root = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "replica",
+            "status",
+            "/replicas-root",
+            "alpha-ro",
+            "--writer-root",
+            "/writer-root",
+            "--json",
+        ]);
+        match status_root.command {
+            Some(Command::Host(HostCommand::Replica(HostReplicaCommand::Status {
+                root,
+                name,
+                writer_root,
+                writer_entries,
+                writer_sequence,
+                json,
+            }))) => {
+                assert_eq!(root, PathBuf::from("/replicas-root"));
+                assert_eq!(name, "alpha-ro");
+                assert_eq!(writer_root, Some(PathBuf::from("/writer-root")));
+                assert_eq!(writer_entries, None);
+                assert_eq!(writer_sequence, None);
+                assert!(json);
+            }
+            other => panic!("unexpected parse: {other:?}"),
+        }
+
+        let status_coords = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "replica",
+            "status",
+            "/replicas-root",
+            "alpha-ro",
+            "--writer-entries",
+            "12",
+            "--writer-sequence",
+            "5",
+        ]);
+        assert!(matches!(
+            status_coords.command,
+            Some(Command::Host(HostCommand::Replica(
+                HostReplicaCommand::Status {
+                    writer_root: None,
+                    writer_entries: Some(12),
+                    writer_sequence: Some(5),
+                    json: false,
+                    ..
+                }
+            )))
+        ));
+
+        let list = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "replica",
+            "list",
+            "/replicas-root",
+            "--json",
+        ]);
+        assert!(matches!(
+            list.command,
+            Some(Command::Host(HostCommand::Replica(
+                HostReplicaCommand::List { json: true, .. }
+            )))
+        ));
+
+        let remove = super::super::parse_on_big_stack([
+            "id",
+            "host",
+            "replica",
+            "remove",
+            "/replicas-root",
+            "alpha-ro",
+            "--json",
+        ]);
+        assert!(matches!(
+            remove.command,
+            Some(Command::Host(HostCommand::Replica(
+                HostReplicaCommand::Remove { json: true, .. }
             )))
         ));
     }

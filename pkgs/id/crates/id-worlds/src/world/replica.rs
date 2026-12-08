@@ -37,21 +37,55 @@
 //! behaviour stay identical (phase-14 principles, #1240). The
 //! promotion question is likewise decided (lane 2312-LN, PR #20651):
 //! a replica is never promoted — recovery after host loss is a new
-//! writer restore. What #20628 still owns after these decisions:
-//! hosted-side placement of replicas, and surfacing a replica's
-//! [`ReplicaCursor`] to members as the staleness contract (the
-//! cursor a replica stands at is exact: a replica restored from a
-//! verified journal prefix stands at that prefix and nothing past
-//! it).
+//! writer restore. For hosted placement see [`crate::host_replica`];
+//! [`ReplicaStatus`] and [`ReplicaStaleness`] surface a replica's exact
+//! [`ReplicaCursor`], structural [`PromotionPolicy::NeverPromote`]
+//! posture, and deterministic lag against a [`WriterHead`] directly on
+//! [`WorldHandle`] so members and operators always know what prefix they
+//! are reading.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 
 use super::{
     JournalEntry, MAX_JOURNAL_VERSION, RestoredProgram, WorldCore, WorldEvent, WorldHandle,
     WorldLimits, WorldProgram,
 };
+
+/// Structural promotion policy advertised by every read replica (#20628 Q3).
+///
+/// A replica is never promoted in place; recovery after host loss is always
+/// an explicit new-writer restore.
+pub const PROMOTION_POLICY_NEVER_PROMOTE: &str = "never_promote";
+
+/// Structural promotion posture of a read-only replica (#20628 Q3).
+///
+/// This single-variant enum guarantees that only `"never_promote"` can ever
+/// be constructed or deserialized; any other wire string fails closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromotionPolicy {
+    /// Replicas are structurally read-only and never promoted in place.
+    #[default]
+    NeverPromote,
+}
+
+impl PromotionPolicy {
+    /// Canonical wire value (`"never_promote"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        PROMOTION_POLICY_NEVER_PROMOTE
+    }
+}
+
+impl fmt::Display for PromotionPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// A replica journal restored and ready to serve: the admission-checked
 /// core, the program the journal says was running, and the inputs to replay
@@ -74,7 +108,7 @@ pub struct ReplicaRestore {
 }
 
 /// Recomputed position of a verified replica journal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplicaCursor {
     /// Journal entries restored, including the `Created` header.
     pub entries: u64,
@@ -82,6 +116,356 @@ pub struct ReplicaCursor {
     pub sequence: u64,
     /// Journal header version the replica stands at.
     pub header_version: u32,
+}
+
+/// Known position of the single authoritative writer, used to evaluate
+/// replica staleness and lag (#20628 Q2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriterHead {
+    /// Total journal entries at the writer head (including the `Created` header).
+    pub entries: u64,
+    /// Last committed world event sequence at the writer head, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u64>,
+    /// Canonical lowercase hex BLAKE3 digest of the writer's journal bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub journal_digest: Option<String>,
+}
+
+impl WriterHead {
+    /// Construct a writer head from an entry count and optional committed sequence.
+    #[must_use]
+    pub const fn new(entries: u64, sequence: Option<u64>) -> Self {
+        Self {
+            entries,
+            sequence,
+            journal_digest: None,
+        }
+    }
+
+    /// Construct a writer head from a [`ReplicaCursor`] inspected from the writer's journal.
+    #[must_use]
+    pub const fn from_cursor(cursor: ReplicaCursor) -> Self {
+        Self {
+            entries: cursor.entries,
+            sequence: Some(cursor.sequence),
+            journal_digest: None,
+        }
+    }
+
+    /// Attach the writer's lowercase hex BLAKE3 journal digest for divergence detection.
+    #[must_use]
+    pub fn with_journal_digest(mut self, digest: impl Into<String>) -> Self {
+        self.journal_digest = Some(digest.into());
+        self
+    }
+}
+
+/// Deterministic classification of a replica cursor against a known [`WriterHead`] (#20628 Q2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplicaLagState {
+    /// Replica cursor matches the known writer head (and digests agree when both are present).
+    CaughtUp,
+    /// Replica stands strictly behind the known writer head (`replica.entries < writer.entries`
+    /// with a consistent sequence).
+    Behind,
+    /// Replica entry count is ahead of the writer head (including `writer_entries == 0` when
+    /// `replica.entries > 0`), or digests disagree at an equal cursor.
+    AheadOrDiverged,
+    /// Replica sequence disagrees with the writer head in an order-breaking way:
+    /// same entry count with different sequence, fewer entries with higher sequence,
+    /// or more entries with lower sequence.
+    SequenceDiverged,
+}
+
+impl ReplicaLagState {
+    /// Canonical `snake_case` representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CaughtUp => "caught_up",
+            Self::Behind => "behind",
+            Self::AheadOrDiverged => "ahead_or_diverged",
+            Self::SequenceDiverged => "sequence_diverged",
+        }
+    }
+}
+
+impl fmt::Display for ReplicaLagState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Deterministic lag calculation between a [`ReplicaCursor`] and a known [`WriterHead`] (#20628 Q2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicaLag {
+    /// Lag / divergence classification.
+    pub state: ReplicaLagState,
+    /// Writer head entry count.
+    pub writer_entries: u64,
+    /// Writer head committed sequence, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_sequence: Option<u64>,
+    /// Entries the replica is behind (`writer_entries.saturating_sub(replica.entries)`).
+    pub lag_entries: u64,
+    /// Entries the replica is ahead (`replica.entries.saturating_sub(writer_entries)`).
+    pub ahead_entries: u64,
+    /// Committed sequences the replica is behind (`writer_sequence - replica.sequence`),
+    /// `Some` when `writer_sequence` is known and `writer_sequence >= replica.sequence`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind_sequence: Option<u64>,
+}
+
+/// Self-describing watermark and never-promote contract carried on a read-only
+/// replica [`WorldHandle`] (#20628 Q2/Q3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicaStatus {
+    /// Verified world ID from the journal `Created` header.
+    pub world_id: String,
+    /// Exact verified journal cursor (`entries`, `sequence`, `header_version` flattened in JSON).
+    #[serde(flatten)]
+    pub cursor: ReplicaCursor,
+    /// Always `true`; marks this handle/report unconditionally as a read-only replica.
+    pub is_replica: bool,
+    /// Structural promotion policy, always [`PromotionPolicy::NeverPromote`] (`"never_promote"`).
+    pub promotion_policy: PromotionPolicy,
+    /// Lowercase hex Ed25519 verifying key the replica was cryptographically verified against, if pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_key_hex: Option<String>,
+    /// Unix timestamp (seconds) when the replica snapshot or prefix was verified, if recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_at_unix_secs: Option<u64>,
+    /// Canonical lowercase hex BLAKE3 digest of the verified `journal.jsonl` bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub journal_digest: Option<String>,
+}
+
+impl ReplicaStatus {
+    /// Construct a valid replica status for `world_id` at `cursor`.
+    #[must_use]
+    pub fn new(world_id: impl Into<String>, cursor: ReplicaCursor) -> Self {
+        Self {
+            world_id: world_id.into(),
+            cursor,
+            is_replica: true,
+            promotion_policy: PromotionPolicy::NeverPromote,
+            source_key_hex: None,
+            verified_at_unix_secs: None,
+            journal_digest: None,
+        }
+    }
+
+    /// Attach the pinned Ed25519 source verifying key (64 lowercase hex digits).
+    #[must_use]
+    pub fn with_source_key_hex(mut self, source_key_hex: impl Into<String>) -> Self {
+        self.source_key_hex = Some(source_key_hex.into());
+        self
+    }
+
+    /// Attach the Unix timestamp (seconds) when this replica state was verified.
+    #[must_use]
+    pub const fn with_verified_at_unix_secs(mut self, verified_at_unix_secs: u64) -> Self {
+        self.verified_at_unix_secs = Some(verified_at_unix_secs);
+        self
+    }
+
+    /// Attach the canonical lowercase hex BLAKE3 digest of the verified `journal.jsonl`.
+    #[must_use]
+    pub fn with_journal_digest(mut self, journal_digest: impl Into<String>) -> Self {
+        self.journal_digest = Some(journal_digest.into());
+        self
+    }
+
+    /// Validate structural replica invariants fail-closed.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `world_id` is empty, `is_replica` is `false`, `cursor` has zero
+    /// entries or an unsupported header version, or `source_key_hex` /
+    /// `journal_digest` is present but not 64 lowercase hex characters.
+    pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.world_id.is_empty(),
+            "replica status world_id must not be empty"
+        );
+        anyhow::ensure!(
+            self.is_replica,
+            "replica status must advertise is_replica == true"
+        );
+        anyhow::ensure!(
+            self.promotion_policy == PromotionPolicy::NeverPromote,
+            "replica status must advertise promotion_policy == never_promote"
+        );
+        anyhow::ensure!(
+            self.cursor.entries >= 1,
+            "replica cursor entries must be >= 1"
+        );
+        anyhow::ensure!(
+            self.cursor.header_version >= 1 && self.cursor.header_version <= MAX_JOURNAL_VERSION,
+            "replica cursor header_version {} is unsupported",
+            self.cursor.header_version
+        );
+        if let Some(ref key_hex) = self.source_key_hex {
+            anyhow::ensure!(
+                is_lower_hex_64(key_hex),
+                "replica source_key_hex must be 64 lowercase hex digits"
+            );
+        }
+        if let Some(ref digest) = self.journal_digest {
+            anyhow::ensure!(
+                is_lower_hex_64(digest),
+                "replica journal_digest must be 64 lowercase hex digits"
+            );
+        }
+        Ok(())
+    }
+
+    /// Compute deterministic lag between this replica and `writer_head` without underflow.
+    #[must_use]
+    pub fn compute_lag(&self, writer_head: &WriterHead) -> ReplicaLag {
+        compute_replica_lag(self.cursor, self.journal_digest.as_deref(), writer_head)
+    }
+
+    /// Build a [`ReplicaStaleness`] snapshot evaluating this replica against `writer_head`.
+    #[must_use]
+    pub fn staleness_against(
+        &self,
+        writer_head: impl std::borrow::Borrow<WriterHead>,
+    ) -> ReplicaStaleness {
+        let lag = self.compute_lag(writer_head.borrow());
+        ReplicaStaleness {
+            status: self.clone(),
+            lag: Some(lag),
+        }
+    }
+}
+
+/// Watermark status paired with an optional deterministic lag report against
+/// a known [`WriterHead`] (#20628 Q2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicaStaleness {
+    /// Verified replica watermark and never-promote posture.
+    #[serde(flatten)]
+    pub status: ReplicaStatus,
+    /// Deterministic lag against a known writer head, or `None` when evaluated offline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lag: Option<ReplicaLag>,
+}
+
+fn is_lower_hex_64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn compute_replica_lag(
+    cursor: ReplicaCursor,
+    replica_digest: Option<&str>,
+    writer: &WriterHead,
+) -> ReplicaLag {
+    let lag_entries = writer.entries.saturating_sub(cursor.entries);
+    let ahead_entries = cursor.entries.saturating_sub(writer.entries);
+    let behind_sequence = writer
+        .sequence
+        .and_then(|ws| ws.checked_sub(cursor.sequence));
+    let digest_mismatch =
+        matches!((replica_digest, writer.journal_digest.as_deref()), (Some(r), Some(w)) if r != w);
+    let state = match cursor.entries.cmp(&writer.entries) {
+        std::cmp::Ordering::Equal => {
+            if writer.sequence.is_some_and(|ws| ws != cursor.sequence) {
+                ReplicaLagState::SequenceDiverged
+            } else if digest_mismatch {
+                ReplicaLagState::AheadOrDiverged
+            } else {
+                ReplicaLagState::CaughtUp
+            }
+        }
+        std::cmp::Ordering::Less => {
+            if writer.sequence.is_some_and(|ws| cursor.sequence > ws) {
+                ReplicaLagState::SequenceDiverged
+            } else {
+                ReplicaLagState::Behind
+            }
+        }
+        std::cmp::Ordering::Greater => {
+            if writer.sequence.is_some_and(|ws| cursor.sequence < ws) {
+                ReplicaLagState::SequenceDiverged
+            } else {
+                ReplicaLagState::AheadOrDiverged
+            }
+        }
+    };
+    ReplicaLag {
+        state,
+        writer_entries: writer.entries,
+        writer_sequence: writer.sequence,
+        lag_entries,
+        ahead_entries,
+        behind_sequence,
+    }
+}
+
+/// Inspect the exact [`ReplicaCursor`] of verified journal bytes without
+/// opening a directory or spawning an actor (#20628 Q2).
+///
+/// Uses [`parse_replica_journal`] and enforces the same checkpoint and
+/// committed-sequence monotonicity rules as [`WorldCore::restore_replica`].
+///
+/// # Errors
+///
+/// Fails when `journal_bytes` is corrupt, names another world, carries an
+/// unsupported header version, places a checkpoint after a committed event,
+/// or has non-contiguous event sequences.
+pub fn inspect_replica_cursor(world_id: &str, journal_bytes: &[u8]) -> Result<ReplicaCursor> {
+    let entries = parse_replica_journal(journal_bytes, world_id)?;
+    let header_version = match entries.first() {
+        Some(JournalEntry::Created { version, .. }) => *version,
+        _ => anyhow::bail!("replica journal is corrupt: missing Created header"),
+    };
+    let mut sequence: u64 = 0;
+    let mut saw_commit = false;
+    for entry in entries.iter().skip(1) {
+        match entry {
+            JournalEntry::Checkpoint {
+                sequence: checkpoint_seq,
+                events,
+                ..
+            } => {
+                anyhow::ensure!(
+                    sequence == 0 && !saw_commit,
+                    "replica journal is corrupt: checkpoint does not come first"
+                );
+                anyhow::ensure!(
+                    events
+                        .last()
+                        .is_none_or(|last| last.sequence == *checkpoint_seq)
+                        && events
+                            .windows(2)
+                            .all(|pair| pair[0].sequence.checked_add(1) == Some(pair[1].sequence)),
+                    "replica journal is corrupt: checkpoint events are out of order"
+                );
+                sequence = *checkpoint_seq;
+            }
+            JournalEntry::Committed { event } => {
+                anyhow::ensure!(
+                    sequence.checked_add(1) == Some(event.sequence),
+                    "replica journal is corrupt: sequence jumps from {sequence} to {}",
+                    event.sequence
+                );
+                sequence = event.sequence;
+                saw_commit = true;
+            }
+            _ => {}
+        }
+    }
+    Ok(ReplicaCursor {
+        entries: entries.len() as u64,
+        sequence,
+        header_version,
+    })
 }
 
 /// Restore a replica from already-verified journal bytes: parse them with
@@ -271,9 +655,40 @@ pub fn serve_replica(
 /// journal was verified against, and the lease the writer issued.
 pub fn serve_replica_with_admission(
     restored: ReplicaRestore,
-    mut program: Box<dyn WorldProgram>,
+    program: Box<dyn WorldProgram>,
     admission_gate: Option<super::ReplicaAdmissionGate>,
 ) -> Result<(WorldHandle, ReplicaCursor)> {
+    let status = ReplicaStatus::new(restored.core.world_id(), restored.cursor);
+    serve_replica_with_status(restored, program, admission_gate, status)
+}
+
+/// As [`serve_replica_with_admission`], attaching caller-supplied verified
+/// provenance (`source_key_hex`, `verified_at_unix_secs`, `journal_digest`)
+/// onto the returned read-only [`WorldHandle`] (#20628 Q2).
+///
+/// # Errors
+///
+/// Fails if `status` fails [`ReplicaStatus::validate`], disagrees with
+/// `restored`'s `world_id` or [`ReplicaCursor`], or if replay/spawn fails.
+pub fn serve_replica_with_status(
+    restored: ReplicaRestore,
+    mut program: Box<dyn WorldProgram>,
+    admission_gate: Option<super::ReplicaAdmissionGate>,
+    status: ReplicaStatus,
+) -> Result<(WorldHandle, ReplicaCursor)> {
+    status.validate()?;
+    anyhow::ensure!(
+        status.world_id == restored.core.world_id(),
+        "replica status world_id {:?} does not match restored world {:?}",
+        status.world_id,
+        restored.core.world_id()
+    );
+    anyhow::ensure!(
+        status.cursor == restored.cursor,
+        "replica status cursor {:?} does not match restored cursor {:?}",
+        status.cursor,
+        restored.cursor
+    );
     anyhow::ensure!(
         restored
             .program
@@ -292,7 +707,8 @@ pub fn serve_replica_with_admission(
         program,
         restored.presence,
         admission_gate,
-    )?;
+    )?
+    .with_replica_status(status)?;
     Ok((handle, cursor))
 }
 
@@ -1424,5 +1840,163 @@ mod tests {
             "spectator reads records: {frames:?}"
         );
         drop(to_server);
+    }
+
+    #[tokio::test]
+    async fn staleness_contract_and_world_handle_accessors() {
+        let world_id = "staleness-unit-world";
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (_, token) = core
+            .issue_capability("spec", WorldScopes::JOIN, CapabilityBounds::default())
+            .unwrap();
+        let entries = vec![
+            JournalEntry::Created {
+                world_id: world_id.to_owned(),
+                version: MAX_JOURNAL_VERSION,
+            },
+            core.issued_entry(1).unwrap(),
+        ];
+        let journal_bytes = journal(&entries);
+
+        let inspected = inspect_replica_cursor(world_id, &journal_bytes).unwrap();
+        assert_eq!(
+            inspected,
+            ReplicaCursor {
+                entries: 2,
+                sequence: 0,
+                header_version: MAX_JOURNAL_VERSION,
+            }
+        );
+
+        // Writer handle exposes None for all replica accessors and structurally
+        // refuses attaching replica status.
+        let writer = WorldHandle::spawn(core);
+        assert!(!writer.is_read_only());
+        assert_eq!(writer.replica_cursor(), None);
+        assert_eq!(writer.replica_status(), None);
+        assert_eq!(
+            writer.replica_staleness_against(WriterHead::new(2, Some(0))),
+            None
+        );
+        let attach_err = writer
+            .clone()
+            .with_replica_status(ReplicaStatus::new(world_id, inspected))
+            .unwrap_err();
+        assert!(
+            format!("{attach_err:#}").contains("read-only"),
+            "expected read-only refusal on writable handle, got: {attach_err:#}"
+        );
+        let _ = writer.shutdown().await;
+
+        let restored = restore_replica_journal(
+            world_id,
+            WorldLimits::default(),
+            &journal_bytes,
+            &crate::directory::Directory::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let digest = crate::world_export::journal_digest_bytes(&journal_bytes);
+        let source_hex = "ab".repeat(32);
+        let status = ReplicaStatus::new(world_id, inspected)
+            .with_source_key_hex(&source_hex)
+            .with_verified_at_unix_secs(1_700_000_001)
+            .with_journal_digest(&digest);
+        let (replica, cursor) = serve_replica_with_status(
+            restored,
+            Box::new(Counter { count: 0 }),
+            None,
+            status.clone(),
+        )
+        .unwrap();
+        assert_eq!(cursor, inspected);
+        assert!(replica.is_read_only());
+        assert_eq!(replica.replica_cursor(), Some(inspected));
+        assert_eq!(replica.replica_status(), Some(&status));
+
+        let json = serde_json::to_value(replica.replica_status().unwrap()).unwrap();
+        assert_eq!(json["world_id"], world_id);
+        assert_eq!(json["entries"], 2);
+        assert_eq!(json["sequence"], 0);
+        assert_eq!(json["is_replica"], true);
+        assert_eq!(json["promotion_policy"], "never_promote");
+        assert_eq!(json["source_key_hex"], source_hex);
+
+        // Caught up with matching digest.
+        let caught_up = replica
+            .replica_staleness_against(
+                WriterHead::from_cursor(inspected).with_journal_digest(&digest),
+            )
+            .unwrap();
+        assert_eq!(
+            caught_up.lag.as_ref().unwrap().state,
+            ReplicaLagState::CaughtUp
+        );
+        assert_eq!(caught_up.lag.as_ref().unwrap().lag_entries, 0);
+        assert_eq!(caught_up.lag.as_ref().unwrap().behind_sequence, Some(0));
+
+        // Behind writer head.
+        let behind = replica
+            .replica_staleness_against(WriterHead::new(5, Some(2)))
+            .unwrap();
+        assert_eq!(behind.lag.as_ref().unwrap().state, ReplicaLagState::Behind);
+        assert_eq!(behind.lag.as_ref().unwrap().lag_entries, 3);
+        assert_eq!(behind.lag.as_ref().unwrap().behind_sequence, Some(2));
+
+        // Ahead of empty writer head (zero underflow).
+        let ahead = replica
+            .replica_staleness_against(WriterHead::new(0, Some(0)))
+            .unwrap();
+        assert_eq!(
+            ahead.lag.as_ref().unwrap().state,
+            ReplicaLagState::AheadOrDiverged
+        );
+        assert_eq!(ahead.lag.as_ref().unwrap().lag_entries, 0);
+        assert_eq!(ahead.lag.as_ref().unwrap().ahead_entries, 2);
+
+        // Digest mismatch at equal cursor.
+        let diverged = replica
+            .replica_staleness_against(
+                WriterHead::from_cursor(inspected).with_journal_digest("cd".repeat(32)),
+            )
+            .unwrap();
+        assert_eq!(
+            diverged.lag.as_ref().unwrap().state,
+            ReplicaLagState::AheadOrDiverged
+        );
+
+        // Sequence divergence at equal entries.
+        let seq_div = replica
+            .replica_staleness_against(WriterHead::new(2, Some(1)))
+            .unwrap();
+        assert_eq!(
+            seq_div.lag.as_ref().unwrap().state,
+            ReplicaLagState::SequenceDiverged
+        );
+
+        // PromotionPolicy fails closed on non-never_promote strings.
+        for bad in [r#""allow""#, r#""promote""#, r#""manual""#, r#""""#] {
+            assert!(serde_json::from_str::<PromotionPolicy>(bad).is_err());
+        }
+
+        // Validation refuses is_replica == false and bad hex keys/digests.
+        let mut bad_status = status.clone();
+        bad_status.is_replica = false;
+        assert!(bad_status.validate().is_err());
+        let mut bad_key = status.clone();
+        bad_key.source_key_hex = Some("not-hex".to_owned());
+        assert!(bad_key.validate().is_err());
+
+        // Spectator read works; chat refuses.
+        assert_eq!(
+            replica
+                .snapshot(token.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            0
+        );
+        assert!(replica.chat(token, "blocked".to_owned()).await.is_err());
+        let _ = replica.shutdown().await;
     }
 }

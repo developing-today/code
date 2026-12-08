@@ -753,6 +753,7 @@ impl HostFile {
             if !entry.path().join("journal.jsonl").is_file() {
                 continue;
             }
+            crate::host_replica::check_no_replica_collision_for_dir(root, &name)?;
             file.worlds.insert(
                 name,
                 WorldRecord {
@@ -841,6 +842,7 @@ impl HostFile {
                 dir.display()
             );
         }
+        crate::host_replica::check_no_replica_collision_for_dir(root, name)?;
         self.worlds.insert(
             name.to_owned(),
             WorldRecord {
@@ -887,6 +889,9 @@ pub(crate) fn validate_name(name: &str) -> Result<()> {
     }
     if name == crate::host_migration::MIGRATION_DIR_NAME {
         bail!("world name {name:?} is reserved for migration state");
+    }
+    if name == crate::host_replica::REPLICA_DIR_NAME {
+        bail!("world name {name:?} is reserved for hosted replicas");
     }
     Ok(())
 }
@@ -1508,6 +1513,7 @@ impl HostLifecycle {
             bail!("no world {name:?} in this data root");
         }
         validate_name(name)?;
+        crate::host_replica::check_no_replica_collision(&self.root, name, Some(name))?;
         let mut next = file.clone();
         let mut record = WorldRecord {
             state: LifecycleState::Live,
@@ -4271,6 +4277,31 @@ mod tests {
         assert!(
             !rebuilt.worlds.contains_key(".migrations"),
             "HostFile::rebuild must ignore .migrations even with journal.jsonl present"
+        );
+    }
+
+    #[test]
+    fn replicas_directory_name_is_reserved_across_validate_adopt_and_rebuild() {
+        assert!(
+            validate_name(".replicas").is_err(),
+            "validate_name must reserve .replicas"
+        );
+        let root = TempDir::new().unwrap();
+        let rep_dir = root.path().join(".replicas");
+        std::fs::create_dir_all(&rep_dir).unwrap();
+        std::fs::write(rep_dir.join("journal.jsonl"), b"{}\n").unwrap();
+
+        let mut file = HostFile::empty(root.path());
+        let adopt_err = file.adopt(root.path(), ".replicas", "ops").unwrap_err();
+        assert!(
+            format!("{adopt_err:#}").contains("reserved"),
+            "unexpected adopt error: {adopt_err:#}"
+        );
+
+        let rebuilt = HostFile::rebuild(root.path()).unwrap();
+        assert!(
+            !rebuilt.worlds.contains_key(".replicas"),
+            "HostFile::rebuild must ignore .replicas even with journal.jsonl present"
         );
     }
 }

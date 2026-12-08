@@ -226,6 +226,7 @@ pub(crate) async fn open_in_root_with_jurisdiction(
     jurisdiction: Option<&str>,
 ) -> Result<(WorldService, OpenReport)> {
     validate_name(name)?;
+    crate::host_replica::check_no_replica_collision_for_dir(root, name)?;
     let dir = root.join(name);
     anyhow::ensure!(dir.is_dir(), "no world named {name:?} in this data root");
     let (world_limits, runtime_limits) = host_limits();
@@ -529,6 +530,7 @@ pub(crate) async fn restore_export_dir(
 ) -> Result<ExportManifest> {
     let manifest = read_export_manifest(path).await?;
     validate_name(&manifest.world)?;
+    crate::host_replica::check_no_replica_collision(root, &manifest.world, Some(&manifest.world))?;
     if file.worlds.contains_key(&manifest.world) {
         bail!(
             "world {:?} is already in this data root: archive or move it before restoring",

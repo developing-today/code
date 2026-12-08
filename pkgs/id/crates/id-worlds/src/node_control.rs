@@ -233,6 +233,46 @@ impl NodeControl {
                 .await?;
                 Ok(serde_json::to_value(result)?)
             }
+            ControlRequest::ReplicaPlace {
+                name,
+                path,
+                source,
+                refresh,
+            } => {
+                let pinned = parse_source(&source)?;
+                let mut registry =
+                    crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                let host_file = self.host.snapshot();
+                let status = registry
+                    .place_from_export_with_host_file(
+                        &host_file,
+                        name.as_deref(),
+                        &path,
+                        pinned,
+                        refresh,
+                    )
+                    .await?;
+                Ok(serde_json::to_value(status)?)
+            }
+            ControlRequest::ReplicaStatus {
+                name,
+                writer_entries,
+                writer_sequence,
+            } => {
+                let registry = crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                let status =
+                    registry.status_with_writer_coords(&name, writer_entries, writer_sequence)?;
+                Ok(serde_json::to_value(status)?)
+            }
+            ControlRequest::ReplicaList => {
+                let registry = crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                Ok(serde_json::to_value(registry.list()?)?)
+            }
+            ControlRequest::ReplicaRemove { name } => {
+                let mut registry =
+                    crate::host_replica::HostReplicaRegistry::open(self.host.root())?;
+                Ok(serde_json::to_value(registry.remove(&name)?)?)
+            }
         }
     }
 

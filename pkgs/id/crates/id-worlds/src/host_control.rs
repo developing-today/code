@@ -218,6 +218,38 @@ pub enum ControlRequest {
         /// Who asked, recorded in the host file.
         actor: String,
     },
+    /// Place or atomically refresh a hosted read-only replica from a signed
+    /// `id-world-export/1` archive (#20628).
+    ReplicaPlace {
+        /// Optional local placement name (defaults to the export's verified world ID).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Absolute path to the signed `id-world-export/1` archive.
+        path: PathBuf,
+        /// Lowercase hex Ed25519 verifying key that signed the export.
+        source: String,
+        /// When true, atomically refresh an existing placement (preserving prior valid state on error).
+        #[serde(default)]
+        refresh: bool,
+    },
+    /// Inspect one hosted read-only replica's verified cursor and optional lag (#20628).
+    ReplicaStatus {
+        /// Placement name (or world ID) of the hosted replica.
+        name: String,
+        /// Optional writer journal entry count to evaluate lag against.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        writer_entries: Option<u64>,
+        /// Optional writer committed sequence paired with `writer_entries`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        writer_sequence: Option<u64>,
+    },
+    /// List every hosted read-only replica in this data root (#20628).
+    ReplicaList,
+    /// Remove a hosted read-only replica from this data root (#20628).
+    ReplicaRemove {
+        /// Placement name of the hosted replica to remove.
+        name: String,
+    },
 }
 
 /// The host's answer, sent as one JSON line.
@@ -397,6 +429,50 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
         .await
         .map_err(anyhow::Error::from)
         .and_then(|res| serde_json::to_value(res).map_err(Into::into)),
+        ControlRequest::ReplicaPlace {
+            name,
+            path,
+            source,
+            refresh,
+        } => match parse_source(&source) {
+            Ok(pinned) => match crate::host_replica::HostReplicaRegistry::open(supervisor.root()) {
+                Ok(mut registry) => registry
+                    .place_from_export_with_host_file(
+                        supervisor.file(),
+                        name.as_deref(),
+                        &path,
+                        pinned,
+                        refresh,
+                    )
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|status| serde_json::to_value(status).map_err(Into::into)),
+                Err(error) => Err(error.into()),
+            },
+            Err(error) => Err(error),
+        },
+        ControlRequest::ReplicaStatus {
+            name,
+            writer_entries,
+            writer_sequence,
+        } => crate::host_replica::HostReplicaRegistry::open(supervisor.root())
+            .and_then(|registry| {
+                registry.status_with_writer_coords(&name, writer_entries, writer_sequence)
+            })
+            .map_err(anyhow::Error::from)
+            .and_then(|status| serde_json::to_value(status).map_err(Into::into)),
+        ControlRequest::ReplicaList => {
+            crate::host_replica::HostReplicaRegistry::open(supervisor.root())
+                .and_then(|registry| registry.list())
+                .map_err(anyhow::Error::from)
+                .and_then(|list| serde_json::to_value(list).map_err(Into::into))
+        }
+        ControlRequest::ReplicaRemove { name } => {
+            crate::host_replica::HostReplicaRegistry::open(supervisor.root())
+                .and_then(|mut registry| registry.remove(&name))
+                .map_err(anyhow::Error::from)
+                .and_then(|removed| serde_json::to_value(removed).map_err(Into::into))
+        }
     };
     match result {
         Ok(body) => ControlResponse::done(body),
@@ -996,6 +1072,52 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<ControlRequest>(&rollback_line).unwrap(),
             rollback
+        );
+    }
+
+    #[test]
+    fn replica_control_requests_round_trip_wire_tags() {
+        let place = ControlRequest::ReplicaPlace {
+            name: Some("alpha-ro".to_owned()),
+            path: PathBuf::from("/tmp/alpha.idexport"),
+            source: "ab".repeat(32),
+            refresh: true,
+        };
+        let place_line = serde_json::to_string(&place).unwrap();
+        assert!(place_line.contains(r#""op":"replica_place""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&place_line).unwrap(),
+            place
+        );
+
+        let status = ControlRequest::ReplicaStatus {
+            name: "alpha-ro".to_owned(),
+            writer_entries: Some(10),
+            writer_sequence: Some(4),
+        };
+        let status_line = serde_json::to_string(&status).unwrap();
+        assert!(status_line.contains(r#""op":"replica_status""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&status_line).unwrap(),
+            status
+        );
+
+        let list = ControlRequest::ReplicaList;
+        let list_line = serde_json::to_string(&list).unwrap();
+        assert_eq!(list_line, r#"{"op":"replica_list"}"#);
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&list_line).unwrap(),
+            list
+        );
+
+        let remove = ControlRequest::ReplicaRemove {
+            name: "alpha-ro".to_owned(),
+        };
+        let remove_line = serde_json::to_string(&remove).unwrap();
+        assert_eq!(remove_line, r#"{"op":"replica_remove","name":"alpha-ro"}"#);
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&remove_line).unwrap(),
+            remove
         );
     }
 }
