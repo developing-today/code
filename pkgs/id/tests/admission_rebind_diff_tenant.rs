@@ -98,7 +98,7 @@ impl Reauthorizer for FlexReauth {
 fn reusing_operation_id_across_tenants_is_refused_as_rebind() {
     let p = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
