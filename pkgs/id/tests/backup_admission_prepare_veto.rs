@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId,
     OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
     Reauthorizer,
 };
@@ -134,5 +134,12 @@ fn prepare_veto_blocks_backup_upload_commit() {
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert!(store.record(&alice_pub).is_none());
-    assert!(ledger.entry(&op("op-bk-veto")).is_none());
+    // The pipeline records the operation in the ledger before prepare
+    // hooks run and marks it Rejected on veto (the production contract,
+    // as the merged sibling veto oracles assert); the veto still aborts
+    // the commit, so the store stays empty.
+    let entry = ledger
+        .entry(&op("op-bk-veto"))
+        .expect("vetoed operation is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Rejected);
 }
