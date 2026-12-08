@@ -9,10 +9,7 @@ export type CoverageStatus =
   | "inconclusive"
   | "ineligible"
   | "retired";
-export type CoverageEvidenceStatus = Exclude<
-  CoverageStatus,
-  "not-tried" | "ineligible" | "retired"
->;
+export type CoverageEvidenceStatus = Exclude<CoverageStatus, "not-tried" | "ineligible" | "retired">;
 
 /** Exact D1 identity for one consumer-pool tier/member/door leaf. */
 export interface TrialCoverageIdentity {
@@ -80,14 +77,7 @@ export interface TrialCoverageReport {
 
 /** Stable tuple encoding: provider/model/variant strings are never normalized or merged. */
 export function coverageCellKey(cell: TrialCoverageIdentity): string {
-  return JSON.stringify([
-    cell.pool,
-    cell.canonicalTier,
-    cell.provider,
-    cell.door,
-    cell.model,
-    cell.nativeVariant,
-  ]);
+  return JSON.stringify([cell.pool, cell.canonicalTier, cell.provider, cell.door, cell.model, cell.nativeVariant]);
 }
 
 /** Deterministic key order: plain code-unit comparison. localeCompare
@@ -100,8 +90,7 @@ function compareCellKeys(a: string, b: string): number {
 }
 
 function requireLabel(value: string, field: string): void {
-  if (value.trim() === "")
-    throw new Error(`${field} must be a non-empty string`);
+  if (value.trim() === "") throw new Error(`${field} must be a non-empty string`);
 }
 
 function validateIdentity(cell: TrialCoverageIdentity): void {
@@ -110,41 +99,23 @@ function validateIdentity(cell: TrialCoverageIdentity): void {
   requireLabel(cell.door, "door");
   requireLabel(cell.model, "model");
   if (!CANONICAL_TRIAL_TIERS.includes(cell.canonicalTier)) {
-    throw new Error(
-      `unsupported canonical tier: ${String(cell.canonicalTier)}`,
-    );
+    throw new Error(`unsupported canonical tier: ${String(cell.canonicalTier)}`);
   }
-  if (cell.nativeVariant !== null)
-    requireLabel(cell.nativeVariant, "nativeVariant");
+  if (cell.nativeVariant !== null) requireLabel(cell.nativeVariant, "nativeVariant");
 }
 
 function validateCount(value: number, field: string): void {
-  if (!Number.isSafeInteger(value) || value < 0)
-    throw new Error(`${field} must be a non-negative safe integer`);
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${field} must be a non-negative safe integer`);
 }
 
-function priorityFor(
-  cell: TrialCoverageCell,
-  status: CoverageStatus,
-): Omit<TrialCoverageCandidate, "cellKey"> | null {
-  if (
-    !cell.eligible ||
-    cell.retired ||
-    (cell.wallRate !== null && cell.wallRate >= 1)
-  )
-    return null;
-  if (status === "not-tried")
-    return { priority: 1, reason: "safe model never tried" };
-  if (
-    (cell.canonicalTier === "low" || cell.canonicalTier === "high") &&
-    status !== "measured"
-  ) {
+function priorityFor(cell: TrialCoverageCell, status: CoverageStatus): Omit<TrialCoverageCandidate, "cellKey"> | null {
+  if (!cell.eligible || cell.retired || (cell.wallRate !== null && cell.wallRate >= 1)) return null;
+  if (status === "not-tried") return { priority: 1, reason: "safe model never tried" };
+  if ((cell.canonicalTier === "low" || cell.canonicalTier === "high") && status !== "measured") {
     return { priority: 2, reason: "low/high tier lacks measured support" };
   }
-  if (cell.suspectedDominated)
-    return { priority: 3, reason: "suspected dominated candidate" };
-  if (cell.variantChanged)
-    return { priority: 4, reason: "variant identity changed" };
+  if (cell.suspectedDominated) return { priority: 3, reason: "suspected dominated candidate" };
+  if (cell.variantChanged) return { priority: 4, reason: "variant identity changed" };
   return null;
 }
 
@@ -161,12 +132,7 @@ export function buildTrialCoverage(
   const cellsByKey = new Map<string, TrialCoverageCell>();
   for (const cell of catalog) {
     validateIdentity(cell);
-    if (
-      cell.wallRate !== null &&
-      (!Number.isFinite(cell.wallRate) ||
-        cell.wallRate < 0 ||
-        cell.wallRate > 1)
-    ) {
+    if (cell.wallRate !== null && (!Number.isFinite(cell.wallRate) || cell.wallRate < 0 || cell.wallRate > 1)) {
       throw new Error("wallRate must be a fraction between 0 and 1, or null");
     }
     const key = coverageCellKey(cell);
@@ -188,23 +154,15 @@ export function buildTrialCoverage(
     })) {
       validateCount(value, field);
     }
-    if (item.outcomeLabels > item.attempts)
-      throw new Error("outcomeLabels cannot exceed attempts");
-    if (
-      item.knownCostObservations + item.unknownCostObservations >
-      item.attempts
-    ) {
+    if (item.outcomeLabels > item.attempts) throw new Error("outcomeLabels cannot exceed attempts");
+    if (item.knownCostObservations + item.unknownCostObservations > item.attempts) {
       throw new Error("cost observations cannot exceed attempts");
     }
-    if (
-      item.lastEvidenceAt !== null &&
-      !Number.isFinite(Date.parse(item.lastEvidenceAt))
-    ) {
+    if (item.lastEvidenceAt !== null && !Number.isFinite(Date.parse(item.lastEvidenceAt))) {
       throw new Error("lastEvidenceAt must be an ISO timestamp or null");
     }
     const key = coverageCellKey(item);
-    if (!cellsByKey.has(key))
-      throw new Error(`trial evidence has no matching catalog cell: ${key}`);
+    if (!cellsByKey.has(key)) throw new Error(`trial evidence has no matching catalog cell: ${key}`);
     const rows = evidenceByKey.get(key) ?? [];
     rows.push(item);
     evidenceByKey.set(key, rows);
@@ -218,8 +176,7 @@ export function buildTrialCoverage(
         candidate: TrialCoverageCandidate | null;
       } => {
         const facts = evidenceByKey.get(key) ?? [];
-        const has = (status: CoverageEvidenceStatus): boolean =>
-          facts.some((fact) => fact.status === status);
+        const has = (status: CoverageEvidenceStatus): boolean => facts.some((fact) => fact.status === status);
         const status: CoverageStatus = cell.retired
           ? "retired"
           : !cell.eligible || (cell.wallRate !== null && cell.wallRate >= 1)
@@ -234,18 +191,9 @@ export function buildTrialCoverage(
                     ? "inconclusive"
                     : "not-tried";
         const attempts = facts.reduce((sum, fact) => sum + fact.attempts, 0);
-        const outcomeLabels = facts.reduce(
-          (sum, fact) => sum + fact.outcomeLabels,
-          0,
-        );
-        const knownCostObservations = facts.reduce(
-          (sum, fact) => sum + fact.knownCostObservations,
-          0,
-        );
-        const unknownCostObservations = facts.reduce(
-          (sum, fact) => sum + fact.unknownCostObservations,
-          0,
-        );
+        const outcomeLabels = facts.reduce((sum, fact) => sum + fact.outcomeLabels, 0);
+        const knownCostObservations = facts.reduce((sum, fact) => sum + fact.knownCostObservations, 0);
+        const unknownCostObservations = facts.reduce((sum, fact) => sum + fact.unknownCostObservations, 0);
         const lastEvidenceAt =
           facts
             .map((fact) => fact.lastEvidenceAt)
@@ -285,9 +233,7 @@ export function buildTrialCoverage(
         return {
           key,
           row,
-          candidate: priority
-            ? { cellKey: key, model: cell.model, ...priority }
-            : null,
+          candidate: priority ? { cellKey: key, model: cell.model, ...priority } : null,
         };
       },
     )
@@ -301,16 +247,10 @@ export function buildTrialCoverage(
     candidatesByPriority.set(candidate.priority, band);
   }
   const candidates: TrialCoverageCandidate[] = [];
-  for (const priority of [...candidatesByPriority.keys()].sort(
-    (a, b) => a - b,
-  )) {
-    const band = (candidatesByPriority.get(priority) ?? []).sort((a, b) =>
-      compareCellKeys(a.cellKey, b.cellKey),
-    );
+  for (const priority of [...candidatesByPriority.keys()].sort((a, b) => a - b)) {
+    const band = (candidatesByPriority.get(priority) ?? []).sort((a, b) => compareCellKeys(a.cellKey, b.cellKey));
     const cursor = options.lastSelectedCellKey
-      ? band.findIndex(
-          (candidate) => candidate.cellKey === options.lastSelectedCellKey,
-        )
+      ? band.findIndex((candidate) => candidate.cellKey === options.lastSelectedCellKey)
       : -1;
     if (cursor < 0) {
       candidates.push(...band);
@@ -322,8 +262,7 @@ export function buildTrialCoverage(
   return {
     cells,
     eligibleDenominator: cells.filter((row) => row.eligible).length,
-    testedEligibleCells: cells.filter((row) => row.eligible && row.attempts > 0)
-      .length,
+    testedEligibleCells: cells.filter((row) => row.eligible && row.attempts > 0).length,
     candidates,
   };
 }

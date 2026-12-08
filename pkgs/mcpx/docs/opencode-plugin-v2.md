@@ -1,7 +1,7 @@
-# The opencode v2 plugin — verified API facts and implementation map
+# The OpenCode V2 plugin — verified API facts and implementation map
 
-Companion to [opencode-plugin.md](opencode-plugin.md), which sketches the v1
-design and the v1→v2 mapping. That document's v2 claims came from a reading of
+Companion to [opencode-plugin.md](opencode-plugin.md), retained as a historical
+record of the retired V1 adapter and its V1-to-V2 mapping. Its V2 claims came from a reading of
 opencode's `v2` branch; this one re-checks every fact the rewrite depends on
 against the **pinned** v2 source (reported version `2.0.3`) and records where
 the pin differs. Work item: [#1858](https://github.com/developing-today/code/issues/1858),
@@ -9,8 +9,8 @@ queue task 3068.
 
 ```
 created:      2026-10-29T23:05:00-05:00
-status:       verified facts + implementation map (core rewrite landed in PR #2489: first slice + the tools.ts slice)
-scope:        CORE rewrite only (#1858 SET-REMAINDER is out of scope)
+status:       V2 adapter implemented; V1 adapter retired by #2841 / PR #19876
+scope:        packaged OpenCode V2 adapter and #1858 SET-REMAINDER
 ```
 
 Verified against the local opencode fork checkout (`~/git/opencode`, main at
@@ -32,8 +32,8 @@ Only `default` is read (`Module = Schema.Struct({ default: ... })`). Failure to
 match aborts the module with _"Plugin must export a default definition with an
 id and an effect or setup function."_ Consequences for the port:
 
-- the `plugin/opencode/mcpx/` subdirectory workaround is unnecessary in v2,
-  but the v1 tree keeps its layout until v2 is what runs;
+- the V1 [retired V1 plugin tree](https://github.com/developing-today/code/tree/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx) tree and its deployed mirror are retired;
+  the V2 adapter imports the packaged `plugin/opencode/v2/` tree;
 - helpers can be plain sibling modules in the v2 tree, and only the default
   export is inspected — so `export const TUNING`, `export class DaemonClient`
   etc. are safe to import from a shared file;
@@ -100,6 +100,16 @@ does not include an `environment` method, so the raw HTTP call is the route the
 core rewrite should plan for, with a `ctx.serverUrl === undefined` fallback
 (embedded hosts: skip, degrade to "unknown session", exactly as v1 degrades).
 
+### Pin a surface to one daemon
+
+A surface-specific plugin instance can set `pinnedEndpoint: true` and its
+`endpoint` (or inherit `MCPX_DAEMON_ENDPOINT`). In that mode, `daemon_select`
+and `daemon_pick` refuse to change the endpoint, including a request to select
+the already configured daemon with `stopOthers`; an absent endpoint fails
+closed. Configure the endpoint from a trusted per-surface process or session
+binding. This option prevents the plugin's picker from changing identities; it
+does not create caller separation by itself.
+
 ## 4. `ctx.storage` replaces the remembered-daemon file
 
 `promise/storage.ts` — `get(key) => Promise<Json | undefined>`,
@@ -136,9 +146,9 @@ Target tree, beside the v1 files, all under `pkgs/mcpx/plugin/opencode/`:
 | `remember.ts`    | `ctx.storage` remembered daemon                                                     | no state file                                |
 | `daemon.ts`      | re-export of `../mcpx/daemon.ts`                                                    | core reuse                                   |
 
-Tests follow the existing `bun test` style in `plugin/opencode/mcpx/*.test.ts`
-(`daemon.test.ts`, `ops.test.ts`, `ceiling.test.ts`), stubbing the context
-object: hooks, `storage` map, and a fake `fetch` for the environment route.
+Tests run with `bun test plugin/opencode/v2/` from `pkgs/mcpx`; they cover
+permission, tool registration/filtering, storage, sampling, context, and the
+V2 runtime contract with stubbed context objects.
 
 ## 7. Open questions for the implementer
 

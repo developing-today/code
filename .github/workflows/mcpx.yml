@@ -100,15 +100,21 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
 
-      - name: Check the dogfood plugin copy is in sync
+      - name: Check the V2 plugin source and the retired V1 copies
         run: |
-          diff -r pkgs/mcpx/plugin/opencode/mcpx .opencode/plugin/mcpx
-          diff -r pkgs/mcpx/plugin/core .opencode/plugin/core
-          diff pkgs/mcpx/plugin/opencode/mcpx-session.ts .opencode/plugin/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-tui.tsx
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx
+          test ! -e .opencode/plugin/mcpx-session.ts
+          test ! -e .opencode/plugin/mcpx-tui.tsx
+          test ! -e .opencode/plugin/mcpx
+          test ! -e .opencode/plugin/core
+          test -f pkgs/mcpx/plugin/opencode/v2/index.ts
+          test -f .opencode/v2-profile/plugins/mcpx-session-v2/index.ts
 
   seed:
     name: "seed: mint the run seed"
@@ -150,7 +156,7 @@ jobs:
                 --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg derivation "v1" --arg date "$date" \
                 '{seed:$seed, commit:$commit, ref:$ref, event:$event, run:$run, attempt:$attempt, derivation:$derivation, date:$date}' > seed.json
           cat seed.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-seed
           path: seed.json
@@ -164,7 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Fork-safe: on a pull_request run, check out the PR head SHA
           # (a bare head_ref names a branch in THIS repository, which a
@@ -175,21 +181,23 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.head_ref || github.ref }}
           fetch-depth: 0
 
-      # The repo dogfoods the plugin: .opencode/plugin is a copy of
-      # pkgs/mcpx/plugin/opencode, and the two must stay identical. The
-      # generated ops table in the copy once fell 9 operations behind
-      # (secrets, reload, preflight, servers_get) because the generation
-      # guard inside pkgs/mcpx only compares the pkgs copy (#314). This
-      # guard lives here, not in pkgs/mcpx, because that package also
-      # stands alone in dezren39/nix with no repo-root .opencode copy.
-      - name: Check the dogfood plugin copy is in sync
+      # OpenCode v2 loads the profile adapter, which imports the packaged V2
+      # implementation. V1 plugin entrypoints and their mirrors were retired
+      # by #2841; guard against their accidental reintroduction.
+      - name: Check the V2 plugin source and retired V1 paths
         if: inputs.e2e_only != true
         run: |
-          diff -r pkgs/mcpx/plugin/opencode/mcpx .opencode/plugin/mcpx
-          diff -r pkgs/mcpx/plugin/core .opencode/plugin/core
-          diff pkgs/mcpx/plugin/opencode/mcpx-session.ts .opencode/plugin/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-session.ts
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx-tui.tsx
+          test ! -e pkgs/mcpx/plugin/opencode/mcpx
+          test ! -e .opencode/plugin/mcpx-session.ts
+          test ! -e .opencode/plugin/mcpx-tui.tsx
+          test ! -e .opencode/plugin/mcpx
+          test ! -e .opencode/plugin/core
+          test -f pkgs/mcpx/plugin/opencode/v2/index.ts
+          test -f .opencode/v2-profile/plugins/mcpx-session-v2/index.ts
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -224,7 +232,7 @@ jobs:
         with:
           deno-version: v2.x
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -306,17 +314,15 @@ jobs:
           fi
           exit "$rc"
 
-      # The opencode plugin's bun tests are the one suite `go test` never
-      # sees. Bun is already installed above (the Go e2e tests shell out to
-      # it); this step runs the plugin suite itself, so a broken plugin
-      # test fails CI instead of never running (#1978).
+      # The shared TypeScript daemon-client tests are not exercised by Go
+      # tests. Run them here with Bun so client regressions fail CI.
       - name: Plugin tests (bun)
         working-directory: pkgs/mcpx
-        run: bun test plugin/opencode/mcpx/ plugin/core/
+        run: bun test plugin/core/
 
       - name: Upload runtime feature coverage ledger
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcpx-feature-coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mcpx-feature-coverage.jsonl
@@ -332,11 +338,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -361,7 +367,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Approach C (#1996): the linters are the dev shell's, so their
       # versions are pinned by flake.lock and this workflow passes no
@@ -442,17 +448,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Every test file the plugin has, not the single daemon.test.ts #1996
-      # was written against. Ops tests skip unless OPS_LIVE_SOCKET is set:
-      # they need a running daemon, and this leg deliberately does not
-      # provide one (the Go test job is where the daemon itself is tested).
+      # The shared daemon client tests and V2 adapter tests are the active
+      # OpenCode integration suites. The retired V1 adapter is not run here.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: bun test
         working-directory: pkgs/mcpx
-        run: bun test plugin/opencode/mcpx/ plugin/core/
+        run: bun test plugin/core/
 
       # The opencode plugin v2 suite (#6092). Run by directory so new test
       # files are covered automatically; the fifteen files registered today are
@@ -477,7 +481,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The Renovate branch itself, so a fixed hash can be pushed back.
           ref: ${{ github.head_ref || github.ref }}
@@ -527,11 +531,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -550,7 +554,7 @@ jobs:
         with:
           deno-version: v2.x
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -600,7 +604,7 @@ jobs:
 
       - name: Upload runtime feature coverage ledger
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcpx-feature-coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mcpx-feature-coverage.jsonl
@@ -621,16 +625,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true
@@ -640,7 +644,7 @@ jobs:
         with:
           deno-version: v2.x
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -658,11 +662,13 @@ jobs:
           echo "shuffle seed: $seed (run seed: $MCPX_TEST_SEED; reproduce with: MCPX_TEST_SEED=$MCPX_TEST_SEED pkgs/mcpx/scripts/test.sh ./... -race -count=3)"
           # -timeout: the e2e package's three passes run in one test
           # binary and take well over go test's default 10m under
-          # -race (#10489). 50m stays under the job's 60m, so a real
-          # hang still panics with goroutine dumps before the runner
-          # kills the job.
+          # -race (#10489). They took 42 to 47 minutes on ubuntu-latest
+          # by late 2026 (one race pass alone is about 15 minutes), so
+          # 50m left no room (#18294). 75m stays under the job's 90m,
+          # so a real hang still panics with goroutine dumps before the
+          # runner kills the job.
           # shellcheck disable=SC2086
-          go test ./... -race -shuffle=$seed -count=3 -timeout 50m
+          go test ./... -race -shuffle=$seed -count=3 -timeout 75m
 
       - name: Open or update the nightly failure issue
         if: failure() && github.event_name == 'schedule'
@@ -673,7 +679,7 @@ jobs:
           body="The nightly flake-policy stress run failed on ${{ matrix.os }} (shuffle seed: $SHUFFLE_SEED).
 
           Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          Reproduce: \`go test ./... -race -shuffle=$SHUFFLE_SEED -count=3 -timeout 50m\` in pkgs/mcpx.
+          Reproduce: \`go test ./... -race -shuffle=$SHUFFLE_SEED -count=3 -timeout 75m\` in pkgs/mcpx.
 
           Policy: #1973 — fix the flake; quarantine only via testsupport.Quarantine with an issue link and an expiry."
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --search "$title in:title" --state open --json number --jq '.[0].number // empty')

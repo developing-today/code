@@ -81,7 +81,10 @@ test("a token for an unwired database is a problem naming the database", () => {
 test("invalid group names and URLs are refused per entry", () => {
   const a = assessKvBindings({
     KV_LIBSQL_URL: PRIMARY_URL,
-    KV_GROUP_LIBSQL_URLS: JSON.stringify({ "9bad": "libsql://x.example.invalid", "good-db": "ftp://x.example.invalid" }),
+    KV_GROUP_LIBSQL_URLS: JSON.stringify({
+      "9bad": "libsql://x.example.invalid",
+      "good-db": "ftp://x.example.invalid",
+    }),
   });
   assert.equal(a.ready, false);
   assert.ok(a.problems.includes("kv_group_name_invalid:9bad"));

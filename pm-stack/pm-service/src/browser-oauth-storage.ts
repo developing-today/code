@@ -18,7 +18,7 @@ export interface BrowserOAuthD1Database {
 }
 
 function bound(statement: BrowserOAuthD1Statement, values: readonly AsyncSqlValue[]): BrowserOAuthD1Statement {
-  return values.length === 0 ? statement : statement.bind(...values) as BrowserOAuthD1Statement;
+  return values.length === 0 ? statement : (statement.bind(...values) as BrowserOAuthD1Statement);
 }
 
 async function read<T>(
@@ -99,19 +99,19 @@ export class D1PendingLoginStore implements PendingLoginStore {
          verifier = excluded.verifier, created_at = excluded.created_at`,
       [login.state, login.nonce, login.verifier, login.createdAt],
     );
-    await write(
-      this.database,
-      "DELETE FROM pm_oauth_pending_login WHERE created_at < ?",
-      [login.createdAt - 10 * 60 * 1000],
-    );
+    await write(this.database, "DELETE FROM pm_oauth_pending_login WHERE created_at < ?", [
+      login.createdAt - 10 * 60 * 1000,
+    ]);
   }
 
   async get(state: string): Promise<PendingLogin | null> {
-    const row = (await read<PendingLoginRow>(
-      this.database,
-      "SELECT state, nonce, verifier, created_at FROM pm_oauth_pending_login WHERE state = ? LIMIT 1",
-      [state],
-    ))[0];
+    const row = (
+      await read<PendingLoginRow>(
+        this.database,
+        "SELECT state, nonce, verifier, created_at FROM pm_oauth_pending_login WHERE state = ? LIMIT 1",
+        [state],
+      )
+    )[0];
     if (
       !row ||
       typeof row.state !== "string" ||
@@ -133,11 +133,13 @@ export class D1BrowserSessionStore implements BrowserSessionStore {
   constructor(private readonly database: BrowserOAuthD1Database) {}
 
   async get(id: string): Promise<BrowserSession | null> {
-    const row = (await read<BrowserSessionRow>(
-      this.database,
-      "SELECT session_id, principal_json, created_at, last_seen_at FROM pm_browser_session WHERE session_id = ? LIMIT 1",
-      [id],
-    ))[0];
+    const row = (
+      await read<BrowserSessionRow>(
+        this.database,
+        "SELECT session_id, principal_json, created_at, last_seen_at FROM pm_browser_session WHERE session_id = ? LIMIT 1",
+        [id],
+      )
+    )[0];
     if (!row || typeof row.session_id !== "string" || typeof row.principal_json !== "string") return null;
     const principal = parsePrincipal(row.principal_json);
     if (!principal || !Number.isFinite(row.created_at) || !Number.isFinite(row.last_seen_at)) return null;
@@ -156,7 +158,10 @@ export class D1BrowserSessionStore implements BrowserSessionStore {
   }
 
   touch(id: string, lastSeenAt: number): Promise<void> {
-    return write(this.database, "UPDATE pm_browser_session SET last_seen_at = ? WHERE session_id = ?", [lastSeenAt, id]);
+    return write(this.database, "UPDATE pm_browser_session SET last_seen_at = ? WHERE session_id = ?", [
+      lastSeenAt,
+      id,
+    ]);
   }
 
   delete(id: string): Promise<void> {

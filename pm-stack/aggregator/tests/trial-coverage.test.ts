@@ -6,9 +6,7 @@ import {
   type TrialEvidence,
 } from "../src/trial-coverage.ts";
 
-const cell = (
-  overrides: Partial<TrialCoverageCell> = {},
-): TrialCoverageCell => ({
+const cell = (overrides: Partial<TrialCoverageCell> = {}): TrialCoverageCell => ({
   pool: "workhorse",
   canonicalTier: "medium",
   provider: "opencode-go",
@@ -47,15 +45,10 @@ describe("trial coverage inventory", () => {
 
     expect(report.cells).toHaveLength(2);
     expect(coverageCellKey(classic)).not.toEqual(coverageCellKey(newer));
-    expect(report.cells.map((row) => row.nativeVariant)).toEqual([
-      "deepseek-v4.1-flash",
-      "deepseek-v4.1-flash-1107",
+    expect(report.cells.map((row) => row.nativeVariant)).toEqual(["deepseek-v4.1-flash", "deepseek-v4.1-flash-1107"]);
+    expect(report.cells.find((row) => row.nativeVariant === "deepseek-v4.1-flash-1107")?.changeMarkerIds).toEqual([
+      "mk-deepseek-1107",
     ]);
-    expect(
-      report.cells.find(
-        (row) => row.nativeVariant === "deepseek-v4.1-flash-1107",
-      )?.changeMarkerIds,
-    ).toEqual(["mk-deepseek-1107"]);
   });
 
   test("oracle: ineligible and 100%-walled cells are excluded from the eligible denominator with reasons", () => {
@@ -69,20 +62,10 @@ describe("trial coverage inventory", () => {
     );
 
     expect(report.eligibleDenominator).toBe(1);
-    expect(
-      report.cells.map((row) => [row.model, row.status, row.exclusionReason]),
-    ).toEqual([
-      [
-        "always-walled",
-        "ineligible",
-        "provider is 100% walled in the coverage window",
-      ],
+    expect(report.cells.map((row) => [row.model, row.status, row.exclusionReason])).toEqual([
+      ["always-walled", "ineligible", "provider is 100% walled in the coverage window"],
       ["available", "not-tried", null],
-      [
-        "policy-blocked",
-        "ineligible",
-        "cell is ineligible under current policy",
-      ],
+      ["policy-blocked", "ineligible", "cell is ineligible under current policy"],
     ]);
   });
 
@@ -128,15 +111,9 @@ describe("trial coverage inventory", () => {
       ],
     );
 
-    expect(report.cells.find((row) => row.model === "queued")?.status).toBe(
-      "scheduled",
-    );
-    expect(report.cells.find((row) => row.model === "running")?.status).toBe(
-      "active",
-    );
-    expect(report.cells.find((row) => row.model === "low-tier")?.status).toBe(
-      "inconclusive",
-    );
+    expect(report.cells.find((row) => row.model === "queued")?.status).toBe("scheduled");
+    expect(report.cells.find((row) => row.model === "running")?.status).toBe("active");
+    expect(report.cells.find((row) => row.model === "low-tier")?.status).toBe("inconclusive");
     expect(report.cells.find((row) => row.model === "running")).toMatchObject({
       attempts: 3,
       outcomeLabels: 1,
@@ -182,13 +159,7 @@ describe("trial coverage inventory", () => {
       evidence({ model: "already-measured" }),
     ]);
 
-    expect(
-      report.candidates.map((candidate) => [
-        candidate.model,
-        candidate.priority,
-        candidate.reason,
-      ]),
-    ).toEqual([
+    expect(report.candidates.map((candidate) => [candidate.model, candidate.priority, candidate.reason])).toEqual([
       ["never-a", 1, "safe model never tried"],
       ["never-z", 1, "safe model never tried"],
       ["low", 2, "low/high tier lacks measured support"],
@@ -221,11 +192,10 @@ describe("trial coverage inventory", () => {
       ],
       { lastSelectedCellKey: coverageCellKey(cell({ model: "never-a" })) },
     );
-    expect(
-      afterFirstNeverTried.candidates
-        .slice(0, 2)
-        .map((candidate) => candidate.model),
-    ).toEqual(["never-z", "never-a"]);
+    expect(afterFirstNeverTried.candidates.slice(0, 2).map((candidate) => candidate.model)).toEqual([
+      "never-z",
+      "never-a",
+    ]);
   });
 
   test("oracle: report generation is deterministic and does not mutate catalog or evidence", () => {

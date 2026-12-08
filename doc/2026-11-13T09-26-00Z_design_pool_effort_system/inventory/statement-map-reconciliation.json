@@ -1,0 +1,1605 @@
+{
+  "schema": "statement-map-reconciliation/v1",
+  "program_issue": "developing-today/code#9399",
+  "tracking_issue": "developing-today/code#20096",
+  "slice": "D1-S1..S4 and D4-S1..S5 current issue/task crosswalk",
+  "source_inventory": {
+    "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/inventory/statement-map.json",
+    "commit": "c258fd7bb5ab82c85fea50f14bce9492a984c0cd",
+    "rows": 366,
+    "unique_ids": 366,
+    "unique_phrases": 365
+  },
+  "current_main_sha": "088c917a91c4ff0a973f8644a5a2ff0a3b9178da",
+  "design_sources": {
+    "D1_map": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D1-slices.json",
+    "D4_map": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D4-slices.json",
+    "D1_merge": "f7d3d7c97211257d760445d395f55ba97d081429",
+    "D4_map_merge": "b65d6800d95d0a17cccb659f01dac52dfaddf0fd"
+  },
+  "scope_note": "Maps statements explicitly assigned to issue-backed D1-S1..S4 and all five D4 slices. D1-S5 is evidence-contingent and has no issue/task. Rows outside this slice remain to be reconciled; related-only historical references are preserved in the source snapshot and are not counted as coverage here.",
+  "counts": {
+    "source_rows": 366,
+    "unique_source_ids": 366,
+    "unique_phrases": 365,
+    "rows_mapped_in_this_slice": 60,
+    "rows_outside_this_slice": 306,
+    "slice_issue_links": 94
+  },
+  "rows": [
+    {
+      "id": "B3.1",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "30",
+      "text": "Use the strictest context limits for in / out / cache / total for each",
+      "theme": "T3 context-limits",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S3",
+          "repo": "developing-today/code",
+          "issue": 20060,
+          "issue_state": "OPEN",
+          "task": 27593,
+          "task_state": "blocked",
+          "title": "enforce strictest per-tier token limits before dispatch",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20060"
+        }
+      ]
+    },
+    {
+      "id": "B3.2",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "31",
+      "text": "going up the pool (each tier applies the strictest limits that fit it)",
+      "theme": "T3 context-limits",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S3",
+          "repo": "developing-today/code",
+          "issue": 20060,
+          "issue_state": "OPEN",
+          "task": 27593,
+          "task_state": "blocked",
+          "title": "enforce strictest per-tier token limits before dispatch",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20060"
+        }
+      ]
+    },
+    {
+      "id": "B4.1",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "35",
+      "text": "Ensure low, high (and low/medium/high at least) work for every pool",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        },
+        {
+          "design_slice": "D1-S4",
+          "repo": "developing-today/code",
+          "issue": 20066,
+          "issue_state": "OPEN",
+          "task": 27594,
+          "task_state": "blocked",
+          "title": "migrate selectable code pools with medium preservation",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20066"
+        }
+      ]
+    },
+    {
+      "id": "B4.2",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "35",
+      "text": "low/medium/high at least",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S1",
+          "repo": "developing-today/code",
+          "issue": 20058,
+          "issue_state": "CLOSED",
+          "task": 27591,
+          "task_state": "done",
+          "title": "resolve canonical effort tiers to provider variants",
+          "merged_prs": [3017],
+          "issue_url": "https://github.com/developing-today/code/issues/20058"
+        }
+      ]
+    },
+    {
+      "id": "B4.3",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "36",
+      "text": "Align current seats as medium.",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S1",
+          "repo": "developing-today/code",
+          "issue": 20058,
+          "issue_state": "CLOSED",
+          "task": 27591,
+          "task_state": "done",
+          "title": "resolve canonical effort tiers to provider variants",
+          "merged_prs": [3017],
+          "issue_url": "https://github.com/developing-today/code/issues/20058"
+        },
+        {
+          "design_slice": "D1-S4",
+          "repo": "developing-today/code",
+          "issue": 20066,
+          "issue_state": "OPEN",
+          "task": 27594,
+          "task_state": "blocked",
+          "title": "migrate selectable code pools with medium preservation",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20066"
+        }
+      ]
+    },
+    {
+      "id": "B4.4",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "36",
+      "text": "Medium is the default.",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S1",
+          "repo": "developing-today/code",
+          "issue": 20058,
+          "issue_state": "CLOSED",
+          "task": 27591,
+          "task_state": "done",
+          "title": "resolve canonical effort tiers to provider variants",
+          "merged_prs": [3017],
+          "issue_url": "https://github.com/developing-today/code/issues/20058"
+        }
+      ]
+    },
+    {
+      "id": "B4.6",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "37-38",
+      "text": "determine a relative equivalent option for every model and provider at low and at high",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S1",
+          "repo": "developing-today/code",
+          "issue": 20058,
+          "issue_state": "CLOSED",
+          "task": 27591,
+          "task_state": "done",
+          "title": "resolve canonical effort tiers to provider variants",
+          "merged_prs": [3017],
+          "issue_url": "https://github.com/developing-today/code/issues/20058"
+        }
+      ]
+    },
+    {
+      "id": "B4.7",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "39-40",
+      "text": "entirely separate member lists per model (scaling)",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.8",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "40",
+      "text": "overlay on top of the defaults",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.9",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "41",
+      "text": "Until implemented, make xhigh / max / ultra / fast all point to high.",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S1",
+          "repo": "developing-today/code",
+          "issue": 20058,
+          "issue_state": "CLOSED",
+          "task": 27591,
+          "task_state": "done",
+          "title": "resolve canonical effort tiers to provider variants",
+          "merged_prs": [3017],
+          "issue_url": "https://github.com/developing-today/code/issues/20058"
+        }
+      ]
+    },
+    {
+      "id": "B4.10",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "42",
+      "text": "Overlays must be able to:",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.11",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "42",
+      "text": "set any effort",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.12",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "42",
+      "text": "remove a model-effort",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.13",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "42-43",
+      "text": "replace a specific model or a specific model-effort",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.15",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "45-46",
+      "text": "set it to the same value as medium, or don't overlay it, depending",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.16",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "47",
+      "text": "Cross-pool equivalences are real",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.17",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "47",
+      "text": "sometimes summit low is workhorse high",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.18",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "48",
+      "text": "or the middle between workhorse high and summit low",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.19",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "48-49",
+      "text": "sometimes other factors dominate",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.20",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "49",
+      "text": "speed, or cost per point bracket",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        }
+      ]
+    },
+    {
+      "id": "B4.21",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "50",
+      "text": "Present and implement low/medium/high for every pool",
+      "theme": "T4 effort-tiers-overlays",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D1-S2",
+          "repo": "developing-today/code",
+          "issue": 20059,
+          "issue_state": "OPEN",
+          "task": 27592,
+          "task_state": "claimed",
+          "title": "implement keyed tier overlays and cross-pool references",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20059"
+        },
+        {
+          "design_slice": "D1-S4",
+          "repo": "developing-today/code",
+          "issue": 20066,
+          "issue_state": "OPEN",
+          "task": 27594,
+          "task_state": "blocked",
+          "title": "migrate selectable code pools with medium preservation",
+          "merged_prs": [],
+          "issue_url": "https://github.com/developing-today/code/issues/20066"
+        }
+      ]
+    },
+    {
+      "id": "B7.1",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "91",
+      "text": "In low, use or prefer:",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        }
+      ]
+    },
+    {
+      "id": "B7.2",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "91",
+      "text": "DeepSeek off-peak",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.3",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "91",
+      "text": "Luna 100k",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.4",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "91-92",
+      "text": "the OpenAI equivalent at 388k",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.5",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "92",
+      "text": "free models/providers",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.6",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "92",
+      "text": "lower effort",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        }
+      ]
+    },
+    {
+      "id": "B7.7",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "92-94",
+      "text": "where appropriate: cost-efficient, and the level of up/down in score, cost, and real data where we have it",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B7.8",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "95",
+      "text": "Extrapolate where our scores differ from AA in cost, success, or speed",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B7.9",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "96",
+      "text": "OpenAI is much cheaper on small models",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.10",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "96-97",
+      "text": "punishes effort above high significantly (relevant per model)",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.11",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "97-98",
+      "text": "off-peak or low context can be heavily valuable",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.12",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "98",
+      "text": "no AA score other than inferring from a mirror pair",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.13",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "98-99",
+      "text": "all Claude may cost way more per %-dollar than AA scores would expect",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.14",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "99-100",
+      "text": "a provider may in real life be much slower or faster than benchmarks imply",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B7.15",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "100-101",
+      "text": "that doesn't matter in background or specialist",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B7.16",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "101",
+      "text": "but might for speed or scout",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B7.17",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "101-102",
+      "text": "cost efficiency is king in workhorse",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B7.18",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "102-103",
+      "text": "if a model is much slower or only a little dumber with real cost savings, switch",
+      "theme": "T7 low-tier-extrapolation",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B8.1",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "107",
+      "text": "Schedule tests for models we never tried",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B8.2",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "107",
+      "text": "like the Luna test",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B8.3",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "107-108",
+      "text": "round-robin cheaper-or-better trials depending on appropriateness",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B8.4",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "108-109",
+      "text": "Usually aiming for cheaper",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B8.5",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "109",
+      "text": "sometimes parallel or sensitive",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        }
+      ]
+    },
+    {
+      "id": "B8.6",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "109",
+      "text": "small summit deviations",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        }
+      ]
+    },
+    {
+      "id": "B8.7",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "109-110",
+      "text": "too much expense in small could have outsized impact",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B8.8",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "111",
+      "text": "Try replacing clear successors or dominated models",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B8.9",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "111-112",
+      "text": "slower, dumber, and more expensive than an alternative",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B8.10",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "112",
+      "text": "across same or all providers",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B8.11",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "112-113",
+      "text": "ensure all providers are adequately used",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B8.12",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "114",
+      "text": "Maybe almost all places with DS Flash should only use that",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B8.13",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "114-116",
+      "text": "only places with the best Luna quota or worst DeepSeek-Flash quota get DS Flash as last resort in other pools",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B8.14",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "116",
+      "text": "to increase provider options per pool",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B8.15",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "117-118",
+      "text": "Aim for best dollar efficiency where all tasks are possible and as cheap as can be",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B8.16",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "118",
+      "text": "not caring about speed except in small, speed, and scout",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        }
+      ]
+    },
+    {
+      "id": "B8.17",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "119",
+      "text": "Add Beam on fast roads",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B8.18",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "119-120",
+      "text": "where it isn't stealing useful DS Flash (etc.) quotas",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S1",
+          "repo": "developing-today/code",
+          "issue": 19789,
+          "issue_state": "closed",
+          "task": 27493,
+          "task_state": "done",
+          "title": "Register trials and assign only eligible arms",
+          "merged_prs": [19815],
+          "issue_url": "https://github.com/developing-today/code/issues/19789"
+        },
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        }
+      ]
+    },
+    {
+      "id": "B8.19",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "121",
+      "text": "Make a testing plan",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B8.20",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "121",
+      "text": "trial many/most major models at 2+ effort levels",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S4",
+          "repo": "developing-today/code",
+          "issue": 19790,
+          "issue_state": "closed",
+          "task": 27494,
+          "task_state": "done",
+          "title": "Build provider, effort, model, and variant coverage inventory",
+          "merged_prs": [19807],
+          "issue_url": "https://github.com/developing-today/code/issues/19790"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    },
+    {
+      "id": "B8.21",
+      "source": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+      "lines": "122",
+      "text": "where the efforts' price efficiency, cheapness, and scores align",
+      "theme": "T8 trials-dominated",
+      "slice_issue_mappings": [
+        {
+          "design_slice": "D4-S2",
+          "repo": "developing-today/code",
+          "issue": 19791,
+          "issue_state": "closed",
+          "task": 27495,
+          "task_state": "done",
+          "title": "Attribute attempts and resource measures to trial arms",
+          "merged_prs": [19839],
+          "issue_url": "https://github.com/developing-today/code/issues/19791"
+        },
+        {
+          "design_slice": "D4-S3",
+          "repo": "developing-today/code",
+          "issue": 19792,
+          "issue_state": "closed",
+          "task": 27496,
+          "task_state": "done",
+          "title": "Evaluate quality, cost, latency, and stopping rules",
+          "merged_prs": [19858],
+          "issue_url": "https://github.com/developing-today/code/issues/19792"
+        },
+        {
+          "design_slice": "D4-S5",
+          "repo": "developing-today/code",
+          "issue": 19793,
+          "issue_state": "closed",
+          "task": 27497,
+          "task_state": "done",
+          "title": "Publish reviewable trial and coverage reports",
+          "merged_prs": [19939],
+          "issue_url": "https://github.com/developing-today/code/issues/19793"
+        }
+      ]
+    }
+  ]
+}

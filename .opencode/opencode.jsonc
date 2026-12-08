@@ -3022,8 +3022,8 @@
     "provider": "random"
   },
   "warming": true,
-  // OpenCode 2 loads the v2 profile adapter; v1 keeps its separate
-  // .opencode/plugin/mcpx-session.ts entrypoint and package mirror.
+  // OpenCode 2 loads the packaged mcpx V2 adapter. The V1 plugin and its
+  // deployed mirror were retired by #2841.
   "plugins": [
     {
       "package": "./v2-profile/plugins/mcpx-session-v2",

@@ -239,7 +239,8 @@ export function buildTrialReport(
   }));
 
   const costBases: Array<"recorded_paid" | "derived_aa"> = [];
-  if (evaluation.cost.some((arm) => arm.costPerSuccessByBasisUsd.recorded_paid !== null)) costBases.push("recorded_paid");
+  if (evaluation.cost.some((arm) => arm.costPerSuccessByBasisUsd.recorded_paid !== null))
+    costBases.push("recorded_paid");
   if (evaluation.cost.some((arm) => arm.costPerSuccessByBasisUsd.derived_aa !== null)) costBases.push("derived_aa");
 
   const passed = isPassed(registration, evaluation);

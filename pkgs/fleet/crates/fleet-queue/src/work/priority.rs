@@ -1764,8 +1764,8 @@ pub fn evaluate_hysteresis(
     };
     let now = proposed.proposed_at;
     let steps = scale_steps(profile, proposed.from.value, proposed.to.value);
-    let to_is_on_scale = profile.profile_id == QUEUE_PROFILE_ID
-        || scale_index(profile, proposed.to.value).is_some();
+    let to_is_on_scale =
+        profile.profile_id == QUEUE_PROFILE_ID || scale_index(profile, proposed.to.value).is_some();
     if !to_is_on_scale || steps.abs() != 1 {
         return suppress(HysteresisHold::OneStepOnly, now);
     }

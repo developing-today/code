@@ -113,11 +113,14 @@ const uiButtonHtml = (options: UiButtonOptions): string => {
   const classes = ["ui-button", options.primary ? "ui-button-primary" : "", disabled ? "is-disabled" : ""]
     .filter(Boolean)
     .join(" ");
-  const reasonKey = (options.name ?? label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const reasonKey = (options.name ?? label)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
   const disabledReasonId = options.disabledReason ? `ui-disabled-reason-${reasonKey || "control"}` : "";
   const icon = options.icon ? `<span aria-hidden="true">${esc(options.icon)}</span>` : "";
   const text = options.iconOnly ? icon : `${icon}${icon ? " " : ""}${esc(label)}`;
-  return `<button type="${options.type ?? "submit"}" class="${classes}"${options.name ? ` name="${esc(options.name)}"` : ""}${options.value ? ` value="${esc(options.value)}"` : ""}${options.iconOnly ? ` aria-label="${esc(label)}"` : ""}${options.disabledReason ? ` aria-describedby="${disabledReasonId}"` : ""}${options.onceSubmit ? ' data-once-submit' : ""}${disabled ? " disabled" : ""}>${text}</button>${options.disabledReason ? `<span class="ui-disabled-reason" id="${disabledReasonId}">${esc(options.disabledReason)}</span>` : ""}`;
+  return `<button type="${options.type ?? "submit"}" class="${classes}"${options.name ? ` name="${esc(options.name)}"` : ""}${options.value ? ` value="${esc(options.value)}"` : ""}${options.iconOnly ? ` aria-label="${esc(label)}"` : ""}${options.disabledReason ? ` aria-describedby="${disabledReasonId}"` : ""}${options.onceSubmit ? " data-once-submit" : ""}${disabled ? " disabled" : ""}>${text}</button>${options.disabledReason ? `<span class="ui-disabled-reason" id="${disabledReasonId}">${esc(options.disabledReason)}</span>` : ""}`;
 };
 
 /** Shared, native HTML components used by compact mobile work views. */
@@ -128,7 +131,10 @@ export function uiCard(options: UiCardOptions): string {
 
 export function uiFilter(options: UiFilterOptions): string {
   const choices = options.options
-    .map((option) => `<option value="${esc(option.value)}"${option.value === options.value ? " selected" : ""}>${esc(option.label)}</option>`)
+    .map(
+      (option) =>
+        `<option value="${esc(option.value)}"${option.value === options.value ? " selected" : ""}>${esc(option.label)}</option>`,
+    )
     .join("");
   return `<form class="ui-filter" method="get" action="${esc(options.action)}"><label for="${esc(options.id)}">${esc(options.label)}</label><select id="${esc(options.id)}" name="${esc(options.name)}">${choices}</select>${uiButtonHtml({ label: options.submitLabel, primary: true })}</form>`;
 }

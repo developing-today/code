@@ -1245,40 +1245,44 @@ mod tests {
              "mergedAt": null, "body": "Refs #9399"},
         ]);
         let follow_up = json!({"task_id": 27478, "reason": "D4 review follow-up"});
-        let out = from_gh(
-            &issue,
-            &prs,
-            &[],
-            Some(follow_up),
-            "2026-12-04T19:00:00Z",
-        );
+        let out = from_gh(&issue, &prs, &[], Some(follow_up), "2026-12-04T19:00:00Z");
 
         assert_eq!(out["verdict"], "open_draft_with_followup");
         let rec = parse_record(&out).unwrap();
-        check(&rec, Some(9399), &[9550, 19753], rec.checked_at_epoch,
-              DEFAULT_STALENESS_SECONDS)
-            .expect("an open remainder with a recorded task follow-up passes the gate");
-        check_successor_task(&rec, 27479, Some(&SuccessorTask {
-            id: 27478,
-            status: "queued".into(),
-            live: true,
-            issue: Some(9399),
-        }))
+        check(
+            &rec,
+            Some(9399),
+            &[9550, 19753],
+            rec.checked_at_epoch,
+            DEFAULT_STALENESS_SECONDS,
+        )
+        .expect("an open remainder with a recorded task follow-up passes the gate");
+        check_successor_task(
+            &rec,
+            27479,
+            Some(&SuccessorTask {
+                id: 27478,
+                status: "queued".into(),
+                live: true,
+                issue: Some(9399),
+            }),
+        )
         .expect("a live same-issue follow-up task is a valid disposition");
 
-        let without_follow_up = from_gh(
-            &issue,
-            &prs,
-            &[],
-            None,
-            "2026-12-04T19:00:00Z",
-        );
+        let without_follow_up = from_gh(&issue, &prs, &[], None, "2026-12-04T19:00:00Z");
         assert_eq!(without_follow_up["verdict"], "open_draft_with_followup");
         let rec = parse_record(&without_follow_up).unwrap();
-        assert!(check(&rec, Some(9399), &[9550, 19753], rec.checked_at_epoch,
-                      DEFAULT_STALENESS_SECONDS)
+        assert!(
+            check(
+                &rec,
+                Some(9399),
+                &[9550, 19753],
+                rec.checked_at_epoch,
+                DEFAULT_STALENESS_SECONDS
+            )
             .unwrap_err()
-            .contains("needs a recorded follow_up"));
+            .contains("needs a recorded follow_up")
+        );
     }
 
     #[test]

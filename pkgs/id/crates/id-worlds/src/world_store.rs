@@ -23,17 +23,36 @@
 //!
 //! The journal records capability digests, never the bearer secrets.
 
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use crate::world::{
     JOURNAL_VERSION, JournalAckMode, JournalEntry, WorldCore, WorldEventKind, WorldHandle,
     WorldJournal, WorldLimits, WorldProgram, journal_version_required_by,
 };
 use crate::world_session::{WorldService, module_hash};
+
+mod template;
+
+pub use template::{TEMPLATE_GAPS_FILE, TemplateResume, TemplateWorld, template_source_from_dir};
+#[cfg(feature = "sandbox-exec")]
+pub use template::{
+    create_world_from_template, discover_world_updates, resume_template_world,
+    set_world_install_policy, update_world_program,
+};
 
 /// Production byte cap for one world's journal file: the F12.18
 /// journal-size bound (#560, option B, decided 2026-11-16).
@@ -647,6 +666,19 @@ impl FileJournal {
 }
 
 impl WorldJournal for FileJournal {
+    fn host_private_state_dir(&self) -> Option<&Path> {
+        self.path.parent()
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn function_tick_position(&mut self) -> Result<FunctionTickJournalPosition> {
+        // A reopened relaxed journal can contain unsynced bytes from the
+        // previous process even though this instance's counter starts at zero.
+        sync_journal_file(&mut self.file)?;
+        self.unsynced_appends = 0;
+        FunctionTickJournalPosition::capture(&self.path)
+    }
+
     fn ack_mode(&self) -> JournalAckMode {
         self.ack_mode
     }
@@ -958,6 +990,300 @@ impl ModuleDir {
     }
 }
 
+#[cfg(feature = "sandbox-exec")]
+const FUNCTION_TICK_RUNTIME_FILE: &str = "function-tick-runtime.json";
+#[cfg(feature = "sandbox-exec")]
+const FUNCTION_TICK_MODULE_DIR: &str = "function-tick-modules";
+
+#[cfg(feature = "sandbox-exec")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FunctionTickRuntimeSidecar {
+    schema_version: u32,
+    driver: crate::world_function_tick::FunctionTickDriverCheckpoint,
+    resolver: crate::world_intent::IntentResolverCheckpoint,
+    position: FunctionTickJournalPosition,
+    pending_intent: Option<String>,
+}
+
+/// A private cursor into the source journal. System events do not advance
+/// WorldCore's participant sequence, so that sequence cannot fence recovery.
+#[cfg(feature = "sandbox-exec")]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FunctionTickJournalPosition {
+    journal_name: String,
+    offset: u64,
+    tail_hash: String,
+}
+
+#[cfg(feature = "sandbox-exec")]
+impl FunctionTickJournalPosition {
+    fn capture(path: &Path) -> Result<Self> {
+        use std::io::{Seek, SeekFrom};
+        let mut file = File::open(path)?;
+        let offset = file.metadata()?.len();
+        let start = offset.saturating_sub(64);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = Vec::new();
+        file.read_to_end(&mut tail)?;
+        Ok(Self {
+            journal_name: path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("journal name is not UTF-8")?
+                .to_owned(),
+            offset,
+            tail_hash: crate::world_cache::artifact_hash(&tail),
+        })
+    }
+
+    fn suffix(&self, dir: &Path) -> Result<Vec<JournalEntry>> {
+        use std::io::{Seek, SeekFrom};
+        let mut components = Path::new(&self.journal_name).components();
+        ensure!(
+            matches!(components.next(), Some(std::path::Component::Normal(_)))
+                && components.next().is_none(),
+            "invalid function runtime journal name"
+        );
+        let mut file = File::open(dir.join(&self.journal_name))?;
+        ensure!(
+            file.metadata()?.len() >= self.offset,
+            "function runtime journal cursor was truncated"
+        );
+        let start = self.offset.saturating_sub(64);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = vec![0; (self.offset - start) as usize];
+        file.read_exact(&mut tail)?;
+        ensure!(
+            crate::world_cache::artifact_hash(&tail) == self.tail_hash,
+            "function runtime journal cursor no longer matches history"
+        );
+        let mut suffix = String::new();
+        file.read_to_string(&mut suffix)?;
+        suffix
+            .lines()
+            .map(|line| {
+                serde_json::from_str(line).context("decode function runtime journal suffix")
+            })
+            .collect()
+    }
+}
+
+#[cfg(feature = "sandbox-exec")]
+pub(crate) struct RestoredFunctionTickRuntime {
+    pub(crate) driver: crate::world_function_tick::FunctionTickDriver,
+    pub(crate) resolver: crate::world_intent::IntentResolver,
+    pub(crate) pending_intent: Option<String>,
+}
+
+/// Persist the host-private function tick runtime beside, but outside, the
+/// participant-visible world journal. Module artifacts are stored separately
+/// under their BLAKE3 content hashes before the checkpoint is atomically
+/// installed.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn save_function_tick_runtime(
+    world_dir: &Path,
+    driver: &crate::world_function_tick::FunctionTickDriver,
+    resolver: &crate::world_intent::IntentResolver,
+    position: FunctionTickJournalPosition,
+    pending_intent: Option<String>,
+) -> Result<()> {
+    for (hash, module) in driver.checkpoint_modules() {
+        store_function_tick_module(world_dir, &hash, &module)?;
+    }
+    let checkpoint = FunctionTickRuntimeSidecar {
+        schema_version: 2,
+        driver: driver.checkpoint(),
+        resolver: resolver.checkpoint(),
+        position,
+        pending_intent,
+    };
+    let bytes =
+        serde_json::to_vec(&checkpoint).context("encode function tick runtime checkpoint")?;
+    write_function_tick_file(&world_dir.join(FUNCTION_TICK_RUNTIME_FILE), &bytes)
+        .context("write function tick runtime checkpoint")
+}
+
+/// Capture the existing publication checkpoint before staging a candidate.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn function_publication_checkpoint(world_dir: &Path) -> Result<Vec<u8>> {
+    std::fs::read(world_dir.join(FUNCTION_TICK_RUNTIME_FILE))
+        .context("read previous function publication checkpoint")
+}
+
+/// Restore the exact prior checkpoint, including after a failed post-rename
+/// directory sync. Orphaned content-addressed module files are harmless.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn restore_function_publication_checkpoint(
+    world_dir: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    write_function_tick_file(&world_dir.join(FUNCTION_TICK_RUNTIME_FILE), bytes)
+}
+
+/// Load and validate a host-private function tick checkpoint before actor
+/// startup. Missing artifacts, malformed state and content-hash mismatches
+/// are errors, so the actor cannot silently invoke a different or absent
+/// function version after restart.
+#[cfg(feature = "sandbox-exec")]
+pub(crate) fn load_function_tick_runtime(
+    world_dir: &Path,
+    limits: crate::sandbox::SandboxLimits,
+    journal: &mut dyn WorldJournal,
+) -> Result<Option<RestoredFunctionTickRuntime>> {
+    let path = world_dir.join(FUNCTION_TICK_RUNTIME_FILE);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let checkpoint: FunctionTickRuntimeSidecar = serde_json::from_slice(&bytes)
+        .with_context(|| format!("decode function tick runtime checkpoint {}", path.display()))?;
+    ensure!(
+        checkpoint.schema_version == 2,
+        "unsupported function tick runtime checkpoint version {}",
+        checkpoint.schema_version
+    );
+    let modules_dir = world_dir.join(FUNCTION_TICK_MODULE_DIR);
+    let driver = crate::world_function_tick::FunctionTickDriver::from_checkpoint(
+        limits,
+        checkpoint.driver,
+        |hash| {
+            function_tick_module_path(&modules_dir, hash)
+                .ok()
+                .and_then(|module_path| std::fs::read(module_path).ok())
+        },
+    )
+    .context("restore function tick driver")?;
+    let resolver = crate::world_intent::IntentResolver::from_checkpoint(checkpoint.resolver)
+        .context("restore function intent resolver")?;
+    let current_position = journal.function_tick_position()?;
+    ensure!(
+        checkpoint.position.journal_name == current_position.journal_name,
+        "function runtime checkpoint belongs to a different journal"
+    );
+    let suffix = checkpoint.position.suffix(world_dir)?;
+    // Stamps may survive without their mutation after a torn append. They
+    // carry no guest effect; all other entries must obey the protocol below.
+    let mutations: Vec<_> = suffix
+        .iter()
+        .filter(|entry| !matches!(entry, JournalEntry::AppendStamp { .. }))
+        .collect();
+    let pending_intent = match checkpoint.pending_intent {
+        Some(text) => {
+            let value: serde_json::Value = serde_json::from_str(&text)?;
+            let tick = value["intent_tick"]["tick_id"].as_u64();
+            ensure!(
+                value["cap"] == "world.intent.tick"
+                    && tick.and_then(|tick| tick.checked_add(1)) == Some(resolver.open_tick()),
+                "pending function intent does not match resolver position"
+            );
+            match mutations.as_slice() {
+                [] => Some(text),
+                [JournalEntry::System { event }]
+                    if event.sequence == 0
+                        && event.participant_id == 0
+                        && event.kind
+                            == (crate::world::WorldEventKind::System {
+                                event: text.clone(),
+                            }) =>
+                {
+                    None
+                }
+                _ => bail!("pending function intent conflicts with journal suffix"),
+            }
+        }
+        None => {
+            for entry in mutations {
+                if let JournalEntry::System { event } = entry
+                    && let crate::world::WorldEventKind::System { event: text } = &event.kind
+                    && let Ok(value) = serde_json::from_str::<serde_json::Value>(text)
+                {
+                    ensure!(
+                        value["cap"] != "time.tick" && value["cap"] != "world.intent.tick",
+                        "function runtime has an unmatched journal tick; refusing ambiguous recovery"
+                    );
+                }
+            }
+            None
+        }
+    };
+    Ok(Some(RestoredFunctionTickRuntime {
+        driver,
+        resolver,
+        pending_intent,
+    }))
+}
+
+#[cfg(feature = "sandbox-exec")]
+fn function_tick_module_path(dir: &Path, hash: &str) -> Result<PathBuf> {
+    ensure!(
+        hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "invalid function module hash"
+    );
+    Ok(dir.join(format!("{hash}.wasm")))
+}
+
+#[cfg(feature = "sandbox-exec")]
+fn store_function_tick_module(world_dir: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
+    ensure!(
+        crate::world_cache::artifact_hash(bytes) == hash,
+        "function module bytes do not match content hash {hash}"
+    );
+    let dir = world_dir.join(FUNCTION_TICK_MODULE_DIR);
+    let path = function_tick_module_path(&dir, hash)?;
+    if path.exists() {
+        let existing = std::fs::read(&path)
+            .with_context(|| format!("read existing function module {}", path.display()))?;
+        ensure!(
+            crate::world_cache::artifact_hash(&existing) == hash,
+            "existing function module {} does not match its content hash",
+            path.display()
+        );
+        return Ok(());
+    }
+    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    let mut staged = tempfile::NamedTempFile::new_in(&dir)
+        .with_context(|| format!("stage function module in {}", dir.display()))?;
+    staged
+        .write_all(bytes)
+        .with_context(|| format!("write function module {}", path.display()))?;
+    staged
+        .as_file()
+        .sync_all()
+        .with_context(|| format!("sync function module {}", path.display()))?;
+    staged
+        .persist(&path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("install function module {}", path.display()))?;
+    sync_directory(&dir)
+        .with_context(|| format!("sync function module directory {}", dir.display()))
+}
+
+#[cfg(feature = "sandbox-exec")]
+fn write_function_tick_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("{} has no parent", path.display()))?;
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("stage function tick checkpoint in {}", dir.display()))?;
+    staged
+        .write_all(bytes)
+        .with_context(|| format!("write function tick checkpoint {}", path.display()))?;
+    staged
+        .as_file()
+        .sync_all()
+        .with_context(|| format!("sync function tick checkpoint {}", path.display()))?;
+    staged
+        .persist(path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("install function tick checkpoint {}", path.display()))?;
+    sync_directory(dir)
+        .with_context(|| format!("sync function tick checkpoint directory {}", dir.display()))
+}
+
 /// Stands in for a program that could not be restored; every call fails,
 /// which makes the actor mark the program unhealthy until an admin installs
 /// a replacement. Chat and membership keep working.
@@ -1069,7 +1395,7 @@ async fn open_world_inner(
     let id = world_id.to_owned();
     let ack_mode = limits.journal_ack_mode;
     let jurisdiction = jurisdiction.map(str::to_owned);
-    let (journal, entries) = tokio::task::spawn_blocking(move || match jurisdiction {
+    let (mut journal, entries) = tokio::task::spawn_blocking(move || match jurisdiction {
         Some(jurisdiction) => {
             FileJournal::open_in_partition(&journal_path, &id, &jurisdiction, ack_mode)
         }
@@ -1078,6 +1404,40 @@ async fn open_world_inner(
     .await
     .context("journal open task")??;
     let journal_entries = entries.len();
+    #[cfg(feature = "sandbox-exec")]
+    let mut function_tick_runtime = load_function_tick_runtime(dir, runtime.sandbox, &mut journal)?;
+    #[cfg(feature = "sandbox-exec")]
+    let mut recovery_append = Vec::new();
+    #[cfg(feature = "sandbox-exec")]
+    let entries = {
+        let mut entries = entries;
+        if let Some(text) = function_tick_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.pending_intent.as_ref())
+        {
+            let core = WorldCore::restore_with_runtime(
+                world_id,
+                limits.clone(),
+                runtime,
+                entries.clone(),
+            )?
+            .core;
+            // Derive the next append stamp from repaired history, including an
+            // orphan stamp. Never reuse an operation id already in the journal.
+            recovery_append.push(core.append_stamp());
+            recovery_append.push(JournalEntry::System {
+                event: crate::world::WorldEvent {
+                    sequence: 0,
+                    participant_id: 0,
+                    kind: crate::world::WorldEventKind::System {
+                        event: text.clone(),
+                    },
+                },
+            });
+            entries.extend(recovery_append.iter().cloned());
+        }
+        entries
+    };
     let mut restored = WorldCore::restore_with_runtime(world_id, limits, runtime, entries)?;
     let directory_path = dir.join("directory.jsonl");
     let directory =
@@ -1124,6 +1484,10 @@ async fn open_world_inner(
                 program
             }
             Err(error) => {
+                #[cfg(feature = "sandbox-exec")]
+                if !recovery_append.is_empty() {
+                    return Err(error).context("guest rejected pending function intent recovery");
+                }
                 let message = format!("{error:#}");
                 tracing::error!("world {world_id}: could not restore program: {message}");
                 report.program_error = Some(message.clone());
@@ -1132,6 +1496,29 @@ async fn open_world_inner(
         },
     };
     report.sequence = restored.core.current_sequence();
+    #[cfg(feature = "sandbox-exec")]
+    if let Some(functions) = function_tick_runtime.as_mut() {
+        if !recovery_append.is_empty() {
+            journal.append_batch(&recovery_append)?;
+        }
+        // A previous append may have survived before its pending-clear did.
+        // Force durability even in relaxed ack modes before clearing it now.
+        let position = journal.function_tick_position()?;
+        save_function_tick_runtime(dir, &functions.driver, &functions.resolver, position, None)?;
+        functions.pending_intent = None;
+    }
+    #[cfg(feature = "sandbox-exec")]
+    let function_tick_runtime =
+        function_tick_runtime.map(|runtime| (runtime.driver, runtime.resolver));
+    #[cfg(feature = "sandbox-exec")]
+    let handle = WorldHandle::spawn_restored_with_function_tick_runtime(
+        restored.core,
+        program,
+        Some(Box::new(journal)),
+        Some(WorldHandle::host_device_manifest()),
+        function_tick_runtime,
+    );
+    #[cfg(not(feature = "sandbox-exec"))]
     let handle = WorldHandle::spawn_restored(
         restored.core,
         program,
@@ -1652,493 +2039,6 @@ fn fork_world_with_dir_sync(
     Ok(())
 }
 
-/// Project a durable world on disk into a template source (#8282).
-///
-/// Reads `dir/journal.jsonl` as [`fork_world`] does, tolerating a torn
-/// final entry, and hands the entries to
-/// [`crate::world_template::template_source_from_journal`]. Only the
-/// `kv` keys in `keep_state` become template state.
-///
-/// # Errors
-///
-/// A missing or corrupt journal, or any refusal of the projection.
-pub fn template_source_from_dir(
-    dir: &Path,
-    keep_state: &[String],
-) -> Result<crate::world_template::TemplateSource> {
-    let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
-    Ok(crate::world_template::template_source_from_journal(
-        &entries, keep_state,
-    )?)
-}
-
-/// The file in a template-created world's directory that records the
-/// program references the importer did not hold (v1 record §5: the
-/// world is created with the gap recorded). Absent when there were
-/// none.
-pub const TEMPLATE_GAPS_FILE: &str = "template-gaps.json";
-
-/// Write `bytes` to the template-gaps file at `path` crash-durably
-/// (#16274): stage in a sibling temp file, sync the file, rename over
-/// the final name, then sync the parent directory — the same idiom as
-/// `program_registry::write_atomically`. A bare `fs::write` reports
-/// success for a record a crash can tear or lose, and the only reader
-/// hard-fails on a torn or absent gaps file.
-#[cfg(feature = "sandbox-exec")]
-fn write_template_gaps(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_template_gaps_with_dir_sync(path, bytes, &sync_directory)
-}
-
-/// [`write_template_gaps`] with the directory-sync step supplied, so a
-/// test can inject the post-rename sync failure that must be reported
-/// instead of acknowledged as durable.
-#[cfg(feature = "sandbox-exec")]
-fn write_template_gaps_with_dir_sync(
-    path: &Path,
-    bytes: &[u8],
-    sync_dir: &dyn Fn(&Path) -> Result<()>,
-) -> Result<()> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("{} has no parent", path.display()))?;
-    let mut staged = tempfile::NamedTempFile::new_in(dir)
-        .with_context(|| format!("stage template gaps in {}", dir.display()))?;
-    staged
-        .write_all(bytes)
-        .with_context(|| format!("write {}", path.display()))?;
-    staged
-        .as_file()
-        .sync_all()
-        .with_context(|| format!("sync {}", path.display()))?;
-    staged
-        .persist(path)
-        .map_err(|error| error.error)
-        .with_context(|| format!("replace {}", path.display()))?;
-    sync_dir(dir).with_context(|| {
-        format!(
-            "{}: sync after rename; the write at {} is not durable",
-            dir.display(),
-            path.display()
-        )
-    })
-}
-
-/// Remove the template-gaps file at `path` and sync its parent
-/// directory (#16274): without the directory sync a crash can
-/// resurrect an already-cleared gaps file.
-#[cfg(feature = "sandbox-exec")]
-fn remove_template_gaps(path: &Path) -> Result<()> {
-    remove_template_gaps_with_dir_sync(path, &sync_directory)
-}
-
-/// [`remove_template_gaps`] with the directory-sync step supplied, for
-/// fault injection in tests.
-#[cfg(feature = "sandbox-exec")]
-fn remove_template_gaps_with_dir_sync(
-    path: &Path,
-    sync_dir: &dyn Fn(&Path) -> Result<()>,
-) -> Result<()> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("{} has no parent", path.display()))?;
-    std::fs::remove_file(path).with_context(|| format!("remove {}", path.display()))?;
-    sync_dir(dir).with_context(|| {
-        format!(
-            "{}: sync after remove; the removal of {} is not durable",
-            dir.display(),
-            path.display()
-        )
-    })
-}
-
-/// What [`create_world_from_template`] made.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TemplateWorld {
-    /// The new world's id.
-    pub world_id: String,
-    /// Module hashes installed from held bundles, in template order.
-    pub installed: Vec<String>,
-    /// References the importer did not hold, also written to
-    /// [`TEMPLATE_GAPS_FILE`] so a later install can finish them.
-    pub gaps: Vec<crate::program_bundle::ProgramIdentity>,
-    /// Template state keys the new world starts with.
-    pub state_keys: Vec<String>,
-}
-
-/// Create a new durable world in `dir` from a resolved template import
-/// (#8282, design D5).
-///
-/// The world gets the import's fresh id and starts with the template
-/// state as its `kv` store. Each held bundle installs through the
-/// ordinary bundle path ([`WorldService::install_bundle`]), so its hash,
-/// signature and the world's trust list (`trusted_keys`, empty for
-/// none) are checked exactly as for a sideloaded file. Unresolved
-/// references are recorded in [`TEMPLATE_GAPS_FILE`]. No network is
-/// used.
-///
-/// `dir` must be absent or empty. On any refusal the directory is left
-/// as it was found, so a failed create never leaves half a world.
-///
-/// # Errors
-///
-/// A non-empty `dir`, a template naming more than one program (a world
-/// runs one program), template state the world store refuses, a bundle
-/// the install path refuses, and I/O failures.
-#[cfg(feature = "sandbox-exec")]
-pub async fn create_world_from_template(
-    dir: &Path,
-    import: &crate::world_template::TemplateImport,
-    trusted_keys: Vec<[u8; 32]>,
-    seed: u64,
-) -> Result<TemplateWorld> {
-    let existed = dir.exists();
-    if existed {
-        ensure!(
-            std::fs::read_dir(dir)?.next().is_none(),
-            "{} is not empty",
-            dir.display()
-        );
-    }
-    let programs = import.installs.len() + import.gaps.len();
-    ensure!(
-        programs <= 1,
-        "a world runs one program, and the template names {programs}"
-    );
-    let result = populate_template_world(dir, import, trusted_keys, seed).await;
-    if result.is_err() {
-        // The directory was absent or empty: put it back that way.
-        let _ = std::fs::remove_dir_all(dir);
-        if existed {
-            let _ = std::fs::create_dir_all(dir);
-        }
-    }
-    result
-}
-
-#[cfg(feature = "sandbox-exec")]
-async fn populate_template_world(
-    dir: &Path,
-    import: &crate::world_template::TemplateImport,
-    trusted_keys: Vec<[u8; 32]>,
-    seed: u64,
-) -> Result<TemplateWorld> {
-    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    {
-        let (mut journal, _) = FileJournal::open(&dir.join("journal.jsonl"), &import.world_id)?;
-        if !import.roles.is_empty() {
-            journal.append(&JournalEntry::TemplateRolesSet {
-                roles: import.roles.clone(),
-            })?;
-        }
-        for (key, value) in &import.state {
-            journal.append(&JournalEntry::KvSet {
-                key: key.clone(),
-                value: value.clone(),
-            })?;
-        }
-    }
-
-    // Opening re-checks every seeded entry against the store's bounds,
-    // so template state the world could not hold refuses here.
-    let admin = {
-        use rand::RngExt as _;
-        format!("{:032x}", rand::rng().random::<u128>())
-    };
-    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let service_admin = admin.clone();
-    let (service, _) = open_world(
-        dir,
-        &import.world_id,
-        WorldLimits::default(),
-        crate::world_limits::RuntimeLimits::default(),
-        move |handle| {
-            WorldService::new(handle, Some(service_admin))
-                .with_blob_store(blobs)
-                .with_module_trust_keys(trusted_keys)
-        },
-    )
-    .await
-    .context("open the new world")?;
-
-    let mut installed = Vec::new();
-    for bundle in &import.installs {
-        let identity = bundle.identity();
-        let (hash, _) = service
-            .install_bundle(Some(&admin), &bundle.to_bytes(), seed)
-            .await
-            .map_err(|error| {
-                anyhow::anyhow!(
-                    "install {}/{}@{}: {error}",
-                    identity.author,
-                    identity.name,
-                    identity.version
-                )
-            })?;
-        installed.push(hash);
-    }
-    // Stop the actor rather than only dropping the service, so its
-    // journal lock is released and the world can be opened again.
-    service
-        .world()
-        .shutdown()
-        .await
-        .context("close the world")?;
-
-    if !import.gaps.is_empty() {
-        let path = dir.join(TEMPLATE_GAPS_FILE);
-        let mut text = serde_json::to_vec_pretty(&import.gaps)?;
-        text.push(b'\n');
-        write_template_gaps(&path, &text)?;
-    }
-    Ok(TemplateWorld {
-        world_id: import.world_id.clone(),
-        installed,
-        gaps: import.gaps.clone(),
-        state_keys: import.state.keys().cloned().collect(),
-    })
-}
-
-/// What [`resume_template_world`] did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TemplateResume {
-    /// Module hashes installed from bundles that filled a gap.
-    pub installed: Vec<String>,
-    /// References still unresolved; [`TEMPLATE_GAPS_FILE`] now lists
-    /// exactly these, and is removed when none are left.
-    pub gaps: Vec<crate::program_bundle::ProgramIdentity>,
-}
-
-/// Finish a template-created world's recorded gaps from bundles the
-/// importer now holds (v1 record §5: a gap is resumable).
-///
-/// Each gap resolves exactly as at create time
-/// ([`crate::world_template::TemplateImport::resolve_gaps`]): only an
-/// exact identity match fills it, and the same version under another
-/// hash is refused as a provenance violation. Filled gaps install
-/// through [`WorldService::install_bundle`] with the world's trust list
-/// (`trusted_keys`). A world that already runs a program is refused,
-/// because an install would replace it.
-///
-/// # Errors
-///
-/// A directory with no recorded gaps, a world that already runs a
-/// program, a provenance violation, a bundle the install path refuses,
-/// and I/O failures.
-#[cfg(feature = "sandbox-exec")]
-pub async fn resume_template_world(
-    dir: &Path,
-    held: &[crate::program_bundle::ProgramBundle],
-    trusted_keys: Vec<[u8; 32]>,
-    seed: u64,
-) -> Result<TemplateResume> {
-    let gaps_path = dir.join(TEMPLATE_GAPS_FILE);
-    let text = std::fs::read(&gaps_path)
-        .with_context(|| format!("{} records no template gaps", dir.display()))?;
-    let gaps: Vec<crate::program_bundle::ProgramIdentity> = serde_json::from_slice(&text)
-        .with_context(|| format!("{} is corrupt", gaps_path.display()))?;
-    let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
-    let Some(JournalEntry::Created { world_id, .. }) = entries.first() else {
-        bail!("{} has no Created header", dir.display());
-    };
-    let mut import = crate::world_template::TemplateImport {
-        world_id: world_id.clone(),
-        roles: Vec::new(),
-        state: std::collections::BTreeMap::new(),
-        installs: Vec::new(),
-        gaps,
-    };
-    import.resolve_gaps(held)?;
-    if import.installs.is_empty() {
-        return Ok(TemplateResume {
-            installed: Vec::new(),
-            gaps: import.gaps,
-        });
-    }
-
-    let admin = {
-        use rand::RngExt as _;
-        format!("{:032x}", rand::rng().random::<u128>())
-    };
-    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let service_admin = admin.clone();
-    let (service, report) = open_world(
-        dir,
-        &import.world_id,
-        WorldLimits::default(),
-        crate::world_limits::RuntimeLimits::default(),
-        move |handle| {
-            WorldService::new(handle, Some(service_admin))
-                .with_blob_store(blobs)
-                .with_module_trust_keys(trusted_keys)
-        },
-    )
-    .await
-    .context("open the world")?;
-    if let Some(active) = report.module_hash {
-        bail!("the world already runs program {active}, and installing a gap would replace it");
-    }
-    let mut installed = Vec::new();
-    for bundle in &import.installs {
-        let identity = bundle.identity();
-        let (hash, _) = service
-            .install_bundle(Some(&admin), &bundle.to_bytes(), seed)
-            .await
-            .map_err(|error| {
-                anyhow::anyhow!(
-                    "install {}/{}@{}: {error}",
-                    identity.author,
-                    identity.name,
-                    identity.version
-                )
-            })?;
-        installed.push(hash);
-    }
-    // Stop the actor rather than only dropping the service, so its
-    // journal lock is released and the world can be opened again.
-    service
-        .world()
-        .shutdown()
-        .await
-        .context("close the world")?;
-
-    if import.gaps.is_empty() {
-        remove_template_gaps(&gaps_path)?;
-    } else {
-        let mut text = serde_json::to_vec_pretty(&import.gaps)?;
-        text.push(b'\n');
-        write_template_gaps(&gaps_path, &text)?;
-    }
-    Ok(TemplateResume {
-        installed,
-        gaps: import.gaps,
-    })
-}
-
-/// A durable world opened offline for one owner act on its program
-/// install (#8546): the service and the one-off admin secret it accepts.
-#[cfg(feature = "sandbox-exec")]
-struct OfflineWorld {
-    service: WorldService,
-    admin: String,
-}
-
-#[cfg(feature = "sandbox-exec")]
-impl OfflineWorld {
-    /// Open the world in `dir` with a fresh admin secret, trusting
-    /// `trusted_keys` for bundle installs. A world that a running host
-    /// holds is refused by the journal lock.
-    async fn open(dir: &Path, trusted_keys: Vec<[u8; 32]>) -> Result<Self> {
-        let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
-        let Some(JournalEntry::Created { world_id, .. }) = entries.first() else {
-            bail!("{} has no Created header", dir.display());
-        };
-        let admin = {
-            use rand::RngExt as _;
-            format!("{:032x}", rand::rng().random::<u128>())
-        };
-        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-        let service_admin = admin.clone();
-        let (service, _) = open_world(
-            dir,
-            world_id,
-            WorldLimits::default(),
-            crate::world_limits::RuntimeLimits::default(),
-            move |handle| {
-                WorldService::new(handle, Some(service_admin))
-                    .with_blob_store(blobs)
-                    .with_module_trust_keys(trusted_keys)
-            },
-        )
-        .await
-        .context("open the world")?;
-        Ok(Self { service, admin })
-    }
-
-    /// Stop the actor rather than only dropping the service, so its
-    /// journal lock is released and the world can be opened again.
-    async fn close(self) -> Result<()> {
-        self.service
-            .world()
-            .shutdown()
-            .await
-            .context("close the world")
-    }
-}
-
-/// Apply a program bundle update to a durable world on disk (#8546),
-/// offline: the same verification, envelope decision and carried-state
-/// upgrade as [`WorldService::update_bundle`]. Without `approved`, a
-/// pinned install or an out-of-envelope candidate returns
-/// [`crate::program_update::BundleUpdate::ApprovalRequired`] and changes
-/// nothing.
-///
-/// # Errors
-///
-/// The world cannot be opened or closed, or the update is refused or
-/// rolled back ([`crate::program_update::BundleUpdateError`]); every
-/// refusal leaves the running program and its install record as they
-/// were.
-#[cfg(feature = "sandbox-exec")]
-pub async fn update_world_program(
-    dir: &Path,
-    bundle: &[u8],
-    trusted_keys: Vec<[u8; 32]>,
-    seed: u64,
-    approved: bool,
-) -> Result<crate::program_update::BundleUpdate> {
-    let world = OfflineWorld::open(dir, trusted_keys).await?;
-    let result = world
-        .service
-        .update_bundle(Some(&world.admin), bundle, seed, approved)
-        .await;
-    world.close().await?;
-    Ok(result?)
-}
-
-/// Change how a durable world's bundle install follows later versions
-/// (#8546), offline and journaled. Returns whether the policy changed.
-///
-/// # Errors
-///
-/// The world cannot be opened or closed, runs no bundle install, or the
-/// journal write fails.
-#[cfg(feature = "sandbox-exec")]
-pub async fn set_world_install_policy(
-    dir: &Path,
-    policy: crate::world::InstallPolicy,
-) -> Result<bool> {
-    let world = OfflineWorld::open(dir, Vec::new()).await?;
-    let result = world
-        .service
-        .set_install_policy(Some(&world.admin), policy)
-        .await;
-    world.close().await?;
-    result
-}
-
-/// What a durable world's bundle install is and which offered records
-/// are later releases of its line (#8546), offline. Changes nothing.
-///
-/// # Errors
-///
-/// The world cannot be opened or closed, or runs no bundle install.
-#[cfg(feature = "sandbox-exec")]
-pub async fn discover_world_updates(
-    dir: &Path,
-    offered: &[crate::program_bundle::BundleRecord],
-) -> Result<(
-    crate::world::BundleProvenance,
-    crate::program_update::Discovery,
-)> {
-    let world = OfflineWorld::open(dir, Vec::new()).await?;
-    let installed = world.service.active_bundle_provenance().await;
-    let discovery = world.service.discover_updates(offered).await;
-    world.close().await?;
-    let discovery = discovery?;
-    let installed = installed.ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
-    Ok((installed, discovery))
-}
-
 /// One bundle install a world's journal records (#8546).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BundleInstallRecord {
@@ -2334,13 +2234,162 @@ async fn restore_program(
     .context("program restore task")?
 }
 
+/// Signing domain of the world-journal admission carrier (P-WR-03,
+/// issue #10192): the payload is the UTF-8 JSON encoding of one
+/// [`JournalEntry`].
+pub const WORLD_JOURNAL_DOMAIN: &str = "id/worlds/journal";
+
+/// World journal append ingress routed through the fixed admission
+/// pipeline (P-WR-03, issue #10192).
+///
+/// The carrier gate enforces domain separation and JSON decoding of
+/// [`JournalEntry`] before any prepare hook runs or any replay-ledger
+/// entry is written; the commit step appends the entry to the target
+/// [`WorldJournal`] (such as [`FileJournal`]).
+pub struct WorldJournalAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for WorldJournalAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJournalAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WorldJournalAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`WORLD_JOURNAL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`JournalEntry`] carrier through the fixed
+    /// pipeline and appends it to `journal` at commit time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_append<J: WorldJournal>(
+        &self,
+        journal: &mut J,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+    ) -> Result<WorldJournalAdmissionOutcome, LifecycleRejection> {
+        let entry = check_journal_carrier(envelope)?;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                journal
+                    .append(&entry)
+                    .map_err(|err| format!("world journal append failed: {err}"))
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => Ok(WorldJournalAdmissionOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+                entry,
+            }),
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(WorldJournalAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed world-journal append admission.
+#[derive(Debug)]
+pub enum WorldJournalAdmissionOutcome {
+    /// The entry was appended to the journal in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded journal entry that was appended.
+        entry: JournalEntry,
+    },
+    /// The operation was already committed earlier; no hook ran and
+    /// nothing was appended again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_journal_carrier(envelope: &Envelope) -> Result<JournalEntry, LifecycleRejection> {
+    if envelope.body.domain != WORLD_JOURNAL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the world-journal carrier domain",
+            },
+        )));
+    }
+    serde_json::from_slice::<JournalEntry>(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable world JournalEntry JSON payload",
+        }))
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     use tempfile::TempDir;
 
+    #[cfg(feature = "sandbox-exec")]
+    use super::template::{
+        remove_template_gaps, remove_template_gaps_with_dir_sync, write_template_gaps,
+        write_template_gaps_with_dir_sync,
+    };
     use super::*;
     use crate::world::{Authority, CapabilityBounds, FileScope, Isolation, WorldScopes};
     use crate::world_limits::RuntimeLimits;
@@ -4753,6 +4802,858 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn function_runtime_production_open_reconciles_interrupted_delivery() {
+        // Oracle: the private write-ahead state table. Prepare and orphan-stamp
+        // states recover exactly one public intent; delivered/clean states do
+        // not redeliver. A second production open must leave the count at one.
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+
+        for stage in ["prepared", "orphan_stamp", "delivered", "clean"] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("journal.jsonl");
+            let id = "function-recovery";
+            // Explicitly exercise relaxed append acknowledgement: the private
+            // checkpoint must force source/result journal sync itself.
+            let (mut journal, entries) =
+                FileJournal::open_with_ack_mode(&path, id, JournalAckMode::Async).unwrap();
+            let mut core = WorldCore::restore(id, WorldLimits::default(), entries)
+                .unwrap()
+                .core;
+            let source = JournalEntry::System {
+                event: WorldEvent {
+                    sequence: 0,
+                    participant_id: 0,
+                    kind: WorldEventKind::System {
+                        event: serde_json::json!({"cap": "time.tick", "now": 123, "interval": 20})
+                            .to_string(),
+                    },
+                },
+            };
+            let stamp = core.append_stamp();
+            journal.append_batch(&[stamp.clone(), source]).unwrap();
+            core.note_append_stamp(&stamp);
+            let driver = FunctionTickDriver::new(FunctionHost::new(
+                crate::sandbox::SandboxLimits::default(),
+            ));
+            let mut resolver = IntentResolver::new(7);
+            let intent_tick = resolver.close();
+            let text = serde_json::json!({"cap": "world.intent.tick", "tick": 7,
+                "intent_tick": intent_tick, "function_submissions": []})
+            .to_string();
+            let prepared_at = journal.function_tick_position().unwrap();
+            save_function_tick_runtime(
+                dir.path(),
+                &driver,
+                &resolver,
+                prepared_at,
+                Some(text.clone()),
+            )
+            .unwrap();
+            if stage != "prepared" {
+                journal.append(&core.append_stamp()).unwrap();
+            }
+            if stage == "delivered" || stage == "clean" {
+                journal
+                    .append(&JournalEntry::System {
+                        event: WorldEvent {
+                            sequence: 0,
+                            participant_id: 0,
+                            kind: WorldEventKind::System {
+                                event: text.clone(),
+                            },
+                        },
+                    })
+                    .unwrap();
+            }
+            if stage == "clean" {
+                let position = journal.function_tick_position().unwrap();
+                save_function_tick_runtime(dir.path(), &driver, &resolver, position, None).unwrap();
+            }
+            drop(journal); // Simulate interruption without the clear step.
+            for _ in 0..2 {
+                let (opened, _) = open_world(
+                    dir.path(),
+                    id,
+                    WorldLimits::default(),
+                    RuntimeLimits::default(),
+                    service(None),
+                )
+                .await
+                .unwrap();
+                opened.world().shutdown().await.unwrap();
+                drop(opened);
+                let (mut journal, _) = FileJournal::open(&path, id).unwrap();
+                let runtime = load_function_tick_runtime(
+                    dir.path(),
+                    crate::sandbox::SandboxLimits::default(),
+                    &mut journal,
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(runtime.resolver.open_tick(), 8, "{stage}");
+                assert!(runtime.pending_intent.is_none(), "{stage}");
+                let entries = read_journal_entries(&path).unwrap();
+                let count = entries
+                    .iter()
+                    .filter(|entry| {
+                        matches!(entry, JournalEntry::System { event }
+                    if event.kind == (WorldEventKind::System { event: text.clone() }))
+                    })
+                    .count();
+                assert_eq!(
+                    count, 1,
+                    "{stage}: recovery must not lose or duplicate the saved intent"
+                );
+                assert!(
+                    !std::fs::read_to_string(&path)
+                        .unwrap()
+                        .contains("tail_hash")
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn function_runtime_installed_guest_recovers_intent_exactly_once() {
+        // Oracle: the write-ahead recovery state table, observed through an
+        // installed guest rather than only journal contents. Its ASCII counter
+        // increments only on world.intent.tick. Every crash cut must produce
+        // exactly one guest effect, including after a second production reopen.
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_compile::FunctionBinding;
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+
+        // Real Wasm ABI guest: scan system-event bytes for the intent tag.
+        // No subscriptions/timers: crash positions are deterministic, not sleeps.
+        let wasm = wat::parse_str(
+            r#"
+            (module
+              (memory (export "memory") 1)
+              (data (i32.const 64) "world.intent.tick")
+              (global $heap (mut i32) (i32.const 4096))
+              (func (export "plaza_alloc") (param $n i32) (result i32)
+                (local $p i32)
+                (local.set $p (global.get $heap))
+                (global.set $heap (i32.add (global.get $heap) (local.get $n)))
+                (local.get $p))
+              (func (export "plaza_free") (param i32 i32))
+              (func (export "plaza_init") (param i64) (result i32)
+                (i32.store8 (i32.const 16) (i32.const 48)) (i32.const 16))
+              (func (export "plaza_update")
+                (param $m i32) (param $who i32) (param $p i32) (param $n i32)
+                (result i32) (local $i i32) (local $j i32)
+                (block $done (loop $scan
+                  (br_if $done (i32.gt_u (i32.add (local.get $i) (i32.const 17)) (local.get $n)))
+                  (local.set $j (i32.const 0))
+                  (block $mismatch (loop $compare
+                    (br_if $mismatch (i32.ne
+                      (i32.load8_u (i32.add (i32.add (local.get $p) (local.get $i)) (local.get $j)))
+                      (i32.load8_u (i32.add (i32.const 64) (local.get $j)))))
+                    (local.set $j (i32.add (local.get $j) (i32.const 1)))
+                    (br_if $compare (i32.lt_u (local.get $j) (i32.const 17)))
+                    (i32.store8 (local.get $m) (i32.add (i32.load8_u (local.get $m)) (i32.const 1)))
+                    (br $done)))
+                  (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                  (br $scan)))
+                (local.get $m))
+              (func (export "plaza_view") (param $m i32) (result i32) (local.get $m))
+              (func (export "plaza_out_len") (result i32) (i32.const 1))
+              (func (export "plaza_snapshot") (param $m i32) (result i32) (local.get $m))
+              (func (export "plaza_restore") (param $p i32) (param $n i32) (result i32)
+                (if (i32.ne (local.get $n) (i32.const 1)) (then unreachable))
+                (i32.store8 (i32.const 16) (i32.load8_u (local.get $p))) (i32.const 16)))
+        "#,
+        )
+        .unwrap();
+        let hash = module_hash(&wasm);
+        let make = || {
+            let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+            move |handle| WorldService::new(handle, Some("admin".to_owned())).with_blob_store(blobs)
+        };
+
+        for stage in ["prepared", "orphan_stamp", "delivered", "clean"] {
+            let dir = TempDir::new().unwrap();
+            let id = "installed-function-recovery";
+            let open = || {
+                open_world(
+                    dir.path(),
+                    id,
+                    WorldLimits::default(),
+                    RuntimeLimits::default(),
+                    make(),
+                )
+            };
+            let (svc, _) = open().await.unwrap();
+            svc.install_wasm(Some("admin"), wasm.clone(), 0, &hash)
+                .await
+                .unwrap();
+            let (_, viewer) = svc
+                .world()
+                .issue("viewer", WorldScopes::GUEST)
+                .await
+                .unwrap();
+            assert_eq!(view(&svc, &viewer).await, "0");
+            svc.world().shutdown().await.unwrap();
+            drop(svc);
+
+            let path = dir.path().join("journal.jsonl");
+            let (mut journal, entries) =
+                FileJournal::open_with_ack_mode(&path, id, JournalAckMode::Async).unwrap();
+            let mut core = WorldCore::restore(id, WorldLimits::default(), entries)
+                .unwrap()
+                .core;
+            let stamp = core.append_stamp();
+            journal.append_batch(&[stamp.clone(), JournalEntry::System { event: WorldEvent {
+                sequence: 0, participant_id: 0, kind: WorldEventKind::System {
+                    event: serde_json::json!({"cap": "time.tick", "now": 123, "interval": 20}).to_string()
+                }
+            }}]).unwrap();
+            core.note_append_stamp(&stamp);
+
+            // Include a real persisted function artifact and mapped binding;
+            // open_world must restore it, not just an empty resolver sidecar.
+            let interface = named_interface("counter", "counter-u32");
+            let mut driver = FunctionTickDriver::new(FunctionHost::new(
+                crate::sandbox::SandboxLimits::default(),
+            ));
+            driver
+                .host_mut()
+                .set_expectation("alice", FunctionBinding::expecting(&interface));
+            driver
+                .host_mut()
+                .publish(
+                    "alice",
+                    "counter",
+                    &artifact(interface, counter(1, Fault::Healthy)),
+                    0,
+                )
+                .unwrap();
+            driver.host_mut().tick_boundary("alice", "counter");
+            driver.bind("alice", "counter");
+            let mut resolver = IntentResolver::new(7);
+            let text = serde_json::json!({"cap": "world.intent.tick", "tick": 7,
+                "intent_tick": resolver.close(), "function_submissions": []})
+            .to_string();
+            let position = journal.function_tick_position().unwrap();
+            save_function_tick_runtime(
+                dir.path(),
+                &driver,
+                &resolver,
+                position,
+                Some(text.clone()),
+            )
+            .unwrap();
+            if stage != "prepared" {
+                journal.append(&core.append_stamp()).unwrap();
+            }
+            if stage == "delivered" || stage == "clean" {
+                journal
+                    .append(&JournalEntry::System {
+                        event: WorldEvent {
+                            sequence: 0,
+                            participant_id: 0,
+                            kind: WorldEventKind::System {
+                                event: text.clone(),
+                            },
+                        },
+                    })
+                    .unwrap();
+            }
+            if stage == "clean" {
+                let position = journal.function_tick_position().unwrap();
+                save_function_tick_runtime(dir.path(), &driver, &resolver, position, None).unwrap();
+            }
+            drop(journal);
+            for reopen in 0..2 {
+                let (svc, report) = open().await.unwrap();
+                assert_eq!(report.program_error, None, "{stage}/{reopen}");
+                assert_eq!(report.module_hash.as_deref(), Some(hash.as_str()));
+                assert_eq!(
+                    view(&svc, &viewer).await,
+                    "1",
+                    "{stage}/{reopen}: guest must consume the intent exactly once"
+                );
+                svc.world().shutdown().await.unwrap();
+                drop(svc);
+                let (mut journal, entries) = FileJournal::open(&path, id).unwrap();
+                assert_eq!(
+                    entries
+                        .iter()
+                        .filter(|entry| matches!(entry, JournalEntry::System { event }
+                    if event.kind == (WorldEventKind::System { event: text.clone() })))
+                        .count(),
+                    1
+                );
+                let runtime = load_function_tick_runtime(
+                    dir.path(),
+                    crate::sandbox::SandboxLimits::default(),
+                    &mut journal,
+                )
+                .unwrap()
+                .unwrap();
+                assert!(runtime.pending_intent.is_none());
+                assert_eq!(runtime.resolver.open_tick(), 8);
+                assert_eq!(runtime.driver.checkpoint_modules().len(), 1);
+            }
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn function_runtime_production_open_refuses_unprepared_or_conflicting_tick() {
+        // Oracle: the protocol refuses an unmatched source tick or any effect
+        // replacing a prepared intent; it never guesses by rerunning functions.
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+        for pending in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("journal.jsonl");
+            let id = "function-gap";
+            let (mut journal, entries) = FileJournal::open(&path, id).unwrap();
+            let core = WorldCore::restore(id, WorldLimits::default(), entries)
+                .unwrap()
+                .core;
+            let driver = FunctionTickDriver::new(FunctionHost::new(
+                crate::sandbox::SandboxLimits::default(),
+            ));
+            let mut resolver = IntentResolver::new(7);
+            let text = pending.then(|| {
+                serde_json::json!({"cap": "world.intent.tick", "intent_tick": resolver.close()})
+                    .to_string()
+            });
+            let position = journal.function_tick_position().unwrap();
+            save_function_tick_runtime(dir.path(), &driver, &resolver, position, text).unwrap();
+            journal.append_batch(&[core.append_stamp(), JournalEntry::System { event: WorldEvent {
+                sequence: 0, participant_id: 0, kind: WorldEventKind::System {
+                    event: serde_json::json!({"cap": "time.tick", "interval": 20, "now": 1}).to_string()
+                }
+            }}]).unwrap();
+            drop(journal);
+            let before = std::fs::read(&path).unwrap();
+            let result = open_world(
+                dir.path(),
+                id,
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                service(None),
+            )
+            .await;
+            assert!(
+                result.is_err(),
+                "pending={pending}: ambiguous history must fail closed"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[cfg(all(feature = "sandbox-exec", unix))]
+    #[tokio::test]
+    async fn function_source_submission_updates_live_binding_and_preserves_prior_on_failure() {
+        // Oracle: #5964 publish-then-swap contract. A real actor's next tick
+        // activates server output; counter deltas identify the callable version.
+        // The compiler fixture tests orchestration, not Roc language correctness.
+        use crate::sandbox::SandboxLimits;
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_compile::{Compiler, FunctionBinding, FunctionShape, FunctionSpec};
+        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_host::{CallOutcome, FunctionHost};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Duration;
+
+        // The live actor owns the exclusive journal writer lock. Read its
+        // committed private checkpoint after a command barrier instead of
+        // opening a second journal writer merely to observe the function host.
+        fn observed_driver(dir: &Path) -> FunctionTickDriver {
+            let saved: FunctionTickRuntimeSidecar =
+                serde_json::from_slice(&function_publication_checkpoint(dir).unwrap()).unwrap();
+            FunctionTickDriver::from_checkpoint(SandboxLimits::default(), saved.driver, |hash| {
+                std::fs::read(
+                    function_tick_module_path(&dir.join(FUNCTION_TICK_MODULE_DIR), hash).ok()?,
+                )
+                .ok()
+            })
+            .unwrap()
+        }
+
+        struct Ticker(tokio::sync::mpsc::UnboundedSender<()>);
+        impl WorldProgram for Ticker {
+            fn wants(&mut self) -> Result<Option<String>> {
+                Ok(Some(r#"{"v":1,"subscribe":["time.tick:20"]}"#.to_owned()))
+            }
+            fn function_view(&mut self, _: &str, _: &str) -> Vec<u8> {
+                b"tick".to_vec()
+            }
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                if let WorldEventKind::System { event } = &event.kind {
+                    if event.contains("world.intent.tick") {
+                        let _ = self.0.send(());
+                    }
+                }
+                Ok(())
+            }
+        }
+        let dir = TempDir::new().unwrap();
+        let tool = TempDir::new().unwrap();
+        let platform = tool.path().join("platform");
+        std::fs::create_dir_all(platform.join("targets/wasm32")).unwrap();
+        std::fs::write(platform.join("platform.roc"), "platform fixture").unwrap();
+        std::fs::write(platform.join("targets/wasm32/host.wasm"), b"fixture host").unwrap();
+        std::fs::write(tool.path().join("two.wasm"), counter(2, Fault::Healthy)).unwrap();
+        std::fs::write(
+            tool.path().join("bad.wasm"),
+            counter(9, Fault::RestoreTraps),
+        )
+        .unwrap();
+        let roc = tool.path().join("roc");
+        // The compiler runs with a cleared environment, so the fixture
+        // names its tools by absolute path. They are looked up on this
+        // process's PATH: the Nix build sandbox has no /bin/cat or
+        // /bin/cp, and a fixture that silently copied nothing made the
+        // compile read a missing module.
+        let tool_path = |name: &str| {
+            std::env::var_os("PATH")
+                .and_then(|path| {
+                    std::env::split_paths(&path)
+                        .map(|dir| dir.join(name))
+                        .find(|candidate| candidate.is_file())
+                })
+                .unwrap_or_else(|| std::path::Path::new("/bin").join(name))
+        };
+        std::fs::write(
+            &roc,
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = version ]; then echo fixture-compiler; exit 0; fi
+case "$({cat} main.roc)" in
+  *compile-fails*) echo source-refused >&2; exit 1;;
+  *restore-fails*) module='{tool}/bad.wasm';;
+  *) module='{tool}/two.wasm';;
+esac
+for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}}" || exit 1;; esac; done
+"#,
+                cat = tool_path("cat").display(),
+                cp = tool_path("cp").display(),
+                tool = tool.path().display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&roc, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let compiler = Compiler::new(platform, roc.to_str().unwrap().to_owned()).unwrap();
+        let spec = |marker: &str| FunctionSpec {
+            function: "counter".to_owned(),
+            files: vec![(
+                "main.roc".to_owned(),
+                format!("app [program] {{ pf: platform \"platform.roc\" }}\n# {marker}\n"),
+            )],
+            seed: 0,
+            granted: vec![],
+            shape: FunctionShape {
+                input: "Str".to_owned(),
+                output: "U32".to_owned(),
+                state_schema: "counter-u32".to_owned(),
+            },
+        };
+        let mut core = WorldCore::new(
+            "source-live",
+            WorldLimits {
+                min_tick_ms: 20,
+                ..WorldLimits::default()
+            },
+        )
+        .unwrap();
+        core.ledger
+            .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
+        let (journal, _) =
+            FileJournal::open(&dir.path().join("journal.jsonl"), "source-live").unwrap();
+        let (tx, mut ticks) = tokio::sync::mpsc::unbounded_channel();
+        let handle =
+            WorldHandle::spawn_durable(core, Box::new(Ticker(tx)), Some(Box::new(journal)));
+        let svc = WorldService::new(handle, Some("admin".to_owned())).with_compiler(compiler);
+        let interface = named_interface("counter", "counter-u32");
+        let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+        driver
+            .host_mut()
+            .set_expectation("alice", FunctionBinding::expecting(&interface));
+        driver
+            .host_mut()
+            .publish(
+                "alice",
+                "counter",
+                &artifact(interface, counter(1, Fault::Healthy)),
+                0,
+            )
+            .unwrap();
+        driver.host_mut().tick_boundary("alice", "counter");
+        driver.bind("alice", "counter");
+        svc.world()
+            .install_function_tick_runtime(driver, IntentResolver::new(1))
+            .await
+            .unwrap();
+        let before_install = svc.world().active_install().await.unwrap();
+        assert!(
+            svc.compile_and_publish_function(Some("wrong"), "alice", &spec("two"))
+                .await
+                .is_err()
+        );
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "bob", &spec("two"))
+                .await
+                .is_err()
+        );
+        // Red before implementation: the old server has no source publication path.
+        svc.compile_and_publish_function(Some("admin"), "alice", &spec("two"))
+            .await
+            .unwrap();
+        // No participant presence yet: publication cannot activate before a tick.
+        let mut pending_driver = observed_driver(dir.path());
+        assert!(
+            pending_driver
+                .host()
+                .registry()
+                .pending("alice", "counter")
+                .is_some()
+        );
+        let mut old_call = || match pending_driver.host_mut().call("alice", "counter", b"tick") {
+            CallOutcome::Returned { output, .. } => u32::from_le_bytes(output.try_into().unwrap()),
+            other => panic!("before tick: {other:?}"),
+        };
+        let first = old_call();
+        assert_eq!(
+            old_call() - first,
+            1,
+            "pending code must not be callable before the tick"
+        );
+        drop(pending_driver);
+        // Refusals cannot supersede the already pending healthy candidate.
+        let mut widened = spec("two");
+        widened.granted.push("http.fetch".to_owned());
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "alice", &widened)
+                .await
+                .is_err()
+        );
+        let mut mismatch = spec("two");
+        mismatch.shape.state_schema = "another-schema".to_owned();
+        assert!(
+            svc.compile_and_publish_function(Some("admin"), "alice", &mismatch)
+                .await
+                .is_err()
+        );
+        let modules = dir.path().join(FUNCTION_TICK_MODULE_DIR);
+        let saved_modules = dir.path().join("saved-function-modules");
+        let sidecar_before = function_publication_checkpoint(dir.path()).unwrap();
+        std::fs::rename(&modules, &saved_modules).unwrap();
+        std::fs::write(&modules, b"placement fault").unwrap();
+        let refused = svc
+            .compile_and_publish_function(Some("admin"), "alice", &spec("restore-fails"))
+            .await;
+        assert!(refused.unwrap_err().contains("place function artifact"));
+        assert_eq!(
+            function_publication_checkpoint(dir.path()).unwrap(),
+            sidecar_before
+        );
+        std::fs::remove_file(&modules).unwrap();
+        std::fs::rename(&saved_modules, &modules).unwrap();
+        for marker in ["healthy", "compile-fails", "restore-fails"] {
+            if marker != "healthy" {
+                let result = svc
+                    .compile_and_publish_function(Some("admin"), "alice", &spec(marker))
+                    .await;
+                assert_eq!(result.is_err(), marker == "compile-fails");
+            }
+            // Presence is currently off and the previous command barrier
+            // completed: discard older tick notifications before this window.
+            while ticks.try_recv().is_ok() {}
+            svc.world().presence(1, true).await;
+            tokio::time::timeout(Duration::from_secs(5), ticks.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            svc.world().presence(1, false).await;
+            // A command round trip is a barrier after tick persistence.
+            assert_eq!(svc.world().active_install().await.unwrap(), before_install);
+            let mut observed = observed_driver(dir.path());
+            assert!(
+                observed
+                    .host()
+                    .registry()
+                    .pending("alice", "counter")
+                    .is_none(),
+                "{marker}: candidate must have crossed the activation boundary"
+            );
+            let mut call = || match observed.host_mut().call("alice", "counter", b"tick") {
+                CallOutcome::Returned { output, .. } => {
+                    u32::from_le_bytes(output.try_into().unwrap())
+                }
+                other => panic!("{marker}: {other:?}"),
+            };
+            let first = call();
+            assert_eq!(
+                call() - first,
+                2,
+                "{marker}: prior callable must survive failure"
+            );
+        }
+        svc.world().shutdown().await.unwrap();
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn world_actor_function_runtime_survives_restart() {
+        // Oracle: the function tick state machine's contract from #5964
+        // §3.2/§4. After one successful call and one trap, a strike limit
+        // of one suspends the binding. A durable restart must restore that
+        // suspension and resolver tick position: the next actor tick is 3,
+        // the function view is not called again, and the journal contains
+        // exactly one resolved function tick per delivered time tick.
+        use crate::sandbox::SandboxLimits;
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_compile::FunctionBinding;
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+        use std::time::Duration;
+
+        const WORLD_ID: &str = "function-runtime-restart";
+
+        struct Probe {
+            views: Arc<AtomicUsize>,
+            intent_ticks: Arc<Mutex<Vec<u64>>>,
+        }
+
+        impl WorldProgram for Probe {
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                let WorldEventKind::System { event } = &event.kind else {
+                    return Ok(());
+                };
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(event) else {
+                    return Ok(());
+                };
+                if value["cap"] == "world.intent.tick"
+                    && let Some(tick) = value["intent_tick"]["tick_id"].as_u64()
+                {
+                    self.intent_ticks.lock().unwrap().push(tick);
+                }
+                Ok(())
+            }
+
+            fn wants(&mut self) -> Result<Option<String>> {
+                Ok(Some(
+                    serde_json::json!({"v": 1, "subscribe": ["time.tick:20"]}).to_string(),
+                ))
+            }
+
+            fn function_view(&mut self, user: &str, binding: &str) -> Vec<u8> {
+                assert_eq!((user, binding), ("alice", "counter"));
+                if self.views.fetch_add(1, Ordering::SeqCst) == 1 {
+                    Vec::new()
+                } else {
+                    b"tick".to_vec()
+                }
+            }
+        }
+
+        fn program(
+            views: Arc<AtomicUsize>,
+            intent_ticks: Arc<Mutex<Vec<u64>>>,
+        ) -> Box<dyn WorldProgram> {
+            Box::new(Probe {
+                views,
+                intent_ticks,
+            })
+        }
+
+        fn driver() -> FunctionTickDriver {
+            let interface = named_interface("counter", "counter-u32");
+            let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            driver.set_strike_limit(1);
+            driver
+                .host_mut()
+                .set_expectation("alice", FunctionBinding::expecting(&interface));
+            driver
+                .host_mut()
+                .publish(
+                    "alice",
+                    "counter",
+                    &artifact(interface, counter(1, Fault::UpdateTrapsOnEmpty)),
+                    0,
+                )
+                .unwrap();
+            let _ = driver.host_mut().tick_boundary("alice", "counter");
+            driver.bind("alice", "counter");
+            driver
+        }
+
+        let dir = TempDir::new().unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
+        let views = Arc::new(AtomicUsize::new(0));
+        let intent_ticks = Arc::new(Mutex::new(Vec::new()));
+        let limits = WorldLimits {
+            min_tick_ms: 20,
+            ..WorldLimits::default()
+        };
+        let mut core = WorldCore::new(WORLD_ID, limits.clone()).unwrap();
+        core.ledger
+            .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
+        let (journal, _) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
+        let mut live = crate::world::WorldActor::for_test(
+            core,
+            program(views.clone(), intent_ticks.clone()),
+            Some(Box::new(journal)),
+        );
+        live.after_change().await;
+        let (reply, response) = tokio::sync::oneshot::channel();
+        live.handle(crate::world::WorldCommand::InstallFunctionTickRuntime {
+            driver: driver(),
+            resolver: IntentResolver::new(1),
+            reply,
+        })
+        .await;
+        response.await.unwrap().unwrap();
+        live.handle(crate::world::WorldCommand::Presence {
+            participant: 1,
+            joined: true,
+        })
+        .await;
+        for _ in 0..2 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            live.fire_ticks().await;
+        }
+        assert_eq!(views.load(Ordering::SeqCst), 2);
+        assert_eq!(*intent_ticks.lock().unwrap(), [1, 2]);
+        let interface = named_interface("counter", "counter-u32");
+        live.function_tick_driver
+            .as_mut()
+            .unwrap()
+            .host_mut()
+            .publish(
+                "alice",
+                "counter",
+                &artifact(interface, counter(2, Fault::Healthy)),
+                0,
+            )
+            .unwrap();
+        live.persist_function_tick_runtime().unwrap();
+        drop(live);
+
+        let (journal, entries) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
+        let mut restored = WorldCore::restore(WORLD_ID, limits, entries).unwrap();
+        restored
+            .core
+            .ledger
+            .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
+        let mut reopened = crate::world::WorldActor::for_test(
+            restored.core,
+            program(views.clone(), intent_ticks.clone()),
+            Some(Box::new(journal)),
+        );
+        reopened.after_change().await;
+        reopened
+            .handle(crate::world::WorldCommand::Presence {
+                participant: 1,
+                joined: true,
+            })
+            .await;
+        let restored_checkpoint = serde_json::to_value(
+            reopened
+                .function_tick_driver
+                .as_ref()
+                .expect("actor restored its function mapper")
+                .checkpoint(),
+        )
+        .unwrap();
+        assert_eq!(restored_checkpoint["strike_limit"], 1);
+        assert_eq!(restored_checkpoint["bindings"][0]["record"]["strikes"], 1);
+        assert_eq!(
+            restored_checkpoint["bindings"][0]["record"]["suspended"],
+            true
+        );
+        assert_eq!(
+            restored_checkpoint["host"]["bindings"][0]["active"]["version"],
+            1
+        );
+        assert!(restored_checkpoint["host"]["bindings"][0]["active"]["last_good"].is_array());
+        assert_eq!(
+            restored_checkpoint["host"]["bindings"][0]["pending"]["version"],
+            2
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        reopened.fire_ticks().await;
+        assert_eq!(
+            *intent_ticks.lock().unwrap(),
+            [1, 2, 3],
+            "a restart resumes at the next resolver tick without duplicate delivery"
+        );
+        assert_eq!(
+            views.load(Ordering::SeqCst),
+            3,
+            "the restored pending version activates and invokes the binding once"
+        );
+        let resumed =
+            serde_json::to_value(reopened.function_tick_driver.as_ref().unwrap().checkpoint())
+                .unwrap();
+        assert_eq!(resumed["host"]["bindings"][0]["active"]["version"], 2);
+        assert_eq!(
+            resumed["host"]["bindings"][0]["active"]["last_good"],
+            serde_json::json!([3, 0, 0, 0]),
+            "the pending module resumes from the active version's last-good snapshot"
+        );
+        let journal_text = std::fs::read_to_string(&journal_path).unwrap();
+        assert!(journal_text.contains("world.intent.tick"));
+        assert!(
+            !journal_text.contains("function_tick_runtime") && !journal_text.contains("last_good"),
+            "private runtime checkpoints stay out of the participant-visible journal"
+        );
+        let (module_hash, module_bytes) = reopened
+            .function_tick_driver
+            .as_ref()
+            .unwrap()
+            .checkpoint_modules()
+            .into_iter()
+            .next()
+            .unwrap();
+        let module_path = dir
+            .path()
+            .join(FUNCTION_TICK_MODULE_DIR)
+            .join(format!("{module_hash}.wasm"));
+        std::fs::remove_file(&module_path).unwrap();
+        assert!(
+            load_function_tick_runtime(
+                dir.path(),
+                SandboxLimits::default(),
+                reopened.journal.as_mut().unwrap().as_mut()
+            )
+            .is_err(),
+            "restore refuses a missing content-addressed function module"
+        );
+        std::fs::write(&module_path, b"mismatched module bytes").unwrap();
+        assert!(
+            load_function_tick_runtime(
+                dir.path(),
+                SandboxLimits::default(),
+                reopened.journal.as_mut().unwrap().as_mut()
+            )
+            .is_err(),
+            "restore refuses module bytes that do not match their checkpoint hash"
+        );
+        std::fs::write(&module_path, module_bytes).unwrap();
+        drop(reopened);
+    }
+
     #[tokio::test]
     async fn sharing_settings_survive_a_restart() {
         let dir = TempDir::new().unwrap();
@@ -6113,6 +7014,7 @@ mod offline_update_tests {
     use ed25519_dalek::SigningKey;
     use tempfile::TempDir;
 
+    use super::template::OfflineWorld;
     use super::*;
     use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
     use crate::program_update::{BundleUpdate, BundleUpdateError};

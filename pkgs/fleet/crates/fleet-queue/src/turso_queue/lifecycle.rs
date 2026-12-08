@@ -2701,10 +2701,7 @@ mod reprioritize_tests {
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
             assert!(
-                out["error"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("priority"),
+                out["error"].as_str().unwrap_or("").contains("priority"),
                 "{bad}: {out}"
             );
         }
@@ -5269,6 +5266,77 @@ mod task_resolution_tests {
         assert_eq!(routed.len(), 1, "{routed:?}");
         let detail: Value = serde_json::from_str(routed[0]["detail"].as_str().unwrap()).unwrap();
         assert_eq!(detail["follow_on_task_id"], json!(holder_id));
+    }
+
+    #[test]
+    fn triage_completion_follow_on_matches_same_queue_dispatch_suffixed_key_20632() {
+        // #20632 oracle (the #13879 pattern): the live work for the
+        // issue sits in the SAME queue under a dispatch-suffixed
+        // dedupe key, so the base-key follow-on must route to it
+        // instead of inserting a duplicate follow-on row.
+        let (t, _) = fake_backend();
+        let issue = 27632;
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        let holder = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": fix}));
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+    }
+
+    #[test]
+    fn enqueue_base_key_filing_absorbed_by_dispatch_key_holder_20667() {
+        // #20667 oracle (follow-on to #20632): a live task holds the
+        // work under a dispatch-suffixed dedupe key and its packet
+        // yields no work identity (the documented dedupe exemption —
+        // dispatcher-shaped packets likewise yield none). A base-key
+        // filing of the same work must be absorbed by that holder at
+        // ENQUEUE time: no duplicate row, and the envelope names the
+        // key-variant match.
+        let (t, _) = fake_backend();
+        let issue = 20667;
+        let mut dispatch = packet(issue);
+        dispatch["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        dispatch["payload"]["dedupe_exempt"] = json!(true);
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": dispatch}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let filing = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(issue)}));
+        assert_eq!(filing["ok"], true, "{filing}");
+        assert_eq!(filing["row"]["id"], json!(holder_id), "{filing}");
+        assert_eq!(
+            filing["dedupe_match"]["rule"],
+            json!("dedupe_key_dispatch_variant"),
+            "{filing}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
     }
 
     #[test]
