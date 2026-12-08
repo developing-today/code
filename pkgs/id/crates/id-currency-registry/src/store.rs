@@ -25,6 +25,19 @@ pub struct Allocation {
     pub owner_ref: String,
 }
 
+/// A stable read of the currency-registry rows that a gateway replays
+/// against its durable intent log. Factory account rows are deliberately
+/// outside this projection: the gateway intent log does not own them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CurrencyRegistrySnapshot {
+    /// Currency ledger allocations, ordered by ledger id.
+    pub allocations: Vec<Allocation>,
+    /// All currency rows, ordered by currency id.
+    pub currencies: Vec<CurrencyRecord>,
+    /// Grants for currency ledgers, ordered by ledger, role, and account.
+    pub grants: Vec<IssuerGrant>,
+}
+
 /// A store failure. Each variant mirrors a constraint in migration
 /// `0001`, named so a caller can tell a uniqueness rejection (a
 /// verdict about the request) from an unknown reference.
@@ -35,6 +48,9 @@ pub enum StoreError {
     /// A `currency_id` is already registered (globally unique,
     /// decision 3 on issue #2317).
     DuplicateCurrencyId(String),
+    /// A currency is already registered for this ledger; each ledger
+    /// can identify at most one currency.
+    DuplicateCurrencyLedger(u32),
     /// The `(issuer_id, symbol)` pair is already registered; symbol
     /// is unique per issuer, not globally (design section 2.3).
     DuplicateSymbol {
@@ -71,6 +87,9 @@ impl fmt::Display for StoreError {
             Self::DuplicateCurrencyId(id) => {
                 write!(f, "currency_id {id} is already registered")
             }
+            Self::DuplicateCurrencyLedger(id) => {
+                write!(f, "ledger {id} already has a registered currency")
+            }
             Self::DuplicateSymbol { issuer_id, symbol } => {
                 write!(f, "issuer {issuer_id} already registers symbol {symbol}")
             }
@@ -99,8 +118,19 @@ impl std::error::Error for StoreError {}
 ///
 /// Implementations must enforce the migration's constraints, not
 /// just record rows: a store that accepts a duplicate `currency_id`
-/// is not a registry store.
+/// or more than one currency for a ledger is not a registry store.
 pub trait Store {
+    /// A complete snapshot of the currency rows this store owns, when it
+    /// can enumerate them. Gateway startup uses this to compare durable
+    /// registry state with the intent log before replay mutates anything.
+    ///
+    /// The default keeps existing store implementations source-compatible;
+    /// stores that persist registry rows should implement this method so
+    /// startup can also detect rows that have no matching intent.
+    fn currency_registry_snapshot(&self) -> Option<CurrencyRegistrySnapshot> {
+        None
+    }
+
     /// Record a new allocation. Fails with
     /// [`StoreError::AlreadyAllocated`] if the id is taken — this is
     /// the never-recycle rule at the storage layer.
@@ -159,7 +189,7 @@ pub trait Store {
 /// durable record, and as the read view of the Postgres store
 /// (`postgres` feature), whose writes it vets before they reach the
 /// database.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct InMemoryStore {
     allocations: BTreeMap<u32, Allocation>,
     currencies_by_id: BTreeMap<String, CurrencyRecord>,
@@ -196,6 +226,9 @@ impl InMemoryStore {
         }
         if self.currencies_by_id.contains_key(&record.currency_id) {
             return Err(StoreError::DuplicateCurrencyId(record.currency_id.clone()));
+        }
+        if self.currencies_by_ledger.contains_key(&record.ledger_id) {
+            return Err(StoreError::DuplicateCurrencyLedger(record.ledger_id));
         }
         if self.symbol_taken(&record.issuer_id, &record.symbol) {
             return Err(StoreError::DuplicateSymbol {
@@ -255,6 +288,30 @@ impl InMemoryStore {
 }
 
 impl Store for InMemoryStore {
+    fn currency_registry_snapshot(&self) -> Option<CurrencyRegistrySnapshot> {
+        let currency_ledgers: std::collections::BTreeSet<u32> = self
+            .allocations
+            .values()
+            .filter(|allocation| allocation.kind == LedgerKind::Currency)
+            .map(|allocation| allocation.ledger_id)
+            .collect();
+        Some(CurrencyRegistrySnapshot {
+            allocations: self
+                .allocations
+                .values()
+                .filter(|allocation| allocation.kind == LedgerKind::Currency)
+                .cloned()
+                .collect(),
+            currencies: self.currencies_by_id.values().cloned().collect(),
+            grants: self
+                .grants
+                .iter()
+                .filter(|grant| currency_ledgers.contains(&grant.ledger_id))
+                .cloned()
+                .collect(),
+        })
+    }
+
     fn insert_allocation(&mut self, allocation: Allocation) -> Result<(), StoreError> {
         self.check_allocation(&allocation)?;
         self.allocations.insert(allocation.ledger_id, allocation);
@@ -340,6 +397,10 @@ impl Store for InMemoryStore {
 /// lets [`crate::Allocator`] and [`crate::Registry`] share one store
 /// without either owning it.
 impl<T: Store + ?Sized> Store for &mut T {
+    fn currency_registry_snapshot(&self) -> Option<CurrencyRegistrySnapshot> {
+        (**self).currency_registry_snapshot()
+    }
+
     fn insert_allocation(&mut self, allocation: Allocation) -> Result<(), StoreError> {
         (**self).insert_allocation(allocation)
     }

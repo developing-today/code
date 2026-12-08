@@ -14,7 +14,7 @@
 //                        This is a status INPUT, not a voice write
 //                        action: the voice line itself stays read-only.
 
-import { TursoClient } from "./ledger";
+import { createLedger } from "./ledger";
 import { versionAnswer } from "./version";
 import type { Env } from "./session";
 import { parseIngestStatus } from "./ingest";
@@ -102,7 +102,7 @@ export default {
     }
 
     if (url.pathname === "/health") {
-      const turso = new TursoClient(env.TURSO_URL, env.TURSO_TOKEN);
+      const turso = createLedger(env);
       let latest: string | null = null;
       try {
         latest = (await turso.latestQueueSnapshot())?.at ?? null;
@@ -126,7 +126,7 @@ export default {
         });
       }
       const snapshot = parsed.snapshot;
-      const turso = new TursoClient(env.TURSO_URL, env.TURSO_TOKEN);
+      const turso = createLedger(env);
       await turso.ensureSchema();
       await turso.putSnapshot("queue_state", snapshot, new Date().toISOString());
       return Response.json({ ok: true, stored: snapshot });
