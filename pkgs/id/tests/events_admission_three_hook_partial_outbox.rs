@@ -142,7 +142,7 @@ fn events_admission_three_hook_partial_outbox_retries_only_middle_hook() {
     pipeline.register_outbox(Arc::new(CondOut(HookId::new("o3").unwrap(), f3, c3.clone())));
     let admission = EventsAdmission::new(pipeline);
 
-    let ev = signed_event(53, 0, None);
+    let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     let _ = admission.admit(&mut store, op("ev-p3-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 0, 1));
