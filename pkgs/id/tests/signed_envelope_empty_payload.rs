@@ -56,5 +56,5 @@ fn empty_payload_envelope_roundtrips_and_admits() {
 
     let r1 = gate.admit(&env, &ctx("alice", TENANT_A)).unwrap();
     let r2 = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
-    assert_eq!(r1.envelope_id, r2.envelope_id);
+    assert_eq!(r1.envelope_id(), r2.envelope_id());
 }
