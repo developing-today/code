@@ -176,8 +176,13 @@ async function verifyAccessJwt(
   if (typeof payload.email === "string" && payload.email !== "") {
     return { email: payload.email };
   }
-  if (typeof payload.cn === "string" && payload.cn !== "") {
-    return { service: payload.cn };
+  // Service-token JWTs carry the token's Client ID as `common_name`
+  // (Cloudflare's documented claim name); `cn` is accepted as an
+  // alias. Verified against a live Access-issued service-token JWT
+  // on 2026-12-08: a `cn`-only check rejected it with 403.
+  const serviceName = payload.common_name ?? payload.cn;
+  if (typeof serviceName === "string" && serviceName !== "") {
+    return { service: serviceName };
   }
   return null;
 }
