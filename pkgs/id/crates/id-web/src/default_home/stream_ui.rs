@@ -841,12 +841,13 @@ window.__idWasmHost = Object.freeze({
         </section>
         <section id="editor-container" data-doc-id="{doc_id}" data-hash="draft-hash-v1">
           <h2>Offline Draft Editor</h2>
+          <label for="editor-textarea">Draft note</label>
           <textarea id="editor-textarea" rows="4">Initial note content</textarea>
           <div>
             <button type="button" id="simulate-offline-btn">Simulate Offline</button>
             <button type="button" id="reopen-online-btn">Reopen Online</button>
             <button type="button" id="save-btn" disabled>Save Draft</button>
-            <span id="draft-status">clean</span>
+            <span id="draft-status" role="status">clean</span>
           </div>
         </section>
         <section id="explorer-panel">
@@ -2189,4 +2190,17 @@ pub(super) fn router() -> Router<AppState> {
             "/api/recommendations/edges",
             post(api_recommendations_edges_post),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DefaultHomeState, render_default_home_html};
+
+    #[test]
+    fn draft_editor_has_a_label_and_live_status() {
+        let html = render_default_home_html(&DefaultHomeState::new(), "explore_graph", true);
+
+        assert!(html.contains(r#"<label for="editor-textarea">Draft note</label>"#));
+        assert!(html.contains(r#"<span id="draft-status" role="status">clean</span>"#));
+    }
 }
