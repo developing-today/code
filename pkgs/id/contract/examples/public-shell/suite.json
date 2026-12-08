@@ -1,0 +1,63 @@
+{
+  "suite": "id-shell-conformance-suite",
+  "version": 1,
+  "contract": {
+    "version": 1,
+    "revision": 22,
+    "digest": "blake3:cb5fe768ea3fa8b894ded3247fa3039ca376d16983726e87c093125508a90082"
+  },
+  "workflow_evidence": "workflow-evidence.json",
+  "shells": [
+    {
+      "name": "external-example-join-read-act",
+      "artifact": {
+        "name": "example-shell-fixture",
+        "version": "0.1.0-example",
+        "digest": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": "x86_64-unknown-linux-gnu",
+      "statement": {
+        "sends": ["chat", "join", "records", "resize"],
+        "presents": ["event", "records", "snapshot", "view"],
+        "providers": [],
+        "workflow": ["join", "records", "chat"]
+      },
+      "exclusions": ["hardware-release", "rendering-certification"],
+      "session": "sessions/join-read-act.jsonl"
+    },
+    {
+      "name": "external-example-reconnect",
+      "artifact": {
+        "name": "example-shell-fixture",
+        "version": "0.1.0-example",
+        "digest": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": "x86_64-unknown-linux-gnu",
+      "statement": {
+        "sends": ["chat", "join"],
+        "presents": ["event", "snapshot", "view"],
+        "providers": [],
+        "workflow": ["join", "chat"]
+      },
+      "exclusions": ["hardware-release", "rendering-certification"],
+      "session": "sessions/reconnect.jsonl"
+    },
+    {
+      "name": "external-example-stale-state-and-handoff",
+      "artifact": {
+        "name": "example-shell-fixture",
+        "version": "0.1.0-example",
+        "digest": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "target": "x86_64-unknown-linux-gnu",
+      "statement": {
+        "sends": ["input", "join"],
+        "presents": ["error", "input_refused", "snapshot", "view"],
+        "providers": [],
+        "workflow": ["join", "input"]
+      },
+      "exclusions": ["hardware-release", "rendering-certification"],
+      "session": "sessions/stale-state-and-handoff.jsonl"
+    }
+  ]
+}

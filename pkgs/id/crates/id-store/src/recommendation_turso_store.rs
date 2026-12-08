@@ -13,13 +13,15 @@
 //! counter does.
 //!
 //! Conditional writes are compare-and-swap: a `put` or `delete`
-//! runs inside one database transaction that re-reads the key's
-//! current generation, compares it with the caller's expectation,
-//! and only then writes, bumping the counter in the same
-//! transaction. A mismatch is [`StoreError::Stale`] and nothing is
-//! written; any transport or protocol failure is
-//! [`StoreError::Unavailable`] and the transaction rolls back, so a
-//! crash leaves either the old record or the new one, whole.
+//! re-reads the key's current generation and compares it with the
+//! caller's expectation before writing. A standalone mutation opens
+//! its own transaction; inside a [`RecordBackend::transaction`]
+//! callback, mutations and the generation counter share the outer
+//! transaction with the idempotency receipt. Callback errors roll
+//! back the whole operation. A mismatch is [`StoreError::Stale`];
+//! transport or protocol failures are [`StoreError::Unavailable`].
+//! An ambiguous transaction boundary poisons the connection: reopen
+//! and consult the durable receipt rather than reuse that session.
 //!
 //! Oracle: **model** — the backend's observable behaviour (generations,
 //! staleness, scan order) matches `MemoryBackend`'s, and committed
@@ -84,6 +86,16 @@ fn decode_record(row: &[SqlValue]) -> Result<Versioned, StoreError> {
 #[derive(Debug)]
 pub struct TursoRecordBackend<T: PipelineTransport> {
     conn: RefCell<Connection<T>>,
+    state: TransactionState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransactionState {
+    Idle,
+    Active,
+    // A failed boundary may have committed or left the session in a transaction.
+    // Reopen instead of allowing reads or writes on an ambiguous session.
+    Poisoned,
 }
 
 impl<T: PipelineTransport> TursoRecordBackend<T> {
@@ -100,7 +112,18 @@ impl<T: PipelineTransport> TursoRecordBackend<T> {
         conn.execute_batch(&statements).map_err(|_| unavailable())?;
         Ok(Self {
             conn: RefCell::new(conn),
+            state: TransactionState::Idle,
         })
+    }
+
+    /// Ends a failed callback, retaining no usable ambiguous session.
+    fn rollback_transaction(&mut self) -> Result<(), StoreError> {
+        if self.conn.borrow_mut().rollback().is_err() {
+            self.state = TransactionState::Poisoned;
+            return Err(unavailable());
+        }
+        self.state = TransactionState::Idle;
+        Ok(())
     }
 
     /// The record at `key` on an already-borrowed connection.
@@ -138,73 +161,104 @@ impl<T: PipelineTransport> TursoRecordBackend<T> {
 
 impl<T: PipelineTransport> RecordBackend for TursoRecordBackend<T> {
     fn get(&self, key: &str) -> Result<Option<Versioned>, StoreError> {
+        if self.state == TransactionState::Poisoned {
+            return Err(unavailable());
+        }
         let mut conn = self.conn.borrow_mut();
         Self::current_on(&mut conn, key)
     }
 
-    fn put(&mut self, key: &str, expected: Option<u64>, bytes: Vec<u8>) -> Result<u64, StoreError> {
-        let mut conn = self.conn.borrow_mut();
-        conn.begin().map_err(|_| unavailable())?;
-        let outcome = (|| {
-            let current = Self::current_on(&mut conn, key)?;
-            if current.map(|record| record.generation) != expected {
-                return Err(StoreError::Stale);
-            }
-            let next = Self::counter_on(&mut conn)?
-                .checked_add(1)
-                .ok_or(StoreError::Corrupt("recommendation counter overflow"))?;
-            conn.execute(&Statement::with_args(
-                "INSERT INTO recommendation_records (key, generation, bytes) VALUES (?, ?, ?)
-                 ON CONFLICT (key) DO UPDATE SET generation = excluded.generation,
-                                                  bytes = excluded.bytes",
-                vec![arg_text(key), arg_int(next), SqlValue::Blob(bytes)],
-            ))
-            .map_err(|_| unavailable())?;
-            conn.execute(&Statement::with_args(
-                "INSERT INTO recommendation_meta (name, value) VALUES (?, ?)
-                 ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-                vec![arg_text(COUNTER_ROW), arg_int(next)],
-            ))
-            .map_err(|_| unavailable())?;
-            u64::try_from(next).map_err(|_| StoreError::Corrupt("recommendation counter"))
-        })();
+    fn transaction<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        // Explicit nested transactions are not supported. Individual mutations
+        // below participate in the active callback without another BEGIN.
+        if self.state != TransactionState::Idle {
+            return Err(unavailable());
+        }
+        if self.conn.borrow_mut().begin().is_err() {
+            self.state = TransactionState::Poisoned;
+            return Err(unavailable());
+        }
+        self.state = TransactionState::Active;
+        let outcome =
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(self))) {
+                Ok(outcome) => outcome,
+                Err(payload) => {
+                    let _ = self.rollback_transaction();
+                    std::panic::resume_unwind(payload);
+                }
+            };
         match outcome {
-            Ok(generation) => {
-                conn.commit().map_err(|_| unavailable())?;
-                Ok(generation)
+            Ok(value) => {
+                if self.conn.borrow_mut().commit().is_err() {
+                    // COMMIT may have reached the server even if its response
+                    // was lost. Never reuse that connection, even if cleanup
+                    // succeeds; the caller must reopen and consult its receipt.
+                    let _ = self.conn.borrow_mut().rollback();
+                    self.state = TransactionState::Poisoned;
+                    return Err(unavailable());
+                }
+                self.state = TransactionState::Idle;
+                Ok(value)
             }
             Err(error) => {
-                let _ = conn.rollback();
+                self.rollback_transaction()?;
                 Err(error)
             }
         }
+    }
+
+    fn put(&mut self, key: &str, expected: Option<u64>, bytes: Vec<u8>) -> Result<u64, StoreError> {
+        if self.state != TransactionState::Active {
+            return self.transaction(|backend| backend.put(key, expected, bytes));
+        }
+        let mut conn = self.conn.borrow_mut();
+        let current = Self::current_on(&mut conn, key)?;
+        if current.map(|record| record.generation) != expected {
+            return Err(StoreError::Stale);
+        }
+        let next = Self::counter_on(&mut conn)?
+            .checked_add(1)
+            .ok_or(StoreError::Corrupt("recommendation counter overflow"))?;
+        conn.execute(&Statement::with_args(
+            "INSERT INTO recommendation_records (key, generation, bytes) VALUES (?, ?, ?)
+             ON CONFLICT (key) DO UPDATE SET generation = excluded.generation,
+                                              bytes = excluded.bytes",
+            vec![arg_text(key), arg_int(next), SqlValue::Blob(bytes)],
+        ))
+        .map_err(|_| unavailable())?;
+        conn.execute(&Statement::with_args(
+            "INSERT INTO recommendation_meta (name, value) VALUES (?, ?)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            vec![arg_text(COUNTER_ROW), arg_int(next)],
+        ))
+        .map_err(|_| unavailable())?;
+        u64::try_from(next).map_err(|_| StoreError::Corrupt("recommendation counter"))
     }
 
     fn delete(&mut self, key: &str, expected: u64) -> Result<(), StoreError> {
-        let mut conn = self.conn.borrow_mut();
-        conn.begin().map_err(|_| unavailable())?;
-        let outcome = (|| {
-            let current = Self::current_on(&mut conn, key)?;
-            if current.map(|record| record.generation) != Some(expected) {
-                return Err(StoreError::Stale);
-            }
-            conn.execute(&Statement::with_args(
-                "DELETE FROM recommendation_records WHERE key = ?",
-                vec![arg_text(key)],
-            ))
-            .map_err(|_| unavailable())?;
-            Ok(())
-        })();
-        match outcome {
-            Ok(()) => conn.commit().map_err(|_| unavailable()),
-            Err(error) => {
-                let _ = conn.rollback();
-                Err(error)
-            }
+        if self.state != TransactionState::Active {
+            return self.transaction(|backend| backend.delete(key, expected));
         }
+        let mut conn = self.conn.borrow_mut();
+        let current = Self::current_on(&mut conn, key)?;
+        if current.map(|record| record.generation) != Some(expected) {
+            return Err(StoreError::Stale);
+        }
+        conn.execute(&Statement::with_args(
+            "DELETE FROM recommendation_records WHERE key = ?",
+            vec![arg_text(key)],
+        ))
+        .map_err(|_| unavailable())?;
+        Ok(())
     }
 
     fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
+        if self.state == TransactionState::Poisoned {
+            return Err(unavailable());
+        }
         let mut conn = self.conn.borrow_mut();
         let width = i64::try_from(prefix.chars().count())
             .map_err(|_| StoreError::Corrupt("recommendation scan prefix"))?;

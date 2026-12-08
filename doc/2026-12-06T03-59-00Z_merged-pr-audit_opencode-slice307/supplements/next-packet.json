@@ -1,0 +1,75 @@
+{
+  "queue": "repo-health-code-pilot",
+  "title": "AUDIT-7 OpenCode batch3: recover final11 missing receipts (PR1921-1944)",
+  "priority": 70,
+  "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-308",
+  "body": "Recover the final 11 missing source-backed OpenCode batch-3 receipts from task21608 original 250-PR snapshot, after slice307. Preserve previous receipts; do not repeat census.",
+  "payload": {
+    "schema": "repo-task/v1",
+    "kind": "feature_slice",
+    "repo": "developing-today/code",
+    "implementation_repo": "developing-today-forks/opencode",
+    "issue": {
+      "number": 13879,
+      "url": "https://github.com/developing-today/code/issues/13879",
+      "title": "AUDIT-7 Lane 4 \u2014 MERGED-PR-AUDIT tracking",
+      "state_checked_at": "2026-12-06T03:43:00Z"
+    },
+    "problem": "Recover the final 11 missing source-backed OpenCode batch-3 receipts from task21608 original 250-PR snapshot, after slice307. Preserve previous receipts; do not repeat census.",
+    "evidence": [
+      "Task21608 original frozen snapshot ends with this exact 11-item set after PR1918.",
+      "Slice307 task27725 owns the preceding exact20 and is not duplicated."
+    ],
+    "acceptance": [
+      "Ledger contains exactly these final 11 PRs once each with spawning issue or no-issue, verdict, public source evidence, exact-one outcome-label readback, and live queue coverage for any new gap.",
+      "Reconcile original 250-item snapshot against tracker receipts; route any remaining absent receipts without broad repeat census. Keep trackers 13879 and 13871 OPEN."
+    ],
+    "scope": {
+      "include": [
+        "Read code#13879 and code#13871 live; respect holds and current claims.",
+        "Read the full body and complete file patches for each PR; read each spawning issue and all comments; check later merged work before any gap filing.",
+        "Apply and read back exactly one matching Lane 4 outcome label per PR; post and read back the 11-row receipt on code#13879.",
+        "Identify and route the next missing receipt range if one remains; do not repeat the census."
+      ],
+      "exclude": [
+        "No PRs outside this exact 11-item set.",
+        "Do not close #13879 or #13871.",
+        "Do not reopen closed issues; send suspected closure corrections to Lane 2 through #13871.",
+        "No production deploys or broad code changes."
+      ]
+    },
+    "slice": {
+      "number": 308,
+      "parent_issue": 13879,
+      "repo": "developing-today-forks/opencode",
+      "pr_numbers": [1921, 1922, 1925, 1929, 1930, 1935, 1936, 1937, 1938, 1940, 1944],
+      "parent_task": 27725,
+      "criterion": "Final 11 snapshot entries have source-backed PR-versus-issue ledger on code#13879.",
+      "done_check": "Readback ledger PR-number set equals these 11 without duplicates; verify exact-one audit outcome each.",
+      "owned_paths": ["audit-7/lane-4/opencode-batch3-receipts-1921-1944"]
+    },
+    "tests": [
+      "Read back the posted ledger and assert its PR-number set equals payload.slice.pr_numbers with no duplicates and one verdict/source per row.",
+      "Read back every affected audit outcome label."
+    ],
+    "risk": {
+      "level": "low",
+      "flags": []
+    },
+    "priority_reason": "Finite low-priority final11 OpenCode batch3 receipt recovery after slice307.",
+    "timebox_minutes": 45,
+    "context_refs": [
+      "https://github.com/developing-today/code/issues/13879",
+      "https://github.com/developing-today/code/issues/13871",
+      "https://github.com/developing-today/code/issues/13879#issuecomment-7450815339",
+      "https://github.com/developing-today/code/issues/13879#issuecomment-7451024064"
+    ],
+    "dedupe": {
+      "checked_at": "2026-12-06T03:52:52.905325+00:00",
+      "basis": "Read all 216 tracker comments and current queued/claimed/parked code-pilot listing: no receipt or competing range for final11."
+    },
+    "labels": ["effort/l", "kind/tracker", "priority/low", "queue/queued", "status/in-review"],
+    "max_attempts": 1000
+  },
+  "max_attempts": 1000
+}
