@@ -357,11 +357,11 @@ pub fn init_service_config(
     // present the name the service config knows) keep working
     // until they are moved; `drew-cli` is the legacy alias.
     let rows: [(&str, ProtoSensitivity); 5] = [
-        ("owner-cli", ProtoSensitivity::SecretBearing),
-        ("drew-cli", ProtoSensitivity::SecretBearing),
-        ("openchamber", ProtoSensitivity::Personal),
-        ("fork-server", ProtoSensitivity::Personal),
-        ("sandbox-scripts", ProtoSensitivity::Personal),
+        ("owner-cli", ProtoSensitivity::Sensitive),
+        ("drew-cli", ProtoSensitivity::Sensitive),
+        ("openchamber", ProtoSensitivity::Internal),
+        ("fork-server", ProtoSensitivity::Internal),
+        ("sandbox-scripts", ProtoSensitivity::Internal),
     ];
     let mut clients = Vec::new();
     let mut summary = Vec::new();
