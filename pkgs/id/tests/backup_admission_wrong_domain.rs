@@ -99,8 +99,8 @@ fn cross_domain_upload_and_delete_envelopes_are_refused() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(1);
-    let up_sig = sign_upload(&alice, 1, &blob);
-    let del_msg = delete_message(&alice_pub, 1);
+    let up_sig = sign_upload(&alice, &blob, 1).unwrap();
+    let del_msg = delete_message(&key_hash(&alice_pub), 1);
     let del_sig = sign_delete(&alice, 1);
 
     let wrong_for_upload = carrier(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_A, blob.clone());
@@ -117,7 +117,7 @@ fn cross_domain_upload_and_delete_envelopes_are_refused() {
         )
         .unwrap_err();
     assert_eq!(err_up.stage(), "gate");
-    assert!(store.get(&key_hash(&alice_pub)).is_none());
+    assert!(store.record(&alice_pub).is_none());
 
     let wrong_for_delete = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, del_msg.to_vec());
     let err_del = admission
