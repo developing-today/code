@@ -483,6 +483,7 @@ async fn main() -> Result<()> {
         Some(Command::Claim { json, command }) => {
             id::commands::cmd_claim(cli.event_store, json, command).await
         }
+        #[cfg(feature = "world-state")]
         Some(Command::Nav(args)) => {
             #[cfg(feature = "world-state")]
             {
@@ -509,6 +510,13 @@ async fn main() -> Result<()> {
                 }
                 id::commands::cmd_nav_with(cli.event_store, &args, |notes, _args| Ok(notes)).await
             }
+        }
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::Nav(args)) => {
+            if args.board_store.is_some() {
+                anyhow::bail!("this build has no world-state support")
+            }
+            id::commands::cmd_nav_with(cli.event_store, &args, |notes, _args| Ok(notes)).await
         }
         Some(Command::Talk { json, command }) => {
             id::commands::cmd_talk(cli.event_store, json, command).await
@@ -557,6 +565,7 @@ async fn main() -> Result<()> {
         Some(Command::Mcp(command)) => {
             #[cfg(feature = "world-state")]
             let extend: Option<id::commands::NavExtend> = match &command {
+                #[cfg(feature = "world-state")]
                 id::cli::McpCommand::Serve {
                     board_store: Some(store),
                     board: Some(board),
