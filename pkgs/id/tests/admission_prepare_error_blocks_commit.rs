@@ -98,8 +98,10 @@ struct FailingPrep(HookId);
 impl PrepareHook for FailingPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "fail" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Err("prepare io error".to_string())
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Veto {
+            reason: "prepare io error".to_string(),
+        }
     }
 }
 
@@ -107,7 +109,7 @@ impl PrepareHook for FailingPrep {
 fn prepare_hook_error_aborts_before_commit() {
     let mut pipeline = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
