@@ -121,6 +121,6 @@ fn meta_middle_outbox_hook_failure_retries_only_middle_hook() {
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 0, 1));
 
     f2.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 1, 1));
 }
