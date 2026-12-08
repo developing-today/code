@@ -18,6 +18,7 @@ use crate::world_intent::IntentResolver;
 mod command;
 mod execution;
 mod lease;
+mod upgrade;
 
 pub(crate) use command::WorldCommand;
 
@@ -239,6 +240,14 @@ pub(crate) struct WorldActor {
     /// processed. Unlike `device_manifest`, this describes the presenter,
     /// not the hosting device, and is only used for this actor turn.
     pub(crate) acting_device_input: Option<serde_json::Value>,
+    /// Set by a handler whose command was refused before any world work:
+    /// a chat the participant's abuse bucket refused (#20616), or a
+    /// delegation refused before minting, such as one over the
+    /// participant quota (#20622). The loop counts such a command as
+    /// refused, not handled, so one participant's flood of refused
+    /// commands cannot push the world's command rate into the overload
+    /// band and make the host refuse everyone's guest work.
+    pub(crate) command_refused: bool,
     /// The host's current location consent (#2341 slice 2): the seam a
     /// host fills from its permission prompt / OS state. The default
     /// host records no consent, so sensor caps refuse
@@ -345,170 +354,6 @@ impl WorldActor {
             parameters,
             if accepted { "accepted" } else { "refused" },
         );
-    }
-
-    /// Replace the running program with `replacement`, which starts from
-    /// the running program's state instead of `init(seed)` (#8546).
-    ///
-    /// Every fallible step runs before anything is journaled or swapped:
-    /// the running program's verified snapshot, the carry through
-    /// [`upgrade_program`] (its size bound and exact round trip), the
-    /// replacement's start from that state, and a re-snapshot proving the
-    /// replacement holds exactly the carried state. Any refusal leaves the
-    /// old program running and the journal untouched. On success the
-    /// ordinary `ProgramInstalled` event is journaled in one transaction
-    /// with the carried state, so a restart restores the same program in
-    /// the same state.
-    fn upgrade_program_carrying_state(
-        &mut self,
-        module_hash: String,
-        seed: u64,
-        provenance: Option<ModuleProvenance>,
-        upgraded_by: Option<u64>,
-        trust: Option<TrustDecision>,
-        mut replacement: Box<dyn WorldProgram>,
-    ) -> Result<WorldEvent> {
-        self.check_writable()?;
-        ensure!(
-            self.program_healthy && self.pending_transfer_replays.is_empty(),
-            "world program is not healthy; its state cannot be carried into an upgrade"
-        );
-        let Some(from_module_hash) = self.core.active_module_hash.clone() else {
-            anyhow::bail!("world has no installed program to upgrade");
-        };
-        let sequence = self
-            .core
-            .sequence
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("world sequence exhausted"))?;
-        let current = self
-            .program
-            .snapshot()
-            .context("running program failed to snapshot its state")?
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "running program cannot snapshot its state, so it cannot be upgraded"
-                )
-            })?;
-        let mut running = RunningProgram {
-            version: 0,
-            snapshot: ProgramSnapshot::new(current.clone().into_bytes())
-                .encode()
-                .context("running program state does not fit a program snapshot")?,
-        };
-        upgrade_program(&mut running, 0, None)?;
-        let carried = String::from_utf8(ProgramSnapshot::decode(&running.snapshot)?.state)
-            .context("carried program state is not text")?;
-        ensure!(
-            carried == current,
-            "program state did not carry across exactly"
-        );
-        replacement
-            .restore_state(&carried)
-            .context("replacement program cannot start from the carried state")?;
-        let started = replacement
-            .snapshot()
-            .context("replacement program failed to snapshot the carried state")?
-            .ok_or_else(|| anyhow::anyhow!("replacement program cannot snapshot its state"))?;
-        ensure!(
-            started == carried,
-            "replacement program does not hold the carried state exactly"
-        );
-        let records = program_records(replacement.as_mut())
-            .context("upgraded world program records failed")?
-            .unwrap_or_default();
-        let candidate = WorldEvent {
-            sequence,
-            participant_id: 0,
-            kind: WorldEventKind::ProgramInstalled {
-                module_hash: module_hash.clone(),
-                seed,
-                provenance: provenance.clone(),
-                trust,
-            },
-        };
-        let mut entries = vec![JournalEntry::Committed {
-            event: candidate.clone(),
-        }];
-        if let Some(by) = upgraded_by {
-            entries.push(JournalEntry::BuilderInstalled {
-                by,
-                module_hash: module_hash.clone(),
-                seed,
-            });
-        }
-        let carried_entry = JournalEntry::ProgramStateCarried {
-            sequence,
-            from_module_hash,
-            snapshot: carried,
-        };
-        let carried_line = serde_json::to_vec(&carried_entry)
-            .context("encode the carried program state")?
-            .len()
-            + 1;
-        entries.push(carried_entry);
-        self.persist_transaction(&entries)?;
-        let event = self.core.commit_prepared(candidate)?;
-        self.core.active_module_hash = Some(module_hash);
-        self.core.active_module_provenance = provenance;
-        self.core.active_seed = seed;
-        // The carried state already reflects every handoff transfer the
-        // old program applied, so none is replayed into the replacement;
-        // and because the program's state continues, so do the requests,
-        // forms, subscriptions and ticks it was tracking.
-        self.program = replacement;
-        self.compaction_off = false;
-        self.republished(records, event.sequence);
-        let _ = self.event_sender.send(event.clone());
-        if carried_line > super::replication::MAX_REPLICATION_PAYLOAD_BYTES {
-            self.fold_oversized_carried_state(carried_line);
-        }
-        Ok(event)
-    }
-
-    /// Fold a carried state too large for one replication payload into a
-    /// checkpoint straight away (#8546). A checkpoint's parts are bounded
-    /// below the payload limit, so a replica never meets the oversized
-    /// entry. The upgrade itself already committed: a checkpoint that
-    /// cannot be taken leaves the complete journal in place, and the feed's
-    /// own compaction-on-demand still applies.
-    fn fold_oversized_carried_state(&mut self, encoded_size: usize) {
-        if self.read_only || self.storage_failed {
-            return;
-        }
-        let started = std::time::Instant::now();
-        let Some(journal) = self.journal.as_mut() else {
-            return;
-        };
-        match compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut()) {
-            Ok(true) => {
-                #[cfg(feature = "sandbox-exec")]
-                if let Err(error) = self.persist_function_tick_runtime() {
-                    self.storage_failed = true;
-                    tracing::error!(
-                        "function runtime cursor refresh after compaction failed: {error:#}"
-                    );
-                }
-                self.metrics.record_checkpoint(started.elapsed());
-                self.publish_replication_reset();
-            }
-            Ok(false) => {
-                tracing::warn!(
-                    "world {}: carried program state of {encoded_size} encoded bytes was not \
-                     checkpointed: the program cannot snapshot",
-                    self.core.world_id
-                );
-                self.compaction_off = true;
-            }
-            Err(error) => {
-                tracing::warn!(
-                    "world {}: carried program state of {encoded_size} encoded bytes was not \
-                     checkpointed: {error:#}",
-                    self.core.world_id
-                );
-                self.compaction_off = true;
-            }
-        }
     }
 
     fn audit_provider_decision(&self, capability: &str, decision: &Decision, actor: String) {
@@ -636,7 +481,11 @@ impl WorldActor {
                 .instrument(tracing::info_span!("command", name))
                 .await;
             }
-            self.metrics.record_command(started.elapsed());
+            if std::mem::take(&mut self.command_refused) {
+                self.metrics.record_refused_command();
+            } else {
+                self.metrics.record_command(started.elapsed());
+            }
             self.after_change().await;
             self.drain_provider_completions().await;
             self.acting = None;
@@ -733,10 +582,13 @@ impl WorldActor {
                 bounds,
                 reply,
             } => {
-                let result = self.check_writable().and_then(|()| {
-                    let issued = self.core.attenuate(&token, scopes, bounds, &name)?;
-                    self.record_issued(issued)
-                });
+                let minted = self
+                    .check_writable()
+                    .and_then(|()| self.core.attenuate(&token, scopes, bounds, &name));
+                // A delegation refused before minting (quota, scopes,
+                // expiry) did no world work (#20622).
+                self.command_refused = minted.is_err();
+                let result = minted.and_then(|issued| self.record_issued(issued));
                 let _ = reply.send(result);
             }
             WorldCommand::DelegateToFriend {
@@ -747,12 +599,12 @@ impl WorldActor {
                 bounds,
                 reply,
             } => {
-                let result = self.check_writable().and_then(|()| {
-                    let issued = self
-                        .core
-                        .delegate_to_friend(&token, &friend, scopes, bounds, &name)?;
-                    self.record_issued(issued)
+                let minted = self.check_writable().and_then(|()| {
+                    self.core
+                        .delegate_to_friend(&token, &friend, scopes, bounds, &name)
                 });
+                self.command_refused = minted.is_err();
+                let result = minted.and_then(|issued| self.record_issued(issued));
                 let _ = reply.send(result);
             }
             WorldCommand::Directory {
@@ -1028,6 +880,10 @@ impl WorldActor {
                 {
                     tracing::warn!("world chat refusal was not journaled: {error:#}");
                 }
+                self.command_refused = result
+                    .as_ref()
+                    .err()
+                    .is_some_and(|error| error.is::<crate::abuse::RefusalError>());
                 if let Ok(event) = &result {
                     let _ = self.event_sender.send(event.clone());
                 }
@@ -4908,6 +4764,7 @@ impl WorldActor {
             acting_session: None,
             acting_account: None,
             acting_device_input: None,
+            command_refused: false,
             device_manifest: None,
             location_consent: crate::world_caps::LocationConsent::ConsentRequired,
             location_fix: None,
