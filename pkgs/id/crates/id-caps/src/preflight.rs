@@ -29,6 +29,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::cap_expr::{
+    CapRequirementsDoc, EvalContext, EvalOutcome, collect_referenced_caps, evaluate_requirements,
+};
 use crate::platform_declaration::PlatformDeclaration;
 use crate::used_caps::UsedCaps;
 
@@ -266,6 +269,78 @@ pub fn preflight(
     disagreements.sort();
     disagreements.dedup();
     PreflightReport { disagreements }
+}
+
+/// Pre-flight verdict combining a [`CapRequirementsDoc`] expression evaluation
+/// with a static [`ScannedSide`] capability scan (`IDEA-0446` / `IDEA-0534`).
+///
+/// Passes only when:
+/// 1. `scanned.certified` is true (fail-closed on dynamic/unknown capability use),
+/// 2. the required capability expression is [`EvalOutcome::Satisfied`], and
+/// 3. every scanned capability is both declared in the document and present in
+///    the granted capability set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExprPreflightReport {
+    /// Result of evaluating the capability-requirements document.
+    pub outcome: EvalOutcome,
+    /// True when `scanned.certified` was false (always blocking).
+    pub scanned_uncertified: bool,
+    /// Scanned capabilities not referenced anywhere in the declared document.
+    pub scanned_exceeds_declared: BTreeSet<String>,
+    /// Scanned capabilities absent from the granted set (populated when satisfied).
+    pub scanned_not_granted: BTreeSet<String>,
+}
+
+impl ExprPreflightReport {
+    /// True iff the scan is certified, the required expression is satisfied,
+    /// and no scanned capability exceeds the declared or granted sets.
+    #[must_use]
+    pub fn passes(&self) -> bool {
+        !self.scanned_uncertified
+            && self.outcome.is_satisfied()
+            && self.scanned_exceeds_declared.is_empty()
+            && self.scanned_not_granted.is_empty()
+    }
+}
+
+/// Run expression-aware pre-flight comparing a [`CapRequirementsDoc`], a
+/// [`ScannedSide`] scan, and an [`EvalContext`] (host ceiling, client offers,
+/// and user policy).
+#[must_use]
+pub fn preflight_with_expr(
+    doc: &CapRequirementsDoc,
+    scanned: &ScannedSide,
+    ctx: &EvalContext<'_>,
+) -> ExprPreflightReport {
+    let outcome = evaluate_requirements(doc, ctx);
+    let mut declared_caps = collect_referenced_caps(&doc.required);
+    for opt in &doc.optional {
+        declared_caps.extend(collect_referenced_caps(&opt.expr));
+    }
+
+    let scanned_exceeds_declared: BTreeSet<String> = scanned
+        .capabilities
+        .iter()
+        .filter(|cap| !declared_caps.contains(*cap))
+        .cloned()
+        .collect();
+
+    let scanned_not_granted: BTreeSet<String> = match &outcome {
+        EvalOutcome::Satisfied { granted, .. } => scanned
+            .capabilities
+            .iter()
+            .filter(|cap| !granted.contains_key(*cap))
+            .cloned()
+            .collect(),
+        EvalOutcome::Unsatisfied { .. } => BTreeSet::new(),
+    };
+
+    ExprPreflightReport {
+        outcome,
+        scanned_uncertified: !scanned.certified,
+        scanned_exceeds_declared,
+        scanned_not_granted,
+    }
 }
 
 #[cfg(test)]
