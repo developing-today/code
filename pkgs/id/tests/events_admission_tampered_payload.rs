@@ -107,7 +107,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn tampered_event_payload_is_refused_by_events_admission() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let ledger = Arc::new(MemoryOperationLedger::new());
     let pipeline = AdmissionPipeline::new(
         gate_events(),
@@ -118,7 +119,7 @@ fn tampered_event_payload_is_refused_by_events_admission() {
     let admission = EventsAdmission::new(pipeline);
 
     let ev1 = signed_event(11, 0, None);
-    let ev2 = signed_event(11, 1, Some(ev1.hash));
+    let ev2 = signed_event(11, 1, Some(ev1.id));
     let mut env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev1.bytes.clone());
     env.payload = ev2.bytes.clone();
 
