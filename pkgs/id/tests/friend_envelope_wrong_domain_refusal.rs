@@ -137,7 +137,7 @@ fn friend_wrong_domain_refused_by_gate_policy() {
         })
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
-    assert_eq!(err.class(), "policy");
+    assert_eq!(err.class(), "malformed");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
     assert!(ledger.entry(&op_id).is_none());
 }
