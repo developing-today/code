@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "abf9ebac1191594a21c73f0212f937eeb4b4f617",
+    "filename": "packages/ai/src/quota/utils.ts",
+    "status": "modified",
+    "additions": 5,
+    "deletions": 1,
+    "changes": 6,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/faf44d0c07071ba52acd6721cae7dd02add934de/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/faf44d0c07071ba52acd6721cae7dd02add934de/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Futils.ts?ref=faf44d0c07071ba52acd6721cae7dd02add934de",
+    "patch": "@@ -174,7 +174,11 @@ export const QUOTA_RESPONSE_MAX_BYTES = 1 * 1024 * 1024\n \n export const readQuotaJson = async (response: Response): Promise<JsonValue> => {\n   const text = await response.text()\n-  if (text.length > QUOTA_RESPONSE_MAX_BYTES) {\n+  // The cap is denominated in bytes, so measure the UTF-8 byte length \u2014\n+  // text.length counts UTF-16 code units and under-counts multi-byte\n+  // bodies by up to ~3x, letting a >cap payload pass on its alphabet\n+  // rather than its size (#1877).\n+  if (new TextEncoder().encode(text).length > QUOTA_RESPONSE_MAX_BYTES) {\n     throw new Error(`Quota response exceeded ${QUOTA_RESPONSE_MAX_BYTES} bytes`)\n   }\n   // JSON.parse yields exactly the JsonValue grammar; the annotation"
+  },
+  {
+    "sha": "50dcd173a88482d95561a64cf52bff403f50a445",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 26,
+    "deletions": 1,
+    "changes": 27,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/faf44d0c07071ba52acd6721cae7dd02add934de/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/faf44d0c07071ba52acd6721cae7dd02add934de/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=faf44d0c07071ba52acd6721cae7dd02add934de",
+    "patch": "@@ -3,7 +3,7 @@ import { parseMistralBudget } from \"../src/quota/providers/mistral.js\"\n import { parseSubscriptionQuota } from \"../src/quota/providers/meta.js\"\n import { tursoWindows } from \"../src/quota/providers/turso.js\"\n import { parseGroqResetSeconds, provider as groqProvider } from \"../src/quota/providers/groq.js\"\n-import { normalizeTimestamp, toNumber, toTimestamp } from \"../src/quota/utils.js\"\n+import { normalizeTimestamp, QUOTA_RESPONSE_MAX_BYTES, readQuotaJson, toNumber, toTimestamp } from \"../src/quota/utils.js\"\n import { parseCommandCodeCredits } from \"../src/quota/providers/command-code.js\"\n import { parseOpenCodeGoUsage } from \"../src/quota/providers/opencode-go.js\"\n import { parseBucket, transformModels, transformSummary } from \"../src/quota/providers/antigravity.js\"\n@@ -1434,3 +1434,28 @@ describe(\"normalizeTimestamp non-positive handling (#1857)\", () => {\n     expect(normalizeTimestamp(undefined)).toBeNull()\n   })\n })\n+\n+describe(\"readQuotaJson byte cap (#1877)\", () => {\n+  // The cap is denominated in bytes (QUOTA_RESPONSE_MAX_BYTES, the error\n+  // message), so enforcement must measure UTF-8 bytes \u2014 text.length\n+  // counts UTF-16 code units and under-counts multi-byte bodies ~3x.\n+  test(\"rejects an ASCII body just over the byte cap\", async () => {\n+    const body = JSON.stringify(\"a\".repeat(QUOTA_RESPONSE_MAX_BYTES))\n+    await expect(readQuotaJson(new Response(body))).rejects.toThrow(\"Quota response exceeded\")\n+  })\n+\n+  test(\"rejects a multi-byte body whose character count is under the cap but whose byte count is over it\", async () => {\n+    // 400,002 characters, 1,200,002 UTF-8 bytes: under the cap in code\n+    // units, over it in bytes.\n+    const body = JSON.stringify(\"\\u20AC\".repeat(400_000))\n+    expect(body.length).toBeLessThan(QUOTA_RESPONSE_MAX_BYTES)\n+    expect(new TextEncoder().encode(body).length).toBeGreaterThan(QUOTA_RESPONSE_MAX_BYTES)\n+    await expect(readQuotaJson(new Response(body))).rejects.toThrow(\"Quota response exceeded\")\n+  })\n+\n+  test(\"accepts a multi-byte body under the cap in bytes\", async () => {\n+    const body = JSON.stringify({ note: \"\\u20AC\".repeat(1_000) })\n+    const parsed = await readQuotaJson(new Response(body))\n+    expect(parsed).toEqual({ note: \"\\u20AC\".repeat(1_000) })\n+  })\n+})"
+  }
+]

@@ -1001,15 +1001,29 @@ def _enqueue_response(stdout: str) -> dict:
 
 
 _TERMINAL_TASK_STATUSES = {"done", "failed", "cancelled"}
+_LIVE_TASK_STATUSES = {"queued", "claimed", "parked", "blocked", "handed_off"}
+
+
+def _is_live_task_response(response: dict) -> bool:
+    """Coverage requires the CLI's returned live task row, not exit 0 alone."""
+    task_id = response.get("id")
+    status = response.get("status")
+    return (
+        type(task_id) is int
+        and task_id > 0
+        and isinstance(status, str)
+        and status in _LIVE_TASK_STATUSES
+    )
 
 
 def _is_terminal_dedupe_response(response: dict) -> bool:
     """Recognize both broker metadata and the CLI's returned terminal row."""
-    dedupe_match = response.get("dedupe_match") or {}
+    dedupe_match = response.get("dedupe_match")
+    status = response.get("status")
     return (
-        dedupe_match.get("rule") == "dedupe_key_terminal"
-        or response.get("status") in _TERMINAL_TASK_STATUSES
-    )
+        isinstance(dedupe_match, dict)
+        and dedupe_match.get("rule") == "dedupe_key_terminal"
+    ) or (isinstance(status, str) and status in _TERMINAL_TASK_STATUSES)
 
 
 def _terminal_retry_key(packet: dict) -> str | None:
@@ -1097,6 +1111,11 @@ def enqueue_packet(
 
     response = _enqueue_response(out.stdout)
     if not _is_terminal_dedupe_response(response):
+        if not _is_live_task_response(response):
+            return (
+                False,
+                f"enqueue returned no live task acknowledgement: {out.stdout.strip()[:240]}",
+            )
         return True, out.stdout.strip()[:300]
 
     retry_key = _terminal_retry_key(packet)
@@ -1123,9 +1142,15 @@ def enqueue_packet(
         return False, f"terminal dedupe retry could not run: {exc}"
     if retry.returncode != 0:
         return False, (retry.stderr or retry.stdout).strip()[:300]
-    if _is_terminal_dedupe_response(_enqueue_response(retry.stdout)):
+    retry_response = _enqueue_response(retry.stdout)
+    if _is_terminal_dedupe_response(retry_response):
         return False, (
             "dispatch-suffixed terminal dedupe retry was not filed: "
+            f"{retry.stdout.strip()[:240]}"
+        )
+    if not _is_live_task_response(retry_response):
+        return False, (
+            "dispatch-suffixed retry returned no live task acknowledgement: "
             f"{retry.stdout.strip()[:240]}"
         )
     return True, retry.stdout.strip()[:300]

@@ -92,6 +92,58 @@ const withHeader = (request: Request, name: string, value: string): Request => {
   return new Request(request, { headers });
 };
 
+/** A client cannot assert Tailscale identity through the public edge. The
+ * laptop trusts these headers only when Serve wrote them on its own path. */
+export function stripTailscaleIdentity(request: Request): Request {
+  const headers = new Headers(request.headers);
+  for (const name of [
+    "Tailscale-User-Login",
+    "Tailscale-User-Name",
+    "Tailscale-User-Profile-Pic",
+    "Tailscale-App-Capabilities",
+  ])
+    headers.delete(name);
+  return new Request(request, { headers });
+}
+
+/** A fixed edge-owned M1 page still honors an explicit tunnel flip. If
+ * the hosted renderer breaks, its read falls visibly and retries the
+ * same path through the tunnel; a later hosted success clears the fall. */
+export async function fixedFrontDoorPage(
+  request: Request,
+  io: Io,
+  surface: string,
+  render: () => Response,
+): Promise<Response> {
+  let declared: RouteState[string] | undefined;
+  try {
+    declared = (await io.routes?.())?.[surface];
+  } catch {
+    // Missing route state cannot declare a tunnel tier; keep the fixed
+    // hosted page reachable until state can be read again.
+  }
+  const fromTunnel = async (): Promise<Response> => {
+    try {
+      return (await io.host(request, PAGE_MS)) ?? unreachablePage();
+    } catch {
+      return unreachablePage();
+    }
+  };
+  if (declared?.tier === "tunnel") return fromTunnel();
+
+  let response: Response;
+  try {
+    response = render();
+  } catch {
+    if (declared?.tier === "hosted" && io.recordReadFailure) {
+      await io.recordReadFailure(surface, request.method, io.now()).catch(() => {});
+    }
+    return declared?.tier === "hosted" ? fromTunnel() : unreachablePage();
+  }
+  if (declared?.degraded && io.recordHostedSuccess) await io.recordHostedSuccess(surface).catch(() => {});
+  return response;
+}
+
 export async function route(request: Request, io: Io): Promise<Response> {
   const url = new URL(request.url);
   const routed = url.hostname === io.publicHost;
@@ -129,33 +181,41 @@ export async function route(request: Request, io: Io): Promise<Response> {
   }
 
   if (routed && url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
-    return new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
-      status: 200,
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        ...SECURITY,
-      },
-    });
+    return fixedFrontDoorPage(
+      request,
+      io,
+      "pages",
+      () =>
+        new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            ...SECURITY,
+          },
+        }),
+    );
   }
 
   // Projects is the Program page's pool section now (#1497). Keep its
   // dashboard query contract at the front door so the redirect applies
   // even when the laptop tunnel is unavailable.
   if (routed && url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
-    const keep = new URLSearchParams();
-    const area = url.searchParams.get("area");
-    if (area) keep.set("area", area);
-    for (const facet of ["status", "kind"]) {
-      const value = url.searchParams.get(facet);
-      if (value) keep.set(facet, value);
-    }
-    for (const [key, value] of url.searchParams) {
-      if (key === "view" || key === "viewer" || key.startsWith("vf.")) keep.set(key, value);
-    }
-    const query = keep.toString();
-    const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
-    return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
+    return fixedFrontDoorPage(request, io, "projects", () => {
+      const keep = new URLSearchParams();
+      const area = url.searchParams.get("area");
+      if (area) keep.set("area", area);
+      for (const facet of ["status", "kind"]) {
+        const value = url.searchParams.get(facet);
+        if (value) keep.set(facet, value);
+      }
+      for (const [key, value] of url.searchParams) {
+        if (key === "view" || key === "viewer" || key.startsWith("vf.")) keep.set(key, value);
+      }
+      const query = keep.toString();
+      const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
+      return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
+    });
   }
 
   const acceptsHtml = (request.headers.get("accept") ?? "").split(",").some((mediaType) => {
@@ -170,14 +230,20 @@ export async function route(request: Request, io: Io): Promise<Response> {
     !looksLikeFile &&
     !isKnownPagePath(url.pathname)
   ) {
-    return new Response(request.method === "HEAD" ? null : notFoundDocument(), {
-      status: 404,
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        ...SECURITY,
-      },
-    });
+    return fixedFrontDoorPage(
+      request,
+      io,
+      "not-found",
+      () =>
+        new Response(request.method === "HEAD" ? null : notFoundDocument(), {
+          status: 404,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            ...SECURITY,
+          },
+        }),
+    );
   }
 
   // Only an explicit hosted flip selects a service binding. Missing
@@ -212,7 +278,12 @@ export async function route(request: Request, io: Io): Promise<Response> {
           await io.recordReadFailure(targetRoute.id, request.method, io.now()).catch(() => {});
         }
         const tunnel = await io.host(request.clone() as Request, READ_MS);
-        return tunnel ?? (acceptsHtml ? unreachablePage() : offline(`The hosted ${targetRoute.surface} read and tunnel fallback are unavailable.`));
+        return (
+          tunnel ??
+          (acceptsHtml
+            ? unreachablePage()
+            : offline(`The hosted ${targetRoute.surface} read and tunnel fallback are unavailable.`))
+        );
       }
       // Writes stay on their declared authority and are never replayed
       // against the tunnel tier.
