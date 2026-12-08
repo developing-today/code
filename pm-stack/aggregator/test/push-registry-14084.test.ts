@@ -105,9 +105,7 @@ describe("AlertsStore over the registry", () => {
     const db = new Database(":memory:");
     const store = new AlertsStore(localClient(db));
     const endpoint = "https://push.example/android-twa-status";
-    await store.upsertSubscription(
-      subscription({ endpoint, client: "android-app", deviceId: "device-1" }),
-    );
+    await store.upsertSubscription(subscription({ endpoint, client: "android-app", deviceId: "device-1" }));
 
     const response = await handleAlertIntakeRoutes(
       new Request("https://pm.security.cab/api/push/status"),
