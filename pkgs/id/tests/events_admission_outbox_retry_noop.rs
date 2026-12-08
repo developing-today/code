@@ -131,7 +131,7 @@ fn events_admission_retry_outbox_after_clean_delivery_is_noop() {
     pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), cnt.clone())));
     let admission = EventsAdmission::new(pipeline);
 
-    let ev = signed_event(33, 0, None);
+    let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     let _ = admission.admit(&mut store, op("ev-rn-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
