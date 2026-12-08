@@ -94,8 +94,6 @@ impl Reauthorizer for FlexReauth {
     }
 }
 
-use std::sync::atomic::AtomicU64;
-
 struct DynReauth(AtomicU64);
 impl Reauthorizer for DynReauth {
     fn policy_epoch(&self) -> u64 { self.0.load(Ordering::SeqCst) }
@@ -112,18 +110,24 @@ impl Reauthorizer for DynReauth {
 fn advancing_policy_epoch_recorded_across_commits() {
     let reauth = Arc::new(DynReauth(AtomicU64::new(3)));
     let p = AdmissionPipeline::new(
-        gate(),
+        gate_alice(),
         reauth.clone(),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
 
-    let e1 = carrier("alice", 11, TENANT_A, b"ep-a".to_vec());
-    let o1 = p.admit(op("st-ep-1"), &e1, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    assert_eq!(o1.record().policy_epoch, 3);
+    let e1 = signed_env("alice", &key(11), TENANT_A, b"ep-a".to_vec());
+    let o1 = p.run(op("st-ep-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let PipelineOutcome::Committed { policy_epoch: epoch1, .. } = o1 else {
+        panic!("expected Committed");
+    };
+    assert_eq!(epoch1, 3);
 
     reauth.0.store(12, Ordering::SeqCst);
-    let e2 = carrier("alice", 11, TENANT_A, b"ep-b".to_vec());
-    let o2 = p.admit(op("st-ep-2"), &e2, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    assert_eq!(o2.record().policy_epoch, 12);
+    let e2 = signed_env("alice", &key(11), TENANT_A, b"ep-b".to_vec());
+    let o2 = p.run(op("st-ep-2"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let PipelineOutcome::Committed { policy_epoch: epoch2, .. } = o2 else {
+        panic!("expected Committed");
+    };
+    assert_eq!(epoch2, 12);
 }
