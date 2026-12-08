@@ -45,6 +45,7 @@ pub mod providers;
 pub mod render;
 pub mod scene;
 mod session;
+pub mod tag_suggestions;
 pub mod widget;
 
 pub use providers::{
@@ -53,7 +54,8 @@ pub use providers::{
 };
 pub use session::{
     ServerUpdate, SessionState, SessionView, join_frame, join_frame_with_module_identity,
-    run_session, run_session_with_module_identity, run_session_with_providers, semantic_diff_text,
+    run_session, run_session_with_module_identity, run_session_with_providers,
+    run_session_with_providers_and_module_identity, semantic_diff_text,
 };
 
 use id::world_presentation::WorldSurface;
