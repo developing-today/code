@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
@@ -177,7 +178,8 @@ type StreamOptions struct {
 	// script cannot know about itself -- which pool served it, which scope it
 	// resolved to -- are added here rather than being asked of the script.
 	Enrich map[string]any
-	// Passthrough receives lines that were not structured records.
+	// Passthrough receives bytes that were not structured records,
+	// preserving whether each line had a terminator.
 	Passthrough io.Writer
 	// Collect, when non-nil, receives every parsed record as well as the
 	// writer, so `run --json` can return them.
@@ -193,14 +195,21 @@ type StreamOptions struct {
 }
 
 // Stream reads a script's stderr, rendering structured records through w and
-// forwarding everything else verbatim.
+// forwarding every other byte verbatim.
 func Stream(src io.Reader, w *Writer, opts StreamOptions) error {
 	sc := bufio.NewScanner(src)
+	sc.Split(splitLineKeepingTerminator)
 	// Script output can be long; a snapshot or a stack trace easily exceeds
-	// the default 64 KiB line limit.
-	sc.Buffer(make([]byte, 0, int(defaults.HTTPStreamBufferInit)), int(defaults.HTTPStreamBufferMax))
+	// the default 64 KiB line limit. The custom split retains the newline, so
+	// allow that delimiter in addition to the documented content limit.
+	sc.Buffer(
+		make([]byte, 0, int(defaults.HTTPStreamBufferInit)),
+		int(defaults.HTTPStreamBufferMax)+1,
+	)
 	for sc.Scan() {
-		line := sc.Text()
+		raw := sc.Bytes()
+		line := strings.TrimSuffix(string(raw), "\n")
+		line = strings.TrimSuffix(line, "\r")
 		if streamed, ok := ParseResult(line); ok {
 			if opts.Result != nil {
 				opts.Result(streamed)
@@ -222,7 +231,7 @@ func Stream(src io.Reader, w *Writer, opts StreamOptions) error {
 		rec, ok := ParseLine(line)
 		if !ok {
 			if opts.Passthrough != nil {
-				_, _ = io.WriteString(opts.Passthrough, line+"\n")
+				_, _ = opts.Passthrough.Write(raw)
 			}
 			continue
 		}
@@ -240,6 +249,18 @@ func Stream(src io.Reader, w *Writer, opts StreamOptions) error {
 		w.Write(rec)
 	}
 	return sc.Err()
+}
+
+// splitLineKeepingTerminator lets Stream parse one line while forwarding
+// ordinary stderr bytes unchanged, including a missing final newline.
+func splitLineKeepingTerminator(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if index := bytes.IndexByte(data, '\n'); index >= 0 {
+		return index + 1, data[:index+1], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 // SlogHandler adapts this package's rendering to a slog.Handler, so the daemon

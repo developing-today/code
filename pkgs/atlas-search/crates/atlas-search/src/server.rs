@@ -185,10 +185,10 @@ fn core_vector_backend(v: ProtoVectorBackend) -> CoreVectorBackend {
 
 fn core_sensitivity(s: ProtoSensitivity) -> CoreSensitivity {
     match s {
-        ProtoSensitivity::Shareable => CoreSensitivity::Shareable,
-        ProtoSensitivity::Personal => CoreSensitivity::Personal,
-        ProtoSensitivity::LocalOnly => CoreSensitivity::LocalOnly,
-        ProtoSensitivity::SecretBearing => CoreSensitivity::SecretBearing,
+        ProtoSensitivity::Public => CoreSensitivity::Public,
+        ProtoSensitivity::Internal => CoreSensitivity::Internal,
+        ProtoSensitivity::Private => CoreSensitivity::Private,
+        ProtoSensitivity::Sensitive => CoreSensitivity::Sensitive,
     }
 }
 
@@ -2074,6 +2074,85 @@ impl ServerInner {
                     .content_by_hash(canonical_hash, client.ceiling_cap)?;
                 Ok(HttpResponse::json(200, payload))
             }
+            ("GET", ["v1", "staged", "summary"]) => {
+                let client = self.require_client(req)?;
+                let unit_id = req
+                    .query
+                    .get("unit_id")
+                    .filter(|unit| !unit.trim().is_empty())
+                    .ok_or_else(|| {
+                        ServerError::bad_request("unit_id query parameter is required")
+                    })?;
+                let context = match req.query.get("context") {
+                    Some(name) => DisclosureContext::for_outbound(Some(name)),
+                    None => DisclosureContext::FleetInternal,
+                };
+                let grant = core_sensitivity(client.ceiling_cap);
+                let effective_ceiling = context.effective_ceiling(grant);
+                let registry_path = self.settings.stage_registry.as_deref().ok_or_else(|| {
+                    ServerError::new(
+                        503,
+                        "staged_reader_unavailable",
+                        "staged summary reader is not configured",
+                    )
+                })?;
+                let registry = atlas_core::stage::Registry::open(registry_path)
+                    .map_err(|e| ServerError::new(500, "staging_registry", e.to_string()))?;
+                let unit = registry
+                    .lookup(unit_id)
+                    .map_err(|e| ServerError::new(500, "staging_registry", e.to_string()))?
+                    .ok_or_else(|| {
+                        ServerError::new(404, "staged_unit_not_found", "staged unit not found")
+                    })?;
+                // A personal grant is tenant-scoped for every context
+                // that can disclose non-public data. The context query
+                // may narrow that grant to public, but cannot opt out of
+                // the owner's boundary by naming fleet-internal or
+                // local-owner. A stronger authenticated grant may read
+                // across owners unless it explicitly selects
+                // hosted-per-user.
+                let owner_scoped = context == DisclosureContext::HostedPerUser
+                    || (client.ceiling_cap == ProtoSensitivity::Internal
+                        && effective_ceiling > CoreSensitivity::Public);
+                if owner_scoped && unit.owner != client.name {
+                    return Err(ServerError::forbidden(
+                        "staged unit belongs to a different client",
+                    ));
+                }
+                let items = atlas_core::stage::list_staged_items_in_db(
+                    Path::new(&unit.db_uri),
+                    Some(unit_id),
+                )
+                .map_err(|e| ServerError::from_core(&e))?;
+                let visible: Vec<_> = items
+                    .iter()
+                    .filter(|item| {
+                        context.permits_with_grant(
+                            atlas_core::chunk_classification(Some(&item.sensitivity)),
+                            grant,
+                        )
+                    })
+                    .collect();
+                // The derivative's text, count and digest all come from
+                // the same visible cut. Never hash or summarize the broad
+                // staged set before applying this reader profile.
+                let summary = visible
+                    .iter()
+                    .map(|item| item.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let digest = atlas_core::classify::sha256_hex(summary.as_bytes());
+                Ok(HttpResponse::json(
+                    200,
+                    json!({
+                        "context": context.name(),
+                        "effective_ceiling": effective_ceiling.name(),
+                        "item_count": visible.len(),
+                        "summary": summary,
+                        "sha256": digest,
+                    }),
+                ))
+            }
             ("POST", ["v1", "search"]) => {
                 let client = self.require_client(req)?;
                 let request: SearchRequest = req.json()?;
@@ -2222,7 +2301,7 @@ mod tests {
         fn hits(&self, q: &BranchQuery, filters: &Filters) -> Vec<i64> {
             let text = q.match_expr.clone().unwrap_or_default();
             if text.contains("secret") {
-                if filters.max_sensitivity == CoreSensitivity::SecretBearing {
+                if filters.max_sensitivity == CoreSensitivity::Sensitive {
                     return vec![3];
                 }
                 return vec![1];
@@ -2342,12 +2421,12 @@ mod tests {
                 ClientConfig {
                     name: "personal-cli".to_string(),
                     token: PERSONAL_TOKEN.to_string(),
-                    ceiling_cap: ProtoSensitivity::Personal,
+                    ceiling_cap: ProtoSensitivity::Internal,
                 },
                 ClientConfig {
                     name: "drew-cli".to_string(),
                     token: SECRET_TOKEN.to_string(),
-                    ceiling_cap: ProtoSensitivity::SecretBearing,
+                    ceiling_cap: ProtoSensitivity::Sensitive,
                 },
             ],
             vec_table: atlas_core::DEFAULT_VEC_TABLE.to_string(),
@@ -2375,7 +2454,7 @@ mod tests {
             Arc::new(|| "ready".to_string()),
         ));
         let expected = engine
-            .chunk(1, 0, ProtoSensitivity::Personal)
+            .chunk(1, 0, ProtoSensitivity::Internal)
             .expect("authorized existing chunk hydration");
         let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
         let hash = "447ddb49ae0e88206741f4e0d10b13711675bb523d438de9c21de83c81a3fff4";
@@ -2667,6 +2746,167 @@ mod tests {
         ));
         let handle = start_server(settings(limits), engine).unwrap();
         (handle, calls)
+    }
+
+    fn start_with_staged_summary_fixture() -> (ServerHandle, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-staged-summary-server-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry_path = dir.join("registry.db");
+        let registry = atlas_core::stage::Registry::open(&registry_path).unwrap();
+        let store_a = registry
+            .provision(
+                &dir.join("store-a.db"),
+                "store-a",
+                "personal-cli",
+                atlas_core::shards::Tier::Internal,
+                "2026-12-05T00:00:00Z",
+            )
+            .unwrap();
+        let store_b = registry
+            .provision(
+                &dir.join("store-b.db"),
+                "store-b",
+                "other-user",
+                atlas_core::shards::Tier::Internal,
+                "2026-12-05T00:00:00Z",
+            )
+            .unwrap();
+        let export_a = atlas_core::memory::parse_memory_export(
+            r#"[
+                {"id":"e1","text":"alpha notes","sensitivity":"public"},
+                {"id":"e2","text":"beta notes","sensitivity":"internal"}
+            ]"#,
+        )
+        .unwrap();
+        let export_b = atlas_core::memory::parse_memory_export(
+            r#"[
+                {"id":"e1","text":"alpha notes","sensitivity":"public"},
+                {"id":"e2","text":"beta notes","sensitivity":"internal"},
+                {"id":"e3","text":"gamma notes","sensitivity":"internal"},
+                {"id":"e4","text":"delta notes","sensitivity":"secret"}
+            ]"#,
+        )
+        .unwrap();
+        atlas_core::memory::stage_memory_export_in_db(
+            Path::new(&store_a.db_uri),
+            &store_a.unit_id,
+            &export_a,
+            "2026-12-05T00:00:00Z",
+        )
+        .unwrap();
+        atlas_core::memory::stage_memory_export_in_db(
+            Path::new(&store_b.db_uri),
+            &store_b.unit_id,
+            &export_b,
+            "2026-12-05T00:00:00Z",
+        )
+        .unwrap();
+        drop(registry);
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend = Arc::new(StubBackend {
+            calls,
+            gate: None,
+            snapshot: None,
+        });
+        let engine = Arc::new(CoreSearchEngine::new(
+            backend,
+            Arc::new(FixedEmbedder {
+                raw: vec![1.0, 0.0],
+            }),
+            Arc::new(|| "ready".to_string()),
+        ));
+        let mut service_settings = settings(RuntimeLimits::default());
+        service_settings.stage_registry = Some(registry_path);
+        let handle = start_server(service_settings, engine).unwrap();
+        (handle, dir)
+    }
+
+    #[test]
+    fn cached_staged_summary_respects_reader_profile() {
+        // Oracle: two stores with the same public rows return byte-for-
+        // byte identical visible summaries even when one has hidden
+        // rows. The configured client grant and destination context
+        // jointly bound text, count, and digest; a query ceiling cannot
+        // widen the authenticated grant.
+        let (handle, dir) = start_with_staged_summary_fixture();
+        let addr = handle.addr;
+        let store_a = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-a&context=public-surface",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        let store_b = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=public-surface&ceiling=secret-bearing",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(store_a.status, 200, "body: {}", store_a.body);
+        assert_eq!(store_b.status, 200, "body: {}", store_b.body);
+        assert_eq!(store_a.body, store_b.body);
+        assert_eq!(store_b.body["effective_ceiling"], "shareable");
+        assert_eq!(store_b.body["item_count"], 1);
+        assert_eq!(store_b.body["summary"], "alpha notes");
+        for hidden in ["beta notes", "gamma notes", "delta notes"] {
+            assert!(!store_b.body.to_string().contains(hidden));
+        }
+
+        let full_trust = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=local-owner",
+            Some(SECRET_TOKEN),
+            None,
+        );
+        assert_eq!(full_trust.status, 200, "body: {}", full_trust.body);
+        assert_eq!(full_trust.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(full_trust.body["item_count"], 4);
+        assert!(
+            full_trust.body["summary"]
+                .as_str()
+                .unwrap()
+                .contains("delta notes")
+        );
+
+        let other_tenant = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=hosted-per-user",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(other_tenant.status, 403);
+
+        // Oracle: a caller cannot disable the hosted tenant boundary by
+        // naming a broader destination context. The personal grant limits
+        // sensitivity, but ownership remains tied to the authenticated
+        // principal for non-public rows.
+        let context_bypass = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=fleet-internal",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(context_bypass.status, 403);
+
+        let unauthenticated = http(
+            addr,
+            "GET",
+            "/v1/staged/summary?unit_id=store-b&context=local-owner",
+            None,
+            None,
+        );
+        assert_eq!(unauthenticated.status, 401);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Start a server whose backend reports a mutable corpus
@@ -3831,21 +4071,21 @@ mod tests {
         let mut req = SearchRequest::default();
         req.query = "alpha".to_string();
         let builtin = builtin_manifest();
-        let base = CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
-        let same = CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
+        let base = CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
+        let same = CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
         assert_eq!(base, same);
 
         let mut other_surface = builtin.clone();
         other_surface.version += 1;
         other_surface.content_hash = other_surface.compute_hash();
         let diff_surface =
-            CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &other_surface);
+            CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &other_surface);
         assert_ne!(base, diff_surface);
 
         req.filters
             .set_dimension("source-app", vec!["mail".to_string()]);
         let diff_dimension =
-            CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
+            CacheKey::from_request(&req, ProtoSensitivity::Internal, "snap-1", &builtin);
         assert_ne!(base, diff_dimension);
     }
 
@@ -3860,7 +4100,7 @@ mod tests {
             .set_dimension("source-app", vec!["mail".to_string()]);
 
         let error =
-            build_filters(&request, ProtoSensitivity::Personal, &builtin_manifest()).unwrap_err();
+            build_filters(&request, ProtoSensitivity::Internal, &builtin_manifest()).unwrap_err();
         assert_eq!(error.status, 400);
         assert_eq!(error.body.error.code, "bad_request");
         assert!(error.body.error.message.contains("not supported"));
@@ -3889,7 +4129,7 @@ mod tests {
             .filters
             .dimensions
             .insert("source_app".to_string(), vec!["mail".to_string()]);
-        let filters = build_filters(&request, ProtoSensitivity::Personal, &surface)
+        let filters = build_filters(&request, ProtoSensitivity::Internal, &surface)
             .expect("declared generic_list dimension must build");
         assert_eq!(filters.generic.len(), 1);
         assert_eq!(filters.generic[0].name, "source_app");
@@ -3903,7 +4143,7 @@ mod tests {
         bad.filters
             .dimensions
             .insert("kind".to_string(), vec!["chat".to_string()]);
-        let error = build_filters(&bad, ProtoSensitivity::Personal, &surface).unwrap_err();
+        let error = build_filters(&bad, ProtoSensitivity::Internal, &surface).unwrap_err();
         assert_eq!(error.status, 400);
         assert!(error.body.error.message.contains("not 'generic_list'"));
     }
