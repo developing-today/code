@@ -182,6 +182,9 @@ export interface HostedEnv {
    *  signal, and it takes precedence over the Turso/libSQL queue
    *  backends in buildDeps. Absent \u2192 those backends, unchanged. */
   QUEUE_D1?: D1DatabaseLike;
+  /** Dedicated authoritative membership/namespace-owner database
+   * (#19904), separate from fleet-config, queue, and KV storage. */
+  TENANCY_D1?: D1DatabaseLike;
   /** The authoritative fleet-config D1 containing ainventory_sources. */
   FLEET_CONFIG_D1?: D1DatabaseLike;
   /** Actions-exec door configuration (#18230): all optional, each
