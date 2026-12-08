@@ -152,5 +152,5 @@ fn default_wildcard_gate_policy_admits_valid_carrier() {
             1000,
         ).unwrap();
     assert!(matches!(res, EventsAdmissionOutcome::Committed { .. }));
-    assert!(store.has(&event.id));
+    assert!(store.event_applied(&event.id).unwrap());
 }
