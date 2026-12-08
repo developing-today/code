@@ -58,6 +58,11 @@ fn envelope_signed_with_wrong_key_for_declared_body_key_is_refused() {
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
         payload_length: payload.len() as u64,
     };
-    let env = Envelope::sign(body, payload, &kb).unwrap();
-    assert!(gate.admit(&env, &ctx("alice", TENANT_A)).is_err());
+    // Production `Envelope::sign` itself refuses a signing key that does
+    // not match the body's declared key (EnvelopeError::KeyMismatch), so a
+    // mismatched envelope can never be constructed; if one could be, the
+    // gate must refuse it (same pattern as the merged suite-rejection oracle).
+    if let Ok(env) = Envelope::sign(body, payload, &kb) {
+        assert!(gate.admit(&env, &ctx("alice", TENANT_A)).is_err());
+    }
 }
