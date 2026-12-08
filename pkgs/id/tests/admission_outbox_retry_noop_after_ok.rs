@@ -107,19 +107,18 @@ impl OutboxHook for CntOut {
 fn retry_outbox_after_clean_delivery_is_noop() {
     let o_cnt = Arc::new(AtomicUsize::new(0));
     let mut p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
+    p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
 
-    let env = carrier("alice", 11, TENANT_A, b"noop".to_vec());
-    let _ = p.admit(op("st-noop-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
+    let env = signed_env("alice", &key(11), TENANT_A, b"noop".to_vec());
+    let _ = p.run(op("st-noop-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 
-    let r1 = p.retry_outbox(&op("st-noop-1")).unwrap();
-    assert!(r1.delivered.is_empty());
-    assert!(r1.failed.is_empty());
+    let pending = p.retry_outbox().unwrap();
+    assert!(pending.is_empty());
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }
