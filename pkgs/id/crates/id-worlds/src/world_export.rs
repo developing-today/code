@@ -18,6 +18,27 @@
 //! byte the journal the exporting host held. Encryption at rest stays the
 //! deployment's property: the file is readable by any host.
 //!
+//! ## Membership travels inside the set; operator pins do not (#20627)
+//!
+//! Membership/ACL transport (decided): member grants travel INSIDE the
+//! signed segment set — capability grants are journal entries inside the
+//! signed frames, and the directory facts (accounts, friendships) are
+//! the signed Directory sidecars of the same batch — so an import
+//! restores membership exactly as the source world held it, verified
+//! under the operator-pinned source key. No separate signed artefact
+//! exists or is needed for membership.
+//!
+//! Operator pins do NOT travel — neither inside the set nor as a
+//! separate artefact. A pin (and the wake mode beside it) is the source
+//! host's own lifecycle authority over its worlds, recorded in its host
+//! file, and the export manifest carries no lifecycle fields. An import
+//! adopts the world under a fresh record (asleep, unpinned, default
+//! wake), and the target host's operator re-pins on their own authority
+//! if they want it. A signed pin artefact is rejected on principle: it
+//! would let the source host's operator dictate the target host's
+//! lifecycle policy, against the phase-14 rule that every host is
+//! sovereign over its own operation.
+//!
 //! ## Incremental sets and pruning (#13747 slice 1)
 //!
 //! A full export is set zero of a custody chain. [`export_incremental_set`]

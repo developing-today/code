@@ -14,19 +14,36 @@
 //!
 //! Every query runs under a read policy and an operator [`Profile`]:
 //!
-//! - a pattern that names a graph the policy does not allow fails with
-//!   [`QueryError::UnauthorizedGraph`]; assertions in other unreadable
-//!   graphs are never visited, so they cannot change a result or a cost;
+//! - under the default [`DisclosureProfile::DiscloseUnauthorized`], a
+//!   pattern that names a graph the policy does not allow fails with
+//!   [`QueryError::UnauthorizedGraph`]; under
+//!   [`DisclosureProfile::LowDisclosure`], an unauthorized named graph is
+//!   treated identically to an empty or nonexistent graph; assertions in
+//!   unreadable graphs are never visited, so they cannot change a result,
+//!   a frontier, a cursor or a cost;
 //! - every page is limited, and a request cannot raise the profile's row
 //!   ceiling;
 //! - evaluation counts index steps, and running past the profile's step
 //!   budget fails with [`QueryError::BudgetExceeded`] instead of
 //!   returning rows that look complete.
 //!
+//! Each pattern reads its candidates from the snapshot's indexes. For
+//! every partial row, the subject, object and predicate positions whose
+//! term is already known (exact, or a variable an earlier pattern bound)
+//! each name a candidate list: the assertions with that term in that
+//! position, in the readable graphs. The shortest list is read; with no
+//! known term, every assertion in the readable graphs is. Every
+//! candidate read is one step, so a point lookup costs its answer, not
+//! the snapshot's size, and a query's cost is the same whatever sits in
+//! graphs the caller cannot read. The last pattern stops as soon as it
+//! holds every row through the end of the page plus one more, which is
+//! all a page needs to know whether more rows follow, so a first page
+//! over a hot node costs about its page size, not the node's degree.
+//!
 //! A page that is not the last carries a [`Cursor`] bound to the
 //! snapshot frontier and the query (see [`super::cursor`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use super::cursor::{Cursor, CursorError, Frontier};
@@ -40,6 +57,7 @@ pub const MAX_PATTERNS: usize = 8;
 pub const MAX_VARIABLE_BYTES: usize = 64;
 
 const FRONTIER_DOMAIN: &[u8] = b"id/graph-frontier/v1\0";
+const GRAPH_FRONTIER_DOMAIN: &[u8] = b"id/graph-logical-frontier/v1\0";
 const QUERY_DOMAIN: &[u8] = b"id/graph-query/v1\0";
 
 /// Operator-validated finite ceilings. Requests cannot raise them.
@@ -62,6 +80,20 @@ impl Profile {
     };
 }
 
+/// Controls how [`run`] responds when a pattern explicitly names a
+/// logical graph that [`GraphReadPolicy::may_read`] denies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DisclosureProfile {
+    /// Refuse patterns naming an unauthorized graph with
+    /// [`QueryError::UnauthorizedGraph`].
+    #[default]
+    DiscloseUnauthorized,
+    /// Treat an unauthorized named graph identically to an empty or
+    /// nonexistent readable graph: zero candidates, zero scanned steps,
+    /// and no [`QueryError::UnauthorizedGraph`] error.
+    LowDisclosure,
+}
+
 /// Decides which logical graphs the caller may read.
 pub trait GraphReadPolicy {
     /// Whether the caller may read `graph`.
@@ -79,6 +111,16 @@ pub trait GraphReadPolicy {
     /// policies whose authority never changes.
     fn authority_generation(&self) -> u64 {
         0
+    }
+
+    /// How [`run`] handles patterns naming an unauthorized graph.
+    ///
+    /// Defaults to [`DisclosureProfile::DiscloseUnauthorized`] for
+    /// backward compatibility; callers requiring low-disclosure
+    /// non-interference override this to return
+    /// [`DisclosureProfile::LowDisclosure`].
+    fn disclosure_profile(&self) -> DisclosureProfile {
+        DisclosureProfile::DiscloseUnauthorized
     }
 }
 
@@ -178,44 +220,183 @@ fn assertion_key(assertion: &StoredAssertion) -> AssertionKey {
     )
 }
 
+/// Positions in [`Snapshot::assertions`], per graph, ascending.
+type GraphLists = BTreeMap<[u8; 32], Vec<usize>>;
+
+/// Subject, predicate and object position numbers in an [`AssertionKey`].
+const SUBJECT: usize = 0;
+const PREDICATE: usize = 1;
+const OBJECT: usize = 2;
+
 /// A fixed set of verified assertions, read at one frontier.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     frontier: Frontier,
+    /// Per-graph logical frontier digests, keyed by logical graph id in
+    /// ascending order. Folding a subset yields a policy-scoped frontier
+    /// in `O(|readable graphs|)` without scanning assertions.
+    graph_frontiers: BTreeMap<[u8; 32], [u8; 32]>,
     assertions: Vec<(AssertionKey, StoredAssertion)>,
+    /// Every assertion, by graph.
+    by_graph: GraphLists,
+    /// For subject, predicate and object: term bytes to the assertions
+    /// holding that term there, by graph.
+    by_term: [HashMap<Vec<u8>, GraphLists>; 3],
+}
+
+/// Fold an ascending sequence of `(graph_id, graph_digest)` pairs into
+/// a [`Frontier`].
+fn fold_frontiers<'a>(entries: impl Iterator<Item = (&'a [u8; 32], &'a [u8; 32])>) -> Frontier {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(FRONTIER_DOMAIN);
+    for (graph, digest) in entries {
+        hasher.update(graph);
+        hasher.update(digest);
+    }
+    Frontier(*hasher.finalize().as_bytes())
 }
 
 impl Snapshot {
-    /// A snapshot of `assertions`. Entries with the same assertion id
-    /// (record and index) are kept once. The frontier is the BLAKE3 hash
-    /// of the sorted assertion ids, so it is the same whatever order the
-    /// assertions arrive in.
+    /// A snapshot of `assertions`. Entries with the same `(graph, record,
+    /// index)` are kept once, so an assertion in one graph never shadows
+    /// an assertion in another. Each non-empty logical graph's frontier
+    /// is the BLAKE3 hash of its sorted assertion ids, and the snapshot's
+    /// frontier folds those per-graph frontiers in graph-id order, so it
+    /// is the same whatever order the assertions arrive in.
     #[must_use]
     pub fn new(assertions: Vec<StoredAssertion>) -> Self {
         let mut keyed: Vec<(AssertionKey, StoredAssertion)> = assertions
             .into_iter()
             .map(|a| (assertion_key(&a), a))
             .collect();
-        keyed.sort_by_key(|a| a.0.2);
-        keyed.dedup_by(|a, b| a.0.2 == b.0.2);
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(FRONTIER_DOMAIN);
-        for ((_, _, (tag, digest, index)), _) in &keyed {
-            hasher.update(&[*tag]);
-            hasher.update(digest);
-            hasher.update(&index.to_be_bytes());
+        keyed.sort_by(|a, b| (a.0.0, a.0.2, &a.0.1).cmp(&(b.0.0, b.0.2, &b.0.1)));
+        keyed.dedup_by(|a, b| a.0.0 == b.0.0 && a.0.2 == b.0.2);
+        let mut graph_frontiers = BTreeMap::new();
+        for group in keyed.chunk_by(|a, b| a.0.0 == b.0.0) {
+            if let Some(((graph, _, _), _)) = group.first() {
+                let mut gh = blake3::Hasher::new();
+                gh.update(GRAPH_FRONTIER_DOMAIN);
+                gh.update(graph);
+                for ((_, _, (tag, digest, assertion_index)), _) in group {
+                    gh.update(&[*tag]);
+                    gh.update(digest);
+                    gh.update(&assertion_index.to_be_bytes());
+                }
+                graph_frontiers.insert(*graph, *gh.finalize().as_bytes());
+            }
         }
+        let frontier = fold_frontiers(graph_frontiers.iter());
         keyed.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut by_graph = GraphLists::new();
+        let mut by_term: [HashMap<Vec<u8>, GraphLists>; 3] = Default::default();
+        for (at, ((graph, terms, _), _)) in keyed.iter().enumerate() {
+            by_graph.entry(*graph).or_default().push(at);
+            for (index, term) in by_term.iter_mut().zip(terms) {
+                index
+                    .entry(term.clone())
+                    .or_default()
+                    .entry(*graph)
+                    .or_default()
+                    .push(at);
+            }
+        }
         Self {
-            frontier: Frontier(*hasher.finalize().as_bytes()),
+            frontier,
+            graph_frontiers,
             assertions: keyed,
+            by_graph,
+            by_term,
         }
     }
 
-    /// The snapshot's frontier.
+    /// The candidate lists for `pattern` under `bindings`, one per
+    /// graph, in `graphs` order: the shortest of the lists its known
+    /// terms name, or every assertion in those graphs. A pattern naming
+    /// an unauthorized graph yields no candidates (used under
+    /// [`DisclosureProfile::LowDisclosure`]).
+    fn candidates(
+        &self,
+        pattern: &TriplePattern,
+        bindings: &Bindings,
+        graphs: &[[u8; 32]],
+        policy: &dyn GraphReadPolicy,
+    ) -> Vec<&[usize]> {
+        let named;
+        let graphs = match &pattern.graph {
+            Some(graph) if policy.may_read(graph) => {
+                named = [*graph.as_bytes()];
+                &named[..]
+            }
+            Some(_) => &[],
+            None => graphs,
+        };
+        if graphs.is_empty() {
+            return Vec::new();
+        }
+        let mut best: Option<(Vec<&[usize]>, u64)> = None;
+        for (position, at) in [
+            (SUBJECT, &pattern.subject),
+            (OBJECT, &pattern.object),
+            (PREDICATE, &pattern.predicate),
+        ] {
+            let known = match at {
+                None => None,
+                Some(TermPattern::Exact(term)) => Some(term),
+                Some(TermPattern::Var(var)) => bindings.get(var),
+            };
+            let Some(term) = known else { continue };
+            let bytes = term.to_bytes().unwrap_or_default();
+            let found = graph_lists(self.by_term[position].get(bytes.as_slice()), graphs);
+            if best.as_ref().is_none_or(|(_, count)| found.1 < *count) {
+                best = Some(found);
+            }
+        }
+        best.unwrap_or_else(|| graph_lists(Some(&self.by_graph), graphs))
+            .0
+    }
+
+    /// Fold the precomputed frontiers of `graphs` (which must be sorted
+    /// ascending and deduplicated).
+    fn frontier_for_graphs(&self, graphs: &[[u8; 32]]) -> Frontier {
+        fold_frontiers(
+            graphs
+                .iter()
+                .filter_map(|graph| self.graph_frontiers.get_key_value(graph)),
+        )
+    }
+
+    /// The snapshot's frontier across all graphs it contains.
     #[must_use]
     pub const fn frontier(&self) -> Frontier {
         self.frontier
+    }
+
+    /// The frontier of the subgraph visible to `policy`.
+    ///
+    /// Computed in `O(|readable graphs|)` from precomputed per-graph
+    /// digests. Equals [`Self::frontier`] byte-for-byte when `policy`
+    /// may read every graph present in the snapshot, and is completely
+    /// invariant to assertions in unreadable graphs.
+    #[must_use]
+    pub fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Frontier {
+        fold_frontiers(
+            self.graph_frontiers
+                .iter()
+                .filter(|(graph, _)| policy.may_read(&LogicalGraphId::new(**graph))),
+        )
+    }
+
+    /// The frontier of a single logical `graph` in this snapshot.
+    ///
+    /// Equals [`Self::visible_frontier`] for a policy that reads only
+    /// `graph`, and is invariant to assertions in every other graph.
+    #[must_use]
+    pub fn graph_frontier(&self, graph: &LogicalGraphId) -> Frontier {
+        fold_frontiers(
+            self.graph_frontiers
+                .get_key_value(graph.as_bytes())
+                .into_iter(),
+        )
     }
 
     /// How many assertions it holds.
@@ -229,6 +410,20 @@ impl Snapshot {
     pub const fn is_empty(&self) -> bool {
         self.assertions.is_empty()
     }
+}
+
+/// `source`'s list for each of `graphs`, and their total length.
+fn graph_lists<'a>(source: Option<&'a GraphLists>, graphs: &[[u8; 32]]) -> (Vec<&'a [usize]>, u64) {
+    let lists: Vec<&[usize]> = graphs
+        .iter()
+        .map(|graph| {
+            source
+                .and_then(|by_graph| by_graph.get(graph))
+                .map_or(&[][..], Vec::as_slice)
+        })
+        .collect();
+    let count = lists.iter().map(|list| list.len() as u64).sum();
+    (lists, count)
 }
 
 /// One matched assertion, with its provenance.
@@ -456,48 +651,70 @@ pub fn run(
             "limit must be 1 to the profile's row ceiling",
         ));
     }
-    if query
-        .patterns
-        .iter()
-        .filter_map(|p| p.graph.as_ref())
-        .any(|g| !policy.may_read(g))
+    if policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized
+        && query
+            .patterns
+            .iter()
+            .filter_map(|p| p.graph.as_ref())
+            .any(|g| !policy.may_read(g))
     {
         return Err(QueryError::UnauthorizedGraph);
     }
+
+    // The readable graphs, ascending. Assertions are sorted by graph
+    // first, so reading each graph's list in this order visits
+    // candidates in assertion-key order. The visible frontier folds
+    // only these graphs' precomputed digests so unreadable graphs
+    // never alter `QueryPage.snapshot` or cursor bytes.
+    let readable: Vec<[u8; 32]> = snapshot
+        .by_graph
+        .keys()
+        .filter(|graph| policy.may_read(&LogicalGraphId::new(**graph)))
+        .copied()
+        .collect();
+    let frontier = snapshot.frontier_for_graphs(&readable);
     let digest = query.digest();
     let offset = match &query.cursor {
-        Some(cursor) => cursor.resume(snapshot.frontier, digest, policy.authority_generation())?,
+        Some(cursor) => cursor.resume(frontier, digest, policy.authority_generation())?,
         None => 0,
     };
 
-    let visible: Vec<&(AssertionKey, StoredAssertion)> = snapshot
-        .assertions
-        .iter()
-        .filter(|(_, a)| policy.may_read(&a.graph))
-        .collect();
+    // Rows through the end of this page, plus one to tell whether more
+    // follow: the last pattern stops extending once it has that many.
+    let wanted = offset.saturating_add(u64::from(limit));
+    let last = query.patterns.len() - 1;
     let mut scanned = 0_u64;
     let mut partial: Vec<(Vec<usize>, Bindings)> = vec![(Vec::new(), Bindings::new())];
-    for pattern in &query.patterns {
+    for (position, pattern) in query.patterns.iter().enumerate() {
         let mut next = Vec::new();
-        for (chosen, bindings) in &partial {
-            for (at, (_, assertion)) in visible.iter().enumerate() {
+        'rows: for (chosen, bindings) in &partial {
+            for &at in snapshot
+                .candidates(pattern, bindings, &readable, policy)
+                .into_iter()
+                .flatten()
+            {
                 scanned += 1;
                 if scanned > profile.max_steps {
                     return Err(QueryError::BudgetExceeded { scanned });
                 }
                 let mut extended = bindings.clone();
-                if matches(pattern, assertion, &mut extended) {
+                if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
                     let mut path = chosen.clone();
                     path.push(at);
                     next.push((path, extended));
+                    if position == last && next.len() as u64 > wanted {
+                        break 'rows;
+                    }
                 }
             }
         }
         partial = next;
     }
-    // `visible` is in assertion-key order and each pass extends the
+    // Candidates come in assertion-key order and each pass extends the
     // partial rows in order, so `partial` is already in the stable row
-    // order: lexicographic over the matched assertions' keys.
+    // order: lexicographic over the matched assertions' keys. When the
+    // last pass stopped early, `partial` holds exactly `wanted + 1`
+    // rows, so `end < total` below still says whether more follow.
 
     let total = partial.len() as u64;
     let start = offset.min(total);
@@ -515,7 +732,7 @@ pub fn run(
             matched: path
                 .iter()
                 .map(|at| {
-                    let a = &visible[*at].1;
+                    let a = &snapshot.assertions[*at].1;
                     Matched {
                         record: a.record,
                         index: a.index,
@@ -525,14 +742,8 @@ pub fn run(
                 .collect(),
         })
         .collect();
-    let next_cursor = (end < total).then(|| {
-        Cursor::new(
-            snapshot.frontier,
-            digest,
-            policy.authority_generation(),
-            end,
-        )
-    });
+    let next_cursor =
+        (end < total).then(|| Cursor::new(frontier, digest, policy.authority_generation(), end));
     Ok(QueryPage {
         complete: next_cursor.is_none(),
         cost: Cost {
@@ -541,6 +752,6 @@ pub fn run(
         },
         rows,
         next_cursor,
-        snapshot: snapshot.frontier,
+        snapshot: frontier,
     })
 }
