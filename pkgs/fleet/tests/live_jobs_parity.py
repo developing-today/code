@@ -4,6 +4,7 @@
 Argument contract (#3352): strict argparse without abbreviation; validate all
 arguments and pure constraints before filesystem access or subprocesses.
 """
+
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -40,11 +41,19 @@ def command(argv, directory, label, timeout):
     record = {"argv": argv, "started": stamp(), "status": None}
     for stream in ("stdout", "stderr"):
         record[stream] = str(directory / (label + "." + stream))
-    with Path(record["stdout"]).open("wb") as out, Path(record["stderr"]).open("wb") as err:
+    with (
+        Path(record["stdout"]).open("wb") as out,
+        Path(record["stderr"]).open("wb") as err,
+    ):
         try:
             record["status"] = subprocess.run(
-                argv, stdout=out, stderr=err, timeout=timeout,
-                stdin=subprocess.DEVNULL, check=False).returncode
+                argv,
+                stdout=out,
+                stderr=err,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            ).returncode
         except (subprocess.TimeoutExpired, OSError) as exc:
             record["error"] = str(exc)
     record["finished"] = stamp()
@@ -56,6 +65,7 @@ def jobs_json(record):
     # of object keys. Lists retain order. Reject non-standard JSON constants.
     def invalid(value):
         raise ValueError("non-standard JSON constant: " + value)
+
     value = json.loads(Path(record["stdout"]).read_bytes(), parse_constant=invalid)
     if not isinstance(value, dict) or not isinstance(value.get("jobs"), list):
         raise ValueError("expected JSON object with jobs array")
@@ -66,20 +76,31 @@ def run(a, runner=command):
     fleet, legacy, directory = Path(a.fleet), Path(a.legacy), Path(a.output_dir)
     frozen = Path(__file__).resolve().parents[1] / "laptop-agent-legacy.py"
     if digest(legacy) != digest(frozen):
-        raise ValueError("--legacy must match the checkout's frozen laptop-agent-legacy.py")
+        raise ValueError(
+            "--legacy must match the checkout's frozen laptop-agent-legacy.py"
+        )
     fleet_sha, legacy_sha = digest(fleet), digest(legacy)
     directory.mkdir(mode=0o700)  # Never overwrite an earlier observation.
-    report = {"scope": "jobs-only; lifecycle/fallback unverified; no cutover claim",
-              "caveat": "Non-atomic snapshots: mismatch is not proof of regression, even if legacy brackets match.",
-              "started": stamp(), "fleet_sha256": fleet_sha, "legacy_sha256": legacy_sha,
-              "commands": [], "snapshot": "unverified", "semantic_json": "unverified",
-              "byte_parity": "unverified", "outcome": "unverified"}
+    report = {
+        "scope": "jobs-only; lifecycle/fallback unverified; no cutover claim",
+        "caveat": "Non-atomic snapshots: mismatch is not proof of regression, even if legacy brackets match.",
+        "started": stamp(),
+        "fleet_sha256": fleet_sha,
+        "legacy_sha256": legacy_sha,
+        "commands": [],
+        "snapshot": "unverified",
+        "semantic_json": "unverified",
+        "byte_parity": "unverified",
+        "outcome": "unverified",
+    }
     try:
-        commands = [("version", [a.fleet, "--version"]),
-                    ("capabilities", [a.fleet, "capabilities"]),
-                    ("legacy-before", [sys.executable, "-I", a.legacy, "jobs"]),
-                    ("candidate", [a.fleet, "laptop-agent", "jobs"]),
-                    ("legacy-after", [sys.executable, "-I", a.legacy, "jobs"])]
+        commands = [
+            ("version", [a.fleet, "--version"]),
+            ("capabilities", [a.fleet, "capabilities"]),
+            ("legacy-before", [sys.executable, "-I", a.legacy, "jobs"]),
+            ("candidate", [a.fleet, "laptop-agent", "jobs"]),
+            ("legacy-after", [sys.executable, "-I", a.legacy, "jobs"]),
+        ]
         for label, argv in commands:
             report["commands"].append(runner(argv, directory, label, a.timeout))
         before, candidate, after = report["commands"][2:]
@@ -87,21 +108,34 @@ def run(a, runner=command):
         if all(r["status"] is not None for r in records):
             # Byte oracle covers stdout, stderr AND status, independently of JSON.
             for stream in ("stdout", "stderr"):
-                report[stream + "_equal"] = len({Path(r[stream]).read_bytes() for r in records}) == 1
+                report[stream + "_equal"] = (
+                    len({Path(r[stream]).read_bytes() for r in records}) == 1
+                )
             report["status_equal"] = len({r["status"] for r in records}) == 1
-            report["byte_parity"] = "passed" if all(report[k] for k in
-                ("stdout_equal", "stderr_equal", "status_equal")) else "failed"
+            report["byte_parity"] = (
+                "passed"
+                if all(
+                    report[k] for k in ("stdout_equal", "stderr_equal", "status_equal")
+                )
+                else "failed"
+            )
         if all(r["status"] == 0 for r in records):
             try:
                 values = [jobs_json(r) for r in records]
                 # Canonical JSON avoids Python's True == 1 equality trap.
                 values = [json.dumps(v, sort_keys=True) for v in values]
-                report["snapshot"] = "stable-bracket" if values[0] == values[2] else "unstable"
-                report["semantic_json"] = "passed" if values[0] == values[1] else "failed"
+                report["snapshot"] = (
+                    "stable-bracket" if values[0] == values[2] else "unstable"
+                )
+                report["semantic_json"] = (
+                    "passed" if values[0] == values[1] else "failed"
+                )
             except (ValueError, UnicodeError) as exc:
                 report["semantic_json"] = "failed"
                 report["json_error"] = str(exc)
-        report["provenance_unchanged"] = digest(fleet) == fleet_sha and digest(legacy) == legacy_sha
+        report["provenance_unchanged"] = (
+            digest(fleet) == fleet_sha and digest(legacy) == legacy_sha
+        )
         if report["snapshot"] == "unstable" or not report["provenance_unchanged"]:
             report["semantic_json"] = report["byte_parity"] = "unverified"
         metadata_ok = all(r["status"] == 0 for r in report["commands"][:2])
@@ -127,7 +161,14 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         print(f"unverified: {exc}", file=sys.stderr)
         return 2
-    print(json.dumps({"outcome": report["outcome"], "report": str(Path(a.output_dir) / "report.json")}))
+    print(
+        json.dumps(
+            {
+                "outcome": report["outcome"],
+                "report": str(Path(a.output_dir) / "report.json"),
+            }
+        )
+    )
     return {"passed": 0, "failed": 1, "unverified": 2}[report["outcome"]]
 
 
