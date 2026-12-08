@@ -107,7 +107,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn singleton_batch_admits_and_replays_cleanly() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_events(),
         Arc::new(AllowReauth),
@@ -123,20 +124,18 @@ fn singleton_batch_admits_and_replays_cleanly() {
     let out1 = admission
         .admit_batch(
             &mut store,
-            vec![BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
+            &[BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
             0,
-        )
-        .unwrap();
+        );
     assert_eq!(out1.len(), 1);
-    assert!(matches!(out1[0], EventsAdmissionOutcome::Committed { .. }));
+    assert!(matches!(&out1[0], Ok(EventsAdmissionOutcome::Committed { .. })));
 
     let out2 = admission
         .admit_batch(
             &mut store,
-            vec![BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
+            &[BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
             0,
-        )
-        .unwrap();
+        );
     assert_eq!(out2.len(), 1);
-    assert!(matches!(out2[0], EventsAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(&out2[0], Ok(EventsAdmissionOutcome::AlreadyCommitted { .. })));
 }
