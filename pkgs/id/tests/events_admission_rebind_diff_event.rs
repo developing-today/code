@@ -7,8 +7,7 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -16,9 +15,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::{EventStore, Ingest};
-use id::events_admission::{
-    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
-};
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -26,7 +23,6 @@ use p2panda_core::{Hash, SeqNum, SigningKey as ChainSigningKey};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
 const TENANT_A: &str = "tenant-a";
-const TENANT_B: &str = "tenant-b";
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -36,8 +32,23 @@ fn chain_key(seed: u8) -> ChainSigningKey {
     ChainSigningKey::from_bytes(&[seed; 32])
 }
 
-fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, payload: &[u8]) -> Event {
-    sign(k, 1, seq, backlink, payload, None).unwrap()
+fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>) -> Event {
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(k, seq, backlink, None, ext).unwrap()
 }
 
 fn carrier(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
@@ -98,17 +109,20 @@ fn events_admission_refuses_rebind_with_different_event() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = EventsAdmission::new(pipeline);
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
     let ck = chain_key(42);
-    let ev1 = make_event(&ck, 0, None, b"ev-1");
-    let ev2 = make_event(&ck, 1, Some(ev1.hash()), b"ev-2");
-    let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev1.encode_cbor().unwrap());
-    let env2 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev2.encode_cbor().unwrap());
+    let ev1 = make_event(&ck, 0, None);
+    let ev2 = make_event(&ck, 1, Some(ev1.id));
+    let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev1.bytes.clone());
+    let env2 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev2.bytes.clone());
 
-    let first = admission.admit(op("ev-rebind-1"), &env1, &ctx("alice", TENANT_A), &mut store, &ev1).unwrap();
-    assert!(matches!(first, EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted, .. }));
+    let first = admission
+        .admit(&mut store, op("ev-rebind-1"), &env1, &ctx("alice", TENANT_A), 0)
+        .unwrap();
+    assert!(matches!(first, EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }));
 
-    let second = admission.admit(op("ev-rebind-1"), &env2, &ctx("alice", TENANT_A), &mut store, &ev2);
+    let second = admission.admit(&mut store, op("ev-rebind-1"), &env2, &ctx("alice", TENANT_A), 0);
     assert!(second.is_err());
 }
