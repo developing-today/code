@@ -1,22 +1,18 @@
 { lib, pkgs, ... }:
+let
+  dell1815dnPPD = pkgs.runCommand "dell1815dn-ppd" { } ''
+    mkdir -p $out/share/cups/model
+    cp ${(lib.from-root "nixos/printing/mfp1815ps.ppd")} $out/share/cups/model/mfp1815ps.ppd
+  '';
+in
 {
-  # Make the PPD file available in the Nix store
-  nixpkgs.overlays = [
-    (final: prev: {
-      dell1815dnPPD = final.runCommand "dell1815dn-ppd" { } ''
-        mkdir -p $out/share/cups/model
-        cp ${(lib.from-root "nixos/printing/mfp1815ps.ppd")} $out/share/cups/model/mfp1815ps.ppd
-      '';
-    })
-  ];
-
   # Printer configuration
   services.printing = {
     enable = true;
     drivers = [
       pkgs.gutenprint
       pkgs.hplip
-      pkgs.dell1815dnPPD
+      dell1815dnPPD
     ];
   };
 

@@ -1,0 +1,237 @@
+{
+  "checks": [
+    {
+      "artifact": {
+        "digest": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "example-shell-fixture",
+        "version": "0.1.0-example"
+      },
+      "checks": [
+        {
+          "failures": [],
+          "frames": 7,
+          "id": "capability-statement-and-session",
+          "outcome": "pass",
+          "recorded": true
+        }
+      ],
+      "evidence": {
+        "blake3": "8d846252c408eec12f58adb52029d226addcfe904817aacdb360f318010217a0",
+        "kind": "recorded-session",
+        "path": "sessions/join-read-act.jsonl"
+      },
+      "exclusions": [
+        "hardware-release",
+        "rendering-certification"
+      ],
+      "name": "external-example-join-read-act",
+      "statement": {
+        "presents": [
+          "event",
+          "records",
+          "snapshot",
+          "view"
+        ],
+        "providers": [],
+        "sends": [
+          "chat",
+          "join",
+          "records",
+          "resize"
+        ],
+        "workflow": [
+          "join",
+          "records",
+          "chat"
+        ]
+      },
+      "target": "x86_64-unknown-linux-gnu"
+    },
+    {
+      "artifact": {
+        "digest": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "example-shell-fixture",
+        "version": "0.1.0-example"
+      },
+      "checks": [
+        {
+          "failures": [],
+          "frames": 5,
+          "id": "capability-statement-and-session",
+          "outcome": "pass",
+          "recorded": true
+        }
+      ],
+      "evidence": {
+        "blake3": "9a5bc80be61e34a008aad340fabbaf624e1e14c2a0cdf0ead3d8851ee396961f",
+        "kind": "recorded-session",
+        "path": "sessions/reconnect.jsonl"
+      },
+      "exclusions": [
+        "hardware-release",
+        "rendering-certification"
+      ],
+      "name": "external-example-reconnect",
+      "statement": {
+        "presents": [
+          "event",
+          "snapshot",
+          "view"
+        ],
+        "providers": [],
+        "sends": [
+          "chat",
+          "join"
+        ],
+        "workflow": [
+          "join",
+          "chat"
+        ]
+      },
+      "target": "x86_64-unknown-linux-gnu"
+    },
+    {
+      "artifact": {
+        "digest": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "example-shell-fixture",
+        "version": "0.1.0-example"
+      },
+      "checks": [
+        {
+          "failures": [],
+          "frames": 7,
+          "id": "capability-statement-and-session",
+          "outcome": "pass",
+          "recorded": true
+        }
+      ],
+      "evidence": {
+        "blake3": "f44e229b3c4599403514baa8ae16d564878db6543cc27117ef2782c8c06f9a93",
+        "kind": "recorded-session",
+        "path": "sessions/stale-state-and-handoff.jsonl"
+      },
+      "exclusions": [
+        "hardware-release",
+        "rendering-certification"
+      ],
+      "name": "external-example-stale-state-and-handoff",
+      "statement": {
+        "presents": [
+          "error",
+          "input_refused",
+          "snapshot",
+          "view"
+        ],
+        "providers": [],
+        "sends": [
+          "input",
+          "join"
+        ],
+        "workflow": [
+          "join",
+          "input"
+        ]
+      },
+      "target": "x86_64-unknown-linux-gnu"
+    }
+  ],
+  "contract": {
+    "digest": {
+      "algorithm": "blake3",
+      "value": "cb5fe768ea3fa8b894ded3247fa3039ca376d16983726e87c093125508a90082"
+    },
+    "name": "id-shell",
+    "revision": 22,
+    "version": 1
+  },
+  "kit": {
+    "name": "id-world-contract-checker",
+    "source_digest": {
+      "algorithm": "blake3",
+      "value": "3fd4d7a846e0d77193941a9a9f171a6c1ff7078177938bb12a195913396cf8b5"
+    },
+    "version": "0.1.0"
+  },
+  "manifest": {
+    "digest": {
+      "algorithm": "blake3",
+      "value": "2f877defa496227759d6958138e65a4362184181320c5b28cd31f1f69cf9d6f3"
+    },
+    "path": "suite.json"
+  },
+  "passed": true,
+  "profile": "strict-public/v1",
+  "schema": "id-shell-conformance-report",
+  "schema_version": 1,
+  "workflow_evidence": {
+    "checks": [
+      {
+        "evidence": [
+          "pkgs/id/crates/id-worlds/src/shell_contract/tests.rs::the_shipped_suite_passes_on_its_recorded_sessions"
+        ],
+        "expected": [
+          "join produces a snapshot",
+          "records returns a page",
+          "chat commits an event"
+        ],
+        "id": "join-read-act",
+        "outcome": "unverified"
+      },
+      {
+        "evidence": [
+          "pkgs/id/crates/id-web/src/world_ws.rs::https_session_delete_handler",
+          "pkgs/id/crates/id-worlds/src/world_session/tests.rs::idle_joined_session_releases_its_permit_and_presence"
+        ],
+        "expected": [
+          "explicit leave closes a held HTTP session",
+          "idle timeout ends a session",
+          "this fixture makes no offline-support claim"
+        ],
+        "id": "disconnect-offline",
+        "outcome": "unverified"
+      },
+      {
+        "evidence": [
+          "pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::retained_resume_token_is_a_catch_up_patch_with_full_view_parity",
+          "pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::unknown_resume_tokens_fall_back_to_a_full_view"
+        ],
+        "expected": [
+          "a retained token catches up from its prior view",
+          "an unknown token falls back to a full view"
+        ],
+        "id": "history-identity-reconnect-or-resnapshot",
+        "outcome": "unverified"
+      },
+      {
+        "evidence": [
+          "pkgs/id/crates/id-worlds/src/world_session/contract_tests.rs::agent_profile_session_gets_scoped_diffs_and_stale_inputs_are_rejected"
+        ],
+        "expected": [
+          "stale input is rejected",
+          "the current view is returned",
+          "the world sequence does not advance"
+        ],
+        "id": "stale-state",
+        "outcome": "unverified"
+      },
+      {
+        "evidence": [
+          "pkgs/id/crates/id-android-remote/tests/live_session.rs::translated_drag_and_tap_reach_the_live_host",
+          "pkgs/id/crates/id-android-remote/src/lib.rs::host_input_refusal_is_a_nonfatal_update_before_the_next_view",
+          "pkgs/id/crates/id-android-remote/src/android_jni.rs::RemoteSessionUpdate::InputRefused"
+        ],
+        "expected": [
+          "unsupported input receives a typed refusal",
+          "the shell surfaces the refusal nonfatally and remains connected for the next view"
+        ],
+        "id": "unsupported-feature-handoff",
+        "outcome": "unverified"
+      }
+    ],
+    "digest": {
+      "algorithm": "blake3",
+      "value": "d2b29256ff5eeb759f3afc078ba75a1e7d465696c7cdc3ad7f64877f5038db4d"
+    },
+    "path": "workflow-evidence.json"
+  }
+}

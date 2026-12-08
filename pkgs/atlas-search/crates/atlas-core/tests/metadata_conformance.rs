@@ -21,22 +21,45 @@
 
 use std::path::PathBuf;
 
+use atlas_core::metadata::{Compatibility, project_metadata};
+use atlas_core::metadata_identity::metadata_artifact_id;
 use atlas_core::stage::{list_staged_items_in_db, provision_staging_db, schema_version};
 use rusqlite::Connection;
 use serde_json::Value;
 
-// The fixture set is vendored into the package (fixtures/ beside crates/)
-// from doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/
-// so the test also runs in the Nix build sandbox, whose source tree is
-// this package only. It is a frozen v1 oracle: update both copies together.
+// The design copies live above the package and are absent from the package
+// source closure in the Nix sandbox. The vendored copies are always required;
+// compare byte-for-byte when the full checkout makes the design copy available.
+fn fixture_bytes(name: &str) -> Vec<u8> {
+    let vendored = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name);
+    let bytes = std::fs::read(&vendored).unwrap_or_else(|e| {
+        panic!(
+            "conformance fixture unreadable at {}: {e}",
+            vendored.display()
+        )
+    });
+    let design = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures")
+        .join(name);
+    match std::fs::read(&design) {
+        Ok(reference) => assert_eq!(
+            bytes,
+            reference,
+            "vendored conformance fixture {} drifted from design copy {}",
+            vendored.display(),
+            design.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("design fixture unreadable at {}: {error}", design.display()),
+    }
+    bytes
+}
+
 fn fixture_set() -> Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/atlas-metadata-v1.json"
-    );
-    let raw = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("conformance fixture set unreadable at {path}: {e}"));
-    serde_json::from_str(&raw).expect("fixture set is valid JSON")
+    let raw = fixture_bytes("atlas-metadata-v1.json");
+    serde_json::from_slice(&raw).expect("fixture set is valid JSON")
 }
 
 fn temp_db(tag: &str) -> PathBuf {
@@ -56,14 +79,54 @@ fn temp_db(tag: &str) -> PathBuf {
 fn atlas_metadata_version_conformance_fixtures() {
     let set = fixture_set();
     let cases = set["cases"].as_array().expect("fixture set carries cases");
-    assert!(!cases.is_empty(), "fixture set must not be empty");
-    let mut executed = 0;
+    assert_eq!(
+        cases.len(),
+        7,
+        "fixture set contains all seven oracle cases"
+    );
+    let mut seen = 0;
+    let mut staged = 0;
+    let mut projected = 0;
     for case in cases {
+        seen += 1;
         let id = case["id"].as_str().expect("case id");
         if case["executable"].as_bool() != Some(true) {
+            projected += 1;
+            let bytes = serde_json::to_vec(&case["object"])
+                .unwrap_or_else(|e| panic!("{id}: fixture object serialization failed: {e}"));
+            let projection = project_metadata(&bytes);
+            assert_eq!(
+                projection.status,
+                Compatibility::Current,
+                "{id}: V1 fixture projects"
+            );
+            let expected = &case["doctrine_projection"];
+            assert_eq!(
+                Value::Object(projection.fields.expect("typed V1 fields")),
+                expected["fields"],
+                "{id}: projected fields match doctrine"
+            );
+            assert_eq!(
+                Value::Object(projection.extras),
+                expected["extras"],
+                "{id}: projected extras match doctrine"
+            );
+            let reason = expected["reason"].as_str().expect("projection reason");
+            assert!(
+                projection
+                    .reports
+                    .iter()
+                    .any(|report| report.reason.as_str() == reason),
+                "{id}: projection reports {reason}"
+            );
+            assert_eq!(
+                projection.artifact_id,
+                metadata_artifact_id(&bytes),
+                "{id}: projection preserves exact-byte identity"
+            );
             continue;
         }
-        executed += 1;
+        staged += 1;
         let row = &case["stage_row"];
         let db = temp_db(id);
         provision_staging_db(&db).unwrap_or_else(|e| panic!("{id}: provision failed: {e}"));
@@ -109,8 +172,30 @@ fn atlas_metadata_version_conformance_fixtures() {
 
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
-    assert!(
-        executed >= 4,
-        "expected at least 4 executable cases, ran {executed}"
-    );
+    assert_eq!(seen, 7, "all fixture cases are accounted for");
+    assert_eq!(staged, 4, "all four executable staging cases ran");
+    assert_eq!(projected, 3, "all three projection cases ran");
+}
+
+#[test]
+fn atlas_metadata_digest_vectors_use_the_exact_byte_identity_helper() {
+    let set: Value = serde_json::from_slice(&fixture_bytes("digest-vectors.json"))
+        .expect("digest-vector fixture set is valid JSON");
+    let vectors = set["vectors"].as_array().expect("digest vectors array");
+    assert_eq!(vectors.len(), 2, "both design digest vectors are present");
+    for vector in vectors {
+        let id = vector["id"].as_str().expect("vector id");
+        let bytes = vector
+            .get("extracted_bytes")
+            .or_else(|| vector.get("file_bytes"))
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("{id}: vector has exact input bytes"));
+        assert_eq!(
+            metadata_artifact_id(bytes.as_bytes()),
+            vector["artifact_id"]
+                .as_str()
+                .expect("expected artifact id"),
+            "{id}: exact bytes reproduce the design digest"
+        );
+    }
 }
