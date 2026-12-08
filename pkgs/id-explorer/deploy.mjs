@@ -14,10 +14,15 @@
 // Needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in the
 // environment; deploy.sh sets both (the token by secret name only).
 import { execFileSync } from "node:child_process";
-import { dirname } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
+// Prefer the package-local wrangler (devDependency, what CI installs);
+// fall back to a wrangler on PATH (the operator seat's ~/tools/bin).
+const localWrangler = join(here, "node_modules", ".bin", "wrangler");
+const wranglerBin = existsSync(localWrangler) ? localWrangler : "wrangler";
 const WORKER = "id-explorer";
 const PUBLIC_BASE = "https://id-explorer.developing-today.workers.dev";
 
@@ -62,7 +67,7 @@ function out(obj, human) {
 }
 
 function wrangler(args, input) {
-  return execFileSync("wrangler", args, {
+  return execFileSync(wranglerBin, args, {
     cwd: here,
     input,
     stdio: input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
