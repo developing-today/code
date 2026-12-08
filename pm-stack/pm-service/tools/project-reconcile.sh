@@ -60,25 +60,19 @@
 # (Was report-only until 2026-11-05 — the candidates were noted every pass
 # and never landed; the pass body has specified the adds all along.)
 #
-# Rate-limit ladder (2026-11-05, code#6129; rebuilt 2026-11-12, code#8887):
-# Project calls run through `fleet gh`, whose token rotation (personal,
-# then the fleet App's installation tokens — each a separate rate bucket)
-# fails over inside the call on rate-limit and permission refusals. The
-# old script-local ladder (Projects-only PAT -> probe-gated paperwork App
-# retry) is retired. What survives: when a write STILL surfaces a rate
-# limit after the whole rotation, the remaining computed writes queue
-# into the fleet action outbox (kind project-sync) for the
-# action-outbox-processor to drain via project-sync-apply.sh. Queued
-# writes are idempotent set-to-value ops guarded by current state at
-# drain time, so a later live pass and a draining outbox cannot conflict
-# destructively.
-# RECONCILE_FORCE_LIMIT=1 simulates a rate limit on the first live write
-# (test hook proving the queue leg on demand; cf. gh-post's skip hooks).
+# Project membership, Status, and Kind writes use the hosted sync verb.
+# It resolves Project fields by name, checks current state before each
+# write, and performs GitHub App token rotation server-side. Already-present
+# gate-labeled items with missing Kind are repaired on every pass using only
+# the Kind field write; membership and Status are never replayed. Date
+# proposals remain on the separate `fleet gh` path. Hosted write failures
+# return nonzero so orchestration can alert while the next pass recomputes.
 #
-# Credentials: Project reads/writes go through `fleet gh` (code#8887),
-# which resolves its rotation tokens by name from the fleet secrets
-# broker at runtime — this script fetches no token of its own anymore.
-# Issue/PR/branch/label signals use the normal sandbox gh auth.
+# Credentials: Project reads and date writes go through `fleet gh`
+# (code#8887), which resolves its rotation by name from the fleet secrets
+# broker. Membership, Status, and Kind writes use the hosted sync CLI and
+# its configured service credential. Issue/PR/branch/label signals use
+# the normal sandbox gh auth.
 #
 # Repairs (2026-11-08, code#1408 — Drew: "fix it don't just notice it's
 # broken"; the reconcile wrote nothing for days):
@@ -140,9 +134,8 @@ PROJECT_ID="PVT_kwDOAZNvF84Bouay"
 # wanted a 25 limit. scan them all, or paginate"): the writes-per-pass
 # cap (25 when introduced by the 2026-11-08 repair, later 250) was a
 # pacing control from that fix, never Drew's ask. A pass now applies
-# ALL its computed proposals and auto-adds. WRITES_USED survives as a
-# counter only. The rate-limit outbox ladder below remains the safety
-# valve if every rotation bucket is spent mid-pass.
+# ALL its computed proposals and auto-adds. The hosted sync door performs
+# Project write retries server-side; failed writes are recomputed next pass.
 # Item scan (fixed 2026-11-12, code#1408 - Drew: "fix it"): the board is
 # read by explicit GraphQL cursor pagination until the item list is
 # exhausted, so EVERY item is scanned whatever the count. The old
@@ -158,7 +151,6 @@ ITEM_LIMIT="${ITEM_LIMIT:-0}"
 # Discovery scope = the four fleet repos (matches the #910 backfill scope).
 DISCOVERY_REPOS=("developing-today/code" "developing-today-forks/opencode" "developing-today-forks/openchamber" "dezren39/darwin-nix")
 GATE_LABELS=("now" "next" "epic")
-STATE_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/project-reconcile-state.json"
 
 MODE="apply"
 MODE_SEEN=0
@@ -190,6 +182,11 @@ for arg in "$@"; do
 done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_FILE="${PROJECT_RECONCILE_STATE_FILE:-$SCRIPT_DIR/project-reconcile-state.json}"
+if [[ $STATE_FILE != /* ]]; then
+  echo "usage: PROJECT_RECONCILE_STATE_FILE must be an absolute path" >&2
+  exit 2
+fi
 # shellcheck source=project4-date-proposals.sh
 source "$SCRIPT_DIR/project4-date-proposals.sh"
 # shellcheck source=project4-area-proposals.sh
@@ -252,61 +249,26 @@ log "writer-lease guard: guard=$GUARD_MODE lease=[$LEASE_DESC] effective mode=$M
 ghp() { fleet gh "$@"; }           # project calls: fleet gh rotation
 ghn() { env -u GH_TOKEN gh "$@"; } # normal sandbox gh auth
 
+FLEET_HOSTED_CLI="$SCRIPT_DIR/../../../pkgs/fleet/hosted-worker/cli.ts"
+hosted_project_sync() {
+  if [[ ${RECONCILE_FORCE_LIMIT:-0} == 1 && ${FORCE_FIRED:-0} == 0 ]]; then
+    FORCE_FIRED=1
+    echo "forced hosted sync failure (RECONCILE_FORCE_LIMIT test hook)" >&2
+    return 1
+  fi
+  FLEET_HOSTED_URL="${FLEET_HOSTED_URL:-https://fleet-hosted.developing-today.workers.dev}" \
+    node --experimental-transform-types "$FLEET_HOSTED_CLI" sync project \
+    --owner "$ORG" --project "$PROJECT_NUMBER" "$@"
+}
+
 is_limit() { grep -qi "rate limit" <<<"$1"; }
 
 TMPD="$(mktemp -d)"
 trap 'rm -rf "$TMPD"' EXIT
 
-# ------------------------------------------------------ outbox queue plumbing
-QUEUE_JSON="$TMPD/queue-writes.json"
-echo '[]' >"$QUEUE_JSON"
-QUEUED=0
-queue_write() { # $1 = one write object as JSON text
-  jq --argjson w "$1" '. + [$w]' "$QUEUE_JSON" >"$QUEUE_JSON.tmp" && mv "$QUEUE_JSON.tmp" "$QUEUE_JSON"
-  QUEUED=$((QUEUED + 1))
-}
-flush_queue() { # append one project-sync entry to the action outbox
-  [[ $QUEUED -gt 0 ]] || return 0
-  local dir stamp sync_file ob_id now entry idx today n m
-  dir="$(dirname "$STATE_FILE")"
-  stamp="$(date -u +%Y%m%d-%H%M%S)"
-  sync_file="project-sync-$stamp.json"
-  today="$(date -u +%Y-%m-%d)"
-  jq -n --arg org "$ORG" --argjson num "$PROJECT_NUMBER" --arg pid "$PROJECT_ID" \
-    --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile w "$QUEUE_JSON" \
-    '{version:1, org:$org, project:$num, project_id:$pid, computed_at:$ts, writes:$w[0]}' \
-    >"$dir/$sync_file"
-  n=0
-  while read -r m; do [[ ${m:-0} -gt $n ]] && n="$m"; done \
-    < <(grep -oE "### OB-$today-[0-9]+" "$dir/action-outbox.md" 2>/dev/null | grep -oE '[0-9]+$' || true)
-  printf -v ob_id "OB-%s-%03d" "$today" "$((n + 1))"
-  now="$(date -u +"%Y-%m-%d %H:%M UTC")"
-  entry="### $ob_id · project-sync · $ORG/project-$PROJECT_NUMBER
-- status: prepared
-- prepared_by: project-reconcile.sh $now
-- computed_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-- writes_file: hidden_files/$sync_file
-- writes: $QUEUED idempotent Project write(s) (status syncs + label-gated adds) computed this pass; state guards in project-sync-apply.sh make re-execution safe
-- attempts: 0
-- last_error: -
-- note: enqueued by project-reconcile.sh after the GitHub rate limit killed the live apply phase (code#910 Stage 4 / code#6129 ladder)
-"
-  idx="$(grep -n "^## Done" "$dir/action-outbox.md" | head -1 | cut -d: -f1)"
-  if [[ -n $idx ]]; then
-    {
-      head -n $((idx - 1)) "$dir/action-outbox.md"
-      printf '%s\n' "$entry"
-      tail -n +"$idx" "$dir/action-outbox.md"
-    } \
-      >"$dir/action-outbox.md.tmp" && mv "$dir/action-outbox.md.tmp" "$dir/action-outbox.md"
-  else
-    printf '\n%s\n' "$entry" >>"$dir/action-outbox.md"
-  fi
-  log "QUEUED $ob_id — $QUEUED Project write(s) enqueued in the action outbox (writes_file: hidden_files/$sync_file)"
-}
-
-# ------------------------------------------------- resolve Status field by name
-# (field/option IDs are brittle across project edits — #910 intake note)
+# -------------------------------------------------- resolve fields by name
+# The hosted sync door resolves Status and Kind fields/options when it
+# applies writes. Keep field-list only for the separate date-write path.
 FIELDS_JSON="$(ghp project field-list "$PROJECT_NUMBER" --owner "$ORG" --format json 2>"$TMPD/fields.err")" || {
   # fleet gh has already rotated through every identity inside that
   # call; a failure here is real — surface gh's own stderr and stop
@@ -314,18 +276,12 @@ FIELDS_JSON="$(ghp project field-list "$PROJECT_NUMBER" --owner "$ORG" --format 
   echo "ERROR: gh project field-list failed: $(head -c 300 "$TMPD/fields.err")" >&2
   exit 1
 }
-STATUS_FIELD_ID="$(jq -r '.fields[] | select(.name=="Status") | .id' <<<"$FIELDS_JSON")"
-[[ -n $STATUS_FIELD_ID && $STATUS_FIELD_ID != "null" ]] || {
-  echo "ERROR: Status field not found" >&2
-  exit 1
-}
-declare -A OPTION_ID=()
 for opt in "Todo" "In Progress" "In Review" "Done"; do
-  OPTION_ID["$opt"]="$(jq -r --arg n "$opt" '.fields[] | select(.name=="Status") | .options[]? | select(.name==$n) | .id' <<<"$FIELDS_JSON")"
-  [[ -n ${OPTION_ID[$opt]} ]] || {
+  if ! jq -e --arg n "$opt" '.fields[] | select(.name=="Status") | .options[]? | select(.name==$n)' \
+    <<<"$FIELDS_JSON" >/dev/null; then
     echo "ERROR: Status option '$opt' not found" >&2
     exit 1
-  }
+  fi
 done
 # Date fields are soft for the existing Status pass, but date application
 # fails closed if either field is absent: never guess an ID or write elsewhere.
@@ -337,11 +293,11 @@ if [[ -z $START_DATE_FIELD_ID || -z $TARGET_DATE_FIELD_ID ]]; then
   log "WARNING: Start date or Target date field missing; DATE-APPLY will be skipped"
 fi
 # Kind field (for auto-adds) — soft: adds proceed without Kind if it vanishes.
-KIND_FIELD_ID="$(jq -r '.fields[] | select(.name=="Kind") | .id // empty' <<<"$FIELDS_JSON")"
-declare -A KIND_OPTION_ID=()
-if [[ -n $KIND_FIELD_ID ]]; then
+KIND_FIELD_AVAILABLE="$(jq -r '.fields[] | select(.name=="Kind") | .id // empty' <<<"$FIELDS_JSON")"
+declare -A KIND_OPTION_AVAILABLE=()
+if [[ -n $KIND_FIELD_AVAILABLE ]]; then
   for opt in "Task" "Epic"; do
-    KIND_OPTION_ID["$opt"]="$(jq -r --arg n "$opt" '.fields[] | select(.name=="Kind") | .options[]? | select(.name==$n) | .id' <<<"$FIELDS_JSON")"
+    KIND_OPTION_AVAILABLE["$opt"]="$(jq -r --arg n "$opt" '.fields[] | select(.name=="Kind") | .options[]? | select(.name==$n) | .name // empty' <<<"$FIELDS_JSON")"
   done
 else
   log "WARNING: Kind field not found — auto-adds will skip the Kind set"
@@ -360,7 +316,7 @@ _cursor=""
 _pages=0
 _total=""
 while :; do
-  _args=(-f query='query($owner:String!,$num:Int!,$after:String){organization(login:$owner){projectV2(number:$num){items(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id statusValue:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} horizonValue:fieldValueByName(name:"Horizon"){... on ProjectV2ItemFieldSingleSelectValue{name}} areaValue:fieldValueByName(name:"Area"){... on ProjectV2ItemFieldSingleSelectValue{name}} startValue:fieldValueByName(name:"Start date"){... on ProjectV2ItemFieldDateValue{date}} targetValue:fieldValueByName(name:"Target date"){... on ProjectV2ItemFieldDateValue{date}} content{... on Issue{number repository{nameWithOwner} parent{number repository{nameWithOwner}}} ... on PullRequest{number repository{nameWithOwner}}}}}}}}' -f owner="$ORG" -F num="$PROJECT_NUMBER")
+  _args=(-f query='query($owner:String!,$num:Int!,$after:String){organization(login:$owner){projectV2(number:$num){items(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{id statusValue:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} kindValue:fieldValueByName(name:"Kind"){... on ProjectV2ItemFieldSingleSelectValue{name}} horizonValue:fieldValueByName(name:"Horizon"){... on ProjectV2ItemFieldSingleSelectValue{name}} areaValue:fieldValueByName(name:"Area"){... on ProjectV2ItemFieldSingleSelectValue{name}} startValue:fieldValueByName(name:"Start date"){... on ProjectV2ItemFieldDateValue{date}} targetValue:fieldValueByName(name:"Target date"){... on ProjectV2ItemFieldDateValue{date}} content{... on Issue{number repository{nameWithOwner} parent{number repository{nameWithOwner}}} ... on PullRequest{number repository{nameWithOwner}}}}}}}}' -f owner="$ORG" -F num="$PROJECT_NUMBER")
   [[ -n $_cursor ]] && _args+=(-f after="$_cursor")
   _page="$(ghp api graphql "${_args[@]}" 2>"$TMPD/items.err")" || {
     echo "ERROR: project items page fetch failed: $(head -c 300 "$TMPD/items.err")" >&2
@@ -373,6 +329,7 @@ while :; do
   jq -c '.data.organization.projectV2.items.nodes[]
          | {id: .id}
            + (if .statusValue.name then {status: .statusValue.name} else {} end)
+           + (if .kindValue.name then {kind: .kindValue.name} else {} end)
            + (if .horizonValue.name then {horizon: .horizonValue.name} else {} end)
             + (if .areaValue.name then {area: .areaValue.name} else {} end)
            + (if .startValue.date then {start_date: .startValue.date} else {} end)
@@ -754,30 +711,32 @@ jq -Rn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   '{version: 1, updatedAt: $ts, items: ([inputs | split("\t") | {key: .[0], value: {state: .[1], updatedAt: .[2], repoSig: .[3], proposed: .[4]}}] | from_entries)}' \
   "$NEW_STATE_TSV" >"$TMPD/state.json"
 if jq -e '.items | type == "object"' "$TMPD/state.json" >/dev/null 2>&1; then
-  cp "$TMPD/state.json" "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
+  cp "$TMPD/state.json" "${STATE_FILE}.tmp" && mv "${STATE_FILE}.tmp" "$STATE_FILE"
 else
   log "WARNING: new state failed validation — previous state file left in place"
 fi
 
 # ----------------------------------------------------------------------- apply
-# Ladder per write: fleet gh rotation (inside the call) -> outbox.
+# Status, Kind, and membership writes go through hosted sync; date writes
+# remain on the separate fleet gh path.
 APPLIED=0
 ADDED=0
-WRITES_USED=0
+SYNC_FAILURES=0
 LIMITED=0
 FORCE_FIRED=0
 EDIT_ERR=""
-edit_item() { # $1=item_id $2=field_id $3=option_id; err text lands in $EDIT_ERR
+edit_item() { # $1=item_id $2=field_name $3=value; err text lands in $EDIT_ERR
   local out
-  if [[ ${RECONCILE_FORCE_LIMIT:-0} == 1 && $FORCE_FIRED == 0 ]]; then
-    FORCE_FIRED=1
-    EDIT_ERR="GraphQL: API rate limit exceeded (RECONCILE_FORCE_LIMIT test hook)"
+  out="$(hosted_project_sync --set-item-field "$1=$2=$3" 2>"$TMPD/sync.err")" || {
+    EDIT_ERR="$(head -c 160 "$TMPD/sync.err")"
+    return 1
+  }
+  if ! jq -e '.counts.failed == 0 and (.results | length == 1)' <<<"$out" >/dev/null 2>&1; then
+    EDIT_ERR="$(jq -r '.results[]? | select(.outcome == "failed") | .error // "sync_failed"' <<<"$out" 2>/dev/null | head -c 160)"
+    [[ -n $EDIT_ERR ]] || EDIT_ERR="invalid hosted sync response"
     return 1
   fi
-  out="$(ghp project item-edit --id "$1" --project-id "$PROJECT_ID" \
-    --field-id "$2" --single-select-option-id "$3" 2>&1 >/dev/null)" && return 0
-  EDIT_ERR="$out"
-  return 1
+  return 0
 }
 DATE_EDIT_ERR=""
 apply_date_field() { # $1=item_id $2=field_id $3=YYYY-MM-DD; only the caller's apply path invokes this
@@ -814,47 +773,33 @@ fetch_current_date_values() { # $1=DATE-PROPOSE TSV; returns item_id -> current 
   printf '%s\n' "$current"
 }
 FIELD_FAILED=0
-apply_field() { # $1=item $2=field_id $3=option_id $4=queue-json $5=desc
-  # 0 = landed live; 1 = queued (FIELD_FAILED=0) or hard-failed (FIELD_FAILED=1)
-  local item_id="$1" field_id="$2" option_id="$3" qjson="$4" desc="$5"
+apply_field() { # $1=item $2=field_name $3=value $4=desc
+  local item_id="$1" field_name="$2" value="$3" desc="$4"
   FIELD_FAILED=0
-  if [[ $LIMITED == 1 ]]; then
-    queue_write "$qjson"
-    log "QUEUED  $desc (rate limit — to outbox)"
-    return 1
-  fi
-  if edit_item "$item_id" "$field_id" "$option_id"; then return 0; fi
-  if is_limit "$EDIT_ERR"; then
-    # fleet gh already rotated through every identity inside the
-    # failed call — a limit here means every bucket is spent; queue.
-    LIMITED=1
-    queue_write "$qjson"
-    log "QUEUED  $desc (rate limit — to outbox)"
-    return 1
+  if edit_item "$item_id" "$field_name" "$value"; then
+    return 0
   fi
   FIELD_FAILED=1
-  log "FAILED  $desc (gh project item-edit error: ${EDIT_ERR:0:160})"
+  SYNC_FAILURES=$((SYNC_FAILURES + 1))
+  log "FAILED  $desc (hosted sync error: ${EDIT_ERR:0:160})"
   return 1
 }
 
 if [[ $MODE == "apply" && $PENDING -gt 0 ]]; then
   while IFS=$'\t' read -r _rank repo num item_id from to; do
-    qjson="$(jq -nc --arg i "$item_id" --arg iss "$repo#$num" --arg f "$from" --arg t "$to" \
-      '{op:"set-status", item_id:$i, issue:$iss, field:"Status", from:$f, to:$t}')"
-    if apply_field "$item_id" "$STATUS_FIELD_ID" "${OPTION_ID[$to]}" "$qjson" "$repo#$num $from -> $to"; then
+    if apply_field "$item_id" "Status" "$to" "$repo#$num $from -> $to"; then
       log "APPLIED $repo#$num $from -> $to"
       APPLIED=$((APPLIED + 1))
     fi
-    [[ $FIELD_FAILED == 0 ]] && WRITES_USED=$((WRITES_USED + 1))
   done < <(sort -t$'\t' -k1,1n "$PROPOSALS")
-  log "applied $APPLIED of $PENDING proposal(s) live; $QUEUED write(s) queued so far"
+  log "applied $APPLIED of $PENDING proposal(s) through hosted sync"
 elif [[ $MODE == "apply" ]]; then
   log "nothing to apply"
 fi
 
 # Date writes stay in this single writer only. Dry-run never invokes the
-# Project client. If the existing Status writer hit a rate limit, leave all
-# dates for the next scheduled pass; DATE writes have no outbox operation yet.
+# Project client. A date rate limit leaves the work for the next pass; the
+# retired project-sync outbox is not used.
 if [[ $MODE != "apply" ]]; then
   project4_apply_date_proposals "$MODE" "$DATE_PROPOSALS_TSV" "$START_DATE_FIELD_ID" "$TARGET_DATE_FIELD_ID" apply_date_field
 elif [[ $DATE_FIELDS_AVAILABLE != 1 ]]; then
@@ -877,62 +822,36 @@ else
 fi
 
 # ------------------------------------------- auto-add discovery + apply
-try_add() { ghp project item-add "$PROJECT_NUMBER" --owner "$ORG" --url "$1" --format json 2>&1; }
-add_and_set() { # $1=repo $2=num $3=kind — live add + field sets, else queue
-  local repo="$1" num="$2" kind="$3" out rc new_id qjson
-  if [[ $LIMITED == 1 ]]; then
-    qjson="$(jq -nc --arg r "$repo" --argjson n "$num" --arg k "$kind" \
-      '{op:"add-issue", repo:$r, number:$n, status:"Todo", kind:$k, content_id:null}')"
-    queue_write "$qjson"
-    log "QUEUED-ADD $repo#$num kind=$kind (rate limit — to outbox)"
-    WRITES_USED=$((WRITES_USED + 1))
-    return
+add_and_set() { # $1=repo $2=num $3=kind — serialized hosted sync request
+  local repo="$1" num="$2" kind="$3" out rc add_outcome kind_outcome err
+  local -a args=(--add-issue "$repo#$num" --add-status "Todo")
+  if [[ -n $KIND_FIELD_AVAILABLE && -n ${KIND_OPTION_AVAILABLE[$kind]:-} ]]; then
+    args+=(--set-field "$repo#$num=Kind=$kind")
   fi
-  if [[ ${RECONCILE_FORCE_LIMIT:-0} == 1 && $FORCE_FIRED == 0 ]]; then
-    # Test hook (see edit_item): the first live add also simulates the limit,
-    # so a forced run queues EVERYTHING and lands nothing live.
-    FORCE_FIRED=1
-    LIMITED=1
-    qjson="$(jq -nc --arg r "$repo" --argjson n "$num" --arg k "$kind" \
-      '{op:"add-issue", repo:$r, number:$n, status:"Todo", kind:$k, content_id:null}')"
-    queue_write "$qjson"
-    log "QUEUED-ADD $repo#$num kind=$kind (rate limit — to outbox)"
-    WRITES_USED=$((WRITES_USED + 1))
-    return
-  fi
-  out="$(try_add "https://github.com/$repo/issues/$num")"
+  out="$(hosted_project_sync "${args[@]}" 2>"$TMPD/sync.err")"
   rc=$?
-  if [[ $rc -ne 0 ]]; then
-    if is_limit "$out"; then
-      LIMITED=1
-      qjson="$(jq -nc --arg r "$repo" --argjson n "$num" --arg k "$kind" \
-        '{op:"add-issue", repo:$r, number:$n, status:"Todo", kind:$k, content_id:null}')"
-      queue_write "$qjson"
-      log "QUEUED-ADD $repo#$num kind=$kind (rate limit — to outbox)"
-      WRITES_USED=$((WRITES_USED + 1))
+  if [[ $rc -ne 0 ]] || ! jq -e '.counts.failed == 0 and (.results | length >= 1)' <<<"$out" >/dev/null 2>&1; then
+    err="$(jq -r '.results[]? | select(.outcome == "failed") | .error // "sync_failed"' <<<"$out" 2>/dev/null | head -c 160)"
+    [[ -n $err ]] || err="$(head -c 160 "$TMPD/sync.err")"
+    SYNC_FAILURES=$((SYNC_FAILURES + 1))
+    log "FAILED-ADD $repo#$num kind=$kind (hosted sync error: ${err:-invalid response})"
+    return
+  fi
+  add_outcome="$(jq -r '.results[0].outcome' <<<"$out")"
+  if [[ $add_outcome == "added" ]]; then
+    ADDED=$((ADDED + 1))
+    log "ADDED   $repo#$num (hosted sync, kind $kind)"
+  else
+    log "ALREADY $repo#$num (hosted sync outcome $add_outcome)"
+  fi
+  if [[ ${#args[@]} -gt 4 ]]; then
+    kind_outcome="$(jq -r '.results[1].outcome // "missing"' <<<"$out")"
+    if [[ $kind_outcome == "failed" || $kind_outcome == "missing" ]]; then
+      err="$(jq -r '.results[1].error // "missing Kind result"' <<<"$out")"
+      SYNC_FAILURES=$((SYNC_FAILURES + 1))
+      log "FAILED-KIND $repo#$num kind=$kind (${err:0:160})"
     else
-      log "FAILED-ADD $repo#$num (gh project item-add error: ${out:0:160})"
-    fi
-    return
-  fi
-  new_id="$(jq -r '.id // empty' <<<"$out")"
-  if [[ -z $new_id ]]; then
-    log "FAILED-ADD $repo#$num (item-add returned no item id; next pass syncs it if it landed)"
-    return
-  fi
-  ADDED=$((ADDED + 1))
-  WRITES_USED=$((WRITES_USED + 1))
-  log "ADDED   $repo#$num (item $new_id, kind $kind)"
-  qjson="$(jq -nc --arg i "$new_id" --arg iss "$repo#$num" \
-    '{op:"set-status", item_id:$i, issue:$iss, field:"Status", from:"UNSET", to:"Todo"}')"
-  if apply_field "$new_id" "$STATUS_FIELD_ID" "${OPTION_ID[Todo]}" "$qjson" "$repo#$num (new) Status -> Todo"; then
-    log "APPLIED $repo#$num (new) Status -> Todo"
-  fi
-  if [[ -n $KIND_FIELD_ID && -n ${KIND_OPTION_ID[$kind]:-} ]]; then
-    qjson="$(jq -nc --arg i "$new_id" --arg iss "$repo#$num" --arg t "$kind" \
-      '{op:"set-status", item_id:$i, issue:$iss, field:"Kind", from:"UNSET", to:$t}')"
-    if apply_field "$new_id" "$KIND_FIELD_ID" "${KIND_OPTION_ID[$kind]}" "$qjson" "$repo#$num (new) Kind -> $kind"; then
-      log "APPLIED $repo#$num (new) Kind -> $kind"
+      log "APPLIED $repo#$num (Kind -> $kind, outcome $kind_outcome)"
     fi
   fi
 }
@@ -965,12 +884,26 @@ for repo in "${DISCOVERY_REPOS[@]}"; do
     [[ -n $n ]] || continue
     if grep -Fxq "$n" <<<"$in_project"; then
       already=$((already + 1))
+      item_id="$(jq -r --arg r "$repo" --argjson n "$n" '.items[] | select(.content.repository==$r and .content.number==$n) | .id' <<<"$ITEMS_JSON" | head -n1)"
+      current_kind="$(jq -r --arg r "$repo" --argjson n "$n" '.items[] | select(.content.repository==$r and .content.number==$n) | .kind // ""' <<<"$ITEMS_JSON" | head -n1)"
+      desired_kind="Task"
+      grep -Fxq "$n" "$epic_set" && desired_kind="Epic"
+      if [[ -z $current_kind ]]; then
+        if [[ $MODE != "apply" ]]; then
+          log "KIND-PROPOSE $repo#$n missing Kind -> $desired_kind (mode=$MODE)"
+        elif [[ -z $KIND_FIELD_AVAILABLE || -z ${KIND_OPTION_AVAILABLE[$desired_kind]:-} || -z $item_id ]]; then
+          SYNC_FAILURES=$((SYNC_FAILURES + 1))
+          log "FAILED-KIND $repo#$n kind=$desired_kind (Kind field/option or item id unavailable)"
+        elif apply_field "$item_id" "Kind" "$desired_kind" "$repo#$n missing Kind -> $desired_kind"; then
+          log "APPLIED $repo#$n (Kind -> $desired_kind, existing membership)"
+        fi
+      fi
     else
       new_count=$((new_count + 1))
       echo "$repo#$n labeled, not a project item yet"
       if [[ $MODE == "apply" ]]; then
         kind="Task"
-        grep -Fxq "$n" <<<"$epic_set" && kind="Epic"
+        grep -Fxq "$n" "$epic_set" && kind="Epic"
         add_and_set "$repo" "$n" "$kind"
       fi
     fi
@@ -979,5 +912,7 @@ for repo in "${DISCOVERY_REPOS[@]}"; do
   echo "$repo: gate labels present; labeled open issues: ${total_labeled:-0}, already items: $already, new candidates: $new_count"
 done
 
-flush_queue
-log "done (mode=$MODE, applied=$APPLIED, added=$ADDED, queued=$QUEUED, pending=$PENDING)"
+log "done (mode=$MODE, applied=$APPLIED, added=$ADDED, pending=$PENDING, hosted_sync_failures=$SYNC_FAILURES)"
+if [[ $SYNC_FAILURES -gt 0 ]]; then
+  exit 1
+fi
