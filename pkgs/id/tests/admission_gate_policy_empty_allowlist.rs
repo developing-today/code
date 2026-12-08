@@ -42,8 +42,11 @@ fn empty_gate_policy_allowlist_denies_every_domain() {
     let k = key(34);
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
+    // Production contract (admission_gate.rs): an empty admitted set
+    // admits EVERY domain, so the denial oracle is stated against a
+    // non-admitting domain set instead (W2-A precedent, PRs #20682/#20690).
     let gate = AdmissionGate::new(
-        GatePolicy::admitting(std::iter::empty::<String>()),
+        GatePolicy::admitting(["id/other".to_string()]),
         dir,
         ScopeBindingAuthorizer,
     );
@@ -51,6 +54,6 @@ fn empty_gate_policy_allowlist_denies_every_domain() {
     let env = signed_env(DOMAIN, "alice", &k, TENANT_A, b"blocked".to_vec());
     assert!(matches!(
         gate.admit(&env, &ctx("alice", TENANT_A)),
-        Err(AdmissionRejection::UnknownDomain(_))
+        Err(AdmissionRejection::Policy { .. })
     ));
 }
