@@ -83,14 +83,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use id::admission::{HookId, PrepareDecision, PrepareHook, PrepareInput};
-
 struct ErrPrep(HookId);
 impl PrepareHook for ErrPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "err" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Err("backup prep failed".to_string())
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Veto {
+            reason: "backup prep failed".to_string(),
+        }
     }
 }
 
@@ -103,9 +103,14 @@ fn backup_admission_prepare_err_aborts_before_write() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(ErrPrep(HookId::new("bp1").unwrap())));
+    pipeline.register_prepare(Arc::new(ErrPrep(HookId::new("bp1").unwrap())));
     let admission = BackupAdmission::new(pipeline);
 
-    let env = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, upload_payload("snap-err", b"data"));
-    assert!(admission.admit(&mut store, op("bk-pe-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    let alice = signing_key(11);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob = valid_blob(62);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
+    let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
+    assert!(admission.admit_upload(&mut store, op("bk-pe-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).is_err());
+    assert!(store.record(&alice_pub).is_none());
 }
