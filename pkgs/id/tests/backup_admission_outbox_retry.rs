@@ -84,7 +84,7 @@ impl Reauthorizer for AllowReauth {
 }
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use id::admission::{HookId, OutboxEvent, OutboxHook};
+use id::admission::{OutboxEvent, OutboxHook};
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
@@ -116,7 +116,7 @@ fn backup_admission_outbox_failure_recovers_on_retry() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(61);
-    let sig = sign_upload(&alice, 1, &blob);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     let out = admission
@@ -125,6 +125,6 @@ fn backup_admission_outbox_failure_recovers_on_retry() {
     assert!(matches!(out, BackupAdmissionOutcome::Committed { pending_outbox, .. } if pending_outbox.len() == 1));
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox(&op("bk-ob-1")).unwrap().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
