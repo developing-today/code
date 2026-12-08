@@ -122,13 +122,13 @@ fn begin_reports_already_created_when_identity_is_published() {
         Begin::Fresh(c) => *c,
         other => panic!("expected Fresh, got {other:?}"),
     };
-    ceremony.attest_variant(CustodyVariant::UserHeld).unwrap();
+    ceremony.attest_variant(CustodyVariant::B).unwrap();
     let typed = {
         let shown = ceremony.show_codes(&mut entropy).unwrap();
         shown.codes.code(shown.challenge).canonical().to_owned()
     };
     ceremony.prove_transcription(&typed).unwrap();
-    let id = ceremony.publish(AdvisoryDay::from_unix_secs(DAY)).unwrap();
+    let id = ceremony.publish(AdvisoryDay::containing(DAY)).unwrap();
     let (custody, publisher) = ceremony.finish();
 
     match SetupCeremony::begin(custody, publisher, &mut entropy).unwrap() {
