@@ -97,7 +97,7 @@ fn advancing_policy_epoch_is_recorded_independently_per_commit() {
     let e2 = signed_env("alice", &key(31), b"epoch-25".to_vec());
     let _ = pipeline.run(op("epoch-op-2"), &e2, &ctx("alice"), |_| Ok(())).unwrap();
 
-    let rec1 = ledger.get(&op("epoch-op-1")).unwrap().unwrap();
-    let rec2 = ledger.get(&op("epoch-op-2")).unwrap().unwrap();
+    let rec1 = ledger.entry(&op("epoch-op-1")).unwrap();
+    let rec2 = ledger.entry(&op("epoch-op-2")).unwrap();
     assert_ne!(rec1.envelope_id, rec2.envelope_id);
 }
