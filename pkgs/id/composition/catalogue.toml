@@ -60,28 +60,30 @@ ports = [
 
 [[feature]]
 name = "world-state"
-status = "seam"
-tree = "world"
+status = "shipped"
+tree = "world-state"
+tree_aliases = ["world"]
 adds = "World state: journal replay, read/render of world state, the #1066 unsupported-version degrade contract (read-only + receipt, never partial execution)."
 requires = []
 roles = ["host", "consume"]
-forwards = ["id-core/world", "id-cli/world", "dep:num-bigint"]
-note = "Today's `world` conflates state with the execution-adjacent command surface (§0.3). S3 (the world split) separates them; until then this entry tracks the conflated feature and `sandbox-exec` overlaps it."
+forwards = ["id-core/world-state", "id-cli/world-state", "dep:num-bigint"]
+note = "S3 split world state from sandbox execution while keeping `world` as a root Cargo compatibility alias."
 
 [[feature]]
 name = "sandbox-exec"
 status = "shipped"
-tree = "sandbox"
+tree = "sandbox-exec"
+tree_aliases = ["sandbox"]
 adds = "wasmtime program execution: running world programs locally."
 requires = ["world-state"]
 roles = ["host", "consume"]
 forwards = [
-  "id-core/sandbox",
+  "id-core/sandbox-exec",
   "id-caps/sandbox",
-  "id-worlds/sandbox",
-  "id-cli/sandbox",
+  "id-worlds/sandbox-exec",
+  "id-cli/sandbox-exec",
 ]
-note = "Renamed in effect from today's `sandbox` (plan §4.2); the rename lands with the S3 split. Defining omission of the plain profile."
+note = "S3 split sandbox execution from world state while keeping `sandbox` as a root Cargo compatibility alias. Defining omission of the plain profile."
 
 [[feature]]
 name = "serve"
@@ -137,6 +139,16 @@ requires = ["serve"]
 roles = ["host"]
 forwards = ["id-currency-registry"]
 note = "Crate ships; no root feature exists. The currency-poc-tb harness binding stays unrepresentable — it is not this feature."
+
+[[feature]]
+name = "currency-registry-postgres"
+status = "shipped"
+tree = "currency-registry-postgres"
+adds = "Durable Postgres adapter for the currency registry (id-currency-registry/postgres)."
+requires = ["currency"]
+roles = ["host"]
+forwards = ["id-currency-registry/postgres"]
+note = "Opt-in Postgres adapter for the currency registry; ordinary `id` builds keep Postgres out of their dependency graph."
 
 [[feature]]
 name = "rust"
