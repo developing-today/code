@@ -106,6 +106,6 @@ fn tampered_backup_blob_is_refused_at_gate() {
         .admit_upload(&mut store, op("op-bk-tamp"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000)
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
-    assert_eq!(err.class(), "payload");
+    assert_eq!(err.class(), "bad_signature");
     assert!(store.record(&alice_pub).is_none());
 }
