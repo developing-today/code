@@ -804,6 +804,30 @@ impl AppState {
         identity_db_path: std::path::PathBuf,
         local_events: Arc<Mutex<id_events::local_events::LocalEvents>>,
     ) -> anyhow::Result<Self> {
+        Self::build_with_local_events(
+            store,
+            peers,
+            node_id,
+            tag_store,
+            secret_key,
+            identity_db_path,
+            local_events,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_with_local_events(
+        store: Store,
+        peers: Option<PeerDiscovery>,
+        node_id: String,
+        tag_store: Arc<TagStore>,
+        secret_key: [u8; 32],
+        identity_db_path: std::path::PathBuf,
+        local_events: Arc<Mutex<id_events::local_events::LocalEvents>>,
+        ephemeral_default_home: bool,
+    ) -> anyhow::Result<Self> {
         let default_home_db_path =
             identity_db_path.with_file_name(default_home::DEFAULT_HOME_STORE_FILE_NAME);
         let identity = IdentityStore::new_with_max_identities(
@@ -812,9 +836,16 @@ impl AppState {
             identity::configured_max_identities(),
         )
         .await?;
-        let default_home = Arc::new(
-            default_home::DefaultHomeState::open(default_home_db_path, Some(store.clone())).await?,
-        );
+        let default_home = if ephemeral_default_home {
+            Arc::new(default_home::DefaultHomeState::in_memory(Some(
+                store.clone(),
+            ))?)
+        } else {
+            Arc::new(
+                default_home::DefaultHomeState::open(default_home_db_path, Some(store.clone()))
+                    .await?,
+            )
+        };
         Ok(Self {
             store,
             transfer_endpoint: None,
@@ -1067,6 +1098,7 @@ pub async fn web_routers(
         None,
         None,
         None,
+        false,
     )
     .await?;
     Ok(routers)
@@ -1156,33 +1188,29 @@ pub async fn web_routers_with_surface(
     gallery: Option<gallery::SharedGallery>,
     registry: Option<registry::SharedRegistry>,
     run_apps: Option<runs::RunApps>,
+    ephemeral_default_home: bool,
 ) -> anyhow::Result<(Vec<Router>, WebSurfaceFactory)> {
     let note_snapshot_path = identity_db_path.with_file_name(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
-    let mut state = match local_events {
-        Some(events) => {
-            AppState::with_local_events(
-                store,
-                peers,
-                node_id,
-                tag_store,
-                secret_key,
-                identity_db_path,
-                events,
-            )
-            .await?
-        }
-        None => {
-            AppState::new(
-                store,
-                peers,
-                node_id,
-                tag_store,
-                secret_key,
-                identity_db_path,
-            )
-            .await?
-        }
+    let events = if let Some(events) = local_events {
+        events
+    } else {
+        let events_dir = identity_db_path.with_file_name(id_events::local_events::DIR_NAME);
+        Arc::new(Mutex::new(id_events::local_events::LocalEvents::open(
+            &events_dir,
+            p2panda_core::SigningKey::from_bytes(&secret_key),
+        )?))
     };
+    let mut state = AppState::build_with_local_events(
+        store,
+        peers,
+        node_id,
+        tag_store,
+        secret_key,
+        identity_db_path,
+        events,
+        ephemeral_default_home,
+    )
+    .await?;
     state.set_transfer_endpoint(transfer_endpoint);
     state.set_transport_ad(transport_ad);
     state.set_gallery(gallery);
