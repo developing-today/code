@@ -245,19 +245,25 @@ impl WorldHandle {
     /// captures these so the actor can refuse (rather than re-execute) the
     /// pre-restart intent; see
     /// [`WorldActor::stale_wants_at_open`](super::WorldActor::stale_wants_at_open).
-    pub(crate) fn stale_wants_from(program: &mut dyn WorldProgram) -> BTreeSet<String> {
-        match program.wants() {
-            Ok(Some(text)) => crate::world_caps::parse_wants(&text)
-                .map(|wants| {
-                    wants
-                        .requests
-                        .iter()
-                        .map(|request| request.id.clone())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            _ => BTreeSet::new(),
-        }
+    ///
+    /// Fail-closed (#20617): a capture failure — `wants()` returning an
+    /// error, or `parse_wants` rejecting the `Some` text — is an error,
+    /// never an empty set. `Ok(None)` (the program lists no wants) is the
+    /// only empty capture. The caller at a restored open logs the error
+    /// and marks the program unhealthy, so `after_change` executes no
+    /// wants at all: a transient read failure or malformed wants at open
+    /// time cannot silently disarm the #839 at-most-once refusal and let
+    /// a pre-restart request execute when `wants` later reads cleanly.
+    pub(crate) fn stale_wants_from(program: &mut dyn WorldProgram) -> Result<BTreeSet<String>> {
+        let Some(text) = program.wants()? else {
+            return Ok(BTreeSet::new());
+        };
+        let wants = crate::world_caps::parse_wants(&text)?;
+        Ok(wants
+            .requests
+            .iter()
+            .map(|request| request.id.clone())
+            .collect())
     }
 
     fn spawn_durable_inner(
@@ -350,7 +356,21 @@ impl WorldHandle {
         // refuse rather than re-execute them (see
         // [`WorldActor::stale_wants_at_open`]). Fresh worlds start empty.
         let stale_wants_at_open: BTreeSet<String> = if restored {
-            Self::stale_wants_from(program.as_mut())
+            match Self::stale_wants_from(program.as_mut()) {
+                Ok(stale) => stale,
+                Err(error) => {
+                    // Fail closed (#20617): without a trustworthy capture
+                    // the actor cannot tell pre-restart intent from fresh
+                    // intent, so it must execute no wants at all. Marking
+                    // the program unhealthy (the same treatment a records
+                    // failure gets above) makes `after_change` refuse to
+                    // serve wants until a healthy reopen, and the named
+                    // error keeps the disarmed guard visible to operators.
+                    tracing::error!("world stale-wants capture failed at restored open: {error:#}");
+                    program_healthy = false;
+                    BTreeSet::new()
+                }
+            }
         } else {
             BTreeSet::new()
         };
@@ -405,6 +425,7 @@ impl WorldHandle {
             acting_session: None,
             acting_account: None,
             acting_device_input: None,
+            command_refused: false,
             device_manifest,
             location_consent: crate::world_caps::LocationConsent::ConsentRequired,
             location_fix: None,
