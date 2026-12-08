@@ -84,7 +84,7 @@ impl Reauthorizer for AllowReauth {
 }
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use id::admission::{HookId, OutboxEvent, OutboxHook};
+use id::admission::{OutboxEvent, OutboxHook};
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
@@ -105,14 +105,18 @@ fn backup_admission_retry_outbox_after_clean_delivery_is_noop() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), cnt.clone())));
+    pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), cnt.clone())));
     let admission = BackupAdmission::new(pipeline);
 
-    let env = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, upload_payload("snap-rn", b"data"));
-    let _ = admission.admit(&mut store, op("bk-rn-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+    let alice = signing_key(11);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob = valid_blob(62);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
+    let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
+    let _ = admission.admit_upload(&mut store, op("bk-rn-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap();
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 
-    let report = admission.pipeline().retry_outbox(&op("bk-rn-1")).unwrap();
-    assert!(report.delivered.is_empty());
+    let remaining = admission.pipeline().retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
