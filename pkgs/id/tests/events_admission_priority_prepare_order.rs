@@ -189,5 +189,5 @@ fn prepare_hooks_run_in_strict_ascending_priority_order() {
         ).unwrap();
     assert!(matches!(res, EventsAdmissionOutcome::Committed { .. }));
     assert_eq!(*trace.lock().unwrap(), vec!["early", "mid", "late"]);
-    assert!(store.has(&event.id));
+    assert!(store.event_applied(&event.id).unwrap());
 }
