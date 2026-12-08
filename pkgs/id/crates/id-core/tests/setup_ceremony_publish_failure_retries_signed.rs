@@ -123,7 +123,7 @@ fn publish_failure_leaves_ceremony_signed_and_retry_succeeds() {
         Begin::Fresh(c) => *c,
         other => panic!("expected Fresh, got {other:?}"),
     };
-    ceremony.attest_variant(CustodyVariant::UserHeld).unwrap();
+    ceremony.attest_variant(CustodyVariant::B).unwrap();
     let typed = {
         let shown = ceremony.show_codes(&mut entropy).unwrap();
         shown.codes.code(shown.challenge).canonical().to_owned()
@@ -132,13 +132,13 @@ fn publish_failure_leaves_ceremony_signed_and_retry_succeeds() {
 
     *publisher.fail_next.borrow_mut() = true;
     let err = ceremony
-        .publish(AdvisoryDay::from_unix_secs(DAY))
+        .publish(AdvisoryDay::containing(DAY))
         .unwrap_err();
     assert!(matches!(err, CeremonyError::Publish(_)));
     assert_eq!(ceremony.stage(), CeremonyStage::Signed);
     assert_eq!(ceremony.created(), None);
 
-    let id = ceremony.publish(AdvisoryDay::from_unix_secs(DAY)).unwrap();
+    let id = ceremony.publish(AdvisoryDay::containing(DAY)).unwrap();
     assert_eq!(ceremony.stage(), CeremonyStage::Published);
     assert_eq!(ceremony.created(), Some(id));
 }
