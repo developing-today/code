@@ -130,5 +130,5 @@ fn meta_distinct_body_subjects_produce_distinct_envelopes_and_refuse_rebind() {
     else {
         panic!("expected Committed");
     };
-    assert_ne!(r1.envelope_id, r2.envelope_id);
+    assert_ne!(r1.envelope_id(), r2.envelope_id());
 }
