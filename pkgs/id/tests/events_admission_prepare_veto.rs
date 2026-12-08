@@ -2,14 +2,14 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    OperationLedger, PrepareDecision, PrepareHook, PrepareInput,
     Reauthorizer,
 };
 use id::admission_gate::{
@@ -17,8 +17,8 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
-use id::events_admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
+use id::event_store::EventStore;
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -140,7 +140,8 @@ impl PrepareHook for VetoHook {
 
 #[test]
 fn prepare_veto_blocks_event_store_ingest() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_alice_bob(),
