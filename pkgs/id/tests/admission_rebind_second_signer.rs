@@ -106,13 +106,13 @@ fn pipeline_reusing_operation_id_under_different_signer_refused() {
     );
     let p = AdmissionPipeline::new(
         g,
-        Arc::new(AllowReauth),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    let ea = carrier("alice", 11, TENANT_A, b"same".to_vec());
-    let eb = carrier("bob", 22, TENANT_A, b"same".to_vec());
+    let ea = signed_env("alice", &key(11), TENANT_A, b"same".to_vec());
+    let eb = signed_env("bob", &key(22), TENANT_A, b"same".to_vec());
 
-    let _ = p.admit(op("st-rds-1"), &ea, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    assert!(p.admit(op("st-rds-1"), &eb, &ctx("bob", TENANT_A), |_| Ok::<_, String>(())).is_err());
+    let _ = p.run(op("st-rds-1"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    assert!(p.run(op("st-rds-1"), &eb, &ctx("bob", TENANT_A), |_| Ok(())).is_err());
 }
