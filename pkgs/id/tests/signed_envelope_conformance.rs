@@ -4,8 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
-use id_core::id_shape::{HashProfile, ProfileDispatch};
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Body, Envelope, LogicalGraphId, PayloadId, SUITE_ED25519};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
 
@@ -18,8 +19,8 @@ fn signed(domain: &str, context: &str, payload: &[u8], seed: u8) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: context.to_string(),
-        subject: Some("subj-1".to_string()),
-        graph: Some("graph-1".to_string()),
+        subject: Some(ContentId::of_bytes(RAW, b"subj-1").unwrap()),
+        graph: Some(LogicalGraphId::new([0x61; 32])),
         predecessor: None,
         signer_id: "alice".to_string(),
         key: k.verifying_key().to_bytes(),
