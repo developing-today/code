@@ -16,7 +16,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { actions, perform } from "./actions.ts";
 import { HOLDABLE, type Held, type MachinesAnswer, machineName, STALE_ACT_ERROR, staleAct } from "./edge-proto.ts";
-import { AuthError, type Identity, identify } from "./auth.ts";
+import { AuthError, isTailscaleServeRequest, type Identity, identify } from "./auth.ts";
 import { type Config, readConfig } from "./config.ts";
 import { Devices, Limiter } from "./devices.ts";
 import { DOC_NAMES, type DocName, Docs } from "./docs.ts";
@@ -678,6 +678,51 @@ export function marked(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+/** Read-only CORS for the owner page's direct Tailscale fallback. The
+ * caller is authenticated by Tailscale Serve's identity header before
+ * handle() returns; cookies and cross-origin writes are never enabled. */
+export function withTailnetCors(req: Request, res: Response, peer: string | null): Response {
+  const origin = req.headers.get("origin");
+  const path = new URL(req.url).pathname;
+  const eligiblePath = path.startsWith(`${BASE}/api/`) || path === `${BASE}/health`;
+  if (!isTailscaleServeRequest(req, peer) || origin !== "https://pm.security.cab" || !eligiblePath) {
+    return res;
+  }
+  if (req.method === "OPTIONS") {
+    // The canonical HTTPS page may need a Private Network Access preflight
+    // before reading the HTTPS tailnet endpoint. handle() has already
+    // authenticated the Serve identity; failed auth responses are kept.
+    if (res.status === 401 || res.status === 403) return res;
+    const requested = req.headers.get("access-control-request-method");
+    if (requested !== "GET" && requested !== "HEAD") return res;
+    const headers = new Headers({
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "GET, HEAD",
+      "Access-Control-Allow-Private-Network": "true",
+      "Access-Control-Max-Age": "600",
+      Vary: "Origin",
+    });
+    return new Response(null, { status: 204, headers });
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") return res;
+  const headers = new Headers(res.headers);
+  headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Expose-Headers", "ETag, X-As-Of, X-Host-Seen, X-PM-Offline");
+  const vary = new Set(
+    (headers.get("Vary") ?? "")
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean),
+  );
+  vary.add("Origin");
+  headers.set("Vary", [...vary].join(", "));
+  return new Response(req.method === "HEAD" ? null : res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 /** The signed Android build at `path`, described for the edge. Its
  * fingerprint is worked out again only when the file has changed. */
 export function androidBuild(path: string) {
@@ -868,7 +913,10 @@ if (import.meta.main) {
     hostname: cfg.bind,
     port: cfg.port,
     idleTimeout: IDLE_TIMEOUT_SECONDS,
-    fetch: async (req, srv) => marked(await handle(req, deps, srv.requestIP(req)?.address ?? null)),
+    fetch: async (req, srv) => {
+      const peer = srv.requestIP(req)?.address ?? null;
+      return marked(withTailnetCors(req, await handle(req, deps, peer), peer));
+    },
   });
   console.log(
     `pm-console listening on http://${server.hostname}:${server.port}${BASE}/ — owners: ${cfg.owners.length}, issuers: ${cfg.issuers.map((i) => i.name).join(", ") || "none (edge requests are refused)"}, dashboard: ${cfg.dashboardUrl ?? "not fronted"}, edge: ${cfg.edgeUrl ?? "none"}`,
