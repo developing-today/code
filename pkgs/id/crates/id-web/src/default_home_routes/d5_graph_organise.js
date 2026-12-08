@@ -3,7 +3,9 @@
 //
 // The Rummager half on the live page: put the selected object into a
 // collection, start a collection holding it, hang a typed link off it, and
-// see what links here and what changed. Every control calls the core-graph
+// see what links here and what changed, and read the selected object
+// composed live, with its embeds drawn in, and carry it out or in as a
+// signed D4 bundle. Every control calls the core-graph
 // API as the page's viewer; the server decides what the viewer may read and
 // change, so the panel only shows what the API answers.
 //
@@ -22,6 +24,10 @@
     actor_required: "There is no viewer to act as.",
     verb_not_kept: "The core graph doesn't keep that kind of link.",
     source_not_found: "The selected object isn't in the core graph.",
+    focus_unavailable: "You can't read that here.",
+    invalid_base64: "That isn't a bundle.",
+    bad_signature: "The bundle's signature doesn't check out.",
+    entry_malformed: "The bundle holds an entry the core graph can't read.",
   };
 
   function errorText(code) {
@@ -36,6 +42,43 @@
 
   function changeLine(change) {
     return `#${change.seq} ${change.id}: ${change.what}`;
+  }
+
+  // The composed view as plain lines, in reading order. An embed the viewer
+  // may not read is one line that names nothing about it.
+  function composedLines(body) {
+    if (!body || !body.ok) return ["You can't read this here."];
+    if (body.kind === "collection") {
+      const members = body.members.map((m) => `${m.title || m.id}: ${m.body}`);
+      return [`Collection ${body.id}`].concat(
+        members.length ? members : ["Nothing in it that you can read."],
+      );
+    }
+    const lines = [body.title || body.id, body.body];
+    for (const embed of body.embeds) {
+      if (embed.status !== "shown") {
+        lines.push("[embed not available to you]");
+      } else if (embed.collection) {
+        lines.push(`[${embed.kind}] collection ${embed.id}`);
+        for (const m of embed.members) lines.push(`  ${m.title || m.id}: ${m.body}`);
+        if (!embed.members.length) lines.push("  Nothing in it that you can read.");
+      } else {
+        lines.push(`[${embed.kind}] ${embed.title || embed.id}: ${embed.body}`);
+      }
+    }
+    return lines;
+  }
+
+  // What an import did, in one line.
+  function importLine(body) {
+    const parts = [`Imported ${body.imported.length}`];
+    if (body.kept_existing.length) {
+      parts.push(`left ${body.kept_existing.length} already here as they were`);
+    }
+    if (body.links_not_kept.length) {
+      parts.push(`${body.links_not_kept.length} links not kept`);
+    }
+    return `${parts.join(", ")}.`;
   }
 
   // A link id is taken once and never replaced, so each new link gets a
@@ -104,6 +147,24 @@
       });
     }
 
+    function showComposed() {
+      const id = subject();
+      return query("/api/core-graph/compose", { id, viewer }).then((body) => {
+        const box = $("composed");
+        while (box.firstChild) box.removeChild(box.firstChild);
+        for (const line of composedLines(body)) {
+          const para = doc.createElement("p");
+          para.textContent = line;
+          box.appendChild(para);
+        }
+      });
+    }
+
+    // What follows the subject: what links here and the composed view.
+    function showSubject() {
+      return Promise.all([showBacklinks(), showComposed()]);
+    }
+
     function moreChanges() {
       return query("/api/core-graph/changes", { viewer, since: String(since) }).then((body) => {
         if (!body || !body.ok) return;
@@ -138,7 +199,7 @@
         } finally {
           redrawing = false;
         }
-        return Promise.all([showBacklinks(), moreChanges()]);
+        return Promise.all([showSubject(), moreChanges()]);
       });
     }
 
@@ -200,15 +261,49 @@
       );
     });
 
-    $("changes-more").addEventListener("click", () => moreChanges());
+    // A change elsewhere can alter what the composed view draws in, so
+    // checking for changes reads it again too.
+    // Export carries what the viewer sees around the subject; the bundle
+    // lands in the text box to copy. Import takes the box's bundle in as
+    // the viewer's own private copies.
+    $("export").addEventListener("click", () => {
+      const focus = subject();
+      return post("/api/d5/export", { viewer, focus }).then((body) => {
+        if (!body || !body.ok) return say(errorText(body ? body.error : "no_answer"));
+        $("bundle").value = body.bundle_b64;
+        return say(`Bundle of ${body.object_count} entries around ${focus}: ${body.bundle_uri}`);
+      });
+    });
 
-    data.onSelect = () => (redrawing ? undefined : showBacklinks());
-    showBacklinks();
+    $("import").addEventListener("click", () => {
+      const bundle = $("bundle").value.trim();
+      if (!bundle) return say("Paste a bundle first.");
+      return post("/api/d5/import", { bundle_b64: bundle, actor: viewer }).then((body) => {
+        if (!body || !body.ok) return say(errorText(body ? body.error : "no_answer"));
+        say(importLine(body));
+        return refresh();
+      });
+    });
+
+    $("changes-more").addEventListener("click", () =>
+      Promise.all([moreChanges(), showComposed()]),
+    );
+
+    data.onSelect = () => (redrawing ? undefined : showSubject());
+    showSubject();
     moreChanges();
-    return { refresh, showBacklinks, moreChanges };
+    return { refresh, showBacklinks, showComposed, moreChanges };
   }
 
-  const api = { errorText, backlinkLine, changeLine, newLinkId, mount };
+  const api = {
+    errorText,
+    backlinkLine,
+    changeLine,
+    composedLines,
+    importLine,
+    newLinkId,
+    mount,
+  };
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   } else {
