@@ -98,11 +98,13 @@ struct ToggleVeto(HookId, Arc<AtomicBool>);
 impl PrepareHook for ToggleVeto {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "v" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
-            Ok(PrepareDecision::Veto("nope".to_string()))
+            PrepareDecision::Veto {
+                reason: "nope".to_string(),
+            }
         } else {
-            Ok(PrepareDecision::Accept { annotations: Vec::new(), follow_ups: Vec::new() })
+            PrepareDecision::Proceed
         }
     }
 }
@@ -113,7 +115,7 @@ fn prepare_veto_leaves_ledger_clean_and_allows_commit_after_clear() {
     let ledger = Arc::new(MemoryOperationLedger::new());
     let mut p = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
