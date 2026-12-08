@@ -138,23 +138,23 @@ fn out_of_order_steps_are_refused() {
         })
     ));
     assert!(matches!(
-        ceremony.publish(AdvisoryDay::from_unix_secs(DAY)),
+        ceremony.publish(AdvisoryDay::containing(DAY)),
         Err(CeremonyError::OutOfOrder {
             step: "publish",
             stage: CeremonyStage::KeyHeld,
         })
     ));
 
-    ceremony.attest_variant(CustodyVariant::UserHeld).unwrap();
+    ceremony.attest_variant(CustodyVariant::B).unwrap();
     assert!(matches!(
-        ceremony.attest_variant(CustodyVariant::UserHeld),
+        ceremony.attest_variant(CustodyVariant::B),
         Err(CeremonyError::OutOfOrder {
             step: "attest_variant",
             stage: CeremonyStage::VariantAttested,
         })
     ));
     assert!(matches!(
-        ceremony.publish(AdvisoryDay::from_unix_secs(DAY)),
+        ceremony.publish(AdvisoryDay::containing(DAY)),
         Err(CeremonyError::OutOfOrder {
             step: "publish",
             stage: CeremonyStage::VariantAttested,
