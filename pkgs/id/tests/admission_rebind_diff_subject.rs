@@ -13,7 +13,7 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
-use id_core::id_shape::HashProfile;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
@@ -97,8 +97,8 @@ impl Reauthorizer for FlexReauth {
 #[test]
 fn pipeline_reusing_operation_id_with_different_subject_refused() {
     let p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
@@ -109,7 +109,7 @@ fn pipeline_reusing_operation_id_with_different_subject_refused() {
         let body = Body {
             domain: DOMAIN.to_string(),
             context: TENANT_A.to_string(),
-            subject: Some(subj.to_string()),
+            subject: Some(ContentId::of_bytes(RAW, subj.as_bytes()).unwrap()),
             graph: None,
             predecessor: None,
             signer_id: "alice".to_string(),
@@ -123,6 +123,6 @@ fn pipeline_reusing_operation_id_with_different_subject_refused() {
     let e1 = make("subj-1");
     let e2 = make("subj-2");
 
-    let _ = p.admit(op("st-sub-1"), &e1, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    assert!(p.admit(op("st-sub-1"), &e2, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).is_err());
+    let _ = p.run(op("st-sub-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    assert!(p.run(op("st-sub-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
 }
