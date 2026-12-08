@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
-    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent,
+    MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent,
     OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
@@ -163,5 +163,9 @@ fn hosted_import_second_prepare_hook_veto_aborts_even_after_first_hook_annotates
     assert_eq!(err.stage(), "prepare");
     assert_eq!(err.class(), "vetoed");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
-    assert!(ledger.entry(&op_id).is_none());
+    // The pipeline records the operation in the ledger before prepare
+    // hooks run and marks it Rejected on veto (the entry is what makes
+    // a vetoed operation resumable); the veto still aborts the commit.
+    let entry = ledger.entry(&op_id).expect("vetoed operation is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Rejected);
 }
