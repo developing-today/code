@@ -97,10 +97,11 @@ impl PrepareHook for TagPrep {
 #[test]
 fn backup_admission_preserves_prepare_annotations_on_commit_and_replay() {
     let mut store = BackupStore::new();
+    let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_backup(),
         Arc::new(AllowReauth),
-        Arc::new(MemoryOperationLedger::new()),
+        ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(TagPrep(HookId::new("bktp").unwrap())));
@@ -117,7 +118,10 @@ fn backup_admission_preserves_prepare_annotations_on_commit_and_replay() {
         other => panic!("expected Committed, got {other:?}"),
     }
     match admission.admit_upload(&mut store, op("bk-ann-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap() {
-        BackupAdmissionOutcome::AlreadyCommitted { annotations, .. } => assert_eq!(annotations[0].value(), b"cold"),
+        BackupAdmissionOutcome::AlreadyCommitted { .. } => {
+            let entry = ledger.entry(&op("bk-ann-1")).unwrap();
+            assert_eq!(entry.annotations[0].value(), b"cold");
+        }
         other => panic!("expected AlreadyCommitted, got {other:?}"),
     }
 }
