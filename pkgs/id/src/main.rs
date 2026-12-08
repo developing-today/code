@@ -10,7 +10,8 @@ use clap::{CommandFactory, FromArgMatches};
 use id::{
     Cli, Command, PeekOptions, PeersOptions, SearchOptions, ServeOptions, cmd_find, cmd_get_multi,
     cmd_gethash, cmd_id, cmd_list, cmd_migrate_tags, cmd_peek, cmd_peers, cmd_put_hash,
-    cmd_put_multi, cmd_search, cmd_serve, cmd_show, cmd_tag, run_repl,
+    cmd_put_multi, cmd_search, cmd_serve_with_protocol, cmd_show, cmd_tag, run_repl,
+    serve_proxy_broker::{SERVE_PROXY_ALPN, ServeProxyProtocol},
 };
 
 /// Determine the log level based on CLI flags and environment variables.
@@ -357,7 +358,7 @@ async fn main() -> Result<()> {
                 telnet_line_mode,
                 telnet_app,
             } = args;
-            cmd_serve(ServeOptions {
+            let serve_options = ServeOptions {
                 ephemeral,
                 server_config,
                 groups_log: cli.groups_log,
@@ -422,8 +423,9 @@ async fn main() -> Result<()> {
                 telnet_allow_encrypted_overlay,
                 telnet_line_mode,
                 telnet_app,
-            })
-            .await
+            };
+            cmd_serve_with_protocol(serve_options, SERVE_PROXY_ALPN, ServeProxyProtocol::new())
+                .await
         }
         Some(Command::Id { client }) => cmd_id(client).await,
         Some(Command::Key { command }) => id::commands::cmd_key(command).await,
@@ -474,7 +476,31 @@ async fn main() -> Result<()> {
         Some(Command::Claim { json, command }) => {
             id::commands::cmd_claim(cli.event_store, json, command).await
         }
-        Some(Command::Nav(args)) => id::commands::cmd_nav(cli.event_store, &args).await,
+        #[cfg(feature = "world-state")]
+        Some(Command::Nav(args)) => {
+            id::commands::cmd_nav_with(cli.event_store, &args, |notes, args| {
+                match (&args.board_store, &args.board) {
+                    (Some(store), Some(board)) => id::boards::navigate_board_store(
+                        notes,
+                        store,
+                        &id::boards::BoardNavRequest {
+                            board: board.clone(),
+                            hide: args.hide.clone(),
+                            mute: args.mute.clone(),
+                        },
+                    ),
+                    _ => Ok(notes),
+                }
+            })
+            .await
+        }
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::Nav(args)) => {
+            if args.board_store.is_some() {
+                anyhow::bail!("this build has no world-state support")
+            }
+            id::commands::cmd_nav_with(cli.event_store, &args, |notes, _args| Ok(notes)).await
+        }
         Some(Command::Talk { json, command }) => {
             id::commands::cmd_talk(cli.event_store, json, command).await
         }
@@ -508,6 +534,7 @@ async fn main() -> Result<()> {
         Some(Command::Publications) => id::commands::cmd_publications().await,
         Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
         Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
+        Some(Command::ShellListing(args)) => id::commands::cmd_shell_listing(args).await,
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
         Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
         #[cfg(feature = "sandbox-exec")]
@@ -518,7 +545,43 @@ async fn main() -> Result<()> {
         }
         Some(Command::Walk(command)) => id::commands::cmd_walk(command).await,
         Some(Command::Host(command)) => id::commands::cmd_host(command).await,
-        Some(Command::Mcp(command)) => id::commands::cmd_mcp(cli.event_store, command).await,
+        Some(Command::Mcp(command)) => {
+            #[cfg(not(feature = "world-state"))]
+            if matches!(
+                &command,
+                id::cli::McpCommand::Serve {
+                    board_store: Some(_),
+                    ..
+                } | id::cli::McpCommand::Serve {
+                    board: Some(_),
+                    ..
+                }
+            ) {
+                anyhow::bail!("this build has no world-state support");
+            }
+            let extend: Option<id::commands::NavExtend> = match &command {
+                #[cfg(feature = "world-state")]
+                id::cli::McpCommand::Serve {
+                    board_store: Some(store),
+                    board: Some(board),
+                    hide,
+                    mute,
+                    ..
+                } => {
+                    let store = store.clone();
+                    let request = id::boards::BoardNavRequest {
+                        board: board.clone(),
+                        hide: hide.clone(),
+                        mute: mute.clone(),
+                    };
+                    Some(Box::new(move |notes| {
+                        id::boards::navigate_board_store(notes, &store, &request)
+                    }))
+                }
+                id::cli::McpCommand::Serve { .. } => None,
+            };
+            id::commands::cmd_mcp_with(cli.event_store, command, extend).await
+        }
         #[cfg(feature = "world-state")]
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
         #[cfg(not(feature = "world-state"))]
