@@ -73,7 +73,9 @@ async function gate(env: Env, request: Request): Promise<Response | null> {
   if (auth.ok) return null;
   if (auth.reason === "unconfigured" || auth.reason === "malformed-config") {
     return json(
-      { error: `caller auth ${auth.reason === "malformed-config" ? "misconfigured" : "not configured"}; failing closed` },
+      {
+        error: `caller auth ${auth.reason === "malformed-config" ? "misconfigured" : "not configured"}; failing closed`,
+      },
       503,
     );
   }
@@ -95,7 +97,8 @@ async function withDrive<T>(
   try {
     key = parseServiceAccountKey(env.GOOGLE_SA_KEY_JSON as string);
   } catch (e) {
-    if (e instanceof GoogleAuthError) return { ok: false, response: json({ error: "credential_invalid", detail: e.message }, 503) };
+    if (e instanceof GoogleAuthError)
+      return { ok: false, response: json({ error: "credential_invalid", detail: e.message }, 503) };
     throw e;
   }
   try {
