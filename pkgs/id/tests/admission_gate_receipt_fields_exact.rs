@@ -46,8 +46,9 @@ fn admission_receipt_mirrors_envelope_and_context_fields_exactly() {
 
     let env = signed_env(DOMAIN, "alice", &k, TENANT_A, b"receipt-check".to_vec());
     let receipt = gate.admit(&env, &ctx("alice", TENANT_A)).unwrap();
-    assert_eq!(receipt.envelope_id, env.envelope_id().unwrap());
-    assert_eq!(receipt.signer_id, "alice");
-    assert_eq!(receipt.domain, DOMAIN);
-    assert_eq!(receipt.context, TENANT_A);
+    assert_eq!(receipt.envelope_id(), &env.id(RAW).unwrap());
+    assert_eq!(receipt.payload_id(), &env.body.payload_id);
+    assert_eq!(receipt.signer_id(), "alice");
+    assert_eq!(receipt.tenant_scope(), TENANT_A);
+    assert_eq!(receipt.payload_length(), env.body.payload_length);
 }
