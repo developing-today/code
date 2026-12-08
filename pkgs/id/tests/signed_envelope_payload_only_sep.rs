@@ -42,8 +42,8 @@ fn single_bit_payload_flip_changes_envelope_and_payload_ids() {
     let k = key(11);
     let p1 = vec![0xAA, 0x55, 0x01, 0x02];
     let p2 = vec![0xAA, 0x55, 0x01, 0x03];
-    let e1 = make_env(DOMAIN, "alice", &k, "tenant-a", p1);
-    let e2 = make_env(DOMAIN, "alice", &k, "tenant-a", p2);
-    assert_ne!(e1.body().payload_id, e2.body().payload_id);
-    assert_ne!(e1.id().unwrap(), e2.id().unwrap());
+    let e1 = signed_env(DOMAIN, "alice", &k, "tenant-a", p1);
+    let e2 = signed_env(DOMAIN, "alice", &k, "tenant-a", p2);
+    assert_ne!(e1.body.payload_id, e2.body.payload_id);
+    assert_ne!(e1.id(RAW).unwrap(), e2.id(RAW).unwrap());
 }
