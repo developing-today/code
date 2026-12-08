@@ -113,8 +113,23 @@ path = "tests/chunked_list.rs"
 required-features = ["client"]
 
 [[test]]
+name = "claim_session_cli"
+path = "tests/claim_session_cli.rs"
+required-features = ["client"]
+
+[[test]]
+name = "staleness_cli"
+path = "tests/staleness_cli.rs"
+required-features = ["client"]
+
+[[test]]
 name = "person_wait_cli"
 path = "tests/person_wait_cli.rs"
+required-features = ["client"]
+
+[[test]]
+name = "link_cli"
+path = "tests/link_cli.rs"
 required-features = ["client"]
 
 
