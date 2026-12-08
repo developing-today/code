@@ -77,11 +77,25 @@
 //     ceremony relies on the tenancy object's serialisation for
 //     interleaving between operations, which is this gate.
 
-import { FailClosed, parseBindingId, parseJurisdiction, type Jurisdiction } from "./routing.ts";
+import {
+  FailClosed,
+  parseBindingId,
+  parseJurisdiction,
+  tenantWorkerStub,
+  userStub,
+  type Jurisdiction,
+  type ObjectNamespaceLike,
+  type TenantWorkerNamespaceLike,
+} from "./routing.ts";
 import { TenancyRegistry, type EventLogResidency, type TenancyDatabase } from "./tenancy-registry.ts";
 import { issueCredential, revokeCredential, type TenantTokenIssuer } from "./credentials.ts";
 import { linkDoor, listIdentityLinks, unlinkDoor, type DoorProof } from "./identity-link.ts";
 import { cloudflareD1ProviderFromEnv } from "./d1-provider.ts";
+import { tenantWorkerUploaderFromEnv, type TenantWorkerUploadEnv } from "./tenant-worker-upload.ts";
+import { HDR_TENANT_DATABASE_ID, tenantWorkerScriptName } from "./tenant-worker-binding.ts";
+import { HDR_MIGRATION } from "./migration-fence.ts";
+import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED } from "./user-do.ts";
+import { transferTenantWorkerState } from "./tenant-worker-transfer.ts";
 
 export const TENANT_STATES = [
   "requested",
@@ -197,7 +211,7 @@ interface DOState {
   storage: { sql: SqlStorage };
   blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>;
 }
-interface Env {
+interface Env extends TenantWorkerUploadEnv {
   TENANT_DB_PROVIDER?: TenantDatabaseProvider;
   /** The Cloudflare account the D1 provider creates tenant databases
    * in (a plain var). With the token below it builds the D1 provider
@@ -208,10 +222,66 @@ interface Env {
   D1_PROVISIONING_API_TOKEN?: string;
   TENANT_DELETION_COOLING_OFF_MS?: string;
   TENANCY_DB?: TenancyDatabase;
+  /** The currently authoritative shared UserDO namespace and the
+   * per-tenant WFP namespace used by the platform transfer coordinator. */
+  USERS?: ObjectNamespaceLike;
+  TENANT_WORKERS?: TenantWorkerNamespaceLike;
   /** The E4 token signer (§7: the only seam that handles the
    * opaque token value). Unset keeps credential issuance failing
    * closed; revocation does not need it. */
   TENANT_TOKEN_ISSUER?: TenantTokenIssuer;
+}
+
+async function transferControlCall(
+  stub: { fetch(req: Request): Promise<Response> },
+  path: string,
+  tenantId: string,
+  jurisdiction: Jurisdiction,
+  clientSideEncryption: boolean | undefined,
+  databaseId: string | null,
+  body?: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const headers = new Headers({
+    [HDR_BINDING]: tenantId,
+    [HDR_JURISDICTION]: jurisdiction,
+    [HDR_ROUTED]: "restricted",
+    [HDR_MIGRATION]: "1",
+  });
+  // Unknown source CSE is not false: omit the optional identity assertion
+  // until the bound source state or migration snapshot supplies it.
+  if (clientSideEncryption !== undefined) headers.set(HDR_CSE, clientSideEncryption ? "1" : "0");
+  if (databaseId !== null) headers.set(HDR_TENANT_DATABASE_ID, databaseId);
+  const response = await stub.fetch(new Request(`https://tenant-worker.internal${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  }));
+  const value = await response.json().catch(() => null) as unknown;
+  if (!response.ok || typeof value !== "object" || value === null || Array.isArray(value)) {
+    const code = typeof value === "object" && value !== null && "error" in value && typeof value.error === "string"
+      ? value.error
+      : response.status;
+    throw new FailClosed(503, "tenant_worker_transfer_failed", `${path} failed: ${String(code)}`);
+  }
+  return value as Record<string, unknown>;
+}
+
+async function transferSourceState(
+  stub: { fetch(req: Request): Promise<Response> },
+  tenantId: string,
+  jurisdiction: Jurisdiction,
+): Promise<Record<string, unknown>> {
+  const headers = new Headers({
+    [HDR_BINDING]: tenantId,
+    [HDR_JURISDICTION]: jurisdiction,
+    [HDR_ROUTED]: "restricted",
+  });
+  const response = await stub.fetch(new Request("https://tenant-worker.internal/v1/state", { headers }));
+  const value = await response.json().catch(() => null) as unknown;
+  if (!response.ok || typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new FailClosed(503, "tenant_worker_transfer_failed", "source UserDO state is unavailable");
+  }
+  return value as Record<string, unknown>;
 }
 
 interface TenantRow {
@@ -699,6 +769,110 @@ export class TenantOpsDO {
     return json({ ...rowView(row), provisioning: "in_progress" }, 202);
   }
 
+  /** #20353: upload a row-bound tenant script on the platform control path.
+   * The owner entrypoint never mints this role. An upload receipt records only
+   * code/binding delivery: retained-state transfer must still precede routing.
+   * The per-object gate holds across the API call, serializing retries. */
+  private async uploadWorker(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["platform"], "tenant Worker upload");
+    const at = this.at(await this.body(req));
+    const row = this.requireRow("tenant Worker upload");
+    this.requireState(row, ["db_ready", "active", "suspended", "export_only"], "tenant Worker upload");
+    if (row.backend !== "d1" || row.database_id === null) {
+      throw new FailClosed(409, "tenant_worker_database_missing", "tenant Worker upload requires this tenant's provisioned D1 database");
+    }
+    const jurisdiction = parseJurisdiction(row.jurisdiction);
+    const scriptName = tenantWorkerScriptName(row.database_id);
+    const uploader = tenantWorkerUploaderFromEnv(this.env);
+    if (!uploader) {
+      throw new FailClosed(503, "tenant_worker_upload_unavailable", "no platform tenant Worker uploader is configured");
+    }
+    const registry = new TenancyRegistry(this.env.TENANCY_DB);
+    const existingActivation = (await registry.binding(row.tenant_id))?.tenantWorkerActivation ?? null;
+    let candidateModuleDigest: string;
+    try {
+      candidateModuleDigest = await uploader.moduleDigest();
+    } catch {
+      throw new FailClosed(503, "tenant_worker_upload_unavailable", "the tenant Worker module digest could not be verified before upload");
+    }
+    if (!/^[0-9a-f]{64}$/.test(candidateModuleDigest)) {
+      throw new FailClosed(503, "tenant_worker_upload_unavailable", "the tenant Worker module digest is malformed");
+    }
+    if (existingActivation !== null &&
+        (existingActivation.databaseId !== row.database_id.toLowerCase() || existingActivation.scriptName !== scriptName)) {
+      throw new FailClosed(409, "tenant_worker_activation_mismatch", "the existing activation does not match this tenant's deterministic script");
+    }
+    // A WFP namespace has one deterministic script name and the front door
+    // routes by D1 id. Replacing its code while the old proof is active would
+    // make the old route point at unverified code if transfer later fails.
+    // Keep the current route authoritative until versioned scripts can be
+    // switched atomically with a new central proof.
+    if (existingActivation !== null && existingActivation.moduleDigest !== candidateModuleDigest) {
+      throw new FailClosed(409, "tenant_worker_module_update_requires_versioned_script",
+        "an active tenant Worker cannot change modules until a versioned script route is available");
+    }
+    const receipt = await uploader.upload({
+      tenantId: row.tenant_id,
+      databaseId: row.database_id,
+      jurisdiction,
+    });
+    if (
+      !receipt ||
+      receipt.tenantId !== row.tenant_id ||
+      receipt.databaseId !== row.database_id.toLowerCase() ||
+      receipt.jurisdiction !== row.jurisdiction ||
+      receipt.scriptName !== scriptName ||
+      typeof receipt.moduleDigest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(receipt.moduleDigest) ||
+      receipt.moduleDigest !== candidateModuleDigest
+    ) {
+      throw new FailClosed(503, "tenant_worker_upload_mismatch", "the upload receipt does not match this tenant's database and script");
+    }
+    this.setMeta("tenant_worker_uploaded", JSON.stringify(receipt));
+    this.journal(at, "tenant_worker_uploaded", row.state, row.state, actor, { ...receipt });
+    if (!this.env.USERS) {
+      throw new FailClosed(503, "tenant_worker_transfer_failed", "the previous UserDO namespace is unavailable");
+    }
+    const source = userStub(this.env.USERS, row.tenant_id, jurisdiction);
+    const target = tenantWorkerStub(this.env.TENANT_WORKERS, row.database_id);
+    let clientSideEncryption: boolean | undefined;
+    const activation = await transferTenantWorkerState(
+      {
+        tenantId: row.tenant_id,
+        databaseId: row.database_id,
+        jurisdiction,
+        moduleDigest: receipt.moduleDigest,
+        activatedAt: at,
+      },
+      {
+        sourceState: async () => {
+          const state = await transferSourceState(source, row.tenant_id, jurisdiction);
+          if (typeof state.client_side_encryption === "boolean") clientSideEncryption = state.client_side_encryption;
+          return state;
+        },
+        sourceFence: () => transferControlCall(source, "/v1/migration/fence", row.tenant_id, jurisdiction, clientSideEncryption, null),
+        sourceControl: async (path, body) => {
+          const result = await transferControlCall(source, path, row.tenant_id, jurisdiction, clientSideEncryption, null, body);
+          if (path === "/v1/migration/snapshot" && result.binding_id === row.tenant_id &&
+            result.migration_id === body.migration_id && typeof result.client_side_encryption === "boolean") {
+            clientSideEncryption = result.client_side_encryption;
+          }
+          return result;
+        },
+        targetControl: (path, body) => {
+          if (clientSideEncryption === undefined) {
+            throw new FailClosed(503, "tenant_worker_transfer_failed", "source CSE identity is unproven");
+          }
+          return transferControlCall(target, path, row.tenant_id, jurisdiction, clientSideEncryption, row.database_id, body);
+        },
+        publish: (proof) => registry.publishTenantWorkerActivation(row.tenant_id, proof),
+      },
+    );
+    this.journal(at, "tenant_worker_activated", row.state, row.state, actor, { ...activation });
+    return json({ uploaded: receipt, activated: true, activation });
+  }
+
   /** Step 5's signal: the TenantDO has bootstrapped the tenant
    * schema (its own idempotent bootstrap, in user-do.ts). The ops
    * object only records the observation — activation (§4 step 7)
@@ -1132,6 +1306,8 @@ export class TenantOpsDO {
             return await this.request(req);
           case "POST /v1/tenant/provision":
             return await this.provision(req);
+          case "POST /v1/tenant/worker/upload":
+            return await this.uploadWorker(req);
           case "POST /v1/tenant/bootstrap-observed":
             return await this.bootstrapObserved(req);
           case "POST /v1/tenant/activate":
