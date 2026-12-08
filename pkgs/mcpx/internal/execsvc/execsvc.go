@@ -950,6 +950,20 @@ func (s *Service) resolveFile(req Request) (string, error) {
 }
 
 func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, error) {
+	return s.RunWithOutputWriters(ctx, req, sink, nil, nil)
+}
+
+// RunWithOutputWriters executes the same request as Run while mirroring the
+// runner's raw stdout and stderr to local writers. The daemon's legacy recipe
+// result still exposes those streams separately; they are not added to the
+// /v1/exec response schema.
+func (s *Service) RunWithOutputWriters(
+	ctx context.Context,
+	req Request,
+	sink Sink,
+	stdout io.Writer,
+	stderr io.Writer,
+) (*Result, error) {
 	if req.Source == "" && req.File == "" {
 		return nil, errors.New("exec: need source or a file")
 	}
@@ -1047,7 +1061,9 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 		// Explicitly not the daemon's standard input. A script run on
 		// somebody else's behalf reading the daemon's stdin would be reading
 		// whatever started the daemon.
-		Stdin: strings.NewReader(opts.Stdin),
+		Stdin:  strings.NewReader(opts.Stdin),
+		Stdout: stdout,
+		Stderr: stderr,
 	}
 	if req.RunID != "" || req.CallSettings != "" {
 		ropts.Env = map[string]string{}
@@ -1280,14 +1296,16 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 		// parsed. Discarding the rendering is right for a caller that wants
 		// the records as data.
 		ropts.Log = logging.NewWriter(io.Discard, logging.FormatText, slog.LevelDebug)
+		// Keep an error tail even when an internal caller also asks for the
+		// raw stream. A script that exits non-zero is not an error to the
+		// runner, so discarding stderr would leave its caller without the
+		// reason; mirroring preserves both the legacy stream and this
+		// service's bounded diagnostic.
+		stderr = &tailBuffer{limit: defaults.ExecStderrLimit}
 		if ropts.Stderr == nil {
-			// Kept, not discarded. A script that runs and exits non-zero is
-			// not an error to the runner, so nothing else fills in Error:
-			// discarding stderr left a caller with exitCode 1 and no way at
-			// all to find out why -- which is most of what /v1/exec exists
-			// to tell an agent.
-			stderr = &tailBuffer{limit: defaults.ExecStderrLimit}
 			ropts.Stderr = stderr
+		} else {
+			ropts.Stderr = io.MultiWriter(ropts.Stderr, stderr)
 		}
 	}
 
