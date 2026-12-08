@@ -116,7 +116,7 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { reason: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
     }
 }
 
