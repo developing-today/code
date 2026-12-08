@@ -107,7 +107,6 @@ impl Reauthorizer for AllowReauth {
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook};
-use id::admission_gate::AdmissionRejection;
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
