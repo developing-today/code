@@ -5218,20 +5218,35 @@ mod tests {
         )
         .unwrap();
         let roc = tool.path().join("roc");
+        // The compiler runs with a cleared environment, so the fixture
+        // names its tools by absolute path. They are looked up on this
+        // process's PATH: the Nix build sandbox has no /bin/cat or
+        // /bin/cp, and a fixture that silently copied nothing made the
+        // compile read a missing module.
+        let tool_path = |name: &str| {
+            std::env::var_os("PATH")
+                .and_then(|path| {
+                    std::env::split_paths(&path)
+                        .map(|dir| dir.join(name))
+                        .find(|candidate| candidate.is_file())
+                })
+                .unwrap_or_else(|| std::path::Path::new("/bin").join(name))
+        };
         std::fs::write(
             &roc,
             format!(
                 r#"#!/bin/sh
 if [ "$1" = version ]; then echo fixture-compiler; exit 0; fi
-case "$(/bin/cat main.roc)" in
+case "$({cat} main.roc)" in
   *compile-fails*) echo source-refused >&2; exit 1;;
-  *restore-fails*) module='{}/bad.wasm';;
-  *) module='{}/two.wasm';;
+  *restore-fails*) module='{tool}/bad.wasm';;
+  *) module='{tool}/two.wasm';;
 esac
-for arg in "$@"; do case "$arg" in --output=*) /bin/cp "$module" "${{arg#--output=}}";; esac; done
+for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}}" || exit 1;; esac; done
 "#,
-                tool.path().display(),
-                tool.path().display()
+                cat = tool_path("cat").display(),
+                cp = tool_path("cp").display(),
+                tool = tool.path().display(),
             ),
         )
         .unwrap();

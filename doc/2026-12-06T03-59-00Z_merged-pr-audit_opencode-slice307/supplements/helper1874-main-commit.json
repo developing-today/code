@@ -1,1 +1,98 @@
-{"sha":"4dcdc165d3379f5442a57687666b4c0bc4669c45","node_id":"C_kwDOVB4e4NoAKDRkY2RjMTY1ZDMzNzlmNTQ0MmE1NzY4NzY2NmI0YzBiYzQ2NjljNDU","commit":{"author":{"name":"developing-today-fleet[bot]","email":"352462551+developing-today-fleet[bot]@users.noreply.github.com","date":"2026-12-06T02:38:40Z"},"committer":{"name":"GitHub","email":"noreply@github.com","date":"2026-12-06T02:38:40Z"},"message":"Merge pull request #3046 from developing-today-forks/files-regression\n\ntest(files): complete the regression matrix from #1646","tree":{"sha":"4ff5db7bf6e0b61d8e13236ede6769deaa274bf8","url":"https://api.github.com/repos/developing-today-forks/opencode/git/trees/4ff5db7bf6e0b61d8e13236ede6769deaa274bf8"},"url":"https://api.github.com/repos/developing-today-forks/opencode/git/commits/4dcdc165d3379f5442a57687666b4c0bc4669c45","comment_count":0,"verification":{"verified":true,"reason":"valid","signature":"-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrFMqwCRC1aQ7uu5UhlAAAmd4QAIbtLtaMMiFOfxeQT03153mY\n6AX2/la0WDsYhXrcrO80sFZj2BcZ5yShTQRipPE1BbjhhggcsCPDxpvNIcQ1M+of\nvX7sQELA0SJysSNT5c1m7OmpngfGM1cXHvzp7Rz9qXzzyjdMF/6SrlYDo6+B3CRc\nzxTL0mZlDMk+f21wTlDpk+zbmXhKP101HphuPhOFKj8+VrjJDYntt4wn4yysjHbp\nBB0/XfqVhMEb/FIFLTPvmdb2sZwvYMT37HuSwfHsZF5/6ZsNu+ZHOGmwoZSgubUh\neZQEOHmw5Xy3sMvyJ5HUMizGVsFjruNBkApCI2CGtJBWzGwb5TEEC0XFQStTNvHu\nDrBdatFKpxXJ0C9fQylV7F8ot3EN8c0vM/rAOjzxZ2WhAwMOX2TGmW0HZaUrUYL2\ndJzK6oIJxLDyHnbEj6hz5rF650lqMmnRZaYtXRqiFfXhja6zkWvE7B2iqLfUANjH\nelqOKJK4gEwBs09+DpF9gqrhVVHSw6FV3twH+fPhDycrKmczDZIpdIpgEdCLOcL2\nIgdNXlo8NRizN/se8blhp3d7RZTH7Hz3kLj0qr+R3k8ZKFwZw5BFGMbr6+GGTdKO\nZ61pp6ScOXxpcLMKadlOk3SAzl2BZ71PIJoCGdMtiLam5LPGQgTh3m+IbEO8aJNo\n9rkpuKDcYmNuSz1xbwZW\n=cq9W\n-----END PGP SIGNATURE-----\n","payload":"tree 4ff5db7bf6e0b61d8e13236ede6769deaa274bf8\nparent 8243c533be0532b0507b59b0600b0c908e5cb7e1\nparent e367b5b517e8ec8b875874078dec1657223bb47f\nauthor developing-today-fleet[bot] <352462551+developing-today-fleet[bot]@users.noreply.github.com> 1796524720 -0600\ncommitter GitHub <noreply@github.com> 1796524720 -0600\n\nMerge pull request #3046 from developing-today-forks/files-regression\n\ntest(files): complete the regression matrix from #1646","verified_at":"2026-12-06T02:38:41Z"}},"url":"https://api.github.com/repos/developing-today-forks/opencode/commits/4dcdc165d3379f5442a57687666b4c0bc4669c45","html_url":"https://github.com/developing-today-forks/opencode/commit/4dcdc165d3379f5442a57687666b4c0bc4669c45","comments_url":"https://api.github.com/repos/developing-today-forks/opencode/commits/4dcdc165d3379f5442a57687666b4c0bc4669c45/comments","author":{"login":"developing-today-fleet[bot]","id":352462551,"node_id":"BOT_kgDOFQIm1w","avatar_url":"https://avatars.githubusercontent.com/u/26439447?v=4","gravatar_id":"","url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D","html_url":"https://github.com/apps/developing-today-fleet","followers_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/followers","following_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/following{/other_user}","gists_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/gists{/gist_id}","starred_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/starred{/owner}{/repo}","subscriptions_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/subscriptions","organizations_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/orgs","repos_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/repos","events_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/events{/privacy}","received_events_url":"https://api.github.com/users/developing-today-fleet%5Bbot%5D/received_events","type":"Bot","user_view_type":"public","site_admin":false},"committer":{"login":"web-flow","id":19864447,"node_id":"MDQ6VXNlcjE5ODY0NDQ3","avatar_url":"https://avatars.githubusercontent.com/u/19864447?v=4","gravatar_id":"","url":"https://api.github.com/users/web-flow","html_url":"https://github.com/web-flow","followers_url":"https://api.github.com/users/web-flow/followers","following_url":"https://api.github.com/users/web-flow/following{/other_user}","gists_url":"https://api.github.com/users/web-flow/gists{/gist_id}","starred_url":"https://api.github.com/users/web-flow/starred{/owner}{/repo}","subscriptions_url":"https://api.github.com/users/web-flow/subscriptions","organizations_url":"https://api.github.com/users/web-flow/orgs","repos_url":"https://api.github.com/users/web-flow/repos","events_url":"https://api.github.com/users/web-flow/events{/privacy}","received_events_url":"https://api.github.com/users/web-flow/received_events","type":"User","user_view_type":"public","site_admin":false},"parents":[{"sha":"8243c533be0532b0507b59b0600b0c908e5cb7e1","url":"https://api.github.com/repos/developing-today-forks/opencode/commits/8243c533be0532b0507b59b0600b0c908e5cb7e1","html_url":"https://github.com/developing-today-forks/opencode/commit/8243c533be0532b0507b59b0600b0c908e5cb7e1"},{"sha":"e367b5b517e8ec8b875874078dec1657223bb47f","url":"https://api.github.com/repos/developing-today-forks/opencode/commits/e367b5b517e8ec8b875874078dec1657223bb47f","html_url":"https://github.com/developing-today-forks/opencode/commit/e367b5b517e8ec8b875874078dec1657223bb47f"}],"stats":{"total":51,"additions":49,"deletions":2},"files":[{"sha":"d218d63f666f10cf1e046cb88c0bdbc9f2db11cc","filename":"services/files/src/index.test.ts","status":"modified","additions":49,"deletions":2,"changes":51,"blob_url":"https://github.com/developing-today-forks/opencode/blob/4dcdc165d3379f5442a57687666b4c0bc4669c45/services%2Ffiles%2Fsrc%2Findex.test.ts","raw_url":"https://github.com/developing-today-forks/opencode/raw/4dcdc165d3379f5442a57687666b4c0bc4669c45/services%2Ffiles%2Fsrc%2Findex.test.ts","contents_url":"https://api.github.com/repos/developing-today-forks/opencode/contents/services%2Ffiles%2Fsrc%2Findex.test.ts?ref=4dcdc165d3379f5442a57687666b4c0bc4669c45","patch":"@@ -51,8 +51,8 @@ const storeHit = () => {\n   })\n }\n \n-const fetchFile = (headers = {}, method = \"GET\") =>\n-  worker.fetch(new Request(\"https://files.test/files/a.txt\", { method, headers }), env, ctx)\n+const fetchFile = (headers = {}, method = \"GET\", path = \"/files/a.txt\") =>\n+  worker.fetch(new Request(`https://files.test${path}`, { method, headers }), env, ctx)\n \n describe(\"files worker range handling (#1646)\", () => {\n   test(\"no Range serves the full object with 200\", async () => {\n@@ -61,6 +61,15 @@ describe(\"files worker range handling (#1646)\", () => {\n     expect(await response.text()).toBe(CONTENT)\n   })\n \n+  test(\"plain HEAD serves full-object metadata with an empty body\", async () => {\n+    const response = await fetchFile({ \"Cache-Control\": \"no-store\" }, \"HEAD\")\n+    expect(response.status).toBe(200)\n+    expect(response.headers.get(\"Content-Length\")).toBe(String(CONTENT.length))\n+    expect(response.headers.get(\"Content-Type\")).toBe(\"text/plain\")\n+    expect(response.headers.get(\"ETag\")).toBe('\"etag-1\"')\n+    expect(await response.text()).toBe(\"\")\n+  })\n+\n   test(\"bytes=-0 is an invalid range set: ignored, full 200 (RFC 9110 14.2)\", async () => {\n     const response = await fetchFile({ Range: \"bytes=-0\", \"Cache-Control\": \"no-store\" })\n     expect(response.status).toBe(200)\n@@ -107,6 +116,44 @@ describe(\"files worker range handling (#1646)\", () => {\n     expect(await response.text()).toBe(CONTENT)\n   })\n \n+  test(\"matching If-Range honors the requested range\", async () => {\n+    const response = await fetchFile({\n+      Range: \"bytes=2-5\",\n+      \"If-Range\": '\"etag-1\"',\n+      \"Cache-Control\": \"no-store\",\n+    })\n+    expect(response.status).toBe(206)\n+    expect(response.headers.get(\"Content-Range\")).toBe(\"bytes 2-5/10\")\n+    expect(await response.text()).toBe(\"2345\")\n+  })\n+\n+  test(\"non-matching If-Range ignores the requested range\", async () => {\n+    const response = await fetchFile({\n+      Range: \"bytes=2-5\",\n+      \"If-Range\": '\"other\"',\n+      \"Cache-Control\": \"no-store\",\n+    })\n+    expect(response.status).toBe(200)\n+    expect(response.headers.get(\"Content-Range\")).toBeNull()\n+    expect(await response.text()).toBe(CONTENT)\n+  })\n+\n+  test(\"malformed percent-encoded keys return 400\", async () => {\n+    const response = await fetchFile({ \"Cache-Control\": \"no-store\" }, \"GET\", \"/files/%\")\n+    expect(response.status).toBe(400)\n+  })\n+\n+  test(\"missing keys return 404\", async () => {\n+    const response = await fetchFile({ \"Cache-Control\": \"no-store\" }, \"GET\", \"/files/\")\n+    expect(response.status).toBe(404)\n+  })\n+\n+  test(\"unsupported methods return 405 and advertise allowed methods\", async () => {\n+    const response = await fetchFile({}, \"DELETE\")\n+    expect(response.status).toBe(405)\n+    expect(response.headers.get(\"Allow\")).toBe(\"GET, HEAD, OPTIONS\")\n+  })\n+\n   test(\"If-None-Match with the current etag serves 304\", async () => {\n     const response = await fetchFile({ \"If-None-Match\": '\"etag-1\"' })\n     expect(response.status).toBe(304)"}]}
+{
+  "sha": "4dcdc165d3379f5442a57687666b4c0bc4669c45",
+  "node_id": "C_kwDOVB4e4NoAKDRkY2RjMTY1ZDMzNzlmNTQ0MmE1NzY4NzY2NmI0YzBiYzQ2NjljNDU",
+  "commit": {
+    "author": {
+      "name": "developing-today-fleet[bot]",
+      "email": "352462551+developing-today-fleet[bot]@users.noreply.github.com",
+      "date": "2026-12-06T02:38:40Z"
+    },
+    "committer": { "name": "GitHub", "email": "noreply@github.com", "date": "2026-12-06T02:38:40Z" },
+    "message": "Merge pull request #3046 from developing-today-forks/files-regression\n\ntest(files): complete the regression matrix from #1646",
+    "tree": {
+      "sha": "4ff5db7bf6e0b61d8e13236ede6769deaa274bf8",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/git/trees/4ff5db7bf6e0b61d8e13236ede6769deaa274bf8"
+    },
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/git/commits/4dcdc165d3379f5442a57687666b4c0bc4669c45",
+    "comment_count": 0,
+    "verification": {
+      "verified": true,
+      "reason": "valid",
+      "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrFMqwCRC1aQ7uu5UhlAAAmd4QAIbtLtaMMiFOfxeQT03153mY\n6AX2/la0WDsYhXrcrO80sFZj2BcZ5yShTQRipPE1BbjhhggcsCPDxpvNIcQ1M+of\nvX7sQELA0SJysSNT5c1m7OmpngfGM1cXHvzp7Rz9qXzzyjdMF/6SrlYDo6+B3CRc\nzxTL0mZlDMk+f21wTlDpk+zbmXhKP101HphuPhOFKj8+VrjJDYntt4wn4yysjHbp\nBB0/XfqVhMEb/FIFLTPvmdb2sZwvYMT37HuSwfHsZF5/6ZsNu+ZHOGmwoZSgubUh\neZQEOHmw5Xy3sMvyJ5HUMizGVsFjruNBkApCI2CGtJBWzGwb5TEEC0XFQStTNvHu\nDrBdatFKpxXJ0C9fQylV7F8ot3EN8c0vM/rAOjzxZ2WhAwMOX2TGmW0HZaUrUYL2\ndJzK6oIJxLDyHnbEj6hz5rF650lqMmnRZaYtXRqiFfXhja6zkWvE7B2iqLfUANjH\nelqOKJK4gEwBs09+DpF9gqrhVVHSw6FV3twH+fPhDycrKmczDZIpdIpgEdCLOcL2\nIgdNXlo8NRizN/se8blhp3d7RZTH7Hz3kLj0qr+R3k8ZKFwZw5BFGMbr6+GGTdKO\nZ61pp6ScOXxpcLMKadlOk3SAzl2BZ71PIJoCGdMtiLam5LPGQgTh3m+IbEO8aJNo\n9rkpuKDcYmNuSz1xbwZW\n=cq9W\n-----END PGP SIGNATURE-----\n",
+      "payload": "tree 4ff5db7bf6e0b61d8e13236ede6769deaa274bf8\nparent 8243c533be0532b0507b59b0600b0c908e5cb7e1\nparent e367b5b517e8ec8b875874078dec1657223bb47f\nauthor developing-today-fleet[bot] <352462551+developing-today-fleet[bot]@users.noreply.github.com> 1796524720 -0600\ncommitter GitHub <noreply@github.com> 1796524720 -0600\n\nMerge pull request #3046 from developing-today-forks/files-regression\n\ntest(files): complete the regression matrix from #1646",
+      "verified_at": "2026-12-06T02:38:41Z"
+    }
+  },
+  "url": "https://api.github.com/repos/developing-today-forks/opencode/commits/4dcdc165d3379f5442a57687666b4c0bc4669c45",
+  "html_url": "https://github.com/developing-today-forks/opencode/commit/4dcdc165d3379f5442a57687666b4c0bc4669c45",
+  "comments_url": "https://api.github.com/repos/developing-today-forks/opencode/commits/4dcdc165d3379f5442a57687666b4c0bc4669c45/comments",
+  "author": {
+    "login": "developing-today-fleet[bot]",
+    "id": 352462551,
+    "node_id": "BOT_kgDOFQIm1w",
+    "avatar_url": "https://avatars.githubusercontent.com/u/26439447?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D",
+    "html_url": "https://github.com/apps/developing-today-fleet",
+    "followers_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/followers",
+    "following_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/following{/other_user}",
+    "gists_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/subscriptions",
+    "organizations_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/orgs",
+    "repos_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/repos",
+    "events_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/developing-today-fleet%5Bbot%5D/received_events",
+    "type": "Bot",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  "committer": {
+    "login": "web-flow",
+    "id": 19864447,
+    "node_id": "MDQ6VXNlcjE5ODY0NDQ3",
+    "avatar_url": "https://avatars.githubusercontent.com/u/19864447?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/web-flow",
+    "html_url": "https://github.com/web-flow",
+    "followers_url": "https://api.github.com/users/web-flow/followers",
+    "following_url": "https://api.github.com/users/web-flow/following{/other_user}",
+    "gists_url": "https://api.github.com/users/web-flow/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/web-flow/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/web-flow/subscriptions",
+    "organizations_url": "https://api.github.com/users/web-flow/orgs",
+    "repos_url": "https://api.github.com/users/web-flow/repos",
+    "events_url": "https://api.github.com/users/web-flow/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/web-flow/received_events",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  "parents": [
+    {
+      "sha": "8243c533be0532b0507b59b0600b0c908e5cb7e1",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/commits/8243c533be0532b0507b59b0600b0c908e5cb7e1",
+      "html_url": "https://github.com/developing-today-forks/opencode/commit/8243c533be0532b0507b59b0600b0c908e5cb7e1"
+    },
+    {
+      "sha": "e367b5b517e8ec8b875874078dec1657223bb47f",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/commits/e367b5b517e8ec8b875874078dec1657223bb47f",
+      "html_url": "https://github.com/developing-today-forks/opencode/commit/e367b5b517e8ec8b875874078dec1657223bb47f"
+    }
+  ],
+  "stats": { "total": 51, "additions": 49, "deletions": 2 },
+  "files": [
+    {
+      "sha": "d218d63f666f10cf1e046cb88c0bdbc9f2db11cc",
+      "filename": "services/files/src/index.test.ts",
+      "status": "modified",
+      "additions": 49,
+      "deletions": 2,
+      "changes": 51,
+      "blob_url": "https://github.com/developing-today-forks/opencode/blob/4dcdc165d3379f5442a57687666b4c0bc4669c45/services%2Ffiles%2Fsrc%2Findex.test.ts",
+      "raw_url": "https://github.com/developing-today-forks/opencode/raw/4dcdc165d3379f5442a57687666b4c0bc4669c45/services%2Ffiles%2Fsrc%2Findex.test.ts",
+      "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/services%2Ffiles%2Fsrc%2Findex.test.ts?ref=4dcdc165d3379f5442a57687666b4c0bc4669c45",
+      "patch": "@@ -51,8 +51,8 @@ const storeHit = () => {\n   })\n }\n \n-const fetchFile = (headers = {}, method = \"GET\") =>\n-  worker.fetch(new Request(\"https://files.test/files/a.txt\", { method, headers }), env, ctx)\n+const fetchFile = (headers = {}, method = \"GET\", path = \"/files/a.txt\") =>\n+  worker.fetch(new Request(`https://files.test${path}`, { method, headers }), env, ctx)\n \n describe(\"files worker range handling (#1646)\", () => {\n   test(\"no Range serves the full object with 200\", async () => {\n@@ -61,6 +61,15 @@ describe(\"files worker range handling (#1646)\", () => {\n     expect(await response.text()).toBe(CONTENT)\n   })\n \n+  test(\"plain HEAD serves full-object metadata with an empty body\", async () => {\n+    const response = await fetchFile({ \"Cache-Control\": \"no-store\" }, \"HEAD\")\n+    expect(response.status).toBe(200)\n+    expect(response.headers.get(\"Content-Length\")).toBe(String(CONTENT.length))\n+    expect(response.headers.get(\"Content-Type\")).toBe(\"text/plain\")\n+    expect(response.headers.get(\"ETag\")).toBe('\"etag-1\"')\n+    expect(await response.text()).toBe(\"\")\n+  })\n+\n   test(\"bytes=-0 is an invalid range set: ignored, full 200 (RFC 9110 14.2)\", async () => {\n     const response = await fetchFile({ Range: \"bytes=-0\", \"Cache-Control\": \"no-store\" })\n     expect(response.status).toBe(200)\n@@ -107,6 +116,44 @@ describe(\"files worker range handling (#1646)\", () => {\n     expect(await response.text()).toBe(CONTENT)\n   })\n \n+  test(\"matching If-Range honors the requested range\", async () => {\n+    const response = await fetchFile({\n+      Range: \"bytes=2-5\",\n+      \"If-Range\": '\"etag-1\"',\n+      \"Cache-Control\": \"no-store\",\n+    })\n+    expect(response.status).toBe(206)\n+    expect(response.headers.get(\"Content-Range\")).toBe(\"bytes 2-5/10\")\n+    expect(await response.text()).toBe(\"2345\")\n+  })\n+\n+  test(\"non-matching If-Range ignores the requested range\", async () => {\n+    const response = await fetchFile({\n+      Range: \"bytes=2-5\",\n+      \"If-Range\": '\"other\"',\n+      \"Cache-Control\": \"no-store\",\n+    })\n+    expect(response.status).toBe(200)\n+    expect(response.headers.get(\"Content-Range\")).toBeNull()\n+    expect(await response.text()).toBe(CONTENT)\n+  })\n+\n+  test(\"malformed percent-encoded keys return 400\", async () => {\n+    const response = await fetchFile({ \"Cache-Control\": \"no-store\" }, \"GET\", \"/files/%\")\n+    expect(response.status).toBe(400)\n+  })\n+\n+  test(\"missing keys return 404\", async () => {\n+    const response = await fetchFile({ \"Cache-Control\": \"no-store\" }, \"GET\", \"/files/\")\n+    expect(response.status).toBe(404)\n+  })\n+\n+  test(\"unsupported methods return 405 and advertise allowed methods\", async () => {\n+    const response = await fetchFile({}, \"DELETE\")\n+    expect(response.status).toBe(405)\n+    expect(response.headers.get(\"Allow\")).toBe(\"GET, HEAD, OPTIONS\")\n+  })\n+\n   test(\"If-None-Match with the current etag serves 304\", async () => {\n     const response = await fetchFile({ \"If-None-Match\": '\"etag-1\"' })\n     expect(response.status).toBe(304)"
+    }
+  ]
+}
