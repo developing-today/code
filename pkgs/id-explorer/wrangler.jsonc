@@ -13,6 +13,18 @@
   // VERSION is deliberately not set here: the deploy stamps it per
   // release with the deployed commit (#15793 pattern), and the
   // Worker's /version route reports it.
+  "vars": {
+    // Cloudflare Access verification coordinate for src/index.ts:
+    // the team domain that issues this app's JWTs (read off the
+    // Access login page). The second coordinate, ACCESS_AUD (the
+    // "ID Explorer" application's audience tag, Access app
+    // 4ccb47c9-0137-41ab-8c82-3306fc06a135), is deliberately NOT a
+    // literal here: deploy.mjs resolves it from the Access app
+    // record on every deploy and passes it as a deploy-time var,
+    // failing the deploy if it cannot. Public identifiers, not
+    // secrets.
+    "ACCESS_TEAM_DOMAIN": "snowy-sun-58a9.cloudflareaccess.com"
+  },
   "containers": [
     {
       "class_name": "IdExplorerContainer",

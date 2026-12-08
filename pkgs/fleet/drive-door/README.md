@@ -33,7 +33,7 @@ door: a standalone Worker in the fleet-conductor-hosted shape
    authorized by default, ever.
 2. **Credential gate**: until the `GOOGLE_SA_KEY_JSON` Worker secret
    is installed, every Drive route answers `503
-   credential_not_configured`. A malformed installed secret answers
+credential_not_configured`. A malformed installed secret answers
    `503 credential_invalid` on the first Drive route.
 
 The service account (`drive-door-reader`) holds the
