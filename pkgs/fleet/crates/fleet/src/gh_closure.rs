@@ -61,15 +61,18 @@ pub struct Intent {
 /// Recognise `issue|pr close|reopen`. Returns Ok(None) for every
 /// other gh call, which then passes through untouched.
 pub fn parse(args: &[String]) -> Result<Option<Intent>, String> {
-    if args.len() < 3 {
-        return Ok(None);
-    }
-    let kind = match args[0].as_str() {
-        "issue" => "issue",
-        "pr" => "pr",
-        _ => return Ok(None),
+    // gh accepts an implicit current-branch selector for PR closures, and
+    // inherited repo flags may precede either command word. Recognize those
+    // forms before requiring a positional; never let them fall through to gh.
+    // Leave the existing issue and non-closure command surfaces unchanged.
+    let (kind_index, action_index) = match pr_closure_words(args) {
+        Some(indices) => indices,
+        None if args.len() >= 3 && args[0] == "issue" => (0, 1),
+        None => return Ok(None),
     };
-    let action = match args[1].as_str() {
+    let kind = args[kind_index].as_str();
+    let kind = if kind == "pr" { "pr" } else { "issue" };
+    let action = match args[action_index].as_str() {
         "close" => "close",
         "reopen" => "reopen",
         _ => return Ok(None),
@@ -79,12 +82,20 @@ pub fn parse(args: &[String]) -> Result<Option<Intent>, String> {
     let mut reason_text = None;
     let mut successor = None;
     let mut repo = None;
-    let mut gh_args = vec![args[0].clone(), args[1].clone()];
-    let mut i = 2;
+    let mut gh_args = Vec::new();
+    let mut i = 0;
     while i < args.len() {
+        if i == kind_index || i == action_index {
+            gh_args.push(args[i].clone());
+            i += 1;
+            continue;
+        }
         let a = args[i].as_str();
         let (name, inline) = match a.split_once('=') {
             Some((n, v)) if a.starts_with("--") => (n, Some(v.to_string())),
+            _ if kind == "pr" && a.starts_with("-R") && a.len() > 2 => {
+                ("-R", Some(a[2..].trim_start_matches('=').to_string()))
+            }
             _ => (a, None),
         };
         let takes_value = matches!(
@@ -190,6 +201,33 @@ pub fn parse(args: &[String]) -> Result<Option<Intent>, String> {
         repo,
         gh_args,
     }))
+}
+
+/// Locate only PR close/reopen, allowing gh's inherited repository option
+/// before `pr` or its action. Values are skipped, not mistaken for command
+/// words. Other commands (including API calls) retain their existing path.
+fn pr_closure_words(args: &[String]) -> Option<(usize, usize)> {
+    let next_word = |mut i: usize| -> Option<usize> {
+        while let Some(arg) = args.get(i) {
+            match arg.as_str() {
+                "--repo" | "-R" => {
+                    args.get(i + 1)?;
+                    i += 2;
+                }
+                a if a.starts_with("--repo=") || (a.starts_with("-R") && a.len() > 2) => {
+                    i += 1;
+                }
+                _ => return Some(i),
+            }
+        }
+        None
+    };
+    let kind = next_word(0)?;
+    if args[kind] != "pr" {
+        return None;
+    }
+    let action = next_word(kind + 1)?;
+    matches!(args[action].as_str(), "close" | "reopen").then_some((kind, action))
 }
 
 /// Fold one piece of close text into the reason text. `--reason-text`
@@ -456,6 +494,112 @@ mod tests {
             parse(&s(&["pr", "close", "12", "--repo", "a/b"])),
             Err(POLICY_ERROR.to_string())
         );
+    }
+
+    // oracle: #9178 — a PR close/reopen without an explicit selector must
+    // fail closed, even when inherited repo options precede the command.
+    #[test]
+    fn pr_closures_require_an_explicit_selector() {
+        for prefix in [
+            s(&[]),
+            s(&["--repo", "a/b"]),
+            s(&["--repo=a/b"]),
+            s(&["-Ra/b"]),
+        ] {
+            for action in ["close", "reopen"] {
+                for flags in [
+                    s(&[]),
+                    s(&["--repo", "a/b"]),
+                    s(&["--comment", "42"]),
+                    s(&["--reason", "cancelled", "--comment", "42"]),
+                    s(&["--reason", "cancelled", "--delete-branch"]),
+                ] {
+                    let mut args = prefix.clone();
+                    args.extend(s(&["pr", action]));
+                    args.extend(flags);
+                    assert!(parse(&args).is_err(), "selector-less call: {args:?}");
+                }
+                let args = s(&["pr", "--repo", "a/b", action]);
+                assert!(parse(&args).is_err(), "selector-less call: {args:?}");
+            }
+        }
+    }
+
+    // oracle: #9178 — recognizing inherited options must preserve explicit
+    // number/URL selectors, composed reasons and untouched non-closure calls.
+    #[test]
+    fn inherited_repo_options_do_not_bypass_pr_closure_policy() {
+        for args in [
+            s(&["--repo", "a/b", "pr", "close", "42"]),
+            s(&["pr", "-R", "a/b", "close", "42"]),
+        ] {
+            assert_eq!(parse(&args), Err(POLICY_ERROR.to_string()));
+        }
+        for selector in ["42", "https://github.com/a/b/pull/42"] {
+            let args = s(&["-Ra/b", "pr", "reopen", selector]);
+            let intent = parse(&args).unwrap().unwrap();
+            assert_eq!(intent.item, "42");
+            assert_eq!(intent.repo.as_deref(), Some("a/b"));
+            assert_eq!(
+                intent.gh_args_with_reason(),
+                s(&["-R", "a/b", "pr", "reopen", selector])
+            );
+        }
+        for args in [
+            s(&[]),
+            s(&["pr"]),
+            s(&["pr", "view"]),
+            s(&["--repo", "a/b", "pr", "view", "42"]),
+            s(&["api", "graphql"]),
+        ] {
+            assert_eq!(parse(&args), Ok(None), "non-closure: {args:?}");
+        }
+    }
+
+    proptest::proptest! {
+        // oracle: removing the only positional selector always refuses a PR
+        // closure; option values (including numeric comments) are not selectors.
+        #[test]
+        fn pr_option_values_are_never_implicit_selectors(
+            reopen in proptest::bool::ANY,
+            comment in "[0-9]{1,10}",
+            repo in "[a-z]{1,8}/[a-z]{1,8}",
+            placement in 0usize..3,
+            inline in proptest::bool::ANY,
+        ) {
+            let action = if reopen { "reopen" } else { "close" };
+            let option = if inline { vec![format!("--repo={repo}")] }
+                else { vec!["--repo".into(), repo] };
+            let mut args = s(&["pr", action]);
+            args.splice(placement..placement, option);
+            args.extend(s(&["--comment", &comment, "--reason", "cancelled"]));
+            proptest::prop_assert!(parse(&args).is_err(), "{:?}", args);
+        }
+
+        // oracle: an explicit numeric/URL selector always produces the same
+        // identity, taxonomy reason and non-null run binding across repo-option
+        // placement; only omission is refused, not these supported selectors.
+        #[test]
+        fn explicit_pr_selectors_keep_closure_attribution(
+            reopen in proptest::bool::ANY,
+            number in 1u32..u32::MAX,
+            url in proptest::bool::ANY,
+            placement in 0usize..3,
+        ) {
+            let action = if reopen { "reopen" } else { "close" };
+            let selector = if url { format!("https://github.com/a/b/pull/{number}") }
+                else { number.to_string() };
+            let mut args = s(&["pr", action]);
+            args.splice(placement..placement, s(&["--repo", "a/b"]));
+            args.extend(s(&["--reason", "cancelled", &selector]));
+            let intent = parse(&args).unwrap().unwrap();
+            proptest::prop_assert_eq!(&intent.item, &number.to_string());
+            proptest::prop_assert_eq!(intent.repo.as_deref(), Some("a/b"));
+            proptest::prop_assert_eq!(intent.reason.as_deref(), Some("cancelled"));
+            let record = intent.record(&Binding::default(), 1700000000);
+            proptest::prop_assert_eq!(record["item"]["number"].as_u64(), Some(u64::from(number)));
+            proptest::prop_assert!(record["binding"]["run_id"].as_str().is_some_and(|id| !id.is_empty()));
+        }
     }
 
     // oracle: the four taxonomy values from #9221 each close and keep their value.
