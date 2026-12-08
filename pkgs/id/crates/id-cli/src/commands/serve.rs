@@ -61,7 +61,10 @@ use anyhow::Result;
 use anyhow::ensure;
 use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
-use iroh::{endpoint::Endpoint, protocol::Router};
+use iroh::{
+    endpoint::{Connection, Endpoint},
+    protocol::{AcceptError, ProtocolHandler, Router},
+};
 use iroh_base::EndpointId;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::protocol::Docs;
@@ -895,7 +898,33 @@ async fn wait_for_shutdown_signal() -> Result<()> {
     Ok(())
 }
 
+/// Starts `id serve` without an optional application protocol.
 pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
+    cmd_serve_inner(opts, None::<(&'static [u8], NoOptionalProtocol)>).await
+}
+
+/// Starts `id serve` and registers one additional authenticated protocol.
+pub async fn cmd_serve_with_protocol<H: ProtocolHandler>(
+    opts: ServeOptions,
+    alpn: &'static [u8],
+    handler: H,
+) -> Result<()> {
+    cmd_serve_inner(opts, Some((alpn, handler))).await
+}
+
+#[derive(Debug)]
+struct NoOptionalProtocol;
+
+impl ProtocolHandler for NoOptionalProtocol {
+    async fn accept(&self, _connection: Connection) -> std::result::Result<(), AcceptError> {
+        Ok(())
+    }
+}
+
+async fn cmd_serve_inner<H: ProtocolHandler>(
+    opts: ServeOptions,
+    optional_protocol: Option<(&'static [u8], H)>,
+) -> Result<()> {
     let ServeOptions {
         ephemeral,
         server_config,
@@ -962,6 +991,9 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         telnet_line_mode,
         telnet_app,
     } = opts;
+    // Validate the effective options, not just Clap input: config/programmatic
+    // callers must never split hosted control and serving storage roots.
+    worlds::validate_partition_options(world, ephemeral, world_host, world_partition.as_deref())?;
     // Resolved early (not at the group-warning block below) so the gossip
     // receive task can fold the same log for receipt-side membership scoping
     // (#4363): a channel the receiver holds no fold for scopes to empty.
@@ -1037,7 +1069,20 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     #[cfg(feature = "world-state")]
     if let Some(started) = &started_server_config {
         if world && !ephemeral {
-            let seeded = seed_world_directory(&started.config, &world_dir(&world_name))?;
+            ensure!(
+                !partition_create_refused(
+                    Path::new(WORLDS_DIR),
+                    &world_name,
+                    world_partition.as_deref(),
+                ),
+                "cannot seed world {world_name}: its selected storage has a conflicting or malformed partition binding"
+            );
+            let dir = worlds::serving_world_dir(
+                Path::new(WORLDS_DIR),
+                &world_name,
+                world_partition.as_deref(),
+            )?;
+            let seeded = seed_world_directory(&started.config, &dir)?;
             if seeded.users_created > 0 {
                 status!(
                     "server config: seeded {} configured user(s) into world {world_name}'s directory",
@@ -1099,9 +1144,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             status!("{warning}");
         }
     }
-    let apps_root = apps_dir
-        .or_else(|| std::env::var_os("ID_APPS_DIR").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("apps"));
+    let apps_root = protocols::resolve_default_apps_root(apps_dir);
     let app_discovery = crate::app_manifest::discover_apps(&apps_root);
     // #14226: the discovered apps' run manifests, which the web
     // surface's `POST /v1/runs` loader checks app runs against.
@@ -1327,19 +1370,38 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 [node_id].into_iter().collect()
             }
         };
+    let blob_range_budgets = {
+        #[cfg(feature = "world-state")]
+        {
+            started_server_config
+                .as_ref()
+                .map(|started| started.config.budgets().clone())
+                .unwrap_or_default()
+        }
+        #[cfg(not(feature = "world-state"))]
+        {
+            id_core::abuse::BudgetPolicy::default()
+        }
+    };
     let blobs = match &blob_gate {
         Some(gate) => BlobsProtocol::new(
             &store_handle,
-            Some(crate::blob_gate::blob_events(
+            Some(crate::blob_gate::blob_events_with_blocks_and_range_budgets(
                 Arc::clone(gate),
                 crate::blob_gate::BlobPolicy::default(),
                 access.clone(),
+                None,
                 local_readers,
+                blob_range_budgets,
             )),
         ),
         None => BlobsProtocol::new(
             &store_handle,
-            Some(id_core::access::blobs_events(access.clone())),
+            Some(id_core::access::blobs_events_with_range_budgets(
+                access.clone(),
+                blob_range_budgets,
+                local_readers,
+            )),
         ),
     };
 
@@ -1675,6 +1737,10 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         .accept(BLOBS_ALPN, blobs)
         .accept(iroh_gossip::net::GOSSIP_ALPN, gossip.clone())
         .accept(iroh_docs::net::ALPN, docs.clone());
+    let router_builder = match optional_protocol {
+        Some((alpn, handler)) => router_builder.accept(alpn, handler),
+        None => router_builder,
+    };
     #[cfg(feature = "web")]
     let router_builder = match &event_events {
         Some(events) => router_builder.accept(
@@ -2141,8 +2207,12 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 gallery,
                 registry,
                 Some(run_apps),
+                ephemeral,
             )
             .await?;
+            surface.default_home().set_native_app_executor(Arc::new(
+                protocols::ServeNativeAppExecutor::from_discovered(&app_discovery.apps),
+            ));
             if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
                 surface.default_home().seed_tofu_pin_if_absent(
                     &gemini_addr.ip().to_string(),
@@ -2493,7 +2563,8 @@ mod tests {
         use id_worlds::world_store::FileJournal;
 
         let root = tempfile::TempDir::new().unwrap();
-        let journal = |name: &str| root.path().join(name).join("journal.jsonl");
+        let scoped = root.path().join("partitions/eu/worlds");
+        let journal = |name: &str| scoped.join(name).join("journal.jsonl");
         drop(
             FileJournal::open_in_partition(&journal("ours"), "ours", "eu", JournalAckMode::Sync)
                 .unwrap(),
@@ -2517,7 +2588,17 @@ mod tests {
             )
             .unwrap(),
         );
-        std::fs::write(root.path().join("broken/journal.jsonl.partition.json"), "{").unwrap();
+        std::fs::write(scoped.join("broken/journal.jsonl.partition.json"), "{").unwrap();
+        // Oracle: the selected physical partition root, never flat legacy data.
+        drop(
+            FileJournal::open_in_partition(
+                &root.path().join("flat/journal.jsonl"),
+                "flat",
+                "eu",
+                JournalAckMode::Sync,
+            )
+            .unwrap(),
+        );
 
         assert_eq!(
             visible_worlds(root.path(), Some("eu")),
@@ -2525,17 +2606,9 @@ mod tests {
         );
         assert_eq!(
             visible_worlds(root.path(), Some("us")),
-            vec!["theirs".to_owned()]
+            Vec::<String>::new()
         );
-        assert_eq!(
-            visible_worlds(root.path(), None),
-            vec![
-                "broken".to_owned(),
-                "legacy".to_owned(),
-                "ours".to_owned(),
-                "theirs".to_owned()
-            ]
-        );
+        assert_eq!(visible_worlds(root.path(), None), vec!["flat".to_owned()]);
         for name in ["theirs", "legacy", "broken", "missing"] {
             assert!(!world_visible(root.path(), name, Some("eu")), "{name}");
         }
@@ -2554,6 +2627,87 @@ mod tests {
             "missing",
             Some("eu")
         ));
+    }
+
+    #[test]
+    fn test_partition_options_refuse_hosted_effective_settings() {
+        // Oracle: effective option contract, independent of Clap/config source.
+        let error = worlds::validate_partition_options(true, false, true, Some("eu"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--world-host"));
+        assert!(error.contains("remove --world-host"));
+        assert!(worlds::validate_partition_options(true, false, false, Some("eu")).is_ok());
+        assert!(worlds::validate_partition_options(true, false, true, None).is_ok());
+        assert!(worlds::validate_partition_options(true, true, false, Some("eu")).is_err());
+        assert!(worlds::validate_partition_options(false, false, false, Some("eu")).is_err());
+    }
+
+    #[cfg(feature = "world-state")]
+    #[test]
+    fn test_partition_paths_fail_closed_without_flat_fallback() {
+        // Oracle: invalid path components never select or consult any directory.
+        let root = tempfile::TempDir::new().unwrap();
+        for partition in ["", ".", "..", "../eu", "/eu", "eu/us", "eu\\us", "EU", "é"] {
+            assert!(worlds::serving_world_dir(root.path(), "main", Some(partition)).is_err());
+            assert!(visible_worlds(root.path(), Some(partition)).is_empty());
+            assert!(!world_visible(root.path(), "main", Some(partition)));
+            assert!(partition_create_refused(
+                root.path(),
+                "main",
+                Some(partition)
+            ));
+            assert_eq!(
+                worlds::stored_world_bytes(root.path(), "main", Some(partition)),
+                None
+            );
+        }
+        assert!(worlds::serving_world_dir(root.path(), "../escape", Some("eu")).is_err());
+        assert!(worlds::validate_partition("a".repeat(64).as_str()).is_err());
+    }
+
+    #[cfg(feature = "world-state")]
+    proptest! {
+        #[test]
+        fn test_partition_storage_matches_path_product_model(
+            suffix in "[a-z0-9]{1,8}", name in "[a-z][a-z0-9]{0,8}",
+            size_a in 1usize..32, size_b in 32usize..64,
+        ) {
+            // Oracle: disjoint (partition, world) path product, not flat-name lookup.
+            use id_worlds::world::JournalAckMode;
+            use id_worlds::world_store::FileJournal;
+            let root = tempfile::TempDir::new().unwrap();
+            let a = format!("a-{suffix}");
+            let b = format!("b-{suffix}");
+            for (partition, size) in [(&a, size_a), (&b, size_b)] {
+                let expected = root.path().join("partitions").join(partition).join("worlds").join(&name);
+                let dir = worlds::serving_world_dir(root.path(), &name, Some(partition)).unwrap();
+                prop_assert_eq!(&dir, &expected);
+                prop_assert!(!partition_create_refused(root.path(), &name, Some(partition)));
+                drop(FileJournal::open_in_partition(
+                    &dir.join("journal.jsonl"), &name, partition, JournalAckMode::Sync,
+                ).unwrap());
+                // Distinct bytes and namespace markers make cross-partition reads observable.
+                std::fs::write(dir.join("journal.jsonl"), vec![b' '; size]).unwrap();
+                std::fs::write(dir.join("records.namespace"), partition).unwrap();
+            }
+            // Flat same-name legacy/foreign bytes must neither leak nor block creation.
+            let flat = root.path().join(&name);
+            std::fs::create_dir_all(&flat).unwrap();
+            std::fs::write(flat.join("journal.jsonl"), b"legacy").unwrap();
+            for (partition, size) in [(&a, size_a), (&b, size_b)] {
+                prop_assert_eq!(visible_worlds(root.path(), Some(partition)), vec![name.clone()]);
+                prop_assert!(world_visible(root.path(), &name, Some(partition)));
+                prop_assert!(!partition_create_refused(root.path(), &name, Some(partition)));
+                prop_assert_eq!(worlds::stored_world_bytes(root.path(), &name, Some(partition)), Some(size as u64));
+                let dir = worlds::serving_world_dir(root.path(), &name, Some(partition)).unwrap();
+                prop_assert_eq!(std::fs::read_to_string(dir.join("records.namespace")).unwrap(), partition.as_str());
+            }
+            prop_assert!(visible_worlds(root.path(), Some("new")).is_empty());
+            prop_assert!(!partition_create_refused(root.path(), &name, Some("new")));
+            prop_assert_eq!(worlds::stored_world_bytes(root.path(), &name, Some("new")), None);
+            prop_assert_eq!(worlds::serving_world_dir(root.path(), &name, None).unwrap(), flat);
+        }
     }
 
     #[test]
@@ -4159,15 +4313,15 @@ mod tests {
 
     #[test]
     fn serve_server_config_flag_defaults_to_none() {
-        use clap::Parser as _;
-        let cli = crate::cli::Cli::try_parse_from(["id", "serve"]).unwrap();
+        let cli = crate::cli::try_parse_on_big_stack(["id", "serve"]).unwrap();
         let Some(crate::cli::Command::Serve(args)) = cli.command else {
             panic!("expected the serve command");
         };
         let crate::cli::ServeArgs { server_config, .. } = args;
         assert!(server_config.is_none());
-        let cli = crate::cli::Cli::try_parse_from(["id", "serve", "--server-config", "ops.toml"])
-            .unwrap();
+        let cli =
+            crate::cli::try_parse_on_big_stack(["id", "serve", "--server-config", "ops.toml"])
+                .unwrap();
         let Some(crate::cli::Command::Serve(args)) = cli.command else {
             panic!("expected the serve command");
         };
