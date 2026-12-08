@@ -127,7 +127,7 @@ fn happy_path_creates_identity_only_after_publish() {
     assert_eq!(ceremony.stage(), CeremonyStage::KeyHeld);
     assert_eq!(ceremony.created(), None);
 
-    ceremony.attest_variant(CustodyVariant::UserHeld).unwrap();
+    ceremony.attest_variant(CustodyVariant::B).unwrap();
     assert_eq!(ceremony.stage(), CeremonyStage::VariantAttested);
     assert_eq!(ceremony.created(), None);
 
@@ -142,7 +142,7 @@ fn happy_path_creates_identity_only_after_publish() {
     assert_eq!(ceremony.stage(), CeremonyStage::TranscriptionProven);
     assert_eq!(ceremony.created(), None);
 
-    let id = ceremony.publish(AdvisoryDay::from_unix_secs(DAY)).unwrap();
+    let id = ceremony.publish(AdvisoryDay::containing(DAY)).unwrap();
     assert_eq!(ceremony.stage(), CeremonyStage::Published);
     assert_eq!(ceremony.created(), Some(id));
     assert_eq!(custody.held(), Some(id));
