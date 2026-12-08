@@ -83,15 +83,16 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use id::admission::{Annotation, HookId, PrepareDecision, PrepareHook, PrepareInput};
+use id::admission::Annotation;
 
 struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "own" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
         Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("foreign", "k", "v").unwrap()],
+            annotations: vec![Annotation::new("foreign", "k", b"v".to_vec()).unwrap()],
+            follow_ups: Vec::new(),
         })
     }
 }
@@ -105,9 +106,13 @@ fn backup_admission_foreign_annotation_namespace_refused() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(BadNsPrep(HookId::new("bns1").unwrap())));
+    pipeline.register_prepare(Arc::new(BadNsPrep(HookId::new("bns1").unwrap())));
     let admission = BackupAdmission::new(pipeline);
 
-    let env = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, upload_payload("snap-bns", b"data"));
-    assert!(admission.admit(&mut store, op("bk-bns-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    let alice = signing_key(11);
+    let alice_pub = alice.verifying_key().to_bytes();
+    let blob = valid_blob(62);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
+    let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
+    assert!(admission.admit_upload(&mut store, op("bk-bns-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).is_err());
 }
