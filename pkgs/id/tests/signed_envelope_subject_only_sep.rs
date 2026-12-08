@@ -5,7 +5,7 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionRejection, GatePolicy, ScopeBindingAuthorizer,
     StaticSignerDirectory,
 };
-use id_core::id_shape::HashProfile;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
@@ -47,7 +47,7 @@ fn distinct_subject_values_produce_distinct_envelope_ids() {
             Body {
                 domain: DOMAIN.to_string(),
                 context: TENANT_A.to_string(),
-                subject: Some(s.to_string()),
+                subject: Some(ContentId::of_bytes(RAW, s.as_bytes()).unwrap()),
                 graph: None,
                 predecessor: None,
                 signer_id: "alice".to_string(),
@@ -61,5 +61,5 @@ fn distinct_subject_values_produce_distinct_envelope_ids() {
         )
         .unwrap()
     };
-    assert_ne!(mk("s-1").envelope_id().unwrap(), mk("s-2").envelope_id().unwrap());
+    assert_ne!(mk("s-1").id(RAW).unwrap(), mk("s-2").id(RAW).unwrap());
 }
