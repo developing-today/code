@@ -9,12 +9,12 @@
 - Preparation: `nix develop --command just web`
 - Measurement: `nix develop --command cargo bench --bench world_bench --features web,ssh -- --only session_roundtrip`
 
-| Carrier/configuration | Join median (5 reps) | RTT median (500 samples) | RTT minimum |
-| --- | ---: | ---: | ---: |
-| iroh / standard-default | 1,654 us | 1,137 us | 639 us |
-| iroh / standard-relay-local | 1,839 us | 1,312 us | 785 us |
-| WebSocket / standard-default | 362 us | 1,008 us | 521 us |
-| SSH exec / standard-default | 723 us | 1,056 us | 642 us |
+| Carrier/configuration        | Join median (5 reps) | RTT median (500 samples) | RTT minimum |
+| ---------------------------- | -------------------: | -----------------------: | ----------: |
+| iroh / standard-default      |             1,654 us |                 1,137 us |      639 us |
+| iroh / standard-relay-local  |             1,839 us |                 1,312 us |      785 us |
+| WebSocket / standard-default |               362 us |                 1,008 us |      521 us |
+| SSH exec / standard-default  |               723 us |                 1,056 us |      642 us |
 
 `results.jsonl` is the raw matrix record with all 500 RTT samples per carrier; `join-summary.txt` preserves the exact join and RTT summary lines. The full benchmark log and compare report remain in the linked Actions artifact. The in-process cell is intentionally unsupported for this transport-only workload.
 
