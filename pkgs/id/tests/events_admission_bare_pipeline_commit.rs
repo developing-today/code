@@ -160,5 +160,5 @@ fn bare_pipeline_with_no_hooks_commits_cleanly() {
         }
         EventsAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected fresh commit"),
     }
-    assert!(store.has(&event.id));
+    assert!(store.event_applied(&event.id).unwrap());
 }
