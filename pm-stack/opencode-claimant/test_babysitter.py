@@ -414,14 +414,16 @@ class TestBabysitterStep(unittest.TestCase):
             (state_dir / "pool-state.json").write_text(
                 json.dumps(
                     {
-                        "generatedAt": datetime.fromtimestamp(NOW / 1000, timezone.utc).isoformat(),
+                        "generatedAt": datetime.fromtimestamp(
+                            NOW / 1000, timezone.utc
+                        ).isoformat(),
                         "pools": {
                             "opencode-route": {
                                 "walled": True,
                                 "percent": 100.0,
                                 "state": "ok",
                             }
-                        }
+                        },
                     }
                 )
             )
@@ -453,13 +455,23 @@ class TestPoolStateFreshness(unittest.TestCase):
                     stamp = datetime.fromtimestamp(
                         (NOW - age_ms) / 1000, timezone.utc
                     ).isoformat()
-                    (state_dir / "pool-state.json").write_text(json.dumps({
-                        "generatedAt": stamp,
-                        "pools": {"opencode-route": {"walled": True, "percent": 100}},
-                    }))
+                    (state_dir / "pool-state.json").write_text(
+                        json.dumps(
+                            {
+                                "generatedAt": stamp,
+                                "pools": {
+                                    "opencode-route": {"walled": True, "percent": 100}
+                                },
+                            }
+                        )
+                    )
                     rec = babysitter.babysitter_step(
-                        "shadow", sessions=[session("ses_a", updated=NOW - 25 * MIN)],
-                        active_ids=set(), bindings={}, state_dir=state_dir, now_ms=NOW,
+                        "shadow",
+                        sessions=[session("ses_a", updated=NOW - 25 * MIN)],
+                        active_ids=set(),
+                        bindings={},
+                        state_dir=state_dir,
+                        now_ms=NOW,
                     )
                     self.assertEqual(rec["pool_state"], "read" if fresh else "stale")
                     self.assertEqual(rec["verdicts"]["ses_a"]["pool_walled"], fresh)
@@ -467,7 +479,10 @@ class TestPoolStateFreshness(unittest.TestCase):
                         rec["verdicts"]["ses_a"]["verdict"],
                         "walled" if fresh else "stalled",
                     )
-                    self.assertEqual(rec["pools"]["opencode-route"]["percent"], 100 if fresh else None)
+                    self.assertEqual(
+                        rec["pools"]["opencode-route"]["percent"],
+                        100 if fresh else None,
+                    )
             self.assertFalse((state_dir / "babysitter-state.json").exists())
             self.assertFalse((state_dir / "babysitter-rounds.jsonl").exists())
 
@@ -476,13 +491,23 @@ class TestPoolStateFreshness(unittest.TestCase):
             state_dir = Path(tmp)
             for stamp in (None, "garbled", "2023-11-14T22:13:20", 123, True):
                 with self.subTest(stamp=stamp):
-                    (state_dir / "pool-state.json").write_text(json.dumps({
-                        "generatedAt": stamp,
-                        "pools": {"opencode-route": {"walled": True, "percent": 100}},
-                    }))
+                    (state_dir / "pool-state.json").write_text(
+                        json.dumps(
+                            {
+                                "generatedAt": stamp,
+                                "pools": {
+                                    "opencode-route": {"walled": True, "percent": 100}
+                                },
+                            }
+                        )
+                    )
                     rec = babysitter.babysitter_step(
-                        "shadow", sessions=[], active_ids=set(), bindings={},
-                        state_dir=state_dir, now_ms=NOW,
+                        "shadow",
+                        sessions=[],
+                        active_ids=set(),
+                        bindings={},
+                        state_dir=state_dir,
+                        now_ms=NOW,
                     )
                     self.assertEqual((rec["pools"], rec["pool_state"]), ({}, "unread"))
 
