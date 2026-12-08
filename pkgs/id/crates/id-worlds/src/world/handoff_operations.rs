@@ -44,8 +44,10 @@
 //!   completes, rolls back, or re-routes anything (design §4/§5).
 
 use super::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, HandoffStage, STUCK_THRESHOLD_MS,
+    ActiveHandoff, Coordinator, CoordinatorError, CoordinatorJournalEntry, EntityInTransit,
+    EntityOwner, HandoffStage, OwnerAssignment, STUCK_THRESHOLD_MS,
 };
+use crate::host::WorldRecord;
 
 /// Whether a client operation reads or writes entity data. In transit
 /// both fail closed (design #2818 §4); the distinction exists so the
@@ -189,6 +191,47 @@ pub struct HandoffOperations {
 }
 
 impl HandoffOperations {
+    /// Create the handoff surface from the world's catalog record.
+    /// The coordinator jurisdiction comes from that record, so callers
+    /// cannot bind this operations surface using request metadata.
+    /// Handoffs remain disabled until explicitly enabled.
+    pub fn new_for_world(
+        world: &WorldRecord,
+        region_map_epoch: u64,
+    ) -> Result<Self, CoordinatorError> {
+        let jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        Ok(Self::new(Coordinator::new_for_world(
+            world,
+            jurisdiction,
+            region_map_epoch,
+        )?))
+    }
+
+    /// Recover the handoff surface using the jurisdiction in the
+    /// world's catalog record. Each initial owner assignment must carry
+    /// the matching catalog-derived jurisdiction. The labels do not
+    /// prove the journal or owner-map identity. The feature gate remains
+    /// disabled after recovery.
+    pub fn recover_for_world(
+        world: &WorldRecord,
+        journal: Vec<CoordinatorJournalEntry>,
+        region_map_epoch: u64,
+        owners: impl IntoIterator<Item = OwnerAssignment>,
+    ) -> Result<Self, CoordinatorError> {
+        let jurisdiction = world
+            .jurisdiction()
+            .ok_or(CoordinatorError::WorldJurisdictionUnassigned)?;
+        Ok(Self::new(Coordinator::recover_for_world(
+            world,
+            jurisdiction,
+            journal,
+            region_map_epoch,
+            owners,
+        )?))
+    }
+
     /// A surface over `coordinator` with the feature gate **off**:
     /// handoffs are disabled by default (design §8 packet 5) until an
     /// operator explicitly enables them after the acceptance suite
@@ -254,13 +297,40 @@ impl HandoffOperations {
         payload_schema: &str,
         requested_at: u64,
     ) -> Result<(), OpsError> {
-        if !self.handoffs_enabled {
-            return Err(OpsError::HandoffsDisabled);
-        }
-        self.coordinator.start_handoff(
+        self.begin_handoff_in_jurisdiction(
             handoff_id,
             entity_ref,
             target_region,
+            None,
+            program_module_hash,
+            payload_schema,
+            requested_at,
+        )
+    }
+
+    /// Begin with an explicit catalog-derived destination jurisdiction. The
+    /// feature gate takes precedence; enabled bound coordinators then require
+    /// exact jurisdiction equality before journaling. Region names convey no
+    /// authority; the caller must authenticate the destination catalog record.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_handoff_in_jurisdiction(
+        &mut self,
+        handoff_id: &str,
+        entity_ref: &str,
+        target_region: &str,
+        destination_jurisdiction: Option<&str>,
+        program_module_hash: &str,
+        payload_schema: &str,
+        requested_at: u64,
+    ) -> Result<(), OpsError> {
+        if !self.handoffs_enabled {
+            return Err(OpsError::HandoffsDisabled);
+        }
+        self.coordinator.start_handoff_in_jurisdiction(
+            handoff_id,
+            entity_ref,
+            target_region,
+            destination_jurisdiction,
             program_module_hash,
             payload_schema,
             requested_at,
@@ -389,8 +459,71 @@ mod tests {
     const SCHEMA: &str = "entity-payload/v1";
     const DIGEST: &str = "digest-1";
 
+    #[test]
+    fn destination_jurisdiction_operations_gate_and_forwarding() {
+        // Oracle: disabled gate precedes authority checks; enabled calls use
+        // exact catalog-label equality and preserve all state on refusal.
+        let mut host = crate::host::HostFile::empty(std::path::Path::new("/srv/id-worlds"));
+        host.worlds
+            .insert("arena".to_owned(), crate::host::WorldRecord::default());
+        host.bind_jurisdiction("arena", "us").unwrap();
+        let mut c = Coordinator::new_for_world(&host.worlds["arena"], "us", 3).unwrap();
+        c.register_owner_in_jurisdiction("entity-1", "region-a", 7, Some("us"))
+            .unwrap();
+        let mut ops = HandoffOperations::new(c);
+        let before = ops.coordinator().clone();
+        for label in [None, Some("eu"), Some("us")] {
+            assert_eq!(
+                ops.begin_handoff_in_jurisdiction(
+                    "h1", "entity-1", "region-b", label, MODULE, SCHEMA, 100
+                ),
+                Err(OpsError::HandoffsDisabled)
+            );
+            assert_eq!(ops.coordinator(), &before);
+        }
+        ops.set_enabled(true);
+        assert_eq!(
+            ops.begin_handoff("h1", "entity-1", "us", MODULE, SCHEMA, 100),
+            Err(OpsError::Coordinator(
+                CoordinatorError::WorldJurisdictionUnassigned
+            ))
+        );
+        assert_eq!(
+            ops.begin_handoff_in_jurisdiction(
+                "h1",
+                "entity-1",
+                "region-b",
+                Some("eu"),
+                MODULE,
+                SCHEMA,
+                100
+            ),
+            Err(OpsError::Coordinator(CoordinatorError::PartitionMismatch))
+        );
+        assert_eq!(ops.coordinator(), &before);
+        ops.begin_handoff_in_jurisdiction(
+            "h1",
+            "entity-1",
+            "region-b",
+            Some("us"),
+            MODULE,
+            SCHEMA,
+            100,
+        )
+        .unwrap();
+        assert_eq!(
+            ops.coordinator()
+                .active_handoff("entity-1")
+                .unwrap()
+                .destination_jurisdiction
+                .as_deref(),
+            Some("us")
+        );
+    }
+
     fn export_receipt(handoff_id: &str, entity_ref: &str) -> ExportReceipt {
         ExportReceipt {
+            destination_jurisdiction: None,
             handoff_id: handoff_id.to_string(),
             entity_ref: entity_ref.to_string(),
             source_region: "region-a".to_string(),
@@ -404,6 +537,7 @@ mod tests {
 
     fn import_receipt(handoff_id: &str, entity_ref: &str) -> ImportReceipt {
         ImportReceipt {
+            destination_jurisdiction: None,
             handoff_id: handoff_id.to_string(),
             entity_ref: entity_ref.to_string(),
             source_region: "region-a".to_string(),
@@ -923,6 +1057,7 @@ mod model_tests {
 
     fn export_receipt(active: &MActive, entity: &str, digest: String) -> ExportReceipt {
         ExportReceipt {
+            destination_jurisdiction: None,
             handoff_id: active.id.clone(),
             entity_ref: entity.to_string(),
             source_region: active.source.clone(),
@@ -936,6 +1071,7 @@ mod model_tests {
 
     fn import_receipt(active: &MActive, entity: &str, digest: String) -> ImportReceipt {
         ImportReceipt {
+            destination_jurisdiction: None,
             handoff_id: active.id.clone(),
             entity_ref: entity.to_string(),
             source_region: active.source.clone(),
@@ -950,6 +1086,7 @@ mod model_tests {
 
     fn dummy_export(id: &str) -> ExportReceipt {
         ExportReceipt {
+            destination_jurisdiction: None,
             handoff_id: id.to_string(),
             entity_ref: "e0".to_string(),
             source_region: "region-a".to_string(),
@@ -963,6 +1100,7 @@ mod model_tests {
 
     fn dummy_import(id: &str) -> ImportReceipt {
         ImportReceipt {
+            destination_jurisdiction: None,
             handoff_id: id.to_string(),
             entity_ref: "e0".to_string(),
             source_region: "region-a".to_string(),
