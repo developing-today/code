@@ -1,1 +1,18 @@
-{"description":"Hosted read door to the Google Drive patch-exchange folders: health + version unauthenticated; fail-closed caller-token gate (route drive:read) over a service-account Drive v3 client (roots, folder children, file metadata, streamed downloads). Fails closed with 503 credential_not_configured until the service-account secret is installed.","devDependencies":{"@cloudflare/workers-types":"5.20261127.1","typescript":"^7.0.2","wrangler":"4.169.0"},"name":"drive-door","private":true,"scripts":{"deploy":"echo 'release through the cf-worker versions release workflow instead of wrangler deploy' >&2; exit 1","dev":"wrangler dev","test":"bun test","typecheck":"tsc --noEmit"},"type":"module","version":"0.1.0"}
+{
+  "description": "Hosted read door to the Google Drive patch-exchange folders: health + version unauthenticated; fail-closed caller-token gate (route drive:read) over a service-account Drive v3 client (roots, folder children, file metadata, streamed downloads). Fails closed with 503 credential_not_configured until the service-account secret is installed.",
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261127.1",
+    "typescript": "^7.0.2",
+    "wrangler": "4.169.0"
+  },
+  "name": "drive-door",
+  "private": true,
+  "scripts": {
+    "deploy": "echo 'release through the cf-worker versions release workflow instead of wrangler deploy' >&2; exit 1",
+    "dev": "wrangler dev",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
