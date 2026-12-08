@@ -73,10 +73,7 @@ export default {
     // Fail closed: no token configured means the container would serve
     // the id UI unauthenticated — refuse before any container starts.
     if (!env.ID_WEB_TOKEN) {
-      return json(
-        { error: "web token is not configured: set the ID_WEB_TOKEN Worker secret" },
-        503,
-      );
+      return json({ error: "web token is not configured: set the ID_WEB_TOKEN Worker secret" }, 503);
     }
 
     // One singleton node behind the name "main".
