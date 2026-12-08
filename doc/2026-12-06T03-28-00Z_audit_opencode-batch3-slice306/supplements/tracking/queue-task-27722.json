@@ -50,9 +50,7 @@
         "Record command, environment boundary, and pass/fail evidence for each check without recording credential values; leave persistent user configuration unchanged."
       ],
       "scope": {
-        "include": [
-          "Run the three live interoperability checks for issue 3048 and record evidence."
-        ],
+        "include": ["Run the three live interoperability checks for issue 3048 and record evidence."],
         "exclude": [
           "Do not change persistent user credentials or configuration.",
           "Do not reopen issue 1852.",
@@ -64,10 +62,7 @@
       ],
       "risk": {
         "level": "medium",
-        "flags": [
-          "interactive-login",
-          "oauth-interop"
-        ]
+        "flags": ["interactive-login", "oauth-interop"]
       },
       "priority_reason": "Low-priority verification follow-up; the feature is implemented and unit-tested, while the remaining evidence may require an interactive real account login.",
       "timebox_minutes": 45,
@@ -80,12 +75,7 @@
         "checked_at": "2026-12-06T03:20:00Z",
         "basis": "Searched open OpenCode issues for claude-code sign-in and #1852 interop; none tracks these live checks. Existing issue #1818 and task 12945 cover OAuth renewal, not sign-in interop."
       },
-      "labels": [
-        "effort/xs",
-        "kind/test",
-        "mode/online",
-        "priority/low"
-      ],
+      "labels": ["effort/xs", "kind/test", "mode/online", "priority/low"],
       "max_attempts": 1000
     },
     "park_kind": null,
@@ -95,12 +85,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "effort/xs",
-      "kind/test",
-      "mode/online",
-      "priority/low"
-    ],
+    "labels": ["effort/xs", "kind/test", "mode/online", "priority/low"],
     "labels_synced_at": "2026-12-06T03:24:32Z"
   },
   "notes": [],
