@@ -6,7 +6,7 @@ use id_core::admission_gate::{
     StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{Body, Envelope, LogicalGraphId, PayloadId, SUITE_ED25519};
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
 const DOMAIN: &str = "id/atlas";
@@ -48,7 +48,13 @@ fn distinct_graph_values_produce_distinct_envelope_ids() {
                 domain: DOMAIN.to_string(),
                 context: TENANT_A.to_string(),
                 subject: None,
-                graph: Some(g.to_string()),
+                graph: Some(LogicalGraphId::new({
+                    let mut b = [0u8; 32];
+                    for (i, byte) in b.iter_mut().enumerate() {
+                        *byte = g.as_bytes()[i % g.len()];
+                    }
+                    b
+                })),
                 predecessor: None,
                 signer_id: "alice".to_string(),
                 key: k.verifying_key().to_bytes(),
@@ -61,5 +67,5 @@ fn distinct_graph_values_produce_distinct_envelope_ids() {
         )
         .unwrap()
     };
-    assert_ne!(mk("g-1").envelope_id().unwrap(), mk("g-2").envelope_id().unwrap());
+    assert_ne!(mk("g-1").id(RAW).unwrap(), mk("g-2").id(RAW).unwrap());
 }
