@@ -29,4 +29,9 @@ class NativeBridge {
      * Returns true when the sample was queued for a live session.
      */
     external fun nativeTouch(sessionId: Long, action: Int, pointerId: Int, x: Int, y: Int): Boolean
+
+    /** Release-only fling: signed surface cells/second, not device pixels.
+     * Native conversion clamps velocity and emits a finite FIFO pan batch.
+     */
+    external fun nativeFling(sessionId: Long, x: Int, y: Int, vx: Double, vy: Double): Boolean
 }
