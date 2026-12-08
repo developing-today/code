@@ -484,6 +484,46 @@ test('measured expiry audit keeps four actionable rows and notes the final OpenA
   );
 });
 
+test('final-reserve exemptions cannot mask ordinary measured inversions', () => {
+  // Oracle: all six permutations of three ordinary reset ranks. A finding
+  // exists iff an earlier ordinary leaf has a later reset than a later leaf;
+  // the final OpenAI reserve is exempt, never a reason to stop that search.
+  const now = Date.parse('2026-12-02T23:31:00Z');
+  const providerIds = ['opendesign', '_muse', '_claude', '_openai.main'];
+  const config = configWith({ tiers: { summit: {
+    targets: [
+      'opendesign/gpt-6.1-sol',
+      '_muse/muse-spark-1.3-contributor',
+      '_claude/claude-fable-5-2',
+      '_openai.main/gpt-6.1-sol',
+    ],
+    selection: 'ordered',
+  } } });
+  for (const ranks of [[10, 20, 15], [10, 15, 20], [15, 10, 20], [15, 20, 10], [20, 10, 15], [20, 15, 10]]) {
+    for (const unknown of [null, 'stale', 'missing']) {
+      const quotaCurrent = { providers: providerIds.flatMap((providerId, index) => {
+        if (index === 2 && unknown === 'missing') return [];
+        return [{
+          providerId,
+          state: 'ok',
+          measuredAt: new Date(now - (index === 2 && unknown === 'stale' ? 16 * 60_000 : 60_000)).toISOString(),
+          windows: [{ resetsAt: new Date(now + [...ranks, 1][index] * 60_000).toISOString() }],
+        }];
+      }) };
+      const ordinaryRanks = unknown === null ? ranks : ranks.slice(0, 2);
+      const expected = ordinaryRanks.some((rank, index) => ordinaryRanks.slice(index + 1).some((later) => rank > later));
+      const result = inspectPoolOrdering(config, { plans: plansFixture(), quotaCurrent, now });
+      const findings = result.issues.filter((issue) => issue.startsWith('summit main chain: burn-by-expiry'));
+      assert.equal(findings.length, expected ? 1 : 0, JSON.stringify({ ranks, unknown, findings }));
+      assert.equal(result.tiers.summit.reserve, 'pass');
+      if (ranks.join() === '10,20,15' && unknown === null) {
+        assert.match(findings[0], /"direct:_claude\/claude-fable-5-2".*after "direct:_muse\/muse-spark-1.3-contributor"/);
+        assert.ok(result.notes.some((note) => note.startsWith('summit main chain:') && note.includes('final-reserve policy')));
+      }
+    }
+  }
+});
+
 test('--plans marks pools with no covering plan unknown and notes the uncovered provider', () => {
   // A direct _muse leaf has no plan in the store (no "muse" plan row),
   // while sol-plan is covered through its openai-plan / opendesign
