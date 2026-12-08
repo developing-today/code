@@ -17,19 +17,50 @@ not a static site — Pages cannot host it.
 
 ## Auth
 
-The id web security layer's token gate is the control (pkgs/id
-WEB.md, "Security Layer"):
+From the visitor's side, sign-in is **Cloudflare Access only**:
+open the URL, sign in with Google (the Access application "ID
+Explorer" carries a single "Drew only" policy), and you are in the
+app. There is no token step for a human — the two-step Access +
+`?token=` paste flow from the first deployment was removed the same
+night it shipped (Drew: "not workable").
 
-- The token is a Worker secret, `ID_WEB_TOKEN`. The Worker passes it
-  to the container as the container's `ID_WEB_TOKEN` env var, which
-  the `id` CLI reads natively; it also **fails closed (503) before
-  starting any container** while the secret is unset, so a deploy
-  that forgets the secret exposes nothing.
+How it works:
+
+- Access authenticates the visitor at the edge and injects a signed
+  JWT (`Cf-Access-Jwt-Assertion`). The Worker verifies it on every
+  request against the Access team's published certs
+  (`https://<team domain>/cdn-cgi/access/certs`): RS256 signature,
+  issuer == the team domain, audience == this app's AUD, not
+  expired. The team domain is a plain var in `wrangler.jsonc`
+  (`ACCESS_TEAM_DOMAIN`); the AUD is resolved by `deploy.mjs` from
+  the Access app record on every deploy and passed as a deploy-time
+  var — read from its source of truth instead of copied into the
+  repo, and the deploy fails if it cannot be resolved. If either
+  coordinate is unset at runtime the Worker **fails closed
+  (503)**. A request with no valid JWT is
+  refused (403) and never reaches the container, and a verified
+  user identity is admitted only when its email is the owner's —
+  matching the Access policy. (An operator-issued Access service
+  token also verifies — it authenticates only while an Access
+  policy names it; that is the deployment-verification path, and
+  the temporary policy is removed right after a check.)
+- The id web security layer's token gate (pkgs/id WEB.md,
+  "Security Layer") still guards the container itself, but the
+  **Worker** now satisfies it: with identity established, the
+  Worker sets `Authorization: Bearer <ID_WEB_TOKEN>` from its own
+  secret on every proxied request (the security layer accepts the
+  Bearer form on all routes, WebSocket handshakes included), so
+  the token never reaches the browser. The Access assertion header
+  is stripped before proxying.
+- The token is a Worker secret, `ID_WEB_TOKEN`. The Worker also
+  passes it to the container as the container's `ID_WEB_TOKEN` env
+  var, which the `id` CLI reads natively; it **fails closed (503)
+  before starting any container** while the secret is unset, so a
+  deploy that forgets the secret exposes nothing.
 - The token value lives in the vault under the name
-  `id-explorer.web-token` (never in this repo). Sign in by opening
-  `https://id-explorer.developing-today.workers.dev/?token=<token>`
-  once; the server sets the `id_token` cookie and redirects to the
-  clean URL.
+  `id-explorer.web-token` (never in this repo). It is still needed:
+  it is the source the Worker secret is set from
+  (`deploy.sh secret`). Nobody signs in with it by hand any more.
 - `--web-cookie-secure` is set in the image entrypoint: it declares
   the Worker's HTTPS termination in front of the plain-HTTP
   listener, which the security layer's Origin check requires, and
