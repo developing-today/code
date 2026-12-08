@@ -14,8 +14,8 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::backup::{
-    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupAdmissionOutcome,
-    BackupStore, create_backup, delete_message, key_hash, sign_delete, sign_upload,
+    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupStore, create_backup,
+    sign_upload,
 };
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -117,7 +117,7 @@ fn prepare_veto_blocks_backup_upload_commit() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(2);
-    let sig = sign_upload(&alice, 1, &blob);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     let err = admission
@@ -133,6 +133,6 @@ fn prepare_veto_blocks_backup_upload_commit() {
         )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
-    assert!(store.get(&key_hash(&alice_pub)).is_none());
+    assert!(store.record(&alice_pub).is_none());
     assert!(ledger.entry(&op("op-bk-veto")).is_none());
 }
