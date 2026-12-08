@@ -9,6 +9,7 @@
 
 pub mod append_list;
 pub mod attribute;
+pub mod blob_object;
 pub mod board_view;
 pub mod comment_projection;
 pub mod cross_signing;
@@ -18,6 +19,8 @@ pub mod delete_policy;
 pub mod deletion;
 pub mod federated_delete;
 pub mod feed_cursor;
+pub mod journal;
+pub mod journal_batch;
 pub mod link_display;
 pub mod navigation;
 pub mod navigation_wire;
