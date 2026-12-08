@@ -112,14 +112,14 @@ fn meta_predecessor_linked_envelopes_commit_with_distinct_ids() {
         panic!("expected Committed for first envelope");
     };
 
-    let env2 = carrier_with_pred("alice", &alice, Some(r1.envelope_id), payload);
+    let env2 = carrier_with_pred("alice", &alice, Some(*r1.envelope_id()), payload);
     let MetaProtocolAdmissionOutcome::Committed { receipt: r2, .. } = admission
         .admit_request(OperationId::new("mp-pred-2").unwrap(), &env2, &ctx("alice"), |_| Ok(()))
         .unwrap()
     else {
         panic!("expected Committed for chained envelope");
     };
-    assert_ne!(r1.envelope_id, r2.envelope_id);
+    assert_ne!(r1.envelope_id(), r2.envelope_id());
 
     let replay = admission
         .admit_request(OperationId::new("mp-pred-2").unwrap(), &env2, &ctx("alice"), |_| Ok(()))
