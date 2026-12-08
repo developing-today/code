@@ -123,7 +123,8 @@ impl OutboxHook for CondOut {
 
 #[test]
 fn events_admission_three_hook_partial_outbox_retries_only_middle_hook() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let f1 = Arc::new(AtomicBool::new(false));
     let f2 = Arc::new(AtomicBool::new(true));
     let f3 = Arc::new(AtomicBool::new(false));
@@ -136,9 +137,9 @@ fn events_admission_three_hook_partial_outbox_retries_only_middle_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o1").unwrap(), f1, c1.clone())));
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o2").unwrap(), f2.clone(), c2.clone())));
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o3").unwrap(), f3, c3.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), f1, c1.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), f2.clone(), c2.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o3").unwrap(), f3, c3.clone())));
     let admission = EventsAdmission::new(pipeline);
 
     let ev = signed_event(53, 0, None);
@@ -147,7 +148,7 @@ fn events_admission_three_hook_partial_outbox_retries_only_middle_hook() {
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 0, 1));
 
     f2.store(false, Ordering::SeqCst);
-    let report = admission.pipeline().retry_outbox(&op("ev-p3-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    let remaining = admission.pipeline().retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 1, 1));
 }
