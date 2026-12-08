@@ -104,10 +104,21 @@ written to disk.
 
 ## Layout
 
-- `Dockerfile` — multi-stage: Bun builds the web assets, Cargo
-  builds `id --features web` (rustup honours pkgs/id's
+- `Dockerfile` — multi-stage: Bun builds the web assets, an apps
+  stage builds every packaged app's browser WASM bundle
+  (pkgs/id/examples/roc-web-wasm/build-apps.sh with the pinned Roc
+  nightly + zig + binaryen + wasm-tools), Cargo builds
+  `id --features web` (rustup honours pkgs/id's
   `rust-toolchain.toml`), slim runtime with the house image shape
-  (absolute entrypoint, explicit PATH, bash + coreutils).
+  (absolute entrypoint, explicit PATH, bash + coreutils). The
+  runtime image ships the whole `pkgs/id/apps` tree at `/apps`
+  (`ID_APPS_DIR=/apps`, entrypoint `--apps-dir /apps`): `id serve`
+  discovers the packaged apps from that root — the apps list,
+  `/v1/apps/{app}/manifest`, the native executor behind
+  `/native/{app}` and `/embed/{app}`, and the on-disk
+  `/static/<app>-web.wasm` delivery all read it. (The first
+  deployment shipped only the binary and discovered zero apps:
+  empty apps list, dead app pages, dead native semantic view.)
 - `src/index.ts` — the Worker and the `IdExplorerContainer`
   Durable Object class.
 - `wrangler.jsonc` — Worker + container + Durable Object wiring.
