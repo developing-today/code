@@ -40,7 +40,7 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 #[test]
 fn distinct_signer_keys_produce_distinct_envelope_ids() {
     let payload = b"same-payload".to_vec();
-    let e1 = make_env(DOMAIN, "alice", &key(11), "tenant-a", payload.clone());
-    let e2 = make_env(DOMAIN, "bob", &key(22), "tenant-a", payload);
-    assert_ne!(e1.id().unwrap(), e2.id().unwrap());
+    let e1 = signed_env(DOMAIN, "alice", &key(11), "tenant-a", payload.clone());
+    let e2 = signed_env(DOMAIN, "bob", &key(22), "tenant-a", payload);
+    assert_ne!(e1.id(RAW).unwrap(), e2.id(RAW).unwrap());
 }
