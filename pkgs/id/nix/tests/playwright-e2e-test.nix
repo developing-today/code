@@ -17,8 +17,21 @@
   idPackage,
   e2eTestRunner,
   playwrightBrowsers,
+  signedWorldFixture,
 }:
 let
+  # Additional disposable signed worlds: never replace the existing file/iroh
+  # lobby services. Browser consent/matrix wiring is a separate slice (#19744).
+  signedFixtureService = port: host: {
+    description = "Disposable signed world test fixture";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStart = "${signedWorldFixture}/bin/signed_world_e2e ${toString port} screen --bind 0.0.0.0 --allowed-host ${host}";
+      DynamicUser = true;
+      PrivateTmp = true;
+    };
+  };
+
   # World E2E (#1322): the world-surface spec joins the lobby world, so every
   # server instance hosts it with the roc-screen fixture program and the same
   # guest-invite admin token the spec expects by default
@@ -42,6 +55,12 @@ in
       imports = [ ../id-module.nix ];
 
       environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+      systemd.services.signed-world-primary = signedFixtureService 4183 "chromium_server";
+      systemd.services.signed-world-secondary = signedFixtureService 4185 "chromium_server";
+      networking.firewall.allowedTCPPorts = [
+        4183
+        4185
+      ];
 
       services.id = {
         package = idPackage;
@@ -76,6 +95,12 @@ in
       imports = [ ../id-module.nix ];
 
       environment.etc."id-e2e/roc-screen.wasm".source = worldModule;
+      systemd.services.signed-world-primary = signedFixtureService 4184 "firefox_server";
+      systemd.services.signed-world-secondary = signedFixtureService 4186 "firefox_server";
+      networking.firewall.allowedTCPPorts = [
+        4184
+        4186
+      ];
 
       services.id = {
         package = idPackage;
@@ -131,7 +156,7 @@ in
       virtualisation.cores = 2;
     };
 
-  globalTimeout = 1200; # 20 minutes — doubled: 4 Playwright runs instead of 2
+  globalTimeout = 1800; # 30 minutes: 4 lobby Playwright runs plus 4 signed world-surface runs (#19744)
 
   testScript = ''
     E2E_RUNNER = "${e2eTestRunner}"
@@ -226,6 +251,34 @@ in
         "id-secondary.service",
     )
 
+    # Signed fixture startup is checked from the separate browser VMs, not
+    # inside the build sandbox. Each process installs its own freshly signed
+    # bundle/trust key before serving. This is HTTP smoke, not consent proof.
+    for client, server, host, ports in [
+        (chromium_client, chromium_server, "chromium_server", [4183, 4185]),
+        (firefox_client, firefox_server, "firefox_server", [4184, 4186]),
+    ]:
+        for suffix, port in zip(["primary", "secondary"], ports):
+            unit = f"signed-world-{suffix}.service"
+            server.wait_for_unit(unit)
+            server.wait_for_open_port(port)
+            wait_for_cross_vm_server(client, server, f"http://{host}:{port}/world", unit)
+            # Verify an actual manifest-referenced JS asset, not just HTML: the
+            # fixture binary must embed the web build for store-only execution.
+            html = client.succeed(f"curl -fsS http://{host}:{port}/world")
+            import re
+            scripts = re.findall("<script[^>]+src=\"([^\"]+\\.js)\"", html)
+            assert scripts, f"{unit} served no manifest-referenced JS asset"
+            asset = scripts[0]
+            assert not asset.startswith("/"), f"unexpected non-relative asset path: {asset}"
+            client.succeed(f"curl -fsS http://{host}:{port}/{asset}")
+            # Oracle: the normal Host middleware rejects an unlisted host.
+            status = client.succeed(
+                f"curl -s -o /dev/null -w '%{{http_code}}' "
+                f"-H 'Host: untrusted.invalid' http://{host}:{port}/world"
+            ).strip()
+            assert status == "421", f"{unit} on {host} accepted unexpected Host: {status}"
+
     # ── Helper: copy test runner to writable dir and run Playwright ────────
     # The e2eTestRunner is a read-only nix store path; Playwright needs to
     # write test-results/ and playwright-report/ in the working directory.
@@ -267,6 +320,41 @@ in
         firefox_client, "firefox",
         "FIREFOX_BASE_URL", "http://firefox_server:4176",
         "firefox-secondary"
+    )
+
+    # ── Signed world surface (#19744) ──────────────────────────────────────
+    # The five world-surface cases (screen grid, keypress, paste, records
+    # cursor, resize) run from each browser VM against the signed fixture
+    # services above, through the normal verified-release review and
+    # accept-once step the spec drives. One invocation per fixture service
+    # keeps each signed world fresh, as the signed config requires. The
+    # lobby runs above are unchanged; this is not file/iroh equivalence.
+    def run_signed_playwright(client, project, base_url, run_id):
+        work_dir = f"/tmp/e2e-signed-{run_id}"
+        client.succeed(
+            f"cp -r {E2E_RUNNER} {work_dir} && "
+            f"chmod -R u+w {work_dir} && "
+            f"cd {work_dir} && "
+            f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
+            f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
+            f"PLAYWRIGHT_VM_TEST=1 "
+            f"ID_SIGNED_WORLD_BASE_URL={base_url} "
+            f"node node_modules/@playwright/test/cli.js test "
+            f"--config signed-world.config.ts --project={project} "
+            f"signed-world/world-surface.spec.ts 2>&1"
+        )
+
+    run_signed_playwright(
+        chromium_client, "chromium", "http://chromium_server:4183", "chromium-primary"
+    )
+    run_signed_playwright(
+        chromium_client, "chromium", "http://chromium_server:4185", "chromium-secondary"
+    )
+    run_signed_playwright(
+        firefox_client, "firefox", "http://firefox_server:4184", "firefox-primary"
+    )
+    run_signed_playwright(
+        firefox_client, "firefox", "http://firefox_server:4186", "firefox-secondary"
     )
   '';
 }
