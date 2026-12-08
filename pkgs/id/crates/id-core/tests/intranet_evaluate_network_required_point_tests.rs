@@ -79,7 +79,7 @@ use id_core::intranet::{PredicateResult, evaluate_network};
 #[test]
 fn required_point_demands_every_required_mechanism() {
     let mut decl = base_declaration();
-    decl.required_points.insert(EnforcementPoint::Admin);
+    decl.required_points.insert(EnforcementPoint::CapabilityGrant);
     decl.required.insert(NetworkMechanism::OverlayMembership);
     decl.required.insert(NetworkMechanism::MtlsIdentity);
     assert_eq!(decl.validate(), Ok(()));
@@ -87,7 +87,7 @@ fn required_point_demands_every_required_mechanism() {
     // Only one of the two required mechanisms offered -> Unsatisfied.
     let partial = evaluate_network(
         &decl,
-        EnforcementPoint::Admin,
+        EnforcementPoint::CapabilityGrant,
         &reachable(NetworkEvidence {
             overlay_peer: Some("peer-alice".to_string()),
             ..Default::default()
@@ -98,7 +98,7 @@ fn required_point_demands_every_required_mechanism() {
     // Neither offered -> Indeterminate.
     let empty = evaluate_network(
         &decl,
-        EnforcementPoint::Admin,
+        EnforcementPoint::CapabilityGrant,
         &reachable(NetworkEvidence::default()),
     );
     assert!(matches!(empty, PredicateResult::Indeterminate { .. }));
@@ -106,7 +106,7 @@ fn required_point_demands_every_required_mechanism() {
     // Both satisfied -> Satisfied with strongest mechanism (MtlsIdentity).
     let full = evaluate_network(
         &decl,
-        EnforcementPoint::Admin,
+        EnforcementPoint::CapabilityGrant,
         &reachable(NetworkEvidence {
             overlay_peer: Some("peer-alice".to_string()),
             mtls_identity: Some("spiffe://corp.example/alice".to_string()),
