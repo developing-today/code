@@ -40,6 +40,7 @@
 //! [`validate_world_name`]: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/src/world_hub.rs
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -92,6 +93,19 @@ impl WorldPartitionKey {
     /// delimiter cannot alias two different `(jurisdiction, name)` pairs.
     pub fn catalog_key(&self) -> String {
         format!("{}/{}", self.jurisdiction, self.name)
+    }
+
+    /// Durable directory for this world under a partition-aware host root.
+    ///
+    /// The namespace keeps same-name worlds in different jurisdictions
+    /// physically separate. Callers must construct this key from a trusted
+    /// jurisdiction and the catalog's world identity; a request hint is not
+    /// an authority source.
+    pub fn storage_dir(&self, root: &Path) -> PathBuf {
+        root.join("partitions")
+            .join(self.jurisdiction())
+            .join("worlds")
+            .join(self.name())
     }
 }
 
@@ -259,6 +273,23 @@ mod tests {
             resolve_world(&us, &other_partition, "us"),
             resolve_world(&missing, &other_partition, "us"),
         );
+    }
+
+    #[test]
+    fn same_name_world_storage_paths_are_partition_local() {
+        let us = WorldPartitionKey::parse("us", "arena").unwrap();
+        let eu = WorldPartitionKey::parse("eu", "arena").unwrap();
+        let root = Path::new("/srv/id-worlds");
+
+        assert_eq!(
+            us.storage_dir(root),
+            root.join("partitions/us/worlds/arena"),
+        );
+        assert_eq!(
+            eu.storage_dir(root),
+            root.join("partitions/eu/worlds/arena"),
+        );
+        assert_ne!(us.storage_dir(root), eu.storage_dir(root));
     }
 
     #[test]
