@@ -4,80 +4,18 @@ mod common;
 
 use std::sync::Arc;
 
-use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
-use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
-use id::events_admission::{
-    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
-};
-use id::waiting::WaitingLimits;
-use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
-use p2panda_core::{Hash, SeqNum, SigningKey as ChainSigningKey};
-
-const RAW: HashProfile = HashProfile::RawBlake3_256;
-const TENANT_A: &str = "tenant-a";
+use id::events_admission::EVENTS_DOMAIN;
 
 fn signing_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
-}
-
-fn chain_key(seed: u8) -> ChainSigningKey {
-    ChainSigningKey::from_bytes(&[seed; 32])
-}
-
-fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
-    let key = chain_key(seed);
-    let ext = ChainExt {
-        kind: "message".to_owned(),
-        group: None,
-        after: Vec::new(),
-        tag: None,
-        document: None,
-        removes: None,
-        note: None,
-        link: None,
-        checkpoint: None,
-        rotation: None,
-        chat: None,
-        anchor: None,
-        thread: None,
-    };
-    sign(&key, seq, backlink, None, ext).unwrap()
-}
-
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
-    let k = signing_key(seed);
-    let body = Body {
-        domain: domain.to_string(),
-        context: tenant.to_string(),
-        subject: None,
-        graph: None,
-        predecessor: None,
-        signer_id: signer_id.to_string(),
-        key: k.verifying_key().to_bytes(),
-        suite: SUITE_ED25519.to_string(),
-        payload_id: PayloadId::of(RAW, &payload).unwrap(),
-        payload_length: payload.len() as u64,
-    };
-    Envelope::sign(body, payload, &k).unwrap()
-}
-
-fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
-    AdmissionContext::new(principal, tenant, "admission:write").unwrap()
-}
-
-fn op(id: &str) -> OperationId {
-    OperationId::new(id).unwrap()
 }
 
 fn gate_events() -> AdmissionGate {
@@ -113,7 +51,9 @@ fn events_admission_retry_outbox_on_unknown_op_is_clean() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    let report = pipeline.retry_outbox(&op("ev-unknown-op")).unwrap();
-    assert!(report.delivered.is_empty());
-    assert!(report.failed.is_empty());
+    // Production `retry_outbox` is pipeline-wide (no per-operation form):
+    // on a pipeline with nothing pending it delivers nothing, fails
+    // nothing, and leaves nothing remaining.
+    let remaining = pipeline.retry_outbox().unwrap();
+    assert!(remaining.is_empty());
 }
