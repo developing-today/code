@@ -36,12 +36,14 @@ fn select_freshest_prefers_fresh_highest_seq_and_falls_back_to_highest_expired()
     let fresh_high = signed_ad(&key, &subject, 12, now, 3600);
 
     // Fresh beats expired regardless of sequence, ignoring forged.
-    let sel = select_freshest(&[forged.clone(), exp_high.clone(), fresh_low, fresh_high], &subject, now).unwrap();
+    let ads_mixed = [forged.clone(), exp_high.clone(), fresh_low, fresh_high];
+    let sel = select_freshest(&ads_mixed, &subject, now).unwrap();
     assert!(!sel.degraded);
     assert_eq!(sel.advertisement.sequence, 12);
 
     // Only expired + forged -> highest expired wins, degraded.
-    let lkg = select_freshest(&[forged, exp_low, exp_high], &subject, now).unwrap();
+    let ads_lkg = [forged, exp_low, exp_high];
+    let lkg = select_freshest(&ads_lkg, &subject, now).unwrap();
     assert!(lkg.degraded);
     assert_eq!(lkg.advertisement.sequence, 50);
 }
