@@ -42,7 +42,7 @@ fn distinct_predecessor_links_produce_distinct_envelope_ids() {
     let k = key(31);
     let payload = b"same-payload".to_vec();
     let base = signed_env(DOMAIN, "alice", &k, TENANT_A, payload.clone());
-    let base_id = base.envelope_id().unwrap();
+    let base_id = base.id(RAW).unwrap();
 
     let body_with_pred = Body {
         domain: DOMAIN.to_string(),
@@ -57,7 +57,7 @@ fn distinct_predecessor_links_produce_distinct_envelope_ids() {
         payload_length: payload.len() as u64,
     };
     let child = Envelope::sign(body_with_pred, payload, &k).unwrap();
-    let child_id = child.envelope_id().unwrap();
+    let child_id = child.id(RAW).unwrap();
 
     assert_ne!(base_id, child_id);
     assert_eq!(child.body.predecessor.as_ref(), Some(&base_id));
