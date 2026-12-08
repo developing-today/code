@@ -107,13 +107,16 @@ fn promotion_embeds_the_unit_into_a_searchable_shard_and_merges_it() {
     // query vector.
     let set = open_from_spec(
         &format!("dir:{}", shard_dir.display()),
-        TierCeiling(Tier::Internal),
+        TierCeiling(Tier::Secret),
         atlas_core::DEFAULT_VEC_TABLE,
     )
     .unwrap();
     assert_eq!(set.shards().len(), 1);
     assert_eq!(set.shards()[0].chunks, 2);
-    let filters = Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+    // This fixture stages legacy chunks without classification records:
+    // promotion keeps them discoverable only to the full-trust ceiling.
+    let filters =
+        Filters::new(vec![], vec![], vec![], vec![], "secret-bearing", None, None).unwrap();
     let hits = fanout_scan(
         &set,
         &FanoutQuery {
@@ -122,7 +125,7 @@ fn promotion_embeds_the_unit_into_a_searchable_shard_and_merges_it() {
             global_top_k: 10,
             filters: &filters,
             topics: None,
-            ceiling: TierCeiling(Tier::Internal),
+            ceiling: TierCeiling(Tier::Secret),
         },
     )
     .unwrap()

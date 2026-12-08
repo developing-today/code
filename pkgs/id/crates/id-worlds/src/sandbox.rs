@@ -179,14 +179,10 @@ fn sandbox_engine() -> Result<Engine> {
     Ok(engine)
 }
 
-/// The burn scheduler's quantum (#15577). Every guest store's epoch
-/// deadline is one tick away, and the tick comes this often, so a
-/// guest call reaches a quantum boundary at least this often while
-/// it runs. At each boundary the call offers its burn permit back to
-/// the queue ([`crate::guest_burn::GuestBurnPermit::yield_turn`]): a
-/// light world queued behind a spinner waits about one quantum, not
-/// the spinner's whole fuel budget.
-const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_millis(2);
+/// The burn scheduler's epoch-check interval (#15577). Long guest
+/// calls reach the fuel-slice check at least this often; short calls
+/// below `SHORT_GUEST_CALL_FUEL` finish without a permit queue round trip.
+const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(125);
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread
@@ -233,16 +229,15 @@ fn lock_turn(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Arm `store`'s quantum boundaries: at each epoch tick, the call
-/// holding a permit in `turn` charges the fuel it spent so far and
-/// gives way to a waiter the grant rule puts first. The guest's
-/// state and fuel are untouched; it resumes where it stopped.
+/// Arm `store`'s quantum boundaries. A call that runs through an epoch
+/// offers its permit at that time slice; calls that finish sooner have
+/// no scheduler round trip. The guest's state and fuel are untouched.
 fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_limit: u64) {
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |context| {
         if let Some(permit) = lock_turn(&turn).as_mut() {
             let spent = fuel_limit.saturating_sub(context.get_fuel().unwrap_or(fuel_limit));
-            permit.yield_turn(spent);
+            permit.yield_turn_at_epoch(spent);
         }
         Ok(wasmtime::UpdateDeadline::Continue(1))
     });
@@ -993,13 +988,22 @@ impl WorldInstance {
     /// configured for creator-principal charging and carries no
     /// recorded creator. The call does not run and nothing is
     /// charged; see [`crate::account_charge`].
-    fn run_guest_call<T>(&mut self, call: impl FnOnce(&mut Self) -> T) -> Result<T> {
+    fn run_guest_call<T>(
+        &mut self,
+        call_kind: GuestCall,
+        call: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T> {
         let account = self.resolve_guest_charge()?;
         let budget = std::sync::Arc::clone(&self.burn_budget);
         let key = self.charge_key.clone();
         let allowance = self.limits.fuel;
         let admitted = |instance: &mut Self| {
-            let permit = budget.acquire_charged(&key, &account, allowance);
+            let permit = budget.acquire_charged_with_classification(
+                &key,
+                &account,
+                allowance,
+                call_kind == GuestCall::Update,
+            );
             // Held where the call's quantum boundaries can yield it.
             *lock_turn(&instance.active_permit) = Some(permit);
             call(instance)
@@ -1089,7 +1093,9 @@ impl WorldInstance {
         // The world's participant limit keeps IDs far below i32::MAX; clamp
         // defensively so a hostile caller can never wrap the guest argument.
         let participant = i32::try_from(participant).unwrap_or(i32::MAX);
-        let result = self.run_guest_call(|instance| instance.update_inner(participant, event))?;
+        let result = self.run_guest_call(GuestCall::Update, |instance| {
+            instance.update_inner(participant, event)
+        })?;
         self.settle(GuestCall::Update);
         if result.is_err() {
             self.poisoned = true;
@@ -1130,7 +1136,7 @@ impl WorldInstance {
             !self.poisoned,
             "world guest is poisoned after a previous failure"
         );
-        let result = self.run_guest_call(|instance| instance.view_inner())?;
+        let result = self.run_guest_call(GuestCall::View, |instance| instance.view_inner())?;
         self.settle(GuestCall::View);
         // A trapped view does not poison the instance: rendering never changes
         // the model, so the next event retries against intact state (F11.17).
@@ -1165,8 +1171,9 @@ impl WorldInstance {
         let Some(layout) = self.layout.clone() else {
             return self.view();
         };
-        let result =
-            self.run_guest_call(|instance| instance.layout_inner(&layout, width, height))?;
+        let result = self.run_guest_call(GuestCall::Layout, |instance| {
+            instance.layout_inner(&layout, width, height)
+        })?;
         self.settle(GuestCall::Layout);
         // As with `view`, a trapped layout does not poison the instance.
         result
@@ -1207,7 +1214,9 @@ impl WorldInstance {
         let Some(records) = self.records.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.records_inner(&records))?;
+        let result = self.run_guest_call(GuestCall::Records, |instance| {
+            instance.records_inner(&records)
+        })?;
         self.settle(GuestCall::Records);
         if result.is_err() {
             self.poisoned = true;
@@ -1237,7 +1246,8 @@ impl WorldInstance {
         let Some(wants) = self.wants.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.wants_inner(&wants))?;
+        let result =
+            self.run_guest_call(GuestCall::Wants, |instance| instance.wants_inner(&wants))?;
         self.settle(GuestCall::Wants);
         if result.is_err() {
             self.poisoned = true;
@@ -1268,7 +1278,9 @@ impl WorldInstance {
         let Some(snapshot) = self.snapshot.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.snapshot_inner(&snapshot))?;
+        let result = self.run_guest_call(GuestCall::Snapshot, |instance| {
+            instance.snapshot_inner(&snapshot)
+        })?;
         self.settle(GuestCall::Snapshot);
         if result.is_err() {
             self.poisoned = true;
@@ -1302,7 +1314,9 @@ impl WorldInstance {
             anyhow::bail!("guest exports no `plaza_restore`");
         };
         self.check_message_size(snapshot)?;
-        let result = self.run_guest_call(|instance| instance.restore_inner(&restore, snapshot))?;
+        let result = self.run_guest_call(GuestCall::Restore, |instance| {
+            instance.restore_inner(&restore, snapshot)
+        })?;
         self.settle(GuestCall::Restore);
         if result.is_err() {
             self.poisoned = true;
@@ -1907,6 +1921,123 @@ mod tests {
         assert_eq!(snapshot.keys["spinner"].settled_fuel, SPIN_FUEL);
         assert_eq!(snapshot.keys["spinner"].admitted, 1);
         assert_eq!(snapshot.keys["victim"].admitted, 1);
+    }
+
+    #[test]
+    fn a_multithread_runtime_yields_to_a_queued_victim_before_spinner_fuel_exhausts() {
+        // Oracle (#15577): the runtime path must give the queued light
+        // account a permit at an epoch boundary while two long updates
+        // occupy the shared burn budget. The direct permit tests do not
+        // exercise Tokio's block_in_place/Wasmtime callback integration.
+        const SPIN_FUEL: u64 = 4_000_000_000;
+        let spinner_runner = compile(
+            SPIN,
+            SandboxLimits {
+                fuel: SPIN_FUEL,
+                ..SandboxLimits::default()
+            },
+        )
+        .unwrap();
+        let victim_runner = compile(ECHO, SandboxLimits::default()).unwrap();
+        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
+        let mut spinners = Vec::new();
+        for key in ["spinner-a", "spinner-b"] {
+            let mut spinner = spinner_runner.clone().instantiate(1).unwrap();
+            spinner.set_charge_key(key.to_owned());
+            spinner.set_caller_account(Some("spinner-account".to_owned()));
+            spinner.set_burn_budget(std::sync::Arc::clone(&budget));
+            spinners.push(spinner);
+        }
+        let mut victim = victim_runner.instantiate(2).unwrap();
+        victim.set_charge_key("victim".to_owned());
+        victim.set_caller_account(Some("victim-account".to_owned()));
+        victim.set_burn_budget(std::sync::Arc::clone(&budget));
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let mut spinner_tasks = Vec::new();
+            for mut spinner in spinners {
+                spinner_tasks.push(tokio::spawn(async move {
+                    let message = format!("{:#}", spinner.update(1, b"spin").unwrap_err());
+                    assert!(message.contains("fuel exhausted"), "{message}");
+                }));
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while budget.snapshot().in_flight < 2 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("both spinners entered the budget");
+
+            let mut victim_task = tokio::spawn(async move {
+                victim.update(7, b"light").unwrap();
+                assert_eq!(victim.view().unwrap(), b"hello");
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while budget.waiting() == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the victim queued behind the two active spinners");
+
+            let started = std::time::Instant::now();
+            let completed_before_timeout = match tokio::time::timeout(
+                std::time::Duration::from_millis(250),
+                &mut victim_task,
+            )
+            .await
+            {
+                Ok(result) => {
+                    result.expect("the victim completed without panicking");
+                    true
+                }
+                Err(_) => false,
+            };
+            let victim_wait = started.elapsed();
+            let spinner_still_burning = spinner_tasks.iter().any(|task| !task.is_finished());
+
+            for task in spinner_tasks {
+                task.await.unwrap();
+            }
+            if !completed_before_timeout {
+                victim_task.await.expect("the timed-out victim eventually completed without panicking");
+            }
+            let turn_state = budget.snapshot();
+            let yielded = turn_state.keys["spinner-a"].yields
+                + turn_state.keys["spinner-b"].yields;
+
+            assert!(
+                completed_before_timeout,
+                "queued victim waited {:?} instead of receiving an epoch turn; spinner_yields={}, snapshot={:?}",
+                victim_wait,
+                yielded,
+                turn_state
+            );
+            assert!(
+                spinner_still_burning,
+                "victim completed only after both spinners exhausted their fuel"
+            );
+            assert!(yielded > 0, "no spinner yielded its permit to the queued victim");
+            assert_eq!(turn_state.in_flight, 0, "all permits settled: {turn_state:?}");
+            for key in ["spinner-a", "spinner-b"] {
+                assert_eq!(
+                    turn_state.keys[key].settled_fuel,
+                    SPIN_FUEL,
+                    "{key} remains charged its actual full fuel: {turn_state:?}"
+                );
+            }
+            assert_eq!(
+                turn_state.accounts["spinner-account"].settled_fuel,
+                SPIN_FUEL * 2,
+                "account billing remains exact across yielded turns: {turn_state:?}"
+            );
+        });
     }
 
     #[test]
@@ -4087,20 +4218,18 @@ mod tests {
     fn compile_cache_corrupt_entry_falls_back_to_fresh_compile() {
         // Oracle (#15334): a cache entry that fails its integrity
         // check is a miss, never an error — the compile succeeds
-        // fresh and repairs the entry.
-        let example = examples()
-            .into_iter()
-            .find(|example| example.name == "tic-tac-toe")
-            .unwrap();
+        // fresh, returns the expected view, and repairs the entry.
+        let wasm = echo_showing("first");
         let dir = tempfile::tempdir().unwrap();
-        Sandbox::compile_with_cache(example.wasm, SandboxLimits::default(), Some(dir.path()))
-            .unwrap();
+        Sandbox::compile_with_cache(&wasm, SandboxLimits::default(), Some(dir.path())).unwrap();
         let entry = only_cache_entry(dir.path());
         std::fs::write(&entry, b"not a precompiled module").unwrap();
-        Sandbox::compile_with_cache(example.wasm, SandboxLimits::default(), Some(dir.path()))
-            .unwrap()
-            .instantiate(3)
-            .unwrap();
+        let mut world =
+            Sandbox::compile_with_cache(&wasm, SandboxLimits::default(), Some(dir.path()))
+                .unwrap()
+                .instantiate(3)
+                .unwrap();
+        assert_eq!(world.view().unwrap(), b"first");
         assert_ne!(
             std::fs::read(&entry).unwrap(),
             b"not a precompiled module".as_slice()

@@ -29,6 +29,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
             os.path.join(HERE, "../../nixos/services/pm-stack/default.nix")
         )
         cls.deploy_package = read(os.path.join(HERE, "default.nix"))
+        cls.hosts = read(os.path.join(HERE, "../../nixos/hosts/default.nix"))
 
     def target(self):
         match = re.search(r"\n  pm-aggregator = \{(.*?)\n  \};", self.services, re.S)
@@ -71,6 +72,56 @@ class PmAggregatorTargetTests(unittest.TestCase):
             "sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };",
             self.deploy_package,
         )
+        self.assertIn(
+            "inherit bash coreutils;",
+            self.deploy_package,
+        )
+        self.assertIn(
+            'pmAggregatorBackendReady = writeText "pm-aggregator-backend-ready.sh"',
+            self.deploy_package,
+        )
+        self.assertIn('"${coreutils}/bin/env"', block)
+        self.assertIn('"PM_AGG_HOSTS=127.0.0.1"', block)
+        self.assertIn('"PM_AGG_PORT=14870"', block)
+        self.assertIn('"PM_AGG_FRESHNESS_PORT=14871"', block)
+        self.assertIn(
+            'ExecStart =\n              "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log "',
+            self.pm_stack,
+        )
+        self.assertIn(
+            '"${pkgs.coreutils}/bin/env PM_AGG_HOSTS=127.0.0.1 '
+            "PM_AGG_PORT=${toString cfg.aggregatorBackendPort} "
+            'PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} "',
+            self.pm_stack,
+        )
+        self.assertIn("aggregatorSocketActivation", self.pm_stack)
+        self.assertIn(
+            "ExecStartPost = lib.optional cfg.aggregatorSocketActivation", self.pm_stack
+        )
+        self.assertIn(
+            '"${pkgs.bash}/bin/bash ${./pm-aggregator-backend-ready.sh} '
+            '${toString cfg.aggregatorBackendPort} 30"',
+            self.pm_stack,
+        )
+        self.assertIn("execStartPost = [", block)
+        self.assertIn('"${bash}/bin/bash"', block)
+        self.assertIn('"${pmAggregatorBackendReady}"', block)
+        self.assertIn('"14870"', block)
+        self.assertIn('"30"', block)
+        self.assertIn("aggregatorBackendPort = lib.mkOption", self.pm_stack)
+        self.assertIn("default = 14870;", self.pm_stack)
+        self.assertIn("default = 14871;", self.pm_stack)
+
+    def test_amd_handoff_gate_preserves_current_owner_until_cutover(self):
+        # Oracle: design PR #5764 §7 requires an explicit ownership
+        # handoff. Keep the live host's Home Manager unit until the
+        # generation is actually deployed in the cutover slice.
+        self.assertIn("aggregatorDeployManaged = lib.mkEnableOption", self.pm_stack)
+        self.assertIn(
+            "pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged)",
+            self.pm_stack,
+        )
+        self.assertNotIn("aggregatorDeployManaged = true;", self.hosts)
 
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
@@ -78,7 +129,9 @@ class PmAggregatorTargetTests(unittest.TestCase):
         # EnvironmentFile paths are checked separately above. This prevents
         # the first off-checkout launch from silently losing runtime config.
         start = self.pm_stack.index("systemd.user.services")
-        unit_start = self.pm_stack.index("\n        pm-aggregator = {", start)
+        unit_start = self.pm_stack.index(
+            "pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged) {", start
+        )
         environment_start = self.pm_stack.index("Environment = [", unit_start)
         environment_end = self.pm_stack.index("];", environment_start)
         unit_block = self.pm_stack[environment_start:environment_end]
@@ -109,6 +162,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
             "${aggState}": "/home/user/.local/state/pm-aggregator",
             "${projState}": "/home/user/.local/state/pm-projector",
             "${toString cfg.projectorPort}": "7801",
+            "${toString cfg.coreProjectorPort}": "7802",
         }
         mismatched = {}
         for key, value in unit_environment.items():
@@ -120,6 +174,69 @@ class PmAggregatorTargetTests(unittest.TestCase):
         self.assertEqual(
             mismatched, {}, f"deploy target changes active unit values: {mismatched}"
         )
+
+    def test_embedded_projector_listener_matches_the_deploy_target(self):
+        # Oracle: the embedded listener from #19852 binds a distinct
+        # private loopback port and reads the same projector database as
+        # the standalone service. The deploy target must carry the exact
+        # listener settings while retaining the standalone fallback.
+        start = self.pm_stack.index("systemd.user.services")
+        unit_start = self.pm_stack.index(
+            "pm-aggregator = lib.mkIf (!cfg.aggregatorDeployManaged) {", start
+        )
+        environment_start = self.pm_stack.index("Environment = [", unit_start)
+        environment_end = self.pm_stack.index("];", environment_start)
+        unit_environment = dict(
+            re.findall(
+                r'"([A-Z][A-Z0-9_]*)=([^"\\]*)"',
+                self.pm_stack[environment_start:environment_end],
+            )
+        )
+
+        target_environment = re.search(
+            r"environment = \{(.*?)\n    \};", self.target(), re.S
+        )
+        self.assertIsNotNone(target_environment, "deploy target has no environment map")
+        target_values = dict(
+            re.findall(
+                r'^\s*([A-Z][A-Z0-9_]*)\s*=\s*"([^\"]*)"',
+                target_environment.group(1),
+                re.M,
+            )
+        )
+
+        unit_port = unit_environment.get("PM_CORE_PROJECTOR_PORT")
+        self.assertIsNotNone(
+            unit_port, "pm-aggregator unit must enable the embedded listener"
+        )
+        unit_port = unit_port.replace("${toString cfg.coreProjectorPort}", "7802")
+        self.assertEqual(
+            unit_port, "7802", "embedded listener must use its private loopback port"
+        )
+        self.assertEqual(target_values.get("PM_CORE_PROJECTOR_PORT"), unit_port)
+
+        database_url = "file:/home/user/.local/state/pm-projector/projector.db"
+        self.assertEqual(
+            unit_environment.get("PM_CORE_PROJECTOR_DATABASE_URL"),
+            "file:${projState}/projector.db",
+        )
+        self.assertEqual(
+            target_values.get("PM_CORE_PROJECTOR_DATABASE_URL"), database_url
+        )
+        self.assertEqual(target_values.get("PM_PROJECTOR_URL"), "http://127.0.0.1:7801")
+
+        # Keep the rollback deployment available in this slice.
+        self.assertRegex(
+            self.pm_stack,
+            r"(?s)systemd\.user\.services\s*=\s*\{.*?\n\s*pm-projector\s*=\s*\{",
+        )
+        projector_target = re.search(
+            r"\n  pm-projector = \{(.*?)\n  \};", self.services, re.S
+        )
+        self.assertIsNotNone(
+            projector_target, "standalone projector deploy target is required"
+        )
+        self.assertIn('PORT = "7801";', projector_target.group(1))
 
 
 if __name__ == "__main__":

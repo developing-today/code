@@ -3,8 +3,133 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id::serve_proxy::{Frame, FrameType};
+use id::serve_proxy_leg::{PairedLegSide, route_paired_frame};
+use id::serve_proxy_mux::StreamIdMap;
 use id::serve_proxy_route::LiveLeg;
 use id::serve_proxy_scheduler::StreamPriority;
+use proptest::prelude::*;
+use std::collections::VecDeque;
+
+// Oracle: a per-leg FIFO admits at most 256 controls and 1 MiB of header +
+// payload bytes. Refusal is atomic; dequeue (not transport write) frees capacity.
+const CONTROL_COUNT: usize = 256;
+const CONTROL_BYTES: usize = 1024 * 1024;
+
+fn ping(payload: Vec<u8>) -> Frame {
+    Frame::new(FrameType::Ping, 0, 0, payload).unwrap()
+}
+
+#[test]
+fn mapped_stream_zero_control_flood_is_bounded_and_drain_releases_capacity() {
+    let mut source = LiveLeg::default();
+    let mut destination = LiveLeg::new();
+    let mapping = StreamIdMap::default();
+    assert!(destination.open_stream(1, StreamPriority::Bulk));
+    destination
+        .send_data(Frame::data(1, 0, vec![42]).unwrap())
+        .unwrap();
+    let credit = destination.connection_available();
+    for index in 0..CONTROL_COUNT {
+        route_paired_frame(
+            &mut source,
+            &mut destination,
+            &mapping,
+            PairedLegSide::Left,
+            ping(index.to_be_bytes().to_vec()),
+        )
+        .unwrap();
+    }
+    let error = route_paired_frame(
+        &mut source,
+        &mut destination,
+        &mapping,
+        PairedLegSide::Right,
+        ping(vec![]),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.error_reason().unwrap(),
+        Some(id::serve_proxy::ErrorReason::BrokerRefused)
+    );
+    assert_eq!(destination.queued_frames(), CONTROL_COUNT + 1);
+    assert_eq!(destination.connection_available(), credit);
+    // Capacity is local: the opposite leg remains writable.
+    source.enqueue_control(ping(vec![])).unwrap();
+    assert_eq!(
+        destination.pop_next(),
+        Some(ping(0usize.to_be_bytes().to_vec()))
+    );
+    destination.enqueue_control(ping(vec![99])).unwrap();
+    for index in 1..CONTROL_COUNT {
+        assert_eq!(
+            destination.pop_next(),
+            Some(ping(index.to_be_bytes().to_vec()))
+        );
+    }
+    assert_eq!(destination.pop_next(), Some(ping(vec![99])));
+    assert_eq!(destination.pop_next().unwrap().ty, FrameType::Data);
+    assert_eq!(destination.pop_next(), None);
+}
+
+#[test]
+fn control_byte_limit_rejects_atomically_including_frames_bypassing_codec() {
+    // Oracle: exactly 1 MiB is admitted; an extra header is refused, then the
+    // same frame fits after dequeue. Public Frame fields cannot bypass the cap.
+    let mut leg = LiveLeg::default();
+    let frame = ping(vec![1; 256 * 1024 - id::serve_proxy::HEADER_BYTES]);
+    for _ in 0..4 {
+        leg.enqueue_control(frame.clone()).unwrap();
+    }
+    assert!(leg.enqueue_control(ping(vec![])).is_err());
+    assert_eq!(leg.queued_frames(), 4);
+    assert_eq!(leg.pop_next(), Some(frame.clone()));
+    leg.enqueue_control(frame).unwrap();
+    assert!(
+        leg.enqueue_control(Frame {
+            ty: FrameType::Ping,
+            stream_id: 0,
+            seq: 0,
+            payload: vec![0; CONTROL_BYTES + 1]
+        })
+        .is_err()
+    );
+    assert_eq!(leg.queued_frames(), 4);
+    while leg.pop_next().is_some() {}
+    leg.enqueue_control(ping(vec![])).unwrap();
+}
+
+proptest! {
+    /// Oracle: independent bounded FIFO model, including byte/count admission,
+    /// atomic rejection, payload order, and capacity reuse after any dequeue.
+    #[test]
+    fn control_queue_matches_bounded_fifo_model(
+        events in prop::collection::vec((any::<bool>(), 0u8..3, any::<u8>()), 0..600)
+    ) {
+        let mut leg = LiveLeg::default();
+        let mut model = VecDeque::new();
+        let mut bytes = 0;
+        for (drain, size, value) in events {
+            if drain {
+                let expected: Option<Frame> = model.pop_front();
+                if let Some(frame) = &expected { bytes -= id::serve_proxy::HEADER_BYTES + frame.payload.len(); }
+                prop_assert_eq!(leg.pop_next(), expected);
+            } else {
+                let frame = ping(vec![value; [0, 8192, 256 * 1024][size as usize]]);
+                let cost = id::serve_proxy::HEADER_BYTES + frame.payload.len();
+                let accepted = model.len() < CONTROL_COUNT && cost <= CONTROL_BYTES - bytes;
+                let result = leg.enqueue_control(frame.clone());
+                prop_assert_eq!(result.is_ok(), accepted);
+                if accepted { bytes += cost; model.push_back(frame); }
+                else { prop_assert_eq!(result.unwrap_err().error_reason().unwrap(), Some(id::serve_proxy::ErrorReason::BrokerRefused)); }
+            }
+            prop_assert_eq!(leg.queued_frames(), model.len());
+            prop_assert!(bytes <= CONTROL_BYTES);
+            prop_assert!(model.len() <= CONTROL_COUNT);
+        }
+        while let Some(frame) = model.pop_front() { prop_assert_eq!(leg.pop_next(), Some(frame)); }
+        prop_assert_eq!(leg.pop_next(), None);
+    }
+}
 
 #[test]
 fn controls_preempt_data_and_priority_and_round_robin_are_composed() {
