@@ -5,15 +5,15 @@ use std::sync::Arc;
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::backup::{
-    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupAdmissionOutcome,
-    BackupStore, create_backup, delete_message, key_hash, sign_delete, sign_upload,
+    BACKUP_DELETE_DOMAIN, BACKUP_UPLOAD_DOMAIN, BackupAdmission, BackupStore, create_backup,
+    sign_upload,
 };
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -68,24 +68,8 @@ fn gate_backup() -> AdmissionGate {
     )
 }
 
-struct AllowReauth;
-
-impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 {
-        2
-    }
-    fn reauthorize(
-        &self,
-        _receipt: &AdmissionReceipt,
-        _context: &AdmissionContext,
-    ) -> Result<(), AdmissionRejection> {
-        Ok(())
-    }
-}
-
 use std::sync::atomic::{AtomicUsize, Ordering};
-use id::admission::{HookId, OutboxEvent, OutboxHook};
-use id::admission_gate::AdmissionRejection;
+use id::admission::{OutboxEvent, OutboxHook};
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
@@ -95,7 +79,7 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { reason: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
     }
 }
 
@@ -118,10 +102,27 @@ fn backup_admission_reauthorizer_denial_skips_write_and_outbox() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
+    pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
     let admission = BackupAdmission::new(pipeline);
 
-    let env = carrier_domain(BACKUP_DOMAIN, "alice", 11, TENANT_A, upload_payload("snap-rd", b"data"));
-    assert!(admission.admit(&mut store, op("bk-rd-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    let alice_key = signing_key(11);
+    let alice_pub = alice_key.verifying_key().to_bytes();
+    let blob = valid_blob(11);
+    let sig = sign_upload(&alice_key, &blob, 1).unwrap();
+    let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
+    let err = admission
+        .admit_upload(
+            &mut store,
+            op("bk-rd-1"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
+        .unwrap_err();
+    assert_eq!(err.stage(), "reauthorize");
+    assert!(store.record(&alice_pub).is_none());
     assert_eq!(o_cnt.load(Ordering::SeqCst), 0);
 }
