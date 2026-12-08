@@ -143,7 +143,7 @@ fn durable_friend_envelope_replays_and_refuses_rebind_across_restart() {
         let FriendEnvelopeAdmissionOutcome::AlreadyCommitted { receipt } = replayed else {
             panic!("expected AlreadyCommitted after restart");
         };
-        assert_eq!(receipt.envelope_id, first_receipt.envelope_id);
+        assert_eq!(receipt.envelope_id(), first_receipt.envelope_id());
         assert_eq!(commits.load(Ordering::SeqCst), 1);
 
         // Rebinding the persisted OperationId to a different payload fails closed.
