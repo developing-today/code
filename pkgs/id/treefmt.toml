@@ -35,7 +35,14 @@ includes = ["*.rs"]
 command = "biome"
 options = ["format", "--write"]
 includes = ["*.js", "*.jsx", "*.ts", "*.tsx", "*.css", "*.json", "*.graphql"]
-excludes = ["web/dist/**", "web/node_modules/**", "e2e/node_modules/**"]
+excludes = [
+  "web/dist/**",
+  "web/node_modules/**",
+  "e2e/node_modules/**",
+  # Golden checker output: the fixture listing cites the report's BLAKE3
+  # digest, so reformatting its bytes would break the oracle (#20320).
+  "contract/examples/public-shell/listing/report.json",
+]
 
 [formatter.prettier]
 command = "prettier"
