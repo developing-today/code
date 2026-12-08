@@ -83,7 +83,7 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use id::admission::{Annotation, HookId, PrepareDecision, PrepareHook, PrepareInput};
+use id::admission::Annotation;
 
 struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
@@ -112,7 +112,7 @@ fn backup_admission_preserves_prepare_annotations_on_commit_and_replay() {
     let alice = signing_key(11);
     let alice_pub = alice.verifying_key().to_bytes();
     let blob = valid_blob(62);
-    let sig = sign_upload(&alice, 1, &blob);
+    let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     match admission.admit_upload(&mut store, op("bk-ann-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap() {
