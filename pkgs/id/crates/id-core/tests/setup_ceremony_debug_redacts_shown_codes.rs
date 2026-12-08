@@ -122,7 +122,7 @@ fn debug_formatting_redacts_recovery_codes() {
         Begin::Fresh(c) => *c,
         other => panic!("expected Fresh, got {other:?}"),
     };
-    ceremony.attest_variant(CustodyVariant::UserHeld).unwrap();
+    ceremony.attest_variant(CustodyVariant::B).unwrap();
 
     let shown = ceremony.show_codes(&mut entropy).unwrap();
     let canonical_code = shown.codes.code(shown.challenge).canonical().to_owned();
