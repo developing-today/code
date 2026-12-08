@@ -44,6 +44,9 @@ sha2_010 = { package = "sha2", version = "0.10" }
 ring = "0.17"
 rand = "0.10"
 sha2 = "0.11"
+# HKDF-SHA256 recovery-key derivation (recovery_codes.rs, #5888 §3.2,
+# #20411). Same RustCrypto generation as sha2 0.11; already in the lock.
+hkdf = "0.13"
 zeroize = "1"
 # Content address of a boundary declaration (boundary.rs, #7782).
 blake3 = "1"

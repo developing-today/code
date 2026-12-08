@@ -6,17 +6,140 @@
 //! restored stream registered and its negotiated scheduler priority; this
 //! gives replay the same credit accounting and scheduling path as new DATA.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use ed25519_dalek::VerifyingKey;
+use iroh::endpoint::Connection;
+use iroh::protocol::{AcceptError, ProtocolHandler};
 
-use crate::serve_proxy::{
-    ErrorReason, Frame, FrameType, INITIAL_CONNECTION_CREDIT, INITIAL_STREAM_CREDIT,
-};
-use crate::serve_proxy_leg::{ServeProxyTransport, flush_live_leg};
+use crate::serve_proxy::{ErrorReason, Frame, INITIAL_CONNECTION_CREDIT, INITIAL_STREAM_CREDIT};
+use crate::serve_proxy_leg::{DEFAULT_ESTABLISH_TIMEOUT, ServeProxyTransport, flush_live_leg};
 use crate::serve_proxy_route::LiveLeg;
 use crate::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry};
+
+/// Iroh ALPN registered by `id serve` for authenticated serve-proxy legs.
+pub const SERVE_PROXY_ALPN: &[u8] = b"id-serve-proxy/1";
+
+/// The in-memory resume state shared by the serve-proxy acceptor.
+pub type SharedSessionRegistry = Arc<tokio::sync::Mutex<SessionRegistry>>;
+
+/// Authenticated Iroh acceptor for the serve-proxy leg protocol.
+#[derive(Clone)]
+pub struct ServeProxyProtocol {
+    sessions: SharedSessionRegistry,
+    started_at: Instant,
+}
+
+impl std::fmt::Debug for ServeProxyProtocol {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ServeProxyProtocol")
+            .field("sessions", &"<in-memory>")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ServeProxyProtocol {
+    /// Starts an acceptor with a fresh, process-local session registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_sessions(Arc::new(tokio::sync::Mutex::new(SessionRegistry::new())))
+    }
+
+    /// Starts an acceptor that shares the supplied process-local registry.
+    #[must_use]
+    pub fn with_sessions(sessions: SharedSessionRegistry) -> Self {
+        Self {
+            sessions,
+            started_at: Instant::now(),
+        }
+    }
+
+    /// Shared registry for broker session issuance and replay recording.
+    #[must_use]
+    pub fn sessions(&self) -> SharedSessionRegistry {
+        Arc::clone(&self.sessions)
+    }
+
+    /// Monotonic process-local time for resume-window transitions.
+    #[must_use]
+    pub fn now(&self) -> Duration {
+        self.started_at.elapsed()
+    }
+}
+
+impl Default for ServeProxyProtocol {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProtocolHandler for ServeProxyProtocol {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let identity = match VerifyingKey::from_bytes(connection.remote_id().as_bytes()) {
+            Ok(identity) => identity,
+            Err(_invalid_identity) => return Ok(()),
+        };
+        let accepted =
+            tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, connection.accept_bi()).await;
+        let Ok(Ok((send, recv))) = accepted else {
+            return Ok(());
+        };
+        let stream = tokio::io::join(recv, send);
+        let mut transport = crate::serve_proxy_leg::ByteStreamLeg::new(stream);
+        let first =
+            match tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, transport.recv_typed_frame())
+                .await
+            {
+                Ok(Ok(first)) => first,
+                Ok(Err(error)) => {
+                    tracing::debug!("serve-proxy RESUME frame rejected: {error:#}");
+                    return Ok(());
+                }
+                Err(_timeout) => return Ok(()),
+            };
+        let Some(frame) = first else {
+            return Ok(());
+        };
+        let mut live_leg = LiveLeg::new();
+        let prepared = {
+            let mut sessions = self.sessions.lock().await;
+            if let Ok(request) = ResumeRequest::from_frame(&frame) {
+                for (stream_id, _) in request.delivered() {
+                    let Some(priority) = sessions.stream_priority(request.token(), *stream_id)
+                    else {
+                        continue;
+                    };
+                    let _ = live_leg.open_stream(*stream_id, priority);
+                }
+            }
+            prepare_authenticated_resume(
+                &frame,
+                &mut live_leg,
+                &mut sessions,
+                &identity,
+                self.now(),
+            )
+        };
+        if let Err(error) = prepared {
+            tracing::debug!("serve-proxy RESUME leg ended: {error:#}");
+            return Ok(());
+        }
+        if let Err(error) = flush_live_leg(&mut live_leg, &mut transport).await {
+            tracing::debug!("serve-proxy RESUME response write failed: {error:#}");
+            return Ok(());
+        }
+        // Returning drops the connection, which would discard response
+        // bytes the peer has not read yet. Keep the leg open until the peer
+        // closes the connection, bounded so a silent peer cannot hold the
+        // acceptor.
+        let _ = tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, connection.closed()).await;
+        drop(transport);
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResumeOutcome {
@@ -52,8 +175,26 @@ pub async fn handle_authenticated_resume<T: ServeProxyTransport>(
         bail!("authenticated leg closed before RESUME frame");
     };
 
-    let Ok(request) = ResumeRequest::from_frame(&frame) else {
-        return refuse_resume(transport, live_leg).await;
+    let outcome =
+        prepare_authenticated_resume(&frame, live_leg, sessions, authenticated_identity, now)?;
+    flush_live_leg(live_leg, transport)
+        .await
+        .context("writing RESUME response to authenticated leg")?;
+    Ok(outcome)
+}
+
+/// Validates one RESUME and queues its metadata response and replay frames.
+/// Callers hold the session lock only for this synchronous phase, then release
+/// it before flushing the live leg to the network.
+pub fn prepare_authenticated_resume(
+    frame: &Frame,
+    live_leg: &mut LiveLeg,
+    sessions: &mut SessionRegistry,
+    authenticated_identity: &VerifyingKey,
+    now: Duration,
+) -> Result<ResumeOutcome> {
+    let Ok(request) = ResumeRequest::from_frame(frame) else {
+        return refuse_resume(live_leg);
     };
 
     // This is a newly established leg. Every stream in the signed vector
@@ -66,11 +207,11 @@ pub async fn handle_authenticated_resume<T: ServeProxyTransport>(
         || live_leg.connection_available() != INITIAL_CONNECTION_CREDIT
         || live_leg.queued_frames() != 0
     {
-        return refuse_resume(transport, live_leg).await;
+        return refuse_resume(live_leg);
     }
 
     let Ok(replay) = sessions.resume(&request, authenticated_identity, now) else {
-        return refuse_resume(transport, live_leg).await;
+        return refuse_resume(live_leg);
     };
 
     let count = replay.len();
@@ -85,22 +226,13 @@ pub async fn handle_authenticated_resume<T: ServeProxyTransport>(
             .send_data(frame)
             .map_err(|_refused| anyhow::anyhow!("live route refused replay DATA"))?;
     }
-    flush_live_leg(live_leg, transport)
-        .await
-        .context("writing RESUME_ACK and replay frames to authenticated leg")?;
     Ok(ResumeOutcome::Replayed { frames: count })
 }
 
-async fn refuse_resume<T: ServeProxyTransport>(
-    transport: &mut T,
-    live_leg: &mut LiveLeg,
-) -> Result<ResumeOutcome> {
+fn refuse_resume(live_leg: &mut LiveLeg) -> Result<ResumeOutcome> {
     let error = Frame::error(ErrorReason::BrokerRefused, "RESUME refused");
     live_leg
         .enqueue_control(error)
         .map_err(|_refused| anyhow::anyhow!("live route refused RESUME error"))?;
-    flush_live_leg(live_leg, transport)
-        .await
-        .context("writing RESUME refusal to authenticated leg")?;
     Ok(ResumeOutcome::Rejected)
 }
