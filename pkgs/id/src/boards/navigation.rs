@@ -5,6 +5,7 @@
 //! inputs without adding a second visibility decision or exposing hidden hashes.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use id_core::graph::navigation::{Edge, EdgeKind, NavGraph, Node, NodeId, NodeKind};
@@ -75,7 +76,7 @@ pub fn project_board_navigation(
     for (hash, (record, at)) in &visible {
         let kind = match &record.object {
             BoardObject::Board(_) => NodeKind::Board,
-            BoardObject::Post(ref post) if post.parent_post.is_some() => NodeKind::Reply,
+            BoardObject::Post(post) if post.parent_post.is_some() => NodeKind::Reply,
             BoardObject::Post(_) => NodeKind::Post,
             _ => continue,
         };
@@ -84,6 +85,7 @@ pub fn project_board_navigation(
                 id: object_id(hash),
                 kind,
                 created_at: *at,
+                disputed: false,
             })
             .with_context(|| format!("insert visible board navigation node {hash}"))?;
         let actor = actor_id(&record.artifact.author);
@@ -93,6 +95,7 @@ pub fn project_board_navigation(
                     id: actor.clone(),
                     kind: NodeKind::Actor,
                     created_at: *at,
+                    disputed: false,
                 })
                 .context("insert board author navigation node")?;
         }
@@ -102,6 +105,8 @@ pub fn project_board_navigation(
                 from: object_id(hash),
                 to: actor,
                 created_at: *at,
+                part_anchor: None,
+                disputed: false,
             })
             .with_context(|| format!("insert board author edge for {hash}"))?;
     }
@@ -122,6 +127,8 @@ pub fn project_board_navigation(
                 from: object_id(&container),
                 to: object_id(&member),
                 created_at: *at,
+                part_anchor: None,
+                disputed: false,
             })
             .with_context(|| format!("insert visible containment for {member}"))?;
     }
@@ -145,6 +152,8 @@ pub fn project_board_navigation(
                         from: note_id,
                         to: post_id.clone(),
                         created_at: *at,
+                        part_anchor: None,
+                        disputed: false,
                     })
                     .context("insert authorized shared-note edge")?;
             }
@@ -166,6 +175,8 @@ pub fn project_board_navigation(
                                 from: post_id,
                                 to: version_id,
                                 created_at: *at,
+                                part_anchor: None,
+                                disputed: false,
                             })
                             .context("insert authorized exact-version anchor")?;
                     }
@@ -175,6 +186,93 @@ pub fn project_board_navigation(
     }
 
     Ok(notes)
+}
+
+/// Rebuild the verified [`BoardGraph`] from a durable receipt store.
+///
+/// Records are offered in first-receipt order. A record whose references
+/// arrived later is offered again once they are in the graph, so receipt
+/// order never decides what is accepted. Records the graph still refuses
+/// when no further record can be added (a reference this store never
+/// received, or a record that breaks a board rule) stay out of the graph,
+/// and so out of every view composed from it; their count is returned so
+/// a caller can say that some were left out.
+///
+/// # Errors
+///
+/// Returns an error if the store cannot be read or a stored record no
+/// longer verifies.
+pub fn rebuild_board_graph(receipts: &BoardReceiptStore) -> Result<(BoardGraph, usize)> {
+    let mut pending = receipts
+        .records_in_receipt_order()
+        .context("read board records in receipt order")?;
+    let mut graph = BoardGraph::default();
+    loop {
+        let before = pending.len();
+        pending.retain(|(record, _)| graph.insert(record.clone()).is_err());
+        if pending.is_empty() || pending.len() == before {
+            return Ok((graph, pending.len()));
+        }
+    }
+}
+
+/// The viewer's choices for [`navigate_board_store`]: which board, and the
+/// personal layer of its composed view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoardNavRequest {
+    /// Root hash of the board to add.
+    pub board: String,
+    /// Board objects this viewer hides from their own view.
+    pub hide: Vec<String>,
+    /// Authors (public key hex) whose records this viewer mutes.
+    pub mute: Vec<String>,
+}
+
+/// Add one board from the durable receipt store at `store` to `notes`,
+/// the authorized note navigation snapshot.
+///
+/// The store is opened, the verified graph is rebuilt from it
+/// ([`rebuild_board_graph`]), the board's view is composed with the
+/// viewer's personal layer, and [`project_board_navigation`] adds what
+/// that view shows. This is the graph `id nav --board-store` walks.
+///
+/// # Errors
+///
+/// Returns an error if `store` does not exist or cannot be read, a hash
+/// is not canonical, the board is not in the store, or the projection
+/// refuses the view.
+pub fn navigate_board_store(
+    notes: NavGraph,
+    store: &Path,
+    request: &BoardNavRequest,
+) -> Result<NavGraph> {
+    if !store.is_file() {
+        bail!("board store {} does not exist", store.display());
+    }
+    let receipts = BoardReceiptStore::open(store)
+        .with_context(|| format!("open board store {}", store.display()))?;
+    let board = ArtifactHash::new(request.board.clone()).context("--board")?;
+    let layers = ViewLayers {
+        personal_hidden: request
+            .hide
+            .iter()
+            .map(|hash| ArtifactHash::new(hash.clone()).context("--hide"))
+            .collect::<Result<_>>()?,
+        muted_authors: request.mute.iter().cloned().collect(),
+        ..ViewLayers::default()
+    };
+    let (graph, left_out) = rebuild_board_graph(&receipts)?;
+    if left_out > 0 {
+        tracing::warn!(
+            "board store {}: {left_out} stored record(s) were left out of the graph \
+             (a missing reference or a board rule refused them)",
+            store.display()
+        );
+    }
+    let view = graph
+        .compose_view(&board, &layers)
+        .with_context(|| format!("compose the view of board {board}"))?;
+    project_board_navigation(&graph, &receipts, &view, &layers, notes)
 }
 
 fn object_id(hash: &ArtifactHash) -> NodeId {
@@ -190,6 +288,9 @@ fn version_id(hash: &ArtifactHash) -> NodeId {
 }
 
 #[cfg(test)]
+mod store_tests;
+
+#[cfg(test)]
 mod tests {
     //! Oracle: the #19565 visibility contract. Only objects in the exact
     //! composed view enter the board snapshot, and note links require an
@@ -197,7 +298,7 @@ mod tests {
 
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use p2panda_core::SigningKey;
+    use ed25519_dalek::SigningKey;
 
     use super::*;
     use crate::boards::{Board, NoteRef, Post, SignedBoardObject, Supersede, Thread};
@@ -207,7 +308,7 @@ mod tests {
     }
 
     fn signed(key: &SigningKey, object: BoardObject) -> SignedBoardObject {
-        SignedBoardObject::sign(key, 0, "", object).unwrap()
+        SignedBoardObject::sign(key, 1, "", object).unwrap()
     }
 
     fn public_key_hex(key: &SigningKey) -> String {
@@ -409,6 +510,7 @@ mod tests {
                 id: id(&note),
                 kind: NodeKind::Note,
                 created_at: 1,
+                disputed: false,
             })
             .unwrap();
         let result =
