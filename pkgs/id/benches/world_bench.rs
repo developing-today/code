@@ -153,6 +153,12 @@
 //!   beside the generator, but a `harness = false` bench target
 //!   never builds with `--test`, so this dispatch is how they
 //!   execute; it prints one `selfcheck ... ok` line per oracle.
+//! - `ticker_selfcheck` — the precise-ticker oracle checks (#15577):
+//!   the ticker delivers exactly the scheduled deadlines in order
+//!   and stops promptly when the driver drops the receiver. Same
+//!   shape as `stress_selfcheck`: check fns beside the ticker,
+//!   thin `#[tokio::test]` wrappers, and this dispatch is how they
+//!   execute on the `harness = false` bench target.
 //! - `frame_cost` — the scale program's frame-cost slice (#13085):
 //!   view (and layout) fuel and wall time for the Territory-class
 //!   guest at the stress tiers' hot-world event counts (10k / 100k /
@@ -1203,6 +1209,49 @@ async fn spin_worlds(
     Ok(spins)
 }
 
+/// A victim-input tick schedule kept by a dedicated OS thread (#15577,
+/// slice 2).
+///
+/// The fuel-spin driver used to wake on `tokio::time::sleep_until`,
+/// whose wakeups ride the runtime's epoll-based park: on the AMD
+/// reference host those wakeups land ~1-2 ms late (p50 ~1.1 ms in a
+/// bare epoll probe, while a plain blocking sleep lands in ~0.1 ms),
+/// so the driver's own wake lateness — not the guest scheduler —
+/// dominates the victim end-to-end p99 and its run-to-run noise fails
+/// runs at the 1.10x bar. A dedicated thread sleeping with
+/// `std::thread::sleep` (nanosleep, ~0.1 ms on the same host) keeps
+/// the schedule instead; the async driver only awaits the tick
+/// channel, so wake lateness is now the channel handoff, not the
+/// epoll timer. The tick still carries its absolute deadline, the
+/// input path is unchanged, and the sample triple keeps its meaning.
+fn spawn_precise_ticker(
+    start: Instant,
+    ticks: u64,
+    interval_nanos: u64,
+) -> Result<(
+    tokio::sync::mpsc::UnboundedReceiver<Instant>,
+    std::thread::JoinHandle<()>,
+)> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let handle = std::thread::Builder::new()
+        .name("fuel-spin-ticker".to_owned())
+        .spawn(move || {
+            for tick in 0..ticks {
+                let deadline = start + Duration::from_nanos(tick * interval_nanos);
+                let now = Instant::now();
+                if deadline > now {
+                    std::thread::sleep(deadline - now);
+                }
+                if tx.send(deadline).is_err() {
+                    // The driver is gone (error path); stop ticking.
+                    break;
+                }
+            }
+        })
+        .map_err(|error| anyhow::anyhow!("spawn fuel-spin ticker thread: {error}"))?;
+    Ok((rx, handle))
+}
+
 /// Submit `ticks` victim inputs on absolute deadlines. Each sample is the
 /// triple the `many_worlds` driver records — (deadline-to-acknowledgement,
 /// wake lateness, input acknowledgement wait) — so a late acknowledgement
@@ -1210,6 +1259,12 @@ async fn spin_worlds(
 /// profile can separate the driver's own scheduling delay from the wait
 /// for the world to acknowledge. The two component percentiles are
 /// diagnostic and must not be added to estimate a combined percentile.
+///
+/// Ticks come from [`spawn_precise_ticker`], a dedicated thread keeping
+/// the schedule with a blocking sleep, instead of the runtime timer:
+/// the runtime's epoll-based wakeups land ~1-2 ms late on the reference
+/// host and that harness noise — not the guest scheduler — was failing
+/// runs at the 1.10x bar (#15577, slice 2).
 async fn drive_victim(
     victim: &BenchWorld,
     start: Instant,
@@ -1217,17 +1272,28 @@ async fn drive_victim(
     interval_nanos: u64,
 ) -> Result<Vec<(Duration, Duration, Duration)>> {
     let mut samples = Vec::with_capacity(usize::try_from(ticks)?);
-    for tick in 0..ticks {
-        let deadline = start + Duration::from_nanos(tick * interval_nanos);
-        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+    let (mut rx, ticker) = spawn_precise_ticker(start, ticks, interval_nanos)?;
+    let mut outcome = Ok(());
+    for _ in 0..ticks {
+        let Some(deadline) = rx.recv().await else {
+            outcome = Err(anyhow::anyhow!("fuel-spin ticker ended early"));
+            break;
+        };
         let input_started = Instant::now();
         let wake_lateness = input_started.saturating_duration_since(deadline);
-        victim
+        if let Err(error) = victim
             .handle
             .input(victim.token.clone(), b"inc".to_vec())
-            .await?;
+            .await
+        {
+            outcome = Err(error);
+            break;
+        }
         samples.push((deadline.elapsed(), wake_lateness, input_started.elapsed()));
     }
+    drop(rx);
+    let _ = ticker.join();
+    outcome?;
     Ok(samples)
 }
 
@@ -2334,6 +2400,10 @@ fn main() -> Result<()> {
         stress::bench_stress_selfcheck()?;
     }
 
+    if run("ticker_selfcheck") {
+        bench_ticker_selfcheck()?;
+    }
+
     if run("stress_mem") {
         stress::bench_stress_mem(quick)?;
     }
@@ -2352,4 +2422,80 @@ fn main() -> Result<()> {
 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
+}
+
+/// Oracle: the precise ticker delivers exactly the scheduled
+/// deadlines, in schedule order, each kept by the blocking sleep —
+/// never early, and late by at most a generous bound (a broken
+/// ticker that slept the whole phase at once would breach it).
+async fn check_precise_ticker_delivers_the_schedule_in_order() {
+    let ticks = 10_u64;
+    let interval_nanos = 2_000_000_u64;
+    let start = Instant::now() + Duration::from_millis(5);
+    let (mut rx, ticker) =
+        spawn_precise_ticker(start, ticks, interval_nanos).expect("spawn ticker");
+    let mut received = Vec::new();
+    while let Some(deadline) = rx.recv().await {
+        let lateness = Instant::now().saturating_duration_since(deadline);
+        received.push((deadline, lateness));
+    }
+    let _ = ticker.join();
+    assert_eq!(received.len(), ticks as usize);
+    for (index, (deadline, lateness)) in received.iter().enumerate() {
+        let expected = start + Duration::from_nanos(index as u64 * interval_nanos);
+        assert_eq!(*deadline, expected);
+        assert!(
+            *lateness < Duration::from_millis(50),
+            "tick {index} late by {lateness:?}"
+        );
+    }
+    // Deadlines are strictly increasing by exactly one interval.
+    for window in received.windows(2) {
+        assert_eq!(
+            window[1].0 - window[0].0,
+            Duration::from_nanos(interval_nanos)
+        );
+    }
+}
+
+/// Oracle: dropping the receiver ends the ticker thread promptly
+/// instead of letting it sleep out the whole schedule.
+async fn check_precise_ticker_stops_when_the_driver_is_gone() {
+    let start = Instant::now() + Duration::from_millis(5);
+    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000).expect("spawn ticker");
+    drop(rx);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ticker.is_finished());
+    let _ = ticker.join();
+}
+
+/// Run the precise-ticker oracles as a bench dispatch
+/// (`--only ticker_selfcheck`): a `harness = false` bench target
+/// never builds with `--test`, so this is how they execute; it prints
+/// one `selfcheck ... ok` line per oracle.
+fn bench_ticker_selfcheck() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order());
+    println!("selfcheck precise_ticker_delivers_the_schedule_in_order ... ok");
+    runtime.block_on(check_precise_ticker_stops_when_the_driver_is_gone());
+    println!("selfcheck precise_ticker_stops_when_the_driver_is_gone ... ok");
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn precise_ticker_delivers_the_schedule_in_order() {
+        check_precise_ticker_delivers_the_schedule_in_order().await;
+    }
+
+    #[tokio::test]
+    async fn precise_ticker_stops_when_the_driver_is_gone() {
+        check_precise_ticker_stops_when_the_driver_is_gone().await;
+    }
 }
