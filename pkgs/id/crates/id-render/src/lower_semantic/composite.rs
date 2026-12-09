@@ -9,11 +9,18 @@
 //! the same action route a `form` uses. `tabs` lists its tabs as in-page
 //! links above every panel, so each panel is reachable without a click
 //! handler. A `preference` is a native control named by its `bind` slot.
+//!
+//! The terminal forms follow the same rules in text: a box-drawn dialog,
+//! menu items as buttons, numbered tabs, and a preference as one prompt
+//! line.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::{HtmlLowerOptions, SemanticDocNode, escape_html, lower_html_node};
+use super::{
+    HtmlLowerOptions, SemanticDocNode, TerminalLowerOptions, escape_html, lower_html_node,
+    lower_term_node, strip_ctrl,
+};
 
 /// The composite kinds this module lowers.
 pub(super) const COMPOSITE_KINDS: &[&str] = &[
@@ -447,10 +454,207 @@ fn push_numeric_attr(out: &mut String, name: &str, value: Option<&String>) {
     }
 }
 
+/// Lowers one composite kind for the terminal: box-drawn dialogs, menu
+/// items as buttons, numbered tabs, and preferences as filled-in prompts.
+/// Plain mode (`ansi = false`) keeps to ASCII.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_term_composite(
+    kind: &str,
+    attrs: &BTreeMap<String, String>,
+    text: Option<&str>,
+    children: &[SemanticDocNode],
+    depth: usize,
+    opts: TerminalLowerOptions,
+    links: &mut Vec<(usize, String)>,
+    lines: &mut Vec<String>,
+) {
+    let pad = "  ".repeat(depth.min(6));
+    let title = |fallback: &'static str| strip_ctrl(title_or(attrs, fallback));
+    let body = |lines: &mut Vec<String>, links: &mut Vec<(usize, String)>| {
+        if let Some(t) = text
+            && !t.trim().is_empty()
+        {
+            lines.push(format!("{pad}  {}", strip_ctrl(t)));
+        }
+        for child in children {
+            lower_term_node(child, depth + 1, opts, links, lines);
+        }
+    };
+    match kind {
+        "dialog" => {
+            if slot_is_false(attrs.get("show")) {
+                return;
+            }
+            let t = title("Dialog");
+            if opts.ansi {
+                lines.push(format!("{pad}╔═ {t} ═╗"));
+            } else {
+                lines.push(format!("{pad}+= {t} =+"));
+            }
+            body(lines, links);
+            lines.push(format!(
+                "{pad}{}",
+                if opts.ansi {
+                    "╚═══╝"
+                } else {
+                    "+===+"
+                }
+            ));
+        }
+        "menu" => {
+            lines.push(format!("{pad}== {} ==", title("Menu")));
+            body(lines, links);
+        }
+        "menu-item" => {
+            let action = attrs.get("action").map_or("", String::as_str);
+            let label = text
+                .or_else(|| attrs.get("label").map(String::as_str))
+                .filter(|l| !l.is_empty())
+                .unwrap_or(action);
+            let disabled = if slot_is_true(attrs.get("disabled-when")) {
+                " (disabled)"
+            } else {
+                ""
+            };
+            lines.push(format!("{pad}< {} >{disabled}", strip_ctrl(label)));
+        }
+        "toolbar" => {
+            lines.push(format!("{pad}[ {} ]", title("Toolbar")));
+            body(lines, links);
+        }
+        "sidebar" => {
+            let marker = if opts.ansi { "▌" } else { "|" };
+            lines.push(format!("{pad}{marker} {}", title("Sidebar")));
+            body(lines, links);
+        }
+        "tabs" => {
+            lines.push(format!("{pad}== {} ==", title("Tabs")));
+            let names: Vec<String> = children
+                .iter()
+                .filter_map(|child| match child {
+                    SemanticDocNode::Element { kind, attrs, .. } if kind == "tab" => {
+                        Some(strip_ctrl(title_or(attrs, "Tab")))
+                    }
+                    _ => None,
+                })
+                .enumerate()
+                .map(|(i, name)| format!("{}) {name}", i + 1))
+                .collect();
+            if !names.is_empty() {
+                lines.push(format!("{pad}  {}", names.join("  ")));
+            }
+            if let Some(t) = text
+                && !t.trim().is_empty()
+            {
+                lines.push(format!("{pad}  {}", strip_ctrl(t)));
+            }
+            let mut index = 0_usize;
+            for child in children {
+                match child {
+                    SemanticDocNode::Element {
+                        kind,
+                        attrs: tab_attrs,
+                        text: tab_text,
+                        children: tab_children,
+                    } if kind == "tab" => {
+                        index += 1;
+                        let inner = "  ".repeat((depth + 1).min(6));
+                        lines.push(format!(
+                            "{inner}-- {index}) {} --",
+                            strip_ctrl(title_or(tab_attrs, "Tab"))
+                        ));
+                        if let Some(t) = tab_text
+                            && !t.trim().is_empty()
+                        {
+                            lines.push(format!("{inner}  {}", strip_ctrl(t)));
+                        }
+                        for grandchild in tab_children {
+                            lower_term_node(grandchild, depth + 2, opts, links, lines);
+                        }
+                    }
+                    other => lower_term_node(other, depth + 1, opts, links, lines),
+                }
+            }
+        }
+        "tab" => {
+            lines.push(format!("{pad}-- {} --", title("Tab")));
+            body(lines, links);
+        }
+        "master-detail" => {
+            let t = title("Details");
+            if opts.ansi {
+                lines.push(format!("{pad}┌─ {t} ─┐"));
+            } else {
+                lines.push(format!("{pad}+- {t} -+"));
+            }
+            body(lines, links);
+        }
+        "detail" => {
+            lines.push(format!("{pad}> {}", title("Detail")));
+            body(lines, links);
+        }
+        "preference" => lines.push(format!("{pad}{}", term_preference(attrs, children))),
+        _ => body(lines, links),
+    }
+}
+
+/// One terminal line for a `preference`: a checkbox for a toggle, the
+/// chosen value and its options for a choice, a bracketed value with any
+/// range for text and number.
+fn term_preference(attrs: &BTreeMap<String, String>, children: &[SemanticDocNode]) -> String {
+    let bind = attrs.get("bind").map_or("preference", String::as_str);
+    let label = strip_ctrl(attrs.get("label").map_or(bind, String::as_str));
+    let value = strip_ctrl(attrs.get("value").map_or("", String::as_str));
+    let disabled = if slot_is_true(attrs.get("disabled-when")) {
+        " (disabled)"
+    } else {
+        ""
+    };
+    match attrs.get("kind").map(String::as_str) {
+        Some("toggle") => {
+            let mark = if slot_is_true(attrs.get("value")) {
+                "x"
+            } else {
+                " "
+            };
+            format!("[{mark}] {label}{disabled}")
+        }
+        Some("choice") => {
+            let options: Vec<String> = choice_options(attrs, children)
+                .into_iter()
+                .map(|o| strip_ctrl(&o))
+                .collect();
+            format!("{label}: [{value}] ({}){disabled}", options.join(" | "))
+        }
+        Some("number") => {
+            let range = match (numeric(attrs.get("min")), numeric(attrs.get("max"))) {
+                (Some(lo), Some(hi)) => format!(" ({lo} to {hi})"),
+                (Some(lo), None) => format!(" (at least {lo})"),
+                (None, Some(hi)) => format!(" (at most {hi})"),
+                (None, None) => String::new(),
+            };
+            format!("{label}: [{value}]{range}{disabled}")
+        }
+        _ => {
+            let limit = numeric(attrs.get("max-length"))
+                .map(|max| format!(" (up to {max} characters)"))
+                .unwrap_or_default();
+            format!("{label}: [{value}]{limit}{disabled}")
+        }
+    }
+}
+
+/// A constraint value when it parses as a finite number.
+fn numeric(value: Option<&String>) -> Option<&str> {
+    value
+        .map(|v| v.trim())
+        .filter(|v| v.parse::<f64>().is_ok_and(f64::is_finite))
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use super::super::{SemanticDoc, lower_semantic_html};
+    use super::super::{SemanticDoc, lower_semantic_html, lower_semantic_terminal};
     use super::*;
 
     fn el(
@@ -647,5 +851,142 @@ mod tests {
         ));
         assert!(out.contains("aria-label=\"&lt;b&gt;\""));
         assert!(out.contains("value=\"a&quot;b\">&lt;x&gt;</button>"));
+    }
+
+    fn term(node: SemanticDocNode, ansi: bool) -> String {
+        let doc = SemanticDoc {
+            title: String::new(),
+            root: node,
+            actions: vec![],
+        };
+        lower_semantic_terminal(&doc, TerminalLowerOptions { width: 40, ansi }).text
+    }
+
+    #[test]
+    fn terminal_lowers_every_composite_kind_without_escapes_in_plain_mode() {
+        for kind in COMPOSITE_KINDS {
+            let out = term(
+                el(
+                    kind,
+                    &[
+                        ("title", "X"),
+                        ("show", "true"),
+                        ("kind", "toggle"),
+                        ("label", "X"),
+                        ("bind", "x"),
+                        ("action", "x"),
+                    ],
+                    None,
+                    vec![],
+                ),
+                false,
+            );
+            assert!(!out.contains('\u{1b}'), "{kind}: {out}");
+            assert!(!out.trim().is_empty(), "{kind} rendered nothing");
+        }
+    }
+
+    #[test]
+    fn terminal_dialog_menu_and_tabs() {
+        let dialog = term(
+            el(
+                "dialog",
+                &[("title", "Delete?"), ("show", "true")],
+                Some("Sure?"),
+                vec![],
+            ),
+            false,
+        );
+        assert_eq!(dialog, "+= Delete? =+\n  Sure?\n+===+");
+        assert_eq!(
+            term(
+                el(
+                    "dialog",
+                    &[("title", "Gone"), ("show", "false")],
+                    None,
+                    vec![]
+                ),
+                false
+            ),
+            ""
+        );
+        let menu = term(
+            el(
+                "menu",
+                &[("title", "File")],
+                None,
+                vec![
+                    el("menu-item", &[("action", "save")], Some("Save"), vec![]),
+                    el(
+                        "menu-item",
+                        &[("action", "rm"), ("disabled-when", "true")],
+                        Some("Delete"),
+                        vec![],
+                    ),
+                ],
+            ),
+            false,
+        );
+        assert_eq!(menu, "== File ==\n  < Save >\n  < Delete > (disabled)");
+        let tabs = term(
+            el(
+                "tabs",
+                &[("title", "Views")],
+                None,
+                vec![
+                    el("tab", &[("title", "Board")], Some("b"), vec![]),
+                    el("tab", &[("title", "List")], Some("l"), vec![]),
+                ],
+            ),
+            false,
+        );
+        assert_eq!(
+            tabs,
+            "== Views ==\n  1) Board  2) List\n  -- 1) Board --\n    b\n  -- 2) List --\n    l"
+        );
+    }
+
+    #[test]
+    fn terminal_preferences_are_one_prompt_line() {
+        let line = |attrs: &[(&str, &str)]| term(el("preference", attrs, None, vec![]), false);
+        assert_eq!(
+            line(&[
+                ("kind", "toggle"),
+                ("label", "Dark"),
+                ("bind", "d"),
+                ("value", "true")
+            ]),
+            "[x] Dark"
+        );
+        assert_eq!(
+            line(&[
+                ("kind", "choice"),
+                ("label", "Lang"),
+                ("bind", "l"),
+                ("options", "en,fr"),
+                ("value", "fr")
+            ]),
+            "Lang: [fr] (en | fr)"
+        );
+        assert_eq!(
+            line(&[
+                ("kind", "number"),
+                ("label", "Size"),
+                ("bind", "s"),
+                ("min", "8"),
+                ("max", "nope")
+            ]),
+            "Size: [] (at least 8)"
+        );
+        assert_eq!(
+            line(&[
+                ("kind", "text"),
+                ("label", "Name"),
+                ("bind", "n"),
+                ("max-length", "40"),
+                ("disabled-when", "true")
+            ]),
+            "Name: [] (up to 40 characters) (disabled)"
+        );
     }
 }

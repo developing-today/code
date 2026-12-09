@@ -603,8 +603,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</div>");
             }
             "divider" => out.push_str("<hr>"),
-            "dialog" | "menu" | "menu-item" | "toolbar" | "sidebar" | "tabs" | "tab"
-            | "master-detail" | "detail" | "preference" => {
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
                 composite::lower_html_composite(kind, attrs, text.as_deref(), children, opts, out);
             }
             "meter" | "badge" | "toast" | "sparkline" | "tree" | "tree-item" => {
@@ -1038,6 +1037,18 @@ fn lower_term_node(
             }
             "divider" => {
                 lines.push(format!("{pad}---"));
+            }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite::lower_term_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    depth,
+                    opts,
+                    links,
+                    lines,
+                );
             }
             _ => {
                 if let Some(title) = attrs.get("title")
