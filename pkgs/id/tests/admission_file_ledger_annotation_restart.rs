@@ -98,11 +98,8 @@ struct AnnPrep(HookId);
 impl PrepareHook for AnnPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "persist" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("persist", "tag", b"batch8".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("persist", "tag", b"batch8".to_vec()).unwrap()])
     }
 }
 
@@ -115,7 +112,7 @@ fn file_operation_ledger_preserves_annotations_across_restart() {
     {
         let mut pipeline = AdmissionPipeline::new(
             gate_alice(),
-            AllowReauth::new(1),
+            FlexReauth::new(1),
             Arc::new(FileOperationLedger::new(&ledger_dir)),
             Arc::new(MemoryOutboxJournal::new()),
         );
