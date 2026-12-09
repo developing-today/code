@@ -590,11 +590,36 @@ pub fn stage_sweep_item(
             return Ok(false);
         }
         let chunks = chunk_artifact_text(text);
+        // The caller's tier is an explicit sensitivity decision for the
+        // whole sweep item (the adapters delegate classification to the
+        // caller), so each chunk carries a classification record at that
+        // tier. Without records, promotion fails closed to
+        // `secret-bearing` and the item is invisible below the
+        // full-trust ceiling (#21438).
+        let chunk_sensitivity = sweep_tier_sensitivity(sensitivity);
+        let mut chunk_start = 0usize;
+        let classification: Vec<serde_json::Value> = chunks
+            .iter()
+            .enumerate()
+            .map(|(idx, chunk)| {
+                let start = chunk_start;
+                chunk_start += chunk.len();
+                sweep_classification_record_json(
+                    source_ref,
+                    idx,
+                    start,
+                    chunk_start,
+                    chunk_sensitivity,
+                    now,
+                )
+            })
+            .collect();
         let legacy_metadata = serde_json::json!({
             "source_class": source_class,
             "source_ref": source_ref,
             "content_address": content_address,
             "chunks": chunks.len(),
+            "classification": classification,
         });
         let meta = write_item_metadata_v1(
             ItemMetadataV1Input {
@@ -693,6 +718,44 @@ pub const CLASSIFICATION_ACTOR: &str = "atlas-stage";
 /// through the boundary splitter (#12403).
 pub const CLASSIFICATION_METHOD: &str = "boundary-split";
 
+/// The decision method recorded on classification records written by
+/// [`stage_sweep_item`]: every chunk takes the tier the sweep caller
+/// assigned to the whole item.
+pub const SWEEP_CLASSIFICATION_METHOD: &str = "sweep-caller-tier";
+
+/// The chunk sensitivity for a sweep item staged at `tier`, in the
+/// same vocabulary promotion writes for classified chunks.
+fn sweep_tier_sensitivity(tier: Tier) -> Sensitivity {
+    match tier {
+        Tier::Public => Sensitivity::Public,
+        Tier::Internal => Sensitivity::Internal,
+        Tier::Secret => Sensitivity::Sensitive,
+    }
+}
+
+/// One [`stage_sweep_item`] chunk's classification record: the same
+/// #12408 record shape as [`classification_record_json`], with the
+/// sweep method in its provenance.
+fn sweep_classification_record_json(
+    source: &str,
+    idx: usize,
+    start: usize,
+    end: usize,
+    sensitivity: Sensitivity,
+    now: &str,
+) -> serde_json::Value {
+    record_json_with_method(
+        source,
+        idx,
+        start,
+        end,
+        sensitivity,
+        false,
+        now,
+        SWEEP_CLASSIFICATION_METHOD,
+    )
+}
+
 /// Build the #12408 classification record for one staged chunk, as
 /// JSON. The chunk's exact byte range and uncertainty ride as record
 /// extras (`start` / `end` / `uncertain`), which
@@ -707,6 +770,29 @@ fn classification_record_json(
     uncertain: bool,
     now: &str,
 ) -> serde_json::Value {
+    record_json_with_method(
+        source,
+        idx,
+        start,
+        end,
+        sensitivity,
+        uncertain,
+        now,
+        CLASSIFICATION_METHOD,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_json_with_method(
+    source: &str,
+    idx: usize,
+    start: usize,
+    end: usize,
+    sensitivity: Sensitivity,
+    uncertain: bool,
+    now: &str,
+    method: &str,
+) -> serde_json::Value {
     let mut extras = serde_json::Map::new();
     extras.insert("start".into(), serde_json::json!(start));
     extras.insert("end".into(), serde_json::json!(end));
@@ -719,7 +805,7 @@ fn classification_record_json(
         provenance: ClassificationProvenance {
             actor: CLASSIFICATION_ACTOR.to_string(),
             decided_at: now.to_string(),
-            method: CLASSIFICATION_METHOD.to_string(),
+            method: method.to_string(),
             method_version: "1".to_string(),
             config_version: "1".to_string(),
             evidence_refs: vec![source.to_string()],
@@ -769,9 +855,9 @@ fn chunk_classification_from_json(value: &serde_json::Value) -> ChunkClassificat
 
 /// The persisted per-chunk classifications of one staged item, in
 /// chunk order: `None` for an item staged without classification
-/// (the legacy [`stage_artifact`] path — promotion falls back to the
-/// item's recorded tier for those), `Some` for an item staged by
-/// [`stage_classified_artifact`]. Malformed records fail closed per
+/// (the legacy [`stage_artifact`] path — promotion fails closed to
+/// `secret-bearing` for those), `Some` for an item staged by
+/// [`stage_classified_artifact`] or [`stage_sweep_item`]. Malformed records fail closed per
 /// record (see [`chunk_classification_from_json`]).
 pub fn chunk_classifications(
     conn: &Connection,
@@ -2730,6 +2816,71 @@ mod tests {
             )
             .expect("row counts");
         assert_eq!(counts, (1, 1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle (#21438): a staged sweep item carries one classification
+    /// record per chunk at the caller's tier, covering the item's text
+    /// end to end, so promotion does not fail it closed to
+    /// `secret-bearing`.
+    #[test]
+    fn sweep_stage_records_the_caller_tier_for_every_chunk() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-sweep-classified-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let conn = provisioned_conn(&dir);
+        let mut text = String::new();
+        for i in 0..(WHOLE_FILE_MAX_BYTES / 16 + 64) {
+            text.push_str(&format!("fn item_{i}() {{}}\n"));
+        }
+        for (tier, expected) in [
+            (Tier::Internal, Sensitivity::Internal),
+            (Tier::Public, Sensitivity::Public),
+        ] {
+            let address = format!("addr-{}", tier.name());
+            assert!(
+                stage_sweep_item(
+                    &conn,
+                    "unit-sweep",
+                    "reports",
+                    &address,
+                    &address,
+                    &text,
+                    tier,
+                    "2026-12-09T00:00:00Z",
+                )
+                .expect("stage sweep item")
+            );
+            let item_id: i64 = conn
+                .query_row("SELECT id FROM items WHERE source = ?1", [&address], |r| {
+                    r.get(0)
+                })
+                .expect("staged item");
+            let chunk_count: usize = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM chunks_raw WHERE item_id = ?1",
+                    [item_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .expect("chunk count") as usize;
+            let records = chunk_classifications(&conn, item_id)
+                .expect("read classifications")
+                .expect("sweep items are classified");
+            assert!(chunk_count > 1, "fixture spans several chunks");
+            assert_eq!(records.len(), chunk_count);
+            assert_eq!(records[0].start, 0);
+            assert_eq!(records.last().unwrap().end, text.len());
+            for pair in records.windows(2) {
+                assert_eq!(pair[0].end, pair[1].start);
+            }
+            for record in &records {
+                assert_eq!(record.sensitivity, expected);
+                assert!(!record.uncertain);
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
