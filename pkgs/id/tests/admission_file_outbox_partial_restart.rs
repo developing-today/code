@@ -146,7 +146,7 @@ fn file_outbox_journal_recovers_only_undelivered_hook_after_restart() {
         delivered: flaky_count.clone(),
     }));
 
-    assert!(pipeline.retry_outbox(&op("fo-part-1")).unwrap().is_empty());
+    assert!(pipeline.retry_outbox().unwrap().is_empty());
     assert_eq!(ok_count.load(Ordering::SeqCst), 1);
     assert_eq!(flaky_count.load(Ordering::SeqCst), 1);
 }
