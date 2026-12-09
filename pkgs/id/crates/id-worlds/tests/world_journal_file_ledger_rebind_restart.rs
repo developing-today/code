@@ -102,14 +102,16 @@ fn world_journal_durable_ledger_refuses_rebind_after_restart() {
     let e2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(11)));
 
     {
-        let mut journal = FileJournal::open(&jpath).unwrap();
+        let (mut journal, _) = FileJournal::open(&jpath, "world-dur-rebind").unwrap();
         let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-        let out = admission.admit_entry(op("wj-dur-rebind-1"), &e1, &ctx("alice", TENANT_A), &mut journal).unwrap();
+        let out = admission.admit_append(&mut journal, op("wj-dur-rebind-1"), &e1, &ctx("alice", TENANT_A)).unwrap();
         assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
     }
 
-    let mut journal = FileJournal::open(&jpath).unwrap();
+    let (mut journal, _) = FileJournal::open(&jpath, "world-dur-rebind").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-    assert!(admission.admit_entry(op("wj-dur-rebind-1"), &e2, &ctx("alice", TENANT_A), &mut journal).is_err());
-    assert_eq!(journal.read_all().unwrap().len(), 1);
+    assert!(admission.admit_append(&mut journal, op("wj-dur-rebind-1"), &e2, &ctx("alice", TENANT_A)).is_err());
+    drop(journal);
+    let (_, entries) = FileJournal::open(&jpath, "world-dur-rebind").unwrap();
+    assert_eq!(entries.len(), 1);
 }
